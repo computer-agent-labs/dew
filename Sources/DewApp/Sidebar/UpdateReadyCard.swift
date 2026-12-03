@@ -17,9 +17,9 @@ final class EmbossedCard: NSView {
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Off while pressed: a raised key goes flat, the emboss with it (`EmbossedCardBackground.embossed`).
   var embossed = true { didSet { if embossed != oldValue { needsLayout = true } } }
-  /// The raised key's bottom (`KeyEdge`, the foot in dark too) between the glass and the emboss, as the page rows
-  /// draw it (`EmbossedCardBackground.raisedKey`: Ask Dew's key in the sidebar's row). Its light full white in light
-  /// then (design rule G14: a neutral face, `peak: dark ? nil : 1`).
+  /// Ask Dew's key in the sidebar's row (`EmbossedCardBackground.raisedKey`): the key's foot (`KeyEdge`, in dark too)
+  /// along the face's bottom and the page rows' light, with no side under the face and no shadow, so it sits with the
+  /// flat sidebar toggle and Lazy Search beside it (design rule X13).
   var raisedKey = false { didSet { if raisedKey != oldValue { needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = StillShapeLayer()
@@ -328,8 +328,11 @@ final class EmbossedCard: NSView {
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
     let radius = min(cornerRadius, bounds.height / 2)
-    keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle, peak: raisedKey && !dark ? 1 : nil)
+    // Design exception G2, G14: Ask Dew's key keeps the foot and the light only, no side and no shadow (design rule
+    // X13).
+    keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2,
+                   darkFoot: true, withSide: false)
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle, withShadow: !raisedKey)
   }
 
   override func viewDidChangeEffectiveAppearance() {

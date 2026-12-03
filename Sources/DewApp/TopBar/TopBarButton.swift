@@ -55,9 +55,12 @@ final class TopBarButton: NSView {
   private var keyPressed = false { didSet { if keyPressed != oldValue { updateKeyFace() } } }
   /// What Tips point at: the key, or the button.
   var hintTarget: NSView { keyFace ?? self }
+  /// How far the key's face sits below the button's middle: half its foot, so the lit part is centred.
+  static let keyFaceDrop = KeyEdge.footHeight / 2
 
   /// Makes it `title` on a raised key (`DewAgentKeyStyle`): the glass under the words, 24 pt tall in its 28, radius 8, the
-  /// page rows' emboss and key's side, its light full white in light; no 1.2× hover (a light wash instead); pressed, flat.
+  /// key's foot and the page rows' light (no side, no shadow: design rule X13), the face half the foot lower so its lit
+  /// part sits on the row's middle; no 1.2× hover (a light wash instead); pressed, flat.
   // A raised key on a button (design rule G14), for Ask Dew.
   func makeKey(title: String, app: AppState) {
     guard keyTitle == nil else { return }
@@ -298,11 +301,14 @@ final class TopBarButton: NSView {
   override func layout() {
     super.layout()
     if let keyFace {
-      let face = CGRect(x: 0, y: (bounds.height - Metrics.dewAgentKeyHeight) / 2, width: bounds.width, height: Metrics.dewAgentKeyHeight)
+      // Half the foot lower (flipped): the lit part above the foot on the row's middle, with the traffic lights, the
+      // sidebar toggle and Lazy Search; the words (and the glyph) stay on the row's middle.
+      let drop = Self.keyFaceDrop
+      let face = CGRect(x: 0, y: (bounds.height - Metrics.dewAgentKeyHeight) / 2 + drop, width: bounds.width, height: Metrics.dewAgentKeyHeight)
       keyFace.frame = face
       if let keyLabel {
         let size = keyLabel.intrinsicContentSize
-        keyLabel.frame = CGRect(x: face.midX - size.width / 2, y: face.midY - size.height / 2, width: size.width, height: size.height)
+        keyLabel.frame = CGRect(x: face.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
       }
       if editScale != 1 { scaleKey(animation: nil) }   // its middle moves when its width does (words, glyph)
     }

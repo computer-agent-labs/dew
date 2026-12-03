@@ -28,6 +28,7 @@ final class Emboss {
     var circle: Bool
     var circular: Bool
     var peak: Double?
+    var withShadow: Bool
   }
 
   private var shown: Shown?
@@ -45,21 +46,25 @@ final class Emboss {
   /// continuous path here caps the corners at a third of the side instead. `circular`: the shadow's shape with circular
   /// corners, for a round shape (the workspace title's bubble: `.embossed(cornerRadius: 15)` on a 30 pt circle; a pixel
   /// sweep, 20 Nov 2026). Both off by default. `peak`: the light's brightest white instead of the page rows'
-  /// (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light).
+  /// (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light). `withShadow` false: the light
+  /// alone (Ask Dew's key, design rule X13).
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circle: Bool = false,
-              circular: Bool = false, peak: Double? = nil) {
+              circular: Bool = false, peak: Double? = nil, withShadow: Bool = true) {
     let on = isOn && rect.width > 0 && rect.height > 0
     let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circle: circle,
-                    circular: circular, peak: peak)
+                    circular: circular, peak: peak, withShadow: withShadow)
     guard now != shown else { return }
     shown = now
-    if shadow.isHidden == on { shadow.isHidden = !on }
+    let shadowOn = on && withShadow
+    if shadow.isHidden == shadowOn { shadow.isHidden = !shadowOn }
     if light.isHidden == on { light.isHidden = !on }
     guard on else { return }
     let scale = now.scale
     // The shadow.
     let reach = Self.reach
-    if let slice = Self.shadowSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, circle: circle,
+    if !shadowOn {
+      // Left as it was, hidden.
+    } else if let slice = Self.shadowSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, circle: circle,
                                     circular: circular) {
       if shadow.contents as AnyObject? !== slice.image { shadow.contents = slice.image }
       if shadow.contentsScale != scale { shadow.contentsScale = scale }
@@ -336,6 +341,8 @@ final class KeyEdge {
 
   /// How far the side shows below the face (`KeyEdge.depth`, the landing page's is 3).
   static let depth: CGFloat = 1.5
+  /// How tall the foot is, pressed in along the face's bottom.
+  static let footHeight: CGFloat = 2
   /// How far past the shape the pictures reach: the side's depth and its edge's smoothing.
   private static let margin: CGFloat = 3
 
@@ -346,6 +353,7 @@ final class KeyEdge {
     var isOn: Bool
     var scale: CGFloat
     var darkFoot: Bool
+    var withSide: Bool
   }
 
   private var shown: Shown?
@@ -358,21 +366,26 @@ final class KeyEdge {
 
   /// Lays it on `rect` (in the layers' superlayer coordinates, top-down), with `cornerRadius`, in `dark` or light, while
   /// `isOn` (`KeyEdge.isOn`: off, nothing is drawn). `scale`: the backing scale. `darkFoot`: the foot in dark too
-  /// (`KeyEdge.darkFoot`, the page rows).
-  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false) {
+  /// (`KeyEdge.darkFoot`, the page rows). `withSide` false: the foot alone, no side under the face (Ask Dew's key,
+  /// design rule X13).
+  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false,
+              withSide: Bool = true) {
     let on = isOn && rect.width > 0 && rect.height > 0 && scale > 0
-    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot)
+    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot, withSide: withSide)
     guard now != shown else { return }
     shown = now
     let footOn = on && (!dark || darkFoot)
-    if side.isHidden == on { side.isHidden = !on }
+    let sideOn = on && withSide
+    if side.isHidden == sideOn { side.isHidden = !sideOn }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
     // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
     func frame(of image: CGImage) -> CGRect {
       CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
     }
-    if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+    if !sideOn {
+      // Left as it was, hidden.
+    } else if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
       if side.contents as AnyObject? !== image { side.contents = image }
       if side.contentsScale != scale { side.contentsScale = scale }
       side.frame = frame(of: image)
@@ -436,7 +449,7 @@ final class KeyEdge {
       color = dark ? (0, 0, 0, 0.55) : (30 / 255, 40 / 255, 70 / 255, 0.24)
     case .foot:
       filled = shape
-      cut = shape.offsetBy(dx: 0, dy: -(2 * scale).rounded() / scale)
+      cut = shape.offsetBy(dx: 0, dy: -(footHeight * scale).rounded() / scale)
       color = (0, 0, 0, CGFloat(EmbossMetrics.keyFootOpacity(dark: dark)))
     }
     guard let inside = coverage(filled), let outside = coverage(cut) else { return nil }
