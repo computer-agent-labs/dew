@@ -279,7 +279,15 @@ extension UISuites {
       try await ctx.waitUntil("Check for updates' answer takes the crash note's place", timeout: 3) {
         E2EViewFrames.frame("sidebar.updateReady.restart", in: w) != nil
       }
+      // Restart there: its Restarting… and Downloading… keep the place when the answer's hold ends, until the card is back
+      // to Update ready.
+      app.updateCardState = .downloading(version: "9.9.10")
+      try await ctx.waitUntil("Restart's Downloading… in the card", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil }
       app.services.updateCardAnswering = false
+      await ctx.sleep(0.8)
+      ctx.expect(E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil,
+                 "Downloading… keeps the place when the answer's hold ends (the crash note doesn't take it back)")
+      app.updateCardState = .ready
       try await ctx.waitUntil("the crash note comes back after", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
       app.crashNote = noteBefore
       app.readyUpdateVersion = nil

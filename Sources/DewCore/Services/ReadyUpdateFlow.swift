@@ -20,8 +20,7 @@ public enum UpdateCardState: Equatable, Sendable {
   /// "Couldn't check" and Try again, for a while (`answerTime`): Check for updates failed.
   case checkFailed
 
-  /// Check for updates' answers: they take the card's place for their time, over a crash note, the recovery nudge or
-  /// a tip, which come back after.
+  /// Check for updates' own answers (Checking…, You're up to date, Couldn't check), which show the icon's plain window.
   public var isAnswer: Bool {
     switch self {
     case .checking, .upToDate, .checkFailed: true

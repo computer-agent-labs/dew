@@ -890,9 +890,10 @@ final class Sidebar: NSView {
   }
 
   private func updateUpdateCard(animated: Bool = true) {
-    // Check for updates' answers take the place over the crash note for their time (`UpdateCardState.isAnswer`), and so
-    // does whatever the card shows while one is brought into sight (`UpdateCardReveal`: Update ready, Downloading…).
-    let answer = app.updateCardState.isAnswer || (app.services.updateCardAnswering && app.showsUpdateCard)
+    // What the card shows for Restart or Check for updates (Restarting…, Downloading…, Couldn't download, and Check for
+    // updates' answers for their time) takes the place over the crash note until the card is back to Update ready, and so
+    // does Update ready while an answer is brought into sight (`UpdateCardReveal`).
+    let answer = app.updateCardState != .ready || (app.services.updateCardAnswering && app.showsUpdateCard)
     let note = answer ? nil : app.crashNote
     let version = note == nil && app.showsUpdateCard ? (app.readyUpdateVersion ?? "") : nil
     // The recovery code's nudge (`RecoveryNudgeCard`): after the crash note and the update card, before a tip. The
