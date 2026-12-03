@@ -763,6 +763,143 @@ extension UISuites {
       try await ctx.waitUntil("released", timeout: 3) { !row.swipe.isActive }
     }
 
+    // The chain's cover over the page card: New Page's own backdrop when it lands on a New Page, from a New Page or from a
+    // page (in the palette's background it turned the backdrop a flat beige), and in the card's own rounded corners (it
+    // was square).
+    s.test("workspace row: a swipe chain keeps the page card's rounded corners, and a New Page's colour on a New Page",
+           requires: shell.union([.realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      var trees: [E2ETree] = []
+      for k in 0..<3 { trees.append(try await ctx.workspace(d, "Corner \(k)", tree: [])) }
+      // A red page (its top and theme colour): the chain's cover over the card is red when it lands there.
+      trees.append(try await ctx.workspace(d, "Corner page", tree: [("corner page", [])], urls: [try ctx.fixture("/theme/red.html")]))
+      let list = app.library.visibleWorkspacesInThisWindow
+      let spaces = try trees.map { tree in try ctx.unwrap(list.first { $0.id.uuidString == tree.ws }, "workspace \(tree.ws)") }
+      let indices = spaces.compactMap { list.firstIndex(of: $0) }
+      guard indices == Array(indices[0]..<(indices[0] + spaces.count)) else { try ctx.skip("fixture workspaces aren't side by side") }
+      // Shown once, so its own colours (red) are what the cover takes; set too, in case the page's sampling hasn't come.
+      let red = try ctx.unwrap(spaces[3].tabs.first, "red page")
+      app.actions.goToTab(red)
+      _ = try await ctx.readyBrowser(d, w, red.id.uuidString, fixtureReady: false)
+      await ctx.sleep(0.5)
+      let redColour = try ctx.unwrap(RGBA(hex: "FF0000"), "red")
+      red.liveState.pageTopColor = redColour
+      red.liveState.themeColor = redColour
+      await d.e2eSelectWorkspace(id: trees[0].ws)
+      try await ctx.waitUntil("first workspace shown", timeout: 5) { app.currentWorkspace === spaces[0] && app.displayedPrimaryTab == nil }
+      await ctx.sleep(0.8)
+
+      // The main card: the widest page card shown.
+      @MainActor func cards(in view: NSView) -> [PageCard] {
+        view.subviews.flatMap { sub in (sub as? PageCard).map { [$0] } ?? cards(in: sub) }
+      }
+      let card = try ctx.unwrap(cards(in: try ctx.unwrap(w.contentView, "content")).filter { !$0.isHiddenOrHasHiddenAncestor }
+        .max { $0.bounds.width < $1.bounds.width }, "main page card")
+      // Just inside the card's top-left and bottom-left corners (outside their curve: what's behind the card shows), and
+      // well inside the card.
+      let corners = [NSPoint(x: 1.5, y: 1.5), NSPoint(x: 1.5, y: card.bounds.height - 1.5)]
+      let middle = NSPoint(x: card.bounds.midX, y: card.bounds.height * 0.75)
+      @MainActor func look() throws -> (corners: [WindowServerCapture.Pixel], middle: WindowServerCapture.Pixel) {
+        let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
+        let at = try corners.map { try ctx.unwrap(E2ECapture.pixel(in: card, at: $0, image: image), "corner pixel") }
+        return (at, try ctx.unwrap(E2ECapture.pixel(in: card, at: middle, image: image), "middle pixel"))
+      }
+      func near(_ a: WindowServerCapture.Pixel, _ b: WindowServerCapture.Pixel) -> Bool {
+        abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
+      }
+      let before = try look()
+      _ = ctx.capture(w, "corners-before")
+
+      // Toward the next workspace (back: the one before).
+      @MainActor func flick(back: Bool = false) async throws {
+        let sign: CGFloat = back ? 1 : -1
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+        for step in 1...6 {
+          row.debugSwipe(token, amount: sign * 0.1 * CGFloat(step))
+          await ctx.sleep(0.016)
+        }
+        row.debugSwipe(token, amount: sign * 0.6, ended: true)
+        await ctx.sleep(0.016)
+        row.debugSwipe(token, amount: sign * 0.75)
+      }
+      // Each new flick lands the one still settling: 0 → 1 (held from here) → 2, all New Pages.
+      try await flick()
+      try await flick()
+      try await flick()
+      ctx.expect(app.presentationHold != nil, "the chain holds the panes")
+      try ctx.require(app.currentWorkspace === spaces[2], "the chain landed on the third New Page", "\(String(describing: app.currentWorkspace?.title))")
+      await ctx.sleep(0.15)
+      let onNewPage = try look()
+      _ = ctx.capture(w, "corners-chain-new-page")
+      ctx.expect(zip(onNewPage.corners, before.corners).allSatisfy(near), "on a New Page the card's corners stay rounded (\(before.corners) → \(onNewPage.corners))")
+      ctx.expect(near(onNewPage.middle, before.middle), "on a New Page the backdrop keeps its colour (\(before.middle) → \(onNewPage.middle))")
+
+      // On to the page: the cover hides the New Page still held, in the card's corners.
+      try await flick()
+      try ctx.require(app.currentWorkspace === spaces[3] && app.presentationHold != nil, "the held chain landed on the page",
+                      "\(String(describing: app.currentWorkspace?.title))")
+      await ctx.sleep(0.15)
+      let onPage = try look()
+      _ = ctx.capture(w, "corners-chain-page")
+      ctx.expect(onPage.middle.r > 200 && onPage.middle.g < 60 && onPage.middle.b < 60, "on the red page the cover hides the New Page held (\(onPage.middle))")
+      ctx.expect(zip(onPage.corners, before.corners).allSatisfy(near), "the cover keeps the card's rounded corners (\(before.corners) → \(onPage.corners))")
+      try await ctx.waitUntil("the chain settles", timeout: 5) { app.presentationHold == nil }
+      try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
+      await ctx.sleep(0.3)
+
+      // Back onto New Pages, the other way: the cover over the New Page held is New Page's backdrop.
+      // As on the way there: each flick lands the one before, the last still settling.
+      try await flick(back: true)
+      try await flick(back: true)
+      try await flick(back: true)
+      try ctx.require(spaces[0..<3].contains { $0 === app.currentWorkspace } && app.presentationHold != nil,
+                      "the chain back landed on a New Page", "\(String(describing: app.currentWorkspace?.title))")
+      await ctx.sleep(0.15)
+      let back = try look()
+      ctx.expect(near(back.middle, before.middle) && zip(back.corners, before.corners).allSatisfy(near),
+                 "back onto a New Page: its backdrop, in the card's rounded corners (\(back.corners), \(back.middle))")
+      try await ctx.waitUntil("the chain back settles", timeout: 5) { app.presentationHold == nil }
+      try await ctx.waitUntil("handed off back", timeout: 3) { !row.swipe.isActive }
+
+      // A chain begun on the red page, landing on a New Page: the cover over the red page held is New Page's backdrop.
+      // Held and landed as a caught swipe does (`switchCaught`): the swipes' own timing decides whether their first
+      // landing shows before the hold begins.
+      app.actions.goToWorkspace(spaces[3])
+      try await ctx.waitUntil("the red page shown", timeout: 5) { app.displayedPrimaryTab === red }
+      await ctx.sleep(0.5)
+      // The card's corners on the red page itself (its edge takes the page's colour).
+      let onRed = try look()
+      app.holdPresentation()
+      app.swipeLanding()
+      app.actions.goToWorkspace(spaces[2])
+      app.holdLanded()
+      try ctx.require(app.currentWorkspace === spaces[2] && app.presentationHold != nil, "held, landed on a New Page")
+      await ctx.sleep(0.15)
+      ctx.expect(app.displayedPrimaryTab === red, "the card holds the red page")
+      let fromPage = try look()
+      _ = ctx.capture(w, "corners-chain-page-to-new-page")
+      ctx.expect(near(fromPage.middle, before.middle), "over the red page held, the cover is New Page's backdrop (\(before.middle) → \(fromPage.middle))")
+      ctx.expect(zip(fromPage.corners, onRed.corners).allSatisfy(near), "and in the card's rounded corners (\(onRed.corners) → \(fromPage.corners))")
+      app.releasePresentation(fade: true)
+      try await ctx.waitUntil("the New Page shown", timeout: 5) { app.displayedPrimaryTab == nil }
+      await ctx.sleep(0.3)
+      app.actions.goToWorkspace(spaces[3])
+      try await ctx.waitUntil("the red page shown again", timeout: 5) { app.displayedPrimaryTab === red }
+      await ctx.sleep(0.5)
+
+      // A click's or a key's switch back to a New Page (never held), as it lands and once it has.
+      app.actions.goToWorkspace(spaces[1])
+      for (when, wait) in [("as it lands", 0.05), ("landed", 0.6)] {
+        await ctx.sleep(wait)
+        let now = try look()
+        ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
+                   "a direct switch to a New Page, \(when): rounded, in its colour (\(now.corners), \(now.middle))")
+      }
+    }
+
     // The threshold switch ("Swipe between pages" off, Reduce Motion): the fluid swipe has its own spec below.
     s.test("workspace row: two fingers sideways on the sidebar switch one workspace over, never wrapping round", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()

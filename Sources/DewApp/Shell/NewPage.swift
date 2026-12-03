@@ -266,8 +266,14 @@ final class NewPage: NSView {
   private var timer: Timer?
   private var observation: StateObservation?
 
-  init(app: AppState) {
+  /// A stand-in for the backdrop in a swipe chain's cover (`PageCard.coverBackdrop`): drawn as the backdrop is, but not
+  /// counted as one and writing nothing to the palette, which waits for the chain to settle as the page does. Its look is
+  /// read each time it shows (no observation, no minute's timer: it shows only while a chain holds).
+  private let standIn: Bool
+
+  init(app: AppState, standIn: Bool = false) {
     self.app = app
+    self.standIn = standIn
     look = NewPageLook.look(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
@@ -305,6 +311,7 @@ final class NewPage: NSView {
     layer?.addSublayer(typingFrost)
     veil.isHidden = true
     layer?.addSublayer(veil)
+    guard !standIn else { return }
     setAccessibilityIdentifier("content.newPageBackground")
     ViewAnchors.tag(self, "content.newPageBackground")
     observation = StateObservation(read: { [weak self] in
@@ -374,6 +381,10 @@ final class NewPage: NSView {
 
   private func appeared() {
     look = NewPageLook.look(app.palette)
+    guard !standIn else {
+      needsLayout = true
+      return
+    }
     if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
     Self.writePalette(app)
     // Counted (`Palette.backdropAppeared`): two backdrops can show at once (a Dew Agent chat's tab and the
@@ -391,6 +402,7 @@ final class NewPage: NSView {
   private func disappeared() {
     timer?.invalidate()
     timer = nil
+    guard !standIn else { return }
     // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
     app.palette.backdropDisappeared(frosted: countedFrosted)
   }

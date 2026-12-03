@@ -886,6 +886,8 @@ final class PresentationCoverView: NSView {
   /// Still taking clicks: shown, or fading (a click mid-fade must not reach a page half out of sight).
   private var blocking = false
   private var fadeGeneration = 0
+  /// Gone from sight: shown no more, its fade (if any) ended.
+  var onHidden: (() -> Void)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -897,8 +899,11 @@ final class PresentationCoverView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Takes the clicks over the page only while it covers it.
-  override func hitTest(_ point: NSPoint) -> NSView? { blocking ? super.hitTest(point) : nil }
+  /// Takes the clicks over the page only while it covers it, as itself (New Page's backdrop in it included).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard blocking, super.hitTest(point) != nil else { return nil }
+    return self
+  }
 
   func update(color: NSColor?, fade: Bool) {
     guard let layer else { return }
@@ -933,12 +938,14 @@ final class PresentationCoverView: NSView {
           guard let self, self.fadeGeneration == generation else { return }
           self.blocking = false
           self.isHidden = true
+          self.onHidden?()
         }
         layer.add(animation, forKey: "reveal")
       } else {
         layer.removeAllAnimations()
         blocking = false
         isHidden = true
+        onHidden?()
       }
       CATransaction.commit()
     }

@@ -509,6 +509,10 @@ final class AppState {
     var cover: RGBA?
     /// The side the panes' colour is read from, as it was when the hold began (the panes still show that workspace).
     var focusedSecondary: Bool
+    /// The landed workspace's main and side panes show a plain New Page (not a private one): the cover shows New Page's
+    /// own backdrop there, the same in every workspace (`PageCard.coverBackdrop`), not a flat colour.
+    var newPageMain = false
+    var newPageSide = false
     /// The pages of every workspace landed on meanwhile (their questions go once the chain moves on).
     var landed: Set<UUID> = []
   }
@@ -531,8 +535,10 @@ final class AppState {
     presentationHolds += 1
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
-    presentationHold = PresentationHold(generation: holdGeneration, cover: holdCover(),
-                                        focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
+    var hold = PresentationHold(generation: holdGeneration, cover: holdCover(),
+                                focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
+    (hold.newPageMain, hold.newPageSide) = holdNewPages()
+    presentationHold = hold
   }
 
   /// A landing during the hold: the cover takes that workspace's colour. (The pages passed through keep their cards:
@@ -546,6 +552,7 @@ final class AppState {
     services.needsYou.holdQuestions(ofPages: left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
+    (hold.newPageMain, hold.newPageSide) = holdNewPages()
     if hold != presentationHold { presentationHold = hold }
   }
 
@@ -564,6 +571,13 @@ final class AppState {
     guard let tab, !tab.isNewPage else { return nil }
     let live = tab.liveState
     return live.pageTopColor ?? live.themeColor ?? live.pageBackgroundColor
+  }
+
+  /// Whether the landed workspace's main and side panes show a plain New Page: an empty workspace's main pane, or a New
+  /// Page tab; never in a private workspace (its New Page is the incognito one).
+  private func holdNewPages() -> (main: Bool, side: Bool) {
+    guard let ws = currentWorkspace, !ws.isPrivate else { return (false, false) }
+    return (ws.primaryTab.map(\.isNewPage) ?? true, ws.secondaryTab?.isNewPage == true)
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility

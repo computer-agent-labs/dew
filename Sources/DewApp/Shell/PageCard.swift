@@ -220,8 +220,8 @@ final class PageCard: NSView {
   /// How far the card is cut back behind a Peek.
   private var peekInset: CGFloat = 0
   /// A swipe chain under way: the page waits under the landed page's colour (`PresentationCoverView`), over the page
-  /// and what's drawn on it (each comes in under the cover, which never moves), under the band. Square: nothing cuts
-  /// it, so its corners can show past the card's rounded ones (a known fault, to fix).
+  /// and what's drawn on it (each comes in under the cover, which never moves), under the band. Its corners are the
+  /// card's (`placeCoverCorners`); on a New Page it shows New Page's backdrop (`coverBackdrop`).
   private let cover = PresentationCoverView()
   private var coverObservation: StateObservation?
   /// What `place` (the root's layout pass) draws from, read outside layout by the card's observations (a read in a
@@ -330,6 +330,7 @@ final class PageCard: NSView {
     addSubview(drawerLayer, positioned: .above, relativeTo: reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
+    cover.onHidden = { [weak self] in self?.dropCoverBackdrop() }
     addSubview(cardsLayer, positioned: .above, relativeTo: cover)
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
@@ -738,9 +739,11 @@ final class PageCard: NSView {
       dewPageView.setTopInset(bandHeight, animation: motion)
       dewPageView.cut(inset: peekInset, radius: contentRadius, animation: peekMotion)
     }
-    // The cover: from the band's edge down, square.
+    // The cover: from the band's edge down, in the card's corners.
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     LayerMotion.set(cover, frame: coverFrame, animation: motion)
+    placeCoverCorners()
+    placeCoverBackdrop(animation: peekMotion)
     updateCover()
     // Held for a fade the root didn't start (it shows the card after all): what was read is shown now (stored).
     if !leaving, held.any { settle() }
@@ -752,12 +755,69 @@ final class PageCard: NSView {
 
   /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
   /// background without one); it goes on a 0.12 s fade when the chain settles, at once for a click or key or with Reduce Motion.
+  /// A chain landing on a New Page shows New Page's own backdrop in it (`coverBackdrop`): in the palette's background it
+  /// turned a New Page a flat beige until the chain settled.
   private func updateCover() {
     let background = coverInputs.background
-    let color = coverInputs.hold.map { hold in
+    let color = coverInputs.hold.map { hold -> NSColor in
       hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .windowBackgroundColor
     }
+    // Chosen as the cover comes or changes, kept as it fades.
+    if let hold = coverInputs.hold { showCoverBackdrop(pane == .main ? hold.newPageMain : hold.newPageSide) }
     cover.update(color: color, fade: coverInputs.fades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  }
+
+  /// New Page's backdrop in the cover while the chain lands on a New Page: the backdrop's own picture or gradient (the same
+  /// in every workspace), not its palette's flat colour. Made on the first such landing of a chain and dropped once the
+  /// cover is out of sight (`dropCoverBackdrop`), so nothing of it is drawn or kept between chains (a gradient is drawn
+  /// again from the shared cache); placed only while it shows. It writes nothing to the palette (`NewPage(standIn:)`),
+  /// which waits for the chain to settle as the page does.
+  private var coverBackdrop: NewPage?
+
+  private func showCoverBackdrop(_ shown: Bool) {
+    if shown, coverBackdrop == nil {
+      let view = NewPage(app: app, standIn: true)
+      view.isHidden = true
+      cover.addSubview(view)
+      coverBackdrop = view
+    }
+    guard let view = coverBackdrop, view.isHidden == shown else { return }
+    view.isHidden = !shown
+    if shown { placeCoverBackdrop(animation: nil) }
+  }
+
+  /// Where the card's own New Page lies (`showNewPage`, `place`), so the stand-in's picture or gradient lines up with it.
+  private func placeCoverBackdrop(animation: Animation?) {
+    guard let view = coverBackdrop, !view.isHidden else { return }
+    let frame = cover.convert(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), from: self)
+    view.place(frame, cornerRadius: contentRadius, animation: animation)
+  }
+
+  /// The cover is out of sight (its fade ended): the stand-in goes with its picture or gradient.
+  private func dropCoverBackdrop() {
+    coverBackdrop?.removeFromSuperview()
+    coverBackdrop = nil
+  }
+
+  /// The cover's corners: the card's content corners at its bottom, and at its top too with no band over it (the band
+  /// rounds its own). Set in the root's layout pass with the cover's frame: its background and what's in it take them, no mask.
+  /// Two device pixels tighter than the card's curve: the page under it is rounded to the card's, and on the same curve
+  /// its soft edge showed through the cover's, a one-pixel fringe of the held page's colour.
+  private func placeCoverCorners() {
+    guard let layer = cover.layer else { return }
+    let flipped = layer.contentsAreFlipped()
+    let top: CACornerMask = flipped ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    let bottom: CACornerMask = flipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    let corners = bandHeight > 0 ? bottom : bottom.union(top)
+    let radius = max(0, contentRadius - 2 / (window?.backingScaleFactor ?? 2))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if layer.cornerRadius != radius { layer.cornerRadius = radius }
+    if layer.cornerCurve != WindowCorners.layerCurve { layer.cornerCurve = WindowCorners.layerCurve }
+    if layer.maskedCorners != corners { layer.maskedCorners = corners }
+    // New Page's backdrop in it (`coverBackdrop`) in the same corners.
+    if !layer.masksToBounds { layer.masksToBounds = true }
+    CATransaction.commit()
   }
 
   /// The band in the stored tint (`tint`); `pageID`, the page it's for (a band re-tinted for the same page fades).
