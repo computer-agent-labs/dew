@@ -730,11 +730,10 @@ final class ImportSystem {
 
   /// The one message for a browser's folder macOS kept from Dew (after a read or the count, or a panel closed or not
   /// letting Dew in): Try again brings the panel, System Settings the Files & Folders switch. SigmaOS's container names
-  /// no switch: which one macOS shows for another app's data differs by version (`ImportProblem.settingsPermission`).
+  /// no switch (`ImportProblem.settingsPermission`): Try again brings the panel on every macOS, with no second prompt
+  /// after Don't Allow.
   nonisolated static func folderNeededMessage(_ browser: ImportBrowser) -> String {
-    if browser == .sigmaOS {
-      return "Dew needs SigmaOS's data to import it. Try again: choose **Authorize**, then **Allow** if your Mac asks. Or let Dew in from System Settings › Privacy & Security."
-    }
+    if browser == .sigmaOS { return "Dew needs SigmaOS's data to import it. Try again and click **Authorize**." }
     return "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
   }
 
@@ -759,9 +758,11 @@ final class ImportSystem {
   }
 
   /// The heads-up before the folder's Authorize panel. SigmaOS's container is another app's data: before macOS 27, macOS
-  /// may also ask on its own ("access data from other apps").
+  /// asks first ("access data from other apps"); Allow lets Dew read with no panel, and the panel comes only after Don't
+  /// Allow. On 27 every read is turned down and the panel is the only way in.
   nonisolated static func browserDataHeadsUp(_ browser: ImportBrowser) -> String {
-    browser == .sigmaOS ? "Click **Authorize** in the window that opens, then **Allow** if your Mac asks."
+    browser == .sigmaOS && !ImportBrowser.macOSProtectsBrowserData
+      ? "Click **Allow** when your Mac asks. If a window opens instead, click **Authorize**."
       : "Click **Authorize** in the window that opens."
   }
 

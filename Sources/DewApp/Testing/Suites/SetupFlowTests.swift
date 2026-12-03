@@ -1699,6 +1699,16 @@ extension DewAccountSuites {
       setup.chooseSource(.sigmaOS)
       let flow = try ctx.unwrap(setup.importFlow, "flow")
       ctx.expectEqual(flow.access, .needsBrowserData, "SigmaOS's folder is asked for at Bring it over")
+      // Before macOS 27 macOS asks first, so the heads-up says Allow first: its picture, then back to this Mac's macOS.
+      let protects = ImportBrowser.macOSProtectsBrowserData
+      ImportBrowser.macOSProtectsBrowserData = false
+      ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
+      await setup.showWhatComesOver()
+      _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS 27")
+      try await shot("setup-sigmaos-heads-up-before-27")
+      ImportBrowser.macOSProtectsBrowserData = protects
+      setup.goBack()
+      try await ctx.waitUntil("back at the pick", timeout: 3) { setup.model.importStage == .pick }
       await setup.showWhatComesOver()
       ctx.expect(asked.isEmpty && flow.sigmaOS == nil, "nothing of SigmaOS read before Bring it over")
       let rows = ["workspaces", "pinned", "splits", "tags", "passwords", "history"]

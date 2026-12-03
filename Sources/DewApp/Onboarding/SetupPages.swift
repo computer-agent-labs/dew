@@ -1106,8 +1106,8 @@ private final class ImportWhatColumn: SetupPageColumn {
         return Callout(icon: headsUp.icon, title: headsUp.title, detail: headsUp.detail,
                        e2e: "setup.importHeadsUp")
       case .browserData:
-        // The folder's open panel (Authorize); SigmaOS before macOS 27 may add macOS's own ask. Files & Folders only after a
-        // closed panel.
+        // The folder's open panel (Authorize); SigmaOS before macOS 27 gets macOS's own ask first. Files & Folders only
+        // after a closed panel.
         return Callout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
                        detail: ImportSystem.browserDataHeadsUp(browser), e2e: "setup.importHeadsUp")
       case .fullDiskAccess:
