@@ -2,9 +2,10 @@ import GRDB
 import Observation
 import DewCore
 
-/// "Bring over your SigmaOS data?" (`SigmaOSOffer`): once per profile, right after the account is in — setup finished
-/// (`OnboardingSystem`'s end), or a returning account's sign-in that skips it — when no other modal is up. Without
-/// SigmaOS on this Mac, Dew's server is asked first whether the account has a SigmaOS account.
+/// "Bring over your SigmaOS data?" (`SigmaOSOffer`): once per profile, right after the account is in (setup finished,
+/// `OnboardingSystem`'s end, or a returning account's sign-in that skips it) when no other modal is up, and only for
+/// SigmaOS on this Mac. A SigmaOS account (`ImportBrowser.sigmaOSAccount`) is never asked about: only setup's import
+/// page lists it.
 extension AppState {
   /// Setup's end: once the window stands at its frame and the tour after setup is over (finished, skipped or given up),
   /// or then with no tour (Tips off). The tour starts in the same turn as this is called back
@@ -50,15 +51,6 @@ extension AppState {
           Task { await backend.bringOverSigmaOS() }
         },
         notNow: { modals.dismiss() })))
-    }
-  }
-
-  func showSigmaOSProgress(_ shown: Bool) {
-    if shown {
-      activeApp.toasts.post(Toast(id: "sigmaos.cloud", title: "Bringing over your SigmaOS data…", text: "", icon: "square.and.arrow.down",
-                                  iconColorRole: .accent, sticky: true))
-    } else {
-      activeApp.toasts.dismiss(id: "sigmaos.cloud")
     }
   }
 

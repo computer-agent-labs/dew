@@ -82,7 +82,7 @@ enum AccountPreferences {
         // "Bring over" itself counts fresh at the moment it runs, so it brings whatever is actually there even when this
         // warm count is a stale 0 (e.g. iCloud Keychain was still syncing when the warm count ran).
         Settings.Row(title: "Bring over your SigmaOS data",
-                         subtitle: SigmaOSOffer.message(backend, hasPasswords: (backend.sigmaOSPasswordCount ?? 0) > 0),
+                         subtitle: SigmaOSOffer.message(hasPasswords: (backend.sigmaOSPasswordCount ?? 0) > 0),
                          control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
                            Task { await backend.bringOverSigmaOS() }
                          }, controlFrameID: "account.importSigmaOS"),

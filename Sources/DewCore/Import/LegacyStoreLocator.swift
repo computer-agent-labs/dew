@@ -56,6 +56,14 @@ public struct LegacyStoreLocator: Sendable {
       .first { fileManager.fileExists(atPath: $0.path) }
   }
 
+  /// When SigmaOS last changed its store on this Mac: the later file date of `Model.sqlite` and its write-ahead log,
+  /// read without opening either (as whether they exist is). Nil when there's no store, or macOS wouldn't say.
+  public func storeLastChanged(fileManager: FileManager = .default) -> Date? {
+    guard let store = candidateStoreURLs().first(where: { fileManager.fileExists(atPath: $0.path) }) else { return nil }
+    let files = [store, URL(fileURLWithPath: store.path + "-wal")]
+    return files.compactMap { (try? fileManager.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date }.max()
+  }
+
   /// Container `Data` directory of a store found at the standard location
   /// (`<Data>/Library/Application Support/SigmaOS/Model.sqlite`).
   public static func containerDataDirectory(forStoreURL storeURL: URL) -> URL {

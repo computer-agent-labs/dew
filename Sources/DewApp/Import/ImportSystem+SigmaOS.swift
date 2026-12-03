@@ -179,6 +179,179 @@ extension ImportSystem {
       await finished(summary, flow: flow, modalID: modalID)
     }
   }
+
+  // MARK: The SigmaOS account
+
+  /// The SigmaOS account has nothing here to count before it comes over: only its passwords, which the helper counts (no
+  /// Touch ID) when iCloud Keychain brought SigmaOS's here. Some: a Passwords row, ticked; none: no row.
+  @discardableResult
+  func scanSigmaOSAccount(_ flow: ImportFlow) -> Task<Void, Never> {
+    let countPasswords = countSigmaOSPasswords
+    let run = UUID()
+    flow.scanRun = run
+    flow.scanning = countPasswords != nil
+    let task = Task { @MainActor [weak flow] in
+      let count = await countPasswords?()
+      guard let flow, flow.browser == .sigmaOSAccount, flow.scanRun == run else { return }
+      flow.scanning = false
+      guard let count, count > 0, flow.kind(of: .passwords) == nil else { return }
+      var passwords = ImportKindOption(type: .passwords, browser: .sigmaOSAccount)
+      passwords.count = count
+      flow.kinds.append(passwords)
+      flow.selectedTypes.insert(.passwords)
+    }
+    flow.scanTask = task
+    return task
+  }
+
+  /// The SigmaOS account's import of the ticked kinds: its last session first (`SigmaOSAccountSource.bringOver`), then
+  /// the session's parts in one merge as this Mac's SigmaOS (`importSigmaOS`), its logins, then the passwords. Bringing
+  /// it over that fails says why (Try again); one with no session says the source's own words.
+  func importSigmaOSAccount(_ flow: ImportFlow, types: Set<ImportDataType>) {
+    flow.stage = .importing
+    flow.problem = nil
+    flow.cancelFlag = ImportCancelFlag()
+    let order = BrowserImporter.readOrder.filter(types.contains)
+    flow.progress = ImportProgress(total: max(order.count, 1))
+    let cancel = flow.cancelFlag!
+    let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
+    let counting = flow.scanning ? flow.scanTask : nil
+    Task { @MainActor [weak self] in
+      // The passwords' count first, so a ticked Passwords row isn't read before it's known.
+      await counting?.value
+      guard let self else { return }
+      var summary = BrowserImportSummary(browser: .sigmaOSAccount)
+      flow.handle(.reading(order.first ?? .session))
+      let source = self.sigmaOSAccount
+      let session: LegacyCloudSnapshot?
+      do {
+        guard let source else { throw SigmaOSAccountMissing() }
+        session = try await source.bringOver()
+      } catch {
+        guard flow.stage == .importing else {
+          flow.progress = nil
+          return
+        }
+        let cancelled = error is CancellationError
+        let reason = source?.message(for: error) ?? ""
+        for type in order { summary.failures[type] = cancelled ? .cancelled : .unreadable(reason) }
+        await self.finished(summary, flow: flow, modalID: modalID)
+        return
+      }
+      guard flow.stage == .importing else {
+        flow.progress = nil
+        return
+      }
+      guard let cloud = session else {
+        flow.stage = .confirm
+        flow.progress = nil
+        flow.problem = ImportProblem(kind: .nothingFound, kinds: [], message: source?.nothingToBring ?? "")
+        return
+      }
+      func stopped(_ type: ImportDataType) -> Bool {
+        guard cancel.isCancelled else { return false }
+        summary.failures[type] = .cancelled
+        return true
+      }
+
+      // Workspaces, tags and history: one merge of the parts ticked.
+      let parts = LegacyImportService.Parts.forImport(ticked: types, counts: [:])
+      let merged = order.filter { [.session, .bookmarks, .history].contains($0) }
+      if cancel.isCancelled {
+        for type in merged { summary.failures[type] = .cancelled }
+      } else if !merged.isEmpty {
+        do {
+          let s = try LegacyImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
+          if parts.contains(.workspaces) {
+            summary.workspaces = s.workspaces + s.archivedWorkspaces
+            summary.tabs = s.tabs
+            summary.pinnedPages = s.pinnedPages
+            summary.sidePages = s.sidePages
+          }
+          summary.shelves = s.shelves
+          summary.historyItems = s.historyItems
+          summary.visits = s.visits
+          summary.succeeded.formUnion(merged)
+          if summary.workspaces > 0 { replaceEmptyStarterWorkspace() }
+          if parts.contains(.history) || parts.contains(.tags) { commands.prewarmLazySearch() }
+        } catch {
+          // Logged, not shown: a merge's own error isn't for people (`ImportProblem` says it couldn't be read). Only
+          // bringing it over carries words to show.
+          NSLog("SigmaOS account import: merge failed %@", String(describing: error))
+          for type in merged { summary.failures[type] = .unreadable("") }
+        }
+        for type in merged {
+          let count = switch type {
+          case .session: summary.workspaces
+          case .bookmarks: summary.shelves
+          default: summary.historyItems
+          }
+          flow.handle(.read(type, count: count))
+        }
+      }
+
+      // The sites' logins (only when its listing brings them: the session has none otherwise).
+      if types.contains(.cookies), !stopped(.cookies) {
+        flow.handle(.reading(.cookies))
+        if let engine {
+          let result = await Self.importCloudCookies(cloud, library: library, engine: engine)
+          summary.cookies = result.imported > 0 ? Self.signedInSites(cloud) : 0
+          summary.succeeded.insert(.cookies)
+          NSLog("SigmaOS account import: logins %@", result.description)
+        } else {
+          NSLog("SigmaOS account import: no engine to keep its logins")
+          summary.failures[.cookies] = .unreadable("")
+        }
+        flow.handle(.read(.cookies, count: summary.cookies))
+      }
+
+      // Saved passwords: Touch ID, then the helper, as this Mac's SigmaOS.
+      if types.contains(.passwords), !stopped(.passwords) {
+        flow.progress?.current = .passwords
+        flow.activePrompt = .touchID
+        flow.promptLog.append(.touchID)
+        flow.progress?.phase = .waitingForTouchID
+        let outcome = await bringOverSigmaOSPasswords?() ?? .failed
+        flow.activePrompt = nil
+        flow.progress?.phase = .reading
+        switch outcome {
+        case .brought(let count):
+          summary.passwords = count
+          summary.succeeded.insert(.passwords)
+        case .declined: summary.failures[.passwords] = .keychainDenied
+        case .failed: summary.failures[.passwords] = .unreadable("SigmaOS's passwords couldn't be read")
+        }
+        flow.handle(.read(.passwords, count: summary.passwords))
+      }
+      await finished(summary, flow: flow, modalID: modalID)
+    }
+  }
+
+  /// A SigmaOS session's cookies into this profile's matching profiles: SigmaOS's shared store into the shared
+  /// one, a separate-cookies workspace's into that workspace's (private workspaces have none).
+  static func importCloudCookies(_ cloud: LegacyCloudSnapshot, library: BrowserLibrary,
+                                 engine: any BrowserEngine) async -> LegacyCookieImporter.Summary {
+    var profiles: [UUID: ProfileKind] = [:]
+    for workspace in library.workspaces + library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
+    let records = cloud.cookies.compactMap { store, cookies -> (store: LegacyCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])? in
+      switch store {
+      case .userDefault: return (store, .shared, cookies)
+      case .workspace(let id):
+        guard let profile = profiles[id], profile == .isolated(id: id.uuidString) else { return nil }
+        return (store, profile, cookies)
+      }
+    }
+    return await LegacyCookieImporter(engine: engine).run(records: records)
+  }
+
+  /// The distinct sites with a cookie still good in a SigmaOS session (the Logins row's count).
+  static func signedInSites(_ cloud: LegacyCloudSnapshot, now: Date = Date()) -> Int {
+    var sites = Set<String>()
+    for cookie in cloud.cookies.values.joined() where cookie.expiresDate.map({ $0 > now }) ?? true {
+      sites.insert(cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased())
+    }
+    return sites.count
+  }
 }
 
 /// No SigmaOS account source to bring one over (it went while the import started).

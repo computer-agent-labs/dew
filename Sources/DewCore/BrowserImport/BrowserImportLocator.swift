@@ -26,6 +26,8 @@ public struct BrowserImportLocator: Sendable {
   /// there is answered without listing the kept folder).
   public func hasData(for browser: ImportBrowser) -> Bool {
     guard browser != .safari else { return true }
+    // Nothing of it is on this Mac.
+    guard browser != .sigmaOSAccount else { return false }
     if browser == .sigmaOS { return sigmaOS.candidateStoreURLs().contains { FileManager.default.fileExists(atPath: $0.path) } }
     let path = dataDirectory(for: browser).path
     if FileManager.default.fileExists(atPath: path) { return true }

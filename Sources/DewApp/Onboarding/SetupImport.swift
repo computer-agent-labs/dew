@@ -23,12 +23,13 @@ struct SetupImportRow: Identifiable, Equatable {
 
 @MainActor
 enum SetupImport {
-  /// The browsers to offer: the system default first, then SigmaOS with its data here, then those
-  /// with data found, then Safari (always there, its data unknown until macOS lets Dew look), then the rest installed.
+  /// The browsers to offer: the system default first, then SigmaOS with its data here and the SigmaOS account the
+  /// person found (in `SigmaOSSources`' order), then those with data found, then Safari (always there, its data unknown
+  /// until macOS lets Dew look), then the rest installed.
   static func sources(_ flow: ImportFlow) -> [ImportBrowserOption] {
     let order = { (option: ImportBrowserOption) -> Int in
       if option.isDefault && option.hasData { return 0 }
-      if option.browser == .sigmaOS && option.hasData { return 1 }
+      if option.browser.family == .sigmaOS && option.hasData { return 1 }
       if option.browser == .safari { return 3 }
       return option.hasData ? 2 : 4
     }
@@ -54,12 +55,13 @@ enum SetupImport {
   /// no place in it. Counts are the scan's before the import and the result's after it.
   static func rows(_ flow: ImportFlow) -> [SetupImportRow] {
     guard let browser = flow.browser else { return [] }
-    let supported = Set(browser.supportedTypes)
+    // The SigmaOS account's kinds depend on its address and the passwords counted (`ImportSystem.importTypes`).
+    let supported = browser == .sigmaOSAccount ? Set(flow.kinds.map(\.type)) : Set(browser.supportedTypes)
     let summary = flow.summary
     func counted(_ type: ImportDataType) -> String? { flow.kind(of: type)?.count.map(format) }
     func landed(_ value: Int, _ type: ImportDataType) -> String? { summary?.succeeded.contains(type) == true ? format(value) : nil }
     var rows: [SetupImportRow] = []
-    if browser == .sigmaOS {
+    if browser.family == .sigmaOS {
       rows += sigmaOSRows(flow, landed: landed)
     } else if supported.contains(.session) {
       if browser.importsSidebar {
@@ -87,7 +89,7 @@ enum SetupImport {
         rows += windowRows(flow, browser: browser, landed: landed)
       }
     }
-    if supported.contains(.bookmarks), browser != .sigmaOS {
+    if supported.contains(.bookmarks), browser.family != .sigmaOS {
       rows.append(SetupImportRow(id: "bookmarks", types: [.bookmarks], symbol: "bookmark.fill", title: "Bookmarks", landsAs: "Shelves",
                                  count: landed(summary?.bookmarks ?? 0, .bookmarks) ?? counted(.bookmarks)))
     }
@@ -101,7 +103,7 @@ enum SetupImport {
         + (summary?.succeeded.contains(.cookies) == true ? summary?.cookies ?? 0 : 0)
       let countedSecrets = [flow.kind(of: .passwords)?.count, flow.kind(of: .cookies)?.count].compactMap { $0 }
       rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill",
-                                 title: passwords ? "Passwords and logins" : "Logins",
+                                 title: passwords ? (secrets.contains(.cookies) ? "Passwords and logins" : "Passwords") : "Logins",
                                  count: passwords ? (summary?.succeeded.isDisjoint(with: secrets) == false ? format(landedSecrets)
                                                      : countedSecrets.isEmpty ? nil : format(countedSecrets.reduce(0, +)))
                                    : landed(summary?.cookies ?? 0, .cookies) ?? counted(.cookies)))
@@ -132,8 +134,11 @@ enum SetupImport {
       SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned pages",
                      count: landed(summary?.pinnedPages ?? 0, .session) ?? counts.map { format($0.pinnedPages) }, target: .pinnedPages),
     ]
-    rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Side Pages",
-                               count: sidePages.map { $0 > 0 ? format($0) : "–" }))
+    // The SigmaOS account has no counts before it comes over: its Side Pages show once some came.
+    if flow.browser != .sigmaOSAccount || (done && (sidePages ?? 0) > 0) {
+      rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Side Pages",
+                                 count: sidePages.map { $0 > 0 ? format($0) : "–" }))
+    }
     rows.append(SetupImportRow(id: "tags", types: [.bookmarks], symbol: "tag.fill", title: "Tags", landsAs: "Shelves",
                                count: landed(summary?.shelves ?? 0, .bookmarks) ?? counts.map { format($0.tags) }))
     return rows
@@ -191,6 +196,12 @@ enum SetupImport {
     guard let installer = flow.installer else { return nil }
     if installer.isFinished || installer.handledCount == installer.total { return format(installer.addedCount) }
     return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))"
+  }
+
+  /// The SigmaOS account's box in What comes over, where this Mac's SigmaOS has its heads-up: where it comes from.
+  static func sigmaOSAccountCallout(_ found: SigmaOSAccountListing?) -> (title: String, detail: String) {
+    let from = found?.lastUsed.map { "Its last session, from \(ImportSystem.shortDate($0))" } ?? "Its last session"
+    return ("From your SigmaOS account", "\(from).")
   }
 
   /// What the setup ticks when a browser is picked: everything it has, its extensions too (they install by themselves).

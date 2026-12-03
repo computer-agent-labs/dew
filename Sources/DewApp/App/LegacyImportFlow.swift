@@ -150,34 +150,6 @@ enum LegacyImportFlow {
     app.commandSystem?.prewarmLazySearch()
   }
 
-  // MARK: SigmaOS's cloud session
-
-  /// history, tags and site settings, then its cookies into the matching profiles. Says what came over.
-  static func importCloudSession(_ cloud: LegacyCloudSnapshot, app: AppState) async throws -> String {
-    let s = try LegacyImportService(library: app.library, database: app.database).apply(cloud.snapshot)
-    for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
-    if s.alreadyImported { return "It was already here." }
-    app.runtime.sitePreferenceDidChange(host: nil)
-    app.enginePreferences.applyDefaultContentSettings()
-    await historyDidChange(app)
-    // A separate-cookies workspace's store goes to that workspace's profile, as in the local import; private
-    // workspaces have none.
-    var profiles: [UUID: ProfileKind] = [:]
-    for workspace in app.library.workspaces + app.library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
-    let records = cloud.cookies.compactMap { store, cookies -> (store: LegacyCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])? in
-      switch store {
-      case .userDefault: return (store, .shared, cookies)
-      case .workspace(let id):
-        guard let profile = profiles[id], profile == .isolated(id: id.uuidString) else { return nil }
-        return (store, profile, cookies)
-      }
-    }
-    let cookies = await LegacyCookieImporter(engine: app.engine).run(records: records)
-    NSLog("SigmaOS cloud session import: %ld workspaces, %ld pages, %ld history items; %@", s.workspaces + s.archivedWorkspaces, s.tabs,
-          s.historyItems, cookies.description)
-    return s.text(logins: cookies.found > 0 ? cookies.imported : nil)
-  }
-
   // MARK: Cookies
 
   /// Imports SigmaOS's cookies into this profile's Chromium profiles and logs the counts (never names, values or

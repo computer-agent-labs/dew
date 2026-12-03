@@ -9,6 +9,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// merged by `LegacyImportService` (not `BrowserImporter`), its cookies by `LegacyCookieImporter`, its saved passwords
   /// by the passwords helper behind Touch ID (`ImportPermission.touchID`).
   case sigmaOS = "sigmaos"
+  /// A source Dew's own build may add (`ImportSystem.sigmaOSAccount`); only setup's import step lists it, by its own rule
+  /// (`SigmaOSSources`).
+  case sigmaOSAccount = "sigmaos-account"
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit),
   /// SigmaOS's container.
@@ -36,6 +39,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return "Ardia"
     case .sidekick: return "Sidekick"
     case .sigmaOS: return "SigmaOS"
+    case .sigmaOSAccount: return "SigmaOS account"
     }
   }
 
@@ -54,7 +58,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .safari: return .safari
     case .firefox, .zen: return .firefox
     case .orion: return .orion
-    case .sigmaOS: return .sigmaOS
+    case .sigmaOS, .sigmaOSAccount: return .sigmaOS
     default: return .chromium
     }
   }
@@ -79,7 +83,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return "sun.horizon.fill"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
-    case .sigmaOS: return "sum"
+    case .sigmaOS, .sigmaOSAccount: return "sum"
     }
   }
 
@@ -108,6 +112,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac"]
     case .sigmaOS: return [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID]
+    // No app: it shows SigmaOS's icon (`ImportSystem.icon`).
+    case .sigmaOSAccount: return []
     }
   }
 
@@ -141,6 +147,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // The release build's container `Data` folder; the debug build's when only that one is there
     // (`BrowserImportLocator.dataDirectory`, `LegacyStoreLocator.dataDirectoryToRead`).
     case .sigmaOS: return "Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data"
+    // Nothing on this Mac.
+    case .sigmaOSAccount: return ""
     }
   }
 
@@ -149,7 +157,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// key in OpenAI's own Keychain access group, which no other app can read.
   public var safeStorageService: String? {
     switch self {
-    case .safari, .firefox, .zen, .orion, .atlas, .sigmaOS: return nil
+    case .safari, .firefox, .zen, .orion, .atlas, .sigmaOS, .sigmaOSAccount: return nil
     case .edge: return "Microsoft Edge Safe Storage"
     // Helium (ungoogled Chromium) names its item differently (account "Helium").
     case .helium: return "Helium Storage Key"
@@ -167,7 +175,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .orion: return [.session, .bookmarks, .history]
     // Workspaces and their pages (session), its tags as Shelves (bookmarks), history, the sites' logins (cookies) and
     // its saved passwords.
-    case .sigmaOS: return [.session, .bookmarks, .history, .cookies, .passwords]
+    // The account's: the same, its logins only for an address SigmaOS proved and its passwords only when the helper
+    // counts some here (`SetupImport.sigmaOSAccountTypes`).
+    case .sigmaOS, .sigmaOSAccount: return [.session, .bookmarks, .history, .cookies, .passwords]
     default: return [.session, .bookmarks, .history, .cookies, .passwords, .extensions]
     }
   }
@@ -181,7 +191,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .zen: return "Spaces, pinned tabs and essentials"
     case .ardia: return "Profiles, pinned tabs and top apps"
     case .dia: return "Spaces, pinned tabs and favorites"
-    case .sigmaOS: return "Workspaces, pinned pages and tags"
+    case .sigmaOS, .sigmaOSAccount: return "Workspaces, pinned pages and tags"
     default: break
     }
     let words: [(ImportDataType, String)] = [(.session, "tabs"), (.bookmarks, "bookmarks"), (.passwords, "passwords"),
@@ -308,8 +318,8 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
   public func title(for browser: ImportBrowser) -> String {
     if self == .session, browser == .ardia { return "Profiles, pinned tabs & top apps" }
     if self == .session, browser.importsSidebar { return "Spaces, pinned tabs & favorites" }
-    if browser == .sigmaOS, self == .session { return "Workspaces & pages" }
-    if browser == .sigmaOS, self == .bookmarks { return "Tags" }
+    if browser.family == .sigmaOS, self == .session { return "Workspaces & pages" }
+    if browser.family == .sigmaOS, self == .bookmarks { return "Tags" }
     return title
   }
 

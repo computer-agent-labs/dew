@@ -218,6 +218,27 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(resumed.page, .welcome)
   }
 
+  /// A SigmaOS account is looked for only while the import step can still list it: through setup (Back reaches it from
+  /// later pages), not once an import runs or ran, not in the short setup, never once setup is done.
+  func testListsSigmaOSAccountOnlyWhileTheImportStepCanShowIt() {
+    let model = OnboardingModel()
+    XCTAssertTrue(model.listsSigmaOSAccount, "the browsers")
+    model.importStage = .what
+    XCTAssertTrue(model.listsSigmaOSAccount, "what comes over")
+    model.advance()
+    XCTAssertTrue(model.listsSigmaOSAccount, "a later page, with nothing brought: Back reaches it")
+    model.importStage = .importing
+    XCTAssertFalse(model.listsSigmaOSAccount, "an import running")
+    model.importStage = .done
+    XCTAssertFalse(model.listsSigmaOSAccount, "an import done")
+    let short = OnboardingModel()
+    short.takeShortPath()
+    XCTAssertFalse(short.listsSigmaOSAccount, "the short setup has no import step")
+    let done = OnboardingModel()
+    done.complete()
+    XCTAssertFalse(done.listsSigmaOSAccount, "setup over")
+  }
+
   /// A relaunch mid-setup picks up at the page reached; the import page and a finished setup don't.
   func testStateStoreKeepsProgressUntilDone() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-\(UUID().uuidString)")

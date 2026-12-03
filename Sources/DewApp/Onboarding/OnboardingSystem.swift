@@ -469,6 +469,19 @@ final class OnboardingSystem {
     }
   }
 
+  /// A SigmaOS account to bring over was found (`ImportSystem.sigmaOSAccount`'s listing).
+  /// Before the import page is readied, `prepareImportIfNeeded` lists its row (picked when it's first); after, the row
+  /// slides in without taking the pick from the browser the page already chose, unless that was this Mac's SigmaOS and
+  /// the account's row takes its place (`SigmaOSSources`).
+  func sigmaOSAccountFound() {
+    guard importPrepared, let importer, let flow = importFlow, flow.stage != .importing else { return }
+    withAppAnimation(.easeInOut(duration: 0.25)) { importer.refreshBrowsers(flow) }
+    if let picked = flow.browser, !flow.browsers.contains(where: { $0.browser == picked }),
+       flow.browsers.contains(where: { $0.browser == .sigmaOSAccount }) {
+      chooseSource(.sigmaOSAccount)
+    }
+  }
+
   /// The browsers offered (`SetupImport.sources`).
   var sources: [ImportBrowserOption] { importFlow.map(SetupImport.sources) ?? [] }
   var selectedBrowser: ImportBrowser? { importFlow?.browser }

@@ -1565,7 +1565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
       AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
       // SigmaOS's site settings, as after an edit in Preferences › Websites › Default.
-      if summary.browser == .sigmaOS, summary.succeeded.contains(.session) {
+      if summary.browser.family == .sigmaOS, summary.succeeded.contains(.session) {
         app.runtime.sitePreferenceDidChange(host: nil)
         app.enginePreferences.applyDefaultContentSettings()
       }
@@ -1584,6 +1584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return await SigmaOSPasswordImportFlow.bringOverForImport(app: app)
       }
     }
+    // Setup's SigmaOS account source, which only Dew's own build has.
+    AppExtras.sigmaOSAccount?.importerMade(importer, app: app)
     self.importer = importer
     // Lazy Search's suggestion row.
     env.suggestions = app.services.suggestions

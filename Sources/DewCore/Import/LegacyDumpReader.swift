@@ -9,6 +9,11 @@ public struct LegacyCloudSnapshot: Sendable {
   public var cookies: [LegacyCookieSource.Store: [CookieRecord]]
 
   public var cookieCount: Int { cookies.values.reduce(0) { $0 + $1.count } }
+
+  public init(snapshot: LegacySnapshot, cookies: [LegacyCookieSource.Store: [CookieRecord]] = [:]) {
+    self.snapshot = snapshot
+    self.cookies = cookies
+  }
 }
 
 /// Reads a SigmaOS dump for the import (never for Dew's own cloud sessions, which have their own format). Lenient: a

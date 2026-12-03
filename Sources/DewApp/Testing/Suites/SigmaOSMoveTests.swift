@@ -5,8 +5,8 @@ import AppKit
 import DewCore
 import GRDB
 
-/// Moving to Dew from SigmaOS, against the mock: a new account with SigmaOS on this Mac is offered its data once. Tests
-/// never read the installed SigmaOS: its container and its import are stood in for here.
+/// Bringing SigmaOS over from this Mac. Tests never read the installed SigmaOS: its container and its import are stood
+/// in for here.
 extension DewAccountSuites {
   func addSigmaOSMoveTests(_ s: E2ESuite) {
     let ui: Set<E2ERequirement> = [.fixtures, .shellDriver]
@@ -70,5 +70,8 @@ extension DewAccountSuites {
       await backend.bringOverSigmaOS()
       ctx.expectEqual(asked.count, 2, "Dew may read it now: no panel")
     }
+
+    // Without SigmaOS here, in Dew's own build: its server isn't asked.
+    s.addTests(at: "sigmaOSMove.withoutSigmaOS")
   }
 }

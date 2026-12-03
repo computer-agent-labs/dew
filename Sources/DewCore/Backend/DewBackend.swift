@@ -56,8 +56,7 @@ public final class DewBackend {
   /// the panel or macOS still keeps it (the app said so). Nil (tests): readable.
   @ObservationIgnored public var allowReadingSigmaOS: (() async -> Bool)?
   /// Brings SigmaOS's saved passwords over through its keychain helper (the app's `SigmaOSPasswordImportFlow`: Touch ID,
-  /// the helper, then Dew's store), reporting its own result. Runs once a bring-over finished without being cancelled,
-  /// in both the installed and cloud paths, since the helper reads the (iCloud-synced) keychain either way.
+  /// the helper, then Dew's store), reporting its own result. Runs once a bring-over finished without being cancelled.
   @ObservationIgnored public var importSigmaOSPasswords: (() async -> Void)?
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
@@ -120,19 +119,14 @@ public final class DewBackend {
     presentSignIn?()
   }
 
-  /// "Bring it over" (the offer, or Settings › Account). With SigmaOS on this Mac: what's left of it, its data into
+  /// "Bring it over" (the offer, or Settings › Account), for SigmaOS on this Mac only: what's left of it, its data into
   /// this profile and, in Dew's own build, the account's half (`DewCoreExtras.bringOverSigmaOSProfile`), each reporting
   /// its own result.
   public func bringOverSigmaOS() async {
-    // The data step first (installed: the local store + sign-in; otherwise: the cloud session). Saved passwords come
-    // after it, through the SigmaOS password import's helper, in both paths, unless the person cancelled the data step (the Authorize panel).
-    let proceed: Bool
-    if sigmaOSInstalled() {
-      proceed = await bringOverSigmaOSLocal()
-    } else {
-      proceed = true
-    }
-    if proceed { await importSigmaOSPasswords?() }
+    guard sigmaOSInstalled() else { return }
+    // The data step first (the local store + sign-in). Saved passwords come after it, through
+    // the SigmaOS password import's helper, unless the person cancelled the data step (the Authorize panel).
+    if await bringOverSigmaOSLocal() { await importSigmaOSPasswords?() }
   }
 
   /// The installed path's data + the account's half. Returns false only when the person closed the Authorize panel

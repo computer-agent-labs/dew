@@ -18,8 +18,10 @@ final class SigmaOSOfferTests: XCTestCase {
     defaults.removePersistentDomain(forName: suite)
   }
 
-  private func backend(signedIn: Bool = true, importedProfile: Bool = false, installed: Bool = true, dataImported: Bool = false) async -> DewBackend {
-    let user = DewTestConfig.user(email: "ann@x.com", name: "Ann")
+  /// Signed in to `ann@x.com` (with the account's `marks` from the server), with SigmaOS on this Mac unless `installed`
+  /// is false.
+  func backend(signedIn: Bool = true, marks: [String: Bool] = [:], installed: Bool = true, dataImported: Bool = false) async -> DewBackend {
+    let user = DewTestConfig.user(email: "ann@x.com", name: "Ann", marks: marks)
     transport.set("POST", "/v1/auth/email/verify", .json(["token": "dew_session", "user": user, "isNew": false]))
     transport.set("POST", "/v1/auth/email/start", Response204.value)
     transport.set("GET", "/v1/me", .json(DewTestConfig.me(user: user)))
@@ -38,6 +40,15 @@ final class SigmaOSOfferTests: XCTestCase {
     XCTAssertTrue(SigmaOSOffer.shouldOffer(b, defaults: defaults))
     SigmaOSOffer.markShown(defaults: defaults)
     XCTAssertFalse(SigmaOSOffer.shouldOffer(b, defaults: defaults), "once per profile")
+    XCTAssertTrue(SigmaOSOffer.hasSomethingToBringOver(b), "Settings › Account still has it")
+  }
+
+  /// Setup's import step listed SigmaOS here: they chose there, so this Mac's data isn't offered after setup, though
+  /// Settings › Account keeps it.
+  func testAfterASetupThatListedSigmaOSItIsntOffered() async {
+    let b = await backend()
+    SigmaOSOffer.markListedInSetup(defaults: defaults)
+    XCTAssertFalse(SigmaOSOffer.shouldOffer(b, defaults: defaults))
     XCTAssertTrue(SigmaOSOffer.hasSomethingToBringOver(b), "Settings › Account still has it")
   }
 
@@ -84,12 +95,50 @@ final class SigmaOSOfferTests: XCTestCase {
   }
 
   func testOfferNamesSavedPasswordsOnlyWhenThereAreSome() {
-    // Proven, nowhere named: signed-in sites always; saved passwords only with a count above 0.
-    // SigmaOS on this Mac: same, named for the local Mac.
-    XCTAssertEqual(SigmaOSOffer.localMessage(hasPasswords: true),
+    XCTAssertEqual(SigmaOSOffer.message(hasPasswords: true),
                    "Your workspaces, pages, history, signed-in sites and saved passwords from SigmaOS on this Mac.")
-    XCTAssertEqual(SigmaOSOffer.localMessage(hasPasswords: false),
+    XCTAssertEqual(SigmaOSOffer.message(hasPasswords: false),
                    "Your workspaces, pages, history and signed-in sites from SigmaOS on this Mac.")
   }
 
+  /// Which SigmaOS rows setup lists (`SigmaOSSources`): this Mac's SigmaOS alone for most, the account in its place when
+  /// there's no store, both (newer first) on a barely-used Mac.
+  func testSetupListsTheAccountOnlyWhereThisMacsSigmaOSLooksOlder() {
+    let used = Date(timeIntervalSince1970: 1_793_600_000)
+    let account = SigmaOSAccountListing(lastUsed: used, bringsLogins: true)
+    let day: TimeInterval = 24 * 60 * 60
+    typealias L = SigmaOSSources.Listing
+    let rows: [(String, SigmaOSAccountListing?, Bool, Bool, Date?, L)] = [
+      ("none", nil, true, true, used, L(local: true, account: false, accountFirst: false)),
+      ("none, nothing here", nil, false, false, nil, L(local: false, account: false, accountFirst: false)),
+      ("no SigmaOS here", account, false, false, nil, L(local: false, account: true, accountFirst: true)),
+      ("app here, no store", account, true, false, nil, L(local: false, account: true, accountFirst: true)),
+      ("store changed the same day", account, true, true, used.addingTimeInterval(-day / 2), L(local: true, account: false, accountFirst: false)),
+      ("store changed after", account, true, true, used.addingTimeInterval(day), L(local: true, account: false, accountFirst: false)),
+      ("account used 2 days later", account, true, true, used.addingTimeInterval(-2 * day), L(local: true, account: true, accountFirst: true)),
+      ("store date unreadable", account, true, true, nil, L(local: true, account: true, accountFirst: false)),
+      ("no last use", SigmaOSAccountListing(lastUsed: nil, bringsLogins: false), true, true, used, L(local: true, account: true, accountFirst: false)),
+    ]
+    for (name, account, listed, store, changed, expected) in rows {
+      XCTAssertEqual(SigmaOSSources.listing(account: account, localListed: listed, localStore: store, localChanged: changed), expected, name)
+    }
+  }
+
+  /// The store's date for that rule: the later of `Model.sqlite` and its write-ahead log, nil without a store.
+  func testStoreLastChangedIsTheLaterOfTheStoreAndItsLog() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("sigmaos-date-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let locator = LegacyStoreLocator(homeDirectory: home)
+    XCTAssertNil(locator.storeLastChanged(), "no store")
+    let store = locator.candidateStoreURLs()[0]
+    try FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: store)
+    let old = Date(timeIntervalSince1970: 1_700_000_000), new = Date(timeIntervalSince1970: 1_790_000_000)
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: store.path)
+    XCTAssertEqual(locator.storeLastChanged(), old)
+    let wal = URL(fileURLWithPath: store.path + "-wal")
+    try Data().write(to: wal)
+    try FileManager.default.setAttributes([.modificationDate: new], ofItemAtPath: wal.path)
+    XCTAssertEqual(locator.storeLastChanged(), new)
+  }
 }

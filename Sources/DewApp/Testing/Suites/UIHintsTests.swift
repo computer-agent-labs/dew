@@ -244,15 +244,22 @@ extension UISuites {
       let backend = try E2EDew.backend(ctx)
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
       let oldOffers = backend.offersSigmaOSData
+      let oldInstalled = backend.sigmaOSInstalled, oldImported = backend.sigmaOSDataImported
       ctx.onCleanup {
         backend.offersSigmaOSData = oldOffers
+        backend.sigmaOSInstalled = oldInstalled
+        backend.sigmaOSDataImported = oldImported
         env.modals.dismiss()
         backend.account.logOut()
       }
-      // Signed in with the offer off, so the sign-in itself doesn't offer it; then setup's end as it has it.
+      // Signed in with the offer off, so the sign-in itself doesn't offer it; then setup's end as it has it, with
+      // SigmaOS on this Mac and its data still there (only this Mac's SigmaOS is asked about after setup).
       backend.offersSigmaOSData = false
       try await E2EDew.signIn(ctx, email: "tips-import@example.com", name: "Tips", newAccount: true)
       app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
+      app.defaults.removeObject(forKey: SigmaOSOffer.setupListedDefaultsKey)
+      backend.sigmaOSInstalled = { true }
+      backend.sigmaOSDataImported = { false }
       backend.offersSigmaOSData = true
       @MainActor func offerUp() -> Bool {
         if case .sensitiveOperation(let op) = env.modals.modal { return op.title == SigmaOSOffer.title }
@@ -269,7 +276,8 @@ extension UISuites {
       hints.send(.tourSkip)
       try await ctx.waitUntil("the offer, once the tour is over", timeout: 10) { !hints.isTourRunning && offerUp() }
       guard case .sensitiveOperation(let offer) = env.modals.modal else { return }
-      ctx.expectEqual(offer.message, "Your workspaces, pages, history and signed-in sites from SigmaOS.", "no Mac named")
+      ctx.expectEqual(offer.message, "Your workspaces, pages, history and signed-in sites from SigmaOS on this Mac.",
+                      "this Mac's SigmaOS")
       await ctx.sleep(0.4)
       ctx.capture(w, "sigmaos-offer-after-tour")
     }

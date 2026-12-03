@@ -1777,6 +1777,9 @@ extension DewAccountSuites {
       importer.dismiss()
     }
 
+    // The SigmaOS account's source, in Dew's own build.
+    s.addTests(at: "setup.sigmaOSAccount")
+
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
     s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",

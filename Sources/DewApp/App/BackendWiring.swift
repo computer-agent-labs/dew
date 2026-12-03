@@ -196,6 +196,7 @@ extension AppDelegate {
       if afterSignIn, let app { AppExtras.backendWiring?.signedIn(app) }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
+      if let app, let backend { AppExtras.sigmaOSAccount?.accountRefreshed(backend, app: app) }
       // Classic sidebar's switch: the account's flag, as the server says now.
       if let app, let profile = backend?.account.profile { AppDelegate.showClassicSidebar(profile.has(.classicSidebar), app: app) }
       // Developer mode's switch: the account's flag, as the server says now (a dev build has it anyway).

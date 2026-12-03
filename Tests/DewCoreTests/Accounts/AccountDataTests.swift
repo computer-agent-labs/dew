@@ -556,7 +556,7 @@ final class AccountDataTests: XCTestCase {
       AnalyticsClient.Keys.lastBuild, AnalyticsClient.Keys.lastActiveDay,
     ]
     for key in read { XCTAssertTrue(MachineSettings.isMachineKey(key), key) }
-    for key in ["mainWindowFrame", "highRefreshRate", "dewAgentTone", SigmaOSOffer.shownDefaultsKey] {
+    for key in ["mainWindowFrame", "highRefreshRate", "dewAgentModel", SigmaOSOffer.shownDefaultsKey] {
       XCTAssertFalse(MachineSettings.isMachineKey(key), "\(key) is the account's")
     }
   }

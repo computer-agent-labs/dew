@@ -1094,8 +1094,14 @@ private final class ImportWhatColumn: SetupPageColumn {
     } else if flow.access == .waitingForFullDiskAccess {
       return Callout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access", detail: "Drag Dew into the list that opened, then turn it on.",
                      actions: waitActions(flow, settings: .fullDiskAccess), e2e: "setup.importWaiting")
+    } else if done, browser == .sigmaOSAccount {
+      return Callout(icon: "checkmark", title: "Brought from your SigmaOS account", detail: nil, done: true)
     } else if done {
       return Callout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: nil, done: true)
+    } else if browser == .sigmaOSAccount, flow.activePrompt == nil {
+      // Nothing on this Mac is read: the box says where it comes from instead of a macOS prompt.
+      let callout = SetupImport.sigmaOSAccountCallout(system.importer?.sigmaOSAccount?.listing)
+      return Callout(icon: "icloud.fill", title: callout.title, detail: callout.detail, e2e: "setup.importHeadsUp")
     } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
       switch prompt {
       case .keychain:

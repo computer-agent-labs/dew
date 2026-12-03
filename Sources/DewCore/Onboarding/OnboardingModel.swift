@@ -71,6 +71,13 @@ public final class OnboardingModel {
   /// The current page's dot, from 1.
   public var step: Int { (path.firstIndex(of: page) ?? 0) + 1 }
 
+  /// The import step can still list a SigmaOS account (`ImportBrowser.sigmaOSAccount`, which Dew's own build looks for
+  /// only then): setup is on, not the short one (no import step), and nothing is coming in or came in from it. Pages
+  /// after the import step count: Back reaches it.
+  public var listsSigmaOSAccount: Bool {
+    !completed && !isShort && importStage != .importing && importStage != .done
+  }
+
   /// The chevron goes back: from what comes over to profiles (when shown) or the browsers, from profiles to the
   /// browsers, and from a page to the one before. Not while an import runs or once it's done (what came over stays),
   /// and not before the first page (sign-in is done).
