@@ -137,7 +137,7 @@ enum TabRowMenu {
   }
 
   /// Settings › Advanced › Experimental "Per-page profiles": Profile, the profiles as the workspace's Profile picker lists
-  /// them, the workspace's own marked "(workspace)" (picking it, the pages follow their workspace again), a tick on the
+  /// them, the workspace's own marked "(default)" (picking it, the pages follow their workspace again), a tick on the
   /// one the page loads in (in select mode, on the one every selected page loads in), then New Profile and Manage
   /// Profiles. Not where a page can't have one (`BrowserLibrary.takesPageProfiles`), nor on the tour's practice pages.
   static func profileItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
@@ -147,7 +147,7 @@ enum TabRowMenu {
     let workspaceProfile = workspace.profileID ?? BrowserProfile.personalID
     let inUse = Set(pages.map { library.profileID(of: $0) })
     var items: [DewMenuItem] = library.profiles.map { profile in
-      let name = profile.id == workspaceProfile ? "\(profile.name) (workspace)" : profile.name
+      let name = profile.id == workspaceProfile ? "\(profile.name) (default)" : profile.name
       return .button(name, checked: inUse == [profile.id]) { app.actions.setPageProfile(profile.id, for: pages) }
     }
     items += [.divider, .button("New Profile") { app.actions.createProfile(forPages: pages) },

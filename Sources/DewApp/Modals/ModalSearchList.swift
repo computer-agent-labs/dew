@@ -1011,7 +1011,7 @@ enum ListModals {
       // workspace's own marked, the one the pages load in now saying so.
       let ids = target.tabIDs
       let options = env.context.pageProfileChoices(ids).enumerated().map { index, choice in
-        ModalOption(title: choice.isWorkspaces ? "\(choice.name) (workspace)" : choice.name, rightText: choice.isCurrent ? "Current" : nil,
+        ModalOption(title: choice.isWorkspaces ? "\(choice.name) (default)" : choice.name, rightText: choice.isCurrent ? "Current" : nil,
                     icon: .symbol("person.crop.circle"), shortcutLabels: index < 9 ? ["\(index + 1)"] : nil) {
           env.context.setPageProfile(choice.id, tabIDs: ids)
           env.context.selectedTabIDs = []
