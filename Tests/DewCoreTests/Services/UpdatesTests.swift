@@ -118,11 +118,30 @@ final class UpdatesTests: XCTestCase {
     var flow = ReadyUpdateFlow()
     flow.restartAsked()
     XCTAssertEqual(flow.card, .restarting, "the click shows at once, while the feed is read")
+    // Replacing the ready update stops its installer, and that ends Sparkle's session before the replace is done.
+    XCTAssertTrue(flow.endingSession())
+    XCTAssertEqual(flow.sessionEnded(), .byDew,
+                   "the session end isn't the ready update going: the card isn't dropped and added again under the click")
+    XCTAssertEqual(flow.card, .restarting)
     XCTAssertNil(flow.readEnded(asked: .restart, newer: "0.0.5", stillReady: false))
     XCTAssertEqual(flow.card, .downloading(version: "0.0.5"))
     XCTAssertTrue(flow.keepsCard, "the card stays while the newer build downloads")
     XCTAssertTrue(flow.ready(), "the newer build installs once it's ready")
     XCTAssertEqual(flow.card, .restarting)
+    XCTAssertEqual(flow.sessionEnded(), .bySparkle, "a session end Dew didn't cause takes the ready update")
+
+    var kept = ReadyUpdateFlow()
+    XCTAssertTrue(kept.endingSession())
+    XCTAssertFalse(kept.sessionNotEnded(), "the installer couldn't be stopped and the session goes on: the ready update stays")
+    XCTAssertEqual(kept.sessionEnded(), .bySparkle, "the installer couldn't be stopped: the session goes on as Sparkle's")
+    var gone = ReadyUpdateFlow()
+    XCTAssertTrue(gone.endingSession())
+    XCTAssertEqual(gone.sessionEnded(), .byDew)
+    XCTAssertTrue(gone.sessionNotEnded(),
+                  "the installer couldn't be stopped but its session ended meanwhile: the ready update is gone after all")
+    var stopped = ReadyUpdateFlow()
+    XCTAssertTrue(stopped.endingSession())
+    XCTAssertFalse(stopped.endingSession(), "already ending (its installer stopped): a failed replace leaves that be")
   }
 
   func testReadEndingsAnswerRestartAndCheckForUpdates() {

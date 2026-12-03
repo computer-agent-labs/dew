@@ -32,8 +32,6 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private var retryQuit: (() -> Void)?
   /// Watches the installer of an update prepared before this launch (`watchPreparedInstaller`).
   private var installerWatch: Task<Void, Never>?
-  /// The prepared update's installer stopped and its session was dismissed: check again once the session ends.
-  private var checkAfterCycle = false
   /// Builds of prepared updates dismissed although their installer's job was never seen (`watchPreparedInstaller`).
   private var dismissedUnseenBuilds: Set<String> = []
   /// The downloaded update waiting for a restart ("0.0.4"), if any.
@@ -284,7 +282,7 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
         if (seenRunning && missing > 0) || unseen {
           Self.log.notice("the prepared update's installer stopped\(unseen ? " (never seen)" : "", privacy: .public)")
           if unseen { self.dismissedUnseenBuilds.insert(build) }
-          self.checkAfterCycle = true
+          _ = self.flow.endingSession()
           self.forgetReady()
           dismiss()
           return
@@ -380,16 +378,17 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private func replaceReady(with newer: AppcastFeed.Release, keepCard: Bool) async -> Bool {
     Self.log.notice("build \(newer.build) (\(newer.version, privacy: .public)) replaces the ready update \(self.readyVersion ?? "", privacy: .public)")
     let bundleID = Bundle.main.bundleIdentifier ?? ""
-    let setHere = !checkAfterCycle
-    checkAfterCycle = true
+    let setHere = flow.endingSession()
     let failure = await Task.detached { () -> String? in
       if let failure = Self.removeInstallerJob(bundleID: bundleID) { return failure }
       Self.removeInstallerFiles(bundleID: bundleID)
       return nil
     }.value
     if let failure {
-      Self.log.notice("the ready update's installer couldn't be stopped (\(failure, privacy: .public)); keeping it")
-      if setHere { checkAfterCycle = false }
+      let ended = setHere && flow.sessionNotEnded()
+      let what = ended ? "its session ended meanwhile" : "keeping it"
+      Self.log.notice("the ready update's installer couldn't be stopped (\(failure, privacy: .public)); \(what, privacy: .public)")
+      if ended, readyVersion != nil { forgetReady() }
       return false
     }
     let dismiss = dismissPrepared
@@ -507,13 +506,14 @@ extension SparkleAppUpdater: SPUUpdaterDelegate {
   func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
     Self.log.notice("update check finished: \(error.map { String(describing: $0) } ?? "no error", privacy: .public)")
     pendingItem = nil
-    if readyVersion != nil { forgetReady() }
+    // Stopping the ready update's installer ends its session (Sparkle error 4005) while `replaceReady` is still waiting:
+    // that code forgets it and keeps the card for Restart and Check for updates.
+    let recovering = flow.sessionEnded() == .byDew
+    if readyVersion != nil && !recovering { forgetReady() }
     let code = (error as NSError?)?.code
     let failed = error != nil && ![SUError.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
       .contains { code == Int($0.rawValue) }
-    let recovering = checkAfterCycle
     if recovering {
-      checkAfterCycle = false
       retry.succeeded()
       retryLater(after: .seconds(5))
     } else if failed {

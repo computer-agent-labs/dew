@@ -83,9 +83,21 @@ public struct ReadyUpdateFlow: Equatable, Sendable {
     case check
   }
 
+  /// Who ended Sparkle's session for the ready update (`sessionEnded`).
+  public enum SessionEnd: Equatable, Sendable {
+    /// Dew did: it stopped the ready update's installer to replace it with a newer build, or that installer stopped.
+    /// The code that ended it forgets the ready update itself (keeping the card for Restart and Check for updates), and
+    /// the updater checks again soon.
+    case byDew
+    /// Sparkle did: the ready update, if any, is gone, and the card with it.
+    case bySparkle
+  }
+
   public private(set) var card = UpdateCardState.ready
   /// A newer build replaced the ready one for Restart: restart as soon as that one is ready.
   public private(set) var restartWhenReady = false
+  /// Dew is ending Sparkle's session itself (`endingSession`): its end isn't the ready update going.
+  public private(set) var dewEndsSession = false
 
   public init() {}
 
@@ -189,6 +201,27 @@ public struct ReadyUpdateFlow: Equatable, Sendable {
   /// what it showed (Update ready, or none).
   public mutating func answerSeen() {
     if card.goesByItself { card = .ready }
+  }
+
+  /// Dew is about to end Sparkle's session for the ready update (stopping its installer ends it). Returns whether this
+  /// call marked it, for `sessionNotEnded`.
+  public mutating func endingSession() -> Bool {
+    defer { dewEndsSession = true }
+    return !dewEndsSession
+  }
+
+  /// The installer couldn't be stopped. Returns whether the session ended meanwhile all the same (its installer went by
+  /// itself while Dew was stopping it): then the ready update is gone after all, though no session end forgot it.
+  public mutating func sessionNotEnded() -> Bool {
+    defer { dewEndsSession = false }
+    return !dewEndsSession
+  }
+
+  /// Sparkle's session ended. A session Dew ended (`endingSession`) can end before the code that ended it has replaced
+  /// the ready update: that code forgets it, so the card isn't dropped and added again in between.
+  public mutating func sessionEnded() -> SessionEnd {
+    defer { dewEndsSession = false }
+    return dewEndsSession ? .byDew : .bySparkle
   }
 
   /// The ready update is gone and the card with it.
