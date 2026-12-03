@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import UniformTypeIdentifiers
 
 /// A button in `StandardButtonStyle`'s look: its colour (a step lighter hovered, a mild step pressed; an interactive
 /// spring between when it animates its hover), r5, its content 10 × 8 pt in by default; held, it (or its content)
@@ -364,26 +365,38 @@ final class SplitHome: NSView {
   }
 }
 
-/// The downloads side view (Content/SideViews/SideViews.swift's `DownloadsSideView`, in AppKit), 15 pt in: "‹ Back",
-/// "Downloads" (title 3 bold) and "Clear all" (callout, secondary 60 %); then a row per download, 5 pt apart, or "No
-/// downloads yet". A row (10 pt in, the background a step lighter, r5): the file's icon (40 pt), its name (medium, struck
-/// through when cancelled, two lines), then a warning, the name Dew Agent replaced (struck through) or when it started; Open
-/// (a PDF) or Show and Undo for a finished file, Keep and ✕ (on hover) for one in progress; its 3 pt progress bar.
+/// The downloads side view, in the right panel's own look (Ask Dew's list, `SidePanelHeader`): its header (‹ Back to
+/// the side home, "Downloads" centred in the panel's title font, Clear all on the right in Back's quiet style), then a
+/// tile per download, newest first, 15 pt in and 6 pt apart as the Extensions panel's tiles, or the empty state.
+///
+/// A row is on the Extensions panel's tile (`ExtensionManagerTile.fill`, r8): the file's icon (32 pt), its name (13
+/// medium, struck through when cancelled, two lines at most) and one line under it: when it started, how much has come
+/// in while it runs, "Paused", "Cancelled", the name Dew Agent replaced (struck through), or a failure or Safe
+/// Browsing's warning in the failure colour. A running one has its 3 pt bar under the words; a flagged one's tile is
+/// tinted in the failure colour. A finished one takes the pointer: hovered, its tile brightens, and a click opens it (a
+/// PDF in a Dew page, anything else in its Mac app); its magnifying glass (the row icon button, shown on hover) shows
+/// it in Finder. Actions keep their place at rest, so nothing moves on hover (design rule S4): Undo (a renamed file),
+/// Keep and ✕ Delete (a flagged one), and a running one's ✕ shown on hover.
 @MainActor
 final class DownloadsSide: NSView {
   private let app: AppState
-  private let back = PlainButton()
+  private let back = DewAgentBackButton()
   private let title = Label(labelWithString: "Downloads")
-  private let clear = PlainButton()
+  private let clear = BasicButton(title: "Clear all", font: .systemFont(ofSize: 13))
   private let scroll = NSScrollView()
   private let list = FlippedList()
-  private let empty = Label(labelWithString: "No downloads yet")
+  private let empty = EmptyState()
   private var rows: [Int: Row] = [:]
   private var observation: StateObservation?
   /// What it shows, stored by its observation: the downloads, each as its row shows it, and the
   /// palette's colours. `layout()` and the rows read only these.
   private var entries: [(entry: DownloadEntry, shown: EntryShown)] = []
   private var colors = PaletteColors()
+
+  /// The tiles' room from the panel's edges and under the header (the Extensions panel's), and between tiles.
+  static let listInset: CGFloat = 15
+  static let listTop: CGFloat = 10
+  static let rowGap: CGFloat = 6
 
   /// A download as its row shows it.
   struct EntryShown: Equatable {
@@ -393,6 +406,8 @@ final class DownloadsSide: NSView {
     var danger: DownloadDanger
     var tidied: DownloadRename?
     var progress: Double
+    var received: Int64
+    var total: Int64
 
     @MainActor init(_ entry: DownloadEntry) {
       filename = entry.filename
@@ -401,34 +416,41 @@ final class DownloadsSide: NSView {
       danger = entry.danger
       tidied = entry.tidied
       progress = entry.progress
+      received = entry.received
+      total = entry.total
     }
 
     var isActive: Bool { state == .inProgress || state == .paused }
     var isPDF: Bool { destination?.pathExtension.lowercased() == "pdf" }
+    var isFailed: Bool { if case .failed = state { return true } else { return false } }
+    /// Safe Browsing flagged it and it waits for Keep or Delete.
+    var isFlagged: Bool { danger != .none && isActive }
     var showsBar: Bool { state == .inProgress && danger == .none }
+    /// A click on the row opens it: a PDF in a Dew page, anything else in its default Mac app.
+    var opens: Bool { state == .completed }
   }
 
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    // `HStack(spacing: 3) { Image(systemName: "chevron.left"); Text("Back") }`, `.body`, `.dewPlain`.
-    back.show(title: "Back", font: .systemFont(ofSize: 13), symbol: "chevron.left", spacing: 3, color: .labelColor)
     back.action = { [weak self] in self?.goBack() }
     back.setAccessibilityIdentifier("sideView.downloads.back")
-    // 15 pt semibold for title 3 bold: the bold system font drew "Downloads" a fifth heavier (ink 1.21).
-    title.font = .systemFont(ofSize: 15, weight: .semibold)
-    clear.show(title: "Clear all", font: .systemFont(ofSize: 12), color: NSColor.secondaryLabelColor.opacity(0.6))
+    ViewAnchors.tag(back, "sideView.downloads.back")
+    // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Extensions; the three move to the
+    // ladder together
+    title.font = SidePanelHeader.titleFont
+    title.textColor = .labelColor
+    title.lineBreakMode = .byTruncatingTail
     clear.action = { [weak self] in self?.clearAll() }
+    clear.setAccessibilityLabel("Clear all")
     clear.setAccessibilityIdentifier("sideView.downloads.clearAll")
-    empty.textColor = .secondaryLabelColor
+    ViewAnchors.tag(clear, "sideView.downloads.clearAll")
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = list
-    for view in [back, title, clear, scroll] as [NSView] { addSubview(view) }
-    // `.dewPlain`: the pointing hand.
-    list.addSubview(empty)
+    for view in [back, title, clear, scroll, empty] as [NSView] { addSubview(view) }
     take()
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in
       self?.take()
@@ -459,29 +481,49 @@ final class DownloadsSide: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   private func goBack() { app.rightPanel.sideViewType = .home }
   private func clearAll() { app.downloads.clearInactive() }
 
   override func layout() {
     super.layout()
-    let inner = bounds.insetBy(dx: 15, dy: 15)
-    // `HStack(alignment: .firstTextBaseline)`: Back, the title 8 pt after it, Clear all at the end, on one baseline.
-    let bs = back.intrinsicContentSize
+    let scale = window?.backingScaleFactor ?? 2
+    // Ask Dew's list's header (`SidePanelHeader.headerRows`): 1 pt in, Back 15 pt in, the title 15 pt down; the tiles
+    // 10 pt under the header. Its rows are as tall as with the list's icon buttons, so Back and the title don't move when
+    // the panel goes from one to the other. Clear all mirrors Back on its line; the title is centred on the panel.
+    let inner = bounds.insetBy(dx: 1, dy: 1)
+    let bs = back.fittingSize
+    let cs = clear.fittingSize
+    let font = SidePanelHeader.titleFont
+    let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
     let ts = title.intrinsicContentSize
-    let cs = clear.intrinsicContentSize
-    clear.isHidden = entries.isEmpty
-    let tb = title.firstBaselineOffsetFromTop
-    let above = max(back.baselineFromTop, tb, clear.isHidden ? 0 : clear.baselineFromTop)
-    let backY = inner.minY + above - back.baselineFromTop, titleY = inner.minY + above - tb
-    let clearY = inner.minY + above - clear.baselineFromTop
-    back.frame = CGRect(x: inner.minX, y: backY, width: bs.width, height: bs.height)
-    title.frame = CGRect(x: back.frame.maxX + 8 - 2, y: titleY, width: ts.width, height: ts.height)
-    clear.frame = CGRect(x: inner.maxX - cs.width, y: clearY, width: cs.width, height: cs.height)
-    let header = max(back.frame.maxY, title.frame.maxY, clear.isHidden ? 0 : clear.frame.maxY) - inner.minY
-    let top = inner.minY + header + 5
-    scroll.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: max(0, inner.maxY - top))
+    let titleLine = max(ceil(ts.height), line)
+    let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: bs.height, icons: SidePanelHeader.listIconsHeight)
+    let headerHeight = head.height
+    let backY = (inner.minY + head.buttonsTop + 3).rounded()
+    back.frame = CGRect(x: inner.minX + 15, y: backY, width: bs.width, height: bs.height)
+    // Only while there's something to clear (a running download stays).
+    clear.isHidden = !entries.contains { !$0.shown.isActive }
+    clear.frame = CGRect(x: inner.maxX - 15 - cs.width, y: Pixel.round(backY + (bs.height - cs.height) / 2, scale: scale),
+                         width: cs.width, height: cs.height)
+    let available = max(0, inner.width - 2 * (15 + max(bs.width, cs.width) + 8))
+    let textWidth = min(ceil(ts.width) - 4, available)
+    let tx = (inner.minX + (inner.width - textWidth) / 2).rounded(.down)
+    title.frame = CGRect(x: tx - 2, y: inner.minY + head.titleTop, width: textWidth + 4, height: titleLine)
+    // The list runs edge to edge under the header (its scroll bar at the panel's edge); the tiles sit 15 pt in.
+    let listTop = inner.minY + headerHeight
+    let below = CGRect(x: bounds.minX, y: listTop, width: bounds.width, height: max(0, bounds.maxY - listTop))
+    scroll.frame = below
+    empty.frame = below
+    empty.isHidden = !entries.isEmpty
+    scroll.isHidden = entries.isEmpty
+    let rowWidth = max(0, below.width - 2 * Self.listInset)
     var seen = Set<Int>()
-    var y: CGFloat = 0
+    var y = Self.listTop
     for (entry, shown) in entries {
       let row = rows[entry.id] ?? {
         let row = Row(app: app, entry: entry)
@@ -491,22 +533,63 @@ final class DownloadsSide: NSView {
         return row
       }()
       seen.insert(entry.id)
-      let h = row.height(width: inner.width)
-      row.frame = CGRect(x: 0, y: y, width: inner.width, height: h)
+      let h = row.height(width: rowWidth)
+      row.frame = CGRect(x: Self.listInset, y: y, width: rowWidth, height: h)
       row.needsLayout = true
-      y += h + 5
+      y += h + Self.rowGap
     }
     for (id, row) in rows where !seen.contains(id) { row.removeFromSuperview(); rows[id] = nil }
-    empty.isHidden = !entries.isEmpty
-    if entries.isEmpty {
-      let es = empty.intrinsicContentSize
-      empty.frame = CGRect(x: (inner.width - es.width) / 2, y: 30, width: es.width, height: es.height)
-      y = 30 + es.height
-    }
-    list.frame = CGRect(x: 0, y: 0, width: inner.width, height: max(y, scroll.bounds.height))
+    let listHeight = entries.isEmpty ? 0 : y - Self.rowGap + Self.listInset
+    list.frame = CGRect(x: 0, y: 0, width: below.width, height: max(listHeight, scroll.bounds.height))
   }
 
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
+
+  /// No downloads: the arrow (30 pt semibold, secondary at 60 %) and one line (13, secondary), 12 pt apart, a little
+  /// above the middle of the room under the header: the Extensions panel's empty state's piece and line.
+  final class EmptyState: NSView {
+    private let glyph = StillLayer()
+    private let line = Label(labelWithString: "No downloads yet")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(glyph)
+      line.font = .systemFont(ofSize: 13)
+      line.textColor = .secondaryLabelColor
+      addSubview(line)
+      setAccessibilityIdentifier("sideView.downloads.empty")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let scale = window?.backingScaleFactor ?? 2
+      let g = SymbolImages.image("arrow.down.circle", pointSize: 30, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.6),
+                                 appearance: effectiveAppearance, scale: scale)
+      let ls = line.intrinsicContentSize
+      let block = (g?.size.height ?? 0) + 12 + ls.height
+      var y = Pixel.round(max(30, (bounds.height - block) / 2 - 20), scale: scale)
+      if let g {
+        glyph.contents = g.image
+        glyph.contentsScale = g.scale
+        glyph.frame = CGRect(x: Pixel.round((bounds.width - g.size.width) / 2, scale: scale), y: y, width: g.size.width, height: g.size.height)
+        y += g.size.height + 12
+      }
+      let lw = min(ls.width, max(0, bounds.width - 20))
+      line.frame = CGRect(x: ((bounds.width - lw) / 2).rounded(), y: y, width: lw, height: ls.height)
+    }
+  }
 
   final class Row: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
@@ -517,25 +600,46 @@ final class DownloadsSide: NSView {
     private let icon = NSImageView()
     private let name = WrapLabel(wrappingLabelWithString: "")
     private let detail = Label(labelWithString: "")
-    private let openButton = PlainButton()
-    private let undo = PlainButton()
-    private let keep = PlainButton()
-    private let cancel = PlainButton()
+    /// Show in Finder (a finished file): the row icon button, shown on hover.
+    private let reveal = TabActionButton(symbol: "magnifyingglass")
+    /// Give a renamed file its first name back, and keep a flagged one: in Back's quiet words.
+    private let undo = BasicButton(title: "Undo", font: .systemFont(ofSize: 13))
+    private let keep = BasicButton(title: "Keep", font: .systemFont(ofSize: 13))
+    /// Cancel a running download, or delete a flagged one.
+    private let cancel = TabActionButton(symbol: "xmark")
     private let track = StillLayer()
     private let bar = StillLayer()
+    /// A flagged one's tile, tinted in the failure colour over the tile's fill.
+    private let tint = StillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
-    private var undoTip: ToolTip?
-    private var cancelTip: ToolTip?
-    private var detailTip: ToolTip?
+    private var tips: [ToolTip] = []
     /// The download as its side view's observation last stored it, and the palette's colours.
     private var shown: EntryShown
     private var colors = PaletteColors()
 
+    /// The row's padding on every side, its icon's size and the gap after it.
+    static let padding: CGFloat = 10
+    static let iconSize: CGFloat = 32
+    static let iconGap: CGFloat = 10
+    /// "120 MB", "0 KB" (not "Zero KB").
+    static let bytes: ByteCountFormatter = {
+      let formatter = ByteCountFormatter()
+      formatter.countStyle = .file
+      formatter.allowsNonnumericFormatting = false
+      return formatter
+    }()
+    /// A row icon button's square (`.tabIcon`, 25 wide), and the room between actions and before them.
+    static let actionSize: CGFloat = 25
+    static let actionGap: CGFloat = 6
+    static let wordsGap: CGFloat = 8
+
     func take(_ shown: EntryShown, colors: PaletteColors) {
       guard shown != self.shown || colors != self.colors else { return }
+      let opensChanged = shown.opens != self.shown.opens
       self.shown = shown
       self.colors = colors
+      if opensChanged { Pointer.refresh(self) }
       needsLayout = true
     }
 
@@ -545,33 +649,48 @@ final class DownloadsSide: NSView {
       shown = EntryShown(entry)
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.cornerRadius = 5
+      layer?.cornerRadius = ExtensionManagerTile.cornerRadius
       layer?.cornerCurve = .continuous
-      // `.lineLimit(2)`: a name longer than two lines ends its second in "…" ("Setup Assistant.c…"), not cut off.
+      tint.cornerRadius = ExtensionManagerTile.cornerRadius
+      tint.cornerCurve = .continuous
+      tint.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+      layer?.insertSublayer(tint, at: 0)
+      // Two lines at most: a longer name ends its second in "…" ("Setup Assistant.c…"), not cut off.
       name.maximumNumberOfLines = 2
       name.cell?.truncatesLastVisibleLine = true
       detail.lineBreakMode = .byTruncatingMiddle
-      for button in [openButton, undo, keep, cancel] { addSubview(button) }
-      openButton.action = { [weak self] in self?.openOrShow() }
+      icon.imageScaling = .scaleProportionallyUpOrDown
+      for view in [icon, name, detail, reveal, undo, keep, cancel] as [NSView] { addSubview(view) }
+      reveal.action = { [weak self] in self?.showInFinder() }
       undo.action = { [weak self] in self?.undoRename() }
       keep.action = { [weak self] in self?.keepIt() }
       cancel.action = { [weak self] in self?.cancelIt() }
-      // `Image(systemName: "multiply.circle.fill")` at the body's size, secondary.
-      cancel.show(title: nil, font: .systemFont(ofSize: 13), symbol: "multiply.circle.fill", spacing: 0, color: .secondaryLabelColor)
+      reveal.setAccessibilityLabel("Show in Finder")
+      reveal.setAccessibilityIdentifier("sideView.downloads.showInFinder")
+      undo.setAccessibilityLabel("Undo")
       undo.setAccessibilityIdentifier("sideView.downloads.undoRename")
+      keep.setAccessibilityLabel("Keep")
+      keep.setAccessibilityIdentifier("sideView.downloads.keep")
+      cancel.setAccessibilityIdentifier("sideView.downloads.cancel")
       AccessibilityFixes.setIdentifier("sideView.downloads.originalName", on: detail)
-      for view in [icon, name, detail] as [NSView] { addSubview(view) }
       for l in [track, bar] {
         l.cornerRadius = 1.5
+        l.cornerCurve = .continuous
         l.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(l)
       }
       setAccessibilityIdentifier("sideView.downloads.row")
-      undoTip = ToolTip(on: undo, app: app, text: { "Give the file its first name back" })
-      cancelTip = ToolTip(on: cancel, app: app, text: { [weak entry] in entry?.danger != DownloadDanger.none ? "Delete" : "Cancel download" })
-      detailTip = ToolTip(on: detail, app: app, text: { [weak entry] in
-        entry?.tidied.map { "Renamed by Dew Agent from \($0.original.lastPathComponent)" } ?? ""
-      })
+      ViewAnchors.tag(self, "sideView.downloads.row.\(entry.id)")
+      tips = [
+        ToolTip(on: reveal, app: app, text: { "Show in Finder" }),
+        ToolTip(on: undo, app: app, text: { "Give the file its first name back" }),
+        ToolTip(on: cancel, app: app, text: { [weak entry] in entry?.danger != DownloadDanger.none ? "Delete" : "Cancel download" }),
+        ToolTip(on: detail, app: app, text: { [weak entry] in
+          entry?.tidied.map { "Renamed by Dew Agent from \($0.original.lastPathComponent)" } ?? ""
+        }),
+      ]
+      // The pointing hand over a finished file's row: a click opens it.
+      Pointer.button(self) { [weak self] in self?.shown.opens ?? false }
     }
 
     @available(*, unavailable)
@@ -579,8 +698,10 @@ final class DownloadsSide: NSView {
 
     override var isFlipped: Bool { true }
 
-    private var isPDF: Bool { shown.isPDF }
-    private var showsBar: Bool { shown.showsBar }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
 
     func height(width: CGFloat) -> CGFloat {
       layoutRow(width: width, apply: false)
@@ -591,44 +712,59 @@ final class DownloadsSide: NSView {
       _ = layoutRow(width: bounds.width, apply: true)
     }
 
-    private func button(_ b: PlainButton, _ text: String, color: NSColor) {
-      b.show(title: text, font: .systemFont(ofSize: 12, weight: .medium), color: color)
+    /// The line under the name: what it says, in the failure colour or not, struck through or not.
+    private func detailLine() -> (text: String, failure: Bool, struck: Bool) {
+      if shown.isFlagged { return (shown.danger == .uncommon ? "Not commonly downloaded" : "May be harmful", true, false) }
+      switch shown.state {
+      case .failed:
+        // Its toast goes after a while: the row still says it, else it read as a finished file.
+        return ("Couldn't download", true, false)
+      case .cancelled:
+        return ("Cancelled", false, false)
+      case .paused:
+        return ("Paused", false, false)
+      case .inProgress:
+        guard shown.total > 0 else { return ("Downloading…", false, false) }
+        return ("\(Self.bytes.string(fromByteCount: shown.received)) of \(Self.bytes.string(fromByteCount: shown.total))", false, false)
+      case .completed:
+        if let tidied = shown.tidied { return (tidied.original.lastPathComponent, false, true) }
+        return (RelativeTimeCopy.string(for: entry.startedAt), false, false)
+      }
     }
 
     @discardableResult
     private func layoutRow(width: CGFloat, apply: Bool) -> CGFloat {
       let appearance = effectiveAppearance
-      let accent = colors.accent
-      if apply { layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance) }
-      // The trailing buttons.
-      var trailing: [PlainButton] = []
-      openButton.isHidden = true; undo.isHidden = true; keep.isHidden = true; cancel.isHidden = true
+      let scale = window?.backingScaleFactor ?? 2
+      let pad = Self.padding
+      // The actions at the row's end. Each keeps its place at rest (a hover-only one at opacity 0), so the words never
+      // move on hover.
+      var trailing: [NSView] = []
+      reveal.isHidden = true; undo.isHidden = true; keep.isHidden = true; cancel.isHidden = true
       if shown.state == .completed {
-        if shown.tidied != nil { undo.isHidden = false; button(undo, "Undo", color: .secondaryLabelColor); trailing.append(undo) }
-        openButton.isHidden = false
-        button(openButton, isPDF ? "Open" : "Show", color: hovering ? accent : .secondaryLabelColor)
-        trailing.append(openButton)
+        if shown.tidied != nil { undo.isHidden = false; trailing.append(undo) }
+        reveal.isHidden = false
+        reveal.alphaValue = hovering ? 1 : 0
+        trailing.append(reveal)
       } else if shown.isActive {
-        if shown.danger != .none { keep.isHidden = false; button(keep, "Keep", color: hovering ? accent : .secondaryLabelColor); trailing.append(keep) }
+        if shown.isFlagged { keep.isHidden = false; trailing.append(keep) }
         cancel.isHidden = false
-        cancel.alphaValue = hovering || shown.danger != .none ? 1 : 0
-        cancel.setAccessibilityLabel(shown.danger != .none ? "Delete" : "Cancel download")
+        cancel.alphaValue = hovering || shown.isFlagged ? 1 : 0
+        cancel.setAccessibilityLabel(shown.isFlagged ? "Delete" : "Cancel download")
         trailing.append(cancel)
       }
-      let inner = CGRect(x: 10, y: 10, width: max(0, width - 20), height: 0)
-      var end = inner.maxX
-      var frames: [(PlainButton, CGRect)] = []
-      for b in trailing.reversed() {
-        let s = b.intrinsicContentSize
-        end -= s.width
-        frames.append((b, CGRect(x: end, y: 0, width: s.width, height: s.height)))
-        end -= 10
+      var end = width - pad
+      var placed: [(view: NSView, x: CGFloat, size: CGSize)] = []
+      for view in trailing.reversed() {
+        let size = view is TabActionButton ? CGSize(width: Self.actionSize, height: Self.actionSize) : view.fittingSize
+        end -= size.width
+        placed.append((view, end, size))
+        end -= Self.actionGap
       }
+      let wordsEnd = placed.isEmpty ? width - pad : end + Self.actionGap - Self.wordsGap
       // The icon and the two lines.
-      let textX = inner.minX + 40 + 10
-      // The words end 10 pt before the buttons' (or the row's) end, not at it (without the 10 pt, "Quarterly
-      // report.pdf" didn't break where the reference did).
-      let textWidth = max(0, end - 10 - textX)
+      let textX = pad + Self.iconSize + Self.iconGap
+      let textWidth = max(0, wordsEnd - textX)
       let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
                                                                                  .foregroundColor: NSColor.labelColor])
       if shown.state == .cancelled {
@@ -636,80 +772,86 @@ final class DownloadsSide: NSView {
       }
       name.setIfChanged(nameText)
       let ns = name.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
-      var detailText: NSAttributedString
-      var failed = false
-      if shown.danger != .none, shown.isActive {
-        detailText = NSAttributedString(string: shown.danger == .uncommon ? "Not commonly downloaded" : "May be harmful",
-                                        attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.alert])
-      } else if case .failed = shown.state {
-        // Its toast goes after a while: the row still says it, else it read as a finished file without Show.
-        failed = true
-        detailText = NSAttributedString(string: "Couldn't download", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.alert])
-      } else if let tidied = shown.tidied {
-        detailText = NSAttributedString(string: tidied.original.lastPathComponent, attributes: [
-          .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
-          .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-        ])
-      } else {
-        detailText = NSAttributedString(string: RelativeTimeCopy.string(for: startedAt),
-                                        attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
-      }
-      // `.lineLimit(1)`: the time and the danger cut at the end ("a few seconds…"); the renamed file's first name in the
-      // middle (`.truncationMode(.middle)`). In the string's own paragraph style: an attributed string's default (word
-      // wrapping) wins over the label's mode, and the time was clipped with no ellipsis.
+      let said = detailLine()
+      // One line: the renamed file's first name cut in the middle, the rest at the end, in the string's own paragraph
+      // style (an attributed string's default, word wrapping, wins over the label's mode and clips with no ellipsis).
       let cut = NSMutableParagraphStyle()
-      cut.lineBreakMode = shown.tidied != nil && !(shown.danger != .none && shown.isActive) ? .byTruncatingMiddle : .byTruncatingTail
-      let truncated = NSMutableAttributedString(attributedString: detailText)
-      truncated.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: truncated.length))
-      detailText = truncated
-      detail.setIfChanged(detailText)
-      AccessibilityFixes.setIdentifier(failed ? "sideView.downloads.failed" : "sideView.downloads.originalName", on: detail)
+      cut.lineBreakMode = said.struck ? .byTruncatingMiddle : .byTruncatingTail
+      var attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 13), .paragraphStyle: cut,
+        .foregroundColor: said.failure ? NSColor.alert : NSColor.secondaryLabelColor,
+      ]
+      if said.struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+      detail.setIfChanged(NSAttributedString(string: said.text, attributes: attributes))
+      AccessibilityFixes.setIdentifier(shown.isFailed ? "sideView.downloads.failed" : "sideView.downloads.originalName", on: detail)
       let ds = detail.intrinsicContentSize
-      let textHeight = ns.height + ds.height
-      let rowHeight = max(40, textHeight)
-      var height = inner.minY + rowHeight
-      if showsBar { height += 8 + 3 }
-      height += 10
+      let words = ns.height + ds.height
+      let block = words + (shown.showsBar ? 6 + 3 : 0)
+      let content = max(Self.iconSize, block)
+      let height = pad + content + pad
       guard apply else { return height }
-      let rowMid = inner.minY + rowHeight / 2
-      let slot = CGRect(x: inner.minX, y: rowMid - 20, width: 40, height: 40)
-      let scale = window?.backingScaleFactor ?? 2
-      if let path = shown.destination?.path {
-        icon.image = NSWorkspace.shared.icon(forFile: path)
-        icon.contentTintColor = nil
-        icon.imageScaling = .scaleAxesIndependently
+      // The Extensions panel's tile, brighter while a finished one is hovered; a flagged one tinted over it.
+      let fill = ExtensionManagerTile.fill(on: colors.background, hovered: shown.opens && hovering)
+      layer?.backgroundColor = fill.cgColor(in: appearance)
+      tint.isHidden = !shown.isFlagged
+      if shown.isFlagged {
+        tint.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        tint.backgroundColor = NSColor.alert.opacity(0.12).cgColor(in: appearance)
+      }
+      let mid = pad + content / 2
+      let textTop = Pixel.round(mid - block / 2, scale: scale)
+      // The icon and the actions on the words' middle (design rule S6), not on the words and a running one's bar.
+      let wordsMid = textTop + words / 2
+      let slot = CGRect(x: pad, y: wordsMid - Self.iconSize / 2, width: Self.iconSize, height: Self.iconSize)
+      if let destination = shown.destination {
+        icon.image = fileIcon(destination)
         icon.frame = slot
-      } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: 40, color: .secondaryLabelColor, appearance: appearance,
-                                               scale: scale) {
-        // The symbol at the point size whose image is the slot's 40 pt, at its own size on whole pixels: not AppKit's
-        // default-size symbol stretched to the slot.
+      } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: Self.iconSize - 4, color: .secondaryLabelColor,
+                                               appearance: appearance, scale: scale) {
         icon.image = NSImage(cgImage: arrow.image, size: arrow.size)
-        icon.contentTintColor = nil
-        icon.imageScaling = .scaleNone
         icon.frame = Pixel.centred(arrow.size, on: CGPoint(x: slot.midX, y: slot.midY), scale: scale)
       }
-      let textTop = rowMid - textHeight / 2
       name.frame = CGRect(x: textX - 2, y: textTop, width: textWidth + 4, height: ns.height)
       detail.frame = CGRect(x: textX - 2, y: textTop + ns.height, width: min(ds.width, textWidth + 4), height: ds.height)
-      for (b, f) in frames { b.frame = CGRect(x: f.minX, y: rowMid - f.height / 2, width: f.width, height: f.height) }
-      track.isHidden = !showsBar
-      bar.isHidden = !showsBar
-      if showsBar {
-        let y = inner.minY + rowHeight + 8
-        track.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: 3)
-        track.backgroundColor = colors.background.cgColor(in: appearance)
-        bar.frame = CGRect(x: inner.minX, y: y, width: inner.width * max(0, min(1, shown.progress)), height: 3)
-        bar.backgroundColor = accent.cgColor(in: appearance)
+      for (view, x, size) in placed {
+        view.frame = CGRect(x: x, y: Pixel.round(wordsMid - size.height / 2, scale: scale), width: size.width, height: size.height)
+      }
+      track.isHidden = !shown.showsBar
+      bar.isHidden = !shown.showsBar
+      if shown.showsBar {
+        let y = textTop + words + 6
+        let barWidth = max(0, width - pad - textX)
+        track.frame = CGRect(x: textX, y: y, width: barWidth, height: 3)
+        track.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+        bar.frame = CGRect(x: textX, y: y, width: barWidth * max(0, min(1, shown.progress)), height: 3)
+        bar.backgroundColor = colors.accent.cgColor(in: appearance)
       }
       return height
     }
 
-    /// When it started (a `let`: nothing to observe).
-    private var startedAt: Date { entry.startedAt }
+    /// The file's own icon once it's on disk; before that (running, failed, cancelled) its kind's, from its extension.
+    /// Looked up again only when the file or its state changes, not on every progress tick.
+    private func fileIcon(_ url: URL) -> NSImage {
+      let key = "\(url.path)|\(shown.state)"
+      if let cachedIcon, cachedIcon.key == key { return cachedIcon.image }
+      let image: NSImage
+      if FileManager.default.fileExists(atPath: url.path) {
+        image = NSWorkspace.shared.icon(forFile: url.path)
+      } else {
+        image = NSWorkspace.shared.icon(for: UTType(filenameExtension: url.pathExtension) ?? .data)
+      }
+      cachedIcon = (key, image)
+      return image
+    }
+    private var cachedIcon: (key: String, image: NSImage)?
 
-    private func openOrShow() {
+    private func openIt() {
       guard entry.state == .completed else { return }
-      app.effects.openOrShow(entry, isPDF: isPDF)
+      app.effects.open(entry, isPDF: shown.isPDF)
+    }
+    private func showInFinder() {
+      guard entry.state == .completed else { return }
+      app.effects.reveal(entry)
     }
     private func undoRename() { app.effects.undoTidy(entry) }
     private func keepIt() { app.effects.keepDownload(entry) }
@@ -728,124 +870,46 @@ final class DownloadsSide: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-    // Pointer action: none — a button
+    // Pointer action: none — a button: the row takes the press, and opens on its release
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { openOrShow() }
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { openIt() }
     }
-  }
-}
 
-/// A plain button with a text (and/or symbol) label: no padding, no bezel, the symbol and the title `spacing` apart,
-/// the pointing hand while enabled. A borderless NSButton put its own margins round the title (Downloads' "Back" sat
-/// 4 pt right, its title 7 pt; "Clear all" and "Show" 2 pt left and 1 up).
-@MainActor
-final class PlainButton: NSView {
-  /// The first click into a window that isn't key (or with Dew behind) presses it.
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  var action: (() -> Void)?
-  var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
-  private let label = Label(labelWithString: "")
-  private let glyph = StillLayer()
-  private var symbol: String?
-  private var spacing: CGFloat = 0
-  private var color: NSColor = .labelColor
-  private var drawnFor: (String, CGFloat, CGFloat, String)?
+    // MARK: Accessibility
 
-  init() {
-    super.init(frame: .zero)
-    wantsLayer = true
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(glyph)
-    addSubview(label)
-    label.isHidden = true
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
-    Pointer.button(self) { [weak self] in self?.isEnabled ?? false }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  /// Its look; set only what changed (a title set again lays the row out again).
-  func show(title: String?, font: NSFont, symbol: String? = nil, spacing: CGFloat = 0, color: NSColor) {
-    let titleChanged = label.stringValue != (title ?? "") || label.font != font || label.isHidden != (title == nil)
-    if titleChanged {
-      label.stringValue = title ?? ""
-      label.font = font
-      label.isHidden = title == nil
-      invalidateIntrinsicContentSize()
+    /// To VoiceOver, one element named by the file and its line ("Fonts.dmg, Couldn't download"): a button that opens
+    /// it once it has finished. Its icon and words aren't elements of their own; Undo, Keep and a flagged one's Delete
+    /// are its children. Show in Finder and a running one's Cancel, drawn only on hover, are its actions.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { shown.opens ? .button : .group }
+    override func accessibilityLabel() -> String? { [shown.filename, detailLine().text].filter { !$0.isEmpty }.joined(separator: ", ") }
+    override func accessibilityChildren() -> [Any]? {
+      (super.accessibilityChildren() ?? []).filter { child in ![icon, name, detail].contains { AccessibilityFixes.stands(child, for: $0) } }
     }
-    if label.textColor != color { label.textColor = color }
-    if self.symbol != symbol || self.spacing != spacing || self.color != color {
-      self.symbol = symbol
-      self.spacing = spacing
-      self.color = color
-      invalidateIntrinsicContentSize()
-      needsLayout = true
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+      if shown.opens {
+        return [NSAccessibilityCustomAction(name: "Show in Finder") { [weak self] in
+          guard let self else { return false }
+          self.showInFinder()
+          return true
+        }]
+      }
+      if shown.isActive, !shown.isFlagged {
+        return [NSAccessibilityCustomAction(name: "Cancel download") { [weak self] in
+          guard let self else { return false }
+          self.cancelIt()
+          return true
+        }]
+      }
+      return nil
     }
-    setAccessibilityLabel(title ?? accessibilityLabel())
-  }
-
-  private func symbolImage() -> SymbolImages.Rendered? {
-    symbol.flatMap { SymbolImages.image($0, pointSize: label.font?.pointSize ?? 13, color: color, appearance: effectiveAppearance,
-                                       scale: window?.backingScaleFactor ?? 2) }
-  }
-
-  override var intrinsicContentSize: NSSize {
-    let g = symbolImage()?.size ?? .zero
-    let l = label.isHidden ? .zero : label.intrinsicContentSize
-    let text = label.isHidden ? 0 : l.width - 4
-    let width = g.width + (g.width > 0 && !label.isHidden ? spacing : 0) + text
-    return NSSize(width: ceil(width), height: ceil(max(g.height, l.height)))
-  }
-
-  /// Its title's first baseline from its top (an HStack's `.firstTextBaseline`); a symbol alone: its bottom.
-  var baselineFromTop: CGFloat {
-    let size = intrinsicContentSize
-    guard !label.isHidden else { return size.height }
-    return (size.height - label.intrinsicContentSize.height) / 2 + label.firstBaselineOffsetFromTop
-  }
-
-  override func layout() {
-    super.layout()
-    var x: CGFloat = 0
-    if let g = symbolImage() {
-      glyph.isHidden = false
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
-      glyph.frame = Pixel.origin(CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height),
-                                     scale: window?.backingScaleFactor ?? 2)
-      x = g.size.width + (label.isHidden ? 0 : spacing)
-    } else {
-      glyph.isHidden = true
+    override func accessibilityPerformPress() -> Bool {
+      guard shown.opens else { return false }
+      openIt()
+      return true
     }
-    if !label.isHidden {
-      let l = label.intrinsicContentSize
-      label.frame = CGRect(x: x - 2, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
-    }
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
-  // Pointer action: none — a button
-  override func mouseUp(with event: NSEvent) {
-    guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-    action?()
-  }
-
-  override func accessibilityPerformPress() -> Bool {
-    guard isEnabled else { return false }
-    action?()
-    return true
   }
 }
 

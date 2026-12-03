@@ -1340,6 +1340,10 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     }
   }
 
+  /// The tile's look, which Downloads' rows share: r8, the panel colour a step up at 40 %, 80 % while hovered.
+  static let cornerRadius: CGFloat = 8
+  static func fill(on background: NSColor, hovered: Bool) -> NSColor { background.highlighted(.low).opacity(hovered ? 0.8 : 0.4) }
+
   private struct Look: Equatable {
     var pinned = false
     var background: NSColor = .staticBackground
@@ -1358,7 +1362,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     super.init(frame: .zero)
     wantsLayer = true
     name.cell?.truncatesLastVisibleLine = true
-    layer?.cornerRadius = 8
+    layer?.cornerRadius = Self.cornerRadius
     layer?.cornerCurve = .continuous
     for view in [icon, name, needs] as [NSView] { addSubview(view) }
     needs.isHidden = !info.needsPermissionApproval
@@ -1434,7 +1438,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let fill = look.background.highlighted(.low).opacity(hovered ? 0.8 : 0.4)
+    let fill = Self.fill(on: look.background, hovered: hovered)
     layer?.backgroundColor = Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
     needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
     // Top down, the room left under them (`Spacer(minLength: 0)` last).

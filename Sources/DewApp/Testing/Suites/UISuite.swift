@@ -1612,6 +1612,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The top bar's downloads glyph takes progress 4 times a second (UIDownloadsGlyphTests.swift)
       addDownloadsGlyphTests(s)
+      // MARK: The right panel's Downloads: Clear all, a finished row, Back (UIDownloadsPanelTests.swift)
+      addDownloadsPanelTests(s)
       // MARK: Tips: hints as toasts and card models, the tour in the Playground; run with --hints (UIHintsTests.swift)
       addHintsTests(s)
 

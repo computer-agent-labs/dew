@@ -1327,7 +1327,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.toasts.post(Toast(id: id + ".done", title: "Download complete!", text: entry.filename, icon: "arrow.down.circle.fill",
                             iconColorRole: .success,
                             action: Toast.Action(title: isPDF ? "Open PDF" : "Show in Finder") { [weak self, weak entry] in
-        if let entry { self?.openOrShow(entry, isPDF: isPDF) }
+        if let entry { if isPDF { self?.open(entry, isPDF: true) } else { self?.reveal(entry) } }
       }))
       if !entry.tidyAsked {
         entry.tidyAsked = true
@@ -1402,16 +1402,27 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     downloadToastThrottles.removeValue(forKey: id)?.trailing?.cancel()
   }
 
-  /// A finished download's file, where it is now: a PDF opens in a page of the current workspace (and keeps its name from
-  /// then on), anything else shows in Finder.
-  func openOrShow(_ entry: DownloadEntry, isPDF: Bool) {
+  /// Opens a file in its default Mac app (a download's row); tests swap it so no app opens.
+  var openFileInApp: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
+  /// Shows a file in Finder (a download's magnifier); tests swap it so Finder stays put.
+  var revealFileInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
+  /// Opens a finished download's file where it is now: a PDF in a page of the current workspace (and it
+  /// keeps its name from then on), anything else in its default Mac app.
+  func open(_ entry: DownloadEntry, isPDF: Bool) {
     guard let destination = entry.destination else { return }
     if isPDF, let ws = app.currentWorkspace {
       entry.openedInDew = true
       app.actions.createTab(in: ws, url: destination, switchToTab: true, parent: ws.primaryTab)
     } else {
-      NSWorkspace.shared.activateFileViewerSelecting([destination])
+      openFileInApp(destination)
     }
+  }
+
+  /// Shows a finished download's file in Finder, where it is now.
+  func reveal(_ entry: DownloadEntry) {
+    guard let destination = entry.destination else { return }
+    revealFileInFinder(destination)
   }
 
   // MARK: Tidy Downloads (`DownloadExtras`)
@@ -1428,7 +1439,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                             if let entry { self?.undoTidy(entry) }
                           },
                           secondaryAction: Toast.Action(title: isPDF ? "Open PDF" : "Show in Finder") { [weak self, weak entry] in
-                            if let entry { self?.openOrShow(entry, isPDF: isPDF) }
+                            if let entry { if isPDF { self?.open(entry, isPDF: true) } else { self?.reveal(entry) } }
                           }))
   }
 
