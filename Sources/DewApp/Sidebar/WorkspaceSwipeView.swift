@@ -259,6 +259,20 @@ final class WorkspaceSwipeView: NSView {
   var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
   /// The workspace whose preview waits `k` columns from the current one (tests).
   func debugPreviewID(at k: Int) -> UUID? { offsets.first { $0.value == k }?.key }
+  /// Test only: whether the line of the preview waiting `k` columns from the current one starts with the pin (nil
+  /// without that preview, or with no line laid out in it). The previews' views take no anchors (`previewIdentifier`).
+  func debugPreviewLineHasPin(at k: Int) -> Bool? {
+    guard let id = offsets.first(where: { $0.value == k })?.key, let preview = previews[id] else { return nil }
+    func lines(_ view: NSView) -> [WorkspaceColumnPreview.ActionsPreview] {
+      view.subviews.flatMap { sub -> [WorkspaceColumnPreview.ActionsPreview] in
+        guard !sub.isHidden else { return [] }
+        return (sub as? WorkspaceColumnPreview.ActionsPreview).map { [$0] } ?? lines(sub)
+      }
+    }
+    preview.layoutSubtreeIfNeeded()
+    let found = lines(preview)
+    return found.isEmpty ? nil : found.contains(where: \.startsWithPinForTesting)
+  }
 
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
@@ -1020,8 +1034,11 @@ final class WorkspaceColumnPreview: NSView {
       var showsTidy = false
       var canTidy = false
       var canClear = false
+      /// Pinned pages above the line: it starts with the pin, as the list's does (`WorkspaceActions`' `pagesAbove`).
+      var pagesAbove = false
       init() {}
       @MainActor init(_ app: AppState, _ workspace: Workspace) {
+        pagesAbove = app.preferences.pinnedSectionEnabled && PinnedSection.isShown(in: workspace)
         // Junk drawer's broom is Organize.
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
@@ -1039,16 +1056,21 @@ final class WorkspaceColumnPreview: NSView {
     }
     private let hairline = StillLayer()
     private let broom = StillLayer()
+    /// `PinLineMark`'s pin, drawn only.
+    private let pin = StillLayer()
     private let clear = Label(labelWithString: "Clear")
+    /// Test only: the line was laid out starting with the pin.
+    var startsWithPinForTesting: Bool { hasInfo && !pin.isHidden }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      for l in [hairline, broom] {
+      for l in [hairline, broom, pin] {
         l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "opacity": NSNull(),
                      "backgroundColor": NSNull()]
         layer?.addSublayer(l)
       }
+      pin.isHidden = true
       clear.font = .systemFont(ofSize: 12, weight: .medium)
       addSubview(clear)
     }
@@ -1092,7 +1114,17 @@ final class WorkspaceColumnPreview: NSView {
       // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the
       // buttons. Its edges on whole window pixels: at 1x the half point rounds to nothing and the
       // preview shows no line (unrounded it drew a faint line over two pixel rows), at 2x one pixel.
-      let start = Metrics.tabContentInset - 7 + 7
+      var start = Metrics.tabContentInset - 7 + 7
+      // With pinned pages above it, the pin first (`PinLineMark`: 11 pt medium, primary at 65 %, centred in a favicon's
+      // box 7 pt in), the line 6 pt after it.
+      pin.isHidden = !info.pagesAbove
+      if info.pagesAbove,
+         let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance, scale: scale) {
+        image.apply(to: pin)
+        pin.bounds = CGRect(origin: .zero, size: image.size)
+        pin.position = CGPoint(x: start + Metrics.faviconSize / 2, y: bounds.midY)
+        start += Metrics.faviconSize + 6
+      }
       hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
       let line = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
       if let edges = Pixel.swiftUIEdges(line, in: self) {

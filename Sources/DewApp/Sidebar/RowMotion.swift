@@ -82,6 +82,15 @@ final class PinToggle: TabActionButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Its row shows another page: the next draw shows that page's face at once, with no crossfade from the last one's
+  /// (a reused row turning an unpinned page's outline into a pinned page's filled pin), and a crossfade still running
+  /// ends now.
+  func forgetShown() {
+    shown = nil
+    for layer in [filled, outline, pinFaces] { layer.removeAllAnimations() }
+    needsLayout = true
+  }
+
   override func drawGlyph(lit hovered: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
     let fill: CGFloat = isOn ? (hovered ? 0.6 : 1) : (hovered ? 0.4 : 0)
     var change: Animation?

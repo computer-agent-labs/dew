@@ -1417,6 +1417,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarClassicSwitchTests(s)
       // MARK: A workspace switch gives the rows in view their new rows in place (UISidebarSwitchRowsTests.swift)
       addSidebarSwitchRowsTests(s)
+      // MARK: A workspace switch draws the pinned pages and Favorites as they end up (UISidebarSwitchFlickerTests.swift)
+      addSidebarSwitchFlickerTests(s)
       addSidebarListGeometryTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)

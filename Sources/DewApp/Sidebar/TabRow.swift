@@ -797,6 +797,9 @@ final class TabRow: NSView {
         ViewAnchors.untag(button, id: frameID)
       }
     }
+    // The pin at half on a row that isn't active (`PinToggle`'s opacity), easing 0.1 s. A pin that comes on starts at
+    // it: shown at full first, the pins a switch brings back to rows went from dark to half over its first frames.
+    let pinOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
     for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -814,7 +817,7 @@ final class TabRow: NSView {
         if button === audioButton || button === shareButton || button === miniButton {
           scale(button, in: shown, animation: animation)
         } else {
-          LayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
+          LayerMotion.set(button.layer!, "opacity", to: shown ? (button === pinButton ? pinOpacity : 1) : 0, animation: animation)
           LayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
         }
         if !shown {
@@ -834,8 +837,6 @@ final class TabRow: NSView {
       guard let button else { continue }
       if pair, shownActions[ObjectIdentifier(button)] == true { ViewAnchors.tag(button, id) } else { ViewAnchors.untag(button, id: id) }
     }
-    // The pin at half on a row that isn't active (`PinToggle`'s opacity), easing 0.1 s.
-    let pinOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
     if let pinButton, shownActions[ObjectIdentifier(pinButton)] == true {
       LayerMotion.set(pinButton.layer!, "opacity", to: pinOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
@@ -1109,6 +1110,7 @@ final class TabRow: NSView {
     caretOpen = nil
     chevronOpen = nil
     titleBrightness = nil
+    forgetTitleHighlight()
     backAfterShown = nil
     if titleShimmering, let mask = titleShimmer {
       titleShimmering = false
@@ -1854,12 +1856,23 @@ final class TabRow: NSView {
     caretOpen = nil
     chevronOpen = nil
     titleBrightness = nil
+    forgetTitleHighlight()
     backAfterShown = nil
     faviconActive = nil
     endLeaving()
     shownFace = nil
     drawsAsIs = true
     needsLayout = true
+  }
+
+  /// Whether the title was drawn as the page in front, and the pin's face, forgotten: the next layout draws the title
+  /// and the pin as they are, with no crossfade from what the row showed before (another page's title, an unpinned
+  /// page's outline). A fade still running from before ends now.
+  private func forgetTitleHighlight() {
+    titleHighlighted = nil
+    title.layer?.removeAnimation(forKey: "dew.title.dim")
+    count?.layer?.removeAnimation(forKey: "dew.title.dim")
+    pinButton?.forgetShown()
   }
 
   /// The next layout is drawn as it is (`drawNextAsIs`).
