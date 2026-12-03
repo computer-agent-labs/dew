@@ -255,6 +255,11 @@ final class WorkspaceSwipeView: NSView {
     return Double(differing) / Double(max(1, w * h))
   }
 
+  /// Test only: the rows `id`'s preview shows, and whether it draws an empty drop area; nil without a preview.
+  func debugPreviewRows(of id: UUID) -> (rows: [SidebarRow], drawsEmptyArea: Bool)? {
+    previews[id].map { ($0.rowsForTesting, $0.drawsEmptyAreaForTesting) }
+  }
+
   /// The current workspace's own preview is built, parked behind the real column (tests).
   var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
   /// The workspace whose preview waits `k` columns from the current one (tests).
@@ -753,6 +758,9 @@ final class WorkspaceColumnPreview: NSView {
   }
 
   private var rowsBuilt: [SidebarRow] = []
+  /// Test only (`debugPreviewRows`).
+  var rowsForTesting: [SidebarRow] { rowsBuilt }
+  var drawsEmptyAreaForTesting: Bool { rows.contains { $0 is EmptyDropArea } }
 
   /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {

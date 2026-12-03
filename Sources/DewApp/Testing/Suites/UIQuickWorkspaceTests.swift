@@ -239,6 +239,90 @@ extension UISuites {
       ctx.expect(quick.primaryTab === kept && !commands.e2eIsCommandBarOpen, "on its page, with no Lazy Search")
     }
 
+    // The swipe's previews (`WorkspaceColumnPreview`): an empty Quick's drop area, which says what it's for, is in its
+    // preview as in its list, so nothing comes in as the list takes over; and Quick's column, left with its unused New
+    // Page (Q's, the tile's), keeps that page's row while it slides away, though the switch has taken the page (a swipe
+    // caught on its way switches with the column on screen).
+    s.test("Quick: a swipe's preview of an empty Quick has its drop area, and Quick left mid-swipe keeps its New Page",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let home = try await ctx.workspace(d, "Beside Quick", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      for page in quick.tabs { app.actions.removingTab(page, userInitiated: false, canUndo: false) }
+      try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
+      let list = app.library.visibleWorkspacesInThisWindow
+      let q = try ctx.unwrap(list.firstIndex(of: quick), "Quick in the row")
+      let beside = try ctx.unwrap(q > 0 ? list[q - 1] : list.indices.contains(q + 1) ? list[q + 1] : nil, "a workspace beside Quick")
+      // + is toward the previous workspace, − the next.
+      let toQuick: CGFloat = list.firstIndex(of: beside)! < q ? -1 : 1
+      @MainActor func settled(_ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 5) {
+          !row.swipe.isActive && row.swipe.view?.isCovered == false && row.swipe.view?.previewsSettledForTesting == true
+        }
+      }
+      @MainActor func hasEmptyArea(_ rows: [SidebarRow]) -> Bool {
+        rows.contains { if case .emptyDropArea = $0.kind { return true } else { return false } }
+      }
+
+      // An empty Quick, swiped onto: its preview shows the drop area its list shows, at the list's height.
+      app.actions.goToWorkspace(beside)
+      try await settled("beside Quick, its previews built")
+      let toward = try ctx.unwrap(row.debugBeginSwipe(), "a swipe toward Quick")
+      for (i, amount) in ([0.25, 0.5, 0.75] as [CGFloat]).enumerated() {
+        row.debugSwipe(toward, amount: toQuick * amount)
+        await ctx.sleep(0.3)
+        ctx.capture(w, "into-empty-quick-f\(i).png")
+      }
+      let arriving = try ctx.unwrap(row.swipe.view?.debugPreviewRows(of: quick.id), "Quick's preview")
+      ctx.expect(hasEmptyArea(arriving.rows) && arriving.drawsEmptyArea, "the preview draws empty Quick's drop area")
+      row.debugSwipe(toward, amount: toQuick, complete: true)
+      try await settled("landed on Quick")
+      ctx.capture(w, "into-empty-quick-f3-landed.png")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "into-empty-quick-f4-later.png")
+      ctx.expect(app.currentWorkspace === quick && quick.tabs.isEmpty, "on an empty Quick, with no page made")
+      let mismatch = try ctx.unwrap(row.swipe.view?.debugPreviewMismatch(height: 300), "Quick's parked preview against its list")
+      ctx.log("empty Quick: preview vs list \(String(format: "%.2f", mismatch * 100)) % of pixels differ")
+      ctx.expect(mismatch < 0.02, "the preview looks like the list (\(String(format: "%.2f", mismatch * 100)) % differ)")
+
+      // Quick with its unused New Page (Q's), left by a swipe caught on its way: the switch takes the page, and the column
+      // sliding out keeps its row, no drop area.
+      let page = try ctx.unwrap(app.actions.openQuick(), "Q's New Page")
+      ctx.onCleanup { if !page.liveState.pendingDeletion { app.actions.removingTab(page, userInitiated: false, canUndo: false) } }
+      try await settled("Quick's New Page in its parked preview")
+      await ctx.sleep(0.6)
+      let parked = try ctx.unwrap(row.swipe.view?.debugPreviewRows(of: quick.id), "Quick's parked preview")
+      ctx.expect(!hasEmptyArea(parked.rows), "Quick with its New Page: no drop area in its preview")
+      ctx.capture(w, "leaving-quick-f0.png")
+      let away = try ctx.unwrap(row.debugBeginSwipe(), "a swipe away from Quick")
+      for step in 1...4 {
+        row.debugSwipe(away, amount: -toQuick * CGFloat(step) / 10)
+        await ctx.sleep(0.012)
+      }
+      row.debugSwipe(away, amount: -toQuick * 0.4, ended: true)
+      await ctx.sleep(0.06)
+      let caught = try ctx.unwrap(row.debugBeginSwipe(), "a swipe catching it on its way")
+      ctx.expect(app.currentWorkspace === beside, "caught on its way, it switched to the workspace beside Quick")
+      ctx.expect(quick.tabs.isEmpty, "the switch took Quick's unused New Page")
+      // Held with Quick's column part way in view, as it slides away.
+      for (i, shown) in ([0.7, 0.5, 0.3] as [CGFloat]).enumerated() {
+        row.debugSwipe(caught, amount: toQuick * shown)
+        await ctx.sleep(0.3)
+        ctx.capture(w, "leaving-quick-f\(i + 1).png")
+        let leaving = try ctx.unwrap(row.swipe.view?.debugPreviewRows(of: quick.id), "Quick's column sliding away")
+        ctx.expect(!hasEmptyArea(leaving.rows), "step \(i + 1): Quick's column sliding away shows no drop area")
+      }
+      row.debugSwipe(caught, amount: 0, complete: true)
+      try await settled("the caught swipe landed beside Quick")
+      ctx.capture(w, "leaving-quick-f4-landed.png")
+      let after = try ctx.unwrap(row.swipe.view?.debugPreviewRows(of: quick.id), "Quick's preview, off screen")
+      ctx.expect(hasEmptyArea(after.rows), "off screen again, Quick's preview shows it empty")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
