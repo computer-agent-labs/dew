@@ -44,6 +44,8 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(summary.workspaces, 1)
     XCTAssertEqual(summary.archivedWorkspaces, 1)
     XCTAssertEqual(summary.tabs, 3)
+    XCTAssertEqual(summary.pinnedPages, 1)
+    XCTAssertEqual(summary.sidePages, 1)
     XCTAssertEqual(summary.historyItems, 1)
     XCTAssertEqual(summary.pagePreferences, 1)
     let ws = try XCTUnwrap(library.workspaces.first)
@@ -63,6 +65,39 @@ final class LegacyImportServiceTests: XCTestCase {
     let again = try service.apply(s)
     XCTAssertTrue(again.alreadyImported)
     XCTAssertEqual(library.allTabs.count, 3)
+  }
+
+  /// Setup's rows tick SigmaOS's parts apart: history alone brings no workspace, page or site setting, and leaves the
+  /// store unmarked, so the workspaces still come with a later import; the counts before match what the merge brings.
+  func testPartsBringOnlyWhatIsTickedAndOnlyAllOfItMarksTheStore() throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let service = LegacyImportService(library: library, database: db)
+    var s = snapshot()
+    let tag = LegacyTag(id: UUID(), name: "Read", color: "red")
+    s.tags = [tag]
+    s.history[0].tagIDs = [tag.id]
+    let counts = SigmaOSImportCounts(s)
+    XCTAssertEqual([counts.workspaces, counts.pages, counts.pinnedPages, counts.sidePages, counts.tags, counts.historyItems],
+                   [2, 3, 1, 1, 1, 1])
+
+    let history = try service.apply(s, parts: .history)
+    XCTAssertEqual(history.historyItems, 1)
+    XCTAssertEqual(history.workspaces + history.tabs + history.pagePreferences + history.shelves, 0)
+    XCTAssertTrue(library.workspaces.isEmpty)
+    XCTAssertTrue(library.shelves.isEmpty)
+    XCTAssertTrue(library.pagePreferences.isEmpty, "no site settings")
+    XCTAssertNil(try db.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyImportMarker) })
+
+    let rest = try service.apply(s, parts: [.workspaces, .tags])
+    XCTAssertFalse(rest.alreadyImported)
+    XCTAssertEqual([rest.workspaces + rest.archivedWorkspaces, rest.tabs, rest.pinnedPages, rest.sidePages, rest.shelves],
+                   [counts.workspaces, counts.pages, counts.pinnedPages, counts.sidePages, counts.tags])
+    XCTAssertEqual(rest.historyItems, 0, "history isn't brought twice")
+    XCTAssertEqual(library.shelves.map(\.title), ["Read"])
+
+    try service.apply(s)
+    XCTAssertTrue(try service.apply(s).alreadyImported, "only a whole import marks the store")
   }
 
   func testSharedWithMePagesGoToTheTopOfJunkDrawerAndRestoreTheCurrentWorkspace() throws {

@@ -282,6 +282,10 @@ public struct BrowserImporter: Sendable {
         payload.session = Self.windowWorkspaces(browser: browser, windows: try OrionImportReader.session(profile: profile.directory))
       case .cookies, .passwords, .extensions: throw BrowserImportError.unsupported
       }
+
+    // Read and merged on its own (`SigmaOSImportScanner`, `LegacyImportService`), never through here.
+    case .sigmaOS:
+      throw BrowserImportError.unsupported
     }
   }
 
@@ -478,6 +482,8 @@ public struct BrowserImportScan: Sendable, Equatable {
   /// Chrome-like and Firefox: the windows as the workspaces they'd become (pinned tabs pinned, tab groups folders, a
   /// split view's second page a side page), for What comes over's rows.
   public var windows: [ImportedSessionWorkspace]?
+  /// SigmaOS: what its store holds, by the rows Setup shows (`SigmaOSImportScanner`).
+  public var sigmaOS: SigmaOSImportCounts?
   /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
   public var blocked = false
   /// The files macOS turned down while counting (their paths), by the kind each holds: the import's panel may go on the

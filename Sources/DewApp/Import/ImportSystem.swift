@@ -17,7 +17,6 @@ import DewCore
 /// ```
 /// let importer = ImportSystem(commands: commandSystem, library: app.library, database: app.database, engine: engine)
 /// importer.onImportApplied = { _ in Task { await app.historyIndex.load(from: app.historyStore); app.refreshDisplayedTabs(immediately: true) } }
-/// importer.importLegacySigmaOS = { LegacyImportFlow.run(app: app) }
 /// importer.savePasswords = { await passwords.importRows($0) }
 /// ```
 /// and call `presentImport()` from a menu item ("Import from Browser"). The command bar's "Migrate browser" /
@@ -67,8 +66,17 @@ final class ImportSystem {
 
   /// Called after an import changed the library / history / shelves: reload the history index, refresh the sidebar.
   @ObservationIgnored var onImportApplied: (BrowserImportSummary) -> Void = { _ in }
-  /// "SigmaOS" tile in the browser grid (hidden when nil).
-  @ObservationIgnored var importLegacySigmaOS: (() -> Void)?
+  /// SigmaOS listed from this Mac's real home (`ImportBrowser.sigmaOS`): off for a dev copy or test run, which never
+  /// read the real SigmaOS. A fixture home lists it whenever its store is there.
+  @ObservationIgnored var offersSigmaOS = true
+  /// SigmaOS's saved passwords (`SigmaOSPasswordImportFlow`): how many there are (no Touch ID, nil when unknown), and
+  /// bringing them over (Touch ID first). Nil: SigmaOS's import has no passwords to count.
+  @ObservationIgnored var countSigmaOSPasswords: (@MainActor () async -> Int?)?
+  @ObservationIgnored var bringOverSigmaOSPasswords: (@MainActor () async -> SigmaOSPasswordImportFlow.ImportOutcome)?
+  /// Reads SigmaOS's store off the main actor (E2E: a store built in code, read the same way past macOS's check).
+  @ObservationIgnored var readSigmaOS: @Sendable (BrowserImportLocator) -> SigmaOSImportScanner.Result = {
+    SigmaOSImportScanner(locator: $0).scan()
+  }
   /// Saves imported logins to Dew Keychain (`PasswordsSystem.importRows`); returns how many were saved.
   @ObservationIgnored var savePasswords: (([ImportedPassword]) async -> Int)?
 
@@ -139,7 +147,8 @@ final class ImportSystem {
   /// no Safari / Firefox for extensions, no Arc for bookmarks).
   func browsers(for flow: ImportFlow) -> [ImportBrowser] {
     guard let preset = flow.presetTypes else { return ImportBrowser.allCases }
-    return ImportBrowser.allCases.filter { browser in preset.allSatisfy(browser.supportedTypes.contains) }
+    // SigmaOS only in the full import: its tags aren't bookmarks, its workspaces not open tabs.
+    return ImportBrowser.allCases.filter { browser in browser != .sigmaOS && preset.allSatisfy(browser.supportedTypes.contains) }
   }
 
   /// True when reading this Mac's real home folder (not a synthetic fixture home used by tests or snapshots).
@@ -157,16 +166,24 @@ final class ImportSystem {
     let realHome = isRealHome
     var options: [ImportBrowserOption] = []
     for browser in browsers(for: flow) {
+      // Not even whether its store is there, from a dev copy or test run on this Mac's real home.
+      if browser == .sigmaOS, realHome, !offersSigmaOS { continue }
       let installed = appURLs[browser] != nil
       let hasData = browser == .safari ? installed : locator.hasData(for: browser)
-      guard realHome ? installed : (installed || hasData) else { continue }
+      if browser == .sigmaOS {
+        // Its app, or only its store (the app gone, its data left): either way there's something to bring.
+        guard installed || hasData else { continue }
+      } else {
+        guard realHome ? installed : (installed || hasData) else { continue }
+      }
       options.append(ImportBrowserOption(browser: browser, isInstalled: installed, hasData: hasData, isDefault: browser == defaultBrowser,
                                          permission: initialPermission(for: browser)))
     }
     options.sort { $0.isDefault && !$1.isDefault }
     flow.browsers = options
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
-    let readable = options.filter { $0.permission == nil && $0.hasData }.map(\.browser)
+    // SigmaOS is counted once picked (`scanSigmaOS`): its store is read whole.
+    let readable = options.filter { $0.permission == nil && $0.hasData && $0.browser != .sigmaOS }.map(\.browser)
     Task { @MainActor [weak flow] in
       let summaries = await Task.detached(priority: .utility) { () -> [ImportBrowser: String] in
         var result: [ImportBrowser: String] = [:]
@@ -197,15 +214,7 @@ final class ImportSystem {
   @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
   /// Browsers shown with Dew's own copy of their icon (not installed, or snapshots), by the key it's cached under.
   @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
-  @ObservationIgnored private var legacyIcon: IconSpec?
-  @ObservationIgnored private var legacyAppInstalled = false
   @ObservationIgnored private var appIconsLoaded = false
-
-  /// Whether the SigmaOS migration row should be shown in the browser picker (real Mac: only when installed;
-  /// synthetic fixture home: whenever wired).
-  var isLegacySigmaOSAvailable: Bool {
-    importLegacySigmaOS != nil && (isRealHome ? legacyAppInstalled : true)
-  }
 
   /// The image cache's key for Dew's own copy of `browser`'s icon.
   static func bundledIconKey(_ browser: ImportBrowser) -> URL { URL(string: "dew-browser-icon:\(browser.rawValue)")! }
@@ -234,39 +243,6 @@ final class ImportSystem {
       let key = Self.bundledIconKey(browser)
       commands.imageCache.store(image, for: key)
       bundledIconKeys[browser] = key
-    }
-    loadLegacySigmaOSIcon()
-  }
-
-  /// The SigmaOS row's icon (`loadAppIcons`): the installed app's, else Dew's copy of its app icon, else Σ.
-  func legacySigmaOSIcon() -> IconSpec {
-    if !appIconsLoaded { loadAppIcons() }
-    return legacyIcon ?? .symbol("sum")
-  }
-
-  /// The SigmaOS icon as an image (Setup-style rows).
-  func legacySigmaOSIconImage() -> NSImage? {
-    guard case .image(let url, _) = legacySigmaOSIcon() else { return nil }
-    return commands.imageCache.image(for: url)
-  }
-
-  /// SigmaOS's icon into the image cache: the installed app's (release, then debug build, through Launch Services:
-  /// nothing in the app or its data is read), else `browser-sigmaos`, Dew's copy of its app icon.
-  private func loadLegacySigmaOSIcon() {
-    let appURL = [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID].lazy
-      .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
-    legacyAppInstalled = appURL != nil
-    guard legacyIcon == nil else { return }
-    if usesAppIcons, let appURL {
-      let image = NSWorkspace.shared.icon(forFile: appURL.path)
-      image.size = NSSize(width: 64, height: 64)
-      commands.imageCache.store(image, for: appURL)
-      legacyIcon = .image(appURL, fallback: "sum")
-    } else if let image = NSImage(named: "browser-sigmaos") {
-      image.size = NSSize(width: 64, height: 64)
-      let key = URL(string: "dew-browser-icon:sigmaos")!
-      commands.imageCache.store(image, for: key)
-      legacyIcon = .image(key, fallback: "sum")
     }
   }
 
@@ -305,6 +281,7 @@ final class ImportSystem {
     flow.profileScans = [:]
     flow.scan = nil
     flow.scanTask = nil
+    flow.sigmaOS = nil
     flow.accessCheck = nil
     flow.scanning = false
     flow.panelFolders = []
@@ -319,7 +296,10 @@ final class ImportSystem {
     case .fullDiskAccess?: flow.access = .needsFullDiskAccess
     case .browserData?:
       flow.access = .needsBrowserData
-      if checksAccess { checkBrowserDataAllowed(flow, browser: browser) }
+      // SigmaOS's container is another app's data: listing it may bring up macOS's "access data from other apps"
+      // before macOS 27, so it's listed at the pick only once macOS let Dew read it (`SigmaOSFolderAccess`); else
+      // nothing of it before Bring it over (its heads-up comes first).
+      if checksAccess, listsAtPick(browser) { checkBrowserDataAllowed(flow, browser: browser) }
     default:
       flow.access = .ready
       scan(flow)
@@ -339,9 +319,10 @@ final class ImportSystem {
     guard let browser = flow.browser, flow.stage == .chooseBrowser, isLive(flow) else { return }
     let run = UUID()
     flow.continueRun = run
-    if flow.access == .needsBrowserData {
+    if flow.access == .needsBrowserData, listsAtPick(browser) {
       let locator = locator
       let allowed = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) == nil }.value
+      if !allowed, browser == .sigmaOS { SigmaOSFolderAccess.noteRefused(in: defaults) }
       guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
       if allowed {
         flow.access = .ready
@@ -392,10 +373,18 @@ final class ImportSystem {
     let locator = locator
     flow.accessCheck = Task { @MainActor [weak self, weak flow] in
       let allowed = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) == nil }.value
+      // Taken back since SigmaOS's last read: forgotten, its heads-up stays and Bring it over asks again.
+      if !allowed, browser == .sigmaOS, let self { SigmaOSFolderAccess.noteRefused(in: self.defaults) }
       guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
       flow.access = .ready
       self.scan(flow)
     }
+  }
+
+  /// Whether `browser`'s folder is listed when it's picked (before Bring it over): every protected folder, SigmaOS's only
+  /// once macOS let Dew read it (`SigmaOSFolderAccess`).
+  func listsAtPick(_ browser: ImportBrowser) -> Bool {
+    browser != .sigmaOS || SigmaOSFolderAccess.wasRead(in: defaults)
   }
 
   /// Where `profile` lands, for its row: Personal's name (the default profile), the Dew profile of its name when there
@@ -448,17 +437,13 @@ final class ImportSystem {
     keys.forget()
   }
 
-  func importLegacy() {
-    dismiss()
-    importLegacySigmaOS?()
-  }
-
   /// Counts every profile's data in the background (profiles, kinds, Arc / Zen spaces): the last used first, then the
   /// others, so the counts can follow the ticks without reading again. The flow keeps the count's task
   /// (`ImportFlow.scanTask`) for an import that starts before it lands.
   @discardableResult
   private func scan(_ flow: ImportFlow) -> Task<Void, Never>? {
     guard let browser = flow.browser else { return nil }
+    if browser == .sigmaOS { return scanSigmaOS(flow) }
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     let run = UUID()
     flow.scanRun = run
@@ -724,7 +709,7 @@ final class ImportSystem {
   }
 
   /// macOS kept Dew out: say so, and offer System Settings.
-  private func blocked(_ flow: ImportFlow, browser: ImportBrowser) {
+  func blocked(_ flow: ImportFlow, browser: ImportBrowser) {
     flow.stage = .confirm
     if browser.family == .safari {
       flow.access = .needsFullDiskAccess
@@ -763,7 +748,7 @@ final class ImportSystem {
     let guided: SystemPermission
     switch permission {
     case .fullDiskAccess: guided = .fullDiskAccess
-    case .browserData, .keychain: guided = .filesAndFolders(appName: flow?.browser?.appName ?? "your browser")
+    case .browserData, .keychain, .touchID: guided = .filesAndFolders(appName: flow?.browser?.appName ?? "your browser")
     }
     let folders = locator.safariFolders(for: types ?? flow?.selectedTypes ?? Set(ImportBrowser.safari.supportedTypes))
     var request = PermissionGuide.Request(permission: guided)
@@ -900,6 +885,10 @@ final class ImportSystem {
       }
       return
     }
+    if browser == .sigmaOS {
+      importSigmaOS(flow, types: types)
+      return
+    }
     flow.stage = .importing
     flow.problem = nil
     flow.cancelFlag = ImportCancelFlag()
@@ -1032,6 +1021,13 @@ final class ImportSystem {
     // Store extensions Dew already has aren't what came over (the result's heading and rows count what did).
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     summary.extensions.removeAll { !$0.isFromFolder && installed.contains($0.id) }
+    await finished(summary, flow: flow, modalID: modalID)
+  }
+
+  /// What came in is on the page (`flow.summary`), the app told (`onImportApplied`); what didn't says why
+  /// (`flow.problem`), and a folder macOS turned down gets its Authorize panel; else the import is over (`complete`).
+  func finished(_ summary: BrowserImportSummary, flow: ImportFlow, modalID: UUID?) async {
+    let browser = summary.browser
     // Which browser and how much came over, nothing of what (docs/analytics.md).
     Analytics.capture(.importFinished(summary))
     if !summary.succeeded.isEmpty {
@@ -1199,7 +1195,7 @@ final class ImportSystem {
   }
 
   /// A fresh profile's empty "Home" gives way to the imported workspaces (Arc / Zen land one to one).
-  private func replaceEmptyStarterWorkspace() {
+  func replaceEmptyStarterWorkspace() {
     let regular = library.regularVisibleWorkspaces
     guard let home = regular.first(where: { $0.title == "Home" && $0.icon == "🏠" && $0.tabs.isEmpty && $0.folders.isEmpty }),
           regular.count > 1, regular.filter({ $0 !== home }).allSatisfy({ !$0.tabs.isEmpty }) else { return }
@@ -1338,6 +1334,8 @@ final class ImportFlow {
   var kinds: [ImportKindOption] = []
   var selectedTypes: Set<ImportDataType> = []
   var scan: BrowserImportScan?
+  /// SigmaOS's store as its count read it (`ImportSystem.scanSigmaOS`): the import merges this one.
+  @ObservationIgnored var sigmaOS: SigmaOSImportScanner.Result?
   var scanning = false
   var access: ImportAccess = .ready
   /// The macOS prompt on screen now (or about to be): the UI says what to choose there.
@@ -1407,6 +1405,8 @@ final class ImportFlow {
       case .browserData: return access != .ready
       case .fullDiskAccess: return access != .ready
       case .keychain: return !keychainAllowed
+      // Asked at every import of SigmaOS's passwords.
+      case .touchID: return true
       }
     }
   }
@@ -1526,7 +1526,7 @@ enum ImportAccess: Equatable {
 }
 
 struct ImportProgress: Equatable {
-  enum Phase: Equatable { case reading, waitingForKeychain, saving }
+  enum Phase: Equatable { case reading, waitingForKeychain, waitingForTouchID, saving }
   var total: Int
   var current: ImportDataType?
   var done: [ImportDataType] = []
@@ -1572,6 +1572,7 @@ struct ImportProblem: Equatable {
     let names = ListFormatter.localizedString(byJoining: kinds.map { $0.title.lowercased() })
     let what = names.isEmpty ? "Nothing" : names.prefix(1).uppercased() + names.dropFirst()
     switch kind {
+    case .keychainDeclined where browser == .sigmaOS: return "\(what) weren't imported: Touch ID was cancelled."
     case .keychainDeclined: return "\(what) weren't imported: the Keychain prompt was declined."
     case .browserDataDenied: return "\(what) weren't imported: Dew needs \((browser ?? .chrome).appName)'s folder."
     case .fullDiskAccessNeeded: return "\(what) weren't imported: Dew needs Full Disk Access."
@@ -1646,6 +1647,10 @@ struct ImportProblem: Equatable {
         self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: landed, browser: browser,
                   message: ImportSystem.folderNeededMessage(browser))
       }
+    } else if !keychain.isEmpty, browser == .sigmaOS {
+      // SigmaOS's passwords: Dew's own Touch ID prompt, not the Keychain's.
+      self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded, browser: browser,
+                message: "Your \(names(keychain)) weren't brought over: Touch ID was cancelled. Try again, or go on without them.")
     } else if !keychain.isEmpty {
       self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: landed,
                 message: landed

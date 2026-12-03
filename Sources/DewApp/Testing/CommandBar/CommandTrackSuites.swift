@@ -2176,14 +2176,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-import-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let originalLocator = importer.locator
-        let originalLegacy = importer.importLegacySigmaOS
         let frame = w.frame
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.importLegacySigmaOS = originalLegacy ?? {}
         ctx.onCleanup {
           importer.dismiss()
           importer.locator = originalLocator
-          importer.importLegacySigmaOS = originalLegacy
           w.setFrame(frame, display: true)
           try? FileManager.default.removeItem(at: home)
         }
@@ -2201,7 +2198,6 @@ final class CommandTrackSuites: E2ESuiteProvider {
           w.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: max(frame.width, 1000), height: height), display: true)
           await ctx.sleep(0.6)
         }
-        let last = "import.row.sigmaos"
 
         // Window coordinates grow upward: a frame's minY is its bottom.
         for height: CGFloat in [800, 440] {
@@ -2234,6 +2230,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
               await ctx.sleep(0.08)
             }
             await ctx.sleep(0.5)
+            // The row that ends the full list, in the sheet's order (`SetupImport.sources`: Safari after those with data).
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            let last = "import.row.\(try ctx.unwrap(SetupImport.sources(flow).last, "a last source").browser.rawValue)"
             let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last, in: w), "the last row")
             let lastVisible = E2EViewFrames.visibleFrame(last, in: w)
             ctx.expect(lastVisible.map { abs($0.height - lastFrame.height) < 1 } ?? false,
@@ -2248,7 +2247,6 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         try await ctx.step("two browsers in an 800 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
           await resize(800)
-          importer.importLegacySigmaOS = nil
           try await show([.safari, .chrome])
           let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
           let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")

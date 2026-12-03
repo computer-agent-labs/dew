@@ -23,13 +23,14 @@ struct SetupImportRow: Identifiable, Equatable {
 
 @MainActor
 enum SetupImport {
-  /// The browsers to offer: the system default first, then those with data found, then Safari (always there, its data
-  /// unknown until macOS lets Dew look), then the rest installed.
+  /// The browsers to offer: the system default first, then SigmaOS with its data here, then those
+  /// with data found, then Safari (always there, its data unknown until macOS lets Dew look), then the rest installed.
   static func sources(_ flow: ImportFlow) -> [ImportBrowserOption] {
     let order = { (option: ImportBrowserOption) -> Int in
       if option.isDefault && option.hasData { return 0 }
-      if option.browser == .safari { return 2 }
-      return option.hasData ? 1 : 3
+      if option.browser == .sigmaOS && option.hasData { return 1 }
+      if option.browser == .safari { return 3 }
+      return option.hasData ? 2 : 4
     }
     return flow.browsers.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
   }
@@ -58,7 +59,9 @@ enum SetupImport {
     func counted(_ type: ImportDataType) -> String? { flow.kind(of: type)?.count.map(format) }
     func landed(_ value: Int, _ type: ImportDataType) -> String? { summary?.succeeded.contains(type) == true ? format(value) : nil }
     var rows: [SetupImportRow] = []
-    if supported.contains(.session) {
+    if browser == .sigmaOS {
+      rows += sigmaOSRows(flow, landed: landed)
+    } else if supported.contains(.session) {
       if browser.importsSidebar {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
@@ -84,7 +87,7 @@ enum SetupImport {
         rows += windowRows(flow, browser: browser, landed: landed)
       }
     }
-    if supported.contains(.bookmarks) {
+    if supported.contains(.bookmarks), browser != .sigmaOS {
       rows.append(SetupImportRow(id: "bookmarks", types: [.bookmarks], symbol: "bookmark.fill", title: "Bookmarks", landsAs: "Shelves",
                                  count: landed(summary?.bookmarks ?? 0, .bookmarks) ?? counted(.bookmarks)))
     }
@@ -111,6 +114,29 @@ enum SetupImport {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
                                  count: extensionsCount(flow) ?? landed(storeExtensions(summary).count, .extensions) ?? counted(.extensions)))
     }
+    return rows
+  }
+
+  /// SigmaOS's workspaces as they land (one tick for them all, as Arc's spaces: `session`), its pinned pages and Side
+  /// Pages (only with some), then its tags, which become Shelves (`bookmarks`). Counted from its store before
+  /// (`BrowserImportScan.sigmaOS`), from the result after.
+  static func sigmaOSRows(_ flow: ImportFlow, landed: (Int, ImportDataType) -> String?) -> [SetupImportRow] {
+    let summary = flow.summary
+    let counts = flow.scan?.sigmaOS
+    let done = summary?.succeeded.contains(.session) == true
+    let sidePages = done ? summary?.sidePages ?? 0 : counts?.sidePages
+    var rows = [
+      SetupImportRow(id: "workspaces", types: [.session], symbol: "square.stack.3d.up.fill", title: "Workspaces",
+                     count: landed(summary?.workspaces ?? 0, .session) ?? counts.map { format($0.workspaces) }, target: .workspaces),
+      SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned pages",
+                     count: landed(summary?.pinnedPages ?? 0, .session) ?? counts.map { format($0.pinnedPages) }, target: .pinnedPages),
+    ]
+    if let sidePages, sidePages > 0 {
+      rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Side Pages",
+                                 count: format(sidePages)))
+    }
+    rows.append(SetupImportRow(id: "tags", types: [.bookmarks], symbol: "tag.fill", title: "Tags", landsAs: "Shelves",
+                               count: landed(summary?.shelves ?? 0, .bookmarks) ?? counts.map { format($0.tags) }))
     return rows
   }
 

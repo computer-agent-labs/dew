@@ -1591,6 +1591,158 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: favoritesBefore == 0), "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
+    s.test("setup: SigmaOS here comes right after the default browser; nothing of it is read before Bring it over, then its folder's Authorize panel and Touch ID; its workspaces, pinned pages, Side Pages, tags, passwords and history come over, and no SigmaOS offer follows",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
+      let restore = SetupRestore(app: app)
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      // SigmaOS's container in the fixture home, kept from Dew as macOS keeps another app's: there, but not listable.
+      let data = importer.locator.homeDirectory.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+      let folder = data.appendingPathComponent("Library/Application Support/SigmaOS")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data().write(to: folder.appendingPathComponent("Model.sqlite"))
+      try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: data.path)
+      // Its store as read (the reader has its own tests): two workspaces, a pinned page, a Side Page, a tag, history.
+      let work = UUID(), home = UUID(), tag = UUID()
+      let snapshot = LegacySnapshot(sourceStoreUUID: "E2E-SIGMAOS", currentWorkspaceID: work, workspaces: [
+        LegacyWorkspace(id: work, title: "Dew E2E Work", icon: "💼", tabs: [
+          LegacyTab(id: UUID(), url: "https://example.com/pinned", title: "Pinned", pinned: true, pinnedURL: "https://example.com/pinned"),
+          LegacyTab(id: UUID(), url: "https://example.com/page", title: "Page"),
+        ]),
+        LegacyWorkspace(id: home, title: "Dew E2E Home", icon: "🏡", tabs: [
+          LegacyTab(id: UUID(), url: "https://example.org/", title: "Main"),
+          LegacyTab(id: UUID(), url: "https://example.org/side", title: "Side", displayInSideView: true, list: .side),
+        ]),
+      ], history: [
+        LegacyHistoryItem(url: "https://example.com/page", visitCount: 1, lastVisitTime: Date(), visits: [LegacyVisit(time: Date(), title: "Page")],
+                          tagIDs: [tag]),
+        LegacyHistoryItem(url: "https://example.org/", visitCount: 1, lastVisitTime: Date(), visits: [LegacyVisit(time: Date(), title: "Main")]),
+      ], tags: [LegacyTag(id: tag, name: "Dew E2E tag", color: "blue")])
+      var asked: [String] = []
+      var touchID = 0
+      let saved = (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords)
+      let offerShown = app.defaults.object(forKey: SigmaOSOffer.shownDefaultsKey)
+      let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)
+      ctx.onCleanup {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
+        app.onboarding = nil
+        (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords) = saved
+        importer.treatsFixtureHomeAsProtected = false
+        app.defaults.set(offerShown, forKey: SigmaOSOffer.shownDefaultsKey)
+        importer.defaults.set(folderRead, forKey: SigmaOSFolderAccess.readKey)
+        _ = app.library.removeShelfItems(app.library.shelves.filter { $0.title == "Dew E2E tag" }.map(\.id))
+        await restore.restore()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
+      // Never read here: SigmaOS's folder isn't listed at the pick.
+      SigmaOSFolderAccess.noteRefused(in: importer.defaults)
+      importer.treatsFixtureHomeAsProtected = true
+      // Authorize lets Dew list the folder from then on.
+      importer.authorizeFolder = { folder, _ in
+        asked.append(folder.standardizedFileURL.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        return true
+      }
+      importer.readSigmaOS = { locator in
+        var scan = BrowserImportScan(browser: .sigmaOS, profiles: [])
+        let data = locator.dataDirectory(for: .sigmaOS)
+        guard !ImportFileAccess.listingRefused(data) else {
+          scan.blocked = true
+          return SigmaOSImportScanner.Result(scan: scan, dataDirectory: data)
+        }
+        scan.sigmaOS = SigmaOSImportCounts(snapshot)
+        scan.counts = SigmaOSImportCounts(snapshot).kinds
+        return SigmaOSImportScanner.Result(scan: scan, snapshot: snapshot, dataDirectory: data)
+      }
+      // The pictures, light and dark: at 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`,
+      // design rule P1).
+      @MainActor func shot(_ name: String) async throws {
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, name, always: true)
+      }
+      importer.countSigmaOSPasswords = { 2 }
+      importer.bringOverSigmaOSPasswords = {
+        touchID += 1
+        try? await shot("setup-sigmaos-touchid")
+        return .brought(2)
+      }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await PixelScreen.moveToTwoX(w, ctx)
+      try await ctx.waitUntil("SigmaOS is found", timeout: 5) { setup.sources.contains { $0.browser == .sigmaOS } }
+      let first = try ctx.unwrap(setup.sources.first, "a source")
+      let place = first.isDefault && first.hasData && first.browser != .sigmaOS ? 1 : 0
+      ctx.expectEqual(setup.sources.firstIndex { $0.browser == .sigmaOS }, place,
+                      "right after the default browser: \(setup.sources.map(\.browser))")
+      try await shot("setup-sigmaos-pick")
+
+      setup.chooseSource(.sigmaOS)
+      let flow = try ctx.unwrap(setup.importFlow, "flow")
+      ctx.expectEqual(flow.access, .needsBrowserData, "SigmaOS's folder is asked for at Bring it over")
+      await setup.showWhatComesOver()
+      ctx.expect(asked.isEmpty && flow.sigmaOS == nil, "nothing of SigmaOS read before Bring it over")
+      ctx.expectEqual(setup.importRows.map(\.id), ["workspaces", "pinned", "tags", "passwords", "history"], "its rows before the count")
+      ctx.expectEqual(flow.upcomingPrompts, [.browserData, .touchID], "the folder first, then Touch ID for the passwords")
+      _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up")
+      try await shot("setup-sigmaos-heads-up")
+
+      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("brought over", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
+      ctx.expectEqual(asked, [data.standardizedFileURL.path], "one Authorize panel, on SigmaOS's Data folder")
+      ctx.expectEqual(touchID, 1, "Touch ID once, for the passwords")
+      let summary = try ctx.unwrap(flow.summary, "what came over")
+      ctx.expectEqual([summary.workspaces, summary.pinnedPages, summary.sidePages, summary.shelves, summary.historyItems, summary.passwords],
+                      [2, 1, 1, 1, 2, 2], "every row came over")
+      ctx.expect(flow.problem == nil, "nothing left out", "\(String(describing: flow.problem))")
+      ctx.expect(app.library.workspaces.contains { $0.title == "Dew E2E Work" }, "its workspace is in the sidebar's list")
+      ctx.expect(app.library.shelves.contains { $0.title == "Dew E2E tag" }, "its tag is a shelf")
+      ctx.expectEqual(setup.importRows.map(\.id), ["workspaces", "pinned", "splits", "tags", "passwords", "history"], "Side Pages once there are some")
+      ctx.expect(setup.settledSigmaOS, "setup settled SigmaOS: no offer after it")
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "All moved in")
+      try await shot("setup-sigmaos-done")
+
+      ctx.expect(SigmaOSFolderAccess.wasRead(in: importer.defaults), "its folder read once: listed at the next pick")
+
+      // The Import window after setup: SigmaOS's row among the browsers (no longer in More browsers), then its page, the
+      // folder listed at the pick now that it was read once: counted, no heads-up, as the other browsers'.
+      app.onboarding = nil
+      await Self.waitForWindowToSettle(w, ctx)
+      w.setContentSize(NSSize(width: 1200, height: 760))
+      try await PixelScreen.moveToTwoX(w, ctx)
+      importer.presentImport()
+      _ = try await ctx.visibleControl("import.row.sigmaos", in: w, "SigmaOS's row, before More browsers", timeout: 5)
+      try await shot("import-sigmaos-chooser")
+      importer.dismiss()
+      await ctx.sleep(0.5)
+      importer.presentImport(browser: .sigmaOS)
+      try await ctx.waitUntil("SigmaOS's page, counted", timeout: 10) {
+        importer.currentFlow.map {
+          $0.browser == .sigmaOS && $0.stage == .confirm && $0.access == .ready && !$0.scanning && $0.kind(of: .session)?.count != nil
+        } ?? false
+      }
+      ctx.expectEqual(importer.currentFlow?.upcomingPrompts, [.touchID], "no folder heads-up once allowed, only Touch ID's")
+      ctx.expectEqual(asked.count, 1, "no second Authorize panel")
+      try await shot("import-sigmaos-what")
+      importer.dismiss()
+      await ctx.sleep(0.5)
+
+      // Taken back since (App Protection, or Privacy & Security): the pick's listing is refused, not asked. The heads-up
+      // comes back, nothing is read, and the read is forgotten.
+      try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: data.path)
+      importer.presentImport(browser: .sigmaOS)
+      let again = try ctx.unwrap(importer.currentFlow, "SigmaOS's page again")
+      await again.accessCheck?.value
+      ctx.expectEqual(again.access, .needsBrowserData, "the heads-up again")
+      ctx.expect(again.sigmaOS == nil && !again.scanning, "nothing of it read")
+      ctx.expect(!SigmaOSFolderAccess.wasRead(in: importer.defaults), "the read forgotten: no listing at the next pick")
+      importer.dismiss()
+    }
+
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
     s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",

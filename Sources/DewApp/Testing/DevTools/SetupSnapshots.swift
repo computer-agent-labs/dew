@@ -16,11 +16,13 @@ enum SetupSnapshots {
 
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
-  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false, uBlockOriginLite: Bool = false) -> OnboardingSystem? {
+  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false, sigmaOS: Bool = false,
+                         uBlockOriginLite: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
       if ardia { try? SetupFixtureHome.addArdia(to: home) }
       if dia { try? SetupFixtureHome.addDia(to: home) }
+      if sigmaOS { try? SetupFixtureHome.addSigmaOS(to: home) }
       if uBlockOriginLite { try? SetupFixtureHome.addUBlockOriginLite(to: home, enabled: true) }
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
@@ -136,6 +138,49 @@ enum SetupSnapshots {
       system.bringItOver()
       await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
       await shot("S2b-import-came-dia", window)
+    }
+  }
+
+  /// SigmaOS picked (`setupsigmaos`): the browsers with it right after the default, what comes over with its folder's
+  /// heads-up, Touch ID asked for its passwords, and what came; then the import sheet on it. Its folder authorizes
+  /// and Touch ID answers by script; the store is `SetupFixtureHome.sigmaOSSnapshot`.
+  static func runSigmaOS(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, sigmaOS: true), let importer = system.importer else { return }
+      let saved = (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords)
+      defer {
+        (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords) = saved
+        importer.treatsFixtureHomeAsProtected = false
+      }
+      importer.treatsFixtureHomeAsProtected = true
+      importer.authorizeFolder = { _, _ in true }
+      importer.readSigmaOS = { locator in
+        var scan = BrowserImportScan(browser: .sigmaOS, profiles: [])
+        let counts = SigmaOSImportCounts(SetupFixtureHome.sigmaOSSnapshot)
+        scan.sigmaOS = counts
+        scan.counts = counts.kinds
+        return SigmaOSImportScanner.Result(scan: scan, snapshot: SetupFixtureHome.sigmaOSSnapshot,
+                                           dataDirectory: locator.dataDirectory(for: .sigmaOS))
+      }
+      importer.countSigmaOSPasswords = { 24 }
+      importer.bringOverSigmaOSPasswords = {
+        await shot("S2b-import-touchid-sigmaos", window)
+        return .brought(24)
+      }
+      app.onboarding = system
+      await until { !system.sources.isEmpty }
+      system.chooseSource(.sigmaOS)
+      await shot("S2-import-sigmaos", window)
+      await system.showWhatComesOver()
+      await shot("S2b-import-what-sigmaos", window)
+      system.bringItOver()
+      await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
+      await shot("S2b-import-came-sigmaos", window)
+      app.onboarding = nil
+      importer.presentImport(browser: .sigmaOS)
+      await until { importer.currentFlow.map { $0.stage != .chooseBrowser && !$0.scanning } ?? false }
+      await shot("import-sheet-what-sigmaos", window)
+      importer.dismiss()
     }
   }
 
@@ -349,16 +394,13 @@ enum SetupSnapshots {
     let home = (try? SetupFixtureHome.make()) ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-mig-\(UUID().uuidString)")
     let originalLocator = importer.locator
     let originalUsesAppIcons = importer.usesAppIcons
-    let originalLegacy = importer.importLegacySigmaOS
     importer.locator = BrowserImportLocator(homeDirectory: home)
     importer.usesAppIcons = false
-    importer.importLegacySigmaOS = originalLegacy ?? {}
     importer.loadAppIcons()
     restore = {
       importer.dismiss()
       importer.locator = originalLocator
       importer.usesAppIcons = originalUsesAppIcons
-      importer.importLegacySigmaOS = originalLegacy
       try? FileManager.default.removeItem(at: home)
     }
 

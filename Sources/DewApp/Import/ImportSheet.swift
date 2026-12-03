@@ -276,7 +276,6 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   }
 
   private var orderedSources: [ImportBrowserOption] { SetupImport.sources(flow) }
-  private var showsSigmaOS: Bool { importer.isLegacySigmaOSAvailable && flow.presetTypes == nil }
 
   private func bodyState() -> ImportBody {
     switch flow.stage {
@@ -286,9 +285,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
         return .init(browser: option.browser, title: option.browser.displayName, detail: SetupImport.detail(option), hasData: option.hasData,
                      icon: image.map { ObjectIdentifier($0) }, image: image)
       }
-      let sigmaImage = showsSigmaOS ? importer.legacySigmaOSIconImage() : nil
-      return .chooser(.init(sources: sources, sigmaOS: showsSigmaOS, sigmaIcon: sigmaImage.map { ObjectIdentifier($0) }, sigmaImage: sigmaImage,
-                            showsAll: showsAllBrowsers, picked: flow.browser))
+      return .chooser(.init(sources: sources, showsAll: showsAllBrowsers, picked: flow.browser))
     case .profiles:
       return .profiles(.init(rows: flow.profiles.map { .init(id: $0.id, name: $0.name) }, on: flow.profiles.map { flow.isIncluded($0) }))
     case .confirm, .importing, .finished:
@@ -386,6 +383,9 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       case .keychain:
         return .init(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
                      e2e: "import.headsUp")
+      case .touchID:
+        return .init(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
+                     e2e: "import.headsUp")
       case .browserData:
         return .init(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data", detail: "Click **Authorize** in the window that opens.",
                      e2e: "import.headsUp")
@@ -422,7 +422,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   private func primarySpec() -> PrimarySpec {
     switch flow.stage {
     case .chooseBrowser:
-      if orderedSources.isEmpty && !showsSigmaOS { return .init(title: "Done", disabled: false, start: false) }
+      if orderedSources.isEmpty { return .init(title: "Done", disabled: false, start: false) }
       let picked = flow.browser
       return .init(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue", disabled: picked == nil || continueToken != nil, start: false)
     case .profiles:
@@ -438,6 +438,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       let progress = flow.progress
       let title = progress?.phase == .saving ? "Putting it in place"
         : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+        : progress?.phase == .waitingForTouchID ? "Waiting for Touch ID"
         : progress == nil ? "Checking with your Mac"
         : "Bringing it over"
       return .init(title: title, progress: progress?.fraction ?? 0, disabled: false, start: false)
@@ -449,7 +450,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   private func secondarySpecNow() -> SecondarySpec? {
     switch flow.stage {
     case .chooseBrowser:
-      return orderedSources.isEmpty && !showsSigmaOS ? nil : .init(title: "Cancel", disabled: false)
+      return orderedSources.isEmpty ? nil : .init(title: "Cancel", disabled: false)
     case .profiles:
       return .init(title: "Cancel", disabled: false)
     case .confirm:
@@ -467,7 +468,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   private func primaryAction() {
     switch flow.stage {
     case .chooseBrowser:
-      if orderedSources.isEmpty && !showsSigmaOS { importer.dismiss(); return }
+      if orderedSources.isEmpty { importer.dismiss(); return }
       isBack = false
       let token = UUID()
       continueToken = token
@@ -521,8 +522,6 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       continueToken = nil
       importer.chooseBrowser(browser, in: flow)
       refresh(motion: nil)
-    case .sigmaOS:
-      importer.importLegacy()
     case .moreBrowsers:
       showsAllBrowsers = true
       // `withAppAnimation(.easeInOut(duration: 0.22)) { showsAllBrowsers = true }`.
@@ -753,15 +752,12 @@ enum ImportBody: Equatable {
 
   struct Chooser: Equatable {
     var sources: [Source]
-    var sigmaOS: Bool
-    var sigmaIcon: ObjectIdentifier?
-    var sigmaImage: NSImage?
     var showsAll: Bool
     var picked: ImportBrowser?
 
     /// The rows it has: the same rows with a new pick, a browser's late count or its icon change in place, keeping the
     /// list's scroll and the row with the focus; More browsers (or another set of browsers) makes new ones.
-    var shape: [String] { sources.map(\.browser.rawValue) + (sigmaOS ? ["sigmaos"] : []) + [showsAll ? "all" : "some"] }
+    var shape: [String] { sources.map(\.browser.rawValue) + [showsAll ? "all" : "some"] }
   }
 
   struct ProfileRow: Equatable {
@@ -823,7 +819,7 @@ enum ImportBody: Equatable {
 
   /// What a click in the body asks the flow for.
   enum Event {
-    case choose(ImportBrowser), sigmaOS, moreBrowsers, toggleProfile(String), toggleItem(Set<ImportDataType>), reviewFolders, run(Run)
+    case choose(ImportBrowser), moreBrowsers, toggleProfile(String), toggleItem(Set<ImportDataType>), reviewFolders, run(Run)
   }
 }
 
@@ -900,8 +896,8 @@ final class ImportStageView: SetupBox, SetupLeavable {
 
 /// The browsers (`chooserContent`): the rows (`SetupChoiceRow`: the icon at 32 pt, what it has, a radio; at 60 % with
 /// nothing to bring), 10 pt apart and 1 pt in, in a list as tall as they are, giving way in a short sheet (at least 58
-/// pt). With more than five, four and a "More browsers" row (the next three icons fanned) that opens them all; SigmaOS's
-/// data is the last row when it's there. Nothing found: a well that says so.
+/// pt). With more than five, four and a "More browsers" row (the next three icons fanned) that opens them all. Nothing
+/// found: a well that says so.
 @MainActor
 final class ImportChooserPart: SetupBox {
   /// Rows shown before "More browsers".
@@ -914,13 +910,12 @@ final class ImportChooserPart: SetupBox {
   private let stack = VStack()
   private var rowCount = 0
   private var rows: [ImportBrowser: (button: SetupHostButton, row: SetupChoiceRow, radio: SetupRadio, icon: SetupAppIcon)] = [:]
-  private var sigmaIcon: SetupAppIcon?
 
   init(state: ImportBody.Chooser, send: @escaping (ImportBody.Event) -> Void) {
     self.state = state
     self.send = send
     super.init(frame: .zero)
-    let total = state.sources.count + (state.sigmaOS ? 1 : 0)
+    let total = state.sources.count
     if total == 0 {
       let view = ImportEmpty()
       addSubview(view)
@@ -931,7 +926,6 @@ final class ImportChooserPart: SetupBox {
     let expanded = state.showsAll || total <= Self.shownBeforeMore + 1
     if expanded {
       views = state.sources.map { row($0) }
-      if state.sigmaOS { views.append(sigmaRow()) }
     } else {
       views = state.sources.prefix(Self.shownBeforeMore).map { row($0) }
       views.append(moreRow(Array(state.sources.dropFirst(Self.shownBeforeMore))))
@@ -966,7 +960,6 @@ final class ImportChooserPart: SetupBox {
       if source.icon != state.sources.first(where: { $0.browser == source.browser })?.icon { parts.icon.image = source.image }
       parts.button.setAccessibilityLabel("\(source.title), \(source.detail)")
     }
-    if new.sigmaIcon != state.sigmaIcon { sigmaIcon?.image = new.sigmaImage }
     state = new
     select(new.picked)
   }
@@ -996,17 +989,6 @@ final class ImportChooserPart: SetupBox {
     return button
   }
 
-  private func sigmaRow() -> SetupHostButton {
-    let icon = SetupAppIcon(image: state.sigmaImage, size: 32, fallback: "sum")
-    sigmaIcon = icon
-    let content = SetupChoiceRow(title: "SigmaOS", detail: "Workspaces, pinned pages and bookmarks", leading: icon,
-                                     trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, frameWidth: 18))
-    let button = SetupHostButton(press: .signIn, child: content) { [weak self] in self?.send(.sigmaOS) }
-    button.setAccessibilityLabel("SigmaOS, Workspaces, pinned pages and bookmarks")
-    ViewAnchors.tag(button, "import.row.sigmaos")
-    return button
-  }
-
   /// "Zen, Brave, Firefox and 4 more": as many names as fit the row's line.
   static func moreCaption(_ names: [String]) -> String {
     for shown in stride(from: min(4, names.count), through: 1, by: -1) {
@@ -1018,10 +1000,8 @@ final class ImportChooserPart: SetupBox {
   }
 
   private func moreRow(_ rest: [ImportBody.Source]) -> SetupHostButton {
-    var names = rest.map(\.title)
-    if state.sigmaOS { names.append("SigmaOS") }
-    var images = rest.prefix(3).map(\.image)
-    if images.count < 3, state.sigmaOS { images.append(state.sigmaImage) }
+    let names = rest.map(\.title)
+    let images = rest.prefix(3).map(\.image)
     let caption = Self.moreCaption(names)
     let content = SetupChoiceRow(title: "More browsers", detail: caption, leading: SetupIconCluster(images: images),
                                      trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, frameWidth: 18))

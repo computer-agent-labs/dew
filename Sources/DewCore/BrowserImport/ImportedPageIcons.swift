@@ -96,7 +96,7 @@ enum PageIconReader {
     switch browser.family {
     case .chromium: return chromium
     case .firefox: return firefox
-    case .safari, .orion: return nil
+    case .safari, .orion, .sigmaOS: return nil
     }
   }
 

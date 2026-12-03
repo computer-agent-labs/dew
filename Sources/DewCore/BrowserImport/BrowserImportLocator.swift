@@ -11,15 +11,22 @@ public struct BrowserImportLocator: Sendable {
   }
 
   public func dataDirectory(for browser: ImportBrowser) -> URL {
-    homeDirectory.appendingPathComponent(browser.dataDirectoryPath, isDirectory: true)
+    if browser == .sigmaOS, let data = sigmaOS.dataDirectoryToRead() { return data }
+    return homeDirectory.appendingPathComponent(browser.dataDirectoryPath, isDirectory: true)
   }
+
+  /// SigmaOS's containers under the same home.
+  public var sigmaOS: LegacyStoreLocator { LegacyStoreLocator(homeDirectory: homeDirectory) }
 
   /// The browser has left data on this Mac (Safari always counts: its data may just be unreadable yet). Only looks at
   /// the folder itself, never inside it: that would bring up macOS 27's prompt for a protected browser.
   /// A data folder behind a folder macOS won't let Dew into (Arc's or Ardia's app folder) counts too: it's there, kept,
   /// not missing (`stat` says EACCES / EPERM, not ENOENT; nothing is listed).
+  /// SigmaOS: its store is there (a container opened once with nothing saved has nothing to bring; whether a file is
+  /// there is answered without listing the kept folder).
   public func hasData(for browser: ImportBrowser) -> Bool {
     guard browser != .safari else { return true }
+    if browser == .sigmaOS { return sigmaOS.candidateStoreURLs().contains { FileManager.default.fileExists(atPath: $0.path) } }
     let path = dataDirectory(for: browser).path
     if FileManager.default.fileExists(atPath: path) { return true }
     var info = stat()
@@ -45,6 +52,8 @@ public struct BrowserImportLocator: Sendable {
       if browser == .ardia { profiles = ardiaNamed(profiles) }
     case .firefox: profiles = firefoxProfiles(root: dataDirectory(for: browser))
     case .orion: profiles = orionProfiles(root: dataDirectory(for: .orion))
+    // One store, no profiles (`SigmaOSImportScanner`).
+    case .sigmaOS: profiles = []
     }
     return Self.markingDefault(profiles, defaultID: Self.defaultProfileID(profiles, browser: browser, root: dataDirectory(for: browser)))
   }

@@ -1308,12 +1308,13 @@ final class BrowserImportReaderTests: XCTestCase {
 
   /// macOS 27 guards Chrome, Brave, Edge and Firefox (their folder's Authorize panel, else Files & Folders) and no
   /// other browser: every kind needs it first, then the Keychain for cookies and passwords (and Dia's tabs). Safari needs its folders
-  /// (Full Disk Access); Arc and Zen nothing but the Keychain (Arc). Before 27, none is guarded.
+  /// (Full Disk Access); Arc and Zen nothing but the Keychain (Arc). Before 27, none is guarded but SigmaOS, another
+  /// app's container on every macOS, whose passwords ask for Touch ID after its folder.
   func testPermissionsPerBrowserAndKind() {
     let saved = ImportBrowser.macOSProtectsBrowserData
     defer { ImportBrowser.macOSProtectsBrowserData = saved }
     ImportBrowser.macOSProtectsBrowserData = true
-    XCTAssertEqual(Set(ImportBrowser.allCases.filter(\.dataFolderIsProtected)), [.chrome, .brave, .edge, .firefox])
+    XCTAssertEqual(Set(ImportBrowser.allCases.filter(\.dataFolderIsProtected)), [.chrome, .brave, .edge, .firefox, .sigmaOS])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .history), [.browserData])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.browserData, .keychain])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: [.passwords, .cookies, .history]), [.browserData, .keychain])
@@ -1328,7 +1329,9 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.safari.permissions(for: [.history, .bookmarks]), [.fullDiskAccess])
     ImportBrowser.macOSProtectsBrowserData = false
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.keychain])
-    XCTAssertEqual(ImportBrowser.allCases.filter(\.dataFolderIsProtected), [])
+    XCTAssertEqual(ImportBrowser.allCases.filter(\.dataFolderIsProtected), [.sigmaOS])
+    XCTAssertEqual(ImportBrowser.sigmaOS.permissions(for: [.session, .cookies, .history]), [.browserData], "its logins are in its folder")
+    XCTAssertEqual(ImportBrowser.sigmaOS.permissions(for: [.passwords, .history]), [.browserData, .touchID])
   }
 
   /// The folders a Safari import asks the user to authorize: `~/Library/Safari` for history and bookmarks, the
@@ -1454,7 +1457,8 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.google.Chrome"), .chrome)
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac"), .edge)
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("COMPANY.thebrowser.Browser"), .arc)
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.sigmaos.sigmaos.macos"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.sigmaos.sigmaos.macos"), .sigmaOS, "SigmaOS as the default: its row comes first")
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.example.not-a-browser"))
   }
 }
 

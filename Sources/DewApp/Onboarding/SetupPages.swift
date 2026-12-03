@@ -1036,6 +1036,7 @@ private final class ImportWhatColumn: SetupPageColumn {
     case .importing:
       let progress = flow?.progress
       let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+        : progress?.phase == .waitingForTouchID ? "Waiting for Touch ID"
         : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return (title, progress?.fraction ?? 0, {})
     case .pick, .profiles, .what:
@@ -1099,6 +1100,9 @@ private final class ImportWhatColumn: SetupPageColumn {
       switch prompt {
       case .keychain:
         return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
+                       e2e: "setup.importHeadsUp")
+      case .touchID:
+        return Callout(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
                        e2e: "setup.importHeadsUp")
       case .browserData:
         // macOS 27: the folder's open panel (Authorize), Files & Folders only after a closed panel.

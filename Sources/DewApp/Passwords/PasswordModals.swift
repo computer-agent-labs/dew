@@ -168,8 +168,8 @@ final class ImportPasswordsModal: SizedModal {
     // Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
     // the stand-in symbol).
     let chrome = system.commands.importer?.icon(for: .chrome) ?? .symbol(ImportBrowser.chrome.iconFallback)
-    // SigmaOS's own icon the same way (`ImportSystem.legacySigmaOSIcon()`: the installed app's, else Dew's `browser-sigmaos`).
-    let sigmaos = system.commands.importer?.legacySigmaOSIcon() ?? .symbol("square.and.arrow.down.on.square.fill")
+    // SigmaOS's own icon the same way.
+    let sigmaos = system.commands.importer?.icon(for: .sigmaOS) ?? .symbol(ImportBrowser.sigmaOS.iconFallback)
     content = Content(app: app, chromeIcon: chrome, sigmaosIcon: sigmaos, cache: system.commands.imageCache)
     super.init(frame: .zero)
     content.pick = { [weak self] source in

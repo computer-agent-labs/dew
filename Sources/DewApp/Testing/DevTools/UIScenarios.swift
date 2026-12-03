@@ -102,9 +102,6 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
-  /// `importsheetmany` / `importsheetshort`: the importer's SigmaOS tile hook and the window's frame before (their reset
-  /// puts them back).
-  static var importLegacyBefore: (() -> Void)??
   /// `sigmaosfolder`'s stand-in home for SigmaOS's container (a folder of its own in the home folder).
   static let sigmaOSStandInHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dew Scenario", isDirectory: true)
 
@@ -329,7 +326,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles, setupblocker,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupsigmaos, setupprofiles, setupblocker,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside, commandpin, toastpinned,
       appletsempty, appletsone, appletstwo, appletsthree, favorites, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
@@ -1117,6 +1114,8 @@ enum UIScenarios {
         await SetupSnapshots.runArdia(app: app, window: window)
       case .setupdia:
         await SetupSnapshots.runDia(app: app, window: window)
+      case .setupsigmaos:
+        await SetupSnapshots.runSigmaOS(app: app, window: window)
       case .setupblocker:
         await SetupSnapshots.runImportedBlocker(app: app, window: window)
       case .setupprofiles:
@@ -1798,9 +1797,7 @@ enum UIScenarios {
           (.ardia, "2 profiles · 5 pinned · 4 top apps", nil), (.sidekick, tabs, nil),
         ]
         if self != .importsheet {
-          tiles += [(.zen, nil, nil), (.atlas, tabs, nil), (.orion, "bookmarks · history", nil)]
-          UIScenarios.importLegacyBefore = .some(importer.importLegacySigmaOS)
-          importer.importLegacySigmaOS = importer.importLegacySigmaOS ?? {}
+          tiles += [(.zen, nil, nil), (.atlas, tabs, nil), (.orion, "bookmarks · history", nil), (.sigmaOS, nil, .browserData)]
         }
         importer.currentFlow?.browsers = tiles.map { browser, summary, permission in
           ImportBrowserOption(browser: browser, isInstalled: true, hasData: true, isDefault: false, permission: permission, summary: summary)
@@ -2505,7 +2502,7 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupprofiles, .setupblocker, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting, .migrationmodal:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupsigmaos, .setupprofiles, .setupblocker, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting, .migrationmodal:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
@@ -2843,8 +2840,6 @@ enum UIScenarios {
         // The importer's own dismiss: it lets go of the flow too, so the next scenario's browsers go into its new one.
         guard let importer = app.commandSystem?.importer else { app.commandSystem?.env.modals.dismiss(); break }
         importer.dismiss()
-        if let legacy = UIScenarios.importLegacyBefore { importer.importLegacySigmaOS = legacy }
-        UIScenarios.importLegacyBefore = nil
         if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
         UIScenarios.importLocatorBefore = nil
         if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }

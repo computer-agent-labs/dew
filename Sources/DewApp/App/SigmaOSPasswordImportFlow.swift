@@ -43,6 +43,31 @@ enum SigmaOSPasswordImportFlow {
     backend.sigmaOSPasswordCount = await SigmaOSPasswordImport.countWithinCap { await SigmaOSPasswordImporter.count() }
   }
 
+  /// What bringing them over as part of an import came to (`ImportSystem.importSigmaOS`, setup's and the import sheet's
+  /// SigmaOS source): the page says it, not a toast or modal of its own.
+  enum ImportOutcome: Equatable {
+    /// Now in Dew's passwords: the ones saved, and the ones already there (kept as they were).
+    case brought(Int)
+    /// Touch ID was cancelled: nothing was read.
+    case declined
+    /// The helper couldn't read them.
+    case failed
+  }
+
+  /// The import's passwords step: one Touch ID sheet, then the helper, then Dew's passwords (`keepingSaved`), and the
+  /// marker so "Bring it over" doesn't ask again. Never in a dev copy or test run (`isDevOrTestLaunch`): they don't read
+  /// this Mac's real SigmaOS keychain.
+  static func bringOverForImport(app: AppState) async -> ImportOutcome {
+    guard let passwords = app.passwords, (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return .failed }
+    guard await passwords.authenticate(reason: passwordAuthReason) else { return .declined }
+    let outcome = await SigmaOSPasswordImporter.bringOver()
+    guard !outcome.failed else { return .failed }
+    var result = PasswordImportResult()
+    if !outcome.rows.isEmpty { result = await passwords.importLogins(outcome.rows, keepingSaved: true) }
+    await markBroughtOver(app)
+    return .brought(result.saved + result.kept)
+  }
+
   private enum Presentation { case toast, modal(CommandEnvironment) }
 
   private static func run(app: AppState, presentation: Presentation) async {

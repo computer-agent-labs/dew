@@ -1554,12 +1554,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app else { return }
       // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
       AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
+      // SigmaOS's site settings, as after an edit in Preferences › Websites › Default.
+      if summary.browser == .sigmaOS, summary.succeeded.contains(.session) {
+        app.runtime.sitePreferenceDidChange(host: nil)
+        app.enginePreferences.applyDefaultContentSettings()
+      }
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
       }
     }
-    importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
+    // SigmaOS from this Mac's own home: never in a dev copy or test run (they don't read the real SigmaOS; E2E uses a
+    // fixture home and scripts the passwords).
+    importer.offersSigmaOS = !options.isDevOrTestLaunch
+    if !options.isDevOrTestLaunch {
+      importer.countSigmaOSPasswords = { await SigmaOSPasswordImport.countWithinCap { await SigmaOSPasswordImporter.count() } }
+      importer.bringOverSigmaOSPasswords = { [weak self] in
+        guard let app = self?.appState else { return .failed }
+        return await SigmaOSPasswordImportFlow.bringOverForImport(app: app)
+      }
+    }
     self.importer = importer
     // Lazy Search's suggestion row.
     env.suggestions = app.services.suggestions

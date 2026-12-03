@@ -1,12 +1,18 @@
 import Foundation
 
 /// A browser Dew can import from. Declaration order is the grid order:
-/// the browsers people switch from most first, then the other Chromium ones.
+/// the browsers people switch from most first, then the other Chromium ones. SigmaOS last: Setup lists it by its own
+/// rule (`SetupImport.sources`).
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
   case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, ardia, sidekick
+  /// SigmaOS on this Mac: its Core Data store in its sandbox container, read by `LegacyStoreReader` and
+  /// merged by `LegacyImportService` (not `BrowserImporter`), its cookies by `LegacyCookieImporter`, its saved passwords
+  /// by the passwords helper behind Touch ID (`ImportPermission.touchID`).
+  case sigmaOS = "sigmaos"
 
-  /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
-  public enum Family: Sendable { case safari, chromium, firefox, orion }
+  /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit),
+  /// SigmaOS's container.
+  public enum Family: Sendable { case safari, chromium, firefox, orion, sigmaOS }
 
   public var id: String { rawValue }
 
@@ -29,6 +35,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .aside: return "Aside"
     case .ardia: return "Ardia"
     case .sidekick: return "Sidekick"
+    case .sigmaOS: return "SigmaOS"
     }
   }
 
@@ -47,6 +54,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .safari: return .safari
     case .firefox, .zen: return .firefox
     case .orion: return .orion
+    case .sigmaOS: return .sigmaOS
     default: return .chromium
     }
   }
@@ -71,6 +79,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return "sun.horizon.fill"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
+    case .sigmaOS: return "sum"
     }
   }
 
@@ -98,6 +107,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // Its nightly is a Sparkle channel of the same app, not an app of its own.
     case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac"]
+    case .sigmaOS: return [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID]
     }
   }
 
@@ -128,6 +138,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // after its bundle id, the engine's profiles in `Chromium` inside it (`Default`, `Profile <id>`).
     case .ardia: return "Library/Application Support/com.ardia.browser/Chromium"
     case .edge: return "Library/Application Support/Microsoft Edge"
+    // The release build's container `Data` folder; the debug build's when only that one is there
+    // (`BrowserImportLocator.dataDirectory`, `LegacyStoreLocator.dataDirectoryToRead`).
+    case .sigmaOS: return "Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data"
     }
   }
 
@@ -136,7 +149,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// key in OpenAI's own Keychain access group, which no other app can read.
   public var safeStorageService: String? {
     switch self {
-    case .safari, .firefox, .zen, .orion, .atlas: return nil
+    case .safari, .firefox, .zen, .orion, .atlas, .sigmaOS: return nil
     case .edge: return "Microsoft Edge Safe Storage"
     // Helium (ungoogled Chromium) names its item differently (account "Helium").
     case .helium: return "Helium Storage Key"
@@ -152,6 +165,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .atlas: return [.session, .bookmarks, .history]
     case .safari, .firefox, .zen: return [.session, .bookmarks, .history, .cookies]
     case .orion: return [.session, .bookmarks, .history]
+    // Workspaces and their pages (session), its tags as Shelves (bookmarks), history, the sites' logins (cookies) and
+    // its saved passwords.
+    case .sigmaOS: return [.session, .bookmarks, .history, .cookies, .passwords]
     default: return [.session, .bookmarks, .history, .cookies, .passwords, .extensions]
     }
   }
@@ -165,6 +181,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .zen: return "Spaces, pinned tabs and essentials"
     case .ardia: return "Profiles, pinned tabs and top apps"
     case .dia: return "Spaces, pinned tabs and favorites"
+    case .sigmaOS: return "Workspaces, tags and passwords"
     default: break
     }
     let words: [(ImportDataType, String)] = [(.session, "tabs"), (.bookmarks, "bookmarks"), (.passwords, "passwords"),
@@ -198,7 +215,11 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// This list is only what's known before reading. Any other browser's folder that macOS turns down gets the same panel
   /// once a read finds it refused (`BrowserImportLocator.refusedFolder`), so a browser Apple adds later still imports;
   /// what the list adds is that nothing is read before the pick, and the heads-up shows before any read.
+  ///
+  /// SigmaOS on every macOS: its sandbox container is another team's app data, which macOS keeps from Dew (macOS 27:
+  /// every read turned down; earlier: "access data from other apps"). The same Authorize panel opens on its `Data`.
   public var dataFolderIsProtected: Bool {
+    if self == .sigmaOS { return true }
     guard Self.macOSProtectsBrowserData else { return false }
     switch self {
     case .chrome, .brave, .edge, .firefox: return true
@@ -217,6 +238,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     if type == .cookies || type == .passwords || (type == .session && encryptsTabs), family == .chromium, safeStorageService != nil {
       result.append(.keychain)
     }
+    // SigmaOS's saved passwords: Dew's own Touch ID (or the Mac's password) before the helper reads them.
+    if type == .passwords, family == .sigmaOS { result.append(.touchID) }
     return result
   }
 
@@ -241,12 +264,16 @@ public enum ImportPermission: String, Hashable, Sendable, CaseIterable {
   case fullDiskAccess
   /// The browser's "… Safe Storage" Keychain item: macOS asks for the Mac's login password (cookies and passwords).
   case keychain
+  /// SigmaOS's saved passwords: Touch ID (or the Mac's password) in Dew's own prompt, the one that guards Dew's
+  /// passwords (`SigmaOSPasswordImportFlow`).
+  case touchID
 
   var order: Int {
     switch self {
     case .fullDiskAccess: return 0
     case .browserData: return 1
     case .keychain: return 2
+    case .touchID: return 3
     }
   }
 }
@@ -281,6 +308,8 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
   public func title(for browser: ImportBrowser) -> String {
     if self == .session, browser == .ardia { return "Profiles, pinned tabs & top apps" }
     if self == .session, browser.importsSidebar { return "Spaces, pinned tabs & favorites" }
+    if browser == .sigmaOS, self == .session { return "Workspaces & pages" }
+    if browser == .sigmaOS, self == .bookmarks { return "Tags" }
     return title
   }
 
@@ -563,7 +592,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
 
   public init(browser: ImportBrowser) { self.browser = browser }
 
-  public var broughtSpaces: Bool { browser.importsSidebar && sessionWorkspaces > 0 }
+  /// Its spaces landed as workspaces of their own (SigmaOS's workspaces too, one to one).
+  public var broughtSpaces: Bool { browser.importsSidebar ? sessionWorkspaces > 0 : browser == .sigmaOS && workspaces > 0 }
 
   /// Kinds the user can still bring after allowing access (declined Keychain / folder prompts).
   public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }

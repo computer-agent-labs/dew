@@ -8,10 +8,26 @@ import GRDB
 /// has pages (as Dew's inbox). Cookies are handled separately (engine `setCookies`).
 @MainActor
 public struct LegacyImportService {
+  /// What an import brings (setup's rows tick them apart): the workspaces with their pages and SigmaOS's site settings,
+  /// its tags as Shelves, its history.
+  public struct Parts: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let workspaces = Parts(rawValue: 1 << 0)
+    public static let tags = Parts(rawValue: 1 << 1)
+    public static let history = Parts(rawValue: 1 << 2)
+    public static let all: Parts = [.workspaces, .tags, .history]
+  }
+
   public struct Summary: Equatable, Sendable {
     public var workspaces = 0
     public var archivedWorkspaces = 0
     public var tabs = 0
+    /// Of `tabs`: pinned, and opened as Side Pages.
+    public var pinnedPages = 0
+    public var sidePages = 0
+    /// Shelves its tags made or added to.
+    public var shelves = 0
     public var historyItems = 0
     public var visits = 0
     public var pagePreferences = 0
@@ -70,9 +86,17 @@ public struct LegacyImportService {
     try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacySigmaOSPasswordsMarker, value: "1").upsert(db) }
   }
 
-  /// Applies the snapshot. `force` re-imports even when this source store was imported before.
+  /// SigmaOS's quick workspaces are ordinary workspaces now, except an unused one no site names: the "+" a window was
+  /// left on, which goes.
+  nonisolated static func dropsUnusedQuickWorkspace(_ lw: LegacyWorkspace, snapshot: LegacySnapshot) -> Bool {
+    lw.autoClosing && !lw.isPrivate && !lw.isArchived && lw.tabs.allSatisfy { ($0.url ?? "").hasPrefix(BrowserTab.newPageURLPrefix) }
+      && !snapshot.pagePreferences.contains { $0.openIn == lw.id.uuidString }
+  }
+
+  /// Applies the snapshot. `force` re-imports even when this source store was imported before. `parts`: what to bring
+  /// (all of it by default); the store is marked as imported only when all of it came.
   @discardableResult
-  public func apply(_ snapshot: LegacySnapshot, force: Bool = false) throws -> Summary {
+  public func apply(_ snapshot: LegacySnapshot, force: Bool = false, parts: Parts = .all) throws -> Summary {
     var summary = Summary()
     if !force, let marker = snapshot.sourceStoreUUID,
        let existing = try database.writer.read({ db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyImportMarker)?.value }),
@@ -84,7 +108,7 @@ public struct LegacyImportService {
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
     var sharedWithMeWentTo = Workspace.quickWorkspaceId
-    for lw in snapshot.workspaces {
+    for lw in parts.contains(.workspaces) ? snapshot.workspaces : [] {
       // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
       // incognito one (it can't go there) comes in as an ordinary incognito workspace, below.
       if lw.isSharedWithMe, !lw.isPrivate {
@@ -94,6 +118,7 @@ public struct LegacyImportService {
         let pages = Self.tabs(of: lw, skipping: existingTabIDs)
         let kept = pages.all.filter { !$0.isFreshNewPage }
         quick.insertIntoTabs(kept, at: 0)
+        summary.sidePages += kept.filter(\.displayInSideView).count
         // Its panes only when Junk drawer shows none; a Side page only beside the main page it's attached to.
         if quick.primaryTab == nil, quick.secondaryTab == nil {
           let main = lw.primaryTabID.flatMap { pages.byID[$0] }.flatMap { $0.workspace === quick ? $0 : nil }
@@ -107,10 +132,7 @@ public struct LegacyImportService {
       }
       if library.workspace(withID: lw.id) != nil { summary.skippedExisting += 1; continue }
       if lw.isSharedWithMe && lw.tabs.isEmpty { continue }
-      // SigmaOS's quick workspaces: ordinary workspaces now, except an unused one no site names, the
-      // "+" a window was left on, which goes.
-      if lw.autoClosing, !lw.isPrivate, !lw.isArchived, lw.tabs.allSatisfy({ ($0.url ?? "").hasPrefix(BrowserTab.newPageURLPrefix) }),
-         !snapshot.pagePreferences.contains(where: { $0.openIn == lw.id.uuidString }) { continue }
+      if Self.dropsUnusedQuickWorkspace(lw, snapshot: snapshot) { continue }
       // An incognito Shared with me gets an id of its own: External links' old one means Junk drawer now.
       let ws = Workspace(id: lw.isSharedWithMe ? UUID() : lw.id, title: lw.title, icon: lw.icon)
       if lw.isSharedWithMe { sharedWithMeWentTo = ws.id }
@@ -133,17 +155,19 @@ public struct LegacyImportService {
       let pages = Self.tabs(of: lw, skipping: existingTabIDs)
       for tab in pages.all { ws.addToTabs(tab) }
       summary.tabs += pages.all.count
+      summary.pinnedPages += pages.all.filter(\.pinned).count
+      summary.sidePages += pages.all.filter(\.displayInSideView).count
       ws.primaryTab = lw.primaryTabID.flatMap { pages.byID[$0] }
       ws.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }
     }
     // SigmaOS left on Shared with me: where its pages went.
-    if let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
+    if parts.contains(.workspaces), let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
        let current = library.workspaces.first(where: { $0.id == currentID }),
        library.currentWorkspace == nil || library.currentWorkspace?.tabs.isEmpty == true {
       library.currentWorkspace = current
     }
 
-    for lp in snapshot.pagePreferences {
+    for lp in parts.contains(.workspaces) ? snapshot.pagePreferences : [] {
       guard let host = lp.host else {
         // The default row (Settings › Pages & Links, Websites › Default), unless it was already changed here.
         let current = library.defaultPagePreference
@@ -166,16 +190,18 @@ public struct LegacyImportService {
       summary.pagePreferences += 1
     }
     // SigmaOS's "Add to workspace" rows become "always open in" rules, and its "Preview links" switch the preview mode.
-    library.adoptLegacyLinkRules()
-    if library.defaultPagePreference.popOutSetting == .off, library.linkPreviewMode == .always { library.linkPreviewMode = .never }
+    if parts.contains(.workspaces) {
+      library.adoptLegacyLinkRules()
+      if library.defaultPagePreference.popOutSetting == .off, library.linkPreviewMode == .always { library.linkPreviewMode = .never }
+    }
 
     let history = snapshot.history
     let tags = snapshot.tags
-    let marker = snapshot.sourceStoreUUID
+    let marker = parts == .all ? snapshot.sourceStoreUUID : nil
     let counts = try database.writer.write { db -> (Int, Int) in
       var items = 0, visits = 0
       let now = Date()
-      for h in history {
+      for h in parts.contains(.history) ? history : [] {
         let stored = try HistoryItemRecord.filter(Column("url") == h.url).fetchOne(db)
         var item = stored
           ?? HistoryItemRecord(id: nil, url: h.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
@@ -215,12 +241,12 @@ public struct LegacyImportService {
     summary.historyItems = counts.0
     summary.visits = counts.1
     // Its tags go on Shelves, as this Mac's own did (`TagShelves`), in the old order (the reader's).
-    library.shelveTags(Self.tagShelfSource(tags: tags, history: history))
+    if parts.contains(.tags) { summary.shelves = library.shelveTags(Self.tagShelfSource(tags: tags, history: history)).shelves }
     return summary
   }
 
   /// SigmaOS's tags and tagged pages for `BrowserLibrary.shelveTags`.
-  static func tagShelfSource(tags: [LegacyTag], history: [LegacyHistoryItem]) -> TagShelves.Source {
+  nonisolated static func tagShelfSource(tags: [LegacyTag], history: [LegacyHistoryItem]) -> TagShelves.Source {
     let known = Set(tags.map(\.id))
     return TagShelves.Source(
       tags: tags.enumerated().map { index, tag in
