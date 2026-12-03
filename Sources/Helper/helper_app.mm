@@ -4534,29 +4534,64 @@ const char kPopupShim[] = R"JS((function (T) {
     return query(q);
   }));
   define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
-  // A private page the extension sees (patch 0052): a tab the popup opens without a window goes to the page's window,
-  // so Chrome makes it in the page's off-the-record profile, as from a popup in an Incognito window (without it, the
-  // popup's own window: the shared profile). An extension page still opens in a normal window (Chrome's spanning rule).
-  if (T && T.incognito && !P && tabs.create) {
+  // A tab the popup opens without a window goes to the page's window, as from Chrome's toolbar popup. Without it Chrome
+  // takes the popup's own window: an `openerTabId` (the page, from the query above) is then in another window and Chrome
+  // refuses the tab ("Tab opener must be in the same window"). A private page the extension sees (patch 0052): so
+  // Chrome makes it in the page's off-the-record profile, as from a popup in an Incognito window (without it, the
+  // shared profile). An extension page still opens in a normal window (Chrome's spanning rule). The page's window gone
+  // meanwhile: as the extension asked, unless the page is private (never in the shared profile). Chrome's own create
+  // runs with the caller's callback, so a refused tab still sets chrome.runtime.lastError for it; a window the
+  // extension names goes to Chrome as it is.
+  if (!P && tabs.create) {
     const create = tabs.create.bind(tabs);
-    define(tabs, 'create', wrap(async function (props) {
-      props = Object.assign({}, props || {});
-      if (props.windowId === undefined) {
-        const w = await target();
-        if (w !== null) props.windowId = w;
+    const gone = message => !(T && T.incognito) && /No window with id/.test(String(message));
+    define(tabs, 'create', function (props, cb) {
+      if (props && props.windowId !== undefined) return create(...arguments);
+      const asked = Object.assign({}, props || {});
+      const routed = target();
+      if (typeof cb === 'function') {
+        routed.then(w => {
+          if (w === null) return create(asked, cb);
+          create(Object.assign({}, asked, { windowId: w }), function (...result) {
+            const error = chrome.runtime.lastError;
+            if (error && gone(error.message)) return create(asked, cb);
+            cb.apply(this, result);
+          });
+        });
+        return undefined;
       }
-      return create(props);
-    }));
+      return routed.then(async w => {
+        if (w !== null) {
+          try { return await create(Object.assign({}, asked, { windowId: w })); }
+          catch (e) { if (!gone(e && e.message)) throw e; }
+        }
+        return create(asked);
+      });
+    });
   }
   if (P && tabs.get) {
     const get = tabs.get.bind(tabs);
     define(tabs, 'get', wrap(async function (id) { return id === NONE ? privateTab() : get(id); }));
   }
+  // The page's window is the person's browser window, as Chrome's toolbar popup sees its own: a normal one, for any
+  // `windowTypes` that allows one. Chrome calls Dew's toolbar-less windows "popup", so passing `windowTypes: ['normal']` on
+  // (Checker Plus for Gmail asks so when the current window looks like a popup) refused the page's window ("No window
+  // with id"), and the extension opened nothing. A filter of other types only gets what it got before: the page's
+  // window as Chrome has it (every Dew page is a Chrome "popup" window, so the shim can't tell one from an extension's).
   if (getWin) {
     const current = wrap(async function (o) {
       if (P) return privateWindow(o);
       const w = await target();
-      return w !== null ? getWin(w, o || {}) : getLastFocused(o || {});
+      if (w === null) return getLastFocused(o || {});
+      const types = o && Array.isArray(o.windowTypes) && o.windowTypes.length ? o.windowTypes : null;
+      if (types && !types.includes('normal')) return getWin(w, o);
+      const options = Object.assign({}, o || {});
+      delete options.windowTypes;
+      try {
+        const win = await getWin(w, options);
+        return win && win.type === 'popup' ? Object.assign(win, { type: 'normal' }) : win;
+      } catch (e) {}
+      return getLastFocused(o || {});
     });
     define(wins, 'getCurrent', current);
     define(wins, 'getLastFocused', current);

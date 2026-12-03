@@ -452,6 +452,13 @@ final class ExtensionsSystem {
     sidePanels.activePageDidChange()
   }
 
+  /// An extension's popup window opened as a card: the popup hanging from its icon closes, as Chrome's toolbar popup does
+  /// when another window takes the focus. A docked one stays (a panel, like Chrome's side panel), and so does one centred
+  /// in a mini-window: it's a modal of that window's list, under the new card.
+  func extensionWindowDidOpen() {
+    if popup?.placement == .anchored { closePopup() }
+  }
+
   /// The main window is closing (a mini-window can keep the app running): the popup hanging from its sidebar goes too.
   func mainWindowWillClose() {
     pendingOpen = nil

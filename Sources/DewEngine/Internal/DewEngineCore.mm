@@ -2857,10 +2857,15 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
       if (!s || browser.isClosed) {
         return;
       }
+      // The address Chrome is loading, committed or not: a tab an extension opens on a website that takes longer than
+      // this to answer has no committed address yet, and an empty one counts as Chrome's New Tab page below (a link the
+      // person clicked in the extension's popup right after an install was closed as one).
       NSString* url = browser.url.absoluteString ?: @"";
-      CefRefPtr<CefBrowser> cb = browser.cefBrowser;
-      if (cb && cb->GetMainFrame()) {
-        url = dew::ToNS(cb->GetMainFrame()->GetURL()) ?: url;
+      if (CefRefPtr<CefBrowser> cb = browser.cefBrowser) {
+        NSString* loading = DewChromeBrowserURL(cb);
+        if (loading.length) {
+          url = loading;
+        }
       }
       const std::string logged = dew::LogAddress(kind == DewProfileKindIncognito, dew::ToStd(url));
       if (syncQuiet) {
@@ -2899,9 +2904,11 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
               return;
             }
             NSString* later = browser.url.absoluteString ?: url;
-            CefRefPtr<CefBrowser> laterCB = browser.cefBrowser;
-            if (laterCB && laterCB->GetMainFrame()) {
-              later = dew::ToNS(laterCB->GetMainFrame()->GetURL()) ?: later;
+            if (CefRefPtr<CefBrowser> laterCB = browser.cefBrowser) {
+              NSString* loading = DewChromeBrowserURL(laterCB);
+              if (loading.length) {
+                later = loading;
+              }
             }
             if (NSString* owner = [s2 quietInstallOwningTabURL:later mayWait:nil]) {
               dew::Log("closing a tab Chrome opened (%s) as an import installs %s",

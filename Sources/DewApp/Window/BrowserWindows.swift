@@ -704,6 +704,10 @@ extension BrowserWindows: ActionEffects {
 extension BrowserWindows: TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { effects(for: source).presentPopup(popup, for: source) }
 
+  /// An extension's popup window takes the person's attention, as in Chrome, where the toolbar popup closes once another
+  /// window has the focus: left open, it covered the card it opened (Checker Plus's compose window).
+  func extensionWindowDidOpen() { services.extensions?.extensionWindowDidOpen() }
+
   func peekWentFullScreen(_ popup: any BrowserHandle) {
     guard let source = services.runtime.popupSource(of: popup) else { return }
     effects(for: source).peekWentFullScreen(popup, from: source)

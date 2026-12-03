@@ -10,6 +10,9 @@ import os
 public protocol TabRuntimeHost: AnyObject {
   /// A page-initiated popup (window.open with features) should be shown in the popup modal for `source`.
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab)
+  /// An extension's own popup window (`chrome.windows.create({type: 'popup'})`) was just presented, not a page's sign-in
+  /// pop-up and not one moved or shown again: the popup hanging from its icon closes, as in Chrome.
+  func extensionWindowDidOpen()
   /// The page in the Peek `popup` went full screen (a video's full-screen button, `requestFullscreen()` after a click):
   /// the host makes it a page of its own, where a ⌘-click would have put it, and it goes full screen from there
   /// Called a turn after the engine's report, never inside it.
@@ -75,6 +78,7 @@ public protocol TabRuntimeHost: AnyObject {
 
 public extension TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
+  func extensionWindowDidOpen() {}
   func peekWentFullScreen(_ popup: any BrowserHandle) {}
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
@@ -4356,6 +4360,13 @@ public final class TabRuntime {
   /// or a pop-up the Peek's page opened.
   public func isOverPeek(_ popup: any BrowserHandle) -> Bool { peekUnder(popup) != nil }
 
+  /// `popup` is a popup window an extension opened (`chrome.windows.create({type: 'popup'})`), shown as a card: not a
+  /// sign-in pop-up the engine made for a page.
+  public func isExtensionWindow(_ popup: any BrowserHandle) -> Bool {
+    let id = registeredID(of: popup)
+    return unparentedPopups.contains(id) && !askedForPopups.contains(id)
+  }
+
   /// The Peek `popup` shows over (`isOverPeek`), while it's still one.
   private func peekUnder(_ popup: any BrowserHandle) -> BrowserID? {
     let id = registeredID(of: popup)
@@ -4432,6 +4443,7 @@ public final class TabRuntime {
       // Usually known by now (the engine reports it once Chrome's window is known, before handing the popup over).
       popupContentSizeChanged(browser)
       host?.presentPopup(browser, for: source)
+      if asker == nil { host?.extensionWindowDidOpen() }
       return
     }
     let url = browser.state.url ?? URL(string: "about:blank")!

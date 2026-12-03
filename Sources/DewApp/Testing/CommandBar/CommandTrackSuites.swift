@@ -1537,7 +1537,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,
+      s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 150,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1777,6 +1777,29 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
           try await clickPinnedIcon()
           try await ctx.waitUntil("a second click on the icon closes the popover", timeout: 5) { extensions.popup == nil }
+        }
+
+        try await ctx.step("a popup window the popup opens (windows.create, Checker Plus's compose) shows as a card, and the popover closes as in Chrome") {
+          try await clickPinnedIcon()
+          try await ctx.waitUntil("popover open", timeout: 10) { extensions.popup?.placement == .anchored && extensions.popup?.handle != nil }
+          let handle = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+          let url = try ctx.fixture("/nav/a.html")
+          _ = try await ctx.js(handle, "(chrome.windows.create({url: \(ctx.jsString(url.absoluteString)), type: 'popup', width: 420, height: 360}), 1)",
+                               userGesture: true)
+          @MainActor func card() -> (any BrowserHandle)? {
+            for m in app.cards.presentersWithMiniWindows.flatMap(\.all) {
+              if case .popup(let b, _) = m, app.runtime.isExtensionWindow(b) { return b }
+            }
+            return nil
+          }
+          try await ctx.waitUntil("its window is a card over the page", timeout: 10) { card() != nil }
+          try await ctx.waitUntil("the popover closed, not left over the card", timeout: 5) { extensions.popup == nil }
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extensions-popup-window-card")
+          if let opened = card() {
+            app.runtime.closePopup(opened)
+            for presenter in app.cards.presentersWithMiniWindows { presenter.dismissPopup(opened) }
+          }
         }
 
         try await ctx.step("in a second window: docked there and back to its icon, that window's side view goes back once its own panel has slid shut") {

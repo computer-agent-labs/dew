@@ -2097,6 +2097,43 @@ extension SelfTestRunner {
         sampler.stop()
         check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
       }
+
+      // What extensions ask of Chrome's toolbar popup. Checker Plus for Gmail: the current window looks like a popup
+      // (Dew's page windows are toolbar-less), so it asks for the last focused normal one: the page's, as a normal one.
+      let normalWindow = await eval(p, """
+        (async () => { const [t] = await chrome.tabs.query({active: true, currentWindow: true}); \
+        try { const c = await chrome.windows.getCurrent(); const w = await chrome.windows.getLastFocused({windowTypes: ['normal']}); \
+        const any = await chrome.windows.getCurrent({windowTypes: []}); \
+        return c.type === 'normal' && w.id === t.windowId && w.type === 'normal' && any.id === t.windowId && any.type === 'normal' ? 'ok' : JSON.stringify({c, w, t: t.windowId, any}); } \
+        catch (e) { return 'ERR ' + e.message; } })()
+        """)
+      check("hosted-popup-normal-window", normalWindow == "\"ok\"", normalWindow ?? "nil")
+      // A tab with the page as its opener (Tampermonkey's): opened, where Chrome refused it ("Tab opener must be in the
+      // same window").
+      var openerBefore = harness.unparented.count
+      let opener = await eval(p, """
+        (async () => { const [t] = await chrome.tabs.query({active: true, currentWindow: true}); \
+        try { await chrome.tabs.create({url: \(jsString(fixture("basic2.html?opener=1").absoluteString)), openerTabId: t.id}); return 'ok'; } \
+        catch (e) { return 'ERR ' + e.message; } })()
+        """, gesture: true)
+      let openerMade = await waitUntil(8) { self.harness.unparented.count > openerBefore }
+      check("hosted-popup-tab-with-opener", opener == "\"ok\"" && openerMade, "create=\(opener ?? "nil") delivered=\(openerMade)")
+      if openerMade { harness.unparented.last?.close(force: true) }
+      // A tab Chrome refuses still tells a callback caller, as Chrome's own tabs.create does (chrome.runtime.lastError).
+      let refused = await eval(p, """
+        new Promise(r => chrome.tabs.create({url: \(jsString(fixture("basic2.html?refused=1").absoluteString)), openerTabId: 2147483646}, \
+        t => r(chrome.runtime.lastError ? 'ok' : 'no lastError: ' + JSON.stringify(t))))
+        """, gesture: true)
+      check("hosted-popup-create-callback-error", refused == "\"ok\"", refused ?? "nil")
+      // Right after an install the engine drops Chrome's post-install New Tab page. A website the popup opens then is
+      // the person's, even one still loading when the engine looks (it had no address yet, and was closed as that page).
+      DewEngineBootstrap.suppressPostInstallTabs(engine, seconds: 10)
+      openerBefore = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: \(jsString(fixture("slow?ms=1500").absoluteString))}).then(t => t.id)", gesture: true)
+      let slowMade = await waitUntil(5) { self.harness.unparented.count > openerBefore }
+      DewEngineBootstrap.suppressPostInstallTabs(engine, seconds: 0)
+      check("hosted-popup-slow-tab-after-install", slowMade, "delivered to the app: \(slowMade) (closed as Chrome's post-install tab when not)")
+      if slowMade { harness.unparented.last?.close(force: true) }
       p.close(force: true)
       pw.orderOut(nil)
     } else {
