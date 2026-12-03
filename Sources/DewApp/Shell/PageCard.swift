@@ -62,6 +62,8 @@ final class PageCard: NSView {
     superview?.needsLayout = true
   }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  /// Whether the root has a layout pass to run: the main card is in the root's shell views (`RootView.ShellViews`).
+  private var rootNeedsLayout: Bool { (superview as? RootView.ShellViews)?.rootNeedsLayout == true }
   /// The log drawer stays over everything drawn for the page (the error page and the page's overlays, which go in under
   /// the cover) and under the cover only, at the page's bottom.
   override func didAddSubview(_ subview: NSView) {
@@ -1460,7 +1462,7 @@ final class PageCard: NSView {
     // it comes in with. Shown here, it joined at the old layout's frame and was moved and resized in the window a
     // moment later, in the root's pass (UIPaneAttachTests' "a page shown at another page top", 1 frame write in
     // the window). The main card only: the root's pass always places it (the side card's `place` is conditional).
-    if comesIn, pane == .main, window != nil, superview?.needsLayout == true {
+    if comesIn, pane == .main, window != nil, rootNeedsLayout {
       // A New Page coming in that way writes the palette here, in the update flush: its readers (the frame, top bar,
       // sidebar rows, the command bar's glass) then update in this flush too. Written as it appeared
       // (`NewPage.appeared`, in the root's layout, after the flush), they waited for another turn: a second screen

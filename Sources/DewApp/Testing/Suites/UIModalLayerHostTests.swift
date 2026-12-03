@@ -239,10 +239,13 @@ extension UISuites {
     ctx.expect((layer != nil) == !inRoot, inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own view in the root")
     ctx.expect(!frameView.subviews.contains { $0 !== content && ModalLayerHostingView.find(in: $0) != nil },
                "no modal layer beside the root")
-    if let layer, let parent = layer.superview,
-       let command = parent.subviews.first(where: { $0 is ModalLayer }),
-       let l = parent.subviews.firstIndex(of: layer), let c = parent.subviews.firstIndex(of: command) {
-      ctx.expect(l < c, "the modal layer is under the command layer", "\(l) vs \(c)")
+    // Compared in the root: the modal layer is in the root's shell views (`RootView.ShellViews`), the command layer
+    // beside them, over the shell.
+    if let layer, let command = content.subviews.first(where: { $0 is ModalLayer }) {
+      let holder = content.subviews.first { layer.isDescendant(of: $0) }
+      let l = holder.flatMap { content.subviews.firstIndex(of: $0) }, c = content.subviews.firstIndex(of: command)
+      ctx.expect(l != nil && c != nil && l! < c!, "the modal layer is under the command layer",
+                 "\(String(describing: l)) vs \(String(describing: c))")
     }
   }
 

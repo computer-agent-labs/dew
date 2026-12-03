@@ -88,6 +88,7 @@ enum ViewCounts {
     case is TopBar: "TopBar"
     case is TitlePill: "Pill"
     // Shell, window, page content
+    case is RootView.ShellViews: "Shell"
     case is ModalLayerHostingView: "ShellModalLayer"
     case is ShellModalLayer: "ShellModals"
     // Sidebar and workspaces
