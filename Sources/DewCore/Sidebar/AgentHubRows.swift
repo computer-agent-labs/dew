@@ -162,7 +162,9 @@ public enum AgentHub {
   /// above the card, not a page on it.
   public static func drawsAsSubTab(_ tab: BrowserTab, card: SidebarRow.CardEdges?) -> Bool {
     guard tab.isSubTab else { return false }
-    return !(card != nil && tab.parent?.dewPage == .agentThread && tab.workspace?.isAgents == true)
+    // The hub check first: outside it the parent's page (its URL) isn't read, so an observation reading this doesn't
+    // follow the parent's navigation.
+    return !(card != nil && tab.workspace?.isAgents == true && tab.parent?.dewPage == .agentThread)
   }
 
   /// `tab` is a thread's chat in the hub: what its row draws beyond a page row's (its chevron, "· N pages" while folded).

@@ -274,8 +274,8 @@ final class WorkspaceSwipeView: NSView {
     return found.isEmpty ? nil : found.contains(where: \.startsWithPinForTesting)
   }
 
-  /// Test only: the rows of the preview `k` columns from the current one, top to bottom (`page:<id>`, `line`, `new.<section>`,
-  /// `header.<section>`, `other`); nil without that preview.
+  /// Test only: the rows of the preview `k` columns from the current one, top to bottom, as it built them
+  /// (`WorkspaceColumnPreview.rowKindForTesting`); nil without that preview.
   func debugPreviewRows(at k: Int) -> [String]? {
     guard let id = offsets.first(where: { $0.value == k })?.key, let preview = previews[id] else { return nil }
     return preview.rowKindsForTesting
@@ -610,17 +610,26 @@ final class WorkspaceColumnPreview: NSView {
   /// `.accessibilityHidden(true)`: nothing of it (the live rows' elements and ids) in the tree.
   override func accessibilityChildren() -> [Any]? { [] }
 
-  /// Test only: the rows it built, top to bottom (`WorkspaceSwipeView.debugPreviewRows`).
-  var rowKindsForTesting: [String] {
-    rowsBuilt.map { row in
-      switch row.kind {
-      case .tab(let tab, _): return "page:\(tab.id.uuidString)"
-      case .actions: return "line"
-      case .createPage(let section): return "new.\(section.map { "\($0)" } ?? "")"
-      case .header(let section): return "header.\(section)"
-      default: return "other"
-      }
+  /// Test only: the rows it built, top to bottom, as they were when it built them (`WorkspaceSwipeView.debugPreviewRows`).
+  var rowKindsForTesting: [String] { zip(rowsBuilt, shown.looks).map { Self.rowKindForTesting($0, $1) } }
+
+  /// Test only: a row as `rowKindsForTesting` gives it (`page:<id>`, `folder:<id>`, `line`, `new.<section>`,
+  /// `header.<section>`, `other`), then ` sub` for a page drawn as a subpage and ` card:` with the card's ends
+  /// (`t` top, `b` bottom, `-` neither). With `look` nil, as the row would be built now.
+  @MainActor static func rowKindForTesting(_ row: SidebarRow, _ look: RowLook? = nil) -> String {
+    let look = look ?? RowLook(row)
+    var kind: String
+    switch row.kind {
+    case .tab(let tab, _): kind = "page:\(tab.id.uuidString)"
+    case .folder(let folder): kind = "folder:\(folder.id.uuidString)"
+    case .actions: kind = "line"
+    case .createPage(let section): kind = "new.\(section.map { "\($0)" } ?? "")"
+    case .header(let section): kind = "header.\(section)"
+    default: kind = "other"
     }
+    if look.subTab { kind += " sub" }
+    if let card = look.card { kind += " card:" + (card.top ? "t" : "") + (card.bottom ? "b" : "") + (card.top || card.bottom ? "" : "-") }
+    return kind
   }
 
   /// Test only: no rebuild queued and its observation not waiting to fire.
@@ -643,6 +652,10 @@ final class WorkspaceColumnPreview: NSView {
     /// changes them, and the preview builds again. The page ids alone missed a pin that kept the order (Main's first
     /// page, or the page under the last pinned one): the preview drew it under the line until the switch's hand-off.
     var rows: [SidebarRow] = []
+    /// What each of `rows` draws that isn't its identity (`SidebarRow`'s `==` compares ids only, which the list relies on
+    /// to keep its row views): a page indented or out, a page joining or leaving a folder's card, kept the preview as
+    /// it was until the hand-off.
+    var looks: [RowLook] = []
     var showsFavorites = false
     var favorites: [UUID] = []
     var editsFavorites = false
@@ -655,6 +668,7 @@ final class WorkspaceColumnPreview: NSView {
       title = TitlePreview.Info(ws)
       actions = ActionsPreview.Info(app, ws)
       rows = SidebarRowsBuilder.rows(for: ws, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
+      looks = rows.map(RowLook.init)
       favorites = app.library.favorites(for: ws).map(\.id)
       // With none, nothing shows (the column's drop area comes in only for a drag).
       showsFavorites = app.actions.showsFavorites(in: ws) && !favorites.isEmpty
@@ -663,6 +677,23 @@ final class WorkspaceColumnPreview: NSView {
       // The Agents hub's list always has the list's own line, never the fixed one.
       pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
       if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
+    }
+  }
+
+  /// What a preview row takes when it's built beyond its identity: a page's depth (a subpage's indent), a card's ends,
+  /// a hub section's count. The row drew them as they were then (`content(for:)`), so they're compared too.
+  struct RowLook: Equatable {
+    var subTab = false
+    var card: SidebarRow.CardEdges?
+    var count: Int?
+
+    @MainActor init(_ row: SidebarRow) {
+      card = row.card
+      switch row.kind {
+      case .tab(let tab, _): subTab = AgentHub.drawsAsSubTab(tab, card: row.card)
+      case .hubHeader(_, let n): count = n
+      default: break
+      }
     }
   }
 

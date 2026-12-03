@@ -132,18 +132,22 @@ extension UISuites {
     // hand-off moves it up. Pinning Main's first page, then the page right under it: neither moves a page in the
     // workspace's order, and a Side section keeps the title's distance to the list.
     s.test("sidebar: a swipe's preview of a workspace with a Side section shows the pages pinned since it was built above Main's line",
-           timeout: 200, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let row: WorkspaceRowController = app.workspaceRow
 
-      // Home: a pinned page and two more. Projects (made after, so it's the next one): three Main pages and a page in
-      // Side, the page in front.
+      // Home: a pinned page and two more. Projects (made after, so it's the next one): Main pages, one with a subpage,
+      // a folder of two with a page right under it, and a page in Side, the page in front.
       let h = try await ctx.workspace(d, "Swipe Home", tree: (1...3).map { ("sh\($0)", []) })
-      let p = try await ctx.workspace(d, "Swipe Projects", tree: (1...4).map { ("sp\($0)", []) })
+      let p = try await ctx.workspace(d, "Swipe Projects", tree: (1...4).map { ("sp\($0)", []) }
+        + [("parent", ["kid"]), ("sibling", []), ("f1", []), ("f2", []), ("after", [])])
       @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
       @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      @MainActor func page(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(p.byName[name].flatMap(UUID.init(uuidString:)).flatMap(app.findTab), "page \(name)")
+      }
       for (i, title) in ["Google", "Home Mail", "Home Docs"].enumerated() { try page(h, i).title = title }
       for (i, title) in ["Doorstep", "Connectors", "Ball Chain", "Microphone"].enumerated() { try page(p, i).title = title }
       let (home, projects) = (try ws(h), try ws(p))
@@ -153,8 +157,26 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.toggleTabInSideView(try page(p, 3))
       app.actions.goToTab(try page(p, 3))
+      // The folder at the end of Main with f1 and f2, and "after" right under it: in, then out again (it lands under its
+      // last page).
+      let folder = try ctx.unwrap(app.actions.createFolder(in: projects, name: "Reading"), "folder")
+      app.actions.move([try page("f1"), try page("f2"), try page("after")], into: folder)
+      app.actions.takeOutOfFolder([try page("after")])
       await ctx.sleep(0.4)
-      ctx.log("Projects: \(projects.primaryTabs.count) Main pages, \(projects.secondaryTabs.count) in Side")
+      let names = Dictionary(uniqueKeysWithValues: p.byName.map { ($0.value, $0.key) })
+      @MainActor func listRows() -> [String] {
+        SidebarRowsBuilder.rows(for: projects, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
+          .map { WorkspaceColumnPreview.rowKindForTesting($0) }
+      }
+      /// Rows with their pages and folder by name.
+      @MainActor func readable(_ kinds: [String]) -> String {
+        kinds.map { kind in
+          var out = kind
+          for (id, name) in names { out = out.replacingOccurrences(of: id, with: name) }
+          return out.replacingOccurrences(of: folder.id.uuidString, with: "Reading")
+        }.joined(separator: ", ")
+      }
+      ctx.log("Projects: \(readable(listRows()))")
       @MainActor func go(_ to: Workspace) async { app.actions.goToWorkspace(to) }
       await go(home)
       let view = try ctx.unwrap(row.swipe.view, "the swipe view")
@@ -162,38 +184,62 @@ extension UISuites {
       try ctx.require(view.debugPreviewID(at: 1) == projects.id, "Projects waits as the next workspace",
                       "\(String(describing: view.debugPreviewID(at: 1)))")
 
-      /// The next preview's rows, its pages by title; and whether every one of `pinned` is above Main's line.
-      @MainActor func previewRows(_ pinned: [BrowserTab]) -> (ok: Bool, rows: String) {
-        let kinds = view.debugPreviewRows(at: 1) ?? []
-        let line = kinds.firstIndex(of: "line")
-        let ok = line != nil && pinned.allSatisfy { tab in kinds.firstIndex(of: "page:\(tab.id.uuidString)").map { $0 < line! } ?? false }
-        let rows = kinds.map { kind in
-          kind.hasPrefix("page:") ? (UUID(uuidString: String(kind.dropFirst(5))).flatMap(app.findTab)?.title ?? "?") : kind
-        }
-        return (ok, rows.joined(separator: ", "))
-      }
-      for (n, pinned) in [(1, [try page(p, 0)]), (2, [try page(p, 0), try page(p, 1)])] {
+      /// Each case: back on Home with the previews built, `change` Projects (no page changes its place), swipe to it, and
+      /// mid-swipe its preview's rows are the list's: the same rows, each indented and on a card as the list will draw
+      /// it. `pinned`: those pages above Main's line too.
+      @MainActor func swipeCase(_ name: String, pinned: [BrowserTab] = [], _ change: () throws -> Void) async throws {
         await go(home)
-        try await ctx.waitUntil("back on Home, the previews built", timeout: 5) { view.previewsSettledForTesting }
-        // Pinned while Projects waits as Home's next workspace (its preview built).
-        app.actions.togglePin(pinned[n - 1], notify: false)
+        try await ctx.waitUntil("\(name): back on Home, the previews built", timeout: 5) {
+          view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id
+        }
+        try change()
         await ctx.sleep(0.4)
-        let token = try ctx.unwrap(row.debugBeginSwipe(), "the swipe began")
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
         for step in 1...12 {
           row.debugSwipe(token, amount: -0.05 * CGFloat(step))
           await ctx.sleep(0.016)
           if step == 8 {
-            let (ok, rows) = previewRows(pinned)
-            ctx.expect(ok, "mid-swipe, Projects' preview shows its \(n) pinned page(s) above Main's line", rows)
+            let kinds = view.debugPreviewRows(at: 1) ?? []
+            let list = listRows()
+            ctx.expect(!kinds.isEmpty && kinds == Array(list.prefix(kinds.count)),
+                       "mid-swipe, \(name): Projects' preview shows the rows the list will",
+                       "preview: \(readable(kinds)); list: \(readable(list))")
+            if !pinned.isEmpty {
+              let line = kinds.firstIndex(of: "line")
+              let above = line != nil && pinned.allSatisfy { tab in kinds.firstIndex { $0.hasPrefix("page:\(tab.id.uuidString)") }.map { $0 < line! } ?? false }
+              ctx.expect(above, "mid-swipe, \(name): its pinned pages above Main's line", readable(kinds))
+            }
           }
         }
         row.debugSwipe(token, amount: -0.6, ended: true)
         await ctx.sleep(0.048)
         row.debugSwipe(token, amount: -1, complete: true)
-        try await ctx.waitUntil("the swipe landed on Projects", timeout: 5) {
+        try await ctx.waitUntil("\(name): the swipe landed on Projects", timeout: 5) {
           app.currentWorkspace === projects && !row.swipe.isActive && row.swipe.view?.isCovered != true
         }
       }
+
+      // Pinned while Projects waits as Home's next workspace: Main's first page, then the one right under it.
+      let (doorstep, connectors) = (try page(p, 0), try page(p, 1))
+      try await swipeCase("Main's first page pinned", pinned: [doorstep]) { app.actions.togglePin(doorstep, notify: false) }
+      try await swipeCase("the page under it pinned", pinned: [doorstep, connectors]) { app.actions.togglePin(connectors, notify: false) }
+      // 1. A folder closed, and opened again.
+      try await swipeCase("the folder closed") { app.actions.toggleCollapse(folder) }
+      try await swipeCase("the folder opened") { app.actions.toggleCollapse(folder) }
+      // 2. A page's subpages collapsed, and shown again.
+      let parent = try page("parent")
+      try await swipeCase("the subpages collapsed") { parent.collapseChildren = true }
+      try await swipeCase("the subpages shown") { parent.collapseChildren = false }
+      // 3. A page indented under the page above it (its subpage showing), then its indent removed.
+      let sibling = try page("sibling")
+      try await swipeCase("a page indented") { app.actions.indentPages([sibling], indent: true) }
+      try ctx.require(sibling.parent === parent, "the page went under the page above it", "\(String(describing: sibling.parent?.id))")
+      try await swipeCase("its indent removed") { app.actions.indentPages([sibling], indent: false) }
+      // 4. The page under the folder joins it at its bottom edge, then leaves it.
+      let after = try page("after")
+      try await swipeCase("a page joined the folder") { app.actions.move([after], into: folder) }
+      try ctx.require(FolderLayout.folder(of: after) === folder, "the page joined the folder")
+      try await swipeCase("the page left the folder") { app.actions.takeOutOfFolder([after]) }
     }
   }
 }
