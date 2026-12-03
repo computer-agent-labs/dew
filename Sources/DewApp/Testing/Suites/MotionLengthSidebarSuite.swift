@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Every animation 25 % shorter (`Motion`), the sidebar and the Workspaces sheet: a reordered row's slide, the
-/// workspace row's drop-down (its drip, timed on screen: 400 ms open and 300 ms close), the sheet's opening
+/// workspace row's drop-down (its drip, timed on screen: 200 ms open and 150 ms close), the sheet's opening
 /// fan. Each at `Motion.factor` 1 (the unscaled lengths) and 0.75 in the same build, to the same ends; with Reduce
 /// Motion (the unscaled lengths) and "Allow Animations" off (as at × 1). Explicit only: `motion-length-sidebar`.
 final class MotionLengthSidebarSuites: E2ESuiteProvider {
@@ -16,7 +16,7 @@ final class MotionLengthSidebarSuites: E2ESuiteProvider {
       s.test("rows: a reordered row slides at × 0.75, to the same place", timeout: 300, requires: needs) { ctx in
         try await MotionLengthSidebarChecks.rowSlide(ctx)
       }
-      s.test("workspace row: the drop-down opens in 400 ms and closes in 300 ms, unscaled with Reduce Motion, none with animations off", timeout: 600,
+      s.test("workspace row: the drop-down opens in 200 ms and closes in 150 ms, unscaled with Reduce Motion, none with animations off", timeout: 600,
              requires: needs) { ctx in
         try await MotionLengthSidebarChecks.drip(ctx)
       }
@@ -76,23 +76,27 @@ enum MotionLengthSidebarChecks {
 
   // MARK: workspace row
 
-  /// The drip's length on screen: from its first frame to its last (s), or nil if none ran.
+  /// The drip's length on screen: from its first frame to its last (s), or nil if none ran. Watched from before the
+  /// click: the click returns about 60 ms after mouse-up (where the drip starts), which would cut that much off every reading.
   static func dripLength(_ row: WorkspaceRowController, open: @MainActor () async -> Void, _ ctx: E2EContext) async -> CFTimeInterval? {
-    var first: CFTimeInterval?, last: CFTimeInterval?
-    await open()
-    let t0 = CACurrentMediaTime()
-    while CACurrentMediaTime() - t0 < 2.5 {
-      let now = CACurrentMediaTime()
-      if row.view?.dripSourceForTests != nil {
-        if first == nil { first = now }
-        last = now
-      } else if first != nil {
-        break
+    let watch = Task { @MainActor () -> CFTimeInterval? in
+      var first: CFTimeInterval?, last: CFTimeInterval?
+      let t0 = CACurrentMediaTime()
+      while CACurrentMediaTime() - t0 < 3 {
+        let now = CACurrentMediaTime()
+        if row.view?.dripSourceForTests != nil {
+          if first == nil { first = now }
+          last = now
+        } else if first != nil {
+          break
+        }
+        await ctx.sleep(0.004)
       }
-      await ctx.sleep(0.004)
+      guard let first, let last else { return nil }
+      return last - first
     }
-    guard let first, let last else { return nil }
-    return last - first
+    await open()
+    return await watch.value
   }
 
   static func drip(_ ctx: E2EContext) async throws {
@@ -158,9 +162,9 @@ enum MotionLengthSidebarChecks {
                String(format: "%.0f ms", openToday * 1000))
     ctx.expect(abs(closeToday - WorkspaceDripGeometry.duration / 1.4) < slack + 0.02, "today it closes in its designed 0.52 s",
                String(format: "%.0f ms", closeToday * 1000))
-    ctx.expect(abs(openShort - WorkspaceRowView.openLength) < slack, "the drop-down opens in 400 ms (× 0.75)",
+    ctx.expect(abs(openShort - WorkspaceRowView.openLength) < slack, "the drop-down opens in 200 ms",
                String(format: "%.0f ms", openShort * 1000))
-    ctx.expect(abs(closeShort - WorkspaceRowView.closeLength) < slack, "the drop-down closes in 300 ms (× 0.75)",
+    ctx.expect(abs(closeShort - WorkspaceRowView.closeLength) < slack, "the drop-down closes in 150 ms",
                String(format: "%.0f ms", closeShort * 1000))
     ctx.expect(abs(openReduced / openToday - 1) < 0.08 && abs(closeReduced / closeToday - 1) < 0.1,
                "at factor 1 (Reduce Motion, animations off) it plays as designed, as today",

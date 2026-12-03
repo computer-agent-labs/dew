@@ -601,12 +601,13 @@ final class WorkspaceRowView: NSView {
   /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is: as designed, 0.73 s open,
   /// 0.52 s closed.
   nonisolated private static let closingSpeed = 1.4
-  /// The chosen lengths (17 Nov 2026, in place of the app-wide 25 % here): the whole opening settles in 400 ms and the
-  /// whole closing in 300 ms. The drip's one timeline (0.73 s) plays forward at 0.73 / 0.4 = 1.825× and backward at
-  /// 0.73 / 0.3 = 2.433×, so every part keeps its curve and its place in the timeline. With Reduce Motion or "Allow
+  /// The chosen lengths (in place of the app-wide 25 % here): the whole opening settles in 200 ms and the whole closing
+  /// in 150 ms, half of 17 Nov's 400 / 300 ms (slow for people who switch workspaces all day). The
+  /// drip's one timeline (0.73 s) plays forward at 0.73 / 0.2 = 3.65× and backward at 0.73 / 0.15 = 4.867×, so every
+  /// part keeps its curve and its place in the timeline: the same drip, twice as fast. With Reduce Motion or "Allow
   /// Animations" off (or `Motion.factor` 1 in tests) it plays as designed (`Motion.effectiveFactor`). `dripTimeScale`
   /// (scenarios) stays a separate slow-down on top.
-  nonisolated static let openLength: Double = 0.4, closeLength: Double = 0.3
+  nonisolated static let openLength: Double = 0.2, closeLength: Double = 0.15
   /// The timeline's speeds now: (opening, closing), in timeline seconds per second.
   nonisolated static var timelineSpeeds: (open: Double, close: Double) {
     // Developer mode's Animation speed on top of either (`Motion.developerFactor`).
