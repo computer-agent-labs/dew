@@ -175,6 +175,7 @@ final class RootView: NSView {
     followMaxGlassBackdrop()
     // The shell's views go in `shell`; the root holds only what lies under it (the desktop picture, the stand-in
     // desktops) and over it (the sign-in and setup cards, the command modals, the not-key dim, the toasts).
+    // Anything that must show over the welcome or setup card goes on the root, beside these, not in the shell.
     shell.frame = bounds
     addSubview(shell)
     shell.addSubview(frameBackground)
