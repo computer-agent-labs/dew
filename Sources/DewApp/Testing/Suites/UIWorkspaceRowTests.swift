@@ -66,7 +66,9 @@ extension UISuites {
       let iconBox = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon")
       let titleText = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text")
       let moreOnHover = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the hover ⋯")
-      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5, "the chevron replaces the workspace icon in-place",
+      // The chevron is a bitmap on whole device pixels (`SymbolImages.Rendered.origin`): within half a pixel of the
+      // icon's middle (on a 1x screen an even-width chevron over an odd-width icon is half a point off).
+      ctx.expect(abs(chevron.midX - iconBox.midX) <= 0.5 / w.backingScaleFactor + 0.01, "the chevron replaces the workspace icon in-place",
                  "chevron=\(chevron) icon=\(iconBox)")
       ctx.expect(abs(titleText.minX - titleTextBefore.minX) < 0.5 && abs(iconBox.minX - iconBoxBefore.minX) < 0.5,
                  "hovering causes zero horizontal movement of the icon or title text")
