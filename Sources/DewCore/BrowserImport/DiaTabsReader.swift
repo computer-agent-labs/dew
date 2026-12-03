@@ -36,7 +36,14 @@ public enum DiaTabsReader {
     let key = databaseKey(safeStorageKey: safeStorageKey, profileDirectoryName: profile.lastPathComponent, database: "tabs")
     return try ImportFileAccess.withDatabaseCopy(of: tabsDatabase(profile: profile), prepare: { db in
       try db.execute(sql: keyPragma(key))
-    }) { db in try sidebar(in: db, profileName: profileDisplayName(profile)) }
+    }) { db -> ImportedSidebar in
+      // A space's lasting id, its profile folder first: two profiles' ids never meet (`ImportedSessionWorkspace.sourceID`).
+      var read = try sidebar(in: db, profileName: profileDisplayName(profile))
+      for index in read.workspaces.indices {
+        read.workspaces[index].sourceID = read.workspaces[index].sourceID.map { "\(profile.lastPathComponent)/\($0)" }
+      }
+      return read
+    }
   }
 
   private static func profileDisplayName(_ profile: URL) -> String? {
@@ -244,7 +251,8 @@ public enum DiaTabsReader {
         title = "\(baseTitle) \(suffix)"
         suffix += 1
       }
-      workspaces.append(ImportedSessionWorkspace(title: title, icon: "\(min(workspaces.count + 1, 50)).circle.fill", tabs: tabs))
+      workspaces.append(ImportedSessionWorkspace(title: title, icon: "\(min(workspaces.count + 1, 50)).circle.fill", tabs: tabs,
+                                                 sourceID: space.id))
     }
 
     if workspaces.isEmpty {

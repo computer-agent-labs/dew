@@ -497,6 +497,11 @@ final class SetupTests: XCTestCase {
     store.add([id: "Chrome window 9", UUID(): "Arc: Design"])
     XCTAssertEqual(store.load()[id], "Chrome window 1", "a later import of the same workspace keeps the first source")
     XCTAssertEqual(store.load().count, 2)
+    let spaces = ImportSpacesStore(userDataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("spaces-\(UUID())"))
+    let old = UUID(), new = UUID(), side = UUID()
+    spaces.add([old: "dia:Default/work", side: "dia:Default/side"])
+    spaces.add([new: "dia:Default/work"])
+    XCTAssertEqual(spaces.load(), [new: "dia:Default/work", side: "dia:Default/side"], "a space's new workspace takes over from its old one")
     XCTAssertEqual(SetupScope(library: library, sources: [w1.id: "Chrome window 1"]).workspace("w1")?.source, "Chrome window 1")
   }
 

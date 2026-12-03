@@ -1005,13 +1005,17 @@ final class ImportSystem {
     guard let browser = reads.first?.payload.browser else { return }
     flow.progress?.phase = .saving
     var parts: [BrowserImportSummary] = []
+    // The spaces earlier imports' workspaces came from: a space imported again joins the workspace made of it then.
+    let earlierSpaces = dataDirectory.map { ImportSpacesStore(userDataDirectory: $0).load() } ?? [:]
     for (target, payload) in reads {
       var one = BrowserImportSummary(browser: payload.browser)
       one.failures = payload.failures
       if !payload.succeeded.isEmpty {
         do {
           let engine = self.engine
-          one = try await BrowserImportApplier(library: library, database: database, iconStore: FaviconLoader.shared.diskCache).apply(payload, into: target, cookieSink: { cookies, profile in
+          let applier = BrowserImportApplier(library: library, database: database, iconStore: FaviconLoader.shared.diskCache,
+                                             earlierSpaces: earlierSpaces)
+          one = try await applier.apply(payload, into: target, cookieSink: { cookies, profile in
             await engine?.setCookies(cookies, profile: profile) ?? 0
           }, passwordSink: savePasswords)
           if one.workspaces > 0 { replaceEmptyStarterWorkspace() }
@@ -1030,7 +1034,11 @@ final class ImportSystem {
     summary.extensions.removeAll { !$0.isFromFolder && installed.contains($0.id) }
     // Which browser and how much came over, nothing of what (docs/analytics.md).
     Analytics.capture(.importFinished(summary))
-    if !summary.succeeded.isEmpty { onImportApplied(summary) }
+    if !summary.succeeded.isEmpty {
+      // The spaces this import made workspaces of: importing one again adds to its workspace (`earlierSpaces` above).
+      if let dataDirectory { ImportSpacesStore(userDataDirectory: dataDirectory).add(summary.spaceSources) }
+      onImportApplied(summary)
+    }
     let merged = flow.summary.map { $0.merged(with: summary) } ?? summary
     flow.summary = merged
     flow.progress = nil
@@ -1679,6 +1687,8 @@ extension BrowserImportSummary {
     result.passwords += other.passwords
     result.extensions = ImportedExtension.merging(result.extensions, other.extensions)
     result.unnamedFolders += other.unnamedFolders
+    result.sources.merge(other.sources) { first, _ in first }
+    result.spaceSources.merge(other.spaceSources) { first, _ in first }
     result.succeeded.formUnion(other.succeeded)
     for type in other.succeeded where !other.failedTypes.contains(type) { result.failures[type] = nil }
     for (type, error) in other.failures where other.failedTypes.contains(type) || !result.succeeded.contains(type) {

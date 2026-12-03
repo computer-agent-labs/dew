@@ -41,11 +41,15 @@ public struct BrowserImportApplier {
   /// Dew's icon store (`FaviconLoader.diskCache`): the imported pages' icon images go in it (`storeIconImages`), so
   /// their rows show them before the network. Nil: only the pages' icon URLs come in.
   public let iconStore: FaviconStore?
+  /// The source spaces earlier imports' workspaces came from, by workspace id ("dia:Default/<space id>";
+  /// `ImportSpacesStore`): a space imported again joins the workspace made of it then (`earlierImport`), and only that one.
+  public let earlierSpaces: [UUID: String]
 
-  public init(library: BrowserLibrary, database: AppDatabase, iconStore: FaviconStore? = nil) {
+  public init(library: BrowserLibrary, database: AppDatabase, iconStore: FaviconStore? = nil, earlierSpaces: [UUID: String] = [:]) {
     self.library = library
     self.database = database
     self.iconStore = iconStore
+    self.earlierSpaces = earlierSpaces
   }
 
   /// Applies everything in `payload` into `target`. `cookieSink` receives `HTTPCookie`s for a Chromium profile (the
@@ -93,7 +97,13 @@ public struct BrowserImportApplier {
     let bar = bookmarks.flatMap { favoritesWorkspace($0, icons: icons) }
     if let bar { created.append(bar) }
     var unnamedFolders: [UUID] = []
-    created += payload.session.map { makeWorkspace($0, icons: icons, unnamedFolders: &unnamedFolders) }
+    // Each space's lasting id from the source ("dia:Default/<space id>"; a browser's windows have none).
+    var spaceKeys: [ObjectIdentifier: String] = [:]
+    for source in payload.session {
+      let workspace = makeWorkspace(source, icons: icons, unnamedFolders: &unnamedFolders)
+      if let id = source.sourceID { spaceKeys[ObjectIdentifier(workspace)] = "\(payload.browser.rawValue):\(id)" }
+      created.append(workspace)
+    }
     // Imported workspaces go on that profile. Browser windows and the bookmarks bar get the profile name as a suffix.
     if let profile, !profile.isPersonal {
       for workspace in created {
@@ -103,11 +113,32 @@ public struct BrowserImportApplier {
         }
       }
     }
+    // A space imported again (one with a lasting id: Dia's) gives the workspace an earlier import made of it only the
+    // pages it lacks: one new tab no longer brings a second copy of the whole space, and a space renamed since still
+    // finds it. Not a browser's numbered windows: "Chrome window 2" can be another window next time.
+    var mergedUnnamedFolders: [UUID] = []
+    if !spaceKeys.isEmpty {
+      let unnamedSources = Set(unnamedFolders)
+      created.removeAll { workspace in
+        guard let key = spaceKeys[ObjectIdentifier(workspace)], let earlier = earlierImport(of: key, profileID: workspace.profileID)
+        else { return false }
+        let added = addMissingPages(of: workspace, to: earlier, unnamedSources: unnamedSources)
+        summary.tabs += added.pages.count
+        summary.sessionTabs += added.pages.count
+        summary.pinnedPages += added.pages.filter(\.pinned).count
+        summary.sidePages += added.pages.filter(\.displayInSideView).count
+        summary.folders += added.folders
+        mergedUnnamedFolders += added.unnamedFolders
+        return true
+      }
+    }
     // A second import of the same windows or spaces (setup's import, then Import from Browser; or the same browser
     // twice) adds nothing for them: history and bookmarks already de-duplicate.
     // The bar's workspace was "Favorites" (and "Favorites (profile)") before Favorites named the tiles: an import from then
     // counts as this one.
-    created.removeAll { isAlreadyImported($0, alsoNamed: $0 === bar ? Self.earlierBarTitle($0.title) : nil) }
+    // A space with a lasting id is found by it alone (above): one of its name holding its pages (the person's own, the
+    // bookmarks bar's) isn't it.
+    created.removeAll { spaceKeys[ObjectIdentifier($0)] == nil && isAlreadyImported($0, alsoNamed: $0 === bar ? Self.earlierBarTitle($0.title) : nil) }
     // Favorites past the favorite places that an earlier import already made pinned pages (its "More favorites" folder)
     // don't come in again: with every space already imported, they'd make a new "More favorites" workspace each time.
     // Only the target profile's workspaces: another profile's favorites go in its own "More favorites" folder.
@@ -137,11 +168,12 @@ public struct BrowserImportApplier {
       summary.sidePages += workspace.tabs.filter(\.displayInSideView).count
       summary.folders += workspace.folders.count
       summary.sources[workspace.id] = ImportSourcesStore.label(for: workspace.title, browser: payload.browser.displayName)
+      if let key = spaceKeys[ObjectIdentifier(workspace)] { summary.spaceSources[workspace.id] = key }
     }
     summary.workspaces = created.count
     // Only folders whose workspace came in (one already imported was left out, and its folder with it).
     let createdFolders = Set(created.flatMap(\.folders).map(\.id))
-    summary.unnamedFolders = unnamedFolders.filter(createdFolders.contains)
+    summary.unnamedFolders = unnamedFolders.filter(createdFolders.contains) + mergedUnnamedFolders
     if library.currentWorkspace == nil, let first = created.first { library.currentWorkspace = first }
 
     if let cookieSink, !payload.cookies.isEmpty {
@@ -236,15 +268,124 @@ public struct BrowserImportApplier {
   /// import, maybe rearranged since; an empty space, any of that name). A window that gained pages, or a renamed
   /// workspace, still comes in.
   func isAlreadyImported(_ workspace: Workspace, alsoNamed earlier: String? = nil) -> Bool {
-    let pages = Set(workspace.tabs.compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) })
+    let pages = Set(workspace.tabs.compactMap(Self.pageKey(of:)))
     guard let title = workspace.title else { return false }
     let titles = [title] + (earlier.map { [$0] } ?? [])
     return library.workspacesArray.contains { existing in
       existing !== workspace && existing.profileID == workspace.profileID
         && titles.contains { existing.title?.caseInsensitiveCompare($0) == .orderedSame }
-        && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) }))
+        && pages.isSubset(of: Set(existing.tabs.compactMap(Self.pageKey(of:))))
     }
   }
+
+  /// The workspace an earlier import made of the source space `key` ("dia:Default/<space id>"), on `profileID`, by the
+  /// record of it (`earlierSpaces`): whatever either is called now. A workspace no import made of that space (the
+  /// person's own "Work", the bookmarks bar's, another space's) is never one: the space comes in beside it.
+  func earlierImport(of key: String, profileID: UUID?) -> Workspace? {
+    library.workspacesArray.first { existing in
+      !existing.isSpecial && existing.profileID == profileID && earlierSpaces[existing.id] == key
+    }
+  }
+
+  /// Moves the pages of `incoming` that `existing` lacks into it, at the end, pinned ones to its Pinned section: each
+  /// into the folder of `existing` holding its group's other pages, else one of the same name and kind (a named group's),
+  /// else a new one carrying it; into a divider of the same name there. A page counts as there
+  /// as many times as `existing` holds it (two of one page in two folders bring the second back), by its address with
+  /// only the scheme and host's case set aside (`/Case` and `/case` are two pages); one in the same place (pinned or
+  /// not, folder) matches first, so a new pinned copy of an open page comes in as the pinned one. Nothing of
+  /// `existing`'s moves, closes or is renamed. Returns the pages moved, how many folders it made, and those made from
+  /// `unnamedSources` (tab groups without a name: listed for Dew Agent to name).
+  func addMissingPages(of incoming: Workspace, to existing: Workspace, unnamedSources: Set<UUID> = [])
+    -> (pages: [BrowserTab], folders: Int, unnamedFolders: [UUID]) {
+    struct Place: Hashable { let page: String, pinned: Bool, folder: String? }
+    func place(_ tab: BrowserTab, in workspace: Workspace) -> Place? {
+      Self.pageIdentity(of: tab).map { Place(page: $0, pinned: tab.pinned, folder: tab.folderID.flatMap { workspace.folder(withID: $0)?.name }) }
+    }
+    var samePlace: [Place: Int] = [:], samePage: [String: Int] = [:]
+    for tab in existing.tabs {
+      guard let place = place(tab, in: existing) else { continue }
+      samePlace[place, default: 0] += 1
+      samePage[place.page, default: 0] += 1
+    }
+    let pages = Array(incoming.tabs)
+    var there = Set<ObjectIdentifier>()
+    for tab in pages {
+      guard let place = place(tab, in: incoming), let count = samePlace[place], count > 0 else { continue }
+      samePlace[place] = count - 1
+      samePage[place.page, default: 0] -= 1
+      there.insert(ObjectIdentifier(tab))
+    }
+    for tab in pages where !there.contains(ObjectIdentifier(tab)) {
+      guard let page = Self.pageIdentity(of: tab), let count = samePage[page], count > 0 else { continue }
+      samePage[page] = count - 1
+      there.insert(ObjectIdentifier(tab))
+    }
+    // The folder of `existing` already holding most of a group's pages: its new pages join it, whatever either is called
+    // now (an unnamed group's "Group 1" Dew Agent named, a group renamed in Dia or a folder in Dew).
+    func folderHolding(_ source: PageFolder) -> PageFolder? {
+      let matched = pages.filter { $0.folderID == source.id && there.contains(ObjectIdentifier($0)) }.compactMap(Self.pageIdentity(of:))
+      guard !matched.isEmpty else { return nil }
+      let held = existing.folders.filter { $0.isPinned == source.isPinned }.map { folder -> (folder: PageFolder, count: Int) in
+        let inFolder = Set(existing.tabs.filter { $0.folderID == folder.id }.compactMap(Self.pageIdentity(of:)))
+        return (folder, matched.filter { inFolder.contains($0) }.count)
+      }
+      // Most of its pages, then its own name (one page in two groups' folders; an unnamed group's number is no name).
+      let named = !unnamedSources.contains(source.id)
+      func rank(_ entry: (folder: PageFolder, count: Int)) -> (Int, Int) { (entry.count, named && entry.folder.name == source.name ? 1 : 0) }
+      return held.filter { $0.count > 0 }.max { rank($0) < rank($1) }?.folder
+    }
+    var folders: [UUID: PageFolder] = [:]
+    var madeFolders = 0
+    var unnamed: [UUID] = []
+    var moved: [BrowserTab] = []
+    for tab in pages where !there.contains(ObjectIdentifier(tab)) && Self.pageIdentity(of: tab) != nil {
+      let source = tab.folderID.flatMap { incoming.folder(withID: $0) }
+      let sourceDivider = tab.dividerID.flatMap { id in source?.divider(withID: id) }
+      existing.addToTabs(tab)
+      moved.append(tab)
+      guard let source else {
+        tab.setMembership(nil)
+        continue
+      }
+      // Else one of its name (never for an unnamed group: its "Group 1" is a number, maybe another group's), else a new one.
+      let folder = folders[source.id] ?? folderHolding(source)
+        ?? (unnamedSources.contains(source.id) ? nil : existing.folders.first(where: { $0.name == source.name && $0.isPinned == source.isPinned }))
+        ?? {
+          let made = PageFolder(name: source.name, icon: source.icon, isPinned: source.isPinned)
+          existing.insertFolder(made)
+          madeFolders += 1
+          if unnamedSources.contains(source.id) { unnamed.append(made.id) }
+          return made
+        }()
+      folders[source.id] = folder
+      let divider = sourceDivider.map { wanted in
+        folder.dividers.first { $0.name == wanted.name } ?? {
+          let made = PageDivider(name: wanted.name, icon: wanted.icon)
+          folder.insertDivider(made, at: folder.dividers.count)
+          return made
+        }()
+      }
+      tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
+    }
+    PinnedSection.repair(existing)
+    FolderLayout.normalize(existing)
+    return (moved, madeFolders, unnamed)
+  }
+
+  /// A page's address for telling pages apart: as it is, but for the scheme's and host's case (which name the same
+  /// page) and a site's empty path, which is "/" ("https://a.com" is "https://a.com/"; "/path/" stays another page
+  /// than "/path").
+  static func pageIdentity(of tab: BrowserTab) -> String? {
+    guard let url = tab.pinnedURL ?? tab.url else { return nil }
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+    let scheme = parts.scheme?.lowercased(), host = parts.host?.lowercased()
+    parts.scheme = scheme
+    parts.host = host
+    if host != nil, parts.path.isEmpty { parts.path = "/" }
+    return parts.string ?? url.absoluteString
+  }
+
+  static func pageKey(of tab: BrowserTab) -> String? { (tab.pinnedURL ?? tab.url).map(pageKey) }
 
   /// The bookmarks bar's workspace as earlier imports named it: "Favorites", "Favorites (Work)".
   static func earlierBarTitle(_ title: String?) -> String? {

@@ -398,10 +398,15 @@ public struct ImportedSessionWorkspace: Sendable, Equatable {
   public var title: String
   public var icon: String
   public var tabs: [ImportedSessionTab]
-  public init(title: String, icon: String, tabs: [ImportedSessionTab]) {
+  /// The source's own lasting id for this space, its profile folder first ("Default/<Dia space id>"): a space imported
+  /// again joins the workspace made of it then, whatever it's called now (`BrowserImportApplier.earlierImport`). Nil for
+  /// a browser's windows, which have none.
+  public var sourceID: String?
+  public init(title: String, icon: String, tabs: [ImportedSessionTab], sourceID: String? = nil) {
     self.title = title
     self.icon = icon
     self.tabs = tabs
+    self.sourceID = sourceID
   }
 }
 
@@ -552,6 +557,9 @@ public struct BrowserImportSummary: Sendable, Equatable {
   /// Where each workspace it made came from, by the workspace's id ("Chrome window 1", "Arc: Design";
   /// `ImportSourcesStore`, for setup).
   public var sources: [UUID: String] = [:]
+  /// The source space each workspace it made came from, by the workspace's id ("dia:Default/<space id>";
+  /// `ImportSpacesStore`): the next import of that space adds to it.
+  public var spaceSources: [UUID: String] = [:]
 
   public init(browser: ImportBrowser) { self.browser = browser }
 
@@ -584,6 +592,9 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.extensions = ImportedExtension.merging(result.extensions, part.extensions)
       // Every profile's "Group N" folders, so Dew Agent names another profile's too.
       result.unnamedFolders += part.unnamedFolders
+      // Every profile's workspaces are recorded (`ImportSourcesStore`), so a later import finds each again.
+      result.sources.merge(part.sources) { first, _ in first }
+      result.spaceSources.merge(part.spaceSources) { first, _ in first }
       result.succeeded.formUnion(part.succeeded)
       for (type, error) in part.failures where result.failures[type] == nil || Self.isAbsence(result.failures[type]!) {
         result.failures[type] = error

@@ -166,10 +166,16 @@ final class BrowserImportApplierTests: XCTestCase {
     var second = BrowserImportSummary(browser: .chrome)
     second.succeeded = [.history]
     second.unnamedFolders = [workGroup]
+    first.sources = [personalGroup: "Dia: Personal"]
+    second.sources = [workGroup: "Dia: Work"]
+    first.spaceSources = [personalGroup: "dia:Default/personal"]
+    second.spaceSources = [workGroup: "dia:Profile 2/work"]
     second.failures = [.cookies: .keychainDenied, .session: .notFound("Sessions"), .bookmarks: .cancelled]
     let combined = BrowserImportSummary.combined([first, second])
     XCTAssertEqual(combined?.cookies, 40)
     XCTAssertEqual(combined?.unnamedFolders, [personalGroup, workGroup], "every profile's unnamed groups get named")
+    XCTAssertEqual(combined?.sources.count, 2, "every profile's workspaces are recorded, for setup to name")
+    XCTAssertEqual(combined?.spaceSources.count, 2, "and the spaces they came from, for the next import to find")
     XCTAssertEqual(combined?.succeeded, [.cookies, .history, .session])
     XCTAssertEqual(combined?.failures[.cookies], .keychainDenied, "the second profile's cookies didn't come in")
     XCTAssertEqual(combined?.failures[.bookmarks], .cancelled)
@@ -265,6 +271,107 @@ final class BrowserImportApplierTests: XCTestCase {
     library.workspaces[0].title = "Bar"
     let third = try await applier.apply(read(.chrome, [.bookmarks]))
     XCTAssertEqual(third.workspaces, 1, "a renamed bar workspace isn't the bookmarks bar any more")
+  }
+
+  /// A space imported again (one with a lasting id: Dia's) adds only its new pages to the workspace the first import
+  /// made of it (`ImportSpacesStore`'s record), a pinned one into its pinned folder: no second copy, renamed since or not.
+  /// A page counts by its address, case and all, as often as it's there, a copy in the same place first. A workspace no
+  /// import made of that space (the person's own "Work" sharing a page or "Solo" holding all, another space now called
+  /// "Work") never gets its pages or hides the space, and numbered windows don't merge.
+  func testReimportedSpaceAddsOnlyItsNewPages() async throws {
+    func space(_ extra: [ImportedSessionTab] = [], title: String = "Work", id: String? = "Default/work") -> BrowserImportPayload {
+      var payload = BrowserImportPayload(browser: .dia)
+      payload.session = [ImportedSessionWorkspace(title: title, icon: "1.circle.fill", tabs: [
+        ImportedSessionTab(url: URL(string: "https://docs.example.com/")!, pinned: true, folders: ["Docs"]),
+        ImportedSessionTab(url: URL(string: "https://dash.example.com/Case")!),
+        ImportedSessionTab(url: URL(string: "https://old.example.com/")!, folders: ["Old"]),
+      ] + extra, sourceID: id)]
+      payload.succeeded = [.session]
+      return payload
+    }
+    let library = BrowserLibrary()
+    let own = Workspace(title: "Work", icon: "star.fill")
+    own.addToTabs(BrowserTab(url: URL(string: "https://dash.example.com/Case")!, title: "Dashboard"))
+    library.insertIntoWorkspaces(own, at: 0)
+    let first = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(space())
+    XCTAssertEqual(first.workspaces, 1, "the person's own Work, sharing a page, isn't the space: it comes in beside it")
+    let imported = try XCTUnwrap(library.workspaces.first { $0 !== own && $0.title == "Work" })
+    XCTAssertEqual(first.spaceSources, [imported.id: "dia:Default/work"])
+
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory(), earlierSpaces: first.spaceSources)
+    let second = try await applier.apply(space([
+      ImportedSessionTab(url: URL(string: "https://spec.example.com/")!, pinned: true, folders: ["Docs"]),
+      ImportedSessionTab(url: URL(string: "https://dash.example.com/case")!),
+      ImportedSessionTab(url: URL(string: "https://docs.example.com/")!, folders: ["Reading"]),
+      ImportedSessionTab(url: URL(string: "https://notes.example.com/")!, folders: ["Group 1"], folderIsUnnamed: true),
+      ImportedSessionTab(url: URL(string: "https://dash.example.com/Case/")!),
+      ImportedSessionTab(url: URL(string: "https://old.example.com/")!, pinned: true, folders: ["New"]),
+    ]))
+    XCTAssertEqual(second.workspaces, 0, "no second Work")
+    XCTAssertEqual(second.tabs, 6, "/case and /Case/ are other pages than /Case; docs' and old's second places come too")
+    let olds = imported.tabs.filter { $0.url?.host == "old.example.com" }
+    XCTAssertEqual(olds.map { [$0.pinned ? "pinned" : "open", FolderLayout.folder(of: $0)?.name ?? ""] }.sorted { $0[0] < $1[0] },
+                   [["open", "Old"], ["pinned", "New"]], "the new pinned copy comes in as the pinned one")
+    let spec = try XCTUnwrap(imported.tabs.first { $0.url?.host == "spec.example.com" })
+    XCTAssertTrue(spec.pinned)
+    XCTAssertTrue(PinnedSection.contains(spec))
+    XCTAssertEqual(FolderLayout.folder(of: spec)?.name, "Docs", "it joins the space's pinned folder")
+    XCTAssertEqual(imported.folders.filter { $0.name == "Docs" }.count, 1)
+    XCTAssertEqual(second.unnamedFolders, imported.folders.filter { $0.name == "Group 1" }.map(\.id), "a new unnamed group is listed")
+    // Dew Agent named that group since: a new page of it joins the named folder, not a second "Group 1".
+    let group = try XCTUnwrap(imported.folders.first { $0.name == "Group 1" })
+    group.name = "Research notes"
+    let grown = try await applier.apply(space([
+      ImportedSessionTab(url: URL(string: "https://notes.example.com/")!, folders: ["Group 1"], folderIsUnnamed: true),
+      ImportedSessionTab(url: URL(string: "https://ideas.example.com/")!, folders: ["Group 1"], folderIsUnnamed: true),
+    ]))
+    XCTAssertEqual(grown.tabs, 1)
+    let ideas = try XCTUnwrap(imported.tabs.first { $0.url?.host == "ideas.example.com" })
+    XCTAssertEqual(FolderLayout.folder(of: ideas)?.id, group.id, "a group's new page joins the folder its pages are in")
+    XCTAssertEqual(grown.unnamedFolders, [])
+
+    let renamed = try await applier.apply(space([ImportedSessionTab(url: URL(string: "https://news.example.com/")!)], title: "Studio"))
+    XCTAssertEqual(renamed.workspaces + renamed.tabs, 1, "renamed in Dia, it still finds its workspace")
+    XCTAssertTrue(imported.tabs.contains { $0.url?.host == "news.example.com" })
+    var another = BrowserImportPayload(browser: .dia)
+    another.session = [ImportedSessionWorkspace(title: "Work", icon: "2.circle.fill",
+                                                tabs: [ImportedSessionTab(url: URL(string: "https://other.example.com/")!)], sourceID: "Default/other")]
+    another.succeeded = [.session]
+    let reused = try await applier.apply(another)
+    XCTAssertEqual(reused.workspaces, 1, "another space now called Work comes in as its own")
+    XCTAssertFalse((imported.tabs + own.tabs).contains { $0.url?.host == "other.example.com" })
+    XCTAssertEqual(own.tabs.count, 1)
+    let handMade = Workspace(title: "Solo", icon: "star.fill")
+    handMade.addToTabs(BrowserTab(url: URL(string: "https://solo.example.com/")!, title: "Solo"))
+    library.insertIntoWorkspaces(handMade, at: 0)
+    var solo = BrowserImportPayload(browser: .dia)
+    solo.session = [ImportedSessionWorkspace(title: "Solo", icon: "3.circle.fill",
+                                             tabs: [ImportedSessionTab(url: URL(string: "https://solo.example.com/")!, pinned: true)],
+                                             sourceID: "Default/solo")]
+    solo.succeeded = [.session]
+    let soloSpace = try await applier.apply(solo)
+    XCTAssertEqual(soloSpace.workspaces, 1, "a Solo of the person's holding all its pages doesn't swallow the space")
+    XCTAssertEqual(handMade.tabs.count, 1)
+    // One page in two groups: a new page of the second joins the second, not the first that holds that page too.
+    func groups(_ extra: [ImportedSessionTab] = []) -> BrowserImportPayload {
+      var payload = BrowserImportPayload(browser: .dia)
+      payload.session = [ImportedSessionWorkspace(title: "Groups", icon: "4.circle.fill", tabs: [
+        ImportedSessionTab(url: URL(string: "https://shared.example.com/")!, folders: ["A"]),
+        ImportedSessionTab(url: URL(string: "https://shared.example.com/")!, folders: ["B"]),
+      ] + extra, sourceID: "Default/groups")]
+      payload.succeeded = [.session]
+      return payload
+    }
+    let made = try await applier.apply(groups())
+    _ = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory(), earlierSpaces: made.spaceSources)
+      .apply(groups([ImportedSessionTab(url: URL(string: "https://late.example.com/")!, folders: ["B"])]))
+    let late = try XCTUnwrap(library.workspaces.first { $0.title == "Groups" }?.tabs.first { $0.url?.host == "late.example.com" })
+    XCTAssertEqual(FolderLayout.folder(of: late)?.name, "B")
+
+    let again = try await applier.apply(space())
+    XCTAssertEqual(again.workspaces + again.tabs, 0, "nothing new: nothing comes in")
+    let windows = try await applier.apply(space([ImportedSessionTab(url: URL(string: "https://late.example.com/")!)], id: nil))
+    XCTAssertEqual(windows.workspaces, 1, "numbered windows (no lasting id) don't merge")
   }
 
   /// The folders made from tab groups without a name are listed for Dew Agent to name; a named group's folder isn't, nor
