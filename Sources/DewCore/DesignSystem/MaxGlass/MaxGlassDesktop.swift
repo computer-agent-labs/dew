@@ -11,9 +11,12 @@ import ImageIO
 /// - a solid colour (a named one is its swatch in `Solid Colors`) or one still picture;
 /// - one image of a dynamic or light/dark picture: the one macOS shows now (by the Mac's appearance, or by the time of
 ///   day for a picture that changes through the day), drawn again when that changes;
-/// - an Aerial, including the macOS default (Golden Gate): the video's first frame, the still the desktop rests on when
-///   it isn't moving (the wallpaper agent's own cached still of the video is that frame, pixel for pixel: checked
-///   2026-11-16 against a screen capture of the bare desktop on a test Mac).
+/// - an Aerial, including the macOS default (Golden Gate on macOS 27, Tahoe Day on macOS 26): the video's first frame,
+///   the still the desktop rests on when it isn't moving (the wallpaper agent's own cached still of the video is that
+///   frame, pixel for pixel: checked against a screen capture of the bare desktop on a test Mac);
+/// - a downloadable macOS picture chosen but not downloaded: macOS draws its default instead (its wallpaper agent logs
+///   the picture's file as missing and resolves the choice to the default Aerial; seen on macOS 26), so the
+///   default is drawn.
 /// Everything else (shuffle, several choices, a picture that follows the sun, a look set in a shape it can't read, the
 /// light/dark Aerial pair, an Aerial not downloaded, any other system-drawn wallpaper, a file it can't read) is
 /// `unreadable`, and that window falls back to live glass, which shows the real desktop: never a wrong picture.
@@ -154,6 +157,9 @@ public enum MaxGlassDesktop {
       return "your desktop changes by itself (shuffle)"
     }
     if why == "default" { return "your desktop is macOS's default, and Dew can't find its video" }
+    if why.hasPrefix("picture not downloaded") {
+      return "your desktop picture isn't downloaded, and Dew can't find the default macOS shows instead"
+    }
     if why.hasPrefix("another Space") { return "Dew hasn't seen this Space's desktop yet" }
     if why.hasPrefix("placement unknown") { return "Dew can't tell how this Space lays out its picture" }
     if why.hasPrefix("picture look unreadable") { return "Dew can't tell which look of your desktop picture macOS shows" }
@@ -178,6 +184,17 @@ public enum MaxGlassDesktop {
   public static let solidColours = "/System/Library/Desktop Pictures/Solid Colors"
   public static let storeURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+  /// Where macOS keeps the desktop pictures it downloads on demand (System Settings › Wallpaper's pictures with a
+  /// download badge: a `.madesktop` stub in Desktop Pictures names one). Watched, so a picture that lands is read.
+  public static let downloadablePictures = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/com.apple.mobileAssetDesktop").path
+
+  /// `url` is a downloadable macOS picture that isn't on this Mac: macOS shows its default desktop in its place.
+  static func notDownloaded(_ url: URL, mac: Mac) -> Bool {
+    let path = url.standardizedFileURL.path
+    return path.hasPrefix(downloadablePictures + "/") && !mac.fileExists(path)
+  }
+
   /// Where macOS 27 keeps the Aerials: the user's downloads and list, then the system's shared idle assets.
   public static let aerialFolders = [
     FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.wallpaper/aerials/videos").path,
@@ -230,6 +247,8 @@ public enum MaxGlassDesktop {
     public var stockTarget: String?
     /// A picture file's primary image (what macOS shows when no look is set).
     public var primaryImage: (URL) -> Int = { _ in 0 }
+    /// The macOS major version (its default desktop differs by version).
+    public var system: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
     public init(fileExists: @escaping (String) -> Bool, imageCount: @escaping (URL) -> Int,
                 dynamic: @escaping (URL) -> Dynamic? = { _ in nil }, aerials: @escaping () -> [Aerial] = { [] },
                 dark: Bool = false, now: Date = Date(), stockTarget: String? = nil) {
@@ -499,6 +518,11 @@ public enum MaxGlassDesktop {
     let source = pick(store: store, display: display, space: space, workspaceURL: workspaceURL, mac: mac)
     // What the system says it shows: a real picture file, or nothing it names (the stock stand-in, or none).
     guard let shown = workspaceURL?.standardizedFileURL, shown.path != stockPicture else { return source }
+    // A downloadable picture not on this Mac: macOS draws its default in its place, so only that default agrees.
+    if notDownloaded(shown, mac: mac) {
+      if case .unreadable = source { return source }
+      return source == defaultAerial(mac) ? source : .unreadable("the system shows \(shown.lastPathComponent)")
+    }
     switch source {
     case let .file(url) where url.standardizedFileURL.path != shown.path,
          let .image(url, _, _) where url.standardizedFileURL.path != shown.path:
@@ -560,6 +584,10 @@ public enum MaxGlassDesktop {
       guard let url = files.first.flatMap(fileURL) ?? config["url"].flatMap(fileURL)
               ?? workspaceURL.flatMap({ $0.path == stockPicture ? nil : $0 })
       else { return .unreadable("picture with no file") }
+      // A downloadable macOS picture never downloaded: macOS draws its default desktop instead.
+      if notDownloaded(url, mac: mac) {
+        return defaultAerial(mac) ?? .unreadable("picture not downloaded \(url.lastPathComponent)")
+      }
       let count = mac.imageCount(url)
       if count == 1 { return .file(url) }
       // A dynamic or light/dark picture holds several images that macOS picks between: the one it shows now.
@@ -738,10 +766,18 @@ public enum MaxGlassDesktop {
   /// 24 (the frame one second in: 4.69). The downloaded Golden Gate Sunset Aerial starts on the same frame.
   public static let defaultAerialVideo = "/System/Library/Wallpapers/.default/Golden Gate.mov"
 
+  /// macOS 26's default Aerial, Tahoe Day (its wallpaper agent names this asset as the system default): no video sits
+  /// beside the stock still there, so it's found by its asset id in the Aerial folders. Checked on a macOS 26 Mac
+  /// (Dark): a screen showing the default was this video's first frame, mean difference 0.2 of 255.
+  public static let tahoeDefaultAerial = "4C108785-A7BA-422E-9C79-B0129F1D5550"
+
   static func defaultAerial(_ mac: Mac) -> Source? {
-    guard let target = mac.stockTarget, target.hasSuffix("DefaultAerial.heic"), mac.fileExists(defaultAerialVideo)
-    else { return nil }
-    return .aerial(URL(fileURLWithPath: defaultAerialVideo), name: "Golden Gate")
+    guard let target = mac.stockTarget, target.hasSuffix("DefaultAerial.heic") else { return nil }
+    if mac.fileExists(defaultAerialVideo) { return .aerial(URL(fileURLWithPath: defaultAerialVideo), name: "Golden Gate") }
+    guard mac.system == 26,
+          let video = aerialFolders.map({ "\($0)/\(tahoeDefaultAerial).mov" }).first(where: mac.fileExists) else { return nil }
+    let name = mac.aerials().first { $0.id == tahoeDefaultAerial }?.name ?? "Tahoe Day"
+    return .aerial(URL(fileURLWithPath: video), name: name)
   }
 
   /// macOS's list of Aerials (`entries.json`), read again only when it changes.

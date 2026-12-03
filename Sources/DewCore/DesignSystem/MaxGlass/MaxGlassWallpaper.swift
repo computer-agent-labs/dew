@@ -9,6 +9,7 @@ import CoreImage
 import CryptoKit
 import ImageIO
 import Observation
+import os
 import QuartzCore
 import simd
 
@@ -1630,6 +1631,12 @@ public final class MaxGlassWallpaperView: NSView {
   /// reaches the glass at once.
   /// (`nonisolated(unsafe)`: `deinit` cancels it; otherwise only the main thread touches it.)
   nonisolated(unsafe) private var storeWatch: DispatchSourceFileSystemObject?
+  /// The downloadable pictures' folder, watched beside it: a chosen picture that lands there is drawn in place of the
+  /// default macOS showed while it was missing (`MaxGlassDesktop.notDownloaded`). Same rules as `storeWatch`.
+  nonisolated(unsafe) private var pictureWatch: DispatchSourceFileSystemObject?
+  /// The product's backdrop line in the unified log (`log show --predicate 'subsystem == "com.dewbrowser.macos" AND
+  /// category == "glass"'`).
+  private static let glassLog = Logger(subsystem: "com.dewbrowser.macos", category: "glass")
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1663,6 +1670,7 @@ public final class MaxGlassWallpaperView: NSView {
       refreshGeneration &+= 1
       if let window, Self.byWindow.object(forKey: window) === self { Self.byWindow.removeObject(forKey: window) }
       storeWatch?.cancel(); storeWatch = nil
+      pictureWatch?.cancel(); pictureWatch = nil
       if let window { Self.shown[window.windowNumber] = nil }
       shownNumber = nil
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
@@ -1679,6 +1687,7 @@ public final class MaxGlassWallpaperView: NSView {
   /// `observers`.
   deinit {
     storeWatch?.cancel()
+    pictureWatch?.cancel()
     nextChange?.cancel()
     let viewer = ObjectIdentifier(self), number = shownNumber
     let spanViewers = spans.map { MaxGlassWallpaper.spanViewer(viewer, $0.id) }
@@ -1709,6 +1718,8 @@ public final class MaxGlassWallpaperView: NSView {
     observers.removeAll()
     storeWatch?.cancel()
     storeWatch = nil
+    pictureWatch?.cancel()
+    pictureWatch = nil
     guard let window else { return }
     Self.byWindow.setObject(self, forKey: window)
     // Measurement only (`--dew-glass-test=allspaces`): the window shows on every Space, so it follows a Space switch as
@@ -1802,14 +1813,22 @@ public final class MaxGlassWallpaperView: NSView {
     refresh()
   }
 
-  /// Refreshes when the wallpaper settings file is written (it's replaced whole, so the folder is watched).
+  /// Refreshes when the wallpaper settings file is written (it's replaced whole, so the folder is watched), or when a
+  /// downloadable picture lands.
   private func watchStore() {
     storeWatch?.cancel()
     storeWatch = nil
+    pictureWatch?.cancel()
+    pictureWatch = nil
     lastWatchTry = CACurrentMediaTime()
-    let folder = MaxGlassDesktop.storeURL.deletingLastPathComponent().path
+    storeWatch = watch(MaxGlassDesktop.storeURL.deletingLastPathComponent().path)
+    pictureWatch = watch(MaxGlassDesktop.downloadablePictures)
+  }
+
+  /// A watch on `folder` that refreshes on any change; nil when it can't be opened (tried again: `retryWatch`).
+  private func watch(_ folder: String) -> DispatchSourceFileSystemObject? {
     let fd = open(folder, O_EVTONLY)
-    guard fd >= 0 else { return }
+    guard fd >= 0 else { return nil }
     let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
     source.setEventHandler { [weak self, weak source] in
       MainActor.assumeIsolated {
@@ -1820,7 +1839,7 @@ public final class MaxGlassWallpaperView: NSView {
     }
     source.setCancelHandler { close(fd) }
     source.resume()
-    storeWatch = source
+    return source
   }
 
   /// When `watchStore` last tried to open the folder.
@@ -1828,11 +1847,15 @@ public final class MaxGlassWallpaperView: NSView {
   private var attachGeneration: UInt64 = 0
   private var watchDeferred = false
 
-  /// A settings folder missing or being replaced is watched again from a refresh, at most once a second: not from every
-  /// layout pass, and not in a style that draws no picture.
+  /// A settings or downloadable-pictures folder missing or being replaced is watched again from a refresh, at most once a
+  /// second: not from every layout pass, and not in a style that draws no picture. Each is opened on its own, so a
+  /// pictures folder that doesn't exist yet doesn't reopen the settings watch.
   private func retryWatch() {
-    guard !watchDeferred, storeWatch == nil, drawnBackdrop == .wallpaper, CACurrentMediaTime() - lastWatchTry >= 1 else { return }
-    watchStore()
+    guard !watchDeferred, storeWatch == nil || pictureWatch == nil, drawnBackdrop == .wallpaper,
+          CACurrentMediaTime() - lastWatchTry >= 1 else { return }
+    lastWatchTry = CACurrentMediaTime()
+    if storeWatch == nil { storeWatch = watch(MaxGlassDesktop.storeURL.deletingLastPathComponent().path) }
+    if pictureWatch == nil { pictureWatch = watch(MaxGlassDesktop.downloadablePictures) }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -2080,6 +2103,11 @@ public final class MaxGlassWallpaperView: NSView {
     if line != proof {
       proof = line
       MaxGlass.log("window \(window.windowNumber) \(line)")
+      #if !DEW_MAX_GLASS_LAB
+      // The released app's NSLog lines don't reach `log show`: this one does, so a report of glass showing windows
+      // behind is settled from the Mac's log. The kind of desktop only, never its path (`loggedWhy`).
+      Self.glassLog.notice("window \(window.windowNumber, privacy: .public) \(line, privacy: .public)")
+      #endif
     }
     #if DEW_MAX_GLASS_LAB
     if MaxGlass.strict, MaxGlassWallpaper.voids(shows: shows, asked: backdrop) {

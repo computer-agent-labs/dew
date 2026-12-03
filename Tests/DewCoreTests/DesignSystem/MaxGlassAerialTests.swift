@@ -108,6 +108,60 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(resolve(entry("default"), mac: missing), .unreadable("default"))
   }
 
+  /// macOS 26 has no video beside its stock still: its default is the Tahoe Day Aerial, found by its asset id; never on
+  /// another macOS, and live glass while it isn't downloaded.
+  func testABareDefaultOnMacOS26IsTahoeDay() {
+    let video = "\(userVideos)/\(MaxGlassDesktop.tahoeDefaultAerial).mov"
+    var m = mac(existing: [video])
+    m.stockTarget = "/System/Library/Wallpapers/.default/DefaultAerial.heic"
+    m.system = 26
+    XCTAssertEqual(resolve(entry("default"), mac: m), .aerial(URL(fileURLWithPath: video), name: "Tahoe Day"))
+    m.system = 27
+    XCTAssertEqual(resolve(entry("default"), mac: m), .unreadable("default"), "macOS 27's default is Golden Gate, never Tahoe")
+    var missing = mac()
+    missing.stockTarget = m.stockTarget
+    missing.system = 26
+    XCTAssertEqual(resolve(entry("default"), mac: missing), .unreadable("default"))
+  }
+
+  /// A downloadable macOS picture chosen but never downloaded (The Cliffs on a macOS 26 Mac, 2026-12-03): the settings
+  /// and `NSWorkspace` both name its missing file, and macOS draws its default Aerial instead, so Dew does too. Once it
+  /// lands it's the picture; a missing picture of the user's own stays live (what macOS shows then isn't proven).
+  func testAPictureNotDownloadedIsMacOSsDefault() {
+    let video = "\(userVideos)/\(MaxGlassDesktop.tahoeDefaultAerial).mov"
+    let cliffs = URL(fileURLWithPath: "\(MaxGlassDesktop.downloadablePictures)/The Cliffs.heic")
+    let desktop = entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile", "url": ["relative": cliffs.absoluteString]],
+                        options: ["values": ["color": [:]]])
+    var m = mac(existing: [video], images: 0)
+    m.stockTarget = "/System/Library/Wallpapers/.default/DefaultAerial.heic"
+    m.system = 26
+    let tahoe = MaxGlassDesktop.Source.aerial(URL(fileURLWithPath: video), name: "Tahoe Day")
+    XCTAssertEqual(resolve(desktop, workspace: cliffs, mac: m), tahoe)
+    XCTAssertEqual(resolve(desktop, workspace: nil, mac: m), tahoe, "the settings alone (a Space not showing) agree")
+    let mine = URL(fileURLWithPath: "/Users/someone/Pictures/Mine.heic")
+    var newer = m
+    newer.fileExists = { $0 == video || $0 == mine.path }
+    newer.imageCount = { $0.standardizedFileURL.path == mine.path ? 1 : 0 }
+    XCTAssertEqual(resolve(entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile", "url": ["relative": mine.absoluteString]]),
+                           workspace: cliffs, mac: newer), .unreadable("the system shows The Cliffs.heic"),
+                   "settings naming another picture disagree with the default macOS draws")
+    var noDefault = mac(images: 0)
+    noDefault.stockTarget = m.stockTarget
+    noDefault.system = 26
+    XCTAssertEqual(resolve(desktop, workspace: cliffs, mac: noDefault), .unreadable("picture not downloaded The Cliffs.heic"))
+    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("picture not downloaded The Cliffs.heic").brief,
+                   "your desktop picture isn't downloaded, and Dew can't find the default macOS shows instead")
+    var landed = mac(existing: [video, cliffs.path], images: 1)
+    landed.stockTarget = m.stockTarget
+    landed.system = 26
+    XCTAssertEqual(resolve(desktop, workspace: cliffs, mac: landed), .file(cliffs))
+    let own = URL(fileURLWithPath: "/Users/someone/Pictures/Gone.heic")
+    let ownDesktop = entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile", "url": ["relative": own.absoluteString]])
+    guard case .unreadable = resolve(ownDesktop, workspace: own, mac: m) else {
+      return XCTFail("a missing picture of the user's own is never drawn as the default")
+    }
+  }
+
   func testAnAerialEntryNamingNothingFallsBack() {
     XCTAssertEqual(resolve(entry("com.apple.wallpaper.choice.aerials"), mac: mac()), .unreadable("com.apple.wallpaper.choice.aerials"))
     XCTAssertEqual(resolve(entry("default"), mac: mac()), .unreadable("default"))
