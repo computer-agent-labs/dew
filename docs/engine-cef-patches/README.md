@@ -371,4 +371,21 @@ feature default, nor touches os_crypt, the cookie store's code, or profile stora
   `container_node.cc`, `shadow_root.cc`, `html_form_element.h`, `html_label_element.h`, `html_label_element.cc`,
   `chrome_client_impl.cc`, `autofill_agent.cc`). No CEF API change. Release engines have it from `4C4C44DA` on.
 
+0060 joined the 158 release engine (2026-12-03): engine
+`4C4C44F7-5555-3144-A1BC-7326849343CB` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0060-extension-opened-tab-tag.patch` (which extension opened a tab, and whether the person's click asked for it).
+  Chromium names neither: `OpenTabHelper::OpenTab` (`tabs.create`) sets
+  `NavigateParams.user_gesture = false` for every tab, and nothing on the new WebContents says which extension asked.
+  `OpenTabHelper::OpenTab` and `WindowsCreateFunction`'s navigation now tag the new WebContents with the extension's id
+  and the extension function's `user_gesture()` (`extensions::DewSetExtensionOpener` / `DewGetExtensionOpener`,
+  WebContents user data, in `open_tab_helper.{h,cc}`); export `dew_extension_opened_tab_v1(browser_id, out, out_size,
+  &user_gesture)` in 0035's `dew_extension_installs.cc` reads it (UI thread). Dew's hold of an import's extension pages
+  until the tour after Set Up is over (`ExtensionPagesAfterTour`) reads it as `BrowserHandle.extensionOpener`. Four
+  files, no BUILD change, nothing stored. No CEF API change. Without the export the app tells an extension's click by
+  the time (3 s after the person opens that extension in Dew) and an extension's pages by the import's install window.
+  Release engines have it from `4C4C44F7` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
