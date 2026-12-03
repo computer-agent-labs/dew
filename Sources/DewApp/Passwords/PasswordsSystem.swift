@@ -45,8 +45,9 @@ final class PasswordsSystem {
 
   /// The engine browser of a tab (fills and list state are evaluated in its main frame).
   @ObservationIgnored var browserForTab: (UUID) -> (any BrowserHandle)? = { _ in nil }
-  /// Dew filled the tab's page (a login, a one-time code, an address or a card): the page holds what the person would
-  /// lose, as if typed (`TabRuntime.notePageFilled`). Its script's own input events aren't trusted, so they don't say so.
+  /// Dew fills the tab's page (a login, a one-time code, an address or a card), told just before the write: the page then
+  /// holds what the person would lose, as if typed (`TabRuntime.notePageFilled`). Its script's own input events aren't
+  /// trusted, so they don't say so.
   @ObservationIgnored var onPageFilled: (UUID) -> Void = { _ in }
   /// Main-frame URL of a tab (default: the command context's tab URL).
   @ObservationIgnored var urlForTab: ((UUID) -> URL?)?
@@ -258,13 +259,14 @@ final class PasswordsSystem {
     Task { @MainActor in
       let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
       guard await authenticate(reason: reason) else { return }
+      // Before the write: a fill that stops partway has still written to the page.
+      onPageFilled(tabID)
       do {
         if code {
           try await controller.fillCodeAndConfirm(tabID: tabID, credential: credential, target: target)
         } else {
           try await controller.fillAndConfirm(tabID: tabID, credential: credential, target: target)
         }
-        onPageFilled(tabID)
         // That a password was filled, never where (docs/analytics.md); a code isn't counted as one.
         if !code { Analytics.capture(.passwordFilled) }
       } catch PasswordsController.FillError.noLoginField {
