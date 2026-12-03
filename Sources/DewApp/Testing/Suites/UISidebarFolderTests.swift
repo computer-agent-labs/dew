@@ -1332,7 +1332,7 @@ extension UISuites {
       @MainActor func tooltip() -> ToolTipWindow? {
         w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
-      let doneID = "folderRow.done.\(folder.id.uuidString)", doneTip = "Mark the folder's pages as done"
+      let doneID = "folderRow.done.\(folder.id.uuidString)", doneTip = "Mark as done"
       var done = try ctx.unwrap(E2EViewFrames.visibleFrame(doneID, in: w), "the closed folder's ✓")
       await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
       try await ctx.waitUntil("resting on the row's ✓ closes its peek", timeout: 2) { app.sidebar.peekItemID == nil && peekWindow() == nil }

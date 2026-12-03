@@ -140,7 +140,7 @@ final class FolderRow: NSView {
     for view in [more, doneButton, save] as [NSView] { addSubview(view) }
     more.setAccessibilityLabel("Folder options")
     more.setAccessibilityIdentifier("folderRow.options")
-    doneButton.setAccessibilityLabel("Mark folder as done")
+    doneButton.setAccessibilityLabel("Mark as done")
     doneButton.setAccessibilityIdentifier("folderRow.done")
     more.action = { [weak self] in
       guard let self else { return }
@@ -158,7 +158,7 @@ final class FolderRow: NSView {
     defer { observe() }
     guard !drawOnly else { return }
     doneButton.onHover = { [weak self] on in self?.setHoveringDone(on) }
-    doneTip = ToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
+    doneTip = ToolTip(on: doneButton, app: app, text: { "Mark as done" }, side: .trailing)
     // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
     doneTip?.rowHovered = { [weak self] in self?.hovered }
     // `dewToolTipReveal(folder.displayName, font: .body.weight(.semibold), side: .trailing)`, hidden while it's closed with
