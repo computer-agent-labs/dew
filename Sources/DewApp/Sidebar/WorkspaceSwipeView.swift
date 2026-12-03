@@ -763,7 +763,11 @@ final class WorkspaceColumnPreview: NSView {
     }
     title.show(shown.title)
     actions.show(shown.actions)
-    for row in rows { row.removeFromSuperview() }
+    // The views by their rows' ids: a row still there shows its new content in its view (`RowContent.view(reusing:)`,
+    // which makes another when the kind of view changed: a page joining or leaving a folder's card), so only rows that
+    // came or went get new views. Everything set on a row below is set again on a kept one.
+    var kept = Dictionary(zip(rowsBuilt.map(\.id), rows), uniquingKeysWith: { first, _ in first })
+    let before = rows
     rows = []
     let built = shown.rows.prefix(max(1, Int(size.height / RowSize.pitch) + 1))
     actions.isHidden = shown.pinnedSection
@@ -785,7 +789,8 @@ final class WorkspaceColumnPreview: NSView {
         area.workspace = workspace
         view = area
       } else {
-        view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
+        let previous = kept.removeValue(forKey: row.id)
+        view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: previous) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
         (view as? CreatePageRow)?.workspace = workspace
         // A page row draws as it will once its workspace is current (`\.sidebarPreview`): no favorite over it, its side
@@ -793,10 +798,12 @@ final class WorkspaceColumnPreview: NSView {
         (view as? TabRow)?.isPreview = true
       }
       view.setAccessibilityElement(false)
-      addSubview(view)
+      if view.superview !== self { addSubview(view) }
       if rowsLive { Self.pageRow(view)?.setPreviewLive(true) }
       rows.append(view)
     }
+    let shownNow = Set(rows.map(ObjectIdentifier.init))
+    for view in before where !shownNow.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
     rowsBuilt = Array(built)
     needsLayout = true
   }
