@@ -846,15 +846,26 @@ final class AppServices {
     return .zero
   }
 
+  /// The suspension pass every minute, and also as the next hidden page's "Unload after" wait ends
+  /// (`TabRuntime.nextSuspensionDeadline`): a 3-minute wait frees the page at 3 minutes, not up to a minute later, with no
+  /// more wake-ups than the minute's when no page is waiting.
   private func startSuspensionTimer() {
     suspensionTimer = Task { @MainActor [weak self] in
       while true {
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        let wait = self.map { Self.suspensionWait(until: $0.runtime.nextSuspensionDeadline()) } ?? 60
+        do { try await Task.sleep(for: .seconds(wait), tolerance: .seconds(1)) } catch { return }
         guard let self else { return }
         // The pass checks the preference itself: the page after the one on screen is read again either way.
         guard self.runtime.loadedTabCount > 0 else { continue }
         self.runtime.runSuspensionPass()
       }
     }
+  }
+
+  /// Seconds until the suspension timer's next pass: a minute, or just past `deadline` when that's sooner (the wait must
+  /// have gone by, not only reached, `SuspensionPolicy.tabsToSuspend`), at least a second.
+  nonisolated static func suspensionWait(until deadline: Date?, now: Date = Date()) -> Double {
+    guard let deadline else { return 60 }
+    return min(60, max(1, deadline.timeIntervalSince(now) + 1))
   }
 }

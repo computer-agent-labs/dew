@@ -850,6 +850,11 @@ extension AppState: CommandContext {
 
   var highRefreshRate: HighRefreshRate { preferences.highRefreshRate }
 
+  var pageUnloadDelay: PageUnloadDelay {
+    get { preferences.pageUnloadDelay }
+    set { preferences.pageUnloadDelay = newValue }
+  }
+
   @discardableResult
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     preferences.highRefreshRate = mode

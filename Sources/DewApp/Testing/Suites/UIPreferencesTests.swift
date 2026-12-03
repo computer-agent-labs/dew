@@ -182,7 +182,8 @@ extension UISuites {
         page.lastAccessed = Date(timeIntervalSince1970: 1)
         app.runtime.forgetWhenShown(page)
       }
-      app.runtime.runSuspensionPass()
+      // Past "Unload after" since they were left (the wait counts from leaving a page, not from its last use).
+      app.runtime.runSuspensionPass(now: Date().addingTimeInterval(app.preferences.pageUnloadDelay.seconds + 60))
       ctx.expect(d.e2eBrowser(tabID: tree["form"]) === form, "the typed page retains its exact browser")
       let control = try ctx.unwrap(UUID(uuidString: tree["control"]).flatMap(app.findTab), "control page")
       ctx.expect(!control.isLoaded, "the independent eligible page really unloaded")

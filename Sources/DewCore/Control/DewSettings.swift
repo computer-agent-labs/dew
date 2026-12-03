@@ -223,6 +223,7 @@ public enum DewSettings {
     .command("blur-behind-search", section: "General", title: "Blur behind Lazy Search", \.allowBlurBehindModals),
     // Advanced
     .bool("unload-unused-pages", section: "Advanced", title: "Unload unused pages", .enableAutomaticPageSuspension),
+    unloadAfter,
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     highRefreshRate,
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
@@ -302,6 +303,33 @@ public enum DewSettings {
                                      "plugged in": "plugged-in"]
     for word in ["true", "on", "yes", "1", "enable", "enabled"] { aliases[word] = "always" }
     for word in ["false", "no", "0", "disable", "disabled"] { aliases[word] = "off" }
+    return aliases
+  }()
+
+  /// Settings › Advanced "Unload after" (`PageUnloadDelay`), under "Unload unused pages": how long a page you left stays
+  /// loaded. This Mac's own, as the switch is (`syncs`). Its words are "3m" … "12h"; Settings' own titles ("3 minutes",
+  /// "1 hour") and short forms ("3 min", "60m", "1hr") set it too (`unloadAfterAliases`).
+  static var unloadAfter: DewSetting {
+    var setting = DewSetting("unload-after", section: "Advanced", title: "Unload pages after",
+                             kind: .choice(PageUnloadDelay.allCases.map(\.name)),
+                             keywords: "memory ram sleep tabs free idle minutes hours timeout suspend discard",
+                             get: { $0.context.pageUnloadDelay.name },
+                             set: { env, value in env.context.pageUnloadDelay = PageUnloadDelay(name: value) ?? .standard })
+    setting.choiceAliases = unloadAfterAliases
+    return setting
+  }
+
+  nonisolated static let unloadAfterAliases: [String: String] = {
+    var aliases: [String: String] = [:]
+    for delay in PageUnloadDelay.allCases {
+      let minutes = delay.rawValue / 60
+      var words = [delay.title.lowercased(), "\(minutes) min", "\(minutes)min", "\(minutes) minutes", "\(minutes)minutes"]
+      if minutes >= 60 {
+        let hours = minutes / 60
+        words += ["\(hours) hr", "\(hours)hr", "\(hours) hour", "\(hours) hours", "\(minutes)m"]
+      }
+      for word in words where word != delay.name { aliases[word] = delay.name }
+    }
     return aliases
   }()
 
@@ -489,7 +517,7 @@ public enum DewSettings {
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
-    "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
+    "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
     "tidy-instructions", "site-search", "site-search-built-in",
   ]
 
@@ -582,7 +610,7 @@ public enum DewSettings {
   public static func syncs(_ key: String) -> Bool {
     // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
     if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview"].contains(key) { return true }
-    if key == "override-modifier" { return false }
+    if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }
     if setting.inCommandSettings { return true }

@@ -29,6 +29,9 @@ public final class Preferences {
   /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
+  /// Settings › Advanced "Unload after": how long a page you left stays loaded before automatic suspension frees it
+  /// (`PageUnloadDelay`; 12 hours unless picked). This Mac's own, as the switch is.
+  public var pageUnloadDelay: PageUnloadDelay { didSet { defaults.set(pageUnloadDelay.rawValue, forKey: Keys.pageUnloadDelay) } }
   /// Settings › Advanced › Performance: preload top Lazy Search website matches in Dew's hidden spare browser while
   /// typing (default on; always off in private browsing).
   public var preloadTopSites: Bool { didSet { defaults.set(preloadTopSites, forKey: Keys.preloadTopSites) } }
@@ -304,6 +307,7 @@ public final class Preferences {
     orderedPinnedTabList = defaults.object(forKey: Keys.orderedPinnedTabList) as? Bool ?? false
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
+    pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standard
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
@@ -476,6 +480,8 @@ public final class Preferences {
     public static let orderedPinnedTabList = "orderedLockedTabList"
     public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"
     public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
+    /// "Unload after"'s seconds (`PageUnloadDelay`).
+    public static let pageUnloadDelay = "pageUnloadDelay"
     public static let showURLInTitleBar = "showUrlInTitleBar"
     public static let enableAutoHideTopBar = "enableAutoHideTopbar"
     public static let reduceHints = "reduceHints"

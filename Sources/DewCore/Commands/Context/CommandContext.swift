@@ -305,6 +305,8 @@ public protocol CommandContext: AnyObject {
   /// Chromium patch 0027).
   @discardableResult
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool
+  /// Settings › Advanced "Unload after" (`PageUnloadDelay`): how long a page you left stays loaded (this Mac's own).
+  var pageUnloadDelay: PageUnloadDelay { get set }
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.

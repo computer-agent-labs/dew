@@ -29,7 +29,7 @@ final class SettingsSearchTests: XCTestCase {
   /// Every typed word must match: "page dark" finds nothing that has only one of them.
   func testEveryWordMustMatch() {
     let found = SettingsSearch.search("unload memory", in: SettingsSearch.entries())
-    XCTAssertEqual(found.map(\.label), ["Unload unused pages"])
+    XCTAssertEqual(found.map(\.label), ["Unload unused pages", "Unload after"])
     XCTAssertTrue(SettingsSearch.search("unload dark", in: SettingsSearch.entries()).isEmpty)
   }
 

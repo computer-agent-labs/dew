@@ -135,6 +135,7 @@ extension UIAnchors {
     "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),
     "expert-mode": SettingPlace("Expert Mode", nil),
     "unload-unused-pages": SettingPlace("Unload unused pages", .advanced),
+    "unload-after": SettingPlace("Unload after", .advanced, shownWhen: "with Unload unused pages on"),
     "fade-unloaded-icons": SettingPlace("Fade icons of unloaded pages", .advanced),
     "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
     "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),

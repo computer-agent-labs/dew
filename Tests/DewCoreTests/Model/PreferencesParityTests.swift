@@ -67,6 +67,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.orderedPinnedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
+    XCTAssertEqual(prefs.pageUnloadDelay, .twelveHours, "Unload after: the 12 hours from before there was a choice")
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
@@ -92,6 +93,16 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
+  }
+
+  /// Unload after is kept as its seconds and read back; a number that's no longer a choice reads as the nearest one.
+  func testUnloadAfterIsStoredAsSecondsAndReadBack() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.pageUnloadDelay = .fiveMinutes
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.pageUnloadDelay) as? Int, 300)
+    XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .fiveMinutes)
+    defaults.set(1000, forKey: Preferences.Keys.pageUnloadDelay)
+    XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .fifteenMinutes, "1000 s: the nearest choice")
   }
 
   func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {

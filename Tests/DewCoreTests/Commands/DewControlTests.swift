@@ -193,6 +193,27 @@ final class DewControlTests: XCTestCase {
     XCTAssertFalse(DewSettings.syncs("high-refresh-rate"), "this Mac's own")
   }
 
+  /// Unload after is Settings' menu (3 minutes to 12 hours), 12 hours for anyone who never picked (the wait before there
+  /// was a choice); Settings' titles and short forms set it too. This Mac's own, as Unload unused pages is.
+  func testUnloadAfterIsTheMenusChoicesAndTakesItsTitles() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(DewSettings.setting("unload-after")?.kind, .choice(["3m", "5m", "10m", "15m", "30m", "1h", "2h", "6h", "12h"]))
+    XCTAssertEqual(DewSettings.setting("unload-after")?.get(env), "12h", "the default for anyone who never chose")
+    let table: [(said: String, set: String, delay: PageUnloadDelay)] = [
+      ("3m", "3m", .threeMinutes), ("3 minutes", "3m", .threeMinutes), ("5 min", "5m", .fiveMinutes), ("10min", "10m", .tenMinutes),
+      ("1 hour", "1h", .oneHour), ("60m", "1h", .oneHour), ("2 hours", "2h", .twoHours), ("6H", "6h", .sixHours),
+      ("12 hr", "12h", .twelveHours),
+    ]
+    for row in table {
+      XCTAssertEqual(try DewSettings.set("unload-after", to: row.said, env: env), row.set, row.said)
+      XCTAssertEqual(context.pageUnloadDelay, row.delay, row.said)
+    }
+    XCTAssertThrowsError(try DewSettings.set("unload-after", to: "4 minutes", env: env), "only the menu's choices")
+    XCTAssertThrowsError(try DewSettings.set("unload-after", to: "5", env: env), "a bare number is no unit")
+    XCTAssertFalse(DewSettings.syncs("unload-after"), "this Mac's own")
+    XCTAssertEqual(HelpSettingChange.word("30m", key: "unload-after"), "30 minutes", "a card says it as Settings does")
+  }
+
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")

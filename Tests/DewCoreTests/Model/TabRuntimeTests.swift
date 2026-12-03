@@ -2109,6 +2109,77 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(suspended.contains(candidates[12].id), "audio exempt")
     XCTAssertFalse(suspended.contains(candidates[13].id), "mini-window exempt")
   }
+
+  /// "Unload after" counts from when the page was left, not from its last use: read for 10 minutes and left 5 s ago, a
+  /// page stays with a 3-minute wait; left 3 minutes ago it goes, even as one of the 10 most recent (a Mac short of
+  /// memory with a few pages).
+  func testUnloadAfterCountsFromWhenThePageWasLeftAndFreesRecentPages() {
+    let now = Date(), wait = PageUnloadDelay.threeMinutes.seconds
+    let readThenLeft = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-600), isVisible: false,
+                                                  leftAt: now.addingTimeInterval(-5))
+    let leftLongAgo = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-600), isVisible: false,
+                                                 leftAt: now.addingTimeInterval(-wait - 1))
+    let openedInBackground = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-60), isVisible: false)
+    let suspended = Set(SuspensionPolicy.tabsToSuspend([readThenLeft, leftLongAgo, openedInBackground], now: now, maxIdle: wait))
+    XCTAssertEqual(suspended, [leftLongAgo.id], "only the page left over 3 minutes ago, though all 3 are among the 10 most recent")
+    XCTAssertTrue(SuspensionPolicy.tabsToSuspend([readThenLeft], now: now.addingTimeInterval(wait), maxIdle: wait).contains(readThenLeft.id),
+                  "3 minutes after it was left")
+    XCTAssertTrue(SuspensionPolicy.tabsToSuspend([readThenLeft, leftLongAgo], now: now).isEmpty, "the 12 h default keeps both")
+  }
+
+  /// The timer's next pass: when the next page kept only for its wait is due (its media's pause too); nil when every
+  /// hidden page is kept for something else, or goes at the next pass anyway (not among the 10 most recent).
+  func testTheNextDeadlineIsTheNextPageKeptOnlyForItsWait() {
+    let now = Date(), wait = PageUnloadDelay.fiveMinutes.seconds
+    let left = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-600), isVisible: false, leftAt: now.addingTimeInterval(-60))
+    let later = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-30), isVisible: false)
+    XCTAssertEqual(SuspensionPolicy.nextDeadline([left, later], now: now, maxIdle: wait), now.addingTimeInterval(wait - 60))
+    var playing = left
+    playing.isPlayingAudio = true
+    var typed = left
+    typed.hasEdits = true
+    XCTAssertNil(SuspensionPolicy.nextDeadline([playing, typed], now: now, maxIdle: wait), "kept for what it does, not its wait")
+    var paused = left
+    paused.pausedMediaSince = now.addingTimeInterval(-60)
+    XCTAssertEqual(SuspensionPolicy.nextDeadline([paused], now: now, maxIdle: wait),
+                   now.addingTimeInterval(SuspensionPolicy.pausedMediaKeep - 60), "its paused media keeps it longer than the wait")
+    let many = (0..<11).map { i in
+      SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-Double(i)), isVisible: false)
+    }
+    XCTAssertEqual(SuspensionPolicy.nextDeadline(many, now: now, maxIdle: wait), now.addingTimeInterval(wait),
+                   "the 11th goes at the next pass: only the 10 most recent wait")
+  }
+
+  /// The pass follows Settings' "Unload after": a page shown, then left, goes its wait after it was left, freed in place;
+  /// a page whose field only had the focus (a search box focusing itself) goes too, while a typed-in one stays.
+  func testTheSuspensionPassFollowsUnloadAfterFromWhenThePageWasLeft() {
+    engine.canDiscardPages = true
+    actions.preferences.pageUnloadDelay = .threeMinutes
+    let read = openTab("https://read.test/one")
+    mock(read).load(URL(string: "https://read.test/two")!)
+    let focused = openTab("https://search.test/")
+    mock(focused).simulateEditableFocus(true)
+    let typed = openTab("https://form.test/")
+    mock(typed).simulateEditableFocus(true)
+    mock(typed).simulateUserEdit()
+    let shown = openTab("https://shown.test/")
+    for page in [read, focused, typed] { page.lastAccessed = Date().addingTimeInterval(-600); runtime.forgetWhenShown(page) }
+    runtime.setVisibleTabs([read, focused, typed])
+    runtime.setVisibleTabs([shown])
+    let left = Date()
+    let due = try? XCTUnwrap(runtime.nextSuspensionDeadline())
+    XCTAssertEqual(due?.timeIntervalSince(left) ?? 0, 180, accuracy: 2, "3 minutes after they were left")
+    runtime.runSuspensionPass(now: left.addingTimeInterval(170))
+    XCTAssertFalse(read.liveState.isDiscarded, "read 10 minutes, left under 3 minutes ago: stays")
+    runtime.runSuspensionPass(now: left.addingTimeInterval(182))
+    XCTAssertTrue(read.liveState.isDiscarded, "freed in place")
+    XCTAssertTrue(read.liveState.canGoBack, "with its history")
+    XCTAssertTrue(focused.liveState.isDiscarded, "a field only focused doesn't keep the page")
+    XCTAssertFalse(typed.liveState.isDiscarded, "typed into: kept")
+    XCTAssertNotNil(runtime.browser(for: shown))
+    actions.preferences.enableAutomaticPageSuspension = false
+    XCTAssertNil(runtime.nextSuspensionDeadline(), "off: no deadline")
+  }
   // MARK: Profiles
 
   func testAutomaticSuspensionPreservesFormsHistoryPiPAndDownloads() async {
@@ -2118,6 +2189,7 @@ final class TabRuntimeTests: XCTestCase {
     let downloading = openTab("https://download.test/")
     let control = openTab("https://control.test/")
     mock(form).simulateEditableFocus(true)
+    mock(form).simulateUserEdit()
     mock(form).simulateEditableFocus(false)
     mock(history).load(URL(string: "https://history.test/two")!)
     mock(pip).togglePictureInPicture()
@@ -2638,14 +2710,11 @@ final class TabRuntimeTests: XCTestCase {
     let old = now.addingTimeInterval(-13 * 3600)
     let history = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasHistory: true)
     let kept = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasHistory: true, keepsHistoryWhenFreed: true)
-    let focused = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasNonRestorableState: true,
-                                             hasHistory: true, keepsHistoryWhenFreed: true)
     let pip = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, keepsHistoryWhenFreed: true, isInPictureInPicture: true)
     let audio = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, isPlayingAudio: true, keepsHistoryWhenFreed: true)
-    let suspended = Set(SuspensionPolicy.tabsToSuspend([history, kept, focused, pip, audio], now: now))
+    let suspended = Set(SuspensionPolicy.tabsToSuspend([history, kept, pip, audio], now: now))
     XCTAssertFalse(suspended.contains(history.id), "closing the browser would lose its history")
     XCTAssertTrue(suspended.contains(kept.id), "freed in place it keeps its history")
-    XCTAssertFalse(suspended.contains(focused.id), "a focused field still keeps the page")
     XCTAssertFalse(suspended.contains(pip.id))
     XCTAssertFalse(suspended.contains(audio.id))
   }
@@ -2654,7 +2723,7 @@ final class TabRuntimeTests: XCTestCase {
     // A changed checkbox or slider is an edit (the page's trusted input) without a focused text field.
     let now = Date()
     let edited = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-13 * 3600), isVisible: false,
-                                            hasNonRestorableState: false, hasHistory: true, keepsHistoryWhenFreed: true,
+                                            hasHistory: true, keepsHistoryWhenFreed: true,
                                             hasEdits: true)
     XCTAssertTrue(SuspensionPolicy.tabsToSuspend([edited], now: now).isEmpty)
     XCTAssertEqual(SuspensionPolicy.closedWindowKeepReason(edited), .edits)

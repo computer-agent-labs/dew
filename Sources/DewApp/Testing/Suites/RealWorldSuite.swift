@@ -29,11 +29,11 @@ final class RealWorldSuites: E2ESuiteProvider {
     let runtime = app.runtime
     let candidates = runtime.suspensionCandidates
     let now = Date()
-    let eligible = Set(SuspensionPolicy.tabsToSuspend(candidates, now: now))
+    let eligible = Set(SuspensionPolicy.tabsToSuspend(candidates, now: now, maxIdle: app.preferences.pageUnloadDelay.seconds))
     let before = runtime.loadedTabCount
     let protected = candidates.filter {
       $0.isVisible || $0.isPlayingAudio || $0.inMiniWindow || $0.isCapturingMedia ||
-      $0.notificationsAlwaysAllowed || $0.hasPopup || $0.hasNonRestorableState || ($0.hasHistory && !$0.keepsHistoryWhenFreed) ||
+      $0.notificationsAlwaysAllowed || $0.hasPopup || $0.hasEdits || ($0.hasHistory && !$0.keepsHistoryWhenFreed) ||
       $0.isInPictureInPicture || $0.hasActiveDownload
     }
     runtime.runSuspensionPass(now: now)

@@ -157,6 +157,8 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       return DewSettings.highRefreshRateNames.first { $0.0 == value }?.1.title ?? word(value)
     case "app-icon":
       return AppIconChoice(rawValue: value)?.title ?? word(value)
+    case "unload-after":
+      return PageUnloadDelay(name: value)?.title ?? word(value)
     case "theme":
       return ColorSchemeSetting(rawValue: value)?.title ?? word(value)
     case "search-engine":

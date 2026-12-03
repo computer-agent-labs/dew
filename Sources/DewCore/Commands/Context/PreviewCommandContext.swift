@@ -52,6 +52,7 @@ public final class PreviewCommandContext: CommandContext {
   public var sidebarPlacement: SidebarPlacement = .left
   public var appIcon: AppIconChoice = .dew
   public var highRefreshRate: HighRefreshRate = .pluggedIn
+  public var pageUnloadDelay: PageUnloadDelay = .standard
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
   /// Developer mode (tests turn it on).

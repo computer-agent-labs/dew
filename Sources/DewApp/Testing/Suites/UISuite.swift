@@ -1803,6 +1803,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: "Unload after" frees a page its wait after you left it, on the real engine (UIUnloadAfterTests.swift)
+      addUnloadAfterTests(s)
       // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
       addPageAfterClosingTests(s)
       // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)

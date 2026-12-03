@@ -219,12 +219,9 @@ public final class TabRuntime {
   private static let spareTabDisabled = ProcessInfo.processInfo.environment["DEW_NO_SPARE_TAB"] == "1"
   /// Test hook allowing deterministic unit tests on `MockBrowserEngine` to exercise spare-browser preload & adoption.
   internal static var allowMockSpareForTesting = false
-  /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
-  /// contents. Keep the browser for its lifetime; blur is not evidence that edits were saved.
-  private var editableTabs: Set<UUID> = []
   /// Pages the user typed into, pasted, dropped or dictated text into (a key reached a focused field, or a field of the
   /// page got a trusted `input`): what's typed is lost if the page is freed. For the browser's lifetime (Back can bring a
-  /// draft back from the back/forward cache). Narrower than `editableTabs` (pages focus their own fields as they load).
+  /// draft back from the back/forward cache). A field only focused doesn't count: pages focus their own fields as they load.
   private var typedTabs: Set<UUID> = []
   /// Popups and Peeks the person typed into (as `typedTabs`): WebKit routing turned off leaves them open.
   private(set) var typedPopups: Set<BrowserID> = []
@@ -1168,9 +1165,9 @@ public final class TabRuntime {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.forget(tab, browser: handle) }
     let wasVisible = visibleTabIDs.contains(tab.id), wasInPictureInPicture = tab.liveState.isInPictureInPicture
-    editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
+    leftAt[tab.id] = nil
     loadedAhead.remove(tab.id)
     loadEndedAhead[tab.id] = nil
     askedAfterLoad[tab.id] = nil
@@ -1327,7 +1324,6 @@ public final class TabRuntime {
     discardedCount += 1
     // Its reload when shown is the discard's, not a crash reload's (`CrashReload` follows only those).
     crashReloads[tab.id] = nil
-    editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
     toolbarHolds[tab.id] = nil
@@ -1397,7 +1393,10 @@ public final class TabRuntime {
     for (id, handle) in browsers {
       let visible = ids.contains(id)
       // Hidden now: an agent's page in the hub goes back to its one size once out of its window.
-      if !visible, visibleTabIDs.contains(id), let tab = findTab(id) { syncDetachedSize(of: tab, handle) }
+      if !visible, visibleTabIDs.contains(id) {
+        leftAt[id] = now
+        if let tab = findTab(id) { syncDetachedSize(of: tab, handle) }
+      }
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
@@ -1453,6 +1452,10 @@ public final class TabRuntime {
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
   private var hiddenSince: [UUID: Date] = [:]
+  /// When each page last went from on screen to hidden: the person left it. "Unload after" counts from it
+  /// (`SuspensionPolicy.leftAt`). Unlike `hiddenSince`, a page loaded hidden (opened in the background, loaded ahead)
+  /// was never left: its wait counts from when it was last used or opened.
+  private var leftAt: [UUID: Date] = [:]
   /// When the browser of a page never shown yet was created (⌘-click, target=_blank, a tab an extension opens, in the
   /// background). Runtime only, read by suspension and memory pressure alone (`lastUsed`): such a page counts as just
   /// used, not idle, while `lastAccessed` (Lazy Search's Recent Pages, saved) stays unset until the page is shown.
@@ -1907,19 +1910,26 @@ public final class TabRuntime {
 
   // MARK: Suspension
 
-  /// Frees pages that are hidden and either idle > 12 h or not among the 10 most recently accessed: in place when the
-  /// engine can, keeping their history (`discard`), else by closing their browser. Favorites keep theirs (they run like
-  /// desktop apps).
+  /// Frees pages that are hidden and either left for longer than "Unload after" (`Preferences.pageUnloadDelay`) or not
+  /// among the 10 most recently accessed: in place when the engine can, keeping their history (`discard`), else by
+  /// closing their browser. Favorites keep theirs (they run like desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
     // The list may have changed since (a page moved, closed or opened next to the one on screen, the page pinned).
     let next = nextUp().ids
     if next != nextUpTabIDs { nextUpTabIDs = next; schedulePageAfterClosing() }
     guard preferences.enableAutomaticPageSuspension else { return }
-    for id in SuspensionPolicy.tabsToSuspend(suspensionCandidates, now: now) {
+    for id in SuspensionPolicy.tabsToSuspend(suspensionCandidates, now: now, maxIdle: preferences.pageUnloadDelay.seconds) {
       guard let tab = findTab(id) else { continue }
       // The policy let a page with back/forward history go only to be freed in place: it never loses it here.
       free(tab, orClose: !tab.liveState.canGoBack && !tab.liveState.canGoForward)
     }
+  }
+
+  /// When the next hidden page's "Unload after" wait ends, for the suspension timer to run the pass then
+  /// (`SuspensionPolicy.nextDeadline`); nil with suspension off or no page waiting.
+  public func nextSuspensionDeadline(now: Date = Date()) -> Date? {
+    guard preferences.enableAutomaticPageSuspension else { return nil }
+    return SuspensionPolicy.nextDeadline(suspensionCandidates, now: now, maxIdle: preferences.pageUnloadDelay.seconds)
   }
 
   /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content. Pages
@@ -2005,13 +2015,12 @@ public final class TabRuntime {
 
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
     SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
-                               isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
+                               leftAt: leftAt[tab.id], isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
                                // A page shown in a screen share counts too: freed, its share would end.
                                isCapturingMedia: tab.liveState.sharedBy != nil
                                  || (browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false),
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                hasPopup: tab.liveState.popupBrowserID != nil,
-                               hasNonRestorableState: editableTabs.contains(tab.id),
                                hasHistory: tab.liveState.canGoBack || tab.liveState.canGoForward,
                                keepsHistoryWhenFreed: keepsHistoryWhenFreeing,
                                isInPictureInPicture: tab.liveState.isInPictureInPicture,
@@ -2783,7 +2792,6 @@ public final class TabRuntime {
       cover.addSubview(old.view)
     }
     retiringCovers[tab.id] = cover
-    editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     appliedUserAgents[tab.id] = nil
     errorRetry.forget(tab.id)
@@ -3186,8 +3194,6 @@ public final class TabRuntime {
         live.isEditableFocused = state.isEditableFocused
         updateDisplayedEditableFocus(for: tab, focused: state.isEditableFocused)
       }
-      // A page loaded ahead focusing its own field (a search box) holds nothing of the person's yet.
-      if state.isEditableFocused, !loadedAhead.contains(tab.id) { editableTabs.insert(tab.id) }
     }
     if live.isSecure != state.isSecure { live.isSecure = state.isSecure }
     // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
@@ -3900,10 +3906,10 @@ public final class TabRuntime {
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
       cookieNudge.forget(page: id)
-      editableTabs.remove(id)
       typedTabs.remove(id)
       extensionWindowPages.remove(id)
       hiddenSince[id] = nil
+      leftAt[id] = nil
       openedAt[id] = nil
       shownAt[id] = nil
       toolbarHolds[id] = nil
@@ -5139,22 +5145,26 @@ extension TabLiveState {
   }
 }
 
-/// Automatic page suspension: a hidden page is freed when idle for more than 12 h or when it
-/// is not among the 10 most recently accessed; never while audible, capturing, in a mini-window, holding a popup,
-/// or when its site may always show notifications. A page with back/forward history goes only when the engine frees it
-/// in place, keeping that history (`TabRuntime.discard`).
+/// Automatic page suspension: a hidden page is freed once it has been left for longer than the person's "Unload after"
+/// (`PageUnloadDelay`, 12 h unless picked), or when it is not among the 10 most recently accessed; never while audible,
+/// capturing, typed into, in a mini-window, holding a popup, or when its site may always show notifications. A page
+/// with back/forward history goes only when the engine frees it in place, keeping that history (`TabRuntime.discard`).
+///
+/// "Left" is the later of when it was last used and when it last went off screen: a page read for 10 minutes and then
+/// switched away from gets the whole wait from the switch, not 10 minutes less.
 public enum SuspensionPolicy {
   public struct Candidate: Sendable {
     public var id: UUID
     public var lastAccessed: Date?
     public var isVisible: Bool
+    /// When the page last went from on screen to hidden (nil: never since its browser was made): the wait counts from it
+    /// when it's later than `lastAccessed`.
+    public var leftAt: Date?
     public var isPlayingAudio: Bool
     public var inMiniWindow: Bool
     public var isCapturingMedia: Bool
     public var notificationsAlwaysAllowed: Bool
     public var hasPopup: Bool
-    /// A field of the page was focused: what's in it may not come back.
-    public var hasNonRestorableState: Bool
     /// Back / forward history, which a page freed by closing its browser loses.
     public var hasHistory: Bool
     /// The engine frees the page in place, keeping its history (`BrowserEngine.canDiscardPages`).
@@ -5169,15 +5179,15 @@ public enum SuspensionPolicy {
     public var inFullscreenWindow: Bool
     /// Marking a shown page as done would show it next (`TabRuntime.nextUpTabIDs`): it stays loaded for that.
     public var isNextUp: Bool
-    public init(id: UUID, lastAccessed: Date?, isVisible: Bool, isPlayingAudio: Bool = false, inMiniWindow: Bool = false,
-                isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false,
-                hasNonRestorableState: Bool = false, hasHistory: Bool = false, keepsHistoryWhenFreed: Bool = false,
+    public init(id: UUID, lastAccessed: Date?, isVisible: Bool, leftAt: Date? = nil, isPlayingAudio: Bool = false,
+                inMiniWindow: Bool = false, isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false,
+                hasPopup: Bool = false, hasHistory: Bool = false, keepsHistoryWhenFreed: Bool = false,
                 isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
                 hasEdits: Bool = false, inFullscreenWindow: Bool = false, isNextUp: Bool = false, pausedMediaSince: Date? = nil) {
-      self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.isPlayingAudio = isPlayingAudio
+      self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.leftAt = leftAt
+      self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
       self.notificationsAlwaysAllowed = notificationsAlwaysAllowed; self.hasPopup = hasPopup
-      self.hasNonRestorableState = hasNonRestorableState
       self.hasHistory = hasHistory; self.keepsHistoryWhenFreed = keepsHistoryWhenFreed
       self.isInPictureInPicture = isInPictureInPicture; self.hasActiveDownload = hasActiveDownload
       self.hasEdits = hasEdits; self.inFullscreenWindow = inFullscreenWindow
@@ -5225,30 +5235,63 @@ public enum SuspensionPolicy {
     closedWindowKeepReason(c) ?? (c.isPlayingAudio ? .audible : nil)
   }
 
-  public static let maxIdle: TimeInterval = 12 * 3600
+  /// "Unload after"'s default (`PageUnloadDelay.standard`): the wait when nothing else is passed.
+  public static let maxIdle: TimeInterval = PageUnloadDelay.standard.seconds
   public static let keepRecent = 10
   /// A page whose media session was paused stays loaded this long (the sidebar's player card can play it again, as
   /// long: `NowPlayingBoard.pausedLife`): pressing pause doesn't free the page. Automatic suspension only; a closed
   /// window's pages and memory pressure don't wait for it.
   public static let pausedMediaKeep: TimeInterval = NowPlayingBoard.pausedLife
 
-  public static func tabsToSuspend(_ candidates: [Candidate], now: Date) -> [UUID] {
+  /// The pages to free now. `maxIdle` is the person's "Unload after" (`PageUnloadDelay.seconds`): a page left longer than
+  /// that goes, even among the 10 most recent (a Mac short of memory with a few pages and a 3-minute wait frees them after
+  /// 3 minutes); one not among the 10 most recent goes at once.
+  public static func tabsToSuspend(_ candidates: [Candidate], now: Date, maxIdle: TimeInterval = maxIdle) -> [UUID] {
+    let recent = recentIDs(candidates)
+    return candidates.filter { c in
+      guard mayFree(c, now: now) else { return false }
+      return now.timeIntervalSince(leftAt(c)) > maxIdle || !recent.contains(c.id)
+    }.map(\.id)
+  }
+
+  /// When the next page now kept only for its wait (left too recently, or its media paused too recently) is due, so the
+  /// pass can run then rather than up to a minute later (`AppServices`' suspension timer). Nil when none is waiting:
+  /// pages kept for anything else (on screen, playing, typed into…) are looked at again on the regular pass.
+  public static func nextDeadline(_ candidates: [Candidate], now: Date, maxIdle: TimeInterval = maxIdle) -> Date? {
+    let recent = recentIDs(candidates)
+    return candidates.compactMap { c -> Date? in
+      // A page not among the 10 most recent goes at the next pass whatever its wait.
+      guard recent.contains(c.id), mayFree(c, now: .distantFuture) else { return nil }
+      var due = leftAt(c).addingTimeInterval(maxIdle)
+      if let paused = c.pausedMediaSince { due = max(due, paused.addingTimeInterval(pausedMediaKeep)) }
+      return due > now ? due : nil
+    }.min()
+  }
+
+  /// The later of when the page was last used and when it last went off screen: when the person left it.
+  static func leftAt(_ c: Candidate) -> Date {
+    max(c.lastAccessed ?? .distantPast, c.leftAt ?? .distantPast)
+  }
+
+  /// The 10 most recently used pages outside mini-windows.
+  private static func recentIDs(_ candidates: [Candidate]) -> Set<UUID> {
     let ranked = candidates.filter { !$0.inMiniWindow }
       .sorted { ($0.lastAccessed ?? .distantPast) > ($1.lastAccessed ?? .distantPast) }
-    let recent = Set(ranked.prefix(keepRecent).map(\.id))
-    return candidates.filter { c in
-      guard !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
-      // Closing the page on screen shows it next: loaded ahead for that (`TabRuntime.loadPageAfterClosing`).
-      guard !c.isNextUp else { return false }
-      // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of
-      // that (not `autocomplete=off` fields, not its own editors), so it stays, as on the other two paths.
-      guard !c.hasNonRestorableState, !c.hasEdits, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
-      if let paused = c.pausedMediaSince, now.timeIntervalSince(paused) < pausedMediaKeep { return false }
-      // Closing the browser would lose the page's history; freed in place it keeps it.
-      guard !c.hasHistory || c.keepsHistoryWhenFreed else { return false }
-      let idle = now.timeIntervalSince(c.lastAccessed ?? .distantPast) > maxIdle
-      return idle || !recent.contains(c.id)
-    }.map(\.id)
+    return Set(ranked.prefix(keepRecent).map(\.id))
+  }
+
+  /// Nothing keeps the page loaded but its wait: hidden, silent, not capturing, not typed into…
+  private static func mayFree(_ c: Candidate, now: Date) -> Bool {
+    guard !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
+    // Closing the page on screen shows it next: loaded ahead for that (`TabRuntime.loadPageAfterClosing`).
+    guard !c.isNextUp else { return false }
+    // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of that
+    // (not `autocomplete=off` fields, not its own editors), so it stays, as on the other two paths. A field merely
+    // focused (a search box focusing itself as the page loads, a chat's composer) holds nothing yet: it doesn't keep it.
+    guard !c.hasEdits, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
+    if let paused = c.pausedMediaSince, now.timeIntervalSince(paused) < pausedMediaKeep { return false }
+    // Closing the browser would lose the page's history; freed in place it keeps it.
+    return !c.hasHistory || c.keepsHistoryWhenFreed
   }
 }
 
