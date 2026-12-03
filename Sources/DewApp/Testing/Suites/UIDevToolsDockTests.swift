@@ -1077,7 +1077,8 @@ extension UISuites {
         d.e2eBrowser(tabID: a["page"]) == nil && DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool != true
       }
       await ctx.sleep(1)
-      ctx.expect(!NSApp.windows.contains { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 },
+      // A window of its own: not the page shown next (its engine window is the main window's child).
+      ctx.expect(!NSApp.windows.contains { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 && $0.parent !== w },
                  "no DevTools window shows for the closed page")
 
       // ⋮ › undock, then ⋮ › dock right from its window.

@@ -1867,6 +1867,14 @@ final class UISuites: E2ESuiteProvider {
         if let adapter = d as? E2EShellAdapter, let app = adapter.app, let side = adapter.tab(a["a2"]) {
           app.actions.toggleTabInSideView(side)                                               // a2 → side page
         }
+        // With the sidebar new accounts have, Main's rows move down about 30 pt within a moment of a2 going to the Side:
+        // a1x is clicked once its row stays put, or the press lands on the row that moved there.
+        var at = d.e2eSidebarRowFrame(tabID: a["a1x"]), since = Date()
+        _ = await ctx.poll(timeout: 3, interval: 0.05) {
+          let now = d.e2eSidebarRowFrame(tabID: a["a1x"])
+          if now != at { at = now; since = Date() }
+          return Date().timeIntervalSince(since) >= 0.4
+        }
         try await ctx.clickRow(d, w, a["a1x"])
         try await ctx.waitUntil("a1x active", timeout: 3) { d.e2eActiveTabID() == a["a1x"] }
         let wsA = a.ws
