@@ -366,7 +366,7 @@ final class NowPlayingCard: NSView {
     let iconTop = grown ? 6 + (subtitle.isEmpty ? 0 : Self.captionHeight) + (Self.titleRowHeight - Self.iconSize) / 2
       : rowY + (Self.controlsRowHeight - Self.iconSize) / 2
     let size = NowPlayingNotesView.size
-    put(notes, CGRect(x: Self.sideInset + Self.controlWidth / 2 - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
+    put(notes, CGRect(x: place(0).midX - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
                       width: size.width, height: size.height))
     let playsMusic = shown.isPlaying && !shown.hasVideo && !muted
     notes.update(rising: playsMusic && sidebarShown && AnimationPolicy.app.enabled && !reduceMotion,

@@ -652,10 +652,10 @@ extension UISuites {
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
 
-      // The narrowest docked sidebar with three of the person's own: the last-placed fold into the row's "…", inside the
-      // sidebar; customizing keeps it so.
+      // The narrowest docked sidebar whose row has a "…" (`TopBar.wholeRowWidth`) with three of the person's own: the
+      // last-placed fold into the row's "…", inside the sidebar; customizing keeps it so.
       for id: CommandID in [.pinMainPage, .renameMainPage, .copyLinkMainPage] { app.preferences.buttonLayout.add(id, to: .sidebar) }
-      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      app.layout.leftPanelWidth = TopBar.wholeRowWidth
       try await ctx.waitUntil("the row's \"…\"", timeout: 3) { shown("topbar.overflow.sidebar") }
       await ctx.sleep(0.5)
       let overflow = try await frame("topbar.overflow.sidebar", "the row's \"…\"")
@@ -677,6 +677,17 @@ extension UISuites {
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
 
+      // The narrowest sidebar (180 pt): no "…"; what has no room hides, Ask Dew (its glyph) stays, on the sidebar.
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await ctx.waitUntil("the narrowest sidebar's row without its \"…\"", timeout: 3) {
+        !shown("topbar.overflow.sidebar") && !shown("topbar.lazySearch") && shown("topbar.dewAgent")
+      }
+      await ctx.sleep(0.5)
+      let narrowest = try await frame("topbar.dewAgent", "Ask Dew at the narrowest")
+      let narrowestEdge = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar").maxX
+      ctx.expect(narrowest.maxX <= narrowestEdge - Metrics.appMargin + 0.5, "Ask Dew ends inside the narrowest sidebar",
+                 "\(narrowest.maxX) of \(narrowestEdge)")
+      await captureBoth("buttons-sidebar-narrowest")
       // Hidden: the row rides on the main card's band, folding as it would over the sidebar (its saved width).
       app.layout.showLeftPanel = false
       try await ctx.waitUntil("the row on the band", timeout: 3) {
