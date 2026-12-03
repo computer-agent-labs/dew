@@ -1973,11 +1973,18 @@ void DewActivateApp(void) {
 /// A browser of an off-the-record context closed: once no browser of that context is left, the engine drops its
 /// reference and CEF destroys the OTR profile when the last Chromium reference goes (cookies, cache and storage live
 /// in memory only: this is where a private page's data disappears, and memory doesn't grow with closed pages).
+/// Once quit has begun the reference stays: quit closes every browser at once, and the last one of a private profile
+/// would drop it while Chromium may still hold a page of it (its WebContents go after the Browser), which CHECKs in
+/// `~WebContentsOfBrowserContext`. Kept, it goes in `shutdownFinish`, with the others, once no page is left.
 - (void)releaseIncognitoContextIfUnused:(NSString*)profileID {
   __weak DewEngineCore* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     DewEngineCore* s = weakSelf;
     if (!s || s->_shutDown) {
+      return;
+    }
+    if (s->_quitting) {
+      dew::Log("incognito context %s kept for shutdown (quit began)", profileID.UTF8String);
       return;
     }
     for (DewBrowser* b in s->_browsers.allValues) {
