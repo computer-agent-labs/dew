@@ -931,6 +931,10 @@ void DewInstallExtensionPromptHandler(DewEngineCore* engine);
 /// YES when the engine has patch 0032 and Dew answers Chrome's extension confirmations itself (none of Chrome's
 /// dialogs is made). Set once the handler is registered (DewInstallExtensionPromptHandler).
 BOOL DewEngineAsksExtensionPrompts(void);
+/// YES when the engine has patch 0032's version 2 and Dew's handler is registered: Chrome makes no window for an
+/// install (none for a download's prompt, no window, New Tab page or "added" bubble after it), so there is no
+/// post-install tab to drop.
+BOOL DewEngineShowsNothingAfterInstalls(void);
 /// Chrome Views windows made so far that could be a dialog (self-tests: none with patch 0032 during an install).
 NSInteger DewViewsDialogWindowsMade(void);
 /// YES once the Views window hook that counts them is installed: without it, a count of 0 means nothing.

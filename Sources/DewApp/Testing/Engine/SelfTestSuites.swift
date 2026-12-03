@@ -2606,6 +2606,115 @@ extension SelfTestRunner {
     guard gone else { return }
     await installFromStorePageBehind(uBOL, profile: .shared, prefix: "webstore")
     if ext.installed.contains(where: { $0.id == uBOL }) { try? await ext.uninstall(uBOL) }
+    await installWithNoPageOpen()
+    await welcomePageAfterInstall()
+  }
+
+  /// The store page closed, and with it every page of its profile, while its extension downloads. Without patch 0032 v2
+  /// Chrome then makes a window with no tab for the download's install prompt and crashes on it (Dew quits), and after
+  /// the install a window with a New Tab page for its "added" bubble. With v2 Chrome makes neither. Google Translate's
+  /// onInstalled opens no page of its own, so every browser Chrome makes meanwhile is Chrome's. A crash ends the run,
+  /// which fails it. On an engine without v2 it runs only with SELFTEST_NO_PAGE_INSTALL=1 (the crash's reproduction):
+  /// otherwise every webstore run there would end at it.
+  func installWithNoPageOpen() async {
+    let forced = ProcessInfo.processInfo.environment["SELFTEST_NO_PAGE_INSTALL"] == "1"
+    guard DewEngineBootstrap.asksExtensionPrompts && (DewEngineBootstrap.showsNothingAfterInstalls || forced) else {
+      envBlocked("webstore-no-page-install", "engine without patch 0032 v2: a store download whose profile has no page open when it ends crashes Dew there "
+                 + "(SELFTEST_NO_PAGE_INSTALL=1 runs it anyway)")
+      return
+    }
+    let translate = "aapbdbdomjkkjkaonfhkkikfgjllcleb"
+    let ext = engine.extensions
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0) }
+    defer { ext.onInstallRequest = nil }
+    // A workspace with separate cookies: its store page is the profile's only page. Its extension sync runs first.
+    let profileID = "dew-no-page-install-\(UUID().uuidString.prefix(8))"
+    let syncs = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(translate)")!, profile: .isolated(id: profileID))
+    let loaded = await waitStoreLoaded(tab.handle)
+    _ = await waitIsolatedSync(after: syncs, profileID: profileID, timeout: 30)
+    _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                       equals: "true", timeout: 15)
+    // The store calls completeInstall once the person said yes: the page closes right then, while Chrome downloads.
+    _ = await eval(tab.handle, """
+      (() => { const w = chrome.webstorePrivate, c = w.completeInstall; \
+      w.completeInstall = function (...a) { window.__dewCompleteInstall = true; return c.apply(this, a); }; return 'ok'; })()
+      """)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    var asked = false
+    for _ in 0..<3 where !asked {
+      _ = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (b) b.click(); })()", gesture: true)
+      asked = await waitUntil(6) { !requests.isEmpty }
+    }
+    let adoptedBefore = DewEngineBootstrap.unparentedBrowsersAdopted
+    let deliveredBefore = harness.unparented.count
+    requests.first?.respond(install: true)
+    for extra in requests.dropFirst() { extra.respond(install: false) }
+    var completeCalled = false
+    let t0 = Date()
+    while asked && Date().timeIntervalSince(t0) < 15 && !completeCalled {
+      completeCalled = await eval(tab.handle, "window.__dewCompleteInstall === true") == "true"
+      if !completeCalled { await sleepSeconds(0.05) }
+    }
+    tab.handle.close(force: true)
+    // Nothing may open a page in the profile until the install is done: asking for its extensions opens Dew's hidden
+    // management page there, and Chrome then finds that window and makes no New Tab page.
+    let t1 = Date()
+    _ = await waitUntil(completeCalled ? 12 : 0) { DewEngineBootstrap.unparentedBrowsersAdopted > adoptedBefore }
+    await sleepSeconds(1)
+    let made = DewEngineBootstrap.unparentedBrowsersAdopted - adoptedBefore
+    let delivered = harness.unparented.count - deliveredBefore
+    let installed = (await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []).contains { $0.id == translate }
+    metrics["webstore.noPageInstallChromeMadeBrowsers"] = Double(made)
+    let detail = "loaded=\(loaded) asked=\(asked) completeInstall=\(completeCalled) installed=\(installed) " +
+      "made by Chrome=\(made) delivered=\(delivered) ms=\(Int(Date().timeIntervalSince(t1) * 1000))"
+    check("webstore-no-page-install", loaded && asked && completeCalled && installed, detail)
+    check("webstore-no-page-install-no-new-tab", installed && made == 0 && delivered == 0, detail)
+    for h in harness.unparented.dropFirst(deliveredBefore) { h.close(force: true) }
+    if ext.installed.contains(where: { $0.id == translate }) { try? await ext.uninstall(translate) }
+    await engine.deleteProfileData(.isolated(id: profileID))
+  }
+
+  /// An extension's own welcome page, opened by its onInstalled right after a store install (Proton Pass: "Thank you for
+  /// installing"), reaches the app: only Chrome's own post-install New Tab page was ever to be dropped.
+  func welcomePageAfterInstall() async {
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("webstore-welcome-page-shows", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      return
+    }
+    let protonPass = "ghmbeldphafepmbegfdlkpapadhbakde"
+    let ext = engine.extensions
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0) }
+    defer { ext.onInstallRequest = nil }
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(protonPass)")!)
+    defer { tab.handle.close(force: true) }
+    let loaded = await waitStoreLoaded(tab.handle)
+    _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                       equals: "true", timeout: 15)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    var asked = false
+    for _ in 0..<3 where !asked {
+      _ = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (b) b.click(); })()", gesture: true)
+      asked = await waitUntil(6) { !requests.isEmpty }
+    }
+    let deliveredBefore = harness.unparented.count
+    requests.first?.respond(install: true)
+    for extra in requests.dropFirst() { extra.respond(install: false) }
+    let installed = await waitUntil(60) { ext.installed.contains { $0.id == protonPass } }
+    func addresses() -> [String] {
+      harness.unparented.dropFirst(deliveredBefore).map { $0.state.url?.absoluteString ?? "" }
+    }
+    let welcomed = await waitUntil(20) { addresses().contains { URL(string: $0)?.host?.hasSuffix("proton.me") == true } }
+    await sleepSeconds(1)
+    let shown = addresses()
+    let newTabs = shown.filter { $0.isEmpty || $0.hasPrefix("chrome://newtab") || $0.hasPrefix("chrome://new-tab-page") }
+    check("webstore-welcome-page-shows", loaded && asked && installed && welcomed && newTabs.isEmpty,
+          "loaded=\(loaded) asked=\(asked) installed=\(installed) delivered=\(shown.map { URL(string: $0).map { ($0.host ?? "") + $0.path } ?? $0 })")
+    _ = capture("webstore-welcome-page")
+    for h in harness.unparented.dropFirst(deliveredBefore) { h.close(force: true) }
+    if ext.installed.contains(where: { $0.id == protonPass }) { try? await ext.uninstall(protonPass) }
   }
 
   /// "Add to Dew" on a store page behind another (`dew open --background`, then `dew click --tab`): the page has no

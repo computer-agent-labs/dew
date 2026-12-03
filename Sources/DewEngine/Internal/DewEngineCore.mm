@@ -2919,8 +2919,15 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
   return opener;
 }
 
+static NSInteger g_unparentedBrowsersAdopted = 0;
+
++ (NSInteger)unparentedBrowsersAdopted {
+  return g_unparentedBrowsersAdopted;
+}
+
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
   DewPumpNoteFastLoadBurst();
+  g_unparentedBrowsersAdopted++;
   if (_shutDown || _quitting) {
     cefBrowser->GetHost()->CloseBrowser(true);
     return;
@@ -3100,6 +3107,14 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 }
 
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {
+  // Patch 0032 v2: Chrome makes no post-install tab, so a tab Chrome opens now is an extension's own (its welcome page).
+  if (DewEngineShowsNothingAfterInstalls()) {
+    return;
+  }
+  [self testSuppressPostInstallTabsFor:seconds];
+}
+
+- (void)testSuppressPostInstallTabsFor:(NSTimeInterval)seconds {
   _suppressPostInstallTabsUntilMs = dew::NowMs() + seconds * 1000;
 }
 

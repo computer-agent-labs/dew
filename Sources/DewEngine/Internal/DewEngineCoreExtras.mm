@@ -101,6 +101,10 @@ std::string dew::MediaSiteURL(NSURL* url) {
   return DewEngineAsksExtensionPrompts();
 }
 
++ (BOOL)showsNothingAfterInstalls {
+  return DewEngineShowsNothingAfterInstalls();
+}
+
 + (NSInteger)viewsDialogWindowsMade {
   return DewViewsDialogWindowsMade();
 }

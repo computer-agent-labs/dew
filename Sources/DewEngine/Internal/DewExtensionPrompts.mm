@@ -3,7 +3,9 @@
 //
 // With Chromium patch 0032 Chrome makes none of these dialogs and asks Dew instead ("Chromium asks Dew" below). An
 // engine without the patch (marker `dew_extension_prompts_v1` missing) gets no handler: Chrome's own dialogs show
-// and the person answers them there, as in Chrome. Dew never claims, hides or presses Chrome's dialog windows.
+// and the person answers them there, as in Chrome. Dew never claims, hides or presses Chrome's dialog windows. With the
+// patch's version 2 (`dew_extension_prompts_v2`) Chrome also makes no window for an install: none for the prompt of a
+// store download whose page went, and no window, New Tab page or "added" bubble after the install.
 #import "DewInternal.h"
 
 #import <objc/runtime.h>
@@ -156,6 +158,8 @@ namespace {
 struct ChromePromptExports {
   void (*setHandler)(bool (*ask)(int, int, const char*), void (*withdrawn)(int)) = nullptr;
   bool (*answer)(int promptID, int answer) = nullptr;
+  // Version 2: Chrome makes no window for an install while the handler is registered.
+  bool nothingAfterInstalls = false;
 };
 
 const ChromePromptExports& ChromeExports() {
@@ -170,7 +174,9 @@ const ChromePromptExports& ChromeExports() {
     e.answer = (bool (*)(int, int))dew::EngineExport(handle, "extension_prompts_answer");
     if (!e.setHandler || !e.answer) {
       e = ChromePromptExports();
+      return e;
     }
+    e.nothingAfterInstalls = dew::EngineExport(handle, "extension_prompts_v2") != nullptr;
     return e;
   }();
   return exports;
@@ -279,6 +285,10 @@ static NSMutableArray<DewExpectedChromePrompt*>* ExpectedChromePrompts() {
 
 BOOL DewEngineAsksExtensionPrompts(void) {
   return g_chromeAsks;
+}
+
+BOOL DewEngineShowsNothingAfterInstalls(void) {
+  return g_chromeAsks && ChromeExports().nothingAfterInstalls;
 }
 
 void DewExpectChromeExtensionPrompt(DewBrowser* page, NSString* kind, NSString* extensionID, NSTimeInterval seconds) {
@@ -461,6 +471,7 @@ static void DewInstallChromePromptHandler(void) {
     }
     e.setHandler(&AskChromePrompt, &ChromeWithdrewPrompt);
     g_chromeAsks = YES;
-    Log("extension prompts: Chrome asks Dew (patch 0032); none of its extension dialogs is made");
+    Log("extension prompts: Chrome asks Dew (patch 0032%s); none of its extension dialogs is made%s",
+        e.nothingAfterInstalls ? " v2" : "", e.nothingAfterInstalls ? ", nor anything after an install" : "");
   });
 }

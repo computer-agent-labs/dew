@@ -21,6 +21,12 @@ Older release tooling refuses any pending patch named like a top-level one: it s
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
 Waiting now:
+- `0032-extension-prompts-in-embedder.patch`, an update: with Dew's prompt handler registered, Chrome makes no window
+  for an install. `download_crx_util.cc` makes the install prompt of a store download whose page went from the profile
+  alone (it made a window with no tab and crashed on it: Dew quit when a workspace's only page, the store page, closed
+  while its extension downloaded), and `ExtensionInstallUIDesktop::OnInstallSuccess` (`extension_install_ui_desktop.cc`)
+  returns at once (no window, New Tab page or "added" bubble after an install). New export `dew_extension_prompts_v2`;
+  without it the app keeps dropping Chrome's post-install New Tab page.
 - `0064-dew-pages-are-normal-windows.patch`: extensions are told Dew's pages are normal windows.
 
 On 2026-12-03: 0060 (which extension opened a tab, and whether the person's click asked for it) moved to the top level

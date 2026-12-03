@@ -1,0 +1,680 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index ae57e3c..bb49f97 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -632,6 +632,8 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/views/toolbar_view_impl.h",
+     "libcef/browser/chrome/views/toolbar_view_view.cc",
+     "libcef/browser/chrome/views/toolbar_view_view.h",
++    "libcef/browser/chrome/extensions/dew_extension_prompts.cc",
++    "libcef/browser/chrome/extensions/dew_extension_prompts.h",
+     "libcef/browser/component_updater_impl.cc",
+     "libcef/browser/component_updater_impl.h",
+     "libcef/browser/context.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
+new file mode 100644
+index 0000000..c409c12
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
+@@ -0,0 +1,254 @@
++// Dew: Chrome's extension confirmations asked by the embedder (patch
++// 0032).
++//
++// Chrome confirms an extension's install (the Web Store's
++// beginInstallWithManifest3, a dropped .crx), its re-enable with new
++// permissions (management.setEnabled, chrome://extensions), an extension's
++// chrome.permissions.request and an extension's removal
++// (management.uninstall, uninstallSelf, chrome://extensions) in dialogs of its
++// own. With the app's handler registered, those dialogs are never made: the
++// prompt, with what Chrome would have shown, goes to the app, and the app's
++// answer is Chrome's answer. Nothing here ever answers yes by itself: a prompt
++// the app can't ask is aborted. Without a handler, Chrome's dialogs show as in
++// Chrome. The app looks these up with dlsym (UI thread only).
++//
++// Version 2 (dew_extension_prompts_v2): with the handler registered, Chrome
++// makes no window for an install: none to parent the install prompt of a
++// download whose page went (download_crx_util.cc, where the window it made
++// had no tab and crashed), and nothing after the install
++// (ExtensionInstallUIDesktop::OnInstallSuccess): no window, New Tab page or
++// "added" bubble. The app shows its own result.
++//
++// A prompt stays here until its answer is delivered: an answer is posted, and
++// delivered only if the prompt is still here then. Withdrawing a prompt, or its
++// profile going, drops it, so a caller never hears an answer after it stopped
++// waiting or after its profile went.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++
++#include <map>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/json/json_writer.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/no_destructor.h"
++#include "base/scoped_multi_source_observation.h"
++#include "base/task/single_thread_task_runner.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_observer.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/web_contents.h"
++
++namespace cef {
++
++namespace {
++
++// The app's handler: `ask` gets the prompt's id, the CefBrowser id of its page
++// (0: none) and the prompt (JSON); false = it can't ask. `withdrawn`: Chrome
++// stopped waiting for that prompt (answering it does nothing now).
++struct DewExtensionPromptHandler {
++  bool (*ask)(int prompt_id, int browser_id, const char* prompt) = nullptr;
++  void (*withdrawn)(int prompt_id) = nullptr;
++};
++
++DewExtensionPromptHandler g_handler;
++int g_next_prompt_id = 0;
++
++struct PendingPrompt {
++  base::OnceCallback<void(int)> answer;
++  raw_ptr<Profile> profile = nullptr;
++  DewWhenProfileGoes when_profile_goes = DewWhenProfileGoes::kAbort;
++  // The app answered (or couldn't ask, or Chrome ended the prompt itself);
++  // `value` is posted, not delivered yet.
++  bool answered = false;
++  int value = kDewExtensionPromptAbort;
++};
++
++std::map<int, PendingPrompt>& Pending() {
++  static base::NoDestructor<std::map<int, PendingPrompt>> pending;
++  return *pending;
++}
++
++// Runs a prompt's answer, unless it was withdrawn (or its profile went) since
++// the answer was posted.
++void Deliver(int prompt_id) {
++  auto it = Pending().find(prompt_id);
++  if (it == Pending().end()) {
++    return;
++  }
++  base::OnceCallback<void(int)> answer = std::move(it->second.answer);
++  const int value = it->second.value;
++  Pending().erase(it);
++  std::move(answer).Run(value);
++}
++
++// Out of the caller's stack, as Chrome's own auto-confirm does: the owner of a
++// prompt often deletes it in the callback.
++void PostAnswer(int prompt_id, int value) {
++  PendingPrompt& prompt = Pending()[prompt_id];
++  prompt.answered = true;
++  prompt.value = value;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&Deliver, prompt_id));
++}
++
++// Ends the prompts of a profile that is being destroyed.
++class ProfileWatcher : public ProfileObserver {
++ public:
++  void Watch(Profile* profile) {
++    if (profile && !observation_.IsObservingSource(profile)) {
++      observation_.AddObservation(profile);
++    }
++  }
++
++  void OnProfileWillBeDestroyed(Profile* profile) override {
++    observation_.RemoveObservation(profile);
++    std::vector<std::pair<int, PendingPrompt>> ended;
++    for (auto it = Pending().begin(); it != Pending().end();) {
++      if (it->second.profile == profile) {
++        ended.emplace_back(it->first, std::move(it->second));
++        it = Pending().erase(it);
++      } else {
++        ++it;
++      }
++    }
++    for (auto& [prompt_id, prompt] : ended) {
++      if (!prompt.answered && g_handler.withdrawn) {
++        g_handler.withdrawn(prompt_id);
++      }
++      if (prompt.when_profile_goes == DewWhenProfileGoes::kAbort) {
++        std::move(prompt.answer).Run(kDewExtensionPromptAbort);
++      }
++    }
++  }
++
++ private:
++  base::ScopedMultiSourceObservation<Profile, ProfileObserver> observation_{
++      this};
++};
++
++ProfileWatcher& Watcher() {
++  static base::NoDestructor<ProfileWatcher> watcher;
++  return *watcher;
++}
++
++}  // namespace
++
++bool DewHasExtensionPromptHandler() {
++  return g_handler.ask != nullptr;
++}
++
++int DewAskExtensionPrompt(content::BrowserContext* context,
++                              content::WebContents* contents,
++                              base::DictValue prompt,
++                              DewWhenProfileGoes when_profile_goes,
++                              base::OnceCallback<void(int)> answer) {
++  CEF_REQUIRE_UIT();
++  int browser_id = 0;
++  if (contents) {
++    if (auto browser = CefBrowserHostBase::GetBrowserForContents(contents)) {
++      browser_id = browser->GetIdentifier();
++    }
++  }
++  Profile* profile = context ? Profile::FromBrowserContext(context) : nullptr;
++  if (context) {
++    prompt.Set("profilePath", context->GetPath().AsUTF8Unsafe());
++    prompt.Set("offTheRecord", context->IsOffTheRecord());
++  }
++  std::string json;
++  base::JSONWriter::Write(prompt, &json);
++  const int prompt_id = ++g_next_prompt_id;
++  PendingPrompt& pending = Pending()[prompt_id];
++  pending.answer = std::move(answer);
++  pending.profile = profile;
++  pending.when_profile_goes = when_profile_goes;
++  Watcher().Watch(profile);
++  if (!g_handler.ask || !g_handler.ask(prompt_id, browser_id, json.c_str())) {
++    // Not asked: aborted (unless the app answered before refusing).
++    auto it = Pending().find(prompt_id);
++    if (it != Pending().end() && !it->second.answered) {
++      PostAnswer(prompt_id, kDewExtensionPromptAbort);
++    }
++  }
++  return prompt_id;
++}
++
++bool DewEndExtensionPrompt(int prompt_id, int answer) {
++  auto it = Pending().find(prompt_id);
++  if (it == Pending().end()) {
++    return false;
++  }
++  if (it->second.answered) {
++    it->second.value = answer;
++    return true;
++  }
++  if (g_handler.withdrawn) {
++    g_handler.withdrawn(prompt_id);
++  }
++  PostAnswer(prompt_id, answer);
++  return true;
++}
++
++bool DewWithdrawExtensionPrompt(int prompt_id) {
++  auto it = Pending().find(prompt_id);
++  if (it == Pending().end()) {
++    return false;
++  }
++  const bool app_waits = !it->second.answered;
++  Pending().erase(it);
++  if (app_waits && g_handler.withdrawn) {
++    g_handler.withdrawn(prompt_id);
++  }
++  return true;
++}
++
++}  // namespace cef
++
++// Registers the app's handler; null |ask| goes back to Chrome's dialogs for
++// prompts made from now on.
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_prompts_set_handler(bool (*ask)(int prompt_id,
++                                                  int browser_id,
++                                                  const char* prompt),
++                                      void (*withdrawn)(int prompt_id)) {
++  cef::g_handler.ask = ask;
++  cef::g_handler.withdrawn = withdrawn;
++}
++
++// Answers prompt |prompt_id| (kDewExtensionPromptAccept, ...Cancel, or
++// anything else for aborted). False if it was already answered or withdrawn,
++// or was never asked.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_prompts_answer(int prompt_id, int answer) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return false;
++  }
++  auto it = cef::Pending().find(prompt_id);
++  if (it == cef::Pending().end() || it->second.answered) {
++    return false;
++  }
++  cef::PostAnswer(prompt_id, answer);
++  return true;
++}
++
++// The app checks for this patch's version with dlsym.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_prompts_v1() {
++  return 1;
++}
++
++// Version 2: Chrome makes no window for an install while the app's handler is
++// registered (download_crx_util.cc, extension_install_ui_desktop.cc). An app
++// that finds only v1 keeps dropping the New Tab page Chrome opens after a
++// store install.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_prompts_v2() {
++  return 2;
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h
+new file mode 100644
+index 0000000..4256b27
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h
+@@ -0,0 +1,69 @@
++// Dew: Chrome's extension confirmations asked by the embedder (patch
++// 0032). See dew_extension_prompts.cc.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROMPTS_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROMPTS_H_
++#pragma once
++
++#include "base/functional/callback_forward.h"
++#include "base/values.h"
++
++namespace content {
++class BrowserContext;
++class WebContents;
++}  // namespace content
++
++namespace cef {
++
++// The app's answers (dew_extension_prompts_answer). Any other value, or a
++// prompt the app couldn't ask, is Chrome's "aborted": never a yes.
++inline constexpr int kDewExtensionPromptCancel = 0;
++inline constexpr int kDewExtensionPromptAccept = 1;
++inline constexpr int kDewExtensionPromptAbort = -1;
++
++// What happens to a prompt whose profile is destroyed before its answer has
++// been delivered. The app's prompt is withdrawn and its answer dropped either
++// way.
++enum class DewWhenProfileGoes {
++  // `answer` runs at once with kDewExtensionPromptAbort, while the
++  // profile still exists (as Chrome's dialog closes with the profile's
++  // browsers).
++  kAbort,
++  // `answer` never runs: the caller hears of it some other way (the removal
++  // dialog reports itself closed when its profile goes).
++  kDrop,
++};
++
++// True when the app registered its handler: Chrome's extension confirmations
++// go to it instead of Chrome's dialogs.
++bool DewHasExtensionPromptHandler();
++
++// Asks the app `prompt` (its "kind" and what Chrome would show; the profile is
++// added here) for the page `contents` (null: no page, as for an extension's
++// service worker) in `context`. `answer` runs once, posted, with the app's
++// answer, or with kDewExtensionPromptAbort when the app can't ask. It
++// never runs once the prompt is withdrawn, and when `context`'s profile goes
++// first, as `when_profile_goes` says. Returns the prompt's id, for withdrawing
++// it.
++int DewAskExtensionPrompt(content::BrowserContext* context,
++                              content::WebContents* contents,
++                              base::DictValue prompt,
++                              DewWhenProfileGoes when_profile_goes,
++                              base::OnceCallback<void(int)> answer);
++
++// Chrome ends prompt `prompt_id` itself with `answer`, in place of the app's:
++// the app's prompt goes, and `answer` is delivered as the app's would be
++// (posted; dropped if the profile goes first), replacing one already on its
++// way. False when there is nothing to end: never asked, answer delivered, or
++// withdrawn (also by its profile going).
++bool DewEndExtensionPrompt(int prompt_id, int answer);
++
++// Chrome no longer waits for prompt `prompt_id` (it went some other way): the
++// app's prompt goes and its answer is dropped, even one already on its way.
++// False when there was nothing to drop: never asked, answer delivered, or
++// already withdrawn (also by its profile going).
++bool DewWithdrawExtensionPrompt(int prompt_id);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROMPTS_H_
+diff --git a/chrome/browser/download/download_crx_util.cc b/chrome/browser/download/download_crx_util.cc
+index d6c2c8d..54d87df 100644
+--- a/chrome/browser/download/download_crx_util.cc
++++ b/chrome/browser/download/download_crx_util.cc
+@@ -10,6 +10,7 @@
+ 
+ #include "base/auto_reset.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/extension_install_prompt.h"
+ #include "chrome/browser/extensions/extension_management.h"
+@@ -26,12 +27,17 @@
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_urls.h"
+ #include "extensions/common/user_script.h"
++#include "ui/gfx/native_ui_types.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #endif
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ using content::BrowserThread;
+@@ -65,6 +71,19 @@ std::unique_ptr<ExtensionInstallPrompt> CreateExtensionInstallPrompt(
+       content::DownloadItemUtils::GetWebContents(
+           const_cast<DownloadItem*>(&download_item));
+   if (!web_contents) {
++#if BUILDFLAG(ENABLE_CEF)
++    // Dew (patch 0032 v2): the app answers install prompts and shows its own
++    // result, so no window is made for one. The store page went before its
++    // download finished (its WebContents is gone): with no window of the
++    // profile open, the window made below has no tab, and its active tab's
++    // contents are read through null.
++    if (cef::DewHasExtensionPromptHandler()) {
++      return std::make_unique<ExtensionInstallPrompt>(
++          profile, gfx::NativeWindow(),
++          std::make_unique<extensions::InstallPromptData>(
++              extensions::InstallPromptData::UNSET_PROMPT_TYPE));
++    }
++#endif
+     BrowserWindowInterface* browser =
+         extensions::browser_window_util::GetLastActiveBrowserWithProfile(
+             *profile, false);
+diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
+index cc38a64..236db75 100644
+--- a/chrome/browser/extensions/extension_install_prompt.cc
++++ b/chrome/browser/extensions/extension_install_prompt.cc
+@@ -9,7 +9,10 @@
+ 
+ #include "base/functional/bind.h"
+ #include "base/location.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/values.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/extensions/extension_install_prompt_show_params.h"
+ #include "chrome/browser/extensions/extension_util.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -34,10 +37,58 @@
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/image/image_skia_rep.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ using extensions::Extension;
+ using extensions::InstallPromptData;
++
++#if BUILDFLAG(ENABLE_CEF)
++namespace {
++
++// Dew (patch 0032): the prompt's kind for the app.
++const char* DewPromptKind(InstallPromptData::PromptType type) {
++  switch (type) {
++    case InstallPromptData::INSTALL_PROMPT:
++      return "install";
++    case InstallPromptData::RE_ENABLE_PROMPT:
++    case InstallPromptData::REMOTE_INSTALL_PROMPT:
++      return "reenable";
++    case InstallPromptData::PERMISSIONS_PROMPT:
++      return "permissions";
++    case InstallPromptData::EXTERNAL_INSTALL_PROMPT:
++      return "external";
++    case InstallPromptData::REPAIR_PROMPT:
++      return "repair";
++    default:
++      return "other";
++  }
++}
++
++// Dew (patch 0032): runs `done` with the app's `answer`, as Chrome's dialog
++// would: accept (site access withheld when the prompt says an accept withholds
++// it), cancel, or aborted for anything else.
++void DewAnswerInstallPrompt(ExtensionInstallPrompt::DoneCallback done,
++                                bool accept_withholds,
++                                int answer) {
++  ExtensionInstallPrompt::Result result =
++      ExtensionInstallPrompt::Result::ABORTED;
++  if (answer == cef::kDewExtensionPromptAccept) {
++    result =
++        accept_withholds
++            ? ExtensionInstallPrompt::Result::ACCEPTED_WITH_WITHHELD_PERMISSIONS
++            : ExtensionInstallPrompt::Result::ACCEPTED;
++  } else if (answer == cef::kDewExtensionPromptCancel) {
++    result = ExtensionInstallPrompt::Result::USER_CANCELED;
++  }
++  std::move(done).Run(ExtensionInstallPrompt::DoneCallbackPayload(result));
++}
++
++}  // namespace
++#endif  // BUILDFLAG(ENABLE_CEF)
+ using extensions::Manifest;
+ using extensions::PermissionMessage;
+ using extensions::PermissionMessages;
+@@ -291,6 +342,33 @@ void ExtensionInstallPrompt::ShowConfirmation() {
+   if (AutoConfirmPromptIfEnabled())
+     return;
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: the app asks instead of Chrome's dialog (patch 0032), with what
++  // the dialog would show. Its answer is the dialog's.
++  if (cef::DewHasExtensionPromptHandler()) {
++    base::DictValue question;
++    question.Set("kind", DewPromptKind(prompt_->type()));
++    question.Set("promptType", static_cast<int>(prompt_->type()));
++    question.Set("title", base::UTF16ToUTF8(prompt_->GetDialogTitle()));
++    if (extension_) {
++      question.Set("extensionId", extension_->id());
++      question.Set("name", extension_->name());
++    }
++    base::ListValue permissions;
++    for (size_t i = 0; i < prompt_->GetPermissionCount(); ++i) {
++      permissions.Append(base::UTF16ToUTF8(prompt_->GetPermission(i)));
++    }
++    question.Set("permissions", std::move(permissions));
++    cef::DewAskExtensionPrompt(
++        profile_.get(), show_params_ ? show_params_->GetParentWebContents()
++                                     : nullptr,
++        std::move(question), cef::DewWhenProfileGoes::kAbort,
++        base::BindOnce(&DewAnswerInstallPrompt, std::move(done_callback_),
++                       prompt_->ShouldWithheldPermissionsOnDialogAccept()));
++    return;
++  }
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+   if (show_dialog_callback_.is_null())
+     show_dialog_callback_ = GetDefaultShowDialogCallback();
+   // TODO(crbug.com/40625151): Use OnceCallback and eliminate the need for
+diff --git a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+index ec7bb0a..d260330 100644
+--- a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
++++ b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+@@ -12,6 +12,7 @@
+ #include "base/scoped_observation.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
+@@ -60,6 +61,10 @@
+ #include "chrome/common/url_constants.h"
+ #endif
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ using content::BrowserThread;
+ using content::WebContents;
+ using extensions::Extension;
+@@ -120,6 +125,16 @@ void ExtensionInstallUIDesktop::OnInstallSuccess(
+     return;
+   }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0032 v2): the app confirmed the install and shows its own
++  // result. Chrome makes no window, New Tab page or "added" bubble for it
++  // (with none of the profile's pages open it would open a window with a New
++  // Tab page just to anchor the bubble).
++  if (cef::DewHasExtensionPromptHandler()) {
++    return;
++  }
++#endif
++
+   if (!profile()) {
+     // TODO(zelidrag): Figure out what exact conditions cause crash
+     // http://crbug.com/40293301 and write browser test to cover it.
+diff --git a/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc b/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
+index a31c608..dbfb58c 100644
+--- a/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
++++ b/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
+@@ -6,8 +6,12 @@
+ #include <string>
+ 
+ #include "base/functional/callback.h"
++#include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/values.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/extensions/extension_uninstall_dialog.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/extensions/extension_dialog_utils.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "extensions/browser/ui_util.h"
+@@ -18,6 +22,10 @@
+ #include "ui/base/models/dialog_model.h"
+ #include "ui/gfx/image/image_skia_operations.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace {
+@@ -46,6 +54,18 @@ class ExtensionUninstallDialogImpl
+   void Show() override;
+   void Close() override;
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0032): the app's answer to the prompt it was asked instead
++  // of this dialog: remove (1) or not (anything else).
++  void DewAnswered(int answer);
++
++  // The profile, for the app's prompt.
++  raw_ptr<Profile, DanglingUntriaged> dew_profile_;
++  // The app was asked and its answer hasn't come; its prompt's id.
++  bool dew_asked_ = false;
++  int dew_prompt_id_ = 0;
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+   // Pointer to the DialogModel for the dialog. This is cleared when the dialog
+   // is being closed and OnDialogClosed is reported. As such it prevents access
+   // to the dialog after it's been closed, as well as preventing multiple
+@@ -61,9 +81,18 @@ ExtensionUninstallDialogImpl::ExtensionUninstallDialogImpl(
+     Profile* profile,
+     gfx::NativeWindow parent,
+     extensions::ExtensionUninstallDialog::Delegate* delegate)
+-    : extensions::ExtensionUninstallDialog(profile, parent, delegate) {}
++    : extensions::ExtensionUninstallDialog(profile, parent, delegate) {
++#if BUILDFLAG(ENABLE_CEF)
++  dew_profile_ = profile;
++#endif
++}
+ 
+ ExtensionUninstallDialogImpl::~ExtensionUninstallDialogImpl() {
++#if BUILDFLAG(ENABLE_CEF)
++  if (dew_asked_) {
++    cef::DewWithdrawExtensionPrompt(dew_prompt_id_);
++  }
++#endif
+   if (dialog_model_) {
+     dialog_model_->host()->Close();
+   }
+@@ -71,6 +100,27 @@ ExtensionUninstallDialogImpl::~ExtensionUninstallDialogImpl() {
+ }
+ 
+ void ExtensionUninstallDialogImpl::Show() {
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: the app asks instead of this dialog (patch 0032).
++  if (cef::DewHasExtensionPromptHandler()) {
++    base::DictValue question;
++    question.Set("kind", "uninstall");
++    question.Set("extensionId", extension()->id());
++    question.Set("name", extension()->name());
++    if (triggering_extension()) {
++      question.Set("triggeringExtensionId", triggering_extension()->id());
++      question.Set("triggeringExtensionName", triggering_extension()->name());
++    }
++    dew_asked_ = true;
++    dew_prompt_id_ = cef::DewAskExtensionPrompt(
++        dew_profile_.get(), nullptr, std::move(question),
++        cef::DewWhenProfileGoes::kDrop,
++        base::BindOnce(&ExtensionUninstallDialogImpl::DewAnswered,
++                       weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+   ui::DialogModel::Builder dialog_builder;
+   dialog_builder.SetInternalName("ExtensionUninstallDialog")
+       .SetTitle(l10n_util::GetStringFUTF16(
+@@ -128,10 +178,38 @@ void ExtensionUninstallDialogImpl::Show() {
+ }
+ 
+ void ExtensionUninstallDialogImpl::Close() {
++#if BUILDFLAG(ENABLE_CEF)
++  if (dew_asked_) {
++    // The extension went some other way: the app's prompt goes, and the
++    // caller hears "canceled" as when Chrome's dialog closes (replacing an
++    // answer already on its way). When the profile went first, this dialog
++    // has already reported itself closed (OnProfileWillBeDestroyed), and
++    // nothing is delivered again.
++    if (!cef::DewEndExtensionPrompt(dew_prompt_id_,
++                                        cef::kDewExtensionPromptCancel)) {
++      dew_asked_ = false;
++      dew_prompt_id_ = 0;
++    }
++    return;
++  }
++#endif  // BUILDFLAG(ENABLE_CEF)
+   CHECK(dialog_model_, base::NotFatalUntil::M162);
+   dialog_model_->host()->Close();
+ }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++void ExtensionUninstallDialogImpl::DewAnswered(int answer) {
++  if (!dew_asked_) {
++    return;
++  }
++  dew_asked_ = false;
++  dew_prompt_id_ = 0;
++  OnDialogClosed(answer == cef::kDewExtensionPromptAccept
++                     ? CLOSE_ACTION_UNINSTALL
++                     : CLOSE_ACTION_CANCELED);
++}
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+ void ExtensionUninstallDialogImpl::DialogAccepted() {
+   CHECK(dialog_model_, base::NotFatalUntil::M162);
+   const bool checkbox_is_checked =

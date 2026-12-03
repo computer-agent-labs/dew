@@ -151,6 +151,11 @@ NS_SWIFT_UI_ACTOR
 /// YES when the engine has patch 0032: Chrome asks Dew to confirm extension installs, re-enables, permission requests
 /// and removals, and makes none of its dialogs for them.
 + (BOOL)asksExtensionPrompts;
+/// YES when the engine has patch 0032's version 2: Chrome also makes no window for an install (none for the prompt of a
+/// store download whose page went; no window, New Tab page or "added" bubble after it).
++ (BOOL)showsNothingAfterInstalls;
+/// Browsers Chrome made on its own that the engine adopted so far (tabs, windows; closed at once or delivered).
++ (NSInteger)unparentedBrowsersAdopted;
 /// Chrome Views windows made so far that could be a dialog (self-tests: none during an install with patch 0032).
 + (NSInteger)viewsDialogWindowsMade;
 /// YES once the hook that counts them is installed: without it, a count of 0 means nothing.
@@ -445,8 +450,11 @@ NS_SWIFT_UI_ACTOR
 /// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
 @property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;
 
-/// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
+/// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently. Nothing on an
+/// engine where Chrome shows nothing after an install (patch 0032 v2, `showsNothingAfterInstalls`).
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
+/// Tests: as `suppressPostInstallTabsFor:` on any engine, so the rule older engines need stays tested.
+- (void)testSuppressPostInstallTabsFor:(NSTimeInterval)seconds;
 
 // MARK: Extension side panels (Chromium patch 0014; without it none of these do anything)
 /// The loaded CEF framework has patch 0014: requests for extension side panels reach the delegate.

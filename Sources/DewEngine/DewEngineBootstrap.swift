@@ -381,6 +381,10 @@ public enum DewEngineBootstrap {
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
   /// Chrome asks Dew to confirm extension prompts (patch 0032) instead of making its dialogs.
   @MainActor public static var asksExtensionPrompts: Bool { DewEngineCore.asksExtensionPrompts() }
+  /// Chrome makes no window for an install (patch 0032 v2): none for a download's prompt, nor after the install.
+  @MainActor public static var showsNothingAfterInstalls: Bool { DewEngineCore.showsNothingAfterInstalls() }
+  /// Browsers Chrome made on its own that the engine adopted so far (closed at once or delivered).
+  @MainActor public static var unparentedBrowsersAdopted: Int { DewEngineCore.unparentedBrowsersAdopted() }
   /// Chrome Views windows made so far that could be a dialog.
   @MainActor public static var viewsDialogWindowsMade: Int { DewEngineCore.viewsDialogWindowsMade() }
   /// The hook counting them is installed (a count of 0 means nothing without it).
@@ -412,9 +416,10 @@ public enum DewEngineBootstrap {
     }
   }
 
-  /// Test hook: Chrome's New Tab pages opened within `seconds` are dropped like Web Store post-install tabs.
+  /// Test hook: Chrome's New Tab pages opened within `seconds` are dropped like Web Store post-install tabs (on any
+  /// engine: the rule engines without patch 0032 v2 need).
   @MainActor public static func suppressPostInstallTabs(_ engine: any BrowserEngine, seconds: TimeInterval) {
-    (engine.underlying as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)
+    (engine.underlying as? CEFBrowserEngine)?.core.testSuppressPostInstallTabs(for: seconds)
   }
 
   /// Test hook: the side DevTools opens on next in the page's profile (Chrome's own `currentDockState`: "bottom", "left",
