@@ -432,6 +432,11 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "ALTER TABLE \(LegacyNames.agentRunJournalTable) RENAME TO \(AgentTables.runJournal)")
       }
     }
+    // Agents that carry on after a restart (`DewAgentContinuation`): each cut run's record, and the steps written before
+    // they ran. This Mac's only, never synced.
+    m.registerMigration("v33-dew-agent-continuation", foreignKeyChecks: .immediate) { db in
+      try AgentTables.createContinuations(db)
+    }
     return m
   }
 

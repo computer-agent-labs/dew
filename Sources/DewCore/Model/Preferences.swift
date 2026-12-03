@@ -262,6 +262,12 @@ public final class Preferences {
   public var allowCommandLineControl: Bool {
     didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
   }
+  /// "Continue agents after restarts" (default on; this Mac's and this account's, never synced): an agent cut off by an
+  /// update, a quit or a crash carries on by itself when Dew opens again. Its row in
+  /// Settings › AI comes with the launch pass that reads it.
+  public var continueAgentsAfterRestarts: Bool {
+    didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
+  }
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
   /// Settings › General "Share usage stats" (default on): Dew tells PostHog which features are used
@@ -346,6 +352,7 @@ public final class Preferences {
     localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
+    continueAgentsAfterRestarts = defaults.object(forKey: Keys.continueAgentsAfterRestarts) as? Bool ?? true
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
@@ -512,6 +519,7 @@ public final class Preferences {
     public static let localProjects = "localProjects"
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
+    public static let continueAgentsAfterRestarts = "continueAgentsAfterRestarts"
     public static let suggestions = "suggestions"
     public static let shareUsageStats = "shareUsageStats"
     public static let preferredLanguage = "preferredLanguage"

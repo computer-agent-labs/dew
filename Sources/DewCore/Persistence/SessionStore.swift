@@ -210,6 +210,21 @@ public final class SessionStore {
     return stored.delivery == delivery
   }
 
+  /// Saves what's changed and reads `thread`'s row back (off the main actor): true when the launch would find it
+  /// there as a cut run: not idle, with a chat, and with `run` as its run, or for a
+  /// job's worker (`job`, under its lead) with that job in its chat. A Dew Agent run's first written step waits on it.
+  public func hasSaved(thread: UUID, run: UUID?, job: UUID? = nil) async -> Bool {
+    await waitForWrites()
+    let database = self.database, id = thread.uuidString
+    let stored = try? await Task.detached {
+      try database.writer.read { db in try AgentThreadRecord.fetchOne(db, key: id) }
+    }.value
+    guard let stored, let transcript = stored.transcript, stored.state != AgentThread.State.idle.rawValue else { return false }
+    if let run, stored.runId != run.uuidString { return false }
+    if let job, !transcript.contains(job.uuidString) { return false }
+    return true
+  }
+
   /// Writes everything now on the calling thread (app termination).
   /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
   /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.

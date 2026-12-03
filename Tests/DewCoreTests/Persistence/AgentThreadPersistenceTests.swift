@@ -105,6 +105,29 @@ final class AgentThreadPersistenceTests: XCTestCase {
     XCTAssertEqual(DewPage.agentThreadID(restoredTab.url), thread.id, "its address finds it again")
   }
 
+  /// A build without Dew Agent settles only outside agents' threads: Dew Agent's keep their cut run, request and state as
+  /// saved, so Dew's own build recovers the run from its journal at its next launch.
+  func testABuildWithoutDewAgentLeavesItsCutRunsForDewsOwnBuild() {
+    let dewAgent = newThread()
+    let outside = AgentThread(kind: .outside, agentName: "Claude Code", title: "Fix the build", sourceWorkspaceID: home.id,
+                              sourceProfileID: BrowserProfile.personalID, surface: .outside)
+    library.addAgentThread(dewAgent)
+    library.addAgentThread(outside)
+    let run = UUID()
+    for id in [dewAgent.id, outside.id] {
+      library.updateAgentThread(id) {
+        $0.state = .working
+        $0.runID = run
+      }
+    }
+    library.settleInterruptedAgentThreads(dewAgentRecovers: false)
+    XCTAssertEqual(library.agentThread(dewAgent.id)?.state, .working)
+    XCTAssertEqual(library.agentThread(dewAgent.id)?.runID, run, "its journal's run")
+    XCTAssertEqual(library.agentThread(outside.id)?.state, .idle, "an outside agent's run is that process's")
+    XCTAssertNil(library.agentThread(outside.id)?.runID)
+    XCTAssertEqual(library.interruptedAtLoad.map(\.id), [outside.id])
+  }
+
   /// A name the person gave a thread is saved as theirs: after a relaunch Dew Agent doesn't name it again; one still the
   /// question's words still wants Dew Agent's.
   func testAPersonsNameIsKeptAsTheirs() async throws {

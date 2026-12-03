@@ -154,6 +154,21 @@ extension BrowserLibrary {
     }
   }
 
+  /// The launch's recovery couldn't write (`DewAgentRunJournal.recover`): the threads it settled get their run, state and
+  /// request back as they were saved, so the next launch finds them and their journals again.
+  /// Nothing runs them meanwhile.
+  public func unsettleInterruptedAgentThreads() {
+    for thread in interruptedAtLoad where agentThread(thread.id) != nil {
+      // Its run id is the cut run's: a new run here takes a fresh one, never writing over that run's journal.
+      unrecoveredAgentThreads.insert(thread.id)
+      updateAgentThread(thread.id) {
+        $0.state = thread.state
+        $0.runID = thread.runID
+        $0.pendingRequest = thread.pendingRequest
+      }
+    }
+  }
+
   /// After a load, once this Mac's id is known (`installBackend`): a reply this Mac was pushing into its agent's own chat
   /// when Dew quit may have arrived: in doubt, never sent again. Only in threads this Mac runs
   /// (`executionMacID`; nil: from before Macs were named): another Mac's thread is that Mac's to settle, its reservation

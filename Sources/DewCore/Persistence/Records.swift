@@ -513,6 +513,11 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds {
       _ = try AgentThreadRecord.deleteOne(db, key: id)
+      // Its run's journal goes with it (`DewAgentRunJournal`), and its cut runs' records and written steps
+      // (`DewAgentContinuation`).
+      for table in AgentTables.byThread {
+        try db.execute(sql: "DELETE FROM \(table) WHERE threadId = ?", arguments: [id])
+      }
     }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
