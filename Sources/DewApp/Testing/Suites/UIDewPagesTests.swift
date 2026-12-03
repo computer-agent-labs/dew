@@ -614,6 +614,59 @@ extension UISuites {
                  "tabs.update '\(devtools)': the tab stays blank", "\(blank.browser.state.url?.absoluteString ?? "nil")")
     }
 
+    // Chromium patch 0089: an extension can't pull a Dew page out of its window, or put a tab in with it. Without the
+    // patch, tabs.move into a normal window the extension made took the page's tab there (the page left Dew's window)
+    // and windows.create({tabId}) gave it a window of its own: Chrome checked only that the tab's window has a Browser.
+    // tabs.group of it with another window's tab, made in a third window, is refused before either tab moves.
+    // A move within the page's own window, a new tab asked for in it and a copy of it leave it alone either way.
+    s.test("dew pages: an extension's tabs.move and windows.create({tabId}) leave a Dew page in its window (patch 0089)",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      try ctx.requireChromiumPatch("dew-pages-keep-their-tab", "0089 (Dew's pages keep their tab)")
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let refused = ["move-to-window", "window-from-tab", "group-across"]
+      let ops = refused + ["move-index", "create-in-window", "duplicate"]
+      let tree = try await ctx.workspace(d, "Extension tab moves", tree: ops.map { ($0, []) })
+      let before = Set(app.library.workspaces.flatMap(\.tabs).map(\.id))
+      ctx.onCleanup { for t in app.library.workspaces.flatMap(\.tabs) where !before.contains(t.id) { app.actions.removeTab(t, canUndo: false) } }
+      _ = try await ctx.probeExtension()
+
+      for op in ops {
+        let id = tree[op]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id)
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "\(op): page tab")
+        let c = try ctx.fixture("/tab", ["n": "move-\(op)"])
+        app.runtime.navigate(tab, to: c)
+        try await ctx.waitUntil("\(op): the extension's page", timeout: 8) { b.state.url == c && !b.state.isLoading }
+        _ = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+        let target = try ctx.fixture("/tab", ["n": "move-target-\(op)"])
+        _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-tab-op'), " +
+                                "(window.postMessage({type: 'dewprobe-request', what: 'tab-op', op: \(ctx.jsString(op)), " +
+                                "url: \(ctx.jsString(target.absoluteString))}, '*'), true)")
+        let raw = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-tab-op')", timeout: 15)
+        let r = JSONValue.parse(raw.string ?? "")
+        ctx.log("\(op): \(r.brief(600))")
+        let was = r["before"], now = r["after"]
+        ctx.expect(was["windowId"].int != nil && now["windowId"] == was["windowId"] && now["windowTabs"] == was["windowTabs"],
+                   "\(op): the page's tab stays alone in its own window", r.brief(600))
+        if refused.contains(op) {
+          ctx.expect(r["error"].string == "Tabs can only be moved to and from normal windows.",
+                     "\(op): refused with Chrome's own error", r.brief(600))
+        }
+        if op == "group-across" {
+          ctx.expect(r["other"]["windowId"].int != nil && r["other"]["windowId"] == r["other"]["madeWindowId"],
+                     "group-across: refused as a whole, the other window's tab stays in its window", r.brief(600))
+        }
+        // A window or tab the extension made opens as a new page in front: bring this one back before looking.
+        await d.e2eSelectTab(id: id)
+        await ctx.sleep(0.5)
+        ctx.expect(b.view.window === w && b.state.url == c, "\(op): the page stays in Dew's window, on its address",
+                   "window \(b.view.window.map { String(describing: type(of: $0)) } ?? "nil"), \(b.state.url?.absoluteString ?? "nil")")
+        ctx.expect(d.e2eBrowser(tabID: id) === b, "\(op): the sidebar page still has its browser")
+      }
+    }
+
     // Print preview is Chromium's chrome://print in its own sheet, with its preview in a chrome-untrusted://print frame:
     // both are on the allow-list, so the preview renders (the fixture prints one red square). The sheet is a child of
     // the page's ghost window, which rests below Dew's window: it must come in front of it, or the page dims (Chromium's

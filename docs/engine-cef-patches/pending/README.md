@@ -20,7 +20,11 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now:
+- `0089-dew-pages-keep-their-tab.patch`: an extension can't move a Dew page's tab out of its window or put a tab into it
+  (`tabs.move`, `windows.create({tabId})`, `tabs.group`, `tabGroups.move`). On its own, not part of 0064.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-13: 0069's update (macOS's "set up for passkeys" answer is kept and asked for off the main thread, marker
 `dew_system_passkey_check_cache_v1`) replaced its top-level patch, with the official 158 engine that holds it

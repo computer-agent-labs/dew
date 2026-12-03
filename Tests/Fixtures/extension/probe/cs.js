@@ -84,6 +84,10 @@
       chrome.storage.local.set({popupOpenTab: e.data.url}, function () { publish('popupopentab', true); });
       return;
     }
+    if (e.data.what === 'tab-op') {
+      chrome.runtime.sendMessage({type: 'tab-op', op: e.data.op, url: e.data.url}, function (resp) { publish('tab-op', resp || null); });
+      return;
+    }
     if (e.data.what === 'set-popup' || e.data.what === 'open-popup' || e.data.what === 'window-types') {
       chrome.runtime.sendMessage({type: e.data.what, popup: e.data.popup}, function (resp) { publish(e.data.what, resp || null); });
       return;

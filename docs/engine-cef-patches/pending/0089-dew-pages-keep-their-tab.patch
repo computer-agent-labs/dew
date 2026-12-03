@@ -1,0 +1,148 @@
+diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc
+index fb4007c..68fdd86 100644
+--- a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc
++++ b/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc
+@@ -34,6 +34,11 @@
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/gfx/range/range.h"
+ 
++#include "cef/libcef/features/features.h"
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/browser_delegate.h"
++#endif
++
+ #if BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model_observer.h"
+@@ -414,6 +419,22 @@ bool TabGroupsMoveFunction::MoveGroup(int group_id,
+       return false;
+     }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++    // Dew (patch 0089): an embedder's page neither gives up its tab nor takes
++    // a group, whatever type its Browser has (tabs_util's moves refuse the
++    // same). Not reached today: a page's Browser is a popup, which has no
++    // groups and is refused as a target above. Kept so the rule doesn't hang
++    // on the Browser's type.
++    if (target_browser != source_browser &&
++        ((source_browser->cef_delegate() &&
++          source_browser->cef_delegate()->IsViewsHosted()) ||
++         (target_browser->cef_delegate() &&
++          target_browser->cef_delegate()->IsViewsHosted()))) {
++      *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError;
++      return false;
++    }
++#endif
++
+     if (target_window->profile() != source_window->profile()) {
+       *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinSameProfileError;
+       return false;
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index fa19033..3b3e761 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -2200,6 +2200,19 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
+     }
+   }
+ 
++  // Dew (patch 0089): refuse before moving any tab if one of them would leave
++  // an embedder's page, or join one, so a refused group moves nothing.
++  for (size_t i = 0; i < tab_ids.size(); ++i) {
++    if (tab_windows[i] != target_window &&
++        (tabs_util::IsEmbedderHostedWindow(
++             tab_windows[i]->GetBrowserWindowInterface()) ||
++         tabs_util::IsEmbedderHostedWindow(
++             target_window->GetBrowserWindowInterface()))) {
++      return RespondNow(
++          Error(ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError));
++    }
++  }
++
+   // Move all tabs to the target browser, appending to the end each time. Only
+   // tabs that are not already in the target browser are moved.
+   for (size_t i = 0; i < tab_ids.size(); ++i) {
+diff --git a/chrome/browser/extensions/api/tabs/tabs_util.cc b/chrome/browser/extensions/api/tabs/tabs_util.cc
+index 3e2659f..7ca76dd 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_util.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_util.cc
+@@ -22,6 +22,11 @@
+ #include "extensions/browser/extension_function.h"
+ #include "extensions/common/error_utils.h"
+ 
++#include "cef/libcef/features/features.h"
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/browser_delegate.h"
++#endif
++
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #endif
+@@ -70,6 +75,15 @@ bool GetTabById(int tab_id,
+   return false;
+ }
+ 
++bool IsEmbedderHostedWindow(const BrowserWindowInterface* browser) {
++#if BUILDFLAG(ENABLE_CEF)
++  return browser && browser->cef_delegate() &&
++         browser->cef_delegate()->IsViewsHosted();
++#else
++  return false;
++#endif
++}
++
+ base::expected<void, std::string> ValidateTabForMove(
+     WindowController* source_window,
+     Profile* window_profile,
+@@ -83,6 +97,14 @@ base::expected<void, std::string> ValidateTabForMove(
+     return base::unexpected(
+         ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError);
+   }
++  // Dew (patch 0089): an embedder's page never leaves its Browser (tabs.move
++  // to another window, windows.create({tabId}), tabs.group into another
++  // window). Chrome checks only that the source window has a Browser, so a
++  // page's tab was moved out, leaving the embedder's view without its page.
++  if (IsEmbedderHostedWindow(source_window->GetBrowserWindowInterface())) {
++    return base::unexpected(
++        ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError);
++  }
+ #if !BUILDFLAG(IS_ANDROID)
+   BrowserWindowInterface* source_browser = source_window->GetBrowser();
+   CHECK(source_browser);
+@@ -129,6 +151,16 @@ int MoveTabToWindow(ExtensionFunction* function,
+     return -1;
+   }
+ 
++  // Dew (patch 0089): nor does an embedder's page take another tab, whatever
++  // type its Browser has. Not reached today: a page's Browser isn't a normal
++  // window, which Chrome refuses above unless allow_other_window_types, and
++  // windows.create, the one caller that allows them, moves into a window it
++  // has just made. Kept so the rule doesn't hang on the Browser's type.
++  if (IsEmbedderHostedWindow(target_browser)) {
++    *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError;
++    return -1;
++  }
++
+   auto validation_result = ValidateTabForMove(
+       source_window, target_browser->GetProfile(), web_contents);
+   if (!validation_result.has_value()) {
+diff --git a/chrome/browser/extensions/api/tabs/tabs_util.h b/chrome/browser/extensions/api/tabs/tabs_util.h
+index 340dde8..79999ad 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_util.h
++++ b/chrome/browser/extensions/api/tabs/tabs_util.h
+@@ -41,6 +41,16 @@ bool GetTabById(int tab_id,
+                 int* index_out,
+                 std::string* error_out);
+ 
++// Dew (patch 0089): returns true if `browser` is one of the embedder's pages
++// (a Views-hosted CEF browser: one page in a window the embedder draws), whose
++// tab can't leave its Browser and which can't take another tab. False without
++// CEF. Not part of patch 0064 (which only changes the window type extensions
++// are told): Chrome allowed these moves with either type, so this ships on its
++// own. Tabs of a Chrome-made normal window whose contents the embedder shows
++// (patch 0088) aren't Views-hosted, so this is false for them: if they must
++// keep their window too, add 0088's mark for hosted tabs here.
++bool IsEmbedderHostedWindow(const BrowserWindowInterface* browser);
++
+ // Ensures that the tab (`web_contents` in `source_window`) can be moved to a
+ // window belonging to `window_profile`.
+ base::expected<void, std::string> ValidateTabForMove(

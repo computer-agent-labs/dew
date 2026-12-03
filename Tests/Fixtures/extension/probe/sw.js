@@ -203,6 +203,64 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     })();
     return true;
   }
+  if (msg.type === 'tab-op' && typeof msg.op === 'string') {
+    // An extension moving the asking page's tab, or adding one beside it (Chromium patch 0089): into a normal window
+    // it makes (move-to-window, with msg.url), to index 1 of its own window (move-index), into a window of its own
+    // (window-from-tab), a new tab asked for in its window (create-in-window, msg.url), a copy of it (duplicate) and a
+    // group of it with a tab of one normal window, made in another (group-across, msg.url).
+    // Where the tab was and is, as Chrome has it, and the API's error if any.
+    (async function () {
+      const tabId = sender.tab && sender.tab.id;
+      async function where() {
+        try {
+          const t = await chrome.tabs.get(tabId);
+          const w = await chrome.windows.get(t.windowId, {populate: true});
+          return {windowId: t.windowId, index: t.index, windowType: w.type, windowTabs: (w.tabs || []).length};
+        } catch (e) { return {error: e.message}; }
+      }
+      const r = {op: msg.op, tabId: tabId, before: await where()};
+      try {
+        if (msg.op === 'move-to-window') {
+          const w = await chrome.windows.create({url: msg.url, focused: false});
+          r.madeWindowId = w.id;
+          r.result = await chrome.tabs.move(tabId, {windowId: w.id, index: -1});
+        } else if (msg.op === 'move-index') {
+          r.result = await chrome.tabs.move(tabId, {index: 1});
+        } else if (msg.op === 'window-from-tab') {
+          const w = await chrome.windows.create({tabId: tabId, focused: false});
+          r.madeWindowId = w.id;
+          r.result = {windowId: w.id, type: w.type};
+        } else if (msg.op === 'create-in-window') {
+          const t = await chrome.tabs.create({windowId: r.before.windowId, url: msg.url, active: false});
+          r.result = {id: t.id, windowId: t.windowId};
+        } else if (msg.op === 'group-across') {
+          // tabs.group of a tab in a normal window A and the asking page's tab into another normal window B: refused
+          // as a whole, so A's tab stays in A (`other`).
+          const a = await chrome.windows.create({url: msg.url, focused: false});
+          const b = await chrome.windows.create({url: msg.url, focused: false});
+          r.madeWindowId = a.id;
+          const aTab = a.tabs[0].id;
+          try {
+            r.result = await chrome.tabs.group({tabIds: [aTab, tabId], createProperties: {windowId: b.id}});
+          } catch (e) {
+            r.error = e.message;
+          }
+          const t = await chrome.tabs.get(aTab);
+          r.other = {windowId: t.windowId, madeWindowId: a.id};
+        } else if (msg.op === 'duplicate') {
+          const t = await chrome.tabs.duplicate(tabId);
+          r.result = t ? {id: t.id, windowId: t.windowId} : null;
+        } else {
+          r.error = 'unknown op';
+        }
+      } catch (e) {
+        r.error = e.message;
+      }
+      r.after = await where();
+      sendResponse(r);
+    })();
+    return true;
+  }
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {
     // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs). An empty
     // url is Chrome's own blank tab (tabs.create({})).
