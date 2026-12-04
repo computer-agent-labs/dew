@@ -55,7 +55,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     /// `lineRoom`: what the Pinned section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
     public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
       guard row else { return columnRect }
-      if isWorkspaces { return CGRect(x: 4, y: 151.5, width: 307, height: 43) }
+      if isWorkspaces { return CGRect(x: 4, y: 149.5, width: 307, height: 43) }
       let r = columnRect
       return CGRect(x: r.minX - SetupPreviewSpec.workspaceColumnRoom, y: r.minY + 2 + lineRoom,
                     width: r.width + SetupPreviewSpec.workspaceColumnRoom, height: r.height)
@@ -64,13 +64,13 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     private var columnRect: CGRect {
       switch self {
       // Its top a little under the toolbar's icons, so its badge clears them.
-      case .favorites: return CGRect(x: 58, y: 44, width: 254, height: 99)
+      case .favorites: return CGRect(x: 58, y: 42, width: 254, height: 99)
       case let .workspaces(count):
         let tiles = CGFloat(max(1, count))
-        return CGRect(x: 4, y: 44, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
+        return CGRect(x: 4, y: 42, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
       // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's ring hugs its card.
-      case let .pinned(rows): return CGRect(x: 56, y: 200, width: 255, height: CGFloat(rows) * 40 - 2)
-      case let .folder(at, pages): return CGRect(x: 56, y: 208 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
+      case let .pinned(rows): return CGRect(x: 56, y: 198, width: 255, height: CGFloat(rows) * 40 - 2)
+      case let .folder(at, pages): return CGRect(x: 56, y: 206 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
       }
     }
 
@@ -131,8 +131,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let modal = Modal.lazySearch(LazySearchRequest())
     let width = min(ModalLayout.dimensions(for: modal).width ?? windowSize.width, windowSize.width)
     let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
-      // The first-launch intro's picture is frozen (design rule P4): the 48 pt top bar it was drawn with.
-      + (ModalLayout.addsTopBarHeight(modal) ? 48 : 0)
+      // Design exception P4 (X16): the picture's 46 pt top bar, as the app's.
+      + (ModalLayout.addsTopBarHeight(modal) ? 46 : 0)
     return CGRect(x: (windowSize.width - width) / 2, y: top, width: width, height: 0)
   }
 
@@ -291,7 +291,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
         if PinnedSection.holds(entry) { pinned += items } else { rest += items }
       }
     }
-    // What fits above the window's bottom edge (the rows start at 200 of 860, 40 each; a folder's card adds a little).
+    // What fits above the window's bottom edge (the rows start at 198.5 of 860, 40 each; a folder's card adds a little).
     // (With Classic sidebar on, as before the Pinned section: the list's own order, New Page last.)
     let items = PinnedSection.isEnabled ? fitting(pinned + [.newPage] + rest, height: 640) : fitting(pinned + rest, height: 600) + [.newPage]
     return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - favorites.count)),

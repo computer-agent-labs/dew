@@ -178,8 +178,8 @@ final class SetupPreviewSpecTests: XCTestCase {
     let search = SetupPreviewSpec.lazySearchFrame
     XCTAssertEqual(search.width, min(ModalLayout.dimensions(for: modal).width ?? size.width, size.width))
     XCTAssertEqual(search.midX, size.width / 2, "centred on the window, sidebar included")
-    XCTAssertEqual(search.minY, ModalLayout.topOffset(for: modal, windowHeight: size.height) + 48,
-                   "under the 48 pt top bar the frozen intro was drawn with (design rule P4)")
+    XCTAssertEqual(search.minY, ModalLayout.topOffset(for: modal, windowHeight: size.height) + 46,
+                   "under the picture's 46 pt top bar (design rule X16)")
   }
 
   /// Browse in peace: the sidebar's selected row is the article on the page, just above New Page.
