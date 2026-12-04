@@ -569,6 +569,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // AutofillAiWalletPrivatePasses: skips Chromium's synchronous LocalAuthentication XPC check on every new tab
     // (Dew manages autofill and passwords itself). OptimizationHints, OptimizationGuideModelDownloading,
     // SegmentationPlatform, AutofillServerCommunication: unused Google ML/autofill services Dew never hosts.
+    // PdfSaveToDrive: the PDF viewer's Save to Drive button. Its flow needs a Google account signed in to Chromium
+    // itself, which a Dew profile never has, so Chromium opens its add-account pop-up through the page's
+    // OpenURLFromTab; Dew opens that address as its own page (Client::OnOpenURLFromTab), Chromium gets no pop-up back,
+    // and its account chooser's CHECK(add_account_popup_) crashed the app. Off, the viewer shows no such button.
     const bool fedcmInEmbedder = dew::FedCmEnabled();
     Log("engine: FedCM %s", fedcmInEmbedder ? "on (patch 0055)" : "off (no patch 0055 in this framework, or DEW_ENGINE_NO_FEDCM)");
     std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic," +
@@ -580,7 +584,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
                            "ReadAnythingReadAloud,Compose,TabOrganization,TabGroupsSaveV2,"
                            "TabGroupSyncServiceDesktopMigration,PlusAddressesEnabled,"
                            "AutofillPredictionImprovements,SegmentationPlatformUkmEngine,"
-                           "OptimizationGuideOnDeviceModel";
+                           "OptimizationGuideOnDeviceModel,PdfSaveToDrive";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");

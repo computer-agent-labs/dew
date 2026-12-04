@@ -1032,6 +1032,7 @@ extension SelfTestRunner {
       let listAccountsSwitch = DewEngineBootstrap.chromiumSwitch("no-gaia-list-accounts")
       check("google-list-accounts-off", listAccountsSwitch != nil, "no-gaia-list-accounts=\(listAccountsSwitch != nil)")
     }
+    await pdfSaveToDriveChecks()
 
     let t = await openTab(fixture("chromium-ui.html"))
     let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login, "
@@ -1054,6 +1055,40 @@ extension SelfTestRunner {
     await chromeBubbleChecks()
     await printChecks(t)
     t.handle.close(force: true)
+  }
+
+  /// Chromium's PDF viewer offers no Save to Drive. Its flow asks Chromium's own Google sign-in for an account, which a Dew
+  /// profile never has, so it opens Chromium's add-account pop-up; Dew opens that address as its own page instead, and
+  /// the account chooser crashed the app with no pop-up back. Read from the viewer itself (its extension frame), once its
+  /// strings (which carry the flag) and its document have both arrived, so a viewer still starting up can't pass. The
+  /// window is captured with the viewer's toolbar for the record.
+  func pdfSaveToDriveChecks() async {
+    let t = await openTab(fixture("document.pdf"))
+    defer { t.handle.close(force: true) }
+    let frames = DevToolsSessionClient()
+    defer { frames.close() }
+    do {
+      try await frames.open(on: t.handle)
+    } catch {
+      check("pdf-save-to-drive-off", false, "no DevTools session on the PDF's page: \(error)")
+      return
+    }
+    let viewer = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/"
+    let js = "(() => { const v = document.querySelector('pdf-viewer'); "
+      + "return v && v.strings && v.docLength_ > 0 ? String(v.pdfSaveToDriveEnabled_) : 'loading'; })()"
+    var state = "no viewer frame"
+    let deadline = Date().addingTimeInterval(20)
+    while Date() < deadline {
+      if let frame = frames.attached.first(where: { $0.url.hasPrefix(viewer) }) {
+        let result = try? await frames.call("Runtime.evaluate", ["expression": js, "returnByValue": true], target: frame.session)
+        state = (result?["result"] as? [String: Any])?["value"] as? String ?? "no answer"
+        if state == "true" || state == "false" { break }
+      }
+      await sleepSeconds(0.25)
+    }
+    check("pdf-save-to-drive-off", state == "false", "save to drive=\(state) frames=\(frames.attached.map(\.url))")
+    await sleepSeconds(1)
+    _ = capture("pdf-viewer")
   }
 
   // MARK: No Chromium passkey UI
