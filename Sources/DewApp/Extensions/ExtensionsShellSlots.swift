@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// Group 3's views for the shell's slots (the title pill's `pillCluster`; `ExtensionsSettingsSlot` and
+/// The extensions' views for the shell's slots (the title pill's `pillCluster`; `ExtensionsSettingsSlot` and
 /// `ExtensionsSideSlot`; RootView.swift's anchored popup layer; the top bar's side-panel title; the side panel and page
 /// overlays). Each is nil where the slot shows nothing (no extensions system, no passwords).
 @MainActor
-enum Group3Shell {
+enum ExtensionShellSlots {
   /// The right panel's `.extensions`, `.modal(.extensionPopup)` and `.modal(.extensionSidePanel(id))` views.
   static func sideView(app: AppState) -> NSView? {
     switch app.rightPanel.sideViewType {

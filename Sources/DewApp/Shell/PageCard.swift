@@ -148,7 +148,7 @@ final class PageCard: NSView {
   /// "Send to Agent"'s picking over the page view: under the slow and stuck pages' cards and the find
   /// bar, so their buttons still take clicks.
   private var agentPick: (any PageOverlay)?
-  /// The page's suggestion lists (group 3's; PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
+  /// The page's suggestion lists (PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
   private var suggestions: PageSuggestions?
   private var suggestionsTab: UUID?
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
@@ -1052,7 +1052,7 @@ final class PageCard: NSView {
     if page.hasSuggestions {
       if suggestionsTab != tab.id {
         suggestions?.removeFromSuperview()
-        suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
+        suggestions = ExtensionShellSlots.pageSuggestions(app: app, tab: tab)
         suggestionsTab = tab.id
         if let suggestions { addSubview(suggestions, positioned: .below, relativeTo: agentPoint ?? agentCursor ?? topAnchor) }
       }

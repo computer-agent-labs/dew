@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// Group 2's command modals (Modals/CommandModalLayer.swift's `CommandModalContent` cases), for the app's modal layer:
-/// archived workspaces, the report sheet, Your reports and the extension launcher.
+/// The workspace and report command modals (Modals/CommandModalLayer.swift's `CommandModalContent` cases), for the
+/// app's modal layer: archived workspaces, the report sheet, Your reports and the extension launcher.
 @MainActor
-enum Group2Modals {
+enum WorkspaceAndReportModals {
   /// The view for `modal`, or nil when it isn't one of these.
   static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
     switch modal {

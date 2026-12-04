@@ -222,8 +222,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private var showDelete: Bool { showCancel && !showSurpriseMe && !shown.hasPages }
   private var showsAction: Bool { newTitle != (shown.title ?? "") || showSurpriseMe }
 
-  /// The workspace's extensions after Incognito (group 3's section; `ExtensionsSettingsSlot`), 12 pt below it.
-  private lazy var extensionsSection: PinnedExtensionsSection? = Group3Shell.settingsSection(app: app, workspace: workspace).map { section in
+  /// The workspace's extensions after Incognito (`ExtensionsSettingsSlot`), 12 pt below it.
+  private lazy var extensionsSection: PinnedExtensionsSection? = ExtensionShellSlots.settingsSection(app: app, workspace: workspace).map { section in
     addSubview(section)
     return section
   }

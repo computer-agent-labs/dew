@@ -5,8 +5,8 @@
 // Across runs: single values → median (min/max); sampled metrics → median of per-run p50, max of per-run p95.
 //   node realworld-report.mjs --work <dir with run<N>-{seed,scale,web}/results.json> --out <path without extension> …
 //   --phases scale,web   the launches that were run (default seed,scale,web); a listed phase without results = missing
-//   --profile-mode         a real profile (run-perf.sh --profile): profile shape from the scale launch's counts,
-//                        workspaces named by size ("profile-largest (N pages)"), never titles / URLs (the app wrote none)
+//   --real-profile       a real profile (run-perf.sh --profile): profile shape from the scale launch's counts,
+//                        workspaces named by size ("largest (N pages)"), never titles / URLs (the app wrote none)
 //   --functional         background-mode logic check: marked as such, timings not meaningful
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,7 @@ const out = opt('out');
 if (!work || !out) { console.error('usage: --work DIR --out PATH'); process.exit(2); }
 
 const flag = (k) => argv.includes('--' + k);
-const PROFILE_MODE = flag('profile-mode');
+const REAL = flag('real-profile');
 const FUNCTIONAL = flag('functional');
 const PHASES = (opt('phases', 'seed,scale,web') || '').split(',').filter((p) => ['seed', 'scale', 'web'].includes(p));
 const runIds = [...new Set(fs.readdirSync(work).map((d) => /^run(\d+)-(seed|scale|web)$/.exec(d)).filter(Boolean).map((m) => Number(m[1])))].sort((a, b) => a - b);
@@ -91,7 +91,7 @@ const result = {
   loadAverageAtStart: opt('load', null), pausedCEFBuildProcesses: Number(opt('paused', '0')),
   otherDewApps: (opt('other-apps', '') || '').split('\n').filter(Boolean),
   profileData: opt('profile-data', 'not used'),
-  realProfileMode: PROFILE_MODE, functional: FUNCTIONAL, phases: PHASES,
+  realProfile: REAL, functional: FUNCTIONAL, phases: PHASES,
   heavyApps: runs[0].sites?.map((s) => ({name: s.name, url: s.url})) ?? [],
   runs: runs.map((r) => ({run: r.run, sites: r.sites, phases: Object.fromEntries(PHASES.map((ph) => {
     const p = r.phases[ph];
@@ -99,7 +99,7 @@ const result = {
   }))})),
   metrics: summary, tests,
 };
-if (PROFILE_MODE) {
+if (REAL) {
   result.profileShape = Object.fromEntries(['workspaces', 'special_workspaces', 'archived_workspaces', 'pages', 'archived_pages', 'pages_total',
     'subpages', 'locked', 'side', 'history_items', 'history_visits', 'ws_size_rank1', 'ws_size_rank2', 'ws_size_rank3',
     'ws_size_rank4', 'ws_size_rank5', 'persisted_pages', 'launch.restored_pages', 'switch_workspaces', 'commandbar.history_entries']
@@ -109,9 +109,9 @@ fs.writeFileSync(out + '.json', JSON.stringify(result, null, 1));
 
 // ---- markdown ----
 const md = [];
-md.push(`# Dew real-world performance${PROFILE_MODE ? ' — real profile' : ''} — ${result.date}`, '');
+md.push(`# Dew real-world performance${REAL ? ' — real profile' : ''} — ${result.date}`, '');
 if (FUNCTIONAL) md.push('> **FUNCTIONAL RUN** (background mode, hidden desktop): checks that the run works end to end. Timings are **not meaningful**.', '');
-if (PROFILE_MODE) md.push('> A real profile, measured on a private copy per run (deleted afterwards). Counts, sizes and timings only: no titles, URLs or history text; workspaces are named by size.', '');
+if (REAL) md.push('> A real profile, measured on a private copy per run (deleted afterwards). Counts, sizes and timings only: no titles, URLs or history text; workspaces are named by size.', '');
 md.push(`- git ${result.git}, ${result.configuration}, engine \`${result.engine}\`${result.engineIsMock ? ' (MOCK)' : ''}, in-process GPU: ${result.inProcessGPU}`);
 md.push(`- ${result.hardware}, macOS ${result.macOS}, load at start ${result.loadAverageAtStart}, paused CEF build processes: ${result.pausedCEFBuildProcesses}`);
 md.push(`- runs: ${runs.length}; other Dew apps running: ${result.otherDewApps.length ? result.otherDewApps.length + ' (listed in the JSON)' : 'none'}`);
@@ -120,7 +120,7 @@ md.push('', '## Tests', '', '| run | phase | test | status | ms | notes |', '|--
 for (const t of tests) md.push(`| ${t.run} | ${t.phase} | ${t.name} | ${t.status} | ${t.ms ?? ''} | ${[t.reason, ...(t.failed || [])].filter(Boolean).join('; ').replace(/\|/g, '/').slice(0, 200)} |`);
 
 md.push('', '## A. Scale profile', '');
-if (PROFILE_MODE) {
+if (REAL) {
   const ranks = [1, 2, 3, 4, 5].map((i) => val(`rw.ws_size_rank${i}`)).filter((v) => v !== '—').join(' / ');
   md.push(`Real profile: ${val('rw.workspaces')} active workspaces (+${val('rw.special_workspaces')} special) and ${val('rw.archived_workspaces')} archived; ` +
     `${val('rw.pages')} pages in active workspaces, ${val('rw.archived_pages')} archived; ${val('rw.pages_total')} total including special workspaces (${val('rw.subpages')} sub-pages, ${val('rw.locked')} locked, ` +
@@ -129,9 +129,9 @@ if (PROFILE_MODE) {
 } else {
   md.push(`Profile: ${val('rw.workspaces')} workspaces, ${val('rw.pages')} pages (${val('rw.subpages')} sub-pages, ${val('rw.locked')} locked, ${val('rw.side')} side); ${val('rw.persisted_pages')} persisted; restored at launch: ${val('rw.launch.restored_pages')}.`, '');
 }
-const ws150Label = PROFILE_MODE ? `profile-~150 (${val('rw.ws150.pages')} pages)` : '150-page workspace';
-const wsLargestLabel = PROFILE_MODE ? `profile-largest (${val('rw.wsLargest.pages')} pages)` : `largest workspace (${val('rw.wsLargest.pages')} pages)`;
-const commandBarLabel = PROFILE_MODE
+const ws150Label = REAL ? `~150 (${val('rw.ws150.pages')} pages)` : '150-page workspace';
+const wsLargestLabel = REAL ? `largest (${val('rw.wsLargest.pages')} pages)` : `largest workspace (${val('rw.wsLargest.pages')} pages)`;
+const commandBarLabel = REAL
   ? `command bar keystroke → results (${val('rw.commandbar.open_pages')} open pages + ${val('rw.commandbar.history_entries')} history entries) p50 / p95`
   : 'command bar keystroke → results (1,131 pages + 10k history) p50 / p95';
 md.push('| Measurement | value (ms unless noted) |', '|---|---:|');
@@ -153,7 +153,7 @@ const rows = [
   [`${wsLargestLabel}: drag frame p50 / p95 (${val('rw.wsLargest.drags')} drags)`, p50p95('rw.wsLargest.drag.frame_ms', 1)],
   [`${wsLargestLabel}: drag hitch ratio`, val('rw.wsLargest.drag.hitch_ratio', 3)],
   ['workspace switch, first visit (loads its page) p50 / p95', p50p95('rw.workspace_switch_first_visit')],
-  [`workspace switch ×100 among ${PROFILE_MODE ? val('rw.switch_workspaces') : 25} workspaces (click → page displayed) p50 / p95`, p50p95('rw.workspace_switch')],
+  [`workspace switch ×100 among ${REAL ? val('rw.switch_workspaces') : 25} workspaces (click → page displayed) p50 / p95`, p50p95('rw.workspace_switch')],
   ['  via tile clicks / via action fallback / misclicks', `${val('rw.workspace_switch_via_tile_click')} / ${val('rw.workspace_switch_via_action')} / ${val('rw.workspace_switch_tile_misclicks')}`],
   ['live browsers: max while switching → after suspension pass', `${val('rw.live_browsers_max_during_switching')} → ${val('rw.live_browsers_after_suspension_pass')}`],
   ['footprint after switching (MB)', val('rw.after_switching.footprint_mb')],
@@ -164,7 +164,7 @@ for (const [k, v] of rows) md.push(`| ${k} | ${v} |`);
 
 md.push('', '## Footprint per process class (MB, phys_footprint)', '', '| checkpoint | total | main | gpu | renderer (n) | utility (n) | other | live browsers |', '|---|---:|---:|---:|---:|---:|---:|---:|');
 const fp = [
-  [`launch (${PROFILE_MODE ? val('rw.launch.restored_pages') : '1,131'} pages restored), t≈0`, 'rw.launch', 'rw.launch.footprint_mb', 'rw.launch.live_browsers'],
+  [`launch (${REAL ? val('rw.launch.restored_pages') : '1,131'} pages restored), t≈0`, 'rw.launch', 'rw.launch.footprint_mb', 'rw.launch.live_browsers'],
   ['launch +15 s (settled)', 'rw.launch_settled', 'rw.launch_settled.footprint_mb', 'rw.launch_settled.live_browsers'],
   ['after 100 workspace switches', 'rw.after_switching', 'rw.after_switching.footprint_mb', 'rw.live_browsers_after_suspension_pass'],
   ['heavy: 0 apps', 'rw.heavy.at_0', 'rw.heavy.footprint_mb_0_targets', null],

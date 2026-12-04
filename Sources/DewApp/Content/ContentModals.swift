@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// The page's questions group 3 builds, each on a `PromptCard`: sign-in pages (a site's password, another app), a
+/// The page's questions built here, each on a `PromptCard`: sign-in pages (a site's password, another app), a
 /// device chooser, a file question, a passkey, and the agents' questions. nil for the others (`PromptCards`'s).
 @MainActor
-enum Group3Prompts {
+enum PagePromptCards {
   static func view(for modal: ModalPresenter.Modal, presenter: ModalPresenter, app: AppState) -> NSView? {
     let dismiss: () -> Void = { [weak presenter] in presenter?.remove(id: modal.id) }
     let delegate = { NSApp.delegate as? AppDelegate }

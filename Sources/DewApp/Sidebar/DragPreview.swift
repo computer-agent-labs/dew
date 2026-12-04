@@ -21,10 +21,10 @@ extension DragController {
       panel.show(TabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth, folderIcon: (icon, fallback, open)),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
     case .workspace(let workspace):
-      let preview = Group2DragPreviews.workspace(workspace, app: app)
+      let preview = SidebarDragPreviews.workspace(workspace, app: app)
       panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
     case .favorite(let tab):
-      let preview = Group2DragPreviews.favorite(tab, app: app)
+      let preview = SidebarDragPreviews.favorite(tab, app: app)
       panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
     }
     panel.orderFront(nil)

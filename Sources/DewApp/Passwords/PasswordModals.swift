@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import UniformTypeIdentifiers
 
-/// The command modals group 3 builds (Modals/CommandModalLayer.swift's `CommandModalContent` cases for passwords, cards,
+/// The command modals built here (Modals/CommandModalLayer.swift's `CommandModalContent` cases for passwords, cards,
 /// addresses and extensions); nil for the others.
 @MainActor
 enum PasswordCommandModals {
@@ -27,7 +27,7 @@ enum PasswordCommandModals {
     case .addNewCreditCard:
       return AddCardModal(app: app, system: system.passwords?.autofill)
     default:
-      return Group3ExtensionModals.view(for: modal, system: system, app: app)
+      return ExtensionCommandModals.view(for: modal, system: system, app: app)
     }
   }
 }

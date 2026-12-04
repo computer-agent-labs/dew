@@ -425,7 +425,7 @@ final class WorkspaceColumn: NSView {
     private let app: AppState
     let workspace: Workspace
     private let fill = StillLayer()
-    /// Open in another window, pressed into the glass (`PressedInGlass`; group 2's, as the row's tile).
+    /// Open in another window, pressed into the glass (`PressedInGlass`, as on the row's tile).
     private let glass = PressedInGlass()
     private let icon = StillLayer()
     private var hovering = false

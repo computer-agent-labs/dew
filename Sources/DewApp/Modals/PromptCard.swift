@@ -1182,7 +1182,7 @@ enum PromptCards {
     case .whatsNew(let card):
       return WhatsNew.view(app: app, card: card, reports: (NSApp.delegate as? AppDelegate)?.services?.backend?.reports, dismiss: dismiss)
     default:
-      if let view = Group3Prompts.view(for: modal, presenter: presenter, app: app) { return view }
+      if let view = PagePromptCards.view(for: modal, presenter: presenter, app: app) { return view }
       Stub.notBuilt("page question \(String(describing: modal).prefix(40))")
       return ModalStub.card(app: app, title: "Question", dismiss: dismiss)
     }

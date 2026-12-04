@@ -33,7 +33,7 @@ final class TopBar: NSView {
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
   private var sidePill: TitlePill?
-  /// An extension's side panel's title in the side row (group 3's `ExtensionSidePanelTitle`), by extension, with its
+  /// An extension's side panel's title in the side row (`ExtensionSidePanelTitle`), by extension, with its
   /// `.transition(.opacity)`.
   private var extensionTitle: (id: String, view: NSView, fade: OpacityTransition)?
   /// Titles taken out of the side row, to fade out in the next layout (on its curve) and then go.
@@ -775,12 +775,12 @@ final class TopBar: NSView {
     } else if let pill = sidePill, pill.tab != nil {
       pill.tab = nil
     }
-    // The side row: an extension's side panel's title over its side card (group 3's `ExtensionSidePanelTitle`).
+    // The side row: an extension's side panel's title over its side card (`ExtensionSidePanelTitle`).
     // One that goes fades out in the next layout; a new one fades in there (`.transition(.opacity)`).
     if split, sideTab == nil, let id = shown.extensionSidePanelID {
       if extensionTitle?.id != id {
         if let old = extensionTitle { leavingTitles.append((old.view, old.fade)) }
-        extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in
+        extensionTitle = ExtensionShellSlots.sidePanelTitle(app: app).map { view in
           view.isHidden = true
           view.clipsToBounds = true
           view.layer?.masksToBounds = true

@@ -383,10 +383,10 @@ final class ModalLayer: NSView {
           view = list
         } else if let picker = ShelfPicker.view(for: modal, env: system.env, app: app) {
           view = picker
-        } else if let group3 = PasswordCommandModals.view(for: modal, system: system, app: app) {
-          view = group3
-        } else if let group2 = Group2Modals.view(for: modal, env: system.env, app: app) {
-          view = group2
+        } else if let built = PasswordCommandModals.view(for: modal, system: system, app: app) {
+          view = built
+        } else if let built = WorkspaceAndReportModals.view(for: modal, env: system.env, app: app) {
+          view = built
         } else if let shelves = ShelvesModals.view(for: modal, env: system.env, app: app) {
           view = shelves
         } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
@@ -604,7 +604,7 @@ final class ModalLayer: NSView {
     // The Workspaces sheet takes its size from the window (`WorkspaceOverviewLayout`).
     let frame = content is WorkspaceOverviewSheet
       ? WorkspaceOverviewSheet.frame(in: bounds, topBarHeight: topBarHeight, top: top)
-      : Group2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
+      : WorkspaceAndReportModals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
         // On the pixel grid: Lazy Search's top (26 % of the window) falls between pixels, and a card off the grid
         // leaves its clip views to align their content themselves, which AppKit skips now and then after the card's
         // height changes (⌘K's card after Space's): the list and the field half a point low.

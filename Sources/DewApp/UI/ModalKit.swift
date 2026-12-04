@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-// Group 3's shared pieces (extensions, passwords and autofill pop-ups, the page's content modals), built on the app's kit
-// (`PromptCard`, `PanelGlass`, `SymbolImages`, `LayerMotion`, `StateObservation`).
+// Shared pieces for the modal cards (extensions, passwords and autofill pop-ups, the page's content modals), built on
+// the app's kit (`PromptCard`, `PanelGlass`, `SymbolImages`, `LayerMotion`, `StateObservation`).
 
-/// A modal of group 3 that sizes itself: the command layer and the shell's modal layer place it at its `fittingSize`,
+/// A modal card that sizes itself: the command layer and the shell's modal layer place it at its `fittingSize`,
 /// centred in the layer's frame.
 @MainActor
 class SizedModal: NSView {
@@ -171,7 +171,7 @@ final class ModalField: NSView, NSTextFieldDelegate {
   override func mouseDown(with event: NSEvent) { focus() }
 }
 
-/// A vertical stack of views at the stack's width, `spacing` apart (group 3's card content).
+/// A vertical stack of views at the stack's width, `spacing` apart (a card's content).
 @MainActor
 final class VerticalStack: NSView, WidthMeasured {
   private(set) var rows: [NSView]

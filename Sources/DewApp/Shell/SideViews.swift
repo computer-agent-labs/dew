@@ -5,8 +5,8 @@ import DewCore
 /// card's corners.
 ///
 /// The panel glass itself is the root's `sidePanel` (a `PanelGlass` under this view, RootView's layout): this view
-/// draws no fill on it. The extensions manager comes from `Group3Shell.sideView` (its "From folders on your Mac" row
-/// fills with `palette.background.highlighted(.low)` on that glass).
+/// draws no fill on it. The extensions manager comes from `ExtensionShellSlots.sideView` (its "From folders on your Mac"
+/// row fills with `palette.background.highlighted(.low)` on that glass).
 @MainActor
 final class SideViews: NSView {
   /// Fading out on its close (`RootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and VoiceOver
@@ -97,8 +97,8 @@ final class SideViews: NSView {
       // Ask Dew: Dew Agent's chat (`ShellExtras.askDewPanel`), or, in a build without it, the panel with only its
       // composer (`AskDewPanel`).
       view = AppExtras.shell?.askDewPanel(app: app) ?? AskDewPanel(app: app)
-    } else if let group3 = Group3Shell.sideView(app: app) {
-      view = group3
+    } else if let built = ExtensionShellSlots.sideView(app: app) {
+      view = built
     } else {
       // `default: SplitScreenHomeView()` (tags, a side page's slot without one, other side modals).
       view = SplitHome(app: app)

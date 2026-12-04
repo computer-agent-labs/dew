@@ -4,7 +4,7 @@ import DewCore
 /// The extensions' command modals (Modals/CommandModalLayer.swift's cases): the install prompt, an extension's request,
 /// new permissions, the centred popup, and the default password manager / ad blocker choosers. nil for the others.
 @MainActor
-enum Group3ExtensionModals {
+enum ExtensionCommandModals {
   static func view(for modal: Modal, system: CommandSystem, app: AppState) -> NSView? {
     guard let extensions = system.extensions else {
       // No extensions system: the backdrop and nothing on it (the others have named stubs).

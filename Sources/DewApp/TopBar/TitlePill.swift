@@ -918,7 +918,7 @@ final class TitlePill: NSView {
     if let ws = shown.extensionWorkspace {
       if let cluster = extensionCluster {
         if cluster.workspaceID != ws { cluster.workspaceID = ws }
-      } else if shown.extensionPlaces > 0, let cluster = Group3Shell.pillCluster(app: app, workspaceID: ws) {
+      } else if shown.extensionPlaces > 0, let cluster = ExtensionShellSlots.pillCluster(app: app, workspaceID: ws) {
         cluster.isHidden = true
         // Before Copy link among the pill's views, so VoiceOver reads them in that order.
         addSubview(cluster, positioned: .below, relativeTo: copyLink)

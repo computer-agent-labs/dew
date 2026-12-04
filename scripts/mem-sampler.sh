@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Samples a test app's memory at the checkpoints of the perf-profile-memory suite (ProfileMemoryProbe.swift, launched with
-# --mem-wait-sampler, e.g. through `scripts/run-perf.sh --realworld --profile DIR --steps perf-profile-memory:mem
+# Samples a test app's memory at the checkpoints of the perf-real-memory suite (RealProfileMemoryProbe.swift, launched with
+# --mem-wait-sampler, e.g. through `scripts/run-perf.sh --realworld --profile DIR --steps perf-real-memory:mem
 # --app-args --mem-wait-sampler --functional`). For each `checkpoint-<n>-<name>` file (content: the pid) in a new
 # /tmp/dew-bench-*/run*-* directory it runs footprint, vmmap --summary and heap, then answers with `<file>.done`.
 # Raw outputs go to a private directory (0700); the printed summary has sizes, region types and class names only —

@@ -387,7 +387,7 @@ enum UIScenarios {
       let ws = app.currentWorkspace
       switch self {
       case .extlaunch, .extlaunchdark:
-        // The extension launcher (group 2's list modal), light and dark, the first row highlighted.
+        // The extension launcher (a list modal), light and dark, the first row highlighted.
         let dark = self == .extlaunchdark
         app.preferences.colorScheme = dark ? .dark : .light
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

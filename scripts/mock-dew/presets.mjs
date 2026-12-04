@@ -155,7 +155,7 @@ function large({time, pages = 1200, cookieCount = 240, historyCount = 0, visitsP
               title: `${words[(i + v) % words.length]} ${words[(i * 7 + v) % words.length]} – ${host}`, score: 100, visitTime: time - i * 600 - v * 60,
               tab: tabs[(i + v) % tabs.length].id, workspace: workspaces[i % 10].id}))};
   });
-  const properties = {appBuild: '0.0.0', time, deviceName: 'Sam’s MacBook Pro · Dew', options: {includeCookies: true, includePrivate: false}};
+  const properties = {appBuild: '0.0.0', time, deviceName: 'Ana’s MacBook Pro · Dew', options: {includeCookies: true, includePrivate: false}};
   return {properties, dump: envelope(properties, workspaces, tabs, {active: workspaces.filter((w) => w.id !== oldID).map((w) => w.id),
                                                                     archived: [oldID], cookies, historyItems, profiles, profileCookies})};
 }

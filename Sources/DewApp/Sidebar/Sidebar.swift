@@ -192,7 +192,7 @@ final class Sidebar: NSView {
   private var hoverArea: NSTrackingArea?
   /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
   static let shadowReach: CGFloat = 48
-  /// The workspace row option (Group2): the swipe view that carries the column (its views move into its live column), the
+  /// The workspace row option: the swipe view that carries the column (its views move into its live column), the
   /// title that drops the row, and the row over the column at the controller's frame. Made while the option is on.
   private var swipeView: WorkspaceSwipeView?
   private var rowTitle: WorkspaceRowTitle?

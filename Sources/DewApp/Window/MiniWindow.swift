@@ -109,7 +109,7 @@ final class MiniWindowRoot: NSView {
     background = MiniWindowBackground(app: app)
     header = MiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
     host = BrowserHost(app: app, tab: tab, role: .miniWindow)
-    suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
+    suggestions = ExtensionShellSlots.pageSuggestions(app: app, tab: tab)
     trouble = PageTroubleOverlay(app: app, tab: tab)
     let state = controller.state
     toasts = Toasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)

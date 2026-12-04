@@ -8,10 +8,10 @@ import DewCore
 /// history index has loaded, and settled — record the main-process phys_footprint (counts and sizes only). With
 /// `--mem-wait-sampler` each checkpoint writes `checkpoint-<n>-<name>` (the pid) into the output directory and waits for
 /// `…done` from an outside sampler (`scripts/mem-sampler.sh`: footprint / vmmap --summary / heap class totals).
-/// Run on a private copy: `scripts/run-perf.sh --realworld --profile DIR --steps perf-profile-memory:mem --functional`.
-final class ProfileMemoryProbes: E2ESuiteProvider {
+/// Run on a private copy: `scripts/run-perf.sh --realworld --profile DIR --steps perf-real-memory:mem --functional`.
+final class RealProfileMemoryProbes: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
-    [E2ESuite("perf-profile-memory", explicitOnly: true) { s in
+    [E2ESuite("perf-real-memory", explicitOnly: true) { s in
       s.summary = "Main-process memory at launch, after the history index loaded, and settled (counts and sizes only)."
       s.test("main-process memory checkpoints", timeout: 900, requires: [.shellDriver]) { ctx in
         guard let d = E2EDrivers.shell, let app = (d as? E2EShellAdapter)?.app else { try ctx.skip("needs the AppState shell adapter") }

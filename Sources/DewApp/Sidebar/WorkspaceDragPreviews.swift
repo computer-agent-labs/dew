@@ -5,7 +5,7 @@ import DewCore
 /// (`DragPreviewPanel.show`): each is the panel's whole size with its tile placed in it: the workspace tile at the top,
 /// centred across; the favorite's, its panel's own size, filling it.
 @MainActor
-enum Group2DragPreviews {
+enum SidebarDragPreviews {
   struct Preview {
     let view: NSView
     let size: CGSize

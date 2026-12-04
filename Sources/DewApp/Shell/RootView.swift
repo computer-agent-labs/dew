@@ -79,7 +79,7 @@ final class RootView: NSView {
   /// command modals, the not-key dim and the toasts. Made on demand (`installCornerLayer`, from
   /// `MainWindowController.ensureOverlayLayer(.corner)`), held by the window's controller.
   private weak var cornerLayer: NeedsYouLayer?
-  /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
+  /// An extension's popup by its icon (RootView's anchored popup layer): over the pages and the floating
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
   private let sidebarDivider: SidebarDivider
@@ -139,7 +139,7 @@ final class RootView: NSView {
     // Peek, the pages' questions and pop-ups in their own layer (`ModalLayerHostingView`); with
     // `AppState.peekInRoot` the layer is drawn with the shell.
     shellModals = AppState.peekInRoot ? ShellModalLayer(app: app) : ModalLayerHostingView(app: app)
-    extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
+    extensionPopups = ExtensionShellSlots.anchoredPopupLayer(app: app)
     themePicker = ThemePickerPanel(app: app)
     hintOverlay = HintOverlayView(app: app)
     state = ShellState(app)

@@ -23,7 +23,7 @@
 #                titles, URLs or history text. → artifacts/perf/realworld-profile-<ts>.{json,md}
 #   --scale-only   (with --realworld) skip the heavy-web-app launch.
 #   --steps "SUITE:PHASE,…"  (with --realworld; diagnostics) run these suites instead, one launch each (e.g.
-#                  perf-profile-memory:mem); no report is generated, the run directories are kept under …-<ts>.runs.
+#                  perf-real-memory:mem); no report is generated, the run directories are kept under …-<ts>.runs.
 #   --app-args "…" extra app arguments for every launch (e.g. --mem-wait-sampler for scripts/mem-sampler.sh).
 #   --copy-sql "…" (with --profile; diagnostics) SQL run on each private copy after the snapshot, e.g. to measure the
 #                  profile without its history ("DELETE FROM historyVisit; DELETE FROM historyItem"). Never the source.
@@ -63,7 +63,7 @@ profile_suite_cleanup() {   # the defaults suite the app keyed by the copy's pat
   done
 }
 
-RUNS=""; BUILD=1; CONFIG=ReleaseE2E; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
+RUNS=""; BUILD=1; CONFIG=ReleaseE2E; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; REAL_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
 CUSTOM_STEPS=""; APP_ARGS=""; COPY_SQL=""
 while (( $# )); do
   case "$1" in
@@ -78,7 +78,7 @@ while (( $# )); do
     --inner-one) PHASE=inner-one; ONE_SPEC="$2"; ONE_OUT="$3"; ONE_PROFILE="$4"; ONE_RESET="$5"; shift 4 ;;
     --realworld) REALWORLD=1 ;;
     --churn-seconds) CHURN="$2"; shift ;;
-    --profile) RW_PROFILE="${2:A}"; shift ;;
+    --profile) REAL_PROFILE="${2:A}"; shift ;;
     --scale-only) SCALE_ONLY=1 ;;
     --functional) FUNCTIONAL=1 ;;
     --steps) CUSTOM_STEPS="$2"; shift ;;
@@ -89,9 +89,9 @@ while (( $# )); do
   esac
   shift
 done
-if [[ -n "$RW_PROFILE" ]]; then
+if [[ -n "$REAL_PROFILE" ]]; then
   (( REALWORLD )) || { echo "--profile needs --realworld" >&2; exit 2; }
-  [[ -f "$(db_in "$RW_PROFILE")" ]] || { echo "--profile: no Dew.sqlite in the given directory" >&2; exit 2; }
+  [[ -f "$(db_in "$REAL_PROFILE")" ]] || { echo "--profile: no Dew.sqlite in the given directory" >&2; exit 2; }
 fi
 (( REALWORLD )) && { : ${RUNS:=1}; : ${TIMEOUT:=2400}; }
 : ${RUNS:=3}; : ${TIMEOUT:=1200}
@@ -267,16 +267,16 @@ LOAD="$(sysctl -n vm.loadavg)"
 export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOCK" PERF_TIMEOUT="$TIMEOUT" PERF_ONLY="$ONLY" PERF_APP="$APP"
 
 # ---- real-profile mode: private per-run copies of the real profile ----
-RW_TMP=""
-rw_copy() {   # $1 = destination; the source is a closed, consistent full-profile snapshot.
-  local p prefs="$WORK/profile-preferences.plist"
-  for p in "${(@f)$(profile_paths "$RW_PROFILE")}"; do
+REAL_TMP=""
+real_copy() {   # $1 = destination; the source is a closed, consistent full-profile snapshot.
+  local p prefs="$WORK/real-preferences.plist"
+  for p in "${(@f)$(profile_paths "$REAL_PROFILE")}"; do
     pgrep -f -- "--user-data-dir=$p" >/dev/null && { log "source profile is open; refusing an inconsistent copy"; return 1; }
   done
   mkdir -m 700 "$1" || return 1
-  cp -cR "$RW_PROFILE/." "$1/" || return 1
+  cp -cR "$REAL_PROFILE/." "$1/" || return 1
   chmod 700 "$1" || return 1
-  for p in "${(@f)$(profile_paths "$RW_PROFILE")}"; do
+  for p in "${(@f)$(profile_paths "$REAL_PROFILE")}"; do
     if (umask 077; defaults export "$(profile_suite "$p")" "$prefs" 2>/dev/null); then
       local destination
       for destination in "${(@f)$(profile_paths "$1")}"; do
@@ -293,11 +293,11 @@ ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
 con.close()
 sys.exit(0 if ok else 1)' "$(db_in "$1")" )
 }
-rw_cleanup_all() {
-  [[ -n "$RW_TMP" && -d "$RW_TMP" ]] || return 0
+real_cleanup_all() {
+  [[ -n "$REAL_TMP" && -d "$REAL_TMP" ]] || return 0
   local d
-  for d in "$RW_TMP"/run*(N/); do profile_suite_cleanup "$d"; done
-  rm -rf "$RW_TMP"
+  for d in "$REAL_TMP"/run*(N/); do profile_suite_cleanup "$d"; done
+  rm -rf "$REAL_TMP"
 }
 
 if (( REALWORLD )); then
@@ -305,16 +305,16 @@ if (( REALWORLD )); then
   export PERF_EXTRA="--e2e-allow-inactive${CHURN:+ --e2e-rw-churn-seconds=$CHURN}${APP_ARGS:+ $APP_ARGS}"
   STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0" "perf-realworld-web web 0")
   KIND=realworld
-  if [[ -n "$RW_PROFILE" ]]; then
+  if [[ -n "$REAL_PROFILE" ]]; then
     PERF_EXTRA+=" --rw-real-profile --e2e-private"
     STEPS=("perf-realworld scale 0")
     (( SCALE_ONLY )) || STEPS+=("perf-realworld-web web 0")
     KIND=realworld-profile
     tmpbase="${TMPDIR:-/tmp}"
-    RW_TMP="$(mktemp -d "${tmpbase%/}/dew-rw-profile.XXXXXX")" || { log "cannot create a private temp dir"; exit 2; }
-    chmod 700 "$RW_TMP" || exit 2
-    trap 'cleanup; rw_cleanup_all' EXIT
-    trap 'cleanup; rw_cleanup_all; exit 130' INT TERM HUP
+    REAL_TMP="$(mktemp -d "${tmpbase%/}/dew-rw-profile.XXXXXX")" || { log "cannot create a private temp dir"; exit 2; }
+    chmod 700 "$REAL_TMP" || exit 2
+    trap 'cleanup; real_cleanup_all' EXIT
+    trap 'cleanup; real_cleanup_all; exit 130' INT TERM HUP
   elif (( SCALE_ONLY )); then
     STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0")
   fi
@@ -324,12 +324,12 @@ if (( REALWORLD )); then
   fi
   (( FUNCTIONAL )) && KIND+=-functional
   PHASES=(); for st in "${STEPS[@]}"; do PHASES+=("${${(s: :)st}[2]}"); done
-  log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD${RW_PROFILE:+, real profile (private copies)}$( (( FUNCTIONAL )) && echo ', FUNCTIONAL (timings not meaningful)')"
+  log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD${REAL_PROFILE:+, real profile (private copies)}$( (( FUNCTIONAL )) && echo ', FUNCTIONAL (timings not meaningful)')"
   RC=0
   for r in $(seq 1 "$RUNS"); do
-    if [[ -n "$RW_PROFILE" ]]; then
-      profile="$RW_TMP/run$r"
-      rw_copy "$profile" || { log "run $r: could not snapshot the profile — skipping"; RC=4; rm -rf "$profile"; continue; }
+    if [[ -n "$REAL_PROFILE" ]]; then
+      profile="$REAL_TMP/run$r"
+      real_copy "$profile" || { log "run $r: could not snapshot the profile — skipping"; RC=4; rm -rf "$profile"; continue; }
       if [[ -n "$COPY_SQL" ]]; then
         python3 -c 'import sqlite3, sys
 con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit(); con.execute("VACUUM"); con.close()' \
@@ -347,11 +347,11 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
       (( lrc >= 4 )) && { log "launch stopped; skipping remaining workload"; break; }
       [[ "$2" == seed && ! -s "$WORK/run$r-seed/results.json" ]] && { log "seed failed (rc $lrc) — skipping run $r"; break; }
     done
-    if [[ -n "$RW_PROFILE" ]]; then
+    if [[ -n "$REAL_PROFILE" ]]; then
       # Privacy gate: no title / URL / host of the copy may appear in this run's outputs (counts printed, never strings).
       outs=("$WORK"/run$r-*(N/))
       lcrc=0
-      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$(db_in "$RW_PROFILE")" "${outs[@]}"; lcrc=$?; }
+      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$(db_in "$REAL_PROFILE")" "${outs[@]}"; lcrc=$?; }
       if (( lcrc )); then
         log "run $r: privacy gate failed (rc $lcrc) — discarding this run's outputs"
         rm -rf "$WORK"/run$r-*(N/); RC=4
@@ -362,11 +362,11 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
     rm -rf "$profile"
     (( RC >= 4 )) && break
   done
-  rw_cleanup_all
+  real_cleanup_all
   PAUSED_COUNT="$(awk '{s+=$1} END {print s+0}' "$WORK/paused-count" 2>/dev/null || echo 0)"
   OUT="$ROOT/artifacts/perf/$KIND-$TS"
-  RW_NOTE="${RW_PROFILE_DATA_NOTE:-not used}"
-  [[ -n "$RW_PROFILE" ]] && RW_NOTE="complete closed real profile copied per run, including Chromium cookies, extensions, site data and preferences (deleted afterwards); counts, sizes and timings only"
+  REAL_NOTE="${RW_REAL_DATA_NOTE:-not used}"
+  [[ -n "$REAL_PROFILE" ]] && REAL_NOTE="complete closed real profile copied per run, including Chromium cookies, extensions, site data and preferences (deleted afterwards); counts, sizes and timings only"
   if [[ -n "$CUSTOM_STEPS" ]]; then
     mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
     log "custom steps: no report; run directories in $OUT.runs (launch rc $RC)"
@@ -375,8 +375,8 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
   fi
   node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --runs "$RUNS" --config "$CONFIG" --load "$LOAD" \
     --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)" \
-    --profile-data "$RW_NOTE" \
-    --phases "${(j:,:)PHASES}" ${RW_PROFILE:+--profile-mode} $( (( FUNCTIONAL )) && echo --functional )
+    --profile-data "$REAL_NOTE" \
+    --phases "${(j:,:)PHASES}" ${REAL_PROFILE:+--real-profile} $( (( FUNCTIONAL )) && echo --functional )
   ARC=$?
   mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
   log "results: $OUT.json / $OUT.md (launch rc $RC, report rc $ARC)"
