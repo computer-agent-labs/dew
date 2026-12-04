@@ -1605,11 +1605,12 @@ final class TabRow: NSView {
       parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true && !tab.pinned
       // Only a row Clear would close reads Clean up's hover: its pin and place first, so hovering Clear leaves the
       // pinned rows' observations alone. A row that becomes a target is read again from those, and then reads the
-      // hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before.
+      // hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before. The pages open in the panes, which
+      // Clear keeps (`PinnedSection.closedByClear`), are asked last, only while Clear is hovered.
       let hoveringCleanUp = { inputs?.hoveringCleanUp ?? app.sidebar.hoveringCleanUp }
       cleanUpStrikes = TabRow.cleanUpHoverAllRows
-        ? hoveringCleanUp() && PinnedSection.isClearTarget(tab)
-        : PinnedSection.isClearTarget(tab) && hoveringCleanUp()
+        ? hoveringCleanUp() && PinnedSection.closedByClear(tab)
+        : PinnedSection.isClearTarget(tab) && hoveringCleanUp() && PinnedSection.closedByClear(tab)
       // The page's own flag, never a set every row reads: only this row redraws as it starts and ends.
       dewAgentShimmer = tab.liveState.dewAgentNameShimmer
       if tab.dewPage == .agentThread {

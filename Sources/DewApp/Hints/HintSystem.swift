@@ -712,7 +712,10 @@ final class HintSystem {
       if regular { context.flags.insert(.regularWorkspace) }
       if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
-      context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (PinnedSection.isClearTarget($1) ? 1 : 0) }
+      // 0 while Clear has nothing to close (only open pages are left: it keeps them, `PinnedSection.closedByClear`), so its
+      // tip never points at it greyed out. Those are two pages at most, under Mark Done's counts either way.
+      let clearable = workspace.tabs.reduce(0) { $0 + (PinnedSection.isClearTarget($1) ? 1 : 0) }
+      context.stats[.clearablePagesInWorkspace] = workspace.tabs.contains(where: PinnedSection.closedByClear) ? clearable : 0
       if let active = workspace.primaryTab, !active.displayInSideView, PinnedSection.isClearTarget(active) {
         context.flags.insert(.activePageClearable)
       }

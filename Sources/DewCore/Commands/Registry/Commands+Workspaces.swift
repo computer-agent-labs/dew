@@ -164,7 +164,7 @@ public extension CommandEnvironment {
     let count = context.clearablePageCount(inWorkspace: workspace.id)
     modals.present(.sensitiveOperation(SensitiveOperation(
       title: "sweep sweep",
-      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, pinned pages\(PinnedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, open pages\(PinnedSection.isEnabled ? ", pinned pages and everything above the line" : " and pinned pages") will be spared.",
       icon: .symbol("🧹"),
       buttons: [
         ModalButton(title: "Clean up", icon: .symbol("tornado"), style: .mainAction) { [weak self] in self?.context.clearWorkspace(workspace.id) },

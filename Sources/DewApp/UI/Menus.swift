@@ -334,7 +334,7 @@ enum WorkspaceMenu {
         .button("Organize", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
           AppExtras.appChat?.organize(workspace, in: app)
         },
-        .button("Clear", enabled: workspace.tabs.contains(where: PinnedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
+        .button("Clear", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },
         .divider,
         .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
       ]
@@ -355,8 +355,8 @@ enum WorkspaceMenu {
       .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
       .button("More Settings") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
-      // Something Clean up would close: not a pinned or Pinned-section page (`PinnedSection.isClearTarget`).
-      .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
+      // Something Clean up would close: not a pinned or Pinned-section page, nor an open one (`PinnedSection.closedByClear`).
+      .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },
     ]
     if workspace.closesWhenEmpty {
       items.append(.button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) })

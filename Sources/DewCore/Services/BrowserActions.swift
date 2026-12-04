@@ -826,8 +826,10 @@ public final class BrowserActions {
 
   /// Removes `tab` (and its same-area unpinned children); picks a successor; registers undo. True when it registered one:
   /// a page that went meanwhile (a New Page left unused goes as its pane changes, with no Undo) registers none.
+  /// `sparingOpen` (Clear): a subpage open in a pane stays, let go of as a pinned one is.
   @discardableResult
-  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) -> Bool {
+  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
+                          sparingOpen: Bool = false) -> Bool {
     guard let workspace = tab.workspace else { return false }
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
@@ -838,7 +840,8 @@ public final class BrowserActions {
 
     var removedChildren: [BrowserTab] = []
     for child in children {
-      guard tab.displayInSideView == child.displayInSideView && !child.pinned else {
+      guard tab.displayInSideView == child.displayInSideView && !child.pinned
+              && !(sparingOpen && (child.isPrimary || child.isSecondary)) else {
         child.parent = nil
         continue
       }
@@ -2091,14 +2094,16 @@ public final class BrowserActions {
 
   /// "Clean up" (tornado): marks every unpinned page as done; one ⌘Z restores all.
   /// Clear: marks as done the pages under the hairline that aren't pinned, the split screen's too
-  /// (`PinnedSection.clearTargets`). The Pinned section stays as it is, unpinned subpages of its pages included.
+  /// (`PinnedSection.clearTargets`). The Pinned section stays as it is, unpinned subpages of its pages included, and so
+  /// do the pages open in the panes (`PinnedSection.closedByClear`): an open subpage of a page that goes is let go of, as
+  /// a pinned one is, and its page's Undo takes it back.
   public func clearWorkspace(_ ws: Workspace, userInitiated: Bool = true) {
     let targets = PinnedSection.clearTargets(in: ws)
     // One Undo, started by the first page that registers a step (the shown unused New Page goes with none): never
     // stacked onto an older, unrelated one.
     var batch = false
     for tab in targets where tab.workspace === ws {
-      if removingTab(tab, userInitiated: false, stackUndo: batch) { batch = true }
+      if removingTab(tab, userInitiated: false, stackUndo: batch, sparingOpen: true) { batch = true }
     }
     if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {
@@ -2111,7 +2116,7 @@ public final class BrowserActions {
     let count = PinnedSection.clearTargets(in: ws).count
     fx.present(confirmation: .init(
       title: "sweep sweep",
-      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, pinned pages\(PinnedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, open pages\(PinnedSection.isEnabled ? ", pinned pages and everything above the line" : " and pinned pages") will be spared.",
       icon: "🧹",
       buttons: [
         .init(title: "Clean up", style: .main) { [weak self] in self?.clearWorkspace(ws); self?.fx.dismissModal() },

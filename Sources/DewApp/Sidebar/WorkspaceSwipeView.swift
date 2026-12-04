@@ -1159,7 +1159,7 @@ final class WorkspaceColumnPreview: NSView {
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
         canTidy = tidy?.canTidy ?? false
-        canClear = workspace.tabs.contains(where: PinnedSection.isClearTarget)
+        canClear = workspace.tabs.contains(where: PinnedSection.closedByClear)
       }
     }
     private var info = Info()

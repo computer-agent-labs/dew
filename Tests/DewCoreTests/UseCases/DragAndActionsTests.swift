@@ -1028,17 +1028,23 @@ final class BrowserActionsTests: XCTestCase {
     effects.performUndo()
     XCTAssertEqual(order, ["a", "b", "c", "d"], "stacked undo restores the whole batch")
 
-    // Its first target the shown, unused New Page (it goes with nothing to undo): the batch doesn't take an older,
-    // unrelated step back with it.
+    // An older, unrelated step under it: the batch doesn't take it back with it. The page you're on stays. (The shown,
+    // unused New Page, which goes with no step, was the case here; it's open now, so Clear keeps it, below.)
     let x = tab("x")
     actions.removeTab(x)
     actions.goToTab(ws.tabs[1])
-    actions.newPage(openCommandBar: false)
-    XCTAssertTrue(ws.primaryTab?.isFreshNewPage == true)
     actions.clearWorkspace(ws)
-    XCTAssertEqual(order, ["a"])
+    XCTAssertEqual(order, ["a", "b"])
     effects.performUndo()
     XCTAssertEqual(order, ["a", "b", "c", "d"], "x, marked as done before, stays done")
+
+    // The shown, unused New Page is the page you're on: it stays too.
+    actions.newPage(openCommandBar: false)
+    let fresh = ws.primaryTab
+    XCTAssertTrue(fresh?.isFreshNewPage == true)
+    actions.clearWorkspace(ws)
+    XCTAssertEqual(ws.tabs.count, 2)
+    XCTAssertTrue(ws.tabs.contains { $0 === fresh })
   }
 
   /// ⌘Z after Indent (⌥→) of a page with subpages: the page and its subpages as they were, the subpages under it.

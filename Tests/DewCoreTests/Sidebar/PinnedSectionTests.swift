@@ -567,6 +567,29 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertEqual(Set(order), ["l", "l1", "a", "b", "s", "sl"])
   }
 
+  func testClearKeepsThePagesOpenInThePanesAndClosesTheRest() {
+    tab("l", pinned: true); let a = tab("a"); tab("b"); let c = tab("c"); let c1 = tab("c1", parent: c)
+    let s = tab("s", side: true); tab("t", side: true)
+    ws.primaryTab = a; ws.secondaryTab = s
+    XCTAssertEqual(PinnedSection.clearTargets(in: ws).map(\.title), ["b", "c", "c1", "t"])
+    XCTAssertTrue(PinnedSection.isClearTarget(a), "still a page Done may close (its tips read this)")
+    actions.clearWorkspace(ws)
+    XCTAssertEqual(order, ["l", "a", "s"])
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === s, "the pages shown stay shown")
+    effects.performUndo()
+    XCTAssertEqual(Set(order), ["l", "a", "b", "c", "c1", "s", "t"])
+
+    // An open subpage stays, let go of by its page; Undo puts it back under it. (Undo showed a page it brought back.)
+    ws.primaryTab = c1; ws.secondaryTab = s
+    actions.clearWorkspace(ws)
+    XCTAssertEqual(order, ["l", "c1", "s"])
+    XCTAssertNil(c1.parent)
+    XCTAssertTrue(ws.primaryTab === c1)
+    effects.performUndo()
+    XCTAssertTrue(c1.parent === c, "its page's Undo takes it back")
+  }
+
+
   // MARK: Keyboard
 
   func testMoveUpAndDownStopAtTheHairline() {

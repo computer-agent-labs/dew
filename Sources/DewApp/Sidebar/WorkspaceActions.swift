@@ -91,7 +91,7 @@ final class WorkspaceActions: NSView {
       },
       ToolTip(on: clear, app: app, side: .trailing) { [weak app] in
         guard let app, !app.workspaceRow.coversActionsRow else { return [] }
-        return [DewToolTip("Close the unpinned pages under this line")]
+        return [DewToolTip("Close the unpinned pages under this line, except the open ones")]
       },
     ]
     observe()
@@ -219,7 +219,7 @@ final class WorkspaceActions: NSView {
       shown.dropHintTargeted = drag.hoveredTarget == .pinnedSection
     }
     // Clear closes the unpinned pages under the line, the split screen's too (`PinnedSection.clearTargets`).
-    shown.clearEnabled = ws.tabs.contains(where: PinnedSection.isClearTarget)
+    shown.clearEnabled = ws.tabs.contains(where: PinnedSection.closedByClear)
     // Junk drawer's broom is Organize.
     if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
       shown.showsBroom = true
@@ -235,8 +235,8 @@ final class WorkspaceActions: NSView {
   private func syncLabels() {
     syncOwnChips()
     setAccessibilityLabel(shown.pinnedSectionSetting ? "Pinned pages are above this line" : "")
-    clear.setAccessibilityHelp(shown.pinnedSectionSetting ? "Closes this workspace's unpinned pages. Pinned pages, above the line, stay."
-                                                          : "Closes this workspace's unpinned pages.")
+    clear.setAccessibilityHelp(shown.pinnedSectionSetting ? "Closes this workspace's unpinned pages except the open ones. Pinned pages, above the line, stay."
+                                                          : "Closes this workspace's unpinned pages except the open ones.")
     broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
     broom.setAccessibilityHelp(shown.organizes
       ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."

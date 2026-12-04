@@ -332,7 +332,7 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, t.ws), t.order, "locking moves nothing")
       ctx.expectEqual(list.rows.compactMap(\.tab?.id.uuidString).suffix(3), t.order, "nor shows it first")
       ctx.checkTree(d, "with Classic sidebar on")
-      ctx.expect(PinnedSection.clearTargets(in: try ctx.unwrap(c.workspace, "workspace")).count == 2, "Clear would close the two others")
+      ctx.expect(try ctx.unwrap(c.workspace, "workspace").tabs.filter(PinnedSection.isClearTarget).count == 2, "Clear would close the two others")
       ctx.capture(w, "classic-sidebar-on")
 
       app.setBoolPreference(.classicSidebar, false)

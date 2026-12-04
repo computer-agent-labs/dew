@@ -106,10 +106,18 @@ public enum PinnedSection {
     !tab.pinned && !contains(tab) && tab.dewPage != .agentThread
   }
 
+  /// Whether Clear closes `tab` now: a clear target that isn't open in its workspace's panes (`isPrimary`,
+  /// `isSecondary`: the page you're on, and the split screen's other side, or a pair's side page, with it). Clear keeps
+  /// what's open and closes the rest (2026-12-04), so it never changes the pages shown. `isClearTarget` stays the page's
+  /// own rule (what Done and its tips read).
+  public static func closedByClear(_ tab: BrowserTab) -> Bool {
+    isClearTarget(tab) && !tab.isPrimary && !tab.isSecondary
+  }
+
   /// The pages Clear closes, in the workspace's order: what its hover strikes through, what its question counts, and
   /// what it closes.
   public static func clearTargets(in workspace: Workspace) -> [BrowserTab] {
-    workspace.tabs.filter(isClearTarget)
+    workspace.tabs.filter(closedByClear)
   }
 
   // MARK: Existing data, and another Mac's changes
