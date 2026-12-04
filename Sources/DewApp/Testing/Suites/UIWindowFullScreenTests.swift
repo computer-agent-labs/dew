@@ -995,8 +995,73 @@ extension UISuites {
       try await ctx.waitUntil("the fig light's button shows again", timeout: 3) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
       ctx.expect(buttons.allSatisfy(\.isEnabled), "shown again, the buttons are on again")
     }
+
+    // A report (macOS 27.2.1): a hidden floating sidebar slides in at the left edge of a window, but not in full screen.
+    // The real pointer (through the window server) pushed against the screen's left edge, as a hand does.
+    s.test("window full screen: the real pointer at the screen's left edge reveals a hidden floating sidebar",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real moves needed") }
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      let seen = SeenMoves()
+      let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+        nonisolated(unsafe) let e = event
+        MainActor.assumeIsolated {
+          seen.last = e.locationInWindow
+          seen.window = e.window.map { String(describing: type(of: $0)) } ?? "nil"
+          seen.toMain = e.window === w
+        }
+        return event
+      }
+      ctx.onCleanup {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      if !w.styleMask.contains(.fullScreen) {
+        try await ctx.env.ensureForeground(w)
+        w.toggleFullScreen(nil)
+      }
+      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+      await ctx.sleep(1.5)
+      try await ctx.env.ensureForeground(w)
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.8)
+      let screen = try ctx.unwrap(w.screen, "the window's screen")
+      let primaryTop = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
+      ctx.log("window frame \(NSStringFromRect(w.frame)), screen frame \(NSStringFromRect(screen.frame)), visible \(NSStringFromRect(screen.visibleFrame)), content \(NSStringFromRect(w.contentView?.frame ?? .zero)), key \(w.isKeyWindow), floating \(layout.leftPanelFloatingEnabled), shown \(layout.showLeftPanel)")
+      /// A real move to `p` in screen points (bottom-left origin), through the window server.
+      @MainActor func move(_ p: NSPoint) {
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x, y: primaryTop - p.y),
+                mouseButton: .left)?.post(tap: .cghidEventTap)
+      }
+      let midY = screen.frame.midY
+      let from = NSPoint(x: screen.frame.midX, y: midY)
+      // A glide to the screen's edge, then held there. Posted moves aren't held at the edge as a hand's are (one at
+      // -40 arrives at -40), so the test stops exactly at the edge itself.
+      let to = NSPoint(x: screen.frame.minX, y: midY)
+      for i in 1...24 {
+        let k = CGFloat(i) / 24
+        move(NSPoint(x: from.x + (to.x - from.x) * k, y: midY))
+        await ctx.sleep(1.0 / 60)
+      }
+      for _ in 0..<6 { move(to); await ctx.sleep(1.0 / 60) }
+      let revealed = await ctx.poll(timeout: 2) { layout.showLeftPanel }
+      let pointer = NSEvent.mouseLocation
+      ctx.log("pointer at screen \(NSStringFromPoint(pointer)), in window \(NSStringFromPoint(w.convertPoint(fromScreen: pointer))); last move seen \(seen.last.map(NSStringFromPoint) ?? "none") in \(seen.window) (main window: \(seen.toMain)); key \(w.isKeyWindow); revealed \(revealed)")
+      ctx.expect(revealed, "the pointer at the screen's left edge in full screen reveals the hidden floating sidebar",
+                 "window \(NSStringFromRect(w.frame)), screen \(NSStringFromRect(screen.frame)), last move \(seen.last.map(NSStringFromPoint) ?? "none") in \(seen.window)")
+    }
   }
 }
+
+@MainActor private final class SeenMoves { var last: NSPoint?; var window = "nil"; var toMain = false }
 
 /// The action of a menu item an E2E adds: brings a window forward and makes it key, while the key equivalent that fired
 /// it is handled (as AppKit's ⌘` window cycling does).

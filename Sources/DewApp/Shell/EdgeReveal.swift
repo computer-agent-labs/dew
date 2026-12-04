@@ -52,6 +52,11 @@ final class EdgeRevealController {
     Self.syntheticInput ? nil : window.convertPoint(fromScreen: NSEvent.mouseLocation)
   }
   private static let syntheticInput = TestLaunch.isE2E()
+  /// The window macOS slides the title bar down in, in full screen (its class is AppKit's own, private; renamed, nothing
+  /// matches and the edge only misses those moves again, as before).
+  private static func isFullScreenTitleBar(_ window: NSWindow) -> Bool {
+    NSStringFromClass(type(of: window)) == "NSToolbarFullScreenWindow"
+  }
   /// The last `mouseMoved` in the window, in its coordinates.
   private var lastMove: NSPoint?
 
@@ -79,7 +84,21 @@ final class EdgeRevealController {
 
   private func handle(_ event: NSEvent) {
     guard let window, window.isKeyWindow, !app.sidebar.isDragging else { return }
-    guard event.window === window else { return }
+    // Full screen: with the pointer held at the screen's edge, macOS hands the move to its title-bar window
+    // (`NSToolbarFullScreenWindow`) instead of this one (seen on macOS 27: at x = 0 every move went there), and the
+    // hidden sidebar never came in. Those moves count for the sidebar, in this window's coordinates.
+    if event.window !== window {
+      guard app.isFullScreen, event.type == .mouseMoved, let other = event.window, Self.isFullScreenTitleBar(other) else { return }
+      // Only with the pointer on this window's own screen: a full-screen window on the display beside it has a title bar
+      // too.
+      let onScreen = other.convertPoint(toScreen: event.locationInWindow)
+      guard window.screen?.frame.contains(onScreen) == true else { return }
+      let p = window.convertPoint(fromScreen: onScreen)
+      lastMove = p
+      guard layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil else { return }
+      handleSidebar(x: p.x, yFromTop: window.frame.height - p.y, size: window.frame.size)
+      return
+    }
     let p = event.locationInWindow
     if event.type == .mouseMoved { lastMove = p }
     let needsSidebar = layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil
