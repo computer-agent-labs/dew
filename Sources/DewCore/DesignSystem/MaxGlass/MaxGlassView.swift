@@ -105,7 +105,7 @@ public final class MaxGlassView: NSView {
   public var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
   }
-  /// The opaque page in this view's flipped bounds. The surrounding glass backdrops share one capture.
+  /// The opaque page in this view's flipped bounds. The glass captures the surrounding regions separately.
   public var opaqueCutout: MaxGlassCutout? {
     didSet { if opaqueCutout != oldValue { cutChanged = true; needsLayout = true } }
   }
@@ -290,9 +290,9 @@ public final class MaxGlassView: NSView {
       usingCutout = true
       backdrop.isHidden = true
       let aware = window.map { !$0.isOpaque } ?? true
-      let groupName = backdrop.value(forKey: "groupName") as? String
+      // A backdrop group captures its bounding rectangle. Sharing across strips would capture the page between them.
       while cutoutBackdrops.count < regions.count {
-        let strip = MaxGlassRecipe.makeBackdrop(windowServerAware: aware, groupName: groupName)
+        let strip = MaxGlassRecipe.makeBackdrop(windowServerAware: aware)
         MaxGlassRecipe.applyBackdrop(strip, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
         root.insertSublayer(strip, below: tone)
         cutoutBackdrops.append(strip)

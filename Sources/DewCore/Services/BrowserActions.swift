@@ -1014,9 +1014,8 @@ public final class BrowserActions {
     if recentlyClosed.count > Self.recentlyClosedLimit { recentlyClosed.removeLast(recentlyClosed.count - Self.recentlyClosedLimit) }
   }
 
-  /// Leaves "recently closed" as it was before `body` (Undo of a shelf's Open: its pages weren't closed by the person,
-  /// and a big shelf would push out the ones that were, and what brings those back where they were).
-  func keepingRecentlyClosed(_ body: () -> Void) {
+  /// Keeps the Recent Pages list and its restore information when discarding system-created tabs.
+  public func keepingRecentlyClosed(_ body: () -> Void) {
     let list = recentlyClosed, restores = closedPageRestores
     body()
     closedPageRestores = restores

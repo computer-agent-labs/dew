@@ -305,8 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         precreatedWindow = nil
       }
 
-      func showLaunchMiniWindow(for tab: BrowserTab, deferChrome: Bool) {
-        guard let mini = app.effects.miniWindows.window(for: tab.id) else { return }
+      func showLaunchMiniWindow(for tab: BrowserTab, deferChrome: Bool) -> NSWindow? {
+        guard let mini = app.effects.miniWindows.window(for: tab.id) else { return nil }
         if deferChrome, let browser = app.runtime.browser(for: tab) {
           app.effects.miniWindows.controller(for: mini)?.attachEarlyBrowser(browser)
         }
@@ -319,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CATransaction.flush()
         app.engine.pumpLaunchWork()
         LaunchMarks.mark("link.miniWindowPumped")
-        earlyExternalMiniWindow = mini
+        return mini
       }
 
       if firstLaunch, !LaunchAfterShow.sameTurn, !earlyWantsFullScreen, !pendingURLs.isEmpty,
@@ -395,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               openLaunchMiniWindow(for: externalTab, deferChrome: true, linkHeadStart: true)
               if app.effects.miniWindows.isOpen(externalTab) {
                 app.engine.startMessagePump()
-                showLaunchMiniWindow(for: externalTab, deferChrome: true)
+                earlyExternalMiniWindow = showLaunchMiniWindow(for: externalTab, deferChrome: true)
               }
             }
           }
@@ -509,39 +509,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let scheme = url.scheme?.lowercased()
         return (scheme == "http" || scheme == "https") && !isMagicLink(url)
       }
-      // The backend and onboarding are authoritative now. Close the preview before unloading its browser
-      // so the registry and displayed-tab state release their claim on the page.
       services.earlyExternalMiniWindowSize = nil
       if let earlyTab = precreatedExternalTab {
-        if app.showsWelcomeCard {
-          app.effects.miniWindows.close(tabID: earlyTab.id, showingPage: false)
+        let resolution = Self.reconcileExternalLinkHeadStart(tab: earlyTab, wasNew: precreatedExternalWasNew, app: app,
+                                                             window: earlyExternalMiniWindow, closePopOut: precreatedExternalClosePopOut) {
+          openLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
+          guard app.effects.miniWindows.isOpen(earlyTab) else { return nil }
+          discardPrecreatedMainWindow()
+          return showLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
+        }
+        switch resolution {
+        case .heldForAccount:
           earlyExternalMiniWindow = nil
-          app.runtime.unload(earlyTab)
-          earlyTab.liveState.launchLinkOriginalURL = nil
-          earlyTab.liveState.launchLinkAlreadyOpen = false
-          earlyTab.liveState.launchLinkScreen = nil
-          if precreatedExternalWasNew {
-            app.actions.removeTab(earlyTab, userInitiated: false, canUndo: false)
-          }
           precreatedExternalTab = nil
           deferAppStartForExternalLink = false
-          app.deferMainPaneUntilExternalLink = false
-        } else {
-          app.engine.startMessagePump()
-          if let mini = earlyExternalMiniWindow, app.effects.miniWindows.confirmLinkHeadStart(tab: earlyTab, app: app, window: mini) {
-            LaunchMarks.mark("link.miniWindowConfirmed")
-            discardPrecreatedMainWindow()
-          } else if !precreatedExternalClosePopOut {
-            earlyExternalMiniWindow = nil
-            openLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
-            if app.effects.miniWindows.isOpen(earlyTab) {
-              discardPrecreatedMainWindow()
-              showLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
-            }
-          }
-          if let url = earlyExternalAppNavigation {
-            app.runtime.browser(for: earlyTab)?.load(url)
-          }
+        case .confirmed:
+          discardPrecreatedMainWindow()
+        case .ready(let window):
+          earlyExternalMiniWindow = window
+        }
+        if precreatedExternalTab != nil, let url = earlyExternalAppNavigation {
+          app.runtime.browser(for: earlyTab)?.load(url)
         }
       } else if firstLaunch, !LaunchAfterShow.sameTurn, !app.requiresSignIn, app.onboarding == nil, let url = firstExternalHTTPURL {
         let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
@@ -583,7 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           }
           if !plan.closePopOut, app.effects.miniWindows.isOpen(externalTab) {
             discardPrecreatedMainWindow()
-            showLaunchMiniWindow(for: externalTab, deferChrome: deferMiniChrome)
+            earlyExternalMiniWindow = showLaunchMiniWindow(for: externalTab, deferChrome: deferMiniChrome)
           }
         }
       }
@@ -1142,6 +1130,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app.engine.startMessagePump()
       later.schedule()
     }
+  }
+
+  enum ExternalLinkHeadStartResolution {
+    case heldForAccount
+    case confirmed
+    case ready(NSWindow?)
+  }
+
+  /// The backend and onboarding are authoritative now. A rejected preview releases its window before the page unloads.
+  static func reconcileExternalLinkHeadStart(tab: BrowserTab, wasNew: Bool, app: AppState, window: NSWindow?,
+                                             closePopOut: Bool, reopenMiniWindow: () -> NSWindow?) -> ExternalLinkHeadStartResolution {
+    let miniWindows = app.effects.miniWindows
+    if app.showsWelcomeCard {
+      miniWindows.close(tabID: tab.id, showingPage: false)
+      app.runtime.unload(tab)
+      tab.liveState.launchLinkOriginalURL = nil
+      tab.liveState.launchLinkAlreadyOpen = false
+      tab.liveState.launchLinkScreen = nil
+      if wasNew {
+        app.actions.keepingRecentlyClosed {
+          app.actions.removeTab(tab, userInitiated: false, canUndo: false)
+        }
+      }
+      app.deferMainPaneUntilExternalLink = false
+      return .heldForAccount
+    }
+    app.engine.startMessagePump()
+    if let window, miniWindows.confirmLinkHeadStart(tab: tab, app: app, window: window) {
+      LaunchMarks.mark("link.miniWindowConfirmed")
+      return .confirmed
+    }
+    return .ready(closePopOut ? nil : reopenMiniWindow())
   }
 
   /// Flipped container for early-mounted restored-tab views inside `adoptedEarlyWindow`.

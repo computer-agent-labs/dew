@@ -243,6 +243,11 @@ final class MiniWindowRoot: NSView {
     }
   }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    controller?.scheduleTitlebarBackdropMatch()
+  }
+
   /// "Open subpage?", a card of the window's (a Peek) or of the page (`PageCards`).
   private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil || PageCards.hasCard(tab.id) }
 

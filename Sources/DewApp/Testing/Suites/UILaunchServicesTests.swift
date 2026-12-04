@@ -52,6 +52,82 @@ extension UISuites {
       ctx.attach(Data(marks.utf8), name: "cold-link-launch.stderr")
     }
 
+    s.test("cold external link: a sign-in gate tears down the preview and a missing preview reopens",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let miniWindows = app.effects.miniWindows
+      let oldBackend = app.backend
+      let oldGate = app.enforcesAccountGate
+      let oldSkipped = app.services.signInSkipped
+      let oldMainPaneHold = app.deferMainPaneUntilExternalLink
+      var tabs: [BrowserTab] = []
+      defer {
+        app.backend = oldBackend
+        app.enforcesAccountGate = oldGate
+        app.services.signInSkipped = oldSkipped
+        app.deferMainPaneUntilExternalLink = oldMainPaneHold
+        app.actions.keepingRecentlyClosed {
+          for tab in tabs {
+            miniWindows.close(tabID: tab.id)
+            if app.library.tab(withID: tab.id) != nil { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+          }
+        }
+      }
+
+      @MainActor func makePreview() throws -> (BrowserTab, MiniWindow) {
+        app.backend = nil
+        app.deferMainPaneUntilExternalLink = true
+        let url = try ctx.fixture("/theme/blue.html", ["launch": UUID().uuidString])
+        let tab = try ctx.unwrap(app.actions.createTab(in: app.actions.ensureQuick(), url: url), "launch tab")
+        tabs.append(tab)
+        tab.liveState.launchLinkOriginalURL = url
+        miniWindows.open(tab: tab, app: app, index: 0, external: true, ordersFront: false,
+                         deferSwiftUIChrome: true, linkHeadStart: true)
+        let preview = try ctx.unwrap(miniWindows.window(for: tab.id) as? MiniWindow, "provisional window")
+        return (tab, preview)
+      }
+
+      let (rejectedTab, rejectedWindow) = try makePreview()
+      _ = try ctx.unwrap(app.runtime.ensureBrowser(for: rejectedTab), "provisional browser")
+      // The stored session no longer clears the sign-in gate once the backend is available.
+      let signedOut = DewBackend(config: .mock(api: URL(string: "http://127.0.0.1:9/mock-api")!),
+                                 tokenStore: MemoryDewTokenStore(), defaults: app.machineDefaults)
+      app.backend = signedOut
+      app.enforcesAccountGate = true
+      app.services.signInSkipped = false
+      try ctx.require(app.requiresSignIn, "sign-in gate is active")
+      ctx.expect(!miniWindows.confirmLinkHeadStart(tab: rejectedTab, app: app, window: rejectedWindow),
+                 "the sign-in gate rejects the provisional window")
+      let rejected = AppDelegate.reconcileExternalLinkHeadStart(tab: rejectedTab, wasNew: true, app: app,
+                                                                window: rejectedWindow, closePopOut: false) {
+        ctx.expect(false, "a gated preview must not reopen")
+        return nil
+      }
+      guard case .heldForAccount = rejected else { try ctx.fail("the link waits at the account gate") }
+      ctx.expect(rejectedWindow.isClosed && miniWindows.tabs.isEmpty, "the preview closes and leaves the registry")
+      ctx.expect(app.runtime.browser(for: rejectedTab) == nil && app.findTab(rejectedTab.id) == nil,
+                 "the browser unloads and the newly created tab is removed")
+      ctx.expect(rejectedTab.liveState.launchLinkOriginalURL == nil && !app.deferMainPaneUntilExternalLink,
+                 "the rejected preview releases its launch state")
+
+      app.enforcesAccountGate = false
+      let (reopeningTab, goneWindow) = try makePreview()
+      let browser = try ctx.unwrap(app.runtime.ensureBrowser(for: reopeningTab), "browser to keep")
+      miniWindows.close(tabID: reopeningTab.id)
+      app.backend = signedOut
+      ctx.expect(!miniWindows.confirmLinkHeadStart(tab: reopeningTab, app: app, window: goneWindow),
+                 "a closed preview cannot be confirmed")
+      let reopened = AppDelegate.reconcileExternalLinkHeadStart(tab: reopeningTab, wasNew: true, app: app,
+                                                                window: goneWindow, closePopOut: false) {
+        miniWindows.open(tab: reopeningTab, app: app, index: 0, external: true, ordersFront: false, deferSwiftUIChrome: true)
+        return miniWindows.window(for: reopeningTab.id)
+      }
+      guard case .ready(let replacement?) = reopened else { try ctx.fail("the missing preview opens a replacement") }
+      ctx.expect(replacement !== goneWindow && miniWindows.window(for: reopeningTab.id) === replacement,
+                 "the new window owns the same tab")
+      ctx.expect(browser === app.runtime.browser(for: reopeningTab), "the replacement keeps the browser")
+    }
+
     /// The services' steps, in the order they started before.
     var order = ["services.sync", "services.backend", "services.analytics", "services.creditWaits", "services.hindsight",
                  "services.suspension", "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",

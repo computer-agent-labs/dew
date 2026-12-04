@@ -169,13 +169,13 @@ enum MaxGlassRecipe {
   /// it samples only the window's own layers under it, in Dew's process.
   static let noBackdrop = MaxGlass.tests.contains("nobackdrop")
 
-  static func makeBackdrop(windowServerAware: Bool = true, groupName: String? = nil) -> CALayer {
+  static func makeBackdrop(windowServerAware: Bool = true) -> CALayer {
     guard isSupported, let type = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return CALayer() }
     let layer = type.init()
     if noBackdrop { layer.setValue(false, forKey: "enabled") }
     layer.setValue(windowServerAware, forKey: "windowServerAware")
     layer.setValue(MaxGlass.scale, forKey: "scale")
-    layer.setValue(groupName ?? "DewMaxGlass.\(UUID().uuidString)", forKey: "groupName")
+    layer.setValue("DewMaxGlass.\(UUID().uuidString)", forKey: "groupName")
     return layer
   }
 

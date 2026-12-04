@@ -100,15 +100,20 @@ final class MaxGlassProductTests: XCTestCase {
     XCTAssertEqual(rounded.regions(in: bounds), (strips ?? []) + corners)
   }
 
-  @MainActor func testPageCutoutSharesOneCapturePerGlassView() throws {
+  @MainActor func testPageCutoutKeepsCaptureGroupsOutOfThePageInterior() throws {
     guard !MaxGlassRecipe.drawsFlat, !MaxGlassSpatial.liveTrial else { throw XCTSkip("Live strip backdrops unavailable") }
     let bounds = CGRect(x: 0, y: 0, width: 600, height: 600)
     let cutout = MaxGlassCutout(page: CGRect(x: 9, y: 45, width: 582, height: 546), cornerRadius: 9)
     func regions(in view: MaxGlassView) -> [CALayer] {
       (view.layer?.sublayers ?? []).filter { !$0.isHidden && $0.frame != bounds }
     }
-    func groups(in view: MaxGlassView) -> Set<String> {
-      Set(regions(in: view).compactMap { $0.value(forKey: "groupName") as? String })
+    func groups(in view: MaxGlassView) throws -> [String: CGRect] {
+      var groups: [String: CGRect] = [:]
+      for layer in regions(in: view) {
+        let group = try XCTUnwrap(layer.value(forKey: "groupName") as? String)
+        groups[group] = (groups[group] ?? .null).union(layer.frame)
+      }
+      return groups
     }
     let view = MaxGlassView(frame: bounds)
     let otherView = MaxGlassView(frame: bounds)
@@ -116,10 +121,12 @@ final class MaxGlassProductTests: XCTestCase {
       glass.opaqueCutout = cutout
       glass.layoutSubtreeIfNeeded()
       XCTAssertEqual(regions(in: glass).map(\.frame), cutout.regions(in: bounds))
-      let group = try XCTUnwrap(groups(in: glass).first)
-      XCTAssertTrue(regions(in: glass).allSatisfy { ($0.value(forKey: "groupName") as? String) == group })
+      let pageInterior = cutout.page.insetBy(dx: 14, dy: 14)
+      for capture in try groups(in: glass).values {
+        XCTAssertTrue(capture.intersection(pageInterior).isEmpty, "Opposite strips must have separate capture groups")
+      }
     }
-    XCTAssertTrue(groups(in: view).isDisjoint(with: groups(in: otherView)))
+    XCTAssertTrue(try Set(groups(in: view).keys).isDisjoint(with: groups(in: otherView).keys))
 
     view.opaqueCutout = nil
     view.layoutSubtreeIfNeeded()

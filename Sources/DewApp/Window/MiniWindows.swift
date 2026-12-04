@@ -713,6 +713,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     }
     followPageTitle()
     matchTitlebarBackdrop()
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeSpaceDidChange),
+                                                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
   }
 
   @available(*, unavailable)
@@ -832,6 +834,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
     workspaceList?.dispose()
     keyKeeper.cancel()
     prompt.answer(false)
@@ -892,8 +895,17 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func windowDidChangeScreen(_ notification: Notification) { matchTitlebarBackdrop() }
   func windowDidEndLiveResize(_ notification: Notification) { matchTitlebarBackdrop() }
 
+  @objc private nonisolated func activeSpaceDidChange(_ notification: Notification) {
+    scheduleTitlebarBackdropMatch()
+  }
+
+  /// AppKit can replace its titlebar while propagating appearance or Space changes.
+  nonisolated func scheduleTitlebarBackdropMatch() {
+    DispatchQueue.main.async { [weak self] in self?.matchTitlebarBackdrop() }
+  }
+
   func matchTitlebarBackdrop() {
-    guard let window else { return }
+    guard let window, (window as? StaysClosedWindow)?.isClosed != true else { return }
     titlebarBackdrop.update(in: window, suppress: !state.isFullScreen && !window.styleMask.contains(.fullScreen))
   }
 
@@ -1039,6 +1051,11 @@ private final class MiniWindowEarlyContentView: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    (window?.windowController as? MiniWindowController)?.scheduleTitlebarBackdropMatch()
+  }
 
   static func pageRect(in size: CGSize, header: CGFloat) -> CGRect {
     let card = CGRect(x: 8, y: header, width: max(0, size.width - 16), height: max(0, size.height - header - 8))
