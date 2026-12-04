@@ -236,6 +236,7 @@ class SelectorTests(unittest.TestCase):
         self.write("docs/testing.md", "# Testing\nmore\n")
         self.write("Tests/E2E/tools/run.mjs", "// more\n")
         self.write("LICENSE", "Mozilla Public License\n")
+        self.write("NOTICE", "Copyright\n")
         self.write(".github/CODEOWNERS", "/LICENSE @someone\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))
 

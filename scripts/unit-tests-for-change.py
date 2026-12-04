@@ -141,7 +141,7 @@ NOTHING_COMPILES = (
     "docs/", "artifacts/", "Tests/E2E/", "Tests/Fixtures/", "scripts/",
     "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/", ".github/",
 )
-NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", ".gitignore")
+NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", "NOTICE", ".gitignore")
 
 
 def private_paths(path=Path(__file__).resolve().parent.parent / "Private/scripts/unit_test_paths.py"):

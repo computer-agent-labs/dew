@@ -1,84 +1,132 @@
-# Dew
+<p align="center">
+  <img src="docs/media/icon.png" width="112" alt="Dew's icon">
+</p>
+<h1 align="center">Dew</h1>
+<p align="center">
+  A web browser for macOS, built for agents to work in.<br>
+  Workspaces, two pages side by side, and agents that use your real tabs.
+</p>
+<p align="center">
+  <a href="https://dewbrowser.com/download/"><b>Download for Mac</b></a> ·
+  <a href="#install">Homebrew</a> ·
+  <a href="https://dewbrowser.com">Website</a> ·
+  <a href="https://github.com/computer-agent-labs/dew/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="#build">Build</a>
+</p>
+<p align="center">macOS 15 or later · Apple silicon · MPL-2.0</p>
 
-Dew is a web browser for macOS. Pages, workspaces (separate sets of pages) and Favorites (up to six pinned pages, shown
-as tiles) live in a sidebar, a command bar reaches everything from the keyboard, and Chrome extensions work out of the
-box. The engine is Chromium, embedded through the Chromium Embedded Framework (CEF); the app around it is native
-Swift 6, AppKit and Core Animation.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/dew-dark.webp">
+  <img src="docs/media/dew-light.webp" width="100%" alt="A Dew window over clouds, showing dewbrowser.com. The
+    sidebar has three Favorites, the Home workspace's pages (Wikipedia's Aurora, the Swift book, swiftlang/swift on
+    GitHub, the Python tutorial, OpenStreetMap) and an open Reading folder.">
+</picture>
 
-Dew runs on macOS 15 or later, on Apple silicon. Download it from [dewbrowser.com](https://dewbrowser.com/download/),
-or install it with Homebrew:
+## Features
 
-```
+- **Built for agents:** turn on **Let agents control Dew**, and Claude Code, Codex, Cursor or your own scripts drive
+  Dew through the `dew` command. They work in your real pages, tabs and sign-ins: open and read pages, click, type, run
+  JavaScript, check the console and network, and take screenshots.
+- **You stay in control:** Dew asks you once for each site before an agent acts on it. A marker and the agent's pointer
+  show where it's working, and Stop in the menu bar's Agents panel halts it. When you start using a page, the agent
+  waits until you hand it back, and it can stop to ask you a question.
+
+For everyday browsing:
+
+- **Workspaces:** one per project or part of your life, each with its own pages, Favorites and, if you like, its own
+  profile (cookies and sign-ins).
+- **Side Page:** open a second page next to the one you're on, and drag the divider between them.
+- **Lazy Search:** one field for open pages, history, commands and settings, and a site's own search (type its
+  keyword, then <kbd>Tab</kbd>).
+- **Mini-window:** a link from another app opens in a small window over what you're doing. Waypoints send a site's
+  links straight to the workspace you choose.
+- **Two engines:** Chromium, through the Chromium Embedded Framework (CEF), shows the web. Protected video that won't
+  play in Dew's Chromium build plays in a WebKit page instead, with Apple's FairPlay.
+- **Extensions and import:** Chrome extensions from the Chrome Web Store, and your pages, passwords and history from
+  Safari, Chrome, Arc, Firefox and a dozen others.
+
+## Coming soon
+
+Dew for Windows and Linux is on its way.
+
+## Install
+
+### [Download Dew for Mac](https://dewbrowser.com/download/)
+
+macOS 15 or later on Apple silicon. Dew keeps itself up to date.
+
+Or install with Homebrew:
+
+```sh
 brew install computer-agent-labs/tap/dew
 ```
 
-For nightly builds, `brew install computer-agent-labs/tap/dew@nightly`. Either way, Dew updates itself after that.
+Nightly builds: `brew install computer-agent-labs/tap/dew@nightly`
 
-## Status
+## The `dew` command
 
-Dew is under active development. `main` moves quickly, and data formats, settings and features change as it does.
+In Settings › AI (Settings › Advanced in a build from this source), turn on **Let agents control Dew**, press
+**Manage**, then **Install**. Or, from a terminal:
+
+```sh
+/Applications/Dew.app/Contents/Helpers/dew install
+```
+
+Then:
+
+```sh
+dew open rust-lang.org --wait
+dew elements
+dew click @1
+dew screenshot rust.png
+```
+
+`dew elements` lists the links, buttons and fields on the page, each with a ref such as `@1` for `click` and `type`.
+`dew connect` adds the skill that teaches Claude Code, Codex and other agents to use `dew`, and `dew help` shows the
+rest.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/dew-cli-dark.webp">
+  <img src="docs/media/dew-cli-light.webp" width="100%" alt="A terminal running dew commands beside a Dew window,
+    where the agent's marker and click show on rust-lang.org.">
+</picture>
+
+## What's in this repository
+
+This repository is the whole browser, apart from Dew's AI features: those are only in the app from dewbrowser.com,
+so a build from this source has none of them.
+
+A build from this source also names no Dew server, so it has no account or sync, checks for no updates and sends no
+usage statistics. The [privacy policy](https://dewbrowser.com/privacy) covers the app from dewbrowser.com.
 
 ## Build
 
-You need Xcode 27, Homebrew, Node.js (for the stand-in Dew server that development builds sign in to, and for the
-end-to-end, or E2E, tests that drive the running app), and a few GB of disk for CEF.
+You need a Mac with Apple silicon, Xcode 27, Homebrew, Node.js and a few GB of disk.
 
-```
-make          # installs xcodegen, cmake and ninja if missing, fetches CEF, builds the Debug app
-make try      # opens the build with its own data folder (profile) and the stand-in server
-```
-
-The app lands in `build/DerivedData/Build/Products/Debug/Dew.app`. After the first `make`, `make build` rebuilds it
-and `make test` runs the unit tests your change can break.
-
-`make` fetches the engine a Dew release shipped, with Dew's Chromium patches, once one is published here. None is yet
-(`Config/public-engine` is empty), so today `make` fetches CEF's own build, without Dew's patches: the app runs, but
-some features don't work or behave differently.
-[`HACKING.md`](HACKING.md) says which engine you get and how to build your own, and has the rest: the layout of the
-code, running the app and the tests.
-
-## The `dew` command line tool
-
-`dew` drives a running Dew from a terminal or a coding agent: pages, workspaces, commands, settings, typing and clicking
-in pages, and screenshots. Turn on Settings › AI › "Let agents control Dew", press Manage, then Install, or run
-`Dew.app/Contents/Helpers/dew install`, then:
-
-```
-dew open example.com --wait && dew elements && dew click @1 && dew screenshot
-dew help
+```sh
+make       # fetches CEF, builds the Debug app
+make try   # opens it with its own profile and a stand-in server
 ```
 
-`dew elements` lists the links, buttons and fields on the page, each with a ref such as `@1` that `click` and `type`
-take.
+`make` downloads the engine a Dew release shipped, with Dew's Chromium patches, once one is published here. None is
+yet, so today it downloads CEF's own build, without Dew's patches: the app runs, but some features don't work or behave
+differently. [`HACKING.md`](HACKING.md) says which engine you get and how to build your own, and has the rest: the
+code's layout, running the app and the tests.
 
 ## Contributing
 
-We take bug fixes: crashes, things that stopped working, slowdowns you can measure, and fixes for something visibly
-broken, with before and after screenshots. How Dew is meant to look and behave is ours to decide, so we decline pull
-requests that change its design. New features, integrations, new engine patches (changes to Chromium), architecture
-changes and new platforms are declined too unless a maintainer asked for them. Ideas go to
-[Discussions](https://github.com/computer-agent-labs/dew/discussions).
-[`CONTRIBUTING.md`](CONTRIBUTING.md) has the details, including how we handle code written with AI. Report security
-problems privately: [`SECURITY.md`](SECURITY.md).
+We take bug fixes, including fixes for something visibly broken. How Dew is meant to look and behave is ours to decide,
+so ideas about its design and features start in [Discussions](https://github.com/computer-agent-labs/dew/discussions).
+Report bugs in [Issues](https://github.com/computer-agent-labs/dew/issues), and security problems privately as
+[`SECURITY.md`](SECURITY.md) describes. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the details, including how we handle
+code written with AI.
+
+## Status
+
+Dew is under active development. `main` moves quickly, and data formats, settings and features change with it.
 
 ## Licence
 
-Dew is released under the Mozilla Public License 2.0 ([`LICENSE`](LICENSE)). You may use, change and share it, and ship
-it inside a larger work under other terms; changes to Dew's own files stay under the MPL, and whoever ships a build must
-make that source available. Dew's files carry no per-file header: this notice covers every one of them, as the MPL's
-Exhibit A, its standard notice, allows.
-
-> Copyright (c) 2026 Computer Agent Labs, Inc.
->
-> This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not
-> distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
-
-Dew includes and links software from others, each under its own licence: Chromium and CEF, Swift packages, and code
-and data listed in `Licenses/`. The app's Acknowledgements page (`dew://acknowledgements`) shows every notice; the
-build makes it with `scripts/generate-acknowledgements.py`.
-
-## Trademarks
-
-The name Dew and its icon are trademarks of Computer Agent Labs, Inc., and the Mozilla Public License grants no
-trademark rights. If you ship a fork, give it its own name and icon, and say it is unofficial.
-[`TRADEMARKS.md`](TRADEMARKS.md) has the details.
+Dew is under the [Mozilla Public License 2.0](LICENSE). The Dew name and icon are trademarks of Computer Agent Labs,
+Inc.; see [`TRADEMARKS.md`](TRADEMARKS.md) before you ship a fork.
