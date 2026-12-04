@@ -11,6 +11,7 @@ pixels, so no tile colour fringes the art. The glass wave keeps the colour it sh
 Run after an icon or a tile changes: `python3 scripts/dew-mark-art.py` (needs Pillow and numpy).
 """
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +61,14 @@ def art(tile_path, shape):
 
 
 def main():
+    # Checked before anything is written: a checkout without an icon's folder stops here, not halfway through.
+    missing = {}
+    for icon, (folder, _) in ICONS.items():
+        if not folder.is_dir():
+            missing.setdefault(folder.parent.relative_to(ROOT), []).append(icon)
+    if missing:
+        sys.exit("dew-mark-art: " + "; ".join(f"{where} is missing: the art of the {', '.join(icons)} icons isn't in this "
+                                             "checkout" for where, icons in missing.items()))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
     for icon, (folder, sun) in ICONS.items():
