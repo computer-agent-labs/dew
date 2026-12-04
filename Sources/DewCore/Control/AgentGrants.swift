@@ -241,7 +241,7 @@ public final class AgentGrantStore {
     self.now = now
     // Dew Agent's answers name it by its synced id (`LegacyNames.agentID`).
     if let file, let data = try? Data(contentsOf: file),
-       let saved = try? JSONDecoder().decode([AgentGrant].self, from: LegacyNames.renamed(json: data, [LegacyNames.agentID: AgentIdentity.dewAgent.key])) {
+       let saved = try? JSONDecoder().decode([AgentGrant].self, from: LegacyNames.renamed(json: data, [LegacyNames.agentID: AgentIdentity.dewAgentKey])) {
       grants = saved.filter { !$0.isUnboundAnswer }
       if grants.count != saved.count { save() }
     }
