@@ -23,8 +23,8 @@ make try      # opens it as this checkout's own instance (below)
 `make` runs three steps you can also run on their own:
 - `make bootstrap` (`scripts/bootstrap-cef.sh`): puts a CEF build in `ThirdParty/cef` (git-ignored) and builds
   `libcef_dll_wrapper.a`, the C++ library Dew's code calls CEF through. CEF, the Chromium Embedded Framework, is the
-  engine Dew shows pages with. Unless you've built one from source there, it downloads the pinned version, unpatched,
-  from CEF's download server.
+  engine Dew shows pages with. Unless you've built one from source there, it downloads the engine a Dew release
+  shipped, with Dew's patches (below).
 - `make gen`: runs XcodeGen (`xcodegen generate`), which writes `Dew.xcodeproj` from `project.yml`. The project isn't
   committed: change `project.yml`, never the project.
 - `make build`: `xcodebuild` into `build/DerivedData`, then a check that nothing in the app links SwiftUI.
@@ -34,10 +34,29 @@ make try      # opens it as this checkout's own instance (below)
 ### Dew's Chromium patches
 
 Dew carries a set of Chromium patches (one-tab browser windows, popups in the page, extension UI without Chrome's
-toolbar, downloads, passkeys and more), in `docs/engine-cef-patches/`. The unpatched CEF that `make` downloads doesn't
-have them. The app still runs, and Dew turns off or works around what a missing patch provides, but some features won't
-work or behave differently, and one is a crash: without patch 0001, a second tab that Chrome itself creates in a window
-(an extension's `chrome.tabs.create`, say) can crash the app. The app's log names the patches its CEF has at startup.
+toolbar, downloads, passkeys and more), in `docs/engine-cef-patches/`. `make bootstrap` picks one of three engines:
+
+- **Dew's release engine, by default.** The CEF build a Dew release shipped, with those patches, published as a release
+  of this repository. `Config/public-engine` pins it by its address and SHA-256 (a fingerprint of the file). Bootstrap
+  downloads it into `ThirdParty/downloads`, checks the SHA-256 and refuses the file if it doesn't match, then builds
+  `libcef_dll_wrapper.a` from the sources inside it. It is exactly the engine the app ships, with the video and audio
+  codecs below, without debug symbols.
+  An engine is published only once every patch in it is in this repository. A security fix can ship in the app before
+  its patch is made public, and until it is, the pin stays on the engine before it. So the pinned engine can be a little
+  behind the app, but never ahead of the patches you can read here. While `Config/public-engine` pins nothing, or pins
+  an engine for another CEF version than `scripts/bootstrap-cef.sh` builds with, bootstrap says so and takes CEF's own
+  build instead. No engine is published yet: `Config/public-engine` is empty, so today the default is CEF's own build
+  (next).
+- **CEF's own build:** `DEW_ENGINE=stock make bootstrap` (or `scripts/bootstrap-cef.sh --engine stock`) downloads CEF
+  as its project publishes it, from CEF's download server, without Dew's patches. The app still runs, and Dew turns off
+  or works around what a missing patch provides, but some features won't work or behave differently, and one is a
+  crash: without patch 0001, a second tab that Chrome itself creates in a window (an extension's `chrome.tabs.create`,
+  say) can crash the app.
+- **Your own build**, from source (below). Bootstrap prefers one in `ThirdParty/cef` over the download;
+  `scripts/bootstrap-cef.sh --dist DIR` takes one from anywhere else, and `--engine published` takes the pinned engine
+  even when you have your own.
+
+The app's log names the patches its CEF has at startup.
 
 `scripts/build-codec-cef.sh` builds CEF from source with the patches and with the video and audio codecs (H.264,
 AAC) that Chromium's own builds leave out. It needs about 100 GB of disk and several hours the first time. Later builds

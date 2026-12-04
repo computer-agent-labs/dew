@@ -1,0 +1,10 @@
+# The engine `make bootstrap` (scripts/bootstrap-cef.sh) downloads by default: the CEF binary distribution of an engine
+# a Dew release shipped, with Dew's Chromium patches, published as a release asset of this repository. Dew's release
+# process writes this file when it publishes an engine; bootstrap downloads that engine and checks its SHA-256 before
+# using it (HACKING.md, "Dew's Chromium patches"). An empty url pins nothing, and bootstrap then takes CEF's own build.
+url=
+sha256=
+dist=
+cef_version=
+uuid=
+patches=

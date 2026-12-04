@@ -31,9 +31,11 @@ make try      # opens the build with its own data folder (profile) and the stand
 The app lands in `build/DerivedData/Build/Products/Debug/Dew.app`. After the first `make`, `make build` rebuilds it
 and `make test` runs the unit tests your change can break.
 
-`make` fetches CEF as its project publishes it, without Dew's Chromium patches: some features are off or work
-differently, and an extension that opens tabs can crash the app. [`HACKING.md`](HACKING.md) says how to build CEF with
-them, and has the rest: the layout of the code, running the app and the tests.
+`make` fetches the engine a Dew release shipped, with Dew's Chromium patches, once one is published here. None is yet
+(`Config/public-engine` is empty), so today `make` fetches CEF's own build, without Dew's patches: the app runs, but
+some features don't work or behave differently.
+[`HACKING.md`](HACKING.md) says which engine you get and how to build your own, and has the rest: the layout of the
+code, running the app and the tests.
 
 ## The `dew` command line tool
 
