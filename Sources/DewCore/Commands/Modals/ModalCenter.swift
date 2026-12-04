@@ -244,6 +244,28 @@ public enum ModalLayout {
   }
 }
 
+/// Where Settings (`.accountPreferences`) sits in its window, counted from the window's top with the top bar in: its own
+/// height at `ModalLayout.topOffset` under the top bar. In a window too short for that, it moves up to `margin` under
+/// the top bar, then gets shorter, `margin` clear of the window's bottom (its page and its page list scroll inside), as
+/// its width gives way to a narrow window.
+public struct SettingsModalRoom: Equatable {
+  public static let margin: CGFloat = 20
+  public var top: CGFloat
+  public var height: CGFloat
+
+  public init(top: CGFloat, height: CGFloat) {
+    self.top = top
+    self.height = height
+  }
+
+  /// `height`: Settings' own (`PreferencesView.height`); `topBar`: what the modal layer adds above it.
+  public init(windowHeight: CGFloat, topBar: CGFloat, height: CGFloat) {
+    let fitted = min(height, max(0, windowHeight - topBar - 2 * Self.margin))
+    let placed = topBar + ModalLayout.topOffset(for: .accountPreferences(nil), windowHeight: windowHeight)
+    self.init(top: max(topBar + Self.margin, min(placed, windowHeight - Self.margin - fitted)), height: fitted)
+  }
+}
+
 /// The Workspaces sheet's size in its window: as wide and as tall as the window lets it, a margin all round (the sheet
 /// starts under the top bar), up to a width a strip of cards reads well at.
 public enum WorkspaceOverviewLayout {

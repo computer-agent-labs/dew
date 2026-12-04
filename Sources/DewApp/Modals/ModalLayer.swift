@@ -564,7 +564,7 @@ final class ModalLayer: NSView {
       : content is PreferencesView ? min(content.fittingSize.width, max(0, bounds.width - 40))
       : content is SizedModal || content is SyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480)
-    let height: CGFloat
+    var height: CGFloat
     if let search = content as? LazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
@@ -598,8 +598,16 @@ final class ModalLayer: NSView {
       placeAnswerAboveBar(over: nil, top: 0)
       return
     }
-    let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
+    var top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? SizedModal)?.extraTop(windowHeight: bounds.height) ?? 0)
+    if content is PreferencesView {
+      // Design exception S8: Settings is 620 pt tall and a short window can't hold it (measured: at 680 pt its bottom
+      // 88 pt were past the window's, its last rows out of reach), so there it moves up, then gets shorter
+      // (`SettingsModalRoom`) (2026-12-04).
+      let room = SettingsModalRoom(windowHeight: bounds.height, topBar: ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0, height: height)
+      top = room.top
+      height = room.height
+    }
     // In a box of a set height (auto-sync's 548; the screen share prompt's and ask-for-name's 350), a dialog card sits in
     // its middle (`.frame(width:height:)` centres it): the skinny card too, which sat ~30 pt high.
     let boxed = wide || content is PromptCard ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0

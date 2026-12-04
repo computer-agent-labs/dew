@@ -356,6 +356,23 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(ModalLayout.addsTopBarHeight(.spinner(.syncing)))
   }
 
+  /// Settings (620 pt) where it always was in a tall window; in a shorter one moved up, then shorter, 20 pt clear of the
+  /// top bar and of the window's bottom, down to the smallest window.
+  func testSettingsStaysInsideAShortWindow() {
+    let rows: [(window: CGFloat, topBar: CGFloat, expected: SettingsModalRoom, why: String)] = [
+      (1000, 46, SettingsModalRoom(top: 196, height: 620), "tall: 15 % under the top bar, its own height"),
+      (760, 46, SettingsModalRoom(top: 120, height: 620), "moved up to end 20 pt over the window's bottom"),
+      (680, 46, SettingsModalRoom(top: 66, height: 594), "20 pt under the top bar and shorter"),
+      (380, 46, SettingsModalRoom(top: 66, height: 294), "the smallest window"),
+      (680, 0, SettingsModalRoom(top: 40, height: 620), "no top bar: room for its full height"),
+    ]
+    for row in rows {
+      let room = SettingsModalRoom(windowHeight: row.window, topBar: row.topBar, height: 620)
+      XCTAssertEqual(room, row.expected, row.why)
+      XCTAssertLessThanOrEqual(room.top + room.height, row.window - SettingsModalRoom.margin, row.why)
+    }
+  }
+
   /// A sheet over Settings (`SettingsSheet`) takes Esc and the backdrop click first (`childClickOut`); Settings stays.
   /// Without one, both close Settings as before; a new presentation drops the hook.
   func testASheetOverSettingsTakesEscAndTheBackdropClickFirst() {

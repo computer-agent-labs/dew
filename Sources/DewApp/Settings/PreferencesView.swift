@@ -39,6 +39,8 @@ final class PreferencesView: NSView {
   /// card's inside below the field, so nothing shows past the card.
   private let listScroll = NSScrollView()
   private let listRows = ListRows()
+  /// The chosen page's row is brought into the list's sight at the next layout: on opening, and on a click.
+  private var revealsSelectedTab = true
   /// Settings' search: the list's field, at its top.
   private let search: PrefSearchField
   /// The held result, and the results page over the tab's while there's text.
@@ -250,6 +252,7 @@ final class PreferencesView: NSView {
   private func select(_ category: PreferencesCategory) {
     let left = selected
     selected = category
+    revealsSelectedTab = true
     // Leaving Tweaks with no tweak left takes its tab away.
     if left == .tweaks, category != .tweaks, !isAvailable(.tweaks) { makeTabs(accent: tabsState().accent) }
     showPage()
@@ -362,6 +365,13 @@ final class PreferencesView: NSView {
     let fits = rowsHeight <= area.height
     listRows.frame = CGRect(x: 0, y: 0, width: area.width, height: max(area.height, rowsHeight))
     listScroll.verticalScrollElasticity = fits ? .none : .automatic
+    // Settings opened on a page low in a list that scrolls (a short window, a large Text size): its row in sight, with
+    // the held row's glow room over it and the list's 4 pt under it.
+    if revealsSelectedTab, area.height > 0, let chosen = tabs.first(where: { $0.category.isSameTab(as: selected) }) {
+      revealsSelectedTab = false
+      let row = chosen.frame
+      listRows.scrollToVisible(CGRect(x: row.minX, y: row.minY - 8, width: row.width, height: row.height + 8 + 4))
+    }
     // The page side: its header (the name, the ✕), then the page under it.
     let left = list + Self.pageInset
     let pageWidth = max(0, bounds.width - left - Self.pageInset)

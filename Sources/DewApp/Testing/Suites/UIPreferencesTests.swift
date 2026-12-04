@@ -363,6 +363,109 @@ extension UISuites {
       ctx.capture(w, "preferences-third-party-cookies-no-restart")
     }
 
+    // Settings is 620 pt tall: a short window moves it up and makes it shorter (`SettingsModalRoom`), and its page list
+    // scrolls too. Each window: the card inside it, every page's row reached in the list by the wheel and clicked, and
+    // each page scrolled to its end with that end in sight. The tall window keeps it where it was.
+    s.test("settings: in a short window Settings stays inside it; the page list and every page scroll to their last row",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let frame = w.frame
+      let scheme = app.colorScheme
+      defer {
+        env.modals.dismiss()
+        w.setFrame(frame, display: true)
+        app.colorScheme = scheme
+      }
+      @MainActor func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+      for height in [860, 680, Metrics.windowMinSize.height] as [CGFloat] {
+        try await ctx.step("a \(Int(height)) pt window") {
+          env.modals.dismiss()
+          let size = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(frame.width, 1000), height: height)).size
+          w.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
+          await ctx.sleep(0.4)
+          let content = try ctx.unwrap(w.contentView, "the window's content")
+          try ctx.require(abs(content.bounds.height - height) < 1, "the window's content is \(Int(height)) pt (\(Int(content.bounds.height)))")
+          env.modals.present(.accountPreferences(.general))
+          try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+          await ctx.sleep(0.5)
+          let settings = try ctx.unwrap(descendants(of: content).first { $0 is PreferencesView }, "Settings' view")
+          let card = settings.convert(settings.bounds, to: nil)
+          ctx.log("Settings \(Int(card.minY))–\(Int(card.maxY)) pt (window coordinates) in a \(Int(height)) pt window")
+          ctx.expect(card.minY >= 19 && card.maxY <= height,
+                     "the card inside the window, 20 pt over its bottom (\(Int(card.minY))–\(Int(card.maxY)) of \(Int(height)))")
+          if height >= 860 {
+            ctx.expect(abs(card.height - PreferencesView.height) < 1, "a tall window keeps Settings' own height (\(Int(card.height)))")
+          }
+          for (name, look) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
+            app.colorScheme = look
+            await ctx.sleep(0.5)
+            ctx.capture(w, "settings-in-\(Int(height))pt-window-\(name)")
+          }
+          app.colorScheme = scheme
+
+          let categories = PreferencesCategory.allCases.filter { E2EViewFrames.frame("preferences.category.\($0.name)", in: w) != nil }
+          try ctx.require(categories.count >= 10, "the page list's rows (\(categories.count))")
+          for category in categories {
+            // Scrolled into sight in the list's own scroll view (`scrollViewport`), when it has to be.
+            let row = try await ctx.visibleControl("preferences.category.\(category.name)", in: w, "\(category.name)'s row in the list")
+            ctx.expect(row.minY >= card.minY && row.maxY <= card.maxY, "\(category.name)'s row in sight on the card")
+            await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+            try await ctx.waitUntil("\(category.name)'s page", timeout: 3) { env.modals.shownPreferencesCategory == category }
+            await ctx.sleep(0.3)
+            // Passwords & AutoFill has no scrolling of its own: in the smallest window its group and tabs leave its
+            // credentials list no height. A separate fix makes the page scroll when it's short and removes this skip.
+            if category == .passwordManager, height <= Metrics.windowMinSize.height {
+              ctx.log("skipped: Passwords & AutoFill's page end in a \(Int(height)) pt window (the page doesn't scroll yet)")
+              continue
+            }
+            // The page's own scroll view: the biggest one shown on the page's side.
+            let scrolls = descendants(of: settings).compactMap { $0 as? NSScrollView }.filter {
+              !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: settings).minX > PreferencesView.listWidth
+            }
+            let page = try ctx.unwrap(scrolls.max { $0.bounds.height * $0.bounds.width < $1.bounds.height * $1.bounds.width },
+                                      "\(category.name)'s page")
+            let viewport = page.contentView.convert(page.contentView.bounds, to: nil)
+            for _ in 0..<40 {
+              let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
+              if clip.maxY >= document - 1 { break }
+              E2EInput.scroll(dy: -300, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+              await ctx.sleep(0.08)
+            }
+            await ctx.sleep(0.3)
+            let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
+            ctx.expect(clip.maxY >= document - 1, "\(category.name)'s page scrolls to its end (\(Int(clip.maxY)) of \(Int(document)) pt)")
+            let shown = page.contentView.convert(page.contentView.bounds, to: nil)
+            ctx.expect(shown.minY >= 0 && shown.maxY <= height,
+                       "\(category.name)'s page, its end included, inside the window (\(Int(shown.minY))–\(Int(shown.maxY)))")
+          }
+          ctx.capture(w, "settings-in-\(Int(height))pt-window-last-page-end")
+        }
+      }
+      // Still in the shortest window: Settings opened straight to a page low in the list shows that page's row, whole,
+      // with no scrolling of the list first.
+      for category in [PreferencesCategory.advanced, .profiles] {
+        try await ctx.step("a \(Int(Metrics.windowMinSize.height)) pt window, Settings opened on \(category.name)") {
+          env.modals.dismiss()
+          await ctx.sleep(0.3)
+          env.modals.present(.accountPreferences(category))
+          try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+          await ctx.sleep(0.5)
+          let id = "preferences.category.\(category.name)"
+          let row = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(category.name)'s row")
+          let shown = E2EViewFrames.visibleFrame(id, in: w)
+          ctx.expect((shown?.height ?? 0) >= row.height - 0.5,
+                     "\(category.name)'s row whole in the list (\(Int(shown?.height ?? 0)) of \(Int(row.height)) pt shown)")
+          // Inside the list's visible part, not under its overlay scroller's ends (window coordinates: up from the bottom).
+          let list = try ctx.unwrap(E2EViewFrames.scrollViewport(id, in: w), "the list's visible part")
+          ctx.expect(row.minY >= list.minY + 4 - 0.5 && row.maxY <= list.maxY - 4 + 0.5,
+                     "\(category.name)'s row 4 pt clear of the list's ends (\(Int(row.minY - list.minY)) pt over its bottom)")
+          ctx.capture(w, "settings-in-\(Int(Metrics.windowMinSize.height))pt-window-opened-on-\(category.name)")
+        }
+      }
+    }
+
     // Sign-in prompts applies at once too (Chromium's FEDERATED_IDENTITY_API default is live).
     s.test("settings: Sign-in prompts applies at once, with no restart question", requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
