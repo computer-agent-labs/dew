@@ -3615,10 +3615,16 @@ final class TabRuntimeTests: XCTestCase {
       await withCheckedContinuation { hold.waiting = $0; signal.yield() }
     }
     // 800 MB over a 700 MB budget: ~205 MB to free.
-    let pass = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 2, 3]), budget: 700 << 20) }
+    // The stream ends with the pass, so a pass that never asks fails here instead of waiting for ever.
+    let pass = Task {
+      let result = await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 2, 3]), budget: 700 << 20)
+      signal.finish()
+      return result
+    }
     var askedIterator = asked.makeAsyncIterator()
-    _ = await askedIterator.next()   // the pass is waiting on b's renderers
-    XCTAssertNotNil(hold.waiting)
+    guard await askedIterator.next() != nil, hold.waiting != nil else {
+      return XCTFail("the pass never asked b's renderers")
+    }
     XCTAssertTrue(actions.makeFavorite(b))
     XCTAssertTrue(b.isFavorite)
     ahead.rendererProcessIDsGate = nil
