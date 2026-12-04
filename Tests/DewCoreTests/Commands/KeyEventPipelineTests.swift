@@ -2110,8 +2110,9 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(env.recentPages.isOpen, "no recent pages switcher from DevTools in its own window")
   }
 
-  /// In DevTools docked beside the page, every key is DevTools' but its own ⌥⌘I and ⌥⌘J, which Dew runs: passed on,
-  /// they'd reach the page's window, where the engine runs no Chrome command, so ⌥⌘I wouldn't close it.
+  /// In DevTools docked beside the page, Dew runs its ⌥⌘I and ⌥⌘J (passed on, they'd reach the page's window, where the
+  /// engine runs no Chrome command, so ⌥⌘I wouldn't close it), the keys that run before a page's typing (Classic's
+  /// Chrome-reserved ones, ⌃PgDn among them; Modern's few) and ⌘Q's hold-to-quit. Every other key is DevTools' first.
   func testDevToolsDockedBesideThePageKeepsItsOwnKeysForDew() throws {
     let docked = KeyboardFocusSnapshot(window: .main, responder: .devTools)
     let page = try XCTUnwrap(context.primaryTabID)
@@ -2131,8 +2132,22 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertTrue(env.recentPages.isOpen, "\(style) \(flags): the recent pages switcher")
         env.recentPages.cancel()
       }
+      // The other keys a page's typing doesn't keep either: Classic's ⌃PgDn (Chrome's next tab); Modern has none on it.
+      let controlPageDown = event(.keyDown, keyCode: 121, characters: "\u{F72D}", flags: [.control, .function])
+      if style == .classic {
+        XCTAssertEqual(pipeline.handleKeyDown(controlPageDown, snapshot: docked), .consume, "Classic ⌃PgDn")
+        XCTAssertEqual(env.lastExecutedCommandID, .nextPageInActive, "Classic ⌃PgDn: the next page")
+      } else {
+        XCTAssertEqual(pipeline.handleKeyDown(controlPageDown, snapshot: docked), .passThrough, "Modern ⌃PgDn is DevTools'")
+      }
+      XCTAssertEqual(pipeline.handleKeyDown(down("f", .command), snapshot: docked), .passThrough, "\(style): ⌘F is DevTools' search")
     }
     env.setMappingMode(mode)
+    // ⌘Q: the hold-to-quit card, as from a page; a quick press doesn't quit.
+    XCTAssertEqual(press("q", .command, docked).down, .consume)
+    XCTAssertEqual(env.modals.modal, .quitting)
+    XCTAssertEqual(terminated, 0)
+    env.modals.dismiss()
 
     // A mini-window's page: ⌥⌘I and ⌥⌘J work from the page and from DevTools docked in the mini-window, for that
     // page; D typed in its DevTools stays DevTools'.

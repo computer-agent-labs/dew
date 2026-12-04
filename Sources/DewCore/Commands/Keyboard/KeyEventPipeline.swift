@@ -181,9 +181,10 @@ public final class KeyEventPipeline {
     // 5. A key press ends a modifier long-press.
     longPressTimer.cancel()
 
-    // 6. No shortcuts while typing in DevTools, but DevTools' own ⌥⌘I and ⌥⌘J (their bound keys), and ⌃Tab and ⌃⇧Tab
-    // from DevTools docked in the main window. ⌥⌘I and ⌥⌘J inside DevTools docked beside the page close it (⌥⌘I) as in
-    // Chrome: passed on, DevTools leaves them to the page's window, where the engine runs no Chrome command.
+    // 6. No shortcuts while typing in DevTools, but DevTools' own ⌥⌘I and ⌥⌘J (their bound keys), and from DevTools
+    // docked beside the page the keys Chrome takes before it (as before a page's typing) and ⌘Q. ⌥⌘I and ⌥⌘J inside
+    // DevTools docked beside the page close it (⌥⌘I) as in Chrome: passed on, DevTools leaves them to the page's window,
+    // where the engine runs no Chrome command. Its other ⌘ keys reach Dew after it, when it passes on them.
     if snapshot.responder == .devTools {
       for id in [CommandID.showInspectorMain, .showConsoleMain] where env.shortcuts.shortcuts(for: id).contains(where: { bound in
         let key = env.shortcuts.keycap(bound)
@@ -192,12 +193,15 @@ public final class KeyEventPipeline {
         if !event.isARepeat { env.run(id, keyboardShortcut: true) }
         return consumed(event)
       }
-      // ⌃Tab and ⌃⇧Tab step through Recent Pages from DevTools as from a page being typed in, in both styles: Chrome
-      // switches tabs from DevTools too, and DevTools has no use for them. Its other keys stay its own.
+      // The keys that run before a page being typed in run before DevTools too (step 13): Chrome's reserved ones in
+      // Classic (⌃Tab, ⌘T, ⌘W, ⌃PgDn…), Modern's own few. Chrome takes them before DevTools, which binds none of them.
       let asPageTyping = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(.primary), editableFocused: true)
-      if let id = reservedCommand(event, keys: keys, snapshot: asPageTyping), Self.devToolsPageSwitching.contains(id) {
-        env.run(id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat)
-        return consumed(event)
+      if let dispatch = reservedDispatch(event, keys: keys, snapshot: asPageTyping) {
+        return dispatch
+      }
+      // ⌘Q: hold or double-tap, as from a page (step 7). The menu's Quit has no key for DevTools to pass it on to.
+      if Shortcut.quitsDew(flags, keyCharacter) {
+        return handleQuit(event)
       }
       // Modern (not in Focus): Esc twice within the double-Esc window gives the keyboard back to the page beside it and
       // leaves its field, so Space and Dew's single keys work again. One Esc is DevTools' alone (autocomplete, an edit,
@@ -405,9 +409,6 @@ public final class KeyEventPipeline {
     guard let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) else { return false }
     return handleUnconsumedKeyDown(event, snapshot: typing)
   }
-
-  /// Reserved commands DevTools' keyboard runs as a page's would (step 6): Recent Pages' ⌃Tab and ⌃⇧Tab.
-  static let devToolsPageSwitching: Set<CommandID> = [.recentPageNext, .recentPagePrevious]
 
   /// Keys a text field moves or deletes with, ⌘ held too (⌘← to the line's start, ⌘⌫ to delete to it): the field's.
   /// ←, →, ↓, ↑, ⌫, ⌦, Home, End, Page Up, Page Down.

@@ -26,7 +26,9 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
     /// own fields. Chrome's reserved shortcuts run before it, and a ⌘ key it leaves alone runs Dew's shortcut as one a
     /// page's field passed on (`KeyEventPipeline.handleFindFieldKeyDown`), as in Chrome's find bar.
     case findField
-    /// A DevTools (inspector) view: no shortcuts at all.
+    /// A DevTools (inspector) view: its keys are its own, but for those `KeyEventPipeline` step 6 runs before it (⌥⌘I,
+    /// ⌥⌘J; docked beside a page also the keys that run before a page's typing, and ⌘Q). A ⌘ key it passes on reaches
+    /// Dew's shortcuts after it.
     case devTools
     /// An extension popup hosted in the side panel.
     case extensionPopup

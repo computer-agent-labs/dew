@@ -723,7 +723,7 @@ extension UISuites {
     // ⌃Tab and ⌃⇧Tab step through Recent Pages from docked DevTools too, as Chrome switches tabs from it, in both styles:
     // DevTools has no use for them. Also once Dew has been behind another app (⌘Tab) and comes back: the keyboard returns
     // to DevTools, and the page switching has to work from there.
-    s.test("devtools dock: ⌃Tab and ⌃⇧Tab switch pages from docked DevTools, also after Dew comes back to the front",
+    s.test("devtools dock: ⌃Tab, ⌃⇧Tab and Classic's ⌃PgDn switch pages from docked DevTools, ⌘Q asks to hold, also after Dew comes back to the front",
            timeout: 120, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
       try requireDock(ctx)
       let (d, w, a, b) = try await page(ctx, "Dock recent pages", n: "dock12")
@@ -781,7 +781,33 @@ extension UISuites {
           try await switches("\(mode.title) ⌃⇧Tab", [.control, .shift])
         }
       }
+      // Classic's ⌃PgDn, Chrome's next tab: the next page in the sidebar, and ⌃PgUp from it comes back.
+      try await ctx.step("Classic: ⌃PgDn from docked DevTools") {
+        try await intoDevTools("Classic ⌃PgDn")
+        await E2EInput.press(.pageDown, modifiers: .control, in: w)
+        let went = await ctx.poll(timeout: 3, interval: 0.05) { d.e2eActiveTabID() == a["other"] }
+        ctx.expect(went, "Classic ⌃PgDn: the next page shows", "keyboard \(resolver.snapshot(for: w).responder)")
+        guard went else { return }
+        await E2EInput.press(.pageUp, modifiers: .control, in: w)
+        try await ctx.waitUntil("Classic ⌃PgUp from that page comes back", timeout: 3) { d.e2eActiveTabID() == a["page"] }
+        ctx.expect(DewEngineBootstrap.devToolsDockFrames(b)?.devTools != nil, "Classic ⌃PgDn: DevTools is still docked on the page")
+      }
       env.setMappingMode(savedMode)
+      // ⌘Q from docked DevTools: Dew's hold-to-quit card, as from a page. A quick press doesn't quit (never here:
+      // quitting is stubbed).
+      try await ctx.step("⌘Q from docked DevTools") {
+        let terminate = env.terminate
+        var quit = false
+        env.terminate = { quit = true }
+        defer { env.terminate = terminate }
+        try ctx.require(!env.settings.settings.blockAccidentalQuitProtection, "quit protection on")
+        try await intoDevTools("⌘Q")
+        await E2EInput.press("q", modifiers: .command, in: w)
+        let card = await ctx.poll(timeout: 0.8, interval: 0.02) { env.modals.modal == .quitting }
+        ctx.expect(card, "⌘Q: the hold-to-quit card shows", "keyboard \(resolver.snapshot(for: w).responder)")
+        try await ctx.waitUntil("⌘Q: the card goes once the hold time is up", timeout: 3) { env.modals.modal != .quitting }
+        ctx.expect(!quit, "⌘Q: a quick press doesn't quit")
+      }
       // As ⌘Tab: another app in front, then Dew again. Wherever the keyboard comes back (DevTools, or the page Dew puts
       // it on), ⌃Tab switches.
       try await ctx.step("Dew behind another app and back: ⌃Tab switches pages") {
