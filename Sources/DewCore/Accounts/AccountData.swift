@@ -45,8 +45,10 @@ public struct AccountDataFolders: Sendable {
   /// their own writes there (a downgrade), and it's no account's to open.
   public static let leftOverDirectoryName = "Left over"
   /// What stays in the root: the Mac's, not an account's. Everything else there is data from before accounts had their
-  /// own, moved into a folder at the first launch that divides it (`prepare`), and after that put aside in `Left over/`
-  /// at every launch. So anything Dew keeps in the root itself must be listed here.
+  /// own, moved into a folder at the first launch that divides it (`prepare`). After that, only what a build from before
+  /// accounts writes there (`preAccountItems`) is put aside in `Left over/` at each launch; anything else stays. Builds
+  /// before this rule put aside every item they didn't list here, a newer Dew's files too, so a new file of the Mac's
+  /// goes inside a folder older builds keep (`Accounts/`, as `DataFormatMarker` does) or is listed here.
   /// - The profile lock, the session token (automated runs and dev copies) and the Mac's settings (`--settings-in-profile`).
   /// - `dew` command line control, which is the Mac's whoever is signed in: the answers given to agents
   ///   (`agent-grants.json`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
@@ -67,6 +69,21 @@ public struct AccountDataFolders: Sendable {
   /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`, `AgentNoProject.folderName`), by name:
   /// a build without them still leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json", "Agent Chats"]
+  /// What a build from before accounts had their own (published until 2026-11-02) writes in the root: its database (as
+  /// Dew.sqlite, Dew.sqlite since), website data, icons and settings files. Written after the root was divided
+  /// (that build opened again), it's no account's: put aside in `Left over/`. Nothing else is: an item a newer Dew keeps
+  /// in the root, one this build doesn't know, stays where it is (`DataFormat`'s rule). `LegacyNames.migrate` runs first,
+  /// so an old name it renames is listed by its new one too (`DewAgent/` is `DewAgent/` by then, `LegacyNames.agentFiles`). The old session token's
+  /// file (`LegacyNames.tokenFile`, left beside `dew-account.token` when both are there) isn't listed: it's an older
+  /// build's sign-in, and that build reads it in the root.
+  public static let preAccountItems: Set<String> = {
+    let databases = ["Dew.sqlite", databaseFileName].flatMap { [$0, $0 + "-wal", $0 + "-shm", $0 + "-journal"] }
+    return Set(databases + [websiteDataDirectoryName, "Favicons", "WorkspaceIcons", "ExtensionIcons", "Backups", "Sessions",
+                            "DiagnosticReports", "Diagnostics", "onboarding.json", "commands.json", "extensions.json",
+                            "passwords.json", "hints.json", "suggestions.json", "legacy-cookie-import.json",
+                            "browser-import-report.json", "dew-agent-reads.json", "UnpackedExtensions", "Dew.lock"]
+               + LegacyNames.agentFiles.keys + LegacyNames.agentFiles.values)
+  }()
   /// The session token's file (`FileDewTokenStore`), for automated runs, other servers and copies with another bundle id.
   public static let tokenFileName = "dew-account.token"
   /// The sites each profile let use the camera or microphone once (`DewEngineCore mediaOriginsFile`).
@@ -82,6 +99,7 @@ public struct AccountDataFolders: Sendable {
   // MARK: The registry
 
   public struct Registry: Codable, Equatable, Sendable {
+    enum CodingKeys: String, CodingKey, CaseIterable { case version, folders, signedIn }
     public var version = 1
     public var folders: [Folder] = []
     /// The account this Mac is signed in to, with its session token's digest: the token in the store is that account's
@@ -138,9 +156,16 @@ public struct AccountDataFolders: Sendable {
     return try? JSONDecoder.accounts.decode(Registry.self, from: data)
   }
 
+  /// Keeps what the file holds that this build can't read (`KeptJSONFile`): a newer Dew's fields, its folders' too. A
+  /// registry this build couldn't read at all (a newer Dew's folder state) is set aside, not written over; `prepare`
+  /// rebuilt this one from the folders.
   public func save(_ registry: Registry) throws {
-    try FileManager.default.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
-    try JSONEncoder.accounts.encode(registry).write(to: registryURL, options: .atomic)
+    let folderKeys = Set(Folder.CodingKeys.allCases.map(\.rawValue))
+    try KeptJSONFile.save(registry, to: registryURL, knownKeys: Set(Registry.CodingKeys.allCases.map(\.rawValue)),
+                          encoder: .accounts, decoder: .accounts, nested: { stored, saving in
+      KeptJSONFile.keepUnknownKeys(inListAt: "folders", matchedBy: "name", knownKeys: folderKeys, stored: stored,
+                                   saving: &saving)
+    })
   }
 
   /// The session token's digest, as the registry keeps it (never the token).
@@ -431,10 +456,10 @@ public struct AccountDataFolders: Sendable {
     }
   }
 
-  /// What the root holds besides the Mac's own after its data was divided goes to `Left over/<date>/`, logged
-  /// (`keeping`: items still on their way to a folder).
+  /// What a build from before accounts wrote in the root after its data was divided (`preAccountItems`) goes to
+  /// `Left over/<date>/`, logged (`keeping`: items still on their way to a folder). Anything else stays.
   func setAsideLeftOvers(keeping: Set<String> = []) {
-    let items = legacyItems().filter { !keeping.contains($0.lastPathComponent) }
+    let items = legacyItems().filter { Self.preAccountItems.contains($0.lastPathComponent) && !keeping.contains($0.lastPathComponent) }
     guard !items.isEmpty else { return }
     let fm = FileManager.default
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -611,7 +636,7 @@ public struct AccountDataFolders: Sendable {
 }
 
 extension AccountDataFolders.Folder {
-  enum CodingKeys: String, CodingKey { case name, accountID, email, fromBeforeAccounts, state, created, claimed, openedForSession, unmovedItems }
+  enum CodingKeys: String, CodingKey, CaseIterable { case name, accountID, email, fromBeforeAccounts, state, created, claimed, openedForSession, unmovedItems }
 
   /// Fields a registry from an earlier build doesn't have take their defaults.
   public init(from decoder: any Decoder) throws {

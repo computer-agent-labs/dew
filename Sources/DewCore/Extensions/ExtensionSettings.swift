@@ -46,7 +46,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
 
   public init() {}
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
     case passwordDefaultAsked
@@ -62,12 +62,12 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     defaultAdBlocker = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn)
     knownIDs = try c.decodeIfPresent([String].self, forKey: .knownIDs) ?? []
     pendingDefaults = try c.decodeIfPresent([String: String].self, forKey: .pendingDefaults) ?? [:]
-    account = (try? c.decodeIfPresent([String: SyncedExtension].self, forKey: .account)) ?? [:]
-    removedHere = (try? c.decodeIfPresent([String].self, forKey: .removedHere)) ?? []
-    pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
-    pinStamps = (try? c.decodeIfPresent([String: Int].self, forKey: .pinStamps)) ?? [:]
-    agentDebugIDs = (try? c.decodeIfPresent([String].self, forKey: .agentDebugIDs)) ?? []
-    passwordDefaultAsked = (try? c.decodeIfPresent([String].self, forKey: .passwordDefaultAsked)) ?? []
+    account = c.lenient([String: SyncedExtension].self, forKey: .account, in: decoder) ?? [:]
+    removedHere = c.lenient([String].self, forKey: .removedHere, in: decoder) ?? []
+    pendingUninstalls = c.lenient([String].self, forKey: .pendingUninstalls, in: decoder) ?? []
+    pinStamps = c.lenient([String: Int].self, forKey: .pinStamps, in: decoder) ?? [:]
+    agentDebugIDs = c.lenient([String].self, forKey: .agentDebugIDs, in: decoder) ?? []
+    passwordDefaultAsked = c.lenient([String].self, forKey: .passwordDefaultAsked, in: decoder) ?? []
   }
 }
 
@@ -84,10 +84,9 @@ public struct JSONFileExtensionSettingsPersistence: ExtensionSettingsPersistence
     guard let data = try? Data(contentsOf: url) else { return nil }
     return try? JSONDecoder().decode(ExtensionSettings.self, from: data)
   }
+  /// Keeps what the file holds that this build can't read (a newer Dew's settings, `KeptJSONFile`).
   public func save(_ settings: ExtensionSettings) {
-    guard let data = try? JSONEncoder().encode(settings) else { return }
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? data.write(to: url, options: .atomic)
+    try? KeptJSONFile.save(settings, to: url, knownKeys: Set(ExtensionSettings.CodingKeys.allCases.map(\.rawValue)))
   }
 }
 

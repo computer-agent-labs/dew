@@ -103,7 +103,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     }
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
@@ -114,26 +114,26 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let d = CommandSettings()
-    shortcutMappingMode = (try? c.decodeIfPresent(ShortcutMappingMode.self, forKey: .shortcutMappingMode)) ?? d.shortcutMappingMode
-    enableSingleKeyShortcuts = (try? c.decodeIfPresent(Bool.self, forKey: .enableSingleKeyShortcuts)) ?? d.enableSingleKeyShortcuts
-    mergeEnterAndExitFocusMode = (try? c.decodeIfPresent(Bool.self, forKey: .mergeEnterAndExitFocusMode)) ?? d.mergeEnterAndExitFocusMode
-    shortcutPreference = (try? c.decodeIfPresent(ShortcutModePreference.self, forKey: .shortcutPreference)) ?? d.shortcutPreference
-    overrideModifier = (try? c.decodeIfPresent(OverrideModifier.self, forKey: .overrideModifier)) ?? d.overrideModifier
-    blockAccidentalQuitProtection = (try? c.decodeIfPresent(Bool.self, forKey: .blockAccidentalQuitProtection)) ?? d.blockAccidentalQuitProtection
-    preferredSearchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .preferredSearchEngine)) ?? d.preferredSearchEngine
-    allowBlurBehindModals = (try? c.decodeIfPresent(Bool.self, forKey: .allowBlurBehindModals)) ?? d.allowBlurBehindModals
-    expertMode = (try? c.decodeIfPresent(Bool.self, forKey: .expertMode)) ?? d.expertMode
-    remappedCommands = Self.currentIDs((try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands)
-    shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
-    pageKeptShortcutToastDay = try? c.decodeIfPresent(String.self, forKey: .pageKeptShortcutToastDay)
-    pageKeptShortcutToastKeys = (try? c.decodeIfPresent([String].self, forKey: .pageKeptShortcutToastKeys)) ?? []
-    searchFromAnyApp = (try? c.decodeIfPresent(Bool.self, forKey: .searchFromAnyApp)) ?? d.searchFromAnyApp
+    shortcutMappingMode = c.lenient(ShortcutMappingMode.self, forKey: .shortcutMappingMode, in: decoder) ?? d.shortcutMappingMode
+    enableSingleKeyShortcuts = c.lenient(Bool.self, forKey: .enableSingleKeyShortcuts, in: decoder) ?? d.enableSingleKeyShortcuts
+    mergeEnterAndExitFocusMode = c.lenient(Bool.self, forKey: .mergeEnterAndExitFocusMode, in: decoder) ?? d.mergeEnterAndExitFocusMode
+    shortcutPreference = c.lenient(ShortcutModePreference.self, forKey: .shortcutPreference, in: decoder) ?? d.shortcutPreference
+    overrideModifier = c.lenient(OverrideModifier.self, forKey: .overrideModifier, in: decoder) ?? d.overrideModifier
+    blockAccidentalQuitProtection = c.lenient(Bool.self, forKey: .blockAccidentalQuitProtection, in: decoder) ?? d.blockAccidentalQuitProtection
+    preferredSearchEngine = c.lenient(SearchEngine.self, forKey: .preferredSearchEngine, in: decoder) ?? d.preferredSearchEngine
+    allowBlurBehindModals = c.lenient(Bool.self, forKey: .allowBlurBehindModals, in: decoder) ?? d.allowBlurBehindModals
+    expertMode = c.lenient(Bool.self, forKey: .expertMode, in: decoder) ?? d.expertMode
+    remappedCommands = Self.currentIDs(c.lenient([String: [Shortcut]].self, forKey: .remappedCommands, in: decoder) ?? d.remappedCommands)
+    shortcutsDisabledToastDay = c.lenient(String.self, forKey: .shortcutsDisabledToastDay, in: decoder)
+    pageKeptShortcutToastDay = c.lenient(String.self, forKey: .pageKeptShortcutToastDay, in: decoder)
+    pageKeptShortcutToastKeys = c.lenient([String].self, forKey: .pageKeptShortcutToastKeys, in: decoder) ?? []
+    searchFromAnyApp = c.lenient(Bool.self, forKey: .searchFromAnyApp, in: decoder) ?? d.searchFromAnyApp
     // Saved before the mark existed: the file is written once anything changes (the "Shortcuts disabled" toast's day
     // included), so it's untouched while what syncs is still a new profile's.
-    untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
-    siteSearchShortcuts = (try? c.decodeIfPresent([String: String].self, forKey: .siteSearchShortcuts)) ?? d.siteSearchShortcuts
-    siteSearchOff = (try? c.decodeIfPresent(Set<String>.self, forKey: .siteSearchOff)) ?? d.siteSearchOff
-    keysSavedSinceAnywhere = (try? c.decodeIfPresent(Set<String>.self, forKey: .keysSavedSinceAnywhere)) ?? []
+    untouched = c.lenient(Bool.self, forKey: .untouched, in: decoder) ?? sameForAccount(as: d)
+    siteSearchShortcuts = c.lenient([String: String].self, forKey: .siteSearchShortcuts, in: decoder) ?? d.siteSearchShortcuts
+    siteSearchOff = c.lenient(Set<String>.self, forKey: .siteSearchOff, in: decoder) ?? d.siteSearchOff
+    keysSavedSinceAnywhere = c.lenient(Set<String>.self, forKey: .keysSavedSinceAnywhere, in: decoder) ?? []
   }
 }
 
@@ -159,9 +159,9 @@ public final class JSONFileSettingsPersistence: CommandSettingsPersistence, @unc
     lock.lock(); defer { lock.unlock() }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    guard let data = try? encoder.encode(settings) else { return }
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? data.write(to: url, options: .atomic)
+    // Keeps what the file holds that this build can't read (a newer Dew's settings or values, `KeptJSONFile`).
+    try? KeptJSONFile.save(settings, to: url, knownKeys: Set(CommandSettings.CodingKeys.allCases.map(\.rawValue)),
+                           encoder: encoder)
   }
 }
 

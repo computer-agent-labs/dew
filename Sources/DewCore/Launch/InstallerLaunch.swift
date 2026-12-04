@@ -29,7 +29,7 @@ public enum InstallerLaunch {
     /// this launch's links and files, and quit. No prompt.
     case handOff(to: String, running: Bool)
     /// A newer build is installed and isn't open: ask whether to open it or keep using this copy (someone may want the
-    /// older one on purpose).
+    /// older one on purpose). Only when this copy could open the data (`withoutChoice`).
     case askNewer(installed: String)
     /// An older build, or none: offer to copy this one to `to` (replacing the older copy there when `replacing`),
     /// then reopen from there.
@@ -72,6 +72,14 @@ public enum InstallerLaunch {
     // Something else is there (another app with Dew's name, or Dew under another bundle id): never replaced.
     if installed.contains(where: { standardized($0.path) == standardized(moveDestination) }) { return .runHere }
     return .offerMove(to: moveDestination, replacing: false)
+  }
+
+  /// `outcome`, unless it would ask about a newer copy while this one can't open the data (a newer Dew's engine or data
+  /// format moved it on, `NewerEngineGuard`): "Use this one" would only end in "Your data needs a newer version of Dew",
+  /// so the newer copy opens without a question, as a handoff.
+  public static func withoutChoice(_ outcome: Outcome, thisCopyCanOpenData: () -> Bool) -> Outcome {
+    guard case let .askNewer(path) = outcome, !thisCopyCanOpenData() else { return outcome }
+    return .handOff(to: path, running: false)
   }
 
   /// A mounted volume, as the eject check sees it.

@@ -50,6 +50,11 @@ public struct AppDatabase: Sendable {
     try AppDatabase(DatabaseQueue(configuration: Configuration()))
   }
 
+  /// Older Dews open this database after a newer one migrated it (GRDB skips migrations it doesn't know), so every
+  /// migration follows `DataFormat`'s rule: add, never rename or drop in place (keep the stored name and map it in
+  /// `CodingKeys`; add the new column first, drop the old one later). Each one is listed in `DataFormat`, as safe for
+  /// older builds or as a breaking change that raises the data format (`DataFormatTests` checks).
+  ///
   /// A migration that adds columns or changes values, and rebuilds no table, is registered with
   /// `foreignKeyChecks: .immediate`: the default (`.deferred`) checks every foreign key in the database
   /// (`PRAGMA foreign_key_check`) when it ends: a pass over all of history, before the first window of the launch after

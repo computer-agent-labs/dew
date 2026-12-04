@@ -68,7 +68,8 @@ final class AccountDataTests: XCTestCase {
 
   /// `dew` command line control keeps its files in the root, the Mac's whoever is signed in: neither the first division
   /// nor a later launch's sweep takes them (put in `Left over/`, the agents' "Always allow" answers would go with
-  /// them). Anything else the root gets is still put aside.
+  /// them). What a build from before accounts writes there is still put aside; an item this build doesn't know (a newer
+  /// Dew's) stays.
   func testTheCommandLineControlsFilesStayInTheRoot() throws {
     try writeLegacyProfile()
     let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName,
@@ -85,20 +86,27 @@ final class AccountDataTests: XCTestCase {
       XCTAssertEqual(read(name, in: root), "kept", "\(name) stays in the root at the first division")
       XCTAssertNil(read(name, in: data.folder), "and isn't the account's")
     }
-    // Later launches: the files Dew writes there again stay; a stray item goes to `Left over/`.
+    // Later launches: the files Dew writes there again stay, and so does an item this build doesn't know; what a build
+    // from before accounts wrote there goes to `Left over/`.
     try write(AgentGrantStore.fileName, "always allow")
-    try write("stray.txt")
+    try write("newer-dew.json", "a newer Dew's")
+    try write("hints.json", "from before accounts")
+    try write("DewAgent/memory.md", "from before accounts, renamed at launch")
+    try write("Dew.lock", "")
+    try write(LegacyNames.tokenFile, "an older build's sign-in")
     _ = try launch(nil)
     _ = try launch(nil)
     XCTAssertEqual(read(AgentGrantStore.fileName, in: root), "always allow")
     XCTAssertEqual(read(DewWire.catalogueFileName, in: root), "kept")
     XCTAssertEqual(read(DewWire.socketName, in: root), "kept")
     for item in extraItems { XCTAssertEqual(read(item, in: root), "kept", "\(item) stays where Dew's own build looks for it") }
-    XCTAssertNil(read("stray.txt", in: root), "anything else is still put aside")
+    XCTAssertEqual(read("newer-dew.json", in: root), "a newer Dew's", "an item this build doesn't know stays")
+    XCTAssertNil(read("hints.json", in: root), "an older build's file is put aside")
+    XCTAssertEqual(read(LegacyNames.tokenFile, in: root), "an older build's sign-in", "its token stays, for it to read")
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName),
                                            includingPropertiesForKeys: nil)
-    XCTAssertEqual(aside.count, 1, "one Left over folder, for the stray item only")
-    XCTAssertEqual(try fm.contentsOfDirectory(atPath: aside[0].path), ["stray.txt"])
+    XCTAssertEqual(aside.count, 1, "one Left over folder, for the older build's files only")
+    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: aside[0].path)), ["hints.json", "DewAgent", "Dew.lock"])
   }
 
   /// The newer-engine data guard's marker is the Mac's: neither the first division nor a later launch's sweep takes it,
@@ -116,6 +124,48 @@ final class AccountDataTests: XCTestCase {
                    "nothing put aside")
     XCTAssertEqual(EngineDataMarker.decide(markerData: EngineDataMarker.read(in: root), engineMajor: 156),
                    .refuse(dataMajor: 158, engineMajor: 156))
+  }
+
+  /// The data format's marker is in `Accounts/`, which every build since accounts got folders keeps and reads only folders
+  /// in: no launch's sweep takes it, and it's no account's folder.
+  func testTheDataFormatMarkerStaysInAccounts() throws {
+    try writeLegacyProfile()
+    _ = try launch(nil)
+    let marker = DataFormatMarker(dataFormat: 9, raisedByBuild: 900)
+    XCTAssertEqual(marker.raise(inAccounts: folders.accountsDirectory), .raised)
+    let before = folders.loadRegistry()?.folders.map(\.name)
+    _ = try launch(nil)
+    _ = try launch(nil)
+    XCTAssertEqual(DataFormatMarker.decide(markerData: DataFormatMarker.read(dataRoot: root), current: 1), .refuse(marker))
+    XCTAssertEqual(folders.loadRegistry()?.folders.map(\.name), before, "not taken for an account's folder")
+  }
+
+  /// The registry saved by an older Dew keeps what a newer one wrote in it; one it can't read at all is set aside.
+  func testTheRegistryKeepsWhatANewerDewWroteInIt() throws {
+    try writeLegacyProfile()
+    let data = try launch(nil)
+    let url = folders.registryURL
+    func object() throws -> [String: JSONValue] { try XCTUnwrap(JSONValue.decode(Data(contentsOf: url))?.object) }
+    var stored = try object()
+    stored["newerKey"] = "kept"
+    var list = try XCTUnwrap(stored["folders"]?.array)
+    var first = try XCTUnwrap(list[0].object)
+    first["newerFolderKey"] = 1
+    list[0] = .object(first)
+    stored["folders"] = .array(list)
+    try JSONEncoder().encode(JSONValue.object(stored)).write(to: url)
+    _ = try launch(nil)
+    let registry = try XCTUnwrap(folders.loadRegistry())
+    try folders.save(registry)
+    XCTAssertEqual(try object()["newerKey"], "kept")
+    XCTAssertEqual(try object()["folders"]?.array?.first?["newerFolderKey"], 1)
+    XCTAssertEqual(try object()["folders"]?.array?.first?["name"], .string(data.folderName))
+
+    try Data("not json".utf8).write(to: url)
+    try folders.save(registry)
+    let aside = try fm.contentsOfDirectory(atPath: folders.accountsDirectory.path).filter { $0.hasPrefix("accounts.json.unreadable-") }
+    XCTAssertEqual(aside.count, 1, "set aside, not written over")
+    XCTAssertEqual(folders.loadRegistry(), registry)
   }
 
   func testDataFromBeforeAccountsMovesIntoAFolderAndTheMacsFilesStay() throws {

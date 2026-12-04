@@ -51,6 +51,12 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         ctx.expect(EngineDataMarker.decide(markerData: data, engineMajor: major) == .start, "this build would start on its own marker")
         ctx.expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Left over/\(EngineDataMarker.fileName)").path),
                    "the marker wasn't put aside")
+        // The data format's marker, beside it (`NewerEngineGuard.raiseDataFormat`): in `Accounts/`, this build's format.
+        let format = try ctx.unwrap(DataFormatMarker.read(dataRoot: root).flatMap(DataFormatMarker.parse),
+                                    "Accounts/\(DataFormatMarker.fileName) holds a data format marker")
+        ctx.expectEqual(format.dataFormat, DataFormat.current, "DataFormat.json holds this build's data format")
+        ctx.expect(DataFormatMarker.decide(markerData: DataFormatMarker.read(dataRoot: root), current: DataFormat.current) == .start,
+                   "this build would start on its own data format")
 
         // The order (`NewerEngineGuard.markBeforeStart`): on this fresh root the marker was written before CefInitialize
         // made chromium.log (Chromium deletes the old one and opens a new one as it starts its logging). Equal or newer

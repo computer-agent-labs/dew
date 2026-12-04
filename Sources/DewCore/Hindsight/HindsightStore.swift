@@ -73,6 +73,8 @@ public struct HindsightDatabase: Sendable {
     [url, URL(fileURLWithPath: url.path + "-wal"), URL(fileURLWithPath: url.path + "-shm")]
   }
 
+  /// Every migration follows `DataFormat`'s rule (older Dews open this database after a newer one migrated it) and is
+  /// listed there, as safe for older builds or as a breaking change (`DataFormatTests` checks).
   static var migrator: DatabaseMigrator {
     var m = DatabaseMigrator()
     m.registerMigration("v1") { db in
@@ -253,8 +255,9 @@ public final class HindsightLink: @unchecked Sendable {
 
   /// Applies the forgets that waited in `file`, then deletes it (keeping any written while they were applied).
   public static func applyPending(in file: URL, to store: HindsightStore) async {
+    // A forget this build can't read (a newer Dew's kind) waits in the file for one that can (`KeptJSONFile`).
     guard let data = fileLock.withLock({ try? Data(contentsOf: file) }),
-          let pending = try? JSONDecoder().decode([Pending].self, from: data) else { return }
+          let pending = KeptJSONFile.decodeList(Pending.self, from: data) else { return }
     for forget in pending {
       switch forget {
       case let .range(from, until): _ = try? await store.forget(from: from, until: until)
@@ -262,27 +265,33 @@ public final class HindsightLink: @unchecked Sendable {
       }
     }
     fileLock.withLock {
-      let now = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? []
+      let now = (try? Data(contentsOf: file)).flatMap { KeptJSONFile.decodeList(Pending.self, from: $0) } ?? []
+      guard now.starts(with: pending) || now.isEmpty else { return }
       let rest = Array(now.dropFirst(pending.count))
-      if now.starts(with: pending), !rest.isEmpty, let data = try? JSONEncoder().encode(rest) {
-        try? data.write(to: file, options: [.atomic])
-      } else if now.starts(with: pending) || now.isEmpty {
+      let unread = (try? KeptJSONFile.keptEntries(Pending.self, at: file)) ?? []
+      if rest.isEmpty, unread.isEmpty {
         try? FileManager.default.removeItem(at: file)
+      } else {
+        try? KeptJSONFile.saveList(rest, to: file, permissions: 0o600)
       }
     }
   }
 
   private static let fileLock = NSLock()
 
-  /// A clear of everything replaces what was waiting: it takes all of it anyway.
+  /// A clear of everything replaces what was waiting: it takes all of it anyway, a newer Dew's too. Otherwise what was
+  /// waiting stays, the forgets this build can't read included (`KeptJSONFile`): a clear is never lost.
   static func append(_ forget: Pending, to file: URL) {
     fileLock.withLock {
-      var pending = forget.isEverything ? []
-        : (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? []
+      if forget.isEverything {
+        guard let data = try? JSONEncoder().encode([forget]) else { return }
+        try? data.write(to: file, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return
+      }
+      var pending = (try? Data(contentsOf: file)).flatMap { KeptJSONFile.decodeList(Pending.self, from: $0) } ?? []
       pending.append(forget)
-      guard let data = try? JSONEncoder().encode(pending) else { return }
-      try? data.write(to: file, options: [.atomic])
-      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+      try? KeptJSONFile.saveList(pending, to: file, permissions: 0o600)
     }
   }
 }

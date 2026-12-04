@@ -239,9 +239,9 @@ public final class AgentGrantStore {
     self.file = file
     self.isAlive = isAlive
     self.now = now
-    // Dew Agent's answers name it by its synced id (`LegacyNames.agentID`).
+    // A grant this build can't read (a newer Dew's kind or scope) is skipped here, and kept in the file (`save`).
     if let file, let data = try? Data(contentsOf: file),
-       let saved = try? JSONDecoder().decode([AgentGrant].self, from: LegacyNames.renamed(json: data, [LegacyNames.agentID: AgentIdentity.dewAgentKey])) {
+       let saved = KeptJSONFile.decodeList(AgentGrant.self, from: LegacyNames.renamed(json: data, Self.renamedNames)) {
       grants = saved.filter { !$0.isUnboundAnswer }
       if grants.count != saved.count { save() }
     }
@@ -277,18 +277,19 @@ public final class AgentGrantStore {
       grants.removeAll { $0.agentKey == grant.agentKey && $0.kind != .tools && !$0.allowed && (grant.session == nil || $0.session == session) }
     }
     grants.append(grant)
-    save()
+    save(withdrawing: grant.agentKey, site: grant.site)
   }
 
   public func remove(id: String) {
+    let removed = grants.filter { $0.id == id }
     grants.removeAll { $0.id == id }
-    save()
+    save(withdrawing: removed.first?.agentKey, site: removed.first?.site)
   }
 
   /// Revokes everything given to one agent.
   public func removeAll(agentKey: String) {
     grants.removeAll { $0.agentKey == agentKey }
-    save()
+    save(withdrawing: agentKey)
   }
 
   /// Answers no longer in force (the agent's process ended, a once ran out) go.
@@ -363,10 +364,21 @@ public final class AgentGrantStore {
     return false
   }
 
-  private func save() {
+  /// Dew Agent's answers name it by its synced id (`LegacyNames.agentID`).
+  nonisolated static let renamedNames = [LegacyNames.agentID: AgentIdentity.dewAgentKey]
+
+  /// The answers, then those in the file this build can't read (`KeptJSONFile`). Those are a newer Dew's, and kept
+  /// for it, but not past what the person said here since: an answer for `agentKey` (on `site`, when given) that this
+  /// build can't read goes with the one recorded or removed here, so access taken back here never comes back in a
+  /// newer Dew.
+  private func save(withdrawing agentKey: String? = nil, site: String? = nil) {
     guard let file else { return }
-    guard let data = try? JSONEncoder().encode(grants) else { return }
-    try? data.write(to: file, options: [.atomic])
-    chmod(file.path, 0o600)
+    let dropping: (JSONValue) -> Bool = { entry in
+      guard let agentKey, let stored = entry["agentKey"]?.string else { return false }
+      return (Self.renamedNames[stored] ?? stored) == agentKey && (site == nil || entry["site"]?.string == site)
+    }
+    do { try KeptJSONFile.saveList(grants, to: file, permissions: 0o600, dropping: dropping) } catch {
+      NSLog("Dew: agent grants not saved: %@", String(describing: error))
+    }
   }
 }

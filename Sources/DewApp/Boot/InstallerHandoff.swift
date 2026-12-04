@@ -6,7 +6,8 @@ import DiskArbitration
 /// runs from App Translocation. Sparkle can't update that copy, and it
 /// opens the same data as the Dew in Applications. `InstallerLaunch.decide` says what happens:
 /// - the same build in Applications: it opens, with this launch's links and files, and this copy quits. No prompt.
-/// - a newer build there: "A newer Dew is in Applications", Open newer Dew or Use this one.
+/// - a newer build there: "A newer Dew is in Applications", Open newer Dew or Use this one. When this copy can't open
+///   the data (a newer Dew's engine or data format moved it on, `NewerEngineGuard`), the newer one opens without asking.
 /// - an older build, or none: "Move Dew to Applications?", on every launch from there. Move copies this copy there
 ///   (replacing the older one), clears its quarantine and opens it; the disk image is ejected by the copy in
 ///   Applications.
@@ -66,9 +67,13 @@ enum InstallerHandoff {
 
     let installed = installedCopies(in: setup.applicationsFolders, bundleID: bundleID, name: app.lastPathComponent)
     let build = AppVersion.build()
-    let outcome = InstallerLaunch.decide(
+    let decided = InstallerLaunch.decide(
       appPath: app.path, onReadOnlyVolume: readOnly, bundleID: bundleID, build: build, installed: installed,
       moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path)
+    // A newer copy is offered only while this one could open the data: reads the two markers (`NewerEngineGuard`), and
+    // only for that question.
+    let launch = options
+    let outcome = InstallerLaunch.withoutChoice(decided) { !NewerEngineGuard.refusal(launch).refuses }
     NSLog("Dew: opened from the installer (%@, build %ld): %@", app.path, build ?? -1, String(describing: outcome))
     guard outcome != .runHere else { return }
 
@@ -437,10 +442,11 @@ enum InstallerHandoff {
 }
 
 /// A file, link or launch of this copy (the Apple Event macOS sends at launch: open application, open documents or get
-/// URL), caught while the installer check runs. Before `NSApp.run()` AppKit has no handler for it yet, so a modal alert
-/// would swallow it; `finish` removes these handlers and AppKit's own take over again.
+/// URL), caught while the installer check runs (and while the data guard's alert is up, `NewerEngineGuard.refuse`).
+/// Before `NSApp.run()` AppKit has no handler for it yet, so a modal alert would swallow it; `finish` removes these
+/// handlers and AppKit's own take over again.
 @MainActor
-private final class LaunchEvents: NSObject {
+final class LaunchEvents: NSObject {
   private(set) var urls: [URL] = []
   private var received = false
   private let started = Date()

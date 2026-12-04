@@ -209,7 +209,11 @@ MainActor.assumeIsolated {
   }
   // Data a newer Dew's engine upgraded (`EngineDataMarker`): an older build says so and quits before it touches anything
   // in the folder (its run record, the accounts' folders, the engine).
+  // Data a newer Dew moved to a newer format of its own (`DataFormat`) is checked in the same step, and one alert says so.
   NewerEngineGuard.checkBeforeStart(launchOptions)
+  // This build's data format goes into `Accounts/DataFormat.json` before anything below migrates the data (the names,
+  // the accounts' folders, the database), so an older Dew opened after it never runs on what it can't read.
+  NewerEngineGuard.raiseDataFormat(launchOptions)
   // In someone's own Dew the check loads the CEF framework (to read its version), so its time shows apart from the lock's.
   LaunchMarks.mark("main.engineGuardChecked")
   // Names an earlier build kept the token's file, the engine's files and the sign-in settings under: renamed before

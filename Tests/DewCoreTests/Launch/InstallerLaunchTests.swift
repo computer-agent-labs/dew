@@ -60,6 +60,24 @@ final class InstallerLaunchTests: XCTestCase {
                    "a build with no number (a local build) compares with nothing")
   }
 
+  /// A newer copy in Applications whose data this one can't open (a newer engine or data format): no "Use this one",
+  /// the newer copy opens instead. Every other outcome stays as `decide` gave it.
+  func testANewerCopyOpensWhenThisOneCantOpenTheData() {
+    let cases: [(String, InstallerLaunch.Outcome, Bool, InstallerLaunch.Outcome)] = [
+      ("data this copy can open: asked as before", .askNewer(installed: apps), true, .askNewer(installed: apps)),
+      ("data only the newer copy can open: it opens", .askNewer(installed: apps), false, .handOff(to: apps, running: false)),
+      ("a move still offers to replace, guard or not", .offerMove(to: apps, replacing: true), false,
+       .offerMove(to: apps, replacing: true)),
+      ("runs here", .runHere, false, .runHere),
+    ]
+    for (label, decided, canOpen, expected) in cases {
+      var checked = false
+      let outcome = InstallerLaunch.withoutChoice(decided) { checked = true; return canOpen }
+      XCTAssertEqual(outcome, expected, label)
+      if case .askNewer = decided {} else { XCTAssertFalse(checked, "\(label): the data isn't read for it") }
+    }
+  }
+
   func testOnlyDewsOwnInstallerImagesNothingRunsFromAreEjected() {
     typealias Volume = InstallerLaunch.Volume
     let volumes = [

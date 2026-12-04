@@ -22,6 +22,8 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
     self.dewAgentKept = dewAgentKept
   }
 
+  enum CodingKeys: String, CodingKey, CaseIterable { case importedPasswords, dewAgentNever, dewAgentAlways, dewAgentKept }
+
   /// A file from before a key existed reads with that key's default (a missing key isn't a broken file).
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,11 +66,12 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
     } ?? PasswordsSettings()
   }
 
+  /// Keeps what the file holds that this build can't read (a newer Dew's settings, `KeptJSONFile`).
   public func save(to url: URL) {
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    try? encoder.encode(self).write(to: url, options: .atomic)
+    try? KeptJSONFile.save(self, to: url, knownKeys: Set(CodingKeys.allCases.map(\.rawValue)), encoder: encoder,
+                           prepare: { LegacyNames.renamed(json: $0, LegacyNames.agentPasswordsKeys) })
   }
 }
 
@@ -140,17 +143,54 @@ public struct DewAgentSignInLog: Codable, Equatable, Sendable {
     if let new, let moved { uses[new.id] = moved }
   }
 
+  /// The uses this build can read: one it can't (a newer Dew's `How`) is skipped, never the whole log, and stays in the
+  /// file (`save`).
   public static func load(_ url: URL) -> DewAgentSignInLog {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    return (try? Data(contentsOf: url)).flatMap { try? decoder.decode(DewAgentSignInLog.self, from: $0) } ?? DewAgentSignInLog()
+    var log = DewAgentSignInLog()
+    guard let data = try? Data(contentsOf: url), let uses = JSONValue.decode(data)?["uses"]?.object else { return log }
+    for (id, entries) in uses {
+      let read = (entries.array ?? []).compactMap { KeptJSONFile.decodeEntry(Use.self, $0, decoder: fileDecoder) }
+      if !read.isEmpty { log.uses[id] = read }
+    }
+    return log
   }
 
+  /// Keeps what the file holds that this build can't read (`KeptJSONFile`): its other keys, and the uses it skipped,
+  /// after this build's for that login. A login this build read none of keeps its whole list: this build couldn't have
+  /// changed it.
   public func save(to url: URL) {
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     encoder.dateEncodingStrategy = .iso8601
-    try? encoder.encode(self).write(to: url, options: .atomic)
+    guard var object = (try? encoder.encode(self)).flatMap(JSONValue.decode)?.object else { return }
+    let disk = FileManager.default.fileExists(atPath: url.path) ? (try? Data(contentsOf: url)) : nil
+    if let disk {
+      guard let stored = JSONValue.decode(disk)?.object else {
+        KeptJSONFile.setAside(url)
+        try? KeptJSONFile.encoded(.object(object), like: encoder).write(to: url, options: .atomic)
+        return
+      }
+      for (key, value) in stored where key != "uses" { object[key] = value }
+      var uses = object["uses"]?.object ?? [:]
+      for (id, entries) in stored["uses"]?.object ?? [:] {
+        let all = entries.array ?? []
+        let unread = all.filter { KeptJSONFile.decodeEntry(Use.self, $0, decoder: Self.fileDecoder) == nil }
+        guard !unread.isEmpty else { continue }
+        if let mine = uses[id]?.array {
+          uses[id] = .array(mine + unread)
+        } else if unread.count == all.count {
+          uses[id] = .array(unread)
+        }
+      }
+      object["uses"] = .object(uses)
+    }
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? KeptJSONFile.encoded(.object(object), like: encoder).write(to: url, options: .atomic)
+  }
+
+  private static var fileDecoder: JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return decoder
   }
 }
