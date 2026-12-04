@@ -59,10 +59,12 @@ public enum ToastStackLayout {
 
 /// Relative time of download rows.
 public enum RelativeTimeCopy {
-  public static func string(for date: Date, now: Date = Date(), locale: Locale = .current) -> String {
+  /// `unitsStyle`: `.short` ("2 hr. ago", a list's quiet line) or `.full` ("2 hours ago", an answer's time).
+  public static func string(for date: Date, now: Date = Date(), locale: Locale = .current,
+                            unitsStyle: RelativeDateTimeFormatter.UnitsStyle = .short) -> String {
     if abs(date.timeIntervalSince(now)) < 60 { return "a few seconds ago" }
     let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .short
+    formatter.unitsStyle = unitsStyle
     formatter.locale = locale
     return formatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
   }

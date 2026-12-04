@@ -181,6 +181,10 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(RelativeTimeCopy.string(for: now.addingTimeInterval(-30), now: now), "a few seconds ago")
     let twoHours = RelativeTimeCopy.string(for: now.addingTimeInterval(-7200), now: now, locale: Locale(identifier: "en_US"))
     XCTAssertTrue(twoHours.contains("2 hr"), twoHours)
+    // An answer's time spells its unit out.
+    let full = RelativeTimeCopy.string(for: now.addingTimeInterval(-13 * 3600), now: now, locale: Locale(identifier: "en_US"),
+                                       unitsStyle: .full)
+    XCTAssertEqual(full, "13 hours ago")
   }
 
   // MARK: Prompts
