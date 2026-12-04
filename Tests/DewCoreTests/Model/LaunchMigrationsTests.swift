@@ -28,6 +28,8 @@ final class LaunchMigrationsTests: XCTestCase {
     let pool = try DatabasePool(path: url.path)
     try AppDatabase.migrator.migrate(pool, upTo: "v9-tips")
     let oldReport = #"{"version":1,"style":"multiSource"}"#
+    // The column's name before `v32-dew-agent-names` renamed it.
+    let reportColumn = LegacyNames.agentReportColumn
     try pool.write { db in
       try db.execute(sql: "INSERT INTO workspace (id, createdAt) VALUES (?, 0)", arguments: [workspaceID])
       for (folder, name) in [(folderA, "a"), (folderB, "b"), (folderC, "c")] {
@@ -45,9 +47,9 @@ final class LaunchMigrationsTests: XCTestCase {
       for (key, base) in records {
         try db.execute(sql: "INSERT INTO liveRecord (key, base) VALUES (?, ?)", arguments: [key, base])
       }
-      try db.execute(sql: "INSERT INTO tab (id, workspaceId, sortKey, title, createdAt, dewAgentReport) VALUES (?, ?, 0, 'Report page', 0, ?)",
+      try db.execute(sql: "INSERT INTO tab (id, workspaceId, sortKey, title, createdAt, \(reportColumn)) VALUES (?, ?, 0, 'Report page', 0, ?)",
                      arguments: [tabID, workspaceID, oldReport])
-      try db.execute(sql: "INSERT INTO applet (id, sortKey, title, createdAt, dewAgentReport) VALUES (?, 0, 'Report applet', 0, ?)",
+      try db.execute(sql: "INSERT INTO applet (id, sortKey, title, createdAt, \(reportColumn)) VALUES (?, 0, 'Report applet', 0, ?)",
                      arguments: [favoriteID, oldReport])
       try db.execute(sql: "INSERT INTO historyItem (url, title) VALUES ('https://example.com/', 'Example')")
       let item = db.lastInsertedRowID
@@ -119,7 +121,7 @@ final class LaunchMigrationsTests: XCTestCase {
       let applied = try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations")
       XCTAssertTrue(applied.contains("v10-locked-section"), "the one before it is kept")
       XCTAssertFalse(applied.contains("v11-dew-agent-reports-v1c"))
-      XCTAssertNotNil(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM tab"), "the pages' half was undone")
+      XCTAssertNotNil(try String.fetchOne(db, sql: "SELECT \(LegacyNames.agentReportColumn) FROM tab"), "the pages' half was undone")
       XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder WHERE locked"), ["a"])
       try db.execute(sql: "ALTER TABLE appletAside RENAME TO applet")
     }
