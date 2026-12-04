@@ -801,6 +801,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       later.add("commandLine") { [weak self, weak services] in
         if let services { self?.startCommandLineControl(services: services) }
         LaunchMarks.mark("after.commandLineStarted")
+        // Coding agents' runs a restart cut off carry on by themselves where they may (`AgentRuns.carryOnAfterRestart`).
+        if let self { AppExtras.commandLineStart?.commandLineStartedAfterShow(self) }
       }
       // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
       // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
@@ -2129,8 +2131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
     QuitMarks.mark("quit.windowsSaved")
-    // Dew Agent's runs going now come back as interrupted, with Continue (saved before the flush).
+    // Dew Agent's runs going now come back as interrupted, with Continue (saved before the flush); coding agents' runs:
+    // each one's record stamped with the quit, before they're stopped.
     if let services { AppExtras.core?.savingRunningChats(services) }
+    AppExtras.core?.savingRunsForQuit()
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushed")
     services?.stopFlightRecorder(quitting: true)
@@ -2321,6 +2325,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
     QuitMarks.mark("quit.commandLineStopped")
+    // A quit that came here without `applicationShouldTerminate` is still a quit, not a crash: agents' runs saved and
+    // stopped, a Connect T3 Code still waiting revoked, Send to Agent's crops deleted.
+    AppExtras.core?.savingRunsForQuit()
     AppExtras.core?.terminating(services)
     services?.runtime.comebacks.pictures.cleanUpSpillFolder()
     QuitMarks.mark("quit.cropsDeleted")
