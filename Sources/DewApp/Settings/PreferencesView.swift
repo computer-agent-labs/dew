@@ -528,6 +528,8 @@ final class PreferencesView: NSView {
       let host = DialogHost(card: card)
       ViewAnchors.tag(host, "preferences.sheet.signIn")
       view = host
+    case .card(let card, _):
+      view = DialogHost(card: card)
     }
     let replacing = sheetLayer
     if replacing == nil { settingsStill = SettingsSheetLayer.blurredStill(of: self, hiding: [glass]) }
@@ -608,6 +610,8 @@ final class PreferencesView: NSView {
     switch sheet.kind {
     case .panel, .signIn:
       close()
+    case .card(_, let holdsOpen):
+      if !holdsOpen() { close() }
     case .dialog(let operation):
       guard keyboardShortcut else { return }
       operation.buttons.last { $0.style == .cancelAction && $0.shortcutEnabled }?.action()

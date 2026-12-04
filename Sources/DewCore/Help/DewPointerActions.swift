@@ -236,6 +236,8 @@ public enum DewPointerActions {
           does: "Duplicate adds a second shortcut for that command.", keywords: "shortcut second another duplicate settings"),
     .init("profile-double-click", how: "Double-click a profile's name in Settings › Profiles",
           does: "Renames it.", keywords: "rename profile"),
+    .init("account-menu", how: "Right-click your name in Settings › Account",
+          does: "Change Name changes the name your Dew account goes by.", keywords: "account name change rename my name call me"),
     .init("theme-drag", how: "Drag in the theme picker",
           does: "Moves a colour's dot on the canvas, sets the intensity on the wave, turns the grain knob.",
           settings: ["theme"], keywords: "theme colour color picker grain intensity"),

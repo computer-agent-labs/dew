@@ -250,6 +250,15 @@ final class PromptCard: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Its buttons dimmed (off: no click, no key) or on again, after it shows: Change Name's while its save is on its way.
+  /// For a card whose buttons all start on.
+  func setButtonsEnabled(_ on: Bool) {
+    for case let button as ActionButton in buttons {
+      button.isEnabled = on
+      button.partsOpacity = on ? 1 : 0.5  // `StandardButtonStyle.disabledOpacity`, as a spec that's off
+    }
+  }
+
   /// The prompt's id is set on the card from outside, a container that isn't an element: each element in it carries the
   /// id (`AccessibilityFixes.identified`). Set by the prompts checked against the reference accessibility tree; the
   /// others keep their elements' own ids.

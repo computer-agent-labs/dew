@@ -934,23 +934,52 @@ enum CommandDialogs {
     }
   }
 
-  /// `AskForNameModalView`: the dialog with the name's field and, under it, why it couldn't be saved (callout, alert).
+  /// `AskForNameModalView`: a new account's "How should we call you?" (Done, Later).
   static func askForName(env: CommandEnvironment, app: AppState) -> NSView {
+    nameCard(app: app, name: "", text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account.",
+             save: "Done", cancel: "Later", modals: env.modals,
+             update: { [weak env] name in
+               guard let backend = env?.backend else { return }
+               try await backend.account.updateName(name)
+             },
+             close: { [weak env] in env?.modals.dismiss() })
+  }
+
+  /// "How should we call you?" with the name's field (`name` in it, all selected) and, under it, why it couldn't be saved
+  /// (callout, alert): a new account's (`askForName`) and Settings › Account's Change Name, over Settings. Return or
+  /// `save` saves a name with words in it (`update`, `PATCH /v1/me {name}`), then closes; the same name closes without
+  /// asking the server; an empty one does nothing. One save at a time, and `cancel` waits for it (a save that went out
+  /// can't be called back): its buttons dim while it's on its way, and `saving` tells the card's host, so Esc and a click
+  /// outside wait too.
+  static func nameCard(app: AppState, name: String, text: String, save: String, cancel: String, modals: ModalCenter?,
+                       update: @escaping @MainActor (String) async throws -> Void, close: @escaping @MainActor () -> Void,
+                       saving onSaving: (@MainActor (Bool) -> Void)? = nil) -> NSView {
     let field = ModalField(app: app, placeholder: "Name")
+    field.value = name
+    ViewAnchors.tag(field, "account.nameField")
     let errorLabel = WrapLabel(wrappingLabelWithString: "")
     errorLabel.font = .preferredFont(forTextStyle: .callout)
     errorLabel.textColor = .alert
     errorLabel.isHidden = true
     let stack = VerticalStack([field, errorLabel], spacing: 6)
     weak var card: NSView?
-    let save = { [weak env] in
-      guard let env, let backend = env.backend else { return }
-      let name = field.value
-      guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+    var saving = false
+    let setSaving = { (on: Bool) in
+      saving = on
+      (card as? PromptCard)?.setButtonsEnabled(!on)
+      onSaving?(on)
+    }
+    let original = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let submit = {
+      let typed = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !typed.isEmpty, !saving else { return }
+      guard typed != original else { return close() }
+      setSaving(true)
       Task { @MainActor in
+        defer { setSaving(false) }
         do {
-          try await backend.account.updateName(name)
-          env.modals.dismiss()
+          try await update(typed)
+          close()
         } catch {
           errorLabel.stringValue = DewAPIError.from(error).errorDescription ?? ""
           errorLabel.isHidden = false
@@ -960,12 +989,11 @@ enum CommandDialogs {
         }
       }
     }
-    field.onSubmit = save
-    let view = PromptCard(app: app, title: "How should we call you?", iconSpec: .symbol("hand.wave.fill"),
-                              text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account and in Dew Agent.",
-                              buttons: buttons([ModalButton(title: "Done", style: .mainAction) { save() },
-                                                ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }], modals: env.modals),
-                              content: stack, keyRowAlways: false, identifier: "modal.dialog")
+    field.onSubmit = submit
+    let view = PromptCard(app: app, title: "How should we call you?", iconSpec: .symbol("hand.wave.fill"), text: text,
+                          buttons: buttons([ModalButton(title: save, style: .mainAction) { submit() },
+                                            ModalButton(title: cancel, style: .cancelAction) { if !saving { close() } }], modals: modals),
+                          content: stack, keyRowAlways: false, identifier: "modal.dialog")
     card = view
     DispatchQueue.main.async { field.focus() }
     return view

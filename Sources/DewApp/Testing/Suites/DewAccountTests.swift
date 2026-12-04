@@ -7,6 +7,10 @@ import WebKit
 
 private enum Expect { case full, short, skipped }
 
+@MainActor private final class AccountMenuSeen {
+  var titles: [String]?
+}
+
 /// The Dew account against the mock server (`scripts/mock-dew`): sign-in flows (emailed code and link, Apple, Google),
 /// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
 /// SigmaOS profile over.
@@ -30,6 +34,67 @@ final class DewAccountSuites: E2ESuiteProvider {
       await ctx.sleep(0.1)
       stable = w.frame == last ? stable + 1 : 0
       last = w.frame
+    }
+  }
+
+  /// A right-click at `point` through the app's event queue, as a mouse gives it: the titles of the menu it opens (nil:
+  /// none in 2 s), closed again after 0.4 s. `capture`: the screen with the menu open, under that name, when screen
+  /// captures are on (a window's capture leaves menus out).
+  @MainActor
+  static func rightClickMenu(_ ctx: E2EContext, at point: NSPoint, in window: NSWindow, capture: String? = nil) async -> [String]? {
+    let seen = AccountMenuSeen()
+    let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+      guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+      nonisolated(unsafe) let tracked = menu
+      // The menu tracks in its own loop: a timer in the common modes still fires there.
+      RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          seen.titles = tracked.items.map { $0.isSeparatorItem ? "—" : $0.title }
+          if let capture, let screen = window.screen, E2ECapture.screenCaptureAllowed { _ = ctx.captureScreen(screen, capture) }
+          tracked.cancelTracking()
+        }
+      }, forMode: .common)
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    SyntheticInput.mouse(.rightMouseDown, at: point, in: window, post: true)
+    SyntheticInput.mouse(.rightMouseUp, at: point, in: window, post: true)
+    _ = await ctx.poll(timeout: 2) { seen.titles != nil }
+    await ctx.sleep(0.3)
+    return seen.titles
+  }
+
+  /// The menu a right-click at `point` (window coordinates) would show, from the window's frame view down: Settings and
+  /// the other modals sit beside the content view there (`UISuites.contextMenu` starts at the content view, under them).
+  @MainActor
+  static func contextMenu(at point: NSPoint, in window: NSWindow) -> NSMenu? {
+    guard let root = window.contentView?.superview ?? window.contentView,
+          let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+      return nil
+    }
+    var view = root.hitTest(point)
+    while let current = view {
+      if let menu = current.menu(for: event) { return menu }
+      view = current.superview
+    }
+    return nil
+  }
+
+  /// The view tagged `id` in `w` (the tag is a probe view inside it).
+  @MainActor
+  static func tagged(_ id: String, in w: NSWindow) -> NSView? {
+    E2EViewFrames.taggedView(id, in: w).map { $0.superview ?? $0 }
+  }
+
+  /// `name`-light and `name`-dark, the app's appearance set back after.
+  @MainActor
+  static func captureLightAndDark(_ ctx: E2EContext, _ w: NSWindow, _ name: String) async {
+    let was = NSApp.appearance
+    defer { NSApp.appearance = was }
+    for (look, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+      NSApp.appearance = NSAppearance(named: look)
+      await ctx.sleep(0.4)
+      ctx.capture(w, "\(name)-\(suffix)")
     }
   }
 
@@ -1205,6 +1270,127 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(app.library.workspaces.count, workspaces, "workspaces kept")
         ctx.expectEqual(app.library.allTabs.count, pages, "pages kept")
         ctx.expect(env.row(.signIn) != nil, "\"Sign in to Dew\" is offered in the command bar again")
+      }
+
+      s.test("Account tab: the profile row's right-click menu changes the name over Settings; Cancel and Esc keep it, Save renames on the server",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss() }
+        try await E2EDew.signIn(ctx, email: "rename@example.com", name: "Old Name")
+        env.modals.present(.accountPreferences(.account))
+        let onAccount = { env.modals.modal == .accountPreferences(.account) }
+        let dialog = { Self.tagged("account.nameField", in: w) as? ModalField }
+        let patches = { try await E2EDew.requests(ctx, path: "/v1/me").filter { $0["method"].string == "PATCH" }.count }
+        let name = try await ctx.visibleControl("account.name", in: w, "the account's name")
+        // A real right-click on the name (the screen with its menu open when screen captures are on), then on Log out.
+        let point = NSPoint(x: name.midX, y: name.midY)
+        let titles = await Self.rightClickMenu(ctx, at: point, in: w, capture: "account-profile-menu")
+        ctx.expectEqual(titles ?? [], ["Change Name"], "the row's menu is Change Name")
+        let logOut = try ctx.unwrap(E2EViewFrames.frame("account.logOut", in: w), "Log out")
+        let logOutMenu = Self.contextMenu(at: NSPoint(x: logOut.midX, y: logOut.midY), in: w)
+        ctx.expect(logOutMenu?.items.contains { $0.title == "Change Name" } != true, "Log out has no Change Name")
+
+        @MainActor func openDialog() async throws -> ModalField {
+          let menu = try ctx.unwrap(Self.contextMenu(at: point, in: w), "the row's menu")
+          try ctx.require(menu.items.map(\.title) == ["Change Name"], "the row's own menu", menu.items.map(\.title).joined(separator: " | "))
+          menu.performActionForItem(at: 0)
+          try await ctx.waitUntil("\"How should we call you?\" shows over Settings, which stays on Account", timeout: 3) {
+            dialog() != nil && E2EViewFrames.frame("modal.button.Save", in: w) != nil && onAccount()
+          }
+          return try ctx.unwrap(dialog(), "the name field")
+        }
+        var field = try await openDialog()
+        ctx.expectEqual(field.value, "Old Name", "the field holds the account's name")
+        await Self.captureLightAndDark(ctx, w, "account-change-name-dialog")
+        // Cancel, then Esc: the name stays, and nothing goes to the server.
+        let cancel = try ctx.unwrap(E2EViewFrames.frame("modal.button.Cancel", in: w), "Cancel")
+        field.value = "Not Saved"
+        await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
+        try await ctx.waitUntil("Cancel closed the dialog, not Settings", timeout: 2) { dialog() == nil && onAccount() }
+        field = try await openDialog()
+        ctx.expectEqual(field.value, "Old Name", "Cancel kept the old name")
+        env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("Esc closed the dialog, not Settings", timeout: 2) { dialog() == nil && onAccount() }
+        ctx.expectEqual(try await patches(), 0, "nothing sent to the server")
+        // Save with the same name closes without a request; an empty one stays open.
+        field = try await openDialog()
+        let save = { try ctx.unwrap(E2EViewFrames.frame("modal.button.Save", in: w), "Save") }
+        field.value = "   "
+        var button = try save()
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        await ctx.sleep(0.4)
+        ctx.expect(dialog() != nil, "an empty name isn't saved: the dialog stays")
+        field.value = "Old Name"
+        button = try save()
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await ctx.waitUntil("the same name closes the dialog", timeout: 2) { dialog() == nil && onAccount() }
+        ctx.expectEqual(try await patches(), 0, "the same name isn't sent")
+        // A new name: saved on the server, and the row shows it. The server is slow: while the save is on its way,
+        // Esc, a click outside and Cancel all wait (it can't be called back), then the save closes the dialog.
+        try await E2EDew.mock(ctx, "POST", "/__mock/hold-me", body: ["ms": 4000])
+        field = try await openDialog()
+        field.value = "  New Name "
+        button = try save()
+        let cancelButton = try ctx.unwrap(E2EViewFrames.frame("modal.button.Cancel", in: w), "Cancel")
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        await ctx.sleep(0.2)
+        env.modals.clickOut(keyboardShortcut: true)
+        env.modals.clickOut(keyboardShortcut: false)
+        await E2EInput.click(at: NSPoint(x: cancelButton.midX, y: cancelButton.midY), in: w)
+        await ctx.sleep(0.3)
+        ctx.expect(dialog() != nil, "Esc, a click outside and Cancel wait while the name is being saved")
+        let buttonsOn = ["Save", "Cancel"].map { (Self.tagged("modal.button.\($0)", in: w) as? PromptCard.ActionButton)?.isEnabled }
+        ctx.expectEqual(buttonsOn, [false, false], "Save and Cancel are dimmed while the name is being saved")
+        await Self.captureLightAndDark(ctx, w, "account-change-name-saving")
+        try await ctx.waitUntil("saved: the dialog closed, Settings stays on Account", timeout: 8) { dialog() == nil && onAccount() }
+        try await E2EDew.mock(ctx, "POST", "/__mock/hold-me", body: ["ms": 0])
+        ctx.expectEqual(backend.account.profile?.name, "New Name", "the account's name, trimmed")
+        ctx.expectEqual(try await patches(), 1, "PATCH /v1/me sent once")
+        try await ctx.waitUntil("the row shows the new name", timeout: 3) {
+          (Self.tagged("account.name", in: w) as? NSTextField)?.stringValue == "New Name"
+        }
+        await backend.account.checkIn()
+        ctx.expectEqual(backend.account.profile?.name, "New Name", "the server keeps it")
+        await Self.captureLightAndDark(ctx, w, "account-renamed")
+        // The new account's own "How should we call you?" (outside Settings), for review: its text whole.
+        env.modals.present(.askForName)
+        try await ctx.waitUntil("\"How should we call you?\" shows", timeout: 3) { dialog() != nil }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "account-ask-for-name")
+      }
+
+      s.test("Account tab: hovering the email shows its clipboard and nothing else in the profile row moves", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss() }
+        try await E2EDew.signIn(ctx, email: "hover@example.com", name: "Hover Name")
+        env.modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("account.name", in: w, "the account's name")
+        let email = try ctx.unwrap(Self.tagged("account.email", in: w), "the email")
+        let event = try ctx.unwrap(NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
+                                                      context: nil, eventNumber: 0, clickCount: 0, pressure: 0), "a mouse event")
+        @MainActor func frames() -> (name: NSRect?, email: NSRect) {
+          w.contentView?.layoutSubtreeIfNeeded()
+          return (E2EViewFrames.frame("account.name", in: w), email.convert(email.bounds, to: nil))
+        }
+        let rest = frames()
+        ctx.capture(w, "account-email-rest")
+        email.mouseEntered(with: event)
+        await ctx.sleep(0.4)
+        let hovered = frames()
+        ctx.capture(w, "account-email-hovered")
+        ctx.log("name at rest \(String(describing: rest.name)), hovered \(String(describing: hovered.name)); email at rest \(rest.email), hovered \(hovered.email)")
+        ctx.expect(hovered.email.width > rest.email.width, "the clipboard shows after the email")
+        ctx.expectEqual(hovered.name, rest.name, "the name stays where it was")
+        ctx.expectEqual(hovered.email.minY, rest.email.minY, "the email's line stays")
+        ctx.expectEqual(hovered.email.height, rest.email.height, "the email's field keeps its height")
+        email.mouseExited(with: event)
       }
 
       s.test("Account information", requires: ui) { ctx in

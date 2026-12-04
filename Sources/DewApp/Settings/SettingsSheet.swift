@@ -20,6 +20,9 @@ struct SettingsSheet {
     /// Dew's sign-in card (`SignInModal`, with a close), as a sheet over Settings (Import stays its own window). Esc
     /// and a click outside close it.
     case signIn
+    /// A card of its own in the app's dialog look (Change Name's `CommandDialogs.nameCard`), whose buttons close the
+    /// sheet. Esc and a click outside close it, unless `holdsOpen` (a save under way).
+    case card(NSView, holdsOpen: @MainActor () -> Bool)
   }
 
   let id: String

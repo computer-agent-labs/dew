@@ -69,7 +69,9 @@ enum AccountPreferences {
     if let row = kept.profileRow, row.profile == profile {
       profileRow = row.view
     } else {
-      profileRow = AccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }
+      profileRow = AccountProfileRow(app: app, profile: profile, changeName: { changeName(account, env: env, app: app) }) {
+        confirmLogOut(account, env: env)
+      }
       kept.profileRow = (profile, profileRow)
     }
     var groups = [Settings.Group(title: nil, footer: nil, rows: [
@@ -98,6 +100,25 @@ enum AccountPreferences {
       groups.append(Settings.Group(title: nil, footer: nil, rows: [row]))
     }
     return groups
+  }
+
+  /// The profile row's Change Name: "How should we call you?" over Settings, the account's name in its field
+  /// (`CommandDialogs.nameCard`); Save renames the account (`PATCH /v1/me {name}`) and the row shows the new name.
+  static func changeName(_ account: DewAccount, env: CommandEnvironment, app: AppState) {
+    guard let sheets = PreferencesView.sheets(for: env), account.isSignedIn else { return }
+    // A save that ends after this sheet gave way to another closes only its own.
+    var token: UUID?
+    let close: @MainActor () -> Void = { [weak sheets] in
+      guard let sheets, let token, sheets.shownSheet?.token == token else { return }
+      sheets.closeSheet()
+    }
+    var saving = false
+    let card = CommandDialogs.nameCard(app: app, name: account.profile?.name ?? "", text: "It shows on your member card.",
+                                       save: "Save", cancel: "Cancel", modals: env.modals,
+                                       update: { try await account.updateName($0) }, close: close, saving: { saving = $0 })
+    let sheet = SettingsSheet(id: "changeName", kind: .card(card, holdsOpen: { saving }))
+    token = sheet.token
+    sheets.present(sheet: sheet)
   }
 
   private static func confirmLogOut(_ account: DewAccount, env: CommandEnvironment) {
@@ -269,7 +290,8 @@ enum AccountPreferences {
 }
 
 /// The profile row: the picture or letter avatar (40 pt), the name (15 pt semibold) over the email (copied by a click,
-/// a clipboard after it while hovered) and "· Signed in with …", and "Log out" at the end.
+/// a clipboard after it while hovered) and "· Signed in with …", and "Log out" at the end. A right-click on it (Log out
+/// aside) opens its menu, Change Name; VoiceOver has it as an action on the name.
 @MainActor
 final class AccountProfileRow: NSView {
   private let app: AppState
@@ -280,10 +302,12 @@ final class AccountProfileRow: NSView {
   private let method = Label(labelWithString: "")
   private let logOut = StandardButton()
   private let logOutLabel = Label(labelWithString: "Log out")
+  private let changeName: () -> Void
 
-  init(app: AppState, profile: DewAccount.Profile, logOut action: @escaping () -> Void) {
+  init(app: AppState, profile: DewAccount.Profile, changeName: @escaping () -> Void, logOut action: @escaping () -> Void) {
     self.app = app
     self.profile = profile
+    self.changeName = changeName
     email = CopyField(text: profile.email, app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -297,7 +321,9 @@ final class AccountProfileRow: NSView {
     // One line beside the card: a long email loses its middle, not its end.
     name.lineBreakMode = .byTruncatingMiddle
     ViewAnchors.tag(name, "account.name")
+    name.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: Self.changeNameTitle) { changeName(); return true }])
     addSubview(name)
+    ViewAnchors.tag(email, "account.email")
     addSubview(email)
     method.font = Settings.subtitleFont
     method.stringValue = profile.signInMethod.map { " · Signed in with \($0.displayName)" } ?? ""
@@ -319,6 +345,19 @@ final class AccountProfileRow: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  static let changeNameTitle = "Change Name"
+
+  /// The row's menu: Change Name. Log out keeps its own (none).
+  static func menuItems(changeName: @escaping () -> Void) -> [DewMenuItem] {
+    [.button(changeNameTitle) { changeName() }]
+  }
+
+  // Pointer action: account-menu
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard !logOut.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+    return Menus.menu(Self.menuItems(changeName: changeName))
+  }
 
   override func layout() {
     super.layout()
@@ -481,10 +520,13 @@ final class CopyField: NSView {
 
   private var showsIcon: Bool { hovering || copied }
 
+  /// As tall as the words, hovered or not: the clipboard (15 pt, a point taller than an 11 pt line) is centred on them and
+  /// may stand past the field by half a point. Sized to it, the field grew as it showed, and the profile row, which
+  /// centres its two lines on the field's height, moved the name up (design rule S4).
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize
     let g = showsIcon ? (glyph?.size ?? .zero) : .zero
-    return NSSize(width: ls.width - 4 + (showsIcon ? 5 + g.width : 0), height: max(ls.height, g.height))
+    return NSSize(width: ls.width - 4 + (showsIcon ? 5 + g.width : 0), height: ls.height)
   }
 
   override func layout() {
@@ -510,7 +552,9 @@ final class CopyField: NSView {
       guard let g else { return }
       icon.contents = g.image
       icon.contentsScale = g.scale
-      icon.frame = CGRect(x: size.width - g.size.width, y: (size.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      // On the pixel grid: centred, the 15 pt clipboard on the 14 pt line starts half a point up, soft at 1x.
+      let y = ((size.height - g.size.height) / 2 * g.scale).rounded(.down) / g.scale
+      icon.frame = CGRect(x: size.width - g.size.width, y: y, width: g.size.width, height: g.size.height)
     }
     // The clipboard coming (and filling) as it's hovered fades in on the hover's fast snap: the icon's layer fades in,
     // out (a copy of it as it showed) or across to the new symbol on the spring itself; the fill and the label keep

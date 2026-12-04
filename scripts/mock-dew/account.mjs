@@ -4,7 +4,7 @@
 //
 // Controls (under /mock-api):
 //   POST /__mock/apple   {email, sub, name, autoSubmitMs}: what the next Apple sign-in page answers
-//   POST /__mock/legacy  {token, email, name?, pictureUrl?, id?}: a SigmaOS account the import accepts
+//   POST /__mock/hold-me {ms}: PATCH /v1/me answers (and changes the account) `ms` later, as a slow network (0: at once)
 import crypto, {createHash, randomInt} from 'node:crypto';
 
 export function createAccountRoutes(ctx) {
@@ -105,6 +105,7 @@ export function createAccountRoutes(ctx) {
       }
       if (m === 'PATCH') {
         const b = body();
+        if (state.holdMeMs > 0) await new Promise((resolve) => setTimeout(resolve, state.holdMeMs));
         if (b.setupFinished === false) return ctx.sendError(res, 400, 'bad_request', '`setupFinished` can only be true.');
         // A server from before the flag doesn't know it: "Nothing to change." as the real one did.
         const setup = b.setupFinished === true && !user.serverWithoutSetupFlag;
@@ -118,6 +119,10 @@ export function createAccountRoutes(ctx) {
         state.users.delete(user.email);
         return ctx.send(res, 204, '');
       }
+    }
+    if (m === 'POST' && path === '/__mock/hold-me') {
+      state.holdMeMs = Number(body().ms) || 0;
+      return sendJSON(res, 200, {ok: true});
     }
     // --- Google through Dew's server (its `googleStart`, `googleReturn`, `googleCodeSignIn`): the
     // start goes on to the stand-in authorize page below, which comes back to the return, which goes on to the app's
