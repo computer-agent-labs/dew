@@ -95,6 +95,9 @@ enum EngineWiring {
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + ["WebRtcHideLocalIpsWithMdns"]).joined(separator: ","))
     }
+    // Run from Downloads, Desktop or Documents, Chromium's code-sign clone would make macOS ask for that folder over the
+    // welcome card (`CodeSignClone`).
+    switches = CodeSignClone.applying(bundlePath: Bundle.main.bundlePath, home: NSHomeDirectory(), to: switches)
     // Background E2E runs while someone uses the Mac: pages' sound stays off their speakers. The pages still play and
     // `isAudible` still follows them (`engine/media: audible state + mute` passes muted).
     if TestLaunch.isBackground { switches["mute-audio"] = .some(nil) }
