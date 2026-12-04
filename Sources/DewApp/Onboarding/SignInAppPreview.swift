@@ -706,16 +706,19 @@ final class PreviewWindow: NSView {
   /// line's Clear, `WorkspaceActionsRow`).
   private func titleBar(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
-    // The first-launch intro's picture is frozen (design rule P4): its lights keep the 12 pt, 7 pt apart they were drawn
-    // with, whatever the app's own lights take from macOS (`Metrics.stoplightSize`).
-    let size: CGFloat = 12, gap: CGFloat = 7
-    let lights = d.group("lights", in: root, frame: CGRect(x: 15, y: 22, width: 3 * size + 2 * gap, height: size))
+    // Design exception P4 (X16): the intro's picture takes the app's own lights, as macOS sizes and spaces them, the close
+    // light's centre as far in as the app's over a docked sidebar (`TopBar.stoplightsInset`), centred on the picture's
+    // row (28 pt down in its 48 pt bar); the sidebar toggle keeps its 17 pt after them.
+    let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
+    let lightsFrame = CGRect(x: TopBar.stoplightsInset, y: 28 - size / 2, width: 3 * size + 2 * gap, height: size)
+    let lights = d.group("lights", in: root, frame: lightsFrame)
     targets.append((part: .previewStoplights, layer: lights))
     for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
       d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
     }
-    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [("sidebar.left", 16, 82), ("tornado", 15, 237), ("magnifyingglass", 16, 275)]
+    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [("sidebar.left", 16, lightsFrame.maxX + 17), ("tornado", 15, 237),
+                                                              ("magnifyingglass", 16, 275)]
     if row { tools.remove(at: 1) }
     for (k, tool) in tools.enumerated() {
       // `.signInReveal` on the Group: each icon comes in on its own.
