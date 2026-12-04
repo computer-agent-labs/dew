@@ -36,6 +36,7 @@ public enum LazySearchSettings {
     "link-preview": "mini-window miniwindow preview links other apps external",
     "local-projects": "localhost dev server project folder port",
     "local-projects-keep-servers": "localhost dev server npm run dev start stop quit",
+    "mission-control-labels": "mission control expose exposé windows overview find spot overlay label labels",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",
     "shortcut-mapping": "shortcut shortcuts keyboard mapping modern classic traditional",  // Old name: Classic's, still searched for

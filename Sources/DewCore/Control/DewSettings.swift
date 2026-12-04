@@ -144,6 +144,11 @@ public enum DewSettings {
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
     .bool("tips", section: "General", title: "Tips", .enableNudges),
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
+    // "Dew is here" on Dew's windows in Mission Control (`MissionControlOverlays`). This Mac's only
+    // (`LiveSyncRecords.perMacSwitches`), as its Mission Control is. Its row's title, word for word (Settings ›
+    // Appearance › Window).
+    .bool("mission-control-labels", section: "Appearance", title: "Label windows in Mission Control", .missionControlOverlay,
+          keywords: "mission control expose exposé windows overview find spot overlay dew is here grouped group"),
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     nightlyUpdates,
@@ -506,7 +511,7 @@ public enum DewSettings {
   /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
   /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
   /// explain (Page previews, Suggestions, Ask before quitting, Blur behind Lazy Search, One shortcut enters and leaves
-  /// Focus mode, the cheat sheet's Expert Mode). Never cookies, notifications from pages, AI's switches, agents' access
+  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control). Never cookies, notifications from pages, AI's switches, agents' access
   /// (`command-line`), sync or anything else a page's injected text would want changed.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
@@ -519,7 +524,7 @@ public enum DewSettings {
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
-    "tidy-instructions", "site-search", "site-search-built-in",
+    "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }

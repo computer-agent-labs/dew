@@ -197,7 +197,7 @@ extension UISuites {
   }
 
   func addMissionControlTests(_ s: E2ESuite) {
-    s.test("mission control: open, Dew's windows say \"Dew is here\" (two windows and a mini-window: with their workspace), gone when it closes; not in App Exposé or Show Desktop",
+    s.test("mission control: switched off, nothing; on, Dew's windows say \"Dew is here\" (two windows and a mini-window: with their workspace), gone when it closes; not in App Exposé or Show Desktop",
            timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -206,11 +206,15 @@ extension UISuites {
       guard !MissionControlGrouping.read() else { throw E2EEnvBlocked(description: "\"Group windows by application\" is on") }
       let previousAppearance = NSApp.appearance
       let previousScheme = app.preferences.colorScheme
+      // The switch in Settings (off by default) on for the run, put back after.
+      let wasOn = app.preferences.missionControlOverlay
+      app.setBoolPreference(.missionControlOverlay, true)
       overlays.recordsEvents = true
       let mc = "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control"
       var cleanups: [@MainActor () -> Void] = []
       ctx.onCleanup {
         await e2eCloseLeftoverMissionControl(ctx)
+        app.setBoolPreference(.missionControlOverlay, wasOn)
         overlays.recordsEvents = false
         NSApp.appearance = previousAppearance
         app.colorScheme = previousScheme
@@ -313,6 +317,22 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       await ctx.sleep(1.5)
 
+      // Switched off in Settings (the default): Mission Control opens with no overlay, and the window list isn't read.
+      app.setBoolPreference(.missionControlOverlay, false)
+      let checksWhileOff = overlays.checkCount
+      run("/usr/bin/open", ["-a", "Mission Control"])
+      try await ctx.waitUntil("switched off: Mission Control opens", timeout: 3) { overlays.diagnostics().contains("state=missionControl") }
+      await ctx.sleep(1.0)
+      ctx.expect(!overlays.isShown, "switched off: no overlay", overlays.diagnostics())
+      ctx.expect(overlays.checkCount == checksWhileOff, "switched off: the window list wasn't read",
+                 "\(overlays.checkCount - checksWhileOff) checks")
+      screenshot("mission-control-switched-off")
+      run("/usr/bin/open", ["-a", "Mission Control"])
+      try await ctx.waitUntil("switched off: Mission Control closes", timeout: 3) { overlays.diagnostics().contains("state=none") }
+      app.setBoolPreference(.missionControlOverlay, true)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(1.5)
+
       await look(dark: false)
       try await missionControl("one-window-light")
       await look(dark: true)
@@ -409,7 +429,12 @@ extension UISuites {
     s.test("stage manager: on, no overlay outside Mission Control",
            timeout: 60, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let overlays = MissionControlOverlays.shared
+      // On, so "no overlay" is the detection's doing, not the switch's (off by default).
+      let wasOn = app.preferences.missionControlOverlay
+      app.setBoolPreference(.missionControlOverlay, true)
+      ctx.onCleanup { app.setBoolPreference(.missionControlOverlay, wasOn) }
       @MainActor func run(_ path: String, _ args: [String]) -> String {
         let p = Process()
         let out = Pipe()

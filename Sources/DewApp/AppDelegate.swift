@@ -692,8 +692,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Dock's after the first frame.
       if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
       LaunchMarks.mark("appIcon.started")
-      // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows.
+      // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows, while its
+      // switch in Settings is on (off by default).
       MissionControlOverlays.shared.info = { [weak services] window in services?.missionControlOverlayInfo(for: window) }
+      MissionControlOverlays.shared.isOn = { [weak services] in services?.preferences.missionControlOverlay ?? false }
       if firstLaunch {
         let devOrTest = options.isDevOrTestLaunch
         later.service("services.missionControl") { MissionControlOverlays.shared.start(devOrTest: devOrTest) }

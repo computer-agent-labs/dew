@@ -13,7 +13,8 @@ struct MissionControlOverlayInfo {
 
 /// Dew's windows say "Dew is here" in Mission Control when "Group windows by application" is off, so they're easy to
 /// find among other apps' thumbnails. Thumbnails are the windows' live content, so the overlay is drawn in each window,
-/// on top of everything in it, from Mission Control opening until it closes.
+/// on top of everything in it, from Mission Control opening until it closes. Only with its switch on in Settings
+/// (`Preferences.missionControlOverlay`, off by default): off, nothing is checked.
 ///
 /// How it knows (no API tells an app that Mission Control is open):
 /// - SkyLight's window-server notification 1508 (private, looked up at run time) comes when Mission Control opens and when
@@ -37,6 +38,10 @@ final class MissionControlOverlays {
   /// What a window's overlay shows; nil: no overlay on it (not a browser window or mini-window, the sign-in card). Set by
   /// `AppDelegate` for the open account data.
   var info: ((NSWindow) -> MissionControlOverlayInfo?)?
+  /// The switch in Settings (`Preferences.missionControlOverlay`, the open account data's): off, Mission Control is
+  /// never checked and nothing shows. Set by `AppDelegate`; nil reads off. Forcing (dev and test) shows it either way.
+  var isOn: (() -> Bool)?
+  private var switchedOn: Bool { isOn?() ?? false }
   /// SkyLight's notification is registered.
   private(set) var isAvailable = false
   /// Shown on every window whatever Mission Control does (dev and test only).
@@ -115,16 +120,17 @@ final class MissionControlOverlays {
     let screens = MissionControlDetector.screenFrames(NSScreen.screens.map(\.frame))
     let system = list.filter { $0.owner == "Dock" || $0.owner == "WindowManager" }
       .map { "\($0.owner) L\($0.layer) \(Int($0.bounds.minX)),\(Int($0.bounds.minY)) \(Int($0.bounds.width))x\(Int($0.bounds.height))" }
-    return "available=\(isAvailable) checks=\(checkCount) grouping=\(MissionControlGrouping.read()) shown=\(machine.isShown) "
+    return "available=\(isAvailable) on=\(switchedOn) checks=\(checkCount) grouping=\(MissionControlGrouping.read()) shown=\(machine.isShown) "
       + "closing=\(machine.isClosing) state=\(MissionControlDetector.state(of: list, screens: screens)) screens=\(screens) "
       + "eligible=\(eligibleWindows(onActiveSpace: true).count)/\(eligibleWindows(onActiveSpace: false).count) system=\(system)"
   }
 
   // MARK: Detection
 
-  /// The window server changed something: check now and a little after.
+  /// The window server changed something: check now and a little after. Switched off, nothing to check (unless an
+  /// overlay is still up from before it was turned off, which the check takes down).
   fileprivate func windowServerChanged() {
-    guard !forced else { return }
+    guard !forced, switchedOn || machine.wantsOpenChecks else { return }
     note("window server changed")
     pendingChecks.forEach { $0.cancel() }
     pendingChecks = MissionControlOverlayMachine.confirmDelays.map { delay in
@@ -136,9 +142,9 @@ final class MissionControlOverlays {
 
   private func check() {
     guard !forced else { return }
-    let windows = eligibleWindows(onActiveSpace: true)
+    let windows = switchedOn ? eligibleWindows(onActiveSpace: true) : []
     guard !windows.isEmpty else {
-      note("check: no windows")
+      note(switchedOn ? "check: no windows" : "check: switched off")
       apply(machine.reset())
       updateOpenChecks()
       return
@@ -164,6 +170,16 @@ final class MissionControlOverlays {
     note("check \(state) grouping=\(grouping) growing=\(growing) settled=\(settled) shown=\(machine.isShown) closing=\(machine.isClosing) sizes=\(sizes.values.map { "\(Int($0.width))x\(Int($0.height))" })")
     if growing, machine.isShown { apply(machine.ended(at: now)) }
     apply(machine.observed(state, groupingOn: grouping, at: now, settled: settled))
+    updateOpenChecks()
+  }
+
+  /// The switch in Settings flipped (`AppState.preferenceDidChange`). Off: an overlay up goes, and the checks stop.
+  func settingChanged() {
+    guard !forced, !switchedOn else { return }
+    note("switched off")
+    pendingChecks.forEach { $0.cancel() }
+    pendingChecks = []
+    apply(machine.reset())
     updateOpenChecks()
   }
 

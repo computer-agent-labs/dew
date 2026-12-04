@@ -44,6 +44,9 @@ public final class Preferences {
   /// "Page previews" (default on): resting the pointer on a page's row in the sidebar shows its card (`PageHoverCard`);
   /// off, the row shows a cut-off title's tooltip instead, as before.
   public var pagePreviews: Bool { didSet { defaults.set(pagePreviews, forKey: Keys.pagePreviews) } }
+  /// "Dew is here" in Mission Control (default off): with "Group windows by application" off, Dew's windows show its icon
+  /// and "Dew is here" while Mission Control is open (`MissionControlOverlays`). This Mac's only, as Mission Control is.
+  public var missionControlOverlay: Bool { didSet { defaults.set(missionControlOverlay, forKey: Keys.missionControlOverlay) } }
   /// "Preview URL": hovering a link shows its address (default off).
   public var showLinksOnHover: Bool { didSet { defaults.set(showLinksOnHover, forKey: Keys.showLinksOnHover) } }
   public var automaticPageWidthFit: Bool {
@@ -331,6 +334,7 @@ public final class Preferences {
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
     pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
+    missionControlOverlay = defaults.object(forKey: Keys.missionControlOverlay) as? Bool ?? false
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     downloadsFolder = Self.storedDownloadsFolder(defaults)
@@ -401,6 +405,7 @@ public final class Preferences {
     case .enableAnimations: return enableAnimations
     case .reduceHints: return reduceHints
     case .pagePreviews: return pagePreviews
+    case .missionControlOverlay: return missionControlOverlay
     case .orderedPinnedTabList: return orderedPinnedTabList
     case .showUrlInTitleBar: return showURLInTitleBar
     case .prefer60FPS: return prefer60FPS
@@ -433,6 +438,7 @@ public final class Preferences {
     case .enableAnimations: enableAnimations = value
     case .reduceHints: reduceHints = value
     case .pagePreviews: pagePreviews = value
+    case .missionControlOverlay: missionControlOverlay = value
     case .orderedPinnedTabList: orderedPinnedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     // The old switch's key: Always (false) or Off (true), whatever the choice was. `dew settings high-refresh-rate` and
@@ -508,6 +514,7 @@ public final class Preferences {
     public static let enableAutoHideTopBar = "enableAutoHideTopbar"
     public static let reduceHints = "reduceHints"
     public static let pagePreviews = "pagePreviews"
+    public static let missionControlOverlay = "missionControlOverlay"
     public static let showLinksOnHover = "showLinksOnHover"
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let downloadsFolder = "downloadsFolder"

@@ -189,6 +189,9 @@ extension UIAnchors {
     // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
     "site-search": "Settings › General › Site Search",
     "site-search-built-in": "Settings › General › Site Search, under Built in",
+    // Its row (Settings › Appearance › Window) lands with the Settings layout branch, which then gives it a place in
+    // `settingPlaces` and takes this line out.
+    "mission-control-labels": "Dew Agent, for now (its Settings row is coming)",
   ]
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).

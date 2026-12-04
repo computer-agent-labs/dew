@@ -64,6 +64,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.enableAnimations)
     XCTAssertFalse(prefs.reduceHints)
     XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
+    XCTAssertFalse(prefs.missionControlOverlay, "\"Dew is here\" in Mission Control is off until turned on")
     XCTAssertFalse(prefs.orderedPinnedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
@@ -131,7 +132,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .automaticPageWidthFit: K.automaticPageWidthFit,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
-      .pagePreviews: K.pagePreviews,
+      .pagePreviews: K.pagePreviews, .missionControlOverlay: K.missionControlOverlay,
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,

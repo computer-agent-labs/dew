@@ -1185,6 +1185,9 @@ final class AppState {
       if preferences.orderedPinnedTabList { actions.orderPinnedTabsFirst() }
     case .enableNudges, .reduceHints:
       hints?.settingsChanged()
+    case .missionControlOverlay:
+      // Turned off while it shows: it goes. Turned on: the next time Mission Control opens.
+      MissionControlOverlays.shared.settingChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:

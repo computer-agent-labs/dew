@@ -602,12 +602,13 @@ public enum LiveSyncRecords {
     p.shareUsageStats = on
   }
 
-  /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
+  /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):
+  /// never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
-                                                                .developerMode]
+                                                                .developerMode, .missionControlOverlay]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 

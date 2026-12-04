@@ -359,6 +359,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case orderedPinnedTabList = "orderedLockedTabList"  // its synced field
   /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
   case pagePreviews
+  /// "Dew is here" in Mission Control (`MissionControlOverlays`): off by default. Per Mac.
+  case missionControlOverlay
   /// "Only Color Loaded Page Icons", shown in Advanced.
   case onlyColorLoadedTabIcons
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
