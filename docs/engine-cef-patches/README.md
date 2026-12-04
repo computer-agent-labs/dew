@@ -413,4 +413,20 @@ feature default, nor touches os_crypt, the cookie store's code, or profile stora
   Without the patch the hosted popup's shim (`kPopupShim`) still stands a page's window in for a normal one inside
   hosted popups. Release engines have it from `4C4C447A` on.
 
+0069 joined the 158 release engine (2026-12-04): engine
+`4C4C44D1-5555-3144-A1F6-8EB919739F48` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default, and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0069-no-passkey-system-check-without-entitlement.patch` (Chromium doesn't ask macOS whether it's set up for
+  passkeys while the system passkey sheet is off). On macOS 26.2 and later
+  `IsICloudKeychainConfiguredForPasskeys()` (`chrome_authenticator_request_delegate_mac.mm`) asked
+  `isDeviceConfiguredForPasskeys`, a synchronous XPC round trip to AuthenticationServices' agent on the main thread, at
+  every WebAuthn request and at each profile's pref registration (most of a 0.30 s freeze in a report). Without
+  Apple's browser passkey entitlement (`icloud_keychain::IsSupported()` false) there is no system passkey sheet, so it
+  now answers false without asking: a create starts with this Mac's own authenticator rather than the sheet. With the
+  entitlement nothing changes. One file, no BUILD change, nothing stored (the answer only sets a registered pref's
+  default, which Chromium never writes). Marker export `dew_system_passkey_check_gate_v1`; an engine without it
+  simply still asks. Release engines have it from `4C4C44D1` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
