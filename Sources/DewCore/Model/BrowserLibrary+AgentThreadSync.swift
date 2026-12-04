@@ -112,11 +112,6 @@ extension BrowserLibrary {
     if changed { changeLog.touchSetting(SettingKey.retiredAgentThreads) }
   }
 
-  // MARK: Dew Agent's turns as events
-
-
-
-
   // MARK: Another Mac's replies
 
   /// Replies and answers typed on another Mac for one of this Mac's threads, waiting to be delivered here (`fromMac`

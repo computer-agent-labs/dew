@@ -26,6 +26,9 @@ final class NeedsYou {
     case prompt
     /// Dew Agent's question in a chat (a card that needs a reply).
     case chatAsk
+    /// A Dew Agent run Dew restarted during a step that may have gone through:
+    /// checked in its chat ("I checked. Carry on"), so Go to it only.
+    case heldStep
     /// `dew ask-human` on a page.
     case askHuman
     /// Another Mac's agent's `dew ask-human` in its synced chat (Done and Skip, no field).
@@ -91,7 +94,9 @@ final class NeedsYou {
     /// A site's or an agent's permission (a held page question, an outside agent's Dew ask, another Mac's ask): its card shows the task on a
     /// line of its own, cut alone, and what it needs whole under it as it's written (a host stays lowercase), so a long task title never hides who asks or for what
     /// while Allow shows.
-    var keepsNeedWhole: Bool { (kind == .heldPage || kind == .agentAsk || kind == .remoteAsk) && !(task ?? "").isEmpty && !need.isEmpty }
+    var keepsNeedWhole: Bool {
+      (kind == .heldPage || kind == .agentAsk || kind == .remoteAsk || kind == .heldStep) && !(task ?? "").isEmpty && !need.isEmpty
+    }
   }
 
   /// A value from an ask's own source that a card is drawn from (a T3 Code thread's box), compared as itself, so a

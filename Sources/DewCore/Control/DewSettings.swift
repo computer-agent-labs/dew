@@ -238,7 +238,9 @@ public enum DewSettings {
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
     .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows it)", .developerMode),
-    .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
+    // Placed as the build shows it (`agentAccessHost`): on AI, or on Advanced without AI.
+    .bool("command-line", section: PreferencesCategory.agentAccessHost.name, title: "Allow agents", .allowCommandLineControl),
+    .bool("continue-agents", section: "AI", title: "Continue agents after restarts", .continueAgentsAfterRestarts),
     tidyInstructions,
   ] + aiSwitches
 

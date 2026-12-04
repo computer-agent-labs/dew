@@ -39,7 +39,11 @@
 #                   dew-agent-crash = two launches on one profile: dew-agent-crash-write (a Dew Agent run mid-step, its run journal
 #                   written; the test asks for the kill and the script SIGKILLs the app: no quit, no save on the way out),
 #                   then dew-agent-crash-verify (the chat comes back from its journal with what was cut off and Continue,
-#                   and nothing resumes by itself)
+#                   and nothing resumes by itself; "Continue agents after restarts" off)
+#                   dew-agent-restart = two launches on one profile, that setting on: dew-agent-restart-write (a run mid-step, a
+#                   chat on its card, an allowed "Place order" whose step is still going; then the SIGKILL), then
+#                   dew-agent-restart-verify (the run carries on by itself, the card waits, the order asks the person to
+#                   check first and carries on on their "I checked. Carry on", placed once)
 #                   setup-kept = five launches on one profile, Tips on: onboarding's Set Up with Dew kept across a quit
 #                   (setup-kept-ready: its plan written; setup-kept-restore: back as Ready at the tour's step, quit there;
 #                   setup-kept-at-step: Ready there at once, then a run left going; setup-kept-fresh: the run starts
@@ -175,6 +179,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
                    engine-guard-refuse "--engine-data-guard") ;;
     dew-agent-crash) PHASES=("dew-agent-crash-write:1" "dew-agent-crash-verify:0"); PHASE_KILL=(dew-agent-crash-write 1) ;;
+    dew-agent-restart) PHASES=("dew-agent-restart-write:1" "dew-agent-restart-verify:0"); PHASE_KILL=(dew-agent-restart-write 1) ;;
     setup-kept)   # SetupKeptRelaunchE2ESuites, with Tips on
       PHASES=("setup-kept-ready:1" "setup-kept-restore:0" "setup-kept-at-step:0" "setup-kept-fresh:0" "setup-kept-stopped:0")
       PHASE_EXTRA=(setup-kept-ready "--hints" setup-kept-restore "--hints" setup-kept-at-step "--hints" setup-kept-fresh "--hints"

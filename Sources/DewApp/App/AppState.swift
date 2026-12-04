@@ -1190,7 +1190,7 @@ final class AppState {
       MissionControlOverlays.shared.settingChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
-         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
+         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts:
       break
     case .perPageProfiles:
       // Every flip reaches the library through `Preferences.onPerPageProfilesChange` (`AppServices`), another Mac's too.

@@ -107,6 +107,8 @@ public enum SettingsSearch {
     "tidy-instructions": Extra(group: AIFeature.Group.organizing.rawValue, keywords: "tidy rules sort",
                                revealedBy: "settings.\(AIFeature.tidyTabs.settingKey)"),
     "command-line": Extra(group: "Agents", keywords: "dew command cli mcp claude codex"),
+    "continue-agents": Extra(group: "Agents", subtitle: "Agents working when Dew updates or quits carry on when it opens again.",
+                             keywords: "restart update quit crash resume dew agent"),
   ]
 
   /// Rows with no `dew settings` key, tagged `preferences.find.<id>`, in page order per tab; and Site Search's, a page

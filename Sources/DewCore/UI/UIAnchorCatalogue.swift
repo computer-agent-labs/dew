@@ -146,7 +146,8 @@ extension UIAnchors {
     "ai": SettingPlace("AI", .dewAgent),
     "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
     "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),
-    "command-line": SettingPlace("Allow agents", .dewAgent),
+    "command-line": SettingPlace("Allow agents", PreferencesCategory.agentAccessHost),
+    "continue-agents": SettingPlace("Continue agents after restarts", .dewAgent),
   ]
 
   /// Where `setting`'s control is: `settingPlaces`, or an AI feature's switch (its own title, under AI while AI is on).

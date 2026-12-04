@@ -278,8 +278,8 @@ public final class Preferences {
     didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
   }
   /// "Continue agents after restarts" (default on; this Mac's and this account's, never synced): an agent cut off by an
-  /// update, a quit or a crash carries on by itself when Dew opens again. Its row in
-  /// Settings › AI comes with the launch pass that reads it.
+  /// update, a quit or a crash carries on by itself when Dew opens again: Settings ›
+  /// AI, read by the launch pass (`DewAgentChatController.carryOnAfterRestart`).
   public var continueAgentsAfterRestarts: Bool {
     didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
   }
@@ -420,6 +420,7 @@ public final class Preferences {
     case .localProjects: return localProjects
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
+    case .continueAgentsAfterRestarts: return continueAgentsAfterRestarts
     case .suggestions: return suggestions
     case .shareUsageStats: return shareUsageStats
     case .developerMode: return developerMode
@@ -455,6 +456,7 @@ public final class Preferences {
     case .localProjects: localProjects = value
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
+    case .continueAgentsAfterRestarts: continueAgentsAfterRestarts = value
     case .suggestions: suggestions = value
     case .shareUsageStats: shareUsageStats = value
     case .developerMode: developerMode = value
