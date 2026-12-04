@@ -24,7 +24,7 @@ function dewPolicy() {
 }
 const CSP = dewPolicy();
 const source = fs.readFileSync(GAME, 'utf8');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ftr-test-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'find-the-raccoon-test-'));
 const copy = path.join(tmp, 'FindTheRaccoon.html');
 const headAt = source.indexOf('<head>');
 fs.writeFileSync(copy, source.slice(0, headAt + 6) + `<meta http-equiv="Content-Security-Policy" content="${CSP}">` + source.slice(headAt + 6));

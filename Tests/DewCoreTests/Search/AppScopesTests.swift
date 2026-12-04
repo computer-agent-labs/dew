@@ -131,8 +131,8 @@ final class AppScopesTests: XCTestCase {
       let label = "\(open) / \(row.rawValue)"
       let context = PreviewCommandContext.sample()
       let work = context.workspaces[0], personal = context.workspaces[1]
-      context.history.append(entry("https://x.com/alexrivera", "Alex Rivera (@alexrivera) / X"))
-      let profile = "Alex Rivera (@alexrivera) / X", media = "https://x.com/alexrivera/media"
+      context.history.append(entry("https://x.com/adapark", "Ada Park (@adapark) / X"))
+      let profile = "Ada Park (@adapark) / X", media = "https://x.com/adapark/media"
       var xFavorite: TabSummary?
       var xPage: TabSummary?
       switch open {
@@ -144,10 +144,10 @@ final class AppScopesTests: XCTestCase {
       if let xPage { context.tabs.append(xPage) }
       let pagesBefore = context.tabs.count
       let (_, model) = bar(context, "x", "X")
-      model.searchText = row == .action ? "notifications" : "Alex Rivera"
+      model.searchText = row == .action ? "notifications" : "Ada Park"
       let index = model.flatOptions.firstIndex {
         switch row {
-        case .place: return $0.isAppPlace && $0.title == "Alex Rivera"
+        case .place: return $0.isAppPlace && $0.title == "Ada Park"
         case .search: return $0.id == "Search|app:x"
         case .action: return $0.id.hasPrefix("Action|") && $0.title == "Notifications"
         }
@@ -179,15 +179,15 @@ final class AppScopesTests: XCTestCase {
   /// a page being closed; an action sharing a place's address; ⌥ and ⇧; a bar opening into another workspace; a page
   /// with no title yet; an action in a favorite at its address; a favorite unpinned while the bar is open.
   func testAnAppsRowsAroundTheTable() {
-    let profile = "Alex Rivera (@alexrivera) / X"
+    let profile = "Ada Park (@adapark) / X"
     func place(_ model: LazySearchModel) -> Int? {
-      model.searchText = "Alex Rivera"
-      return model.flatOptions.firstIndex { $0.isAppPlace && $0.title == "Alex Rivera" }
+      model.searchText = "Ada Park"
+      return model.flatOptions.firstIndex { $0.isAppPlace && $0.title == "Ada Park" }
     }
 
     // The favorite already shows the place: shown as it is.
     var context = PreviewCommandContext.sample()
-    let shown = favorite(context, profile, "https://x.com/alexrivera/media")
+    let shown = favorite(context, profile, "https://x.com/adapark/media")
     var (env, model) = bar(context, "x", "X")
     var index = place(model)!
     model.highlightedIndex = index
@@ -212,14 +212,14 @@ final class AppScopesTests: XCTestCase {
 
     // The only page of the place is being closed: no jump to it.
     context = PreviewCommandContext.sample()
-    var closing = TabSummary(workspaceID: context.workspaces[0].id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
+    var closing = TabSummary(workspaceID: context.workspaces[0].id, title: profile, url: URL(string: "https://x.com/adapark"), lastAccessed: Date())
     closing.isPendingDeletion = true
     context.tabs.append(closing)
-    context.history.append(entry("https://x.com/alexrivera", profile))
+    context.history.append(entry("https://x.com/adapark", profile))
     (env, model) = bar(context, "x", "X")
     model.choose(at: place(model)!)
     XCTAssertFalse(context.log.contains("goToTab(\(closing.id))"), "\(context.log.suffix(3))")
-    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/alexrivera") }, "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/adapark") }, "\(context.log.suffix(3))")
 
     // YouTube's Watch later action, with the Watch later playlist open here: an action never jumps.
     context = PreviewCommandContext.sample()
@@ -234,7 +234,7 @@ final class AppScopesTests: XCTestCase {
 
     // ⌥ on a place open here: Replace loads it in the current page, and says so; ⇧ says the Side Page.
     context = PreviewCommandContext.sample()
-    let open = TabSummary(workspaceID: context.workspaces[0].id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
+    let open = TabSummary(workspaceID: context.workspaces[0].id, title: profile, url: URL(string: "https://x.com/adapark"), lastAccessed: Date())
     context.tabs.append(open)
     (env, model) = bar(context, "x", "X")
     index = place(model)!
@@ -244,7 +244,7 @@ final class AppScopesTests: XCTestCase {
     env.keyboard.currentModifiers = [.option]
     XCTAssertEqual(model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption)), "Replace current page")
     model.choose(at: index)
-    XCTAssertTrue(context.log.contains("navigate(\(context.primaryTabID!),https://x.com/alexrivera)"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("navigate(\(context.primaryTabID!),https://x.com/adapark)"), "\(context.log.suffix(3))")
     XCTAssertFalse(context.log.contains("goToTab(\(open.id))"))
 
     // A bar opening into workspace B while the window shows A (⌘L in a mini-window, Replace off): the window's favorite
@@ -252,23 +252,23 @@ final class AppScopesTests: XCTestCase {
     context = PreviewCommandContext.sample()
     let work = context.workspaces[0], personal = context.workspaces[1]
     let aFavorite = favorite(context, "Home / X", "https://x.com/home")
-    let inB = TabSummary(workspaceID: personal.id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
+    let inB = TabSummary(workspaceID: personal.id, title: profile, url: URL(string: "https://x.com/adapark"), lastAccessed: Date())
     context.tabs.append(inB)
     (env, model) = bar(context, "x", "X", LazySearchRequest(workspaceID: personal.id))
     index = place(model)!
     XCTAssertFalse(model.flatOptions[index].subtitle?.contains("open") == true, "not open where it can go")
     model.choose(at: index)
     XCTAssertTrue(context.log.contains("goToTab(\(aFavorite.id))"), "\(context.log.suffix(3))")
-    XCTAssertTrue(context.log.contains("navigate(\(aFavorite.id),https://x.com/alexrivera)"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("navigate(\(aFavorite.id),https://x.com/adapark)"), "\(context.log.suffix(3))")
     XCTAssertEqual(context.currentWorkspaceID, work.id, "no workspace switch")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab(") || $0.contains("\(inB.id)") }, "\(context.log.suffix(3))")
     // With no favorite there: a new page in B, the place open in B not jumped to.
     context = PreviewCommandContext.sample()
-    let onlyInB = TabSummary(workspaceID: context.workspaces[1].id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
+    let onlyInB = TabSummary(workspaceID: context.workspaces[1].id, title: profile, url: URL(string: "https://x.com/adapark"), lastAccessed: Date())
     context.tabs.append(onlyInB)
     (env, model) = bar(context, "x", "X", LazySearchRequest(workspaceID: context.workspaces[1].id))
     model.choose(at: place(model)!)
-    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/alexrivera") }, "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/adapark") }, "\(context.log.suffix(3))")
     XCTAssertEqual(context.tabs.last?.workspaceID, context.workspaces[1].id)
     XCTAssertFalse(context.log.contains("goToTab(\(onlyInB.id))"), "\(context.log.suffix(3))")
 
@@ -298,13 +298,13 @@ final class AppScopesTests: XCTestCase {
     // The favorite unpinned while the bar is open: the ordinary page it became isn't loaded over.
     context = PreviewCommandContext.sample()
     let unpinned = favorite(context, "Home / X", "https://x.com/home")
-    context.history.append(entry("https://x.com/alexrivera", profile))
+    context.history.append(entry("https://x.com/adapark", profile))
     (env, model) = bar(context, "x", "X")
     index = place(model)!
     context.favoriteIDs.removeAll()
     model.choose(at: index)
     XCTAssertFalse(context.log.contains { $0.contains("\(unpinned.id)") }, "\(context.log.suffix(3))")
-    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/alexrivera") }, "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/adapark") }, "\(context.log.suffix(3))")
   }
 
   /// "slack" + Tab enters Slack's scope even when Slack is already the front page or pinned as a favorite (so no Slack
@@ -447,7 +447,7 @@ final class AppScopesTests: XCTestCase {
     XCTAssertEqual(liveModel.flatOptions.first?.url?.absoluteString, "https://app.slack.com/client/T01NORTH/C02ROAD")
 
     // Highlight preservation: when a higher-scored channel arrives during a live refresh, keep the selected row by ID.
-    liveModel.searchText = "cali"
+    liveModel.searchText = "north"
     let generalIndex = try! XCTUnwrap(liveModel.flatOptions.firstIndex { $0.title == "general" })
     liveModel.highlightedIndex = generalIndex
     liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C09TOP", "top (Channel) - Northwind - Slack", score: 5000))

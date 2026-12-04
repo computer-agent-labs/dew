@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GAME = path.resolve(here, '../../Sources/DewApp/Resources/FindTheRaccoon.html');
-const OUT = process.argv[2] || '/tmp/ftr/shots';
+const OUT = process.argv[2] || '/tmp/find-the-raccoon/shots';
 const ONLY = process.argv[3] || '';
 fs.mkdirSync(OUT, { recursive: true });
 

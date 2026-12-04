@@ -6,7 +6,7 @@ under a temporary home (with the store's key, so they keep their store ids), let
 settings and marks its storage, then quits Chrome and files the extensions as Web Store installs, as Chrome itself
 keeps them, for Dew's import to find. Writes <work>/expect.json: each extension's chrome.storage as Chrome left it.
 
-Only for the Mac host (never a Mac with someone's own browsers). Usage: prepare.py WORK ID [ID...]
+Only for a test Mac (never a Mac with someone's own browsers). Usage: prepare.py WORK ID [ID...]
 """
 import hashlib
 import io
