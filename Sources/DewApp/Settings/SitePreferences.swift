@@ -166,7 +166,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     side.addSubview(listScroll)
-    // Rows scrolled out from under a still pointer get no exit from AppKit: a scroll ends every row's hover.
+    // A row scrolled under or out from under a still pointer gets no entry or exit from AppKit: a scroll sets the hover.
     listScroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification,
                                            object: listScroll.contentView)
@@ -185,7 +185,49 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
 
   override var isFlipped: Bool { true }
 
-  @objc private func listScrolled() { for row in rows { row.endHover() } }
+  /// The list scrolled: AppKit sends no entry or exit to a row that moved under or out from under a still pointer (rows
+  /// stayed lit, or the one under it stayed unlit), so the hover follows the pointer here.
+  @objc private func listScrolled() { syncHover(at: nil) }
+
+  /// The row under the pointer (at `point` in the window, or where it is now) lights, every other lets go. On a scroll,
+  /// a row's entry and a move in the list (`pointerTracking`): a row a scroll lit had no entry from AppKit, so it may
+  /// get no exit either when the pointer jumps from it to another row or off the list.
+  private func syncHover(at point: NSPoint?) {
+    let under = rowUnderPointer(at: point)
+    for row in rows { row.setHover(row === under) }
+  }
+
+  /// The pointer left a row at `point`: every row lit away from it lets go, and none lights here. An exit can land on a
+  /// window over the list, and an exit can come before the next row's entry; entries, moves and scrolls light rows.
+  private func hoverLeft(at point: NSPoint) {
+    let under = rowUnderPointer(at: point)
+    for row in rows where row !== under { row.setHover(false) }
+  }
+
+  private var pointerTracking: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let pointerTracking { removeTrackingArea(pointerTracking) }
+    // Pointer action: none — the rows' hover look follows the pointer
+    let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    pointerTracking = area
+  }
+
+  // Pointer action: none — the rows' hover look
+  override func mouseMoved(with event: NSEvent) { syncHover(at: event.locationInWindow) }
+  // Pointer action: none — the rows' hover look
+  override func mouseExited(with event: NSEvent) { for row in rows { row.setHover(false) } }
+
+  /// The row under the pointer, while the pointer is over the list's visible part.
+  private func rowUnderPointer(at point: NSPoint?) -> SitePreferenceRow? {
+    guard let window else { return nil }
+    let point = point ?? window.mouseLocationOutsideOfEventStream
+    let clip = listScroll.contentView
+    guard clip.bounds.contains(clip.convert(point, from: nil)) else { return nil }
+    return rows.first { $0.bounds.contains($0.convert(point, from: nil)) }
+  }
 
   private var hosts: [String] {
     sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
@@ -234,7 +276,9 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     for r in rows { r.removeFromSuperview() }
     let app = self.app
     let make = { [weak self] (host: String) -> SitePreferenceRow in
-      SitePreferenceRow(app: app, host: host, selected: self?.selected == host) { self?.select(host) }
+      let row = SitePreferenceRow(app: app, host: host, selected: self?.selected == host) { self?.select(host) }
+      row.pointerCrossed = { point, entered in entered ? self?.syncHover(at: point) : self?.hoverLeft(at: point) }
+      return row
     }
     let d = make("")
     defaultRow = d
@@ -389,7 +433,7 @@ final class SitePreferenceRow: NSView {
   private let key = SettingsRowKey()
   private let icon = StillLayer()
   private let label = Label(labelWithString: "")
-  private var hovering = false
+  private(set) var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
   private let colorFeed = PaletteFeed()
@@ -452,11 +496,11 @@ final class SitePreferenceRow: NSView {
     tracking = area
   }
 
-  /// The list scrolled: AppKit sends no exit to a row that moved out from under a still pointer (rows stayed lit), so
-  /// every row lets go of its hover; the row the pointer is on lights again as the pointer moves.
-  func endHover() {
-    guard hovering else { return }
-    hovering = false
+  /// The list sets it as the pointer is (`syncHover(at:)`: a scroll, a row's entry, a move in the list), lets it go when
+  /// the pointer leaves away from it (`hoverLeft(at:)`) or leaves the list (all off).
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
     needsLayout = true
   }
 
@@ -465,10 +509,14 @@ final class SitePreferenceRow: NSView {
     colorFeed.follow(self, app: app)
   }
 
+  /// The pointer came onto or left this row, at that point in the window: the list sets every row's hover from it.
+  var pointerCrossed: ((_ point: NSPoint, _ entered: Bool) -> Void)?
+
   // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     hovering = true
     needsLayout = true
+    pointerCrossed?(event.locationInWindow, true)
     guard nameTip == nil else { return }
     nameTip = ToolTip.reveal(on: label, app: app, text: { [weak self] in self?.label.stringValue ?? "" },
                                  font: { [weak self] in self?.label.font }, side: .trailing)
@@ -478,7 +526,11 @@ final class SitePreferenceRow: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    needsLayout = true
+    pointerCrossed?(event.locationInWindow, false)
+  }
   // Pointer action: none — a button (pressed, its key goes flat)
   override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button

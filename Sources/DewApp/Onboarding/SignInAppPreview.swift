@@ -389,6 +389,8 @@ final class PreviewWindow: NSView {
 
   private let layers = PreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []
+  /// The stoplights' layer as `titleBar` last drew it (`page` lifts it over the page with the sidebar on the right).
+  private weak var stoplights: CALayer?
   private var applied: [ObjectIdentifier: IntroRevealState] = [:]
   private var observation: StateObservation?
   /// What the icons show (the favicon cache's, Dew's logo pick), read in `observation` and kept: `build` draws from it.
@@ -721,8 +723,8 @@ final class PreviewWindow: NSView {
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
     let lightsFrame = CGRect(x: TopBar.stoplightsInset, y: 26 - size / 2, width: 3 * size + 2 * gap, height: size)
     let lights = d.group("lights", in: root, frame: lightsFrame)
-    // With the sidebar on the right they sit over the page's bar, as the app's top bar has them alone there.
-    lights.zPosition = right ? 1 : 0
+    // With the sidebar on the right they sit over the page's bar (`page`), as the app's top bar has them alone there.
+    stoplights = lights
     targets.append((part: .previewStoplights, layer: lights))
     for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
@@ -968,6 +970,14 @@ final class PreviewWindow: NSView {
     let rowMid = 26 - frame.minY
     let g = d.group("page", in: base.content, frame: frame)
     targets.append((part: .page, layer: g))
+    // With the sidebar on the right the stoplights are over the page's bar: drawn before it (each layer stacks in the
+    // order it's drawn), they go just above it, under what's drawn over the page later.
+    if right, let lights = stoplights, lights.superlayer === g.superlayer {
+      lights.zPosition = g.zPosition + 0.5
+      // Moved only when out of place: taken out and put back, it would cut short a change running on it.
+      let layers = base.content.sublayers ?? []
+      if let page = layers.firstIndex(of: g), layers.firstIndex(of: lights) != page + 1 { base.content.insertSublayer(lights, above: g) }
+    }
     let local = CGRect(origin: .zero, size: frame.size)
     let shadow = d.group("page.shadow", in: g, frame: local)
     shadow.shadowPath = Shapes.continuous(local, radius: 10)

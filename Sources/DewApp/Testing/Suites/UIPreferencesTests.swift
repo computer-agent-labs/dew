@@ -265,6 +265,85 @@ extension UISuites {
       }
     }
 
+    // Site settings' list scrolled under a still pointer: AppKit tells no row it moved under or out from under the
+    // pointer, so the list does. The row now under the pointer lights and the one that moved away doesn't stay lit.
+    s.test("settings: Site settings' list lights the row under a still pointer after a scroll", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      guard ctx.canUseRealInput(w) else { try ctx.skip("needs the real pointer (a front run with Dew in front)") }
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      let added = (0..<24).map { PagePreference(host: String(format: "e2e-hover-%02d.example", $0)) }
+      for preference in added { sites.store.add(preference) }
+      defer {
+        PreferencesView.sheets(for: env)?.closeSheet()
+        env.modals.dismiss()
+        for preference in added { sites.store.remove(preference) }
+      }
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.waitUntil("Settings open", timeout: 3) { PreferencesView.sheets(for: env) != nil }
+      let list = SitePreferencesList(sites: sites, env: env, app: app, initialSelection: .defaultRow, showsTitle: false)
+      PreferencesView.sheets(for: env)?.present(sheet: SettingsSheet(id: "siteSettings", kind: .panel(title: "Site settings", content: list,
+                                                                                                         footer: nil)), animated: false)
+      func rows(in view: NSView) -> [SitePreferenceRow] {
+        view.subviews.flatMap { ($0 as? SitePreferenceRow).map { [$0] } ?? rows(in: $0) }
+      }
+      // The rows on screen, read fresh each time: the list rebuilds as the store's changes reach it.
+      @MainActor func shown() -> [SitePreferenceRow] {
+        rows(in: list).filter { $0.window === w && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.height > 0 }
+      }
+      // Whole inside the list's clip (a row's own visibleRect counts rows scrolled out of sight here too).
+      @MainActor func whole(_ row: SitePreferenceRow) -> Bool {
+        guard let clip = row.enclosingScrollView?.contentView else { return false }
+        return clip.convert(clip.bounds, to: nil).insetBy(dx: -0.5, dy: -0.5).contains(row.convert(row.bounds, to: nil))
+      }
+      @MainActor func middle(_ row: NSView) -> NSPoint {
+        let frame = row.convert(row.bounds, to: nil)
+        return NSPoint(x: frame.midX, y: frame.midY)
+      }
+      // Read from where the real pointer is, as the list reads it.
+      @MainActor func underPointer() -> [SitePreferenceRow] {
+        let pointer = w.mouseLocationOutsideOfEventStream
+        return shown().filter { $0.bounds.contains($0.convert(pointer, from: nil)) }
+      }
+      @MainActor func lit() -> [SitePreferenceRow] { shown().filter { $0.hovering } }
+      try await ctx.waitUntil("the sheet is up with its sites", timeout: 5) {
+        E2EViewFrames.frame("preferences.sheet.siteSettings", in: w) != nil && shown().count > added.count
+      }
+      await ctx.sleep(0.5)
+      // A whole row a few down the list: the pointer rests on its middle.
+      let start = try ctx.unwrap(shown().filter(whole).dropFirst(3).first, "a whole row a few down")
+      await E2EInput.hover(to: middle(start), in: w)
+      try await ctx.waitUntil("the row under the pointer is lit", timeout: 3) { start.hovering }
+      // Two rows' worth under the still pointer (it lands mid-row): the row now under it lights, and only it.
+      @MainActor func scrollTwoRows() async throws -> SitePreferenceRow {
+        let before = underPointer().first
+        E2EInput.scroll(dy: -start.bounds.height * 2, at: w.mouseLocationOutsideOfEventStream, in: w)
+        await ctx.sleep(0.5)
+        let under = underPointer()
+        try ctx.require(under.count == 1 && under[0] !== before, "the list scrolled another row under the pointer")
+        ctx.expect(under[0].hovering, "the row now under the still pointer is lit")
+        ctx.expect(lit().count == 1, "one row lit", "\(lit().count)")
+        return under[0]
+      }
+      let first = try await scrollTwoRows()
+      ctx.expect(!start.hovering, "the row that moved away isn't lit")
+      ctx.capture(w, "preferences-site-settings-hover-after-scroll")
+      // From a row a scroll lit, straight to another row: only that one is lit.
+      let other = try ctx.unwrap(shown().filter(whole).first { $0 !== first && abs(middle($0).y - middle(first).y) > 2 * $0.bounds.height },
+                                 "another whole row")
+      await E2EInput.hover(to: middle(other), in: w)
+      try? await ctx.waitUntil("only the row the pointer moved to is lit", timeout: 3) { other.hovering && lit().count == 1 }
+      ctx.expect(other.hovering, "the row the pointer moved to is lit")
+      ctx.expect(lit().count == 1, "only it is lit", "\(lit().count) lit")
+      // From a row a scroll lit, straight off the list: none is lit.
+      _ = try await scrollTwoRows()
+      let sheet = try ctx.unwrap(E2EViewFrames.frame("preferences.sheet.siteSettings", in: w), "the sheet")
+      await E2EInput.hover(to: NSPoint(x: sheet.midX, y: sheet.maxY + 20), in: w)
+      try? await ctx.waitUntil("off the list, no row is lit", timeout: 3) { lit().isEmpty }
+      ctx.expect(lit().isEmpty, "off the list, no row is lit", "\(lit().count) lit")
+    }
+
     // The switch applies at once (Chrome's cookie_controls_mode is live), so it asks for no restart.
     s.test("settings: Third-party cookies applies at once, with no restart question", requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
