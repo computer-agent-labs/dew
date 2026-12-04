@@ -103,7 +103,7 @@ extension DewCommands {
     let extras = AppExtras.commandLine
     let thread = forPrompt || presence.question(on: summary.id) != nil ? nil : extras?.questionThread(self, summary.id)
     if let thread { extras?.noteThreadQuestion(self, thread, questionID: questionID, message: message) }
-    // On screen by its card's rule (a covered window counts): its banner in a window's pane (a mini-window draws none),
+    // On screen by its card's rule (a covered window counts): its banner in a window's pane or its mini-window,
     // or its row in the chat that answers it. Off screen, a needs-you card (`NeedsYou`) while one can show; then no
     // notification. Not for `dew dialog ask`: the page's own question is its card.
     let needsYou = delegate?.appState?.services.needsYou

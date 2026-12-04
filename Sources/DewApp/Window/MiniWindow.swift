@@ -66,10 +66,16 @@ final class MiniWindowRoot: NSView {
   /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over the page, as in a pane: only while
   /// this is the page's mini-window (one closing as the page pops out again keeps its hands off), under this window's own.
   private let pageCards = PageCardsLayerView()
-  /// An agent's marker on the page, at its top left (its questions go to the corner, not over the page), and the
-  /// extensions controlling it, on the page's top edge as on a page card: the header leaves the room above it.
+  /// The agents' parts over the page (`AgentPageOverlay`, as over a pane's page): the marker of an agent working on it at
+  /// its top left, a question's banner, the notice; and the extensions controlling it, on the page's top edge as on a page
+  /// card: the header leaves the room above it.
   private let agentMarker: AgentPageOverlay
   private let extensionMarkers: ExtensionPageMarkers
+  /// What agents point out on the page (`AgentPointOverlay`, as over a pane's page), under `agentMarker`: a question's
+  /// banner placed by the spot it marks has that spot drawn. Only while there are pointings, in its own mini-window.
+  private var agentPoint: AgentPointOverlay?
+  /// The window closed: the agents' parts are gone for good (`dropAgentParts`), not mounted again by a later layout.
+  private var agentPartsDropped = false
   /// "Open subpage?" or one of this window's own cards (a Peek's), over a 10 % scrim on the page. Over the Peek and the
   /// pop-ups over it (`peekPopups`): a question over them dims them, a click on it a click beside the question.
   private let questionLayer = QuestionLayer()
@@ -118,9 +124,12 @@ final class MiniWindowRoot: NSView {
     let state = controller.state
     toasts = Toasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
     corner = NeedsYouColumn(app: app, host: .miniWindow(tab.id), presenter: controller.modals, width: NeedsYouPlacement.width)
-    agentMarker = AgentPageOverlay(app: app, tab: tab, showsQuestions: false)
+    agentMarker = AgentPageOverlay(app: app, tab: tab)
     extensionMarkers = ExtensionPageMarkers(app: app, page: .tab(tab), placement: .edge)
     super.init(frame: .zero)
+    // The corner's cards stack under the question's banner: placed again in the next layout pass (not this one, which
+    // may be the overlay's own).
+    agentMarker.bannerMoved = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.needsLayout = true } } }
     wantsLayer = true
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
@@ -207,6 +216,9 @@ final class MiniWindowRoot: NSView {
     r.add(prompt.request?.title)
     r.add(modals.stack.map { PromptCards.viewKey(for: $0) })
     r.add(PageCards.hasCard(tab.id))
+    r.add(hasAgentPoint)
+    // A question on the page: the tips wait for it (`updateTip`).
+    r.add(AgentPresence.shared.questions[tab.id] != nil)
     r.add(tab.liveState.miniWindowID)
     if case .popup(_, let sourceTabID)? = modals.current { r.add(sourceTabID) }
     if let modals = app.commandSystem?.env.modals {
@@ -248,6 +260,16 @@ final class MiniWindowRoot: NSView {
     controller?.scheduleTitlebarBackdropMatch()
   }
 
+  /// An agent points something out on the page (`PageCard`'s `hasAgentPoint`).
+  private var hasAgentPoint: Bool { !AgentPresence.shared.pointings(on: tab.id).isEmpty }
+
+  /// The page's agent question banner's frame here, while it shows (`AgentPageOverlay.bannerFrame`): the corner's
+  /// cards stack under it.
+  private var agentBanner: CGRect? {
+    guard agentMarker.superview === self, let frame = agentMarker.bannerFrame else { return nil }
+    return convert(frame, from: agentMarker)
+  }
+
   /// "Open subpage?", a card of the window's (a Peek) or of the page (`PageCards`).
   private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil || PageCards.hasCard(tab.id) }
 
@@ -287,6 +309,7 @@ final class MiniWindowRoot: NSView {
     let isPagesWindow = controller.map { tab.liveState.miniWindowID == $0.id } ?? false
     pageCards.show(isPagesWindow ? tab.id : nil, app: app, style: .miniWindow,
                    keysBlocked: prompt.request != nil || modals.current != nil || commandModalShowing)
+    updateAgentPage(isPagesWindow: isPagesWindow)
     updateQuestion()
     updateSlowPage()
     updateErrorPage()
@@ -295,6 +318,29 @@ final class MiniWindowRoot: NSView {
     // The corner gives way to a question over the page and to a command modal.
     corner.set(yields: question)
     needsLayout = true
+  }
+
+  /// The agents' parts over the page, made here (never in a layout pass) while there's something to show.
+  private func updateAgentPage(isPagesWindow: Bool) {
+    // What agents point out, made here (never in a layout pass) and mounted under the marker by layout.
+    if !agentPartsDropped, isPagesWindow, hasAgentPoint {
+      if agentPoint == nil {
+        agentPoint = AgentPointOverlay(app: app, tab: tab)
+        needsLayout = true
+      }
+    } else if let view = agentPoint {
+      agentPoint = nil
+      view.removeFromSuperview()
+    }
+  }
+
+  /// The window is closing: the agents' parts over the page go now, giving their places to keep clear back
+  /// (`AgentPresence.keepClear`), rather than on a later state pass that may not come once the window is gone.
+  func dropAgentParts() {
+    agentPartsDropped = true
+    agentMarker.removeFromSuperview()
+    agentPoint?.removeFromSuperview()
+    agentPoint = nil
   }
 
   /// The chrome, toasts and lists follow the theme like the main window. On the window too: the ⌄ list's
@@ -369,10 +415,13 @@ final class MiniWindowRoot: NSView {
 
   /// The first link from another app: under the header's right end, pointing at its ways out. Else, on a later one, the
   /// Search from anywhere strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
-  /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
+  /// nothing covers its page (an agent's question on it included) (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state
+    // Nor while an agent's question is up on the page: its banner is where the tip would go. The tip comes back once it's
+    // answered or skipped, if it wasn't closed meanwhile.
     let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList && !cornerShows
+      && AgentPresence.shared.questions[tab.id] == nil
     let showsTip = state.showsTip && canShowTip
     if showsTip, tip == nil {
       let view = MiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
@@ -643,11 +692,23 @@ final class MiniWindowRoot: NSView {
     host.cornerRadius = pageRadius
     if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
     trouble.frame = page
-    // The markers over the page and its trouble card, under its find bar, own cards and questions.
-    if agentMarker.superview == nil { addSubview(agentMarker, positioned: .above, relativeTo: trouble) }
-    if extensionMarkers.superview == nil { addSubview(extensionMarkers, positioned: .above, relativeTo: agentMarker) }
+    // The markers over the page and its trouble card, under its find bar, own cards and questions; what agents point
+    // out under them.
+    if !agentPartsDropped, agentMarker.superview == nil { addSubview(agentMarker, positioned: .above, relativeTo: trouble) }
+    if extensionMarkers.superview == nil {
+      addSubview(extensionMarkers, positioned: .above, relativeTo: agentMarker.superview == nil ? trouble : agentMarker)
+    }
+    if let agentPoint, agentPoint.superview == nil, agentMarker.superview != nil {
+      addSubview(agentPoint, positioned: .below, relativeTo: agentMarker)
+    }
+    // Measured from the page's top left, as `agentMarker` measures (`keepClear`).
+    agentPoint?.frame = page
+    agentPoint?.origin = .zero
+    // No band over it and no card edge for its marker: it stays inside the page's top left (`AgentEdgeLabel.room`).
     agentMarker.frame = page
+    agentMarker.topInset = 0
     agentMarker.contentFrame = CGRect(origin: .zero, size: page.size)
+    agentMarker.layoutSubtreeIfNeeded()
     extensionMarkers.frame = bounds
     extensionMarkers.pageRect = page
     trouble.layer?.cornerRadius = max(0, radius - inset)
@@ -688,7 +749,8 @@ final class MiniWindowRoot: NSView {
     }
     corner.frame = bounds
     let column = NeedsYouPlacement.miniWindowColumn(page: page)
-    corner.place(area: column, width: column.width, avoiding: [])
+    // Under the page's agent question, which sits at the page's top in the middle (`AgentPageOverlay`).
+    corner.place(area: column, width: column.width, avoiding: agentBanner.map { [$0] } ?? [])
     // Over a Peek, out of the question layer, over the page's place itself (under a question over them too).
     if let popups = peekPopups, let front = popupFront {
       popups.frame = page

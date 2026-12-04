@@ -288,7 +288,12 @@ extension AppState: CommandContext {
       if activeFavorite === tab { actions.leaveFavorite() }
       return
     }
+    // Done by the person in a link's mini-window over another app's window (D, ⌘W, its ✓): as its close light, back to
+    // that app, as the window closes (`MiniWindowRegistry.closingByPerson`). Not a command or script's.
+    let miniWindows = effects.miniWindows
+    if userInitiated, source != .commandLine { miniWindows.closingByPerson = tab.id }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    miniWindows.closingByPerson = nil
     // A Done command run by its key that took a page: one signal per gesture (the first page of a selection).
     if source == .keyboardShortcut, userInitiated, !stackUndo, tab.liveState.pendingDeletion { actions.hints.signal(.doneByKey) }
   }

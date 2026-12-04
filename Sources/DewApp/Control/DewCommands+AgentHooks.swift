@@ -49,6 +49,12 @@ extension DewCommands {
   func installPresenceHooks() {
     presence.showPage = { [weak delegate] tabID in
       guard let delegate, let app = delegate.appState else { return }
+      // A page in a mini-window: that window comes forward alone with its question's banner (`AgentPageOverlay` there),
+      // as a pick in ⌥⌘N's bar does, and the main window stays where it is (behind the app the click was made over).
+      if let tab = app.library.tab(withID: tabID), app.effects.miniWindows.isOpen(tab) {
+        app.effects.miniWindows.bringForward(tabID: tabID)
+        return
+      }
       delegate.services?.windows.showActiveWindow()
       app.goToTab(tabID)
       NSApp.activate()

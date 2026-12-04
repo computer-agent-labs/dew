@@ -435,7 +435,7 @@ final class MainWindow: StaysClosedWindow {
     if let event = fallback(event) { super.sendEvent(event) }
   }
 
-  override var canBecomeKey: Bool { !isClosed }
+  override var canBecomeKey: Bool { !isClosed && !MiniWindowRegistry.handingKeyboardBack }
 
   /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
   /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
@@ -513,7 +513,7 @@ final class MainWindow: StaysClosedWindow {
 
   /// Held back while a mini-window from another app or ⌥⌘N's bar comes forward (`ActivationStandIn`).
   var heldForMiniWindow = false
-  override var canBecomeMain: Bool { !isClosed && !heldForMiniWindow }
+  override var canBecomeMain: Bool { !isClosed && !heldForMiniWindow && !MiniWindowRegistry.handingKeyboardBack }
 }
 
 extension NSWindow {

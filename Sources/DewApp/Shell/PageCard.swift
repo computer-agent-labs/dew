@@ -577,6 +577,8 @@ final class PageCard: NSView {
     p.hasSuggestions = passwords?.controller.suggestions[tab.id] != nil
       || passwords?.autofill?.controller.suggestions[tab.id] != nil
     p.overlays = AgentOverlays.kinds(tab).union(AppExtras.shell?.pageOverlays(app: app, tab: tab) ?? [])
+    // A page in a mini-window: its mini-window draws these (`MiniWindowRoot`), not the pane it left.
+    if p.miniWindow { p.overlays.subtract([.agentPoint, .agentPage]) }
     p.hasExtensionMarker = ExtensionPageMarkers.shows(tab.id)
     return p
   }
@@ -1076,8 +1078,10 @@ final class PageCard: NSView {
   /// PaneContent's `AgentPageOverlay`: over the whole card, the pointer and the page, under the band.
   private func showAgentPage(_ tab: BrowserTab, frame: CGRect) {
     if !page.hasAgentPage {
-      // Keep an already-mounted overlay for the same tab so its 0.2 s exit animation completes; tear down on tab switch.
-      if let view = agentPage, view.overlayTab !== tab {
+      // Keep an already-mounted overlay for the same tab so its 0.2 s exit animation completes; tear down on tab switch,
+      // and at once when the page goes to a mini-window (the overlay draws what its page has: its question would stay
+      // up here, under the pane's cover, beside the mini-window's).
+      if let view = agentPage, view.overlayTab !== tab || page.miniWindow {
         view.removeFromSuperview()
         agentPage = nil
       }

@@ -425,9 +425,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
   /// The sign-in card never is: it enters full screen once signed in.
-  /// When `orderBelow` is a visible sibling window (e.g. an early cold-launch external-link mini-window) and this
-  /// window is not entering full screen, orders this window beneath `orderBelow` without stealing key focus.
-  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil, orderBelow: NSWindow? = nil, behindOtherApps: Bool = false) {
+  /// `behindOtherApps` (and not entering full screen): behind every other app's window instead, without the keyboard.
+  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil, behindOtherApps: Bool = false) {
     guard let window else { return }
     LaunchMarks.mark("window.show")
     LaunchMarks.beforeFirstShow(window)
@@ -437,16 +436,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     let entersFullScreen = signInCard == nil && (fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey))
       && !window.styleMask.contains(.fullScreen)
-    if let sibling = orderBelow, sibling.isVisible, !entersFullScreen {
-      // Main window starts non-key behind the external mini-window: update key state and show the lightweight AppKit
-      // dim immediately rather than flashing undimmed (`windowDidResignKey` will not fire here).
-      app.isKeyWindow = false
-      updateDeferredInactiveDim(dimmed: true, animated: false)
-      window.order(.below, relativeTo: sibling.windowNumber)
-    } else if behindOtherApps, !entersFullScreen {
-      // A launch in the background (`--no-activate`, `--background`, a test run) with another app in front: the window
-      // goes behind that app's windows, as `openWindow(behindEverything:)` puts one; `makeKeyAndOrderFront` would put
-      // an inactive app's window over them. The windows restored before it stay under it.
+    if behindOtherApps, !entersFullScreen {
+      // A launch for a link from another app opening in a mini-window (`AppDelegate`), or in the background
+      // (`--no-activate`, `--background`, a test run) with another app in front: the window goes behind that app's
+      // windows, as `openWindow(behindEverything:)` puts one; `makeKeyAndOrderFront` would put it over them (an
+      // inactive app's too). ⌘-Tab and the Dock bring it forward. The windows restored before it stay under it.
+      // Shown dimmed at once: `windowDidResignKey` won't come.
       app.isKeyWindow = false
       updateDeferredInactiveDim(dimmed: true, animated: false)
       window.orderBack(nil)

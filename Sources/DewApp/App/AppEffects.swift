@@ -891,6 +891,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       return
     }
     miniWindows.open(tab: tab, app: app, index: 0, screen: screen, ordersFront: false)
+    miniWindows.pickedInBar(tab)
     app.refreshDisplayedTabs(immediately: true)
     miniWindows.bringForward(tabID: tab.id)
   }
@@ -909,7 +910,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
     // The page comes back into a pane of that window by its own pane rules (a favorite over the main page, Dew Agent in the
     // side pane): its questions stay with it, shown there, not answered as at a pane leave.
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab))
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab), backToOtherApp: true)
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule

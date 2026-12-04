@@ -134,6 +134,19 @@ final class AgentPageOverlay: NSView {
     refresh(animated: false)
   }
 
+  /// The question's banner here, while it shows (a mini-window's corner cards stack under it).
+  var bannerFrame: CGRect? { banner?.frame }
+  /// Called as the banner comes, moves or goes (`bannerFrame`).
+  var bannerMoved: (() -> Void)?
+  private var lastBannerFrame: CGRect?
+
+  private func noteBanner() {
+    let frame = banner?.frame
+    guard frame != lastBannerFrame else { return }
+    lastBannerFrame = frame
+    bannerMoved?()
+  }
+
   /// PaneCards' `agentLabelOnEdge`.
   private var labelOnEdge: Bool {
     guard shown.marks.mark != nil || shown.marks.questionIsNotice else { return false }
@@ -200,6 +213,7 @@ final class AgentPageOverlay: NSView {
       bannerPointed = nil
       replies = [:]
       clearKeepClear("question")
+      noteBanner()
       fadeOut(old, motion: motion, dy: -(old.frame.maxY))
     }
     needsLayout = true
@@ -268,6 +282,8 @@ final class AgentPageOverlay: NSView {
 
   private func layoutBanner() {
     guard let banner else { return }
+    // At most the room under the top's 12 pt, less 12 at the bottom (a short mini-window's page): its message scrolls.
+    banner.maxHeight = max(0, bounds.height - topInset - 24)
     // By the place it marks, off a corner, `AgentQuestionPlace.width` wide; else at the top, 16 pt in, at most 440.
     let pointedSize = banner.fittingSize(width: AgentQuestionPlace.width)
     if let place = AgentQuestionPlace.frame(pointing: shown.questionPointing, banner: pointedSize, contentFrame: contentFrame) {
@@ -285,6 +301,7 @@ final class AgentPageOverlay: NSView {
       bannerPointed = false
     }
     report("question", banner.frame)
+    noteBanner()
   }
 
   // MARK: Keeping agents' drawing clear
@@ -754,6 +771,9 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
   /// The palette's look, from its overlay's observation: `layout()` reads only this.
   var look: MarkerLook { didSet { if look != oldValue { needsLayout = true } } }
   static let messageMaxHeight: CGFloat = 240
+  /// The tallest it may be where it's placed (a short mini-window's page, less its margins): the message scrolls sooner,
+  /// down to one line. Nil, or room enough: only `messageMaxHeight`.
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
   /// One semibold line on the card (who needs you is its header): the message in the body's medium weight.
   private static var messageFont: NSFont { DewType.font(14, weight: .medium) }
 
@@ -922,12 +942,19 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     return max(ceil(header.intrinsicContentSize.height), hand?.size.height ?? 0)
   }
 
+  /// The message's most height: `messageMaxHeight`, or less to keep the whole within `maxHeight`.
+  private func messageCap(headerH: CGFloat, replyH: CGFloat) -> CGFloat {
+    guard let maxHeight else { return Self.messageMaxHeight }
+    let rest = 16 + headerH + 10 + replyH + 10 + AgentBannerButton.height + 16
+    return max(Self.messageLabelLine, min(Self.messageMaxHeight, maxHeight - rest))
+  }
+
   /// Its size at `width`: 16 pt in, the header, 10, the message, (10, the field,) 10, the buttons' row.
   func fittingSize(width: CGFloat) -> NSSize {
     let inner = max(0, width - 32)
     let headerH = Pixel.round(16 + headerHeight(scale: window?.backingScaleFactor ?? 2), scale: window?.backingScaleFactor ?? 2) - 16
-    let messageH = min(messageHeight(width: inner), Self.messageMaxHeight)
     let replyH: CGFloat = reply == nil ? 0 : 28 + 10 + problemHeight(width: inner)
+    let messageH = min(messageHeight(width: inner), messageCap(headerH: headerH, replyH: replyH))
     return NSSize(width: width, height: 16 + headerH + 10 + messageH + replyH + 10 + AgentBannerButton.height + 16)
   }
 
@@ -954,13 +981,14 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     header.frame = CGRect(x: x - 2, y: Pixel.round(y + (rowH - labelH) / 2, scale: scale), width: max(0, bounds.width - 16 - x + 4), height: labelH)
     y += headerH + 10
     let full = messageHeight(width: inner)
-    let shown = min(full, Self.messageMaxHeight)
+    let cap = messageCap(headerH: headerH, replyH: reply == nil ? 0 : 28 + 10 + problemHeight(width: inner))
+    let shown = min(full, cap)
     message.textColor = .labelColor
     message.preferredMaxLayoutWidth = inner
     scroll.frame = CGRect(x: 16 - 2, y: y, width: inner + 4, height: shown)
     scroll.documentView?.frame = CGRect(x: 0, y: 0, width: inner + 4, height: full)
     message.frame = CGRect(x: 0, y: 0, width: inner + 4, height: full)
-    scroll.hasVerticalScroller = full > Self.messageMaxHeight
+    scroll.hasVerticalScroller = full > cap
     y += shown + 10
     if let reply {
       replyFill.frame = CGRect(x: 16, y: y, width: inner, height: 28)

@@ -840,7 +840,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
           LaunchMarks.mark("account.opened")
         }
-        let buildAndShowMainWindow: @MainActor (Bool) -> Void = { [weak self, weak app, weak services, weak earlyExternalMiniWindow, weak precreatedExternalTab] orderBelowMiniWindow in
+        // `behind`: the launch is for the link alone, the person still in the app it came from: the main window comes up
+        // behind that app's windows, as with Dew running only the link's mini-window comes forward. Not when the person
+        // needs it (`ensureFirstWindow`: a shortcut or command for it, a Dock click).
+        let buildAndShowMainWindow: @MainActor (Bool) -> Void = { [weak self, weak app, weak services] behind in
           guard let self, let app, let services, !self.isTerminating, !self.isSwitchingAccountData else { return }
           guard services.windows.controller(of: app) == nil else { return }
           services.windows.ensureFirstWindow = nil
@@ -858,15 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LaunchMarks.mark("windows.restored")
           }
           startHints()
-          let sibling: NSWindow? = if orderBelowMiniWindow,
-            let mini = earlyExternalMiniWindow,
-            let tab = precreatedExternalTab,
-            app.effects.miniWindows.isOpen(tab) {
-            mini
-          } else {
-            nil
-          }
-          controller.showAndRestoreFullScreen(orderBelow: sibling, behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+          controller.showAndRestoreFullScreen(behindOtherApps: behind || AppActivation.suppressedAtLaunch && !NSApp.isActive)
           LaunchMarks.mark("window.fullScreenRestored")
           if deferWindowRestore {
             services.windows.scheduleDeferredSavedWindowsRestore()
@@ -875,7 +870,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         services.windows.ensureFirstWindow = { [weak self] in
           if let gate = self?.externalLinkGate {
-            gate.resumeNow(orderBelowMiniWindow: false)
+            gate.resumeNow(behindOtherApps: false)
           } else {
             buildAndShowMainWindow(false)
           }
@@ -961,7 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LaunchMarks.mark("windows.restored")
           }
           startHints()
-          controller.showAndRestoreFullScreen(orderBelow: nil, behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+          controller.showAndRestoreFullScreen(behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
           LaunchMarks.mark("window.fullScreenRestored")
           if fromInput {
             self.menuBar?.install()
@@ -1063,8 +1058,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         LaunchMarks.mark("signInIntro.decided")
-        controller.showAndRestoreFullScreen(orderBelow: earlyExternalMiniWindow,
-                                            behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+        // A launch for a link opening in its mini-window: behind the app it came from (`buildAndShowMainWindow`).
+        controller.showAndRestoreFullScreen(behindOtherApps: earlyExternalMiniWindow?.isVisible == true
+                                              || AppActivation.suppressedAtLaunch && !NSApp.isActive)
         LaunchMarks.mark("window.fullScreenRestored")
       }
       if deferWindowRestore {
@@ -1202,7 +1198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       keepAlive = self
       if let miniWindow {
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: miniWindow, queue: .main) { [weak self] _ in
-          MainActor.assumeIsolated { self?.resumeNow(orderBelowMiniWindow: false) }
+          MainActor.assumeIsolated { self?.resumeNow(behindOtherApps: Self.closedBackToOtherApp) }
         }
       }
       watch()
@@ -1226,7 +1222,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
 
-    func resumeNow(orderBelowMiniWindow: Bool = true) {
+    /// Its mini-window closed with the keyboard going back to the app the link came from
+    /// (`MiniWindowRegistry.handingKeyboardBack`), or with Dew not active: the main window comes up behind that app's.
+    /// Else (the page closing itself with Dew active) it comes up in front with the keyboard, as before the gate.
+    static var closedBackToOtherApp: Bool { MiniWindowRegistry.handingKeyboardBack || !NSApp.isActive }
+
+    /// - Parameter behindOtherApps: the main window comes up behind other apps' windows (`buildAndShowMainWindow`).
+    func resumeNow(behindOtherApps: Bool = true) {
       guard !resumed else { return }
       resumed = true
       let build = buildMainWindow
@@ -1235,7 +1237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let mini = miniWindow {
         app?.effects.miniWindows.controller(for: mini)?.installSwiftUIChromeIfNeeded()
       }
-      build?(orderBelowMiniWindow)
+      build?(behindOtherApps)
       if let app {
         app.deferMainPaneUntilExternalLink = false
         if !app.isClosed { app.start() }
@@ -2459,7 +2461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     QuitMarks.mark("app.lastWindowClosed")
     if !isTerminating, !isSwitchingAccountData, let gate = externalLinkGate {
-      gate.resumeNow(orderBelowMiniWindow: false)
+      gate.resumeNow(behindOtherApps: ExternalLinkMainPaneGate.closedBackToOtherApp)
       if services?.windows.open.contains(where: { !$0.isClosed && services?.windows.controller(of: $0)?.window?.isVisible == true }) == true {
         return false
       }

@@ -85,8 +85,10 @@ final class DewApplication: DewEngineApplication {
 
   private func dispatchEvent(_ event: NSEvent) {
     let eventType = event.type
-    // Typed while the window standing in for an activation has the keyboard: for the window that takes it.
-    if eventType == .keyDown || eventType == .keyUp, MainActor.assumeIsolated({ ActivationStandIn.holds(event) }) { return }
+    // Typed while the window standing in for an activation has the keyboard: for the window that takes it (an agent's
+    // key or modifier: for the window it was sent).
+    if eventType == .keyDown || eventType == .keyUp || eventType == .flagsChanged,
+       MainActor.assumeIsolated({ ActivationStandIn.holds(event) }) { return }
     if Self.pressInput.contains(eventType),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if eventType == .keyDown || eventType == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }

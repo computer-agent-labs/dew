@@ -260,11 +260,85 @@ final class MiniWindowRegistry {
   ///   - main: the page goes back to that window: a Peek up here goes there when it shows the page (else it closes).
   ///   - showingPage: the main window shows the page. False (the close light, "Open subpage?"): the page stays in its
   ///     workspace unseen.
-  func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil, showingPage: Bool = true) {
+  ///   - backToOtherApp: closed by the person with nothing to show instead (the close light; marked done:
+  ///     `closingByPerson`): a mini-window asked for from another app (a link, a pick in ⌥⌘N's bar:
+  ///     `MiniWindowState.backToOtherApp`) that was the Dew window in front with the keyboard, over another app's window
+  ///     and no other Dew window: that app takes the keyboard back (`appBehind`), the person back where they were; not
+  ///     the Dew window behind it. A pop-out from a Dew window leaves the keyboard to the Dew window behind it.
+  func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil, showingPage: Bool = true, backToOtherApp: Bool = false) {
     guard let controller = controllers[tabID] else { return }
+    let back = (backToOtherApp || closingByPerson == tabID) && controller.state.backToOtherApp
+    let behind = back ? controller.window.flatMap(Self.appBehind(closing:)) : nil
     controller.promptsHandOff = main
     controller.handOffShowsPage = showingPage
-    controller.close()
+    Self.handKeyboardBack(to: behind) { controller.close() }
+  }
+
+  /// The page the person is marking done (D, ⌘W, its ✓: `AppState.closeTab`), while that runs: its window closing
+  /// goes back to the other app as its close light does (`close`). Only once the page really goes: a pinned page stays,
+  /// asking to be unpinned, and a command or script closing a page leaves the app in front as it is.
+  @ObservationIgnored var closingByPerson: UUID?
+
+  /// While the keyboard goes back to the app a closing mini-window came from (`handKeyboardBack`): Dew's browser windows
+  /// and mini-windows don't take it, so AppKit doesn't make the one behind key and raise it over that app's window as the
+  /// mini-window goes.
+  private(set) static var handingKeyboardBack = false
+  /// Dew still active this long after (macOS didn't switch): the window in front takes the keyboard, as with no app to
+  /// go back to.
+  static let handBackWait: TimeInterval = 0.5
+  private static var handBackRequest = 0
+  private static var handBackCleanup: (() -> Void)?
+
+  /// `close` closes a window of Dew's, `app` (`appBehind`) taking the keyboard: asked first, so it's coming as the window
+  /// goes, and none of Dew's windows takes the keyboard meanwhile, until Dew is no longer active (or `handBackWait`).
+  /// With no app, only `close`.
+  static func handKeyboardBack(to app: NSRunningApplication?, closing close: () -> Void) {
+    guard let app else { return close() }
+    endHandingKeyboardBack()
+    handingKeyboardBack = true
+    handBackRequest += 1
+    let request = handBackRequest
+    _ = app.activate(from: .current, options: [])
+    close()
+    let center = NotificationCenter.default
+    let resigned = center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { if handBackRequest == request { endHandingKeyboardBack() } }
+    }
+    handBackCleanup = { center.removeObserver(resigned) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + handBackWait) {
+      MainActor.assumeIsolated { if handBackRequest == request { endHandingKeyboardBack() } }
+    }
+  }
+
+  private static func endHandingKeyboardBack() {
+    guard handingKeyboardBack else { return }
+    handingKeyboardBack = false
+    handBackCleanup?()
+    handBackCleanup = nil
+    // Still active: the window in front takes the keyboard, as AppKit would have given it.
+    if NSApp.isActive, NSApp.keyWindow == nil {
+      NSApp.orderedWindows.first { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey }?.makeKeyAndOrderFront(nil)
+    }
+  }
+
+  /// The app whose window is in front once `window` closes, when `window` has Dew's keyboard and no other Dew window is
+  /// in front of that app's: the window server's order at the normal level, `window`'s own child windows left out.
+  /// Nil while Dew isn't the app in front, or when it keeps its windows behind the person's (`AppActivation.suppressed`).
+  static func appBehind(closing window: NSWindow) -> NSRunningApplication? {
+    guard !AppActivation.suppressed, NSApp.isActive, inFront, var key = NSApp.keyWindow else { return nil }
+    while let up = key.sheetParent ?? key.parent { key = up }
+    guard key === window else { return nil }
+    let own = ProcessInfo.processInfo.processIdentifier
+    let its = Set([window.windowNumber] + (window.childWindows ?? []).map(\.windowNumber))
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let front = list.lazy.compactMap { info -> (number: Int, pid: pid_t)? in
+      guard (info[kCGWindowLayer as String] as? Int) == 0, (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            let number = info[kCGWindowNumber as String] as? Int, let pid = info[kCGWindowOwnerPID as String] as? pid_t else { return nil }
+      return (number, pid)
+    }.first { !its.contains($0.number) }
+    guard let front, front.pid != own, let other = NSRunningApplication(processIdentifier: front.pid),
+          other.activationPolicy == .regular, !other.isTerminated else { return nil }
+    return other
   }
 
   func isOpen(_ tab: BrowserTab) -> Bool { controllers[tab.id] != nil }
@@ -273,6 +347,10 @@ final class MiniWindowRegistry {
   var externalTabs: [BrowserTab] { controllers.values.filter(\.state.external).compactMap(\.tab) }
 
   func isExternal(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.external ?? false }
+
+  /// `tab`'s mini-window was asked for from ⌥⌘N's bar: closing it goes back to the app the person was in
+  /// (`MiniWindowState.backToOtherApp`).
+  func pickedInBar(_ tab: BrowserTab) { controllers[tab.id]?.state.backToOtherApp = true }
 
   /// A link's mini-window showing the page that was already open where the link went (`MiniWindowState.alreadyOpen`).
   func showsAlreadyOpenPage(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.alreadyOpen ?? false }
@@ -332,6 +410,10 @@ final class MiniWindowRegistry {
       window.collectionBehavior.insert(.moveToActiveSpace)
       restoreSpaces = { [weak window] in window?.collectionBehavior.remove(.moveToActiveSpace) }
     }
+    // The window (and page) the activation's stand-in gives the keyboard to as it goes, whichever way it goes: with Dew
+    // already active (below) it goes at once, and keys it held wait for this page.
+    let controller = controllers[tabID]
+    ActivationStandIn.handOff(to: window, page: controller?.tab, prompting: { [weak controller] in controller?.isPrompting ?? false })
     window.makeKeyAndOrderFront(nil)
     controllers[tabID]?.focusPage()
     // Background test runs and dev instances keep the app behind the user's. Dew counted as frontmost but not made
@@ -387,7 +469,6 @@ final class MiniWindowRegistry {
     // On its display: a link clicked on another display than the main window's doesn't slide the main window's display
     // to its desktop, as a pick in ⌥⌘N's bar there doesn't.
     Self.requestActivation(on: window.screen)
-    ActivationStandIn.handOff(to: window)
   }
 
   /// Dew is the app in front for macOS. (`NSApp.isActive` is already true while ⌥⌘N's panel has the keyboard over
@@ -512,6 +593,10 @@ final class MiniWindowState {
   /// A link from another app: "Open in <workspace>" instead of the
   /// window controls.
   let external: Bool
+  /// Closed by the person while over another app's window, the keyboard goes back to that app (`close`): a link from
+  /// another app, or a page or address picked in ⌥⌘N's bar (`AppEffects.openInMiniWindow`, which sets it). Not a pop-out
+  /// from a Dew window.
+  @ObservationIgnored var backToOtherApp: Bool
   var isKey = false
   /// Mission Control is open and this mini-window shows its overlay: its content is lightly blurred under the card.
   var missionControlBlur = false
@@ -530,7 +615,10 @@ final class MiniWindowState {
   /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it.
   var alreadyOpen = false
 
-  init(external: Bool) { self.external = external }
+  init(external: Bool) {
+    self.external = external
+    backToOtherApp = external
+  }
 }
 
 @MainActor
@@ -792,9 +880,9 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   var canShowOverlayTip: Bool {
     guard let tab else { return false }
     // Nor while a card shows over the page's top right: an agent's question at its corner or a needs-you card it shows,
-    // as the window draws its tip. Its page's own cards are `isPrompting`.
+    // or an agent's question's banner on the page, as the window draws its tip. Its page's own cards are `isPrompting`.
     return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList && modals.corner.isEmpty
-      && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
+      && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty && AgentPresence.shared.questions[tab.id] == nil
   }
 
   var isShowingIntroTip: Bool { state.showsTip && canShowOverlayTip }
@@ -840,6 +928,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     prompt.answer(false)
     if let window { MiniWindowVideoGlassWatch.shared.leave(window) }   // live glass as it goes, no hold
     settleWindowCards()
+    (window?.contentView as? MiniWindowRoot)?.dropAgentParts()
     if let tab {
       app.commandSystem?.env.modals.miniWindowDidClose(tabID: tab.id, pageReturns: promptsHandOff != nil)
       // Its page hovers again, unless a card of its own is still up over it (it shows with the page, `PageCards`).
@@ -1292,8 +1381,10 @@ final class ExitKeyKeeper {
 }
 
 final class MiniWindow: StaysClosedWindow {
-  // Takes the keyboard whenever it is open (never once closed: `StaysClosedWindow`).
-  override var canBecomeKey: Bool { !isClosed }
+  // Takes the keyboard whenever it is open (never once closed: `StaysClosedWindow`), except while Dew gives it back to
+  // the app a closing mini-window came from (`MiniWindowRegistry.handingKeyboardBack`).
+  override var canBecomeKey: Bool { !isClosed && !MiniWindowRegistry.handingKeyboardBack }
+  override var canBecomeMain: Bool { super.canBecomeMain && !MiniWindowRegistry.handingKeyboardBack }
 
   /// Never under `Metrics.miniWindowMin`: its root NSHostingView clears the window's content minimum to 0 × 0, as the
   /// main window's does (`MainWindow.contentMinSize`).

@@ -37,10 +37,15 @@ enum DewActivation: Equatable {
 /// (a link opening in the main window, a file, a refused link: `linkHandled`); else after `linkWait` (a link) or
 /// `MiniWindowRegistry.frontTimeout` (Dew's own activation). With no window having taken the keyboard from it, the
 /// window that was to come forward does, as the activation would have raised it. Keys typed while it has the keyboard
-/// go to whichever window has it after.
+/// go to whichever window has it after; to a link's mini-window, once its page can take them (`pageWait`).
 @MainActor enum ActivationStandIn {
   /// The longest a link activation waits for its link, from Dew becoming active. Links reach Dew 15–60 ms after.
   static let linkWait: TimeInterval = 0.5
+  /// The longest held keys wait for the link's page after the stand-in goes, from then: its document is in
+  /// (DOMContentLoaded) ~0.3–2 s after the link. Past it they go to the mini-window as they are.
+  static let pageWait: TimeInterval = 3
+  /// After the page's document is in, for its own focus (an `autofocus` field, a script focusing one) to land first.
+  static let pageSettle: TimeInterval = 0.1
 
   private static var window: StandInWindow?
   private static var up = false
@@ -50,11 +55,22 @@ enum DewActivation: Equatable {
   /// The window that comes forward when it goes, if nothing took the keyboard meanwhile: the mini-window
   /// `bringForward` is waiting to show (`handOff`); the held main window (or `restores`) otherwise.
   private static weak var next: NSWindow?
+  /// The page in `next` (a link's mini-window): held keys wait for it to load (`waitForPage`).
+  private static weak var nextPage: BrowserTab?
+  /// `next` shows a question of its own (a page's sign-in, "Open subpage?", a modal): keys are for it, not the page.
+  private static var nextPrompting: (() -> Bool)?
   private static var waitsForLink = false
   private static var request = 0
   private static var cleanup: [() -> Void] = []
   /// Keys typed while it had the keyboard, sent on to the window that has it after.
   private static var keys: [NSEvent] = []
+  /// Gone, its held keys waiting for the page in `window` to load: the person's keys typed there meanwhile wait too,
+  /// after them. What ends the wait (`sendOnKeys`).
+  private static var pageWaiting: (window: NSWindow, request: Int, cleanup: [() -> Void])?
+  /// The page `pageWaiting` waits for.
+  private static weak var waitingPage: BrowserTab?
+  /// Its window shows a question of its own (`nextPrompting`).
+  private static var waitingPrompting: (() -> Bool)?
   /// It's the window AppKit has as key, or will make key as Dew becomes active (`NSApp.keyWindow` is nil until then).
   private static var hasKeyboard = false
 
@@ -66,6 +82,10 @@ enum DewActivation: Equatable {
   static var onShowForTests: (() -> Void)?
   /// Keys it held and sent on (E2E).
   static private(set) var keysSentOn = 0
+  /// An agent's keys it passed straight to the window they were sent (E2E).
+  static private(set) var agentKeysPassedOn = 0
+  /// Held keys are waiting for a link's page to load (E2E).
+  static var waitsForPage: Bool { pageWaiting != nil }
 
   /// Up for the activation now coming, holding `main` (nil: no main window to hold; it takes the place of Dew's front
   /// window, and with none, as Dew launches, there's nothing to stand in for). `forLink`: macOS is making Dew active for
@@ -80,6 +100,8 @@ enum DewActivation: Equatable {
       $0 !== window && $0.isVisible && !$0.isMiniaturized && $0.parent == nil && $0.sheetParent == nil && $0.level == .normal && $0.canBecomeKey
     } : nil
     guard main != nil || front != nil else { return }
+    // Keys still waiting for an earlier link's page go first, where they were going.
+    if pageWaiting != nil { sendOnKeys() }
     request += 1
     let shown = request
     let window = Self.window ?? StandInWindow()
@@ -88,6 +110,8 @@ enum DewActivation: Equatable {
     held = main
     restores = front
     next = nil
+    nextPage = nil
+    nextPrompting = nil
     waitsForLink = forLink
     keys = []
     main?.heldForMiniWindow = true
@@ -131,19 +155,53 @@ enum DewActivation: Equatable {
 
   /// A key the person typed while it has the keyboard, held for the window that has it after (`Application.dispatchEvent`,
   /// before event monitors and Dew's shortcuts see it). Addressed to whichever window macOS had as key when it was typed
-  /// (the bar, the main window), it would act there. An agent's key goes where it's addressed (Dew Agent typing in its
-  /// own window: `AgentInput`, `WindowInput.isAgents`).
+  /// (the bar, the main window), it would act there. An agent's key isn't held: it goes where it's addressed (an agent
+  /// typing in its own window: `AgentInput`, `WindowInput.isAgents`, `passesOn`).
+  ///
+  /// Gone and waiting for the link's page (`pageWaiting`), the person's keys typed in its window wait too, after them; a
+  /// key with ⌘ or ⌃, or Escape (`isShortcut`), or any key while the window asks something of its own
+  /// (`waitingPrompting`), sends them all on at once, itself last (a shortcut or an answer doesn't wait for the page).
   static func holds(_ event: NSEvent) -> Bool {
-    guard isUp, hasKeyboard, event.type == .keyDown || event.type == .keyUp else { return false }
-    guard AgentInput.eventByAgent != true, !AgentInput.inCommand, !WindowInput.isAgents(event) else { return false }
+    guard event.type == .keyDown || event.type == .keyUp || event.type == .flagsChanged else { return false }
+    if let window, isUp && hasKeyboard || NSApp.keyWindow === window, isAgents(event) { return passesOn(event, from: window) }
+    guard event.type != .flagsChanged else { return false }
+    guard isUp && hasKeyboard || pageWaiting.map({ NSApp.keyWindow === $0.window }) == true else { return false }
+    guard !isAgents(event) else { return false }
     keys.append(event)
+    if !isUp, isShortcut(event) || waitingPrompting?() == true { sendOnKeys() }
     return true
+  }
+
+  /// A key down with ⌘ or ⌃, or Escape: it acts on the window, not the page, so it doesn't wait for the page.
+  private static func isShortcut(_ event: NSEvent) -> Bool {
+    event.type == .keyDown && (!event.modifierFlags.isDisjoint(with: [.command, .control]) || event.keyCode == 53)
+  }
+
+  /// An agent's key (or modifier) sent to another of Dew's windows while it has the keyboard: AppKit hands a key to
+  /// the key window whatever window it was sent, so it would reach this one, which does nothing with it, and the agent's
+  /// typing would be lost. It goes straight to the window it was sent, as `dew ui key` sends a window that isn't key.
+  private static func passesOn(_ event: NSEvent, from standIn: NSWindow) -> Bool {
+    guard let to = event.window, to !== standIn, to.isVisible else { return false }
+    to.sendEvent(event)
+    agentKeysPassedOn += 1
+    return true
+  }
+
+  private static func isAgents(_ event: NSEvent) -> Bool {
+    AgentInput.eventByAgent == true || AgentInput.inCommand || WindowInput.isAgents(event)
   }
 
   /// `window` is coming forward for this activation (a mini-window `bringForward` waits to show): it takes the
   /// keyboard when the stand-in goes, if nothing else took it meanwhile.
-  static func handOff(to window: NSWindow) {
-    if isUp { next = window }
+  /// - Parameters:
+  ///   - page: its page: keys held for it wait until it can take them.
+  ///   - prompting: the window asks something of its own (a page's sign-in, a modal): keys go to it at once.
+  static func handOff(to window: NSWindow, page: BrowserTab? = nil, prompting: (() -> Bool)? = nil) {
+    if isUp {
+      next = window
+      nextPage = page
+      nextPrompting = prompting
+    }
   }
 
   /// A link or file from another app was handled (`AppDelegate.open`): a mini-window it opened took over already;
@@ -165,6 +223,10 @@ enum DewActivation: Equatable {
     main?.heldForMiniWindow = false
     // Inactive (macOS refused Dew's activation), it can still be the window macOS brings back.
     let to = next ?? main ?? restores
+    let page = next == nil ? nil : nextPage
+    let prompting = next == nil ? nil : nextPrompting
+    nextPage = nil
+    nextPrompting = nil
     restores = nil
     if choosing, hasKeyboard, let to, to.isVisible {
       // Key: a regular window: the mini-window coming forward, or the main window, as activation would have raised it
@@ -174,6 +236,73 @@ enum DewActivation: Equatable {
     if let to, to.isKeyWindow, !to.isMainWindow, to.canBecomeMain { to.makeMain() }
     window.orderOut(nil)
     next = nil
+    // Typed before the link's page is in, keys reach no field: they wait for it, with the ones the person types in its
+    // window meanwhile. Not a shortcut typed already, nor keys for a question the window shows: they go now.
+    if let page, let to, NSApp.keyWindow === to, !page.liveState.canTakeKeys, !keys.contains(where: isShortcut),
+       prompting?() != true {
+      waitForPage(page, in: to, prompting: prompting)
+    } else {
+      sendOnKeys(to: NSApp.keyWindow ?? to)
+    }
+  }
+
+  /// Held keys wait for `page`'s document to be in (`TabLiveState.canTakeKeys`), then `pageSettle` for its own focus,
+  /// then go to `window`. Sooner, all at once: a key with ⌘ or ⌃ or Escape, or typed while `window` asks something of
+  /// its own (`holds`), a click, the keyboard leaving `window`, `pageWait`. With `window` closing they're dropped: they
+  /// were the page's.
+  private static func waitForPage(_ page: BrowserTab, in window: NSWindow, prompting: (() -> Bool)?) {
+    request += 1
+    let waiting = request
+    let center = NotificationCenter.default
+    let closes = center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+      MainActor.assumeIsolated {
+        guard pageWaiting?.request == waiting else { return }
+        keys = []
+        endPageWait()
+      }
+    }
+    let leaves = center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
+      MainActor.assumeIsolated { if pageWaiting?.request == waiting { sendOnKeys() } }
+    }
+    // Pointer action: none — a click ends the wait: the waiting keys go on right after it, to wherever it left the keyboard
+    let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+      MainActor.assumeIsolated { if pageWaiting?.request == waiting { sendOnKeys() } }
+      return event
+    }
+    pageWaiting = (window, waiting, [{ center.removeObserver(closes) }, { center.removeObserver(leaves) }, { if let input { NSEvent.removeMonitor(input) } }])
+    DispatchQueue.main.asyncAfter(deadline: .now() + pageWait) {
+      MainActor.assumeIsolated { if pageWaiting?.request == waiting { sendOnKeys() } }
+    }
+    waitingPage = page
+    waitingPrompting = prompting
+    watchPage(waiting: waiting)
+  }
+
+  /// Sends the waiting keys on `pageSettle` after `waitingPage` can take them, while `waiting` is the wait.
+  private static func watchPage(waiting: Int) {
+    guard pageWaiting?.request == waiting, let page = waitingPage else { return }
+    if page.liveState.canTakeKeys {
+      DispatchQueue.main.asyncAfter(deadline: .now() + pageSettle) {
+        MainActor.assumeIsolated { if pageWaiting?.request == waiting { sendOnKeys() } }
+      }
+      return
+    }
+    withObservationTracking { _ = page.liveState.canTakeKeys } onChange: {
+      Task { @MainActor in watchPage(waiting: waiting) }
+    }
+  }
+
+  private static func endPageWait() {
+    pageWaiting?.cleanup.forEach { $0() }
+    pageWaiting = nil
+    waitingPage = nil
+    waitingPrompting = nil
+  }
+
+  /// The keys still waiting for a link's page, to its window: now.
+  private static func sendOnKeys() {
+    let to = pageWaiting?.window
+    endPageWait()
     sendOnKeys(to: NSApp.keyWindow ?? to)
   }
 
@@ -214,4 +343,10 @@ private final class StandInWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
   override func isAccessibilityElement() -> Bool { false }
+}
+
+extension TabLiveState {
+  /// Keys typed now reach the page: its document is in (DOMContentLoaded) with no navigation waiting to replace it, or
+  /// its load failed (the error page is all there is).
+  var canTakeKeys: Bool { navigationPendingSince == nil && (mainContentLoadedAt != nil || loadError != nil) }
 }
