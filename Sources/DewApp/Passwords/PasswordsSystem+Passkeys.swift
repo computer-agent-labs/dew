@@ -8,7 +8,9 @@ import LocalAuthentication
 /// list under its sign-in field.
 extension PasswordsSystem {
   func makePasskeyService() -> PasskeyService {
-    let verifier: any PasskeyVerifying = Self.usesTestStore ? AllowingPasskeyVerifier() : LocalPasskeyVerifier()
+    // Only E2E runs skip Touch ID: a copy with another bundle id (a copy for trying a build) keeps its in-memory store but
+    // asks as a release build does, so it shows what users get.
+    let verifier: any PasskeyVerifying = TestLaunch.isE2E() ? AllowingPasskeyVerifier() : LocalPasskeyVerifier()
     let service = PasskeyService(authenticator: PasskeyAuthenticator(store: passkeyStore), verifier: verifier)
     service.onSaved = { [weak self] _ in self?.passkeysDidChange() }
     return service
@@ -95,7 +97,7 @@ struct LocalPasskeyVerifier: PasskeyVerifying {
   }
 }
 
-/// E2E runs and copies with another bundle id (`PasswordsSystem.usesTestStore`): no Touch ID prompt.
+/// E2E runs: no Touch ID prompt.
 struct AllowingPasskeyVerifier: PasskeyVerifying {
   var canVerify: Bool { true }
   func verify(reason: String) async -> Bool { true }

@@ -71,8 +71,13 @@ passkey autofill in the page.
   saying it exists); the page gets `InvalidStateError`, the card says "Already saved in Dew".
 - **`allowCredentials`:** Dew's for the site that it names; empty: all of them.
 - **Touch ID** (`LocalPasskeyVerifier`, LAContext `.deviceOwnerAuthentication`: Touch ID, an Apple Watch or the Mac's
-  password) before every create and sign-in: "Dew wants to save a passkey for github.com" / "…sign in to github.com".
-  A Mac that can't verify the person goes on with UV 0 where the site allows it and refuses where it requires UV.
+  password) before every create and sign-in: "Dew wants to save a passkey for github.com" / "…sign in to github.com",
+  "…sign in to github.com as octocat" when one passkey answers (the site's account name as plain words on one line,
+  `PasskeyService.sheetName`). A sign-in whose request names a passkey on this Mac skips Chromium's steps (Chromium
+  leaves the confirmation to the authenticator's Touch ID), so this sheet is its one prompt; an empty allow list shows
+  Dew's account card first. A Mac that can't verify the person goes on with UV 0 where the site allows it and refuses
+  where it requires UV. Only E2E runs answer without asking (`AllowingPasskeyVerifier`); a copy with another bundle id
+  keeps the in-memory store but asks as a release build does.
 
 **What pages see then:** `isUserVerifyingPlatformAuthenticatorAvailable()` true; `isConditionalMediationAvailable()`
 true; `getClientCapabilities()` `passkeyPlatformAuthenticator`, `userVerifyingPlatformAuthenticator`,

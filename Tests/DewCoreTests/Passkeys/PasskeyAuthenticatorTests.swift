@@ -136,6 +136,16 @@ final class PasskeyAuthenticatorTests: XCTestCase {
 
   // MARK: Engine calls
 
+  /// The site's account name in macOS's Touch ID sheet: plain words on one line, whatever the site gave.
+  @MainActor
+  func testTheSheetNamesTheAccountAsPlainWords() {
+    XCTAssertEqual(PasskeyService.sheetName("octocat@example.com"), "octocat@example.com")
+    XCTAssertEqual(PasskeyService.sheetName("ana\n\nApprove the payment"), "ana Approve the payment", "no new lines")
+    XCTAssertEqual(PasskeyService.sheetName("\u{202E}moc.elgoog\u{202C} ana"), "moc.elgoog ana", "no direction overrides")
+    XCTAssertNil(PasskeyService.sheetName(" \t\u{200B} "), "nothing left: the sheet names no account")
+    XCTAssertEqual(PasskeyService.sheetName(String(repeating: "a", count: 80))?.count, 64)
+  }
+
   @MainActor
   func testServiceAsksBeforeEveryUseAndAnswersTheEngine() async throws {
     let store = InMemoryPasskeyStore()
@@ -161,7 +171,7 @@ final class PasskeyAuthenticatorTests: XCTestCase {
     let get: [String: Any] = ["rpId": rp, "clientDataHash": clientHash.base64URLEncoded, "allow": [id], "uv": "required"]
     answer = try json(await service.handle(kind: "get", json: JSONSerialization.data(withJSONObject: get)))
     XCTAssertEqual(answer["status"] as? String, "ok")
-    XCTAssertEqual(verifier.reasons.last, "sign in to github.com")
+    XCTAssertEqual(verifier.reasons.last, "sign in to github.com as octocat", "the sheet names the one account")
     XCTAssertEqual((answer["assertions"] as? [[String: Any]])?.count, 1)
 
     // The person says no: nothing signed, nothing saved. The card on that page (only) says Touch ID was canceled.

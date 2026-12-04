@@ -104,7 +104,11 @@ import Foundation
     guard let usable = try? authenticator.passkeys(rpID: rpID, allowList: request.allowList), !usable.isEmpty else {
       return Self.answer(.notRecognized)
     }
-    guard let verified = await verify(uv: r["uv"] as? String, reason: "sign in to \(rpID)"), !Task.isCancelled else {
+    // One passkey it can sign in with: macOS's sheet names its account ("Dew is trying to sign in to github.com as
+    // octocat"), the one prompt a sign-in that skips Dew's card shows.
+    let account = usable.count == 1 ? Self.sheetName(usable[0].userName) : nil
+    guard let verified = await verify(uv: r["uv"] as? String, reason: "sign in to \(rpID)" + (account.map { " as \($0)" } ?? "")),
+          !Task.isCancelled else {
       return Self.answer(.denied)
     }
     do {
@@ -119,6 +123,22 @@ import Foundation
     } catch {
       return Self.answer(.error)
     }
+  }
+
+  /// The site's name for an account as plain words in macOS's Touch ID sheet: no line breaks, control or direction
+  /// characters (nothing that rearranges or adds lines to the sheet's text), spaces collapsed, at most 64 characters;
+  /// nil when nothing is left. The sheet draws plain text, so the card's Markdown escapes (`PasskeyCard.literal`) would
+  /// show there as backslashes.
+  static func sheetName(_ name: String) -> String? {
+    let kept = name.unicodeScalars.map { scalar -> Character in
+      switch scalar.properties.generalCategory {
+      case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator: return " "
+      default: return Character(scalar)
+      }
+    }
+    let words = String(kept).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+    guard !words.isEmpty else { return nil }
+    return words.count > 64 ? String(words.prefix(63)) + "…" : words
   }
 
   /// Touch ID for every create and sign-in (UV true). A Mac that can't verify the person goes on without it (UV
