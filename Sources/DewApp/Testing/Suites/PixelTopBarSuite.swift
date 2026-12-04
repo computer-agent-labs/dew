@@ -233,8 +233,9 @@ enum PixelTopBar {
       await shoot(ctx, sc, "sidebar-toggle", "hover")
       try await hover(ctx, sc, "topbar.lazySearch")
       await shoot(ctx, sc, "lazy-search", "hover")
-      // The close light: 21 pt in, 28 pt down (a fixed point: no frame is read for the stoplights).
-      await E2EInput.hover(to: NSPoint(x: 21, y: sc.w.frame.height - 28), in: sc.w)
+      // The close light: its centre `stoplightCenterInset` in, 28 pt down (a fixed point: no frame is read for the
+      // stoplights).
+      await E2EInput.hover(to: NSPoint(x: Metrics.stoplightCenterInset, y: sc.w.frame.height - 28), in: sc.w)
       await shoot(ctx, sc, "stoplights", "close-hover")
       await park(sc)
       // Another window takes key: the stoplights go grey.

@@ -82,7 +82,14 @@ final class TopBar: NSView {
 
   /// Space between a card's edge and the controls on its band (TopBarView's).
   static let cardInset: CGFloat = 7
-  static let stoplightsInset: CGFloat = 15
+  /// Space between the window's edge and the first control on the frame when there are no stoplights before it: the
+  /// sidebar toggle in full screen, a right sidebar's toggle from the window's right edge.
+  static let edgeInset: CGFloat = 15
+  /// The stoplights on the window's frame (over a docked sidebar, the floating panel docking): the close light's centre
+  /// `Metrics.stoplightCenterInset` from the window's edge, as macOS's unified toolbar has it (19 pt to its edge on macOS 26, 20 on 15).
+  static let stoplightsInset: CGFloat = Metrics.stoplightCenterInset - Metrics.stoplightSize / 2
+  /// On the main card's band (the sidebar hidden, the floating panel): as far in as the split-screen glyph's ink is from
+  /// the window's right edge.
   static let cardStoplightsInset: CGFloat = 23
   /// `toolTips`' first ones, the left segment's: the sidebar toggle's, Lazy Search's and its Ask Dew's.
   private static let leftTipCount = 3
@@ -912,7 +919,7 @@ final class TopBar: NSView {
   /// width, after the window's buttons, the toggle and their spacing.
   static func bandRoom(savedWidth: CGFloat, fullScreen: Bool) -> CGFloat {
     let lights = fullScreen ? 0 : CGFloat(3) * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing + 5 + 10
-    return max(0, savedWidth - stoplightsInset - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
+    return max(0, savedWidth - (fullScreen ? edgeInset : stoplightsInset) - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
   }
 
   /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
@@ -1032,7 +1039,7 @@ final class TopBar: NSView {
     } else if showsLeft {
       sidebarToggle.isHidden = false
       let onFrame = sidebarVisible
-      var x = onFrame || s.fullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
+      var x = s.fullScreen ? Self.edgeInset : onFrame ? Self.stoplightsInset : Self.cardStoplightsInset
       lights.isHidden = s.fullScreen
       if !s.fullScreen {
         let size = lights.intrinsicContentSize
@@ -1092,7 +1099,7 @@ final class TopBar: NSView {
       }
       sidebarRow.layoutMotion = layoutMotion
       _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
-                                       maxX: bounds.width - Self.stoplightsInset, rowTop: rowTop, packed: false, put: put)
+                                       maxX: bounds.width - Self.edgeInset, rowTop: rowTop, packed: false, put: put)
     }
     sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
                      animation: buttonsSlideHome ? nil : motion)

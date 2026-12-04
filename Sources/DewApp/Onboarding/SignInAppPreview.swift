@@ -706,7 +706,9 @@ final class PreviewWindow: NSView {
   /// line's Clear, `WorkspaceActionsRow`).
   private func titleBar(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
-    let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
+    // The first-launch intro's picture is frozen (design rule P4): its lights keep the 12 pt, 7 pt apart they were drawn
+    // with, whatever the app's own lights take from macOS (`Metrics.stoplightSize`).
+    let size: CGFloat = 12, gap: CGFloat = 7
     let lights = d.group("lights", in: root, frame: CGRect(x: 15, y: 22, width: 3 * size + 2 * gap, height: size))
     targets.append((part: .previewStoplights, layer: lights))
     for (i, color) in Self.stoplights(dark: t.dark).enumerated() {

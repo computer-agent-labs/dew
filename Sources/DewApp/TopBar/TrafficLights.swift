@@ -8,8 +8,8 @@ extension NSView {
 }
 
 /// The window's stoplights (TrafficLightsView.swift, in Core Animation): raspberry close, mandarin minimize, fig full
-/// screen, 12 pt, 7 pt apart. Each light: its colour (grey at 50 % in a window that isn't key), a 1 pt ring inside it
-/// at 50 % multiplied over it, and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
+/// screen, sized and spaced as macOS draws its own (`Metrics.stoplightSize`, `stoplightSpacing`). Each light: its colour
+/// (grey at 50 % in a window that isn't key), a 1 pt ring inside it at 50 % multiplied over it, and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
 /// while the pointer is on any light or the gaps between them (0.1 s ease in out), as macOS's own stoplights. The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
 /// hover menu (tiling, full screen) is macOS's.
 @MainActor

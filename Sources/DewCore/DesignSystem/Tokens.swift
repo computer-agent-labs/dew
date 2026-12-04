@@ -32,9 +32,19 @@ public enum Metrics {
   public static let dewAgentKeyWordsInset: CGFloat = 10
   public static let dewAgentKeyGlyphInset: CGFloat = 7
   public static let dewAgentKeyGlyphSize: CGFloat = 15
-  /// Custom stoplights: 12pt circles, spacing 7.
-  public static let stoplightSize: CGFloat = 12
-  public static let stoplightSpacing: CGFloat = 7
+  /// Custom stoplights, sized and spaced as macOS draws its own (measured from `standardWindowButton`): 14 pt lights
+  /// 9 pt apart on macOS 26 and later, 12 pt 8 pt apart on macOS 15.
+  public static let stoplightSize: CGFloat = {
+    if #available(macOS 26, *) { return 14 }
+    return 12
+  }()
+  public static let stoplightSpacing: CGFloat = {
+    if #available(macOS 26, *) { return 9 }
+    return 8
+  }()
+  /// The close light's centre from the window's left edge: 26 pt, where macOS's unified toolbar (Finder's, for one) puts it on
+  /// macOS 15 and 26 alike (the window's top is 26 pt above it there too).
+  public static let stoplightCenterInset: CGFloat = 26
   /// Full-screen top-bar shift under the menu bar.
   public static let shiftTopBarAmount: CGFloat = 52
   public static let faviconSize: CGFloat = 15

@@ -702,8 +702,8 @@ final class Sidebar: NSView {
 
   /// Docks the shown panel where it is. The sidebar doesn't change: the panel, its header and its column stay as they
   /// show and glide on the change's curve to the docked column's place (4 pt toward the edge; on the left the stoplights
-  /// and the toggle 8, to where the top bar has them over a docked sidebar; on the right the toggle stays, 15 pt in from
-  /// the window's edge as docked), while the page slides out from under it. Its shadow
+  /// and the toggle from the card's 23 pt to where the top bar has them over a docked sidebar; on the right the toggle
+  /// stays, 15 pt in from the window's edge as docked), while the page slides out from under it. Its shadow
   /// and outline fade on the same curve. When the glide is over (`landDocking`) the panel gives way to the docked column
   /// and the header to the top bar's left segment, which are exactly where they ended: nothing moves on screen.
   ///

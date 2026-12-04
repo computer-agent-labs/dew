@@ -191,7 +191,7 @@ final class PanelHeader: NSView {
 
   /// The header over a panel at `minX` in the window, its row `rowTop` down; `mirrored` with the sidebar on the right,
   /// `outset` from the panel's right edge to the window's. `docking`: the panel docking in place (`Sidebar.startDocking`),
-  /// its stoplights where the top bar's left segment has them over a docked sidebar (15 pt in, not the card's 23), so it
+  /// its stoplights where the top bar's left segment has them over a docked sidebar (`TopBar.stoplightsInset`, not the card's 23), so it
   /// hands over to that segment where it ends.
   func place(rowTop: CGFloat, minX: CGFloat, mirrored: Bool = false, outset: CGFloat = 0, docking: Bool = false) {
     self.rowTop = rowTop
@@ -219,13 +219,13 @@ final class PanelHeader: NSView {
       lights.isHidden = true
       row.layoutMotion = layoutMotion
       _ = TopBar.placeSidebarRowMirrored(toggle: sidebarToggle, row: row, probe: rowProbe, minX: Metrics.appMargin,
-                                             maxX: bounds.width - (TopBar.stoplightsInset - outset), rowTop: rowTop,
+                                             maxX: bounds.width - (TopBar.edgeInset - outset), rowTop: rowTop,
                                              packed: false, put: put)
       if isHiddenWhenOut { row.isHidden = true }
       chrome.frame = bounds
       return
     }
-    var x = (fullScreen || docking ? TopBar.stoplightsInset : TopBar.cardStoplightsInset) - minX
+    var x = (fullScreen ? TopBar.edgeInset : docking ? TopBar.stoplightsInset : TopBar.cardStoplightsInset) - minX
     lights.isHidden = fullScreen
     if !fullScreen {
       let size = lights.intrinsicContentSize

@@ -804,7 +804,8 @@ final class MiniWindowBackground: NSView {
 }
 
 /// The header (Window/MiniWindowHeaders.swift's `MiniWindowHeaderView`): 46 pt; its 36 pt row 5 pt down, 12 pt in, 10 pt
-/// apart: the window's own lights (hidden in full screen), the title pill (the workspace breadcrumb for a page popped
+/// apart: the window's own lights (hidden in full screen; the close light's centre as far in as it is down, 23 pt), the
+/// title pill (the workspace breadcrumb for a page popped
 /// out of the sidebar), then the ways out (`MiniWindowActions`). On the window's drag surface (always shown).
 @MainActor
 final class MiniWindowHeader: NSView {
@@ -938,6 +939,8 @@ final class MiniWindowHeader: NSView {
     lights.isHidden = isFullScreen
     if !isFullScreen {
       let size = lights.intrinsicContentSize
+      // As far from the window's left edge as from its top, as macOS places its own lights in every window style.
+      x = row.midY - Metrics.stoplightSize / 2
       lights.frame = CGRect(x: x, y: row.midY - size.height / 2, width: size.width, height: size.height)
       x = lights.frame.maxX + 10
     }

@@ -1668,6 +1668,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
 
+      // MARK: The stoplights' size, gap and place (UIStoplightsTests.swift)
+      addStoplightsTests(s)
+
       // MARK: Side views' toggles pressed again while the right panel opens (UISideViewToggleTests.swift)
       addSideViewToggleTests(s)
       addCheatSheetKeptTests(s)
