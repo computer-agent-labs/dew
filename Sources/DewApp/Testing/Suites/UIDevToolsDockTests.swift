@@ -720,6 +720,82 @@ extension UISuites {
       ctx.expect(resolver.snapshot(for: w).responder != .devTools, "focus in the page beside it is the page's")
     }
 
+    // ⌃Tab and ⌃⇧Tab step through Recent Pages from docked DevTools too, as Chrome switches tabs from it, in both styles:
+    // DevTools has no use for them. Also once Dew has been behind another app (⌘Tab) and comes back: the keyboard returns
+    // to DevTools, and the page switching has to work from there.
+    s.test("devtools dock: ⌃Tab and ⌃⇧Tab switch pages from docked DevTools, also after Dew comes back to the front",
+           timeout: 120, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+      try requireDock(ctx)
+      let (d, w, a, b) = try await page(ctx, "Dock recent pages", n: "dock12")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let resolver = try ctx.unwrap(app.commandSystem?.resolver, "the key resolver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      let savedMode = env.settings.settings.shortcutMappingMode
+      ctx.onCleanup { if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) } }
+      // The other page used just before this one, so it's the one ⌃Tab goes to.
+      try await ctx.clickRow(d, w, a["other"])
+      try await ctx.waitUntil("on the other page", timeout: 5) { d.e2eActiveTabID() == a["other"] }
+      try await ctx.clickRow(d, w, a["page"])
+      try await ctx.waitUntil("back on the page", timeout: 5) { d.e2eActiveTabID() == a["page"] }
+      _ = try await dock(ctx, b, "right")
+      try await ctx.env.ensureForeground(w)
+      try ctx.require(ctx.canUseRealInput(w), "Dew in front, for real keys")
+      await ctx.sleep(1.5)   // its front end is up
+      @MainActor func intoDevTools(_ label: String) async throws {
+        // The switcher a page switch showed has gone.
+        try await ctx.waitUntil("\(label): no switcher over the window", timeout: 3) { !env.recentPages.isVisible }
+        let now = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(b), "\(label): DevTools' frames")
+        let tools = try ctx.unwrap(now.devTools, "\(label): DevTools docked")
+        // A click on the Elements tree, right of the page, as a person gives DevTools the keyboard.
+        let inPanel = NSPoint(x: (now.page.maxX + tools.maxX) / 2, y: tools.midY)
+        // Once its page shows again, DevTools is back at that point a moment later (about 0.1 s): a click before then
+        // goes to the page.
+        let hostPoint = b.view.superview.map { b.view.convert(inPanel, to: $0) } ?? inPanel
+        try await ctx.waitUntil("\(label): DevTools is back at the point", timeout: 3, poll: 0.02) {
+          b.view.hitTest(hostPoint).map { b.dockedDevToolsContains($0) } ?? false
+        }
+        await E2EInput.click(at: b.view.convert(inPanel, to: nil), in: w)
+        try await ctx.waitUntil("\(label): DevTools has the keyboard", timeout: 5, poll: 0.05) {
+          resolver.snapshot(for: w).responder == .devTools
+        }
+      }
+      /// `modifiers` + Tab from docked DevTools goes to another page, and ⌃Tab from there comes back to the page.
+      @MainActor func switches(_ label: String, _ modifiers: NSEvent.ModifierFlags) async throws {
+        await E2EInput.press(.tab, modifiers: modifiers, in: w)
+        let went = await ctx.poll(timeout: 3, interval: 0.05) { d.e2eActiveTabID() != a["page"] }
+        ctx.expect(went, "\(label): another page shows",
+                   "still on the page, keyboard \(resolver.snapshot(for: w).responder), switcher open \(env.recentPages.isOpen)")
+        if env.recentPages.isOpen { env.recentPages.cancel() }
+        guard went else { return }
+        await E2EInput.press(.tab, modifiers: .control, in: w)
+        try await ctx.waitUntil("\(label): ⌃Tab from that page comes back", timeout: 3) { d.e2eActiveTabID() == a["page"] }
+        ctx.expect(DewEngineBootstrap.devToolsDockFrames(b)?.devTools != nil, "\(label): DevTools is still docked on the page")
+      }
+
+      for mode in [ShortcutMappingMode.modern, .classic] {
+        try await ctx.step("\(mode.title): ⌃Tab and ⌃⇧Tab from docked DevTools") {
+          if env.settings.settings.shortcutMappingMode != mode { env.setMappingMode(mode) }
+          try await intoDevTools("\(mode.title) ⌃Tab")
+          try await switches("\(mode.title) ⌃Tab", .control)
+          try await intoDevTools("\(mode.title) ⌃⇧Tab")
+          try await switches("\(mode.title) ⌃⇧Tab", [.control, .shift])
+        }
+      }
+      env.setMappingMode(savedMode)
+      // As ⌘Tab: another app in front, then Dew again. Wherever the keyboard comes back (DevTools, or the page Dew puts
+      // it on), ⌃Tab switches.
+      try await ctx.step("Dew behind another app and back: ⌃Tab switches pages") {
+        try await intoDevTools("before ⌘Tab")
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        let behind = await ctx.poll(timeout: 5) { !NSApp.isActive }
+        await ctx.sleep(0.5)
+        try await ctx.env.ensureForeground(w, timeout: 5)
+        ctx.log("behind another app: \(behind); back in front, the keyboard is in \(resolver.snapshot(for: w).responder)")
+        ctx.capture(w, "recent-pages-back-in-front")
+        try await switches("after ⌘Tab", .control)
+      }
+    }
+
     // DevTools takes the keyboard as ⌥⌘J or ⌥⌘I opens it docked, and docked or in a window of its own it has its
     // right-click menu and the Edit keys in its Console prompt, Classic and Modern: what Chrome does. The prompt's text
     // runs in the page on ⏎, so the page's title says what the prompt held. Docked needs the update of engine patch 0057.
