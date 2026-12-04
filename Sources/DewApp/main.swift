@@ -184,7 +184,8 @@ MainActor.assumeIsolated {
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
-  // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open -n`, another copy of the
+  // One Dew per profile (`ProfileLock`), before anything else touches it (already held when the installer's question
+  // took it, `InstallerHandoff`). A second copy (`open -n`, another copy of the
   // app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that owns the profile and
   // quits (links and files reach a running Dew through Apple Events, never a second process). A lock that can't be
   // taken at all isn't another copy: the app runs without it.

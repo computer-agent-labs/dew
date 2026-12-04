@@ -48,10 +48,10 @@ public enum InstallerLaunch {
   ///   bundle id: a copy with another id is another app, never handed off to or replaced.
   /// - `moveDestination`: where a move would put this copy when no older copy of it is installed (nil: no Applications
   ///   folder Dew can write to).
-  /// - `declinedMoveBuild`: the build whose move offer was turned down ("Not Now"): it isn't offered again for that
-  ///   build; a newer disk image asks again.
+  ///
+  /// The move is offered on every launch that would offer it: "Not now" isn't remembered.
   public static func decide(appPath: String, onReadOnlyVolume: Bool, bundleID: String, build: Int?,
-                            installed: [Copy], moveDestination: String?, declinedMoveBuild: Int?) -> Outcome {
+                            installed: [Copy], moveDestination: String?) -> Outcome {
     guard isInstallerCopy(appPath: appPath, onReadOnlyVolume: onReadOnlyVolume), let build else { return .runHere }
     let here = standardized(appPath)
     // This app's other copies with a build that can be read; one without is broken or not Dew's: left alone.
@@ -65,7 +65,6 @@ public enum InstallerLaunch {
     if let newestBuild = newer.map({ $0.build! }).max(), let newest = newer.first(where: { $0.build == newestBuild }) {
       return .askNewer(installed: newest.path)
     }
-    if declinedMoveBuild == build { return .runHere }
     if let older = mine.first {
       return .offerMove(to: older.path, replacing: true)
     }

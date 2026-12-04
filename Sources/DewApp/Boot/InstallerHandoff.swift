@@ -7,11 +7,15 @@ import DiskArbitration
 /// opens the same data as the Dew in Applications. `InstallerLaunch.decide` says what happens:
 /// - the same build in Applications: it opens, with this launch's links and files, and this copy quits. No prompt.
 /// - a newer build there: "A newer Dew is in Applications", Open newer Dew or Use this one.
-/// - an older build, or none: "Move Dew to Applications?" once per build. Move copies this copy there (replacing the
-///   older one), clears its quarantine and opens it; the disk image is ejected by the copy in Applications.
+/// - an older build, or none: "Move Dew to Applications?", on every launch from there. Move copies this copy there
+///   (replacing the older one), clears its quarantine and opens it; the disk image is ejected by the copy in
+///   Applications.
 ///
 /// `checkBeforeStart` runs first thing in `main`, before the CEF read-ahead, the profile lock, `NewerEngineGuard` or
-/// anything that opens the data folder, so a copy that hands off never touches it. The launch's own Apple Event (the
+/// anything that opens the data folder, so a copy that hands off never touches it. Before a question it takes the
+/// profile lock itself (`holdBeforeAsking`): a Dew opened while the question is up (the one in Applications, from the
+/// Dock) then only brings the question forward, onto the desktop the person is on (`SecondCopy`). It lets go of the lock right before it opens another
+/// copy, and keeps it for `main` when it starts here. The launch's own Apple Event (the
 /// files or link it was opened with) is caught while the check runs: an alert shown before `NSApp.run()` would otherwise
 /// swallow it. A copy that stays gets those back as launch URLs.
 ///
@@ -22,7 +26,7 @@ import DiskArbitration
 enum InstallerHandoff {
   /// `--installer-check=DIR`: on in a dev copy or test run, with DIR as the only Applications folder.
   static let forceSwitch = "installer-check"
-  /// The build whose move offer was turned down (`InstallerLaunch.decide`'s `declinedMoveBuild`).
+  /// Where earlier builds remembered a "Not now" (the build it was for). The move is offered on every launch now: removed.
   static let declinedMoveKey = "DewInstallerMoveDeclinedBuild"
 
   private struct Setup {
@@ -55,6 +59,7 @@ enum InstallerHandoff {
   static func checkBeforeStart(_ options: inout LaunchOptions) {
     guard let setup = setup(options), let bundleID = Bundle.main.bundleIdentifier else { return }
     forced = setup.forced
+    UserDefaults.standard.removeObject(forKey: declinedMoveKey)
     let app = Bundle.main.bundleURL
     let readOnly = (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
     guard InstallerLaunch.isInstallerCopy(appPath: app.path, onReadOnlyVolume: readOnly) else { return }
@@ -63,8 +68,7 @@ enum InstallerHandoff {
     let build = AppVersion.build()
     let outcome = InstallerLaunch.decide(
       appPath: app.path, onReadOnlyVolume: readOnly, bundleID: bundleID, build: build, installed: installed,
-      moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path,
-      declinedMoveBuild: UserDefaults.standard.object(forKey: declinedMoveKey) as? Int)
+      moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path)
     NSLog("Dew: opened from the installer (%@, build %ld): %@", app.path, build ?? -1, String(describing: outcome))
     guard outcome != .runHere else { return }
 
@@ -84,14 +88,13 @@ enum InstallerHandoff {
       events.pump()
       open(URL(fileURLWithPath: path), running: running, urls: options.launchURLs + events.urls)
     case let .askNewer(path):
+      holdBeforeAsking(options, events: events)
       guard askOpenNewer() else { return }
       events.pump()
       open(URL(fileURLWithPath: path), running: false, urls: options.launchURLs + events.urls)
     case let .offerMove(path, replacing):
-      guard offerMove(replacing: replacing) else {
-        if let build { UserDefaults.standard.set(build, forKey: declinedMoveKey) }
-        return
-      }
+      holdBeforeAsking(options, events: events)
+      guard offerMove(replacing: replacing) else { return }
       let destination = URL(fileURLWithPath: path)
       do {
         try moveShowingProgress(to: destination, replacing: replacing)
@@ -108,9 +111,40 @@ enum InstallerHandoff {
   /// A forced check (`--installer-check`): the copy it opens gets this launch's switches, so it runs the check too.
   private static var forced = false
 
+  /// The data folder whose lock this copy took before its question (`holdBeforeAsking`).
+  private static var heldFolder: URL?
+
+  /// Before a question: takes the data folder's lock, so a Dew opened while the question is up shows it and quits instead
+  /// of starting beside it. Held elsewhere: another Dew is open on this data, so this copy doesn't ask; it hands off to
+  /// that one with this launch's files and link (`SecondCopy` when it can't) and quits. A lock that can't be taken at
+  /// all isn't another copy: the question shows without it, as `main` runs without it.
+  private static func holdBeforeAsking(_ options: LaunchOptions, events: LaunchEvents) {
+    let folder = options.resolvedUserDataDirectory
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    switch ProfileLock.holdForLifetime(in: folder) {
+    case .owned:
+      heldFolder = folder
+    case .unavailable(let code):
+      NSLog("Dew: the profile lock couldn't be taken before the question (errno %d): asking without it", code)
+    case .heldElsewhere(let pid):
+      NSLog("Dew: this profile is open in Dew (pid %d): showing it instead of asking", pid ?? -1)
+      if let pid, let owner = NSRunningApplication(processIdentifier: pid),
+         owner.bundleIdentifier == Bundle.main.bundleIdentifier, let ownerURL = owner.bundleURL {
+        events.pump()
+        open(ownerURL, running: true, urls: options.launchURLs + events.urls)
+      }
+      SecondCopy.showOwnerAndQuit(ownerPID: pid)
+    }
+  }
+
   /// Opens the copy at `target` (brings it forward when it's `running`) with `urls` and quits. Returns only when macOS
   /// couldn't open it: this copy then starts here.
   private static func open(_ target: URL, running: Bool, urls: [URL]) {
+    // The copy it opens takes the data folder's lock: one still held here would make it show this copy and quit.
+    if let folder = heldFolder {
+      ProfileLock.release(in: folder)
+      heldFolder = nil
+    }
     if running, let open = runningCopy(at: target) {
       NSApp.yieldActivation(to: open)
       if !TestLaunch.isBackground { open.activate(from: .current, options: [.activateAllWindows]) }
@@ -153,6 +187,13 @@ enum InstallerHandoff {
     if !TestLaunch.isBackground { NSApp.activate(ignoringOtherApps: true) }
   }
 
+  /// A window shown while this copy holds the data folder's lock (a question, the move's progress, its failure): brought
+  /// forward while the person is on another desktop (a Dew opened from the Dock meanwhile, `SecondCopy`), it comes to
+  /// that desktop. macOS doesn't switch desktops for an app whose only window is an alert.
+  private static func showsOnActiveDesktop(_ window: NSWindow) {
+    window.collectionBehavior.insert(.moveToActiveSpace)
+  }
+
   /// True: open the newer copy.
   private static func askOpenNewer() -> Bool {
     prepareForAlert()
@@ -174,6 +215,7 @@ enum InstallerHandoff {
       return given == "first"
     }
 #endif
+    showsOnActiveDesktop(alert.window)
     return alert.runModal() == .alertFirstButtonReturn
   }
 
@@ -183,6 +225,8 @@ enum InstallerHandoff {
     alert.messageText = "A newer Dew is in Applications"
     alert.addButton(withTitle: "Open newer Dew")
     alert.addButton(withTitle: "Use this one")
+    // Esc answers no (design rule K8: a dialog's Esc cancels); NSAlert gives it only to a button titled "Cancel".
+    alert.buttons[1].keyEquivalent = "\u{1b}"
     return alert
   }
 
@@ -193,6 +237,7 @@ enum InstallerHandoff {
       + (replacing ? " The move replaces the older Dew there." : "")
     alert.addButton(withTitle: "Move to Applications")
     alert.addButton(withTitle: "Not now")
+    alert.buttons[1].keyEquivalent = "\u{1b}"  // Esc, as in `newerAlert`
     return alert
   }
 
@@ -203,6 +248,7 @@ enum InstallerHandoff {
     alert.messageText = "Dew couldn't move to Applications"
     alert.informativeText = "\(error.localizedDescription) Dew opens from here this time."
     alert.addButton(withTitle: "OK")
+    showsOnActiveDesktop(alert.window)
     alert.runModal()
   }
 
@@ -231,6 +277,7 @@ enum InstallerHandoff {
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
     panel.contentView = stack
     panel.center()
+    showsOnActiveDesktop(panel)
     panel.makeKeyAndOrderFront(nil)
     defer { panel.close() }
     let source = Bundle.main.bundleURL

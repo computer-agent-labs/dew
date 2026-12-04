@@ -205,6 +205,7 @@ final class ProfileLockTests: XCTestCase {
     return process.terminationStatus == 0
   }
 
+  @MainActor
   func testOnlyOneProcessHoldsAProfileAndTheSystemDropsItWhenTheHolderExits() throws {
     let dir = try temporaryFolder()
     var lock: ProfileLock? = { if case .owned(let owned) = ProfileLock.take(in: dir) { return owned } else { return nil } }()
@@ -226,6 +227,17 @@ final class ProfileLockTests: XCTestCase {
     holder.terminate()
     holder.waitUntilExit()
     guard case .owned = ProfileLock.take(in: dir) else { return XCTFail("owned once the holder is gone") }
+
+    // Held for the process's life (the installer's question takes it before main does): taken there again, it's the
+    // same lock, not "held elsewhere"; released, another process gets it.
+    guard case .owned(let held) = ProfileLock.holdForLifetime(in: dir) else { return XCTFail("held for the process's life") }
+    guard case .owned(let again) = ProfileLock.holdForLifetime(in: dir) else {
+      return XCTFail("taken again by the process that holds it")
+    }
+    XCTAssertTrue(held === again, "the same lock")
+    XCTAssertFalse(try otherProcessGetsTheLock(dir), "still held")
+    ProfileLock.release(in: dir)
+    XCTAssertTrue(try otherProcessGetsTheLock(dir), "released: another process gets it")
   }
 
   func testALockThatCantBeTakenIsAnErrorNotAnotherCopy() throws {
