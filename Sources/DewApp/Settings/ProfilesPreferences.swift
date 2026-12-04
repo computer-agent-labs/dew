@@ -210,17 +210,25 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       return true
     }
     // Esc: the old name stays; a profile New Profile has just made goes again (nothing was made, as far as the person
-    // is concerned).
+    // is concerned), unless it's in use by then (made the default, or given a workspace or a page while its name was
+    // typed): then it stays as it is, as deleting it would move those and asks first.
     if selector == #selector(NSResponder.cancelOperation(_:)) {
       let made = creating.flatMap { $0 == renaming ? $0 : nil }
       renaming = nil
       nameField = nil
       creating = nil
-      if let made { app.actions.deleteProfile(made) }
+      if let made, !inUse(made) { app.actions.deleteProfile(made) }
       rebuild()
       return true
     }
     return false
+  }
+
+  /// Something uses the profile: it's the default for new workspaces, or a workspace's or a page's, open or archived
+  /// (a page's stored profile counts while Per-page profiles is off too: deleting the profile clears it).
+  private func inUse(_ id: UUID) -> Bool {
+    library.defaultProfileID == id || !library.workspaces(onProfile: id).isEmpty
+      || library.allTabsIncludingArchived.contains { $0.profileID == id }
   }
 
   /// Leaving the field keeps what's typed.

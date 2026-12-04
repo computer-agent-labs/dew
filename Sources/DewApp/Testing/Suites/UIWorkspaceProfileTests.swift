@@ -168,6 +168,33 @@ extension UISuites {
       try await ctx.waitUntil("Esc took the new profile away; Settings stays on Profiles", timeout: 3) {
         app.library.profile(withID: dropped.id) == nil && env.modals.modal == .accountPreferences(.profiles)
       }
+
+      // One made the default while its name is still typed is in use: Esc keeps it (deleting it asks first).
+      let editingName = {
+        ((w.firstResponder as? NSTextView)?.delegate as? NSTextField)?.accessibilityIdentifier() == "preferences.profiles.name"
+      }
+      let defaultBefore = app.library.defaultProfileID
+      let beforeKept = Set(app.library.profiles.map(\.id))
+      let newThird = try await ctx.visibleControl("preferences.profiles.new", in: w, "New Profile")
+      await E2EInput.click(at: NSPoint(x: newThird.midX, y: newThird.midY), in: w)
+      try await ctx.waitUntil("New Profile made a third and focused its name", timeout: 3) {
+        app.library.profiles.count == beforeKept.count + 1 && editingName()
+      }
+      let kept = try ctx.unwrap(app.library.profiles.first { !beforeKept.contains($0.id) }, "the third new profile")
+      ctx.onCleanup {
+        app.actions.setDefaultProfile(defaultBefore)
+        app.actions.deleteProfile(kept.id)
+      }
+      app.actions.setDefaultProfile(kept.id)
+      try await ctx.waitUntil("it's the default and its name is still being typed", timeout: 3) {
+        app.library.defaultProfileID == kept.id && editingName()
+      }
+      if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
+      try await ctx.waitUntil("Esc ended the typing; the profile in use stays, Settings too", timeout: 3) {
+        !editingName() && env.modals.modal == .accountPreferences(.profiles)
+      }
+      ctx.expect(app.library.profile(withID: kept.id) != nil, "the default profile wasn't deleted by Esc")
+      app.actions.setDefaultProfile(defaultBefore)
       env.modals.dismiss()
 
       app.actions.deleteProfile(team.id)
