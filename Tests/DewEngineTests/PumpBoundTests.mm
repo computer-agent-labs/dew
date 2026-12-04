@@ -664,4 +664,31 @@ constexpr double kLateMs = 25;
   XCTAssertEqual(CFRunLoopTimerGetTolerance(p.cf), 0);
 }
 
+// The timer already set for the 60 s watchdog with 6 s of slack, then Chromium asks for a deadline 10 ms after it: the
+// earlier deadline is the same, but the tolerance shrinks to 10 ms, or Chromium's would wait up to 6 s.
+- (void)testAChromiumDeadlineJustAfterTheFallbackTightensItsTolerance {
+  PumpDeadlines d;
+  XCTAssertEqual(PumpTimerToleranceCapMs(d), kPumpNoDeadline);
+  d.fallback = 60000;
+  d.chromium = 60010;
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceCapMs(d), 10, 1e-9);
+  d.chromium = 50000;
+  XCTAssertEqual(PumpTimerToleranceCapMs(d), kPumpNoDeadline, "Chromium's first: its own 8 ms cap");
+
+  LoopPump p(kPumpIdleBound0022Ms);
+  p.Turn();  // at rest: the 60 s watchdog
+  XCTAssertEqualWithAccuracy(CFRunLoopTimerGetTolerance(p.cf), 6.0, 0.01);
+  const CFAbsoluteTime set = CFRunLoopTimerGetNextFireDate(p.cf);
+  const double fallback = p.timer.deadlines().fallback;
+  const double asked = PumpClockMs();
+  p.timer.ScheduleChromiumMs(asked, fallback + 10 - asked);
+  XCTAssertEqual(p.timer.deadlines().chromium, fallback + 10);
+  XCTAssertLessThanOrEqual(CFRunLoopTimerGetTolerance(p.cf), 0.010 + 1e-6, "tightened to Chromium's deadline");
+  XCTAssertEqualWithAccuracy(CFRunLoopTimerGetNextFireDate(p.cf), set, 0.005, "still for the fallback's deadline");
+  // Nothing new after that: the timer is left alone (no re-set each turn for the same deadlines).
+  const double tolerance = CFRunLoopTimerGetTolerance(p.cf);
+  p.timer.ArmFallback(PumpClockMs(), 1e9, false, false);
+  XCTAssertEqual(CFRunLoopTimerGetTolerance(p.cf), tolerance);
+}
+
 @end

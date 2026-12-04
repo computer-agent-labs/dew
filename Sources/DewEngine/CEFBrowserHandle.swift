@@ -908,6 +908,9 @@ private final class CEFPageDevToolsSession: PageDevToolsSession {
     closed = true
     core?.routeDevToolsSession(sessionID, handler: nil)
     let params = (try? JSONSerialization.data(withJSONObject: ["sessionId": sessionID])).flatMap { String(data: $0, encoding: .utf8) }
+    // Work for the engine, which can come from a command that otherwise leaves the pump at rest (`dew status` ending a
+    // dead agent session): the message pump keeps its 33 ms bound for it.
+    notePumpActivity()
     core?.executeDevToolsMethod("Target.detachFromTarget", paramsJSON: params) { _, _ in }
   }
 }

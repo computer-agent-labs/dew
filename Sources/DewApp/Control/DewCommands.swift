@@ -957,6 +957,7 @@ extension DewCommands {
 
   /// The main-thread freeze recorder's counts, and how late key presses reached the main thread.
   static func mainFreezeLine(_ freezes: [String: Any]) -> String {
+    guard freezes["installed"] as? Bool == true else { return "freeze recorder off (DEW_NO_MAIN_FREEZE=1, or it couldn't start)" }
     let count = (freezes["freezes"] as? Int) ?? 0
     var line = count == 0 ? "no freezes of 250 ms or more" : "\(count) \("freeze".pluralize(count: count)) of 250 ms or more"
     if let longest = freezes["longestMs"] as? Double, count > 0 { line += String(format: " (longest %.2f s)", longest / 1000) }

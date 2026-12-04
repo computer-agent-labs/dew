@@ -138,6 +138,15 @@ inline double PumpTimerToleranceMs(double delay_ms, PumpTimerKind kind) {
   return kind == kPumpTimerChromium ? std::min(kPumpChromiumToleranceCapMs, tenth) : tenth;
 }
 
+// The most tolerance the timer may have for these deadlines whatever its delay: a fallback that fires first must still
+// fire by Chromium's later deadline; otherwise no limit (kPumpNoDeadline).
+inline double PumpTimerToleranceCapMs(const PumpDeadlines& d) {
+  if (d.chromium == kPumpNoDeadline || d.chromium <= d.fallback) {
+    return kPumpNoDeadline;
+  }
+  return d.chromium - d.fallback;
+}
+
 // The tolerance for the timer as PumpTimerDelayMs sets it from `now_ms`: by whose deadline it fires for, and a
 // fallback's never reaching past Chromium's later deadline (Chromium's stays no later than its own tolerance).
 inline double PumpTimerToleranceMs(const PumpDeadlines& d, double now_ms) {
@@ -148,8 +157,7 @@ inline double PumpTimerToleranceMs(const PumpDeadlines& d, double now_ms) {
   if (d.chromium <= d.fallback) {
     return PumpTimerToleranceMs(delay, kPumpTimerChromium);
   }
-  const double tolerance = PumpTimerToleranceMs(delay, kPumpTimerFallback);
-  return d.chromium == kPumpNoDeadline ? tolerance : std::min(tolerance, d.chromium - d.fallback);
+  return std::min(PumpTimerToleranceMs(delay, kPumpTimerFallback), PumpTimerToleranceCapMs(d));
 }
 
 // A watchdog (fallback) turn, by what it found (pumpStats `watchdogTurns`).

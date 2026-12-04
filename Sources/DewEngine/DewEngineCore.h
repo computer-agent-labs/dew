@@ -567,9 +567,10 @@ NS_SWIFT_UI_ACTOR
 /// `delayNames` give the buckets' order), `longestMs`, `recorded` (records with stacks), `notRecorded` (past the hourly limit),
 /// `nestedWaits` (asleep in a run loop the recorder can't see: not freezes), `input` {key, click, scroll, gesture:
 /// {count, delays by bucket, maxMs}} (how late input reached the main thread), `checkpoints`, `watcherTicks`,
-/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `symbolLookups` {count, missed, busy, lastMs,
-/// longestMs} (naming the records' frames, shared with the pump heartbeat), `lastRecord` {at, ms}. Any thread; resets
-/// nothing.
+/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `timerArmFailures` (freeze timers the kernel refused:
+/// the watcher was woken to check by itself instead), `symbolLookups` {count, missed, busy, lastMs,
+/// longestMs} (naming the records' frames, shared with the pump heartbeat), `lastRecord` {at, ms}. Only {installed: NO}
+/// while it's off (DEW_NO_MAIN_FREEZE=1) or not installed. Any thread; resets nothing.
 - (NSDictionary<NSString*, id>*)mainFreezes;
 /// Called on the recorder's own thread once per recorded freeze, with {at (NSDate), ms, lines (the record as text: stacks,
 /// timings, the Mac's state; no page content), inputWaited, inFront}. One handler; nil removes it.

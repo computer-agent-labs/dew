@@ -107,10 +107,12 @@ class PumpTimer {
   }
 
   // The timer fires at the earlier deadline, with its tolerance (PumpTimerToleranceMs). Most turns leave both deadlines
-  // as they were: the timer, already set for that one, is left alone (the old bound re-armed only once per 33 ms).
+  // as they were: the timer, already set for that one, is left alone (the old bound re-armed only once per 33 ms). Set
+  // again for the same deadline too when its tolerance must shrink: a fallback armed with 6 s of slack, then a
+  // Chromium deadline just after it, must not let Chromium's wait up to 6 s.
   void Rearm(double now_ms) {
     const double at = std::min(d_.chromium, d_.fallback);
-    if (at == timer_at_) {
+    if (at == timer_at_ && timer_tolerance_ms_ <= PumpTimerToleranceCapMs(d_)) {
       return;
     }
     const double delay_ms = PumpTimerDelayMs(d_, now_ms);
@@ -118,8 +120,9 @@ class PumpTimer {
       return;
     }
     timer_at_ = at;
+    timer_tolerance_ms_ = PumpTimerToleranceMs(d_, now_ms);
     // Before the fire date: the run loop arms the timer with the tolerance it has when its fire date is set.
-    CFRunLoopTimerSetTolerance(timer_, PumpTimerToleranceMs(d_, now_ms) / 1000.0);
+    CFRunLoopTimerSetTolerance(timer_, timer_tolerance_ms_ / 1000.0);
     CFRunLoopTimerSetNextFireDate(timer_, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
   }
 
@@ -128,6 +131,7 @@ class PumpTimer {
   int64_t rest_bound_ms_ = kPumpBusyBoundMs;
   PumpDeadlines d_;
   double timer_at_ = kPumpNoDeadline;  // the deadline the timer is set for; none once it has fired
+  double timer_tolerance_ms_ = 0;      // the tolerance it was set with
 };
 
 }  // namespace dew

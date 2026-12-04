@@ -12,6 +12,7 @@
 #import "DewMainFreeze.h"
 #import "DewMainFreezeInput.h"
 
+#include <errno.h>
 #include <mach/mach_time.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -19,6 +20,7 @@
 #include <sys/event.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -68,40 +70,64 @@ uint64_t NowTicks() {
   return mach_absolute_time();
 }
 
+std::atomic<uint64_t> g_arm_failures{0};
+
+// One change to the kqueue: 0, or the errno it failed with. An interrupted call is tried again, a few times at most.
+int ChangeQueue(const struct kevent& ev) {
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (kevent(g_kq, &ev, 1, nullptr, 0, nullptr) == 0) {
+      return 0;
+    }
+    if (errno != EINTR) {
+      return errno;
+    }
+  }
+  return EINTR;
+}
+
+int WakeWatcher() {
+  if (g_kq < 0) {
+    return EBADF;
+  }
+  struct kevent ev;
+  EV_SET(&ev, kWakeIdent, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
+  return ChangeQueue(ev);
+}
+
 // Main thread. Armed relative to now (after the checkpoint's clock read), so it never fires before the watcher's due
 // time; NOTE_CRITICAL: little coalescing, as a freeze's check must be on time, and it only fires on a real 250 ms wake.
+// Should the kernel refuse it (out of memory), the watcher is woken now instead: awake, it checks on its own timed
+// waits until main sleeps (as it did before the timer), so no freeze goes unseen. One wake per failed arm, no loop.
 void ArmFreezeTimer() {
   struct kevent ev;
   EV_SET(&ev, kFreezeTimerIdent, EVFILT_TIMER, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_NSECONDS | NOTE_CRITICAL,
          g_threshold_ns, nullptr);
-  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
+  if (ChangeQueue(ev) != 0) {
+    g_arm_failures.fetch_add(1, std::memory_order_relaxed);
+    WakeWatcher();
+  }
 }
 
-// Main thread. ENOENT when it already fired and the watcher took it: nothing to cancel.
+// Main thread. ENOENT when it already fired and the watcher took it (or it was never armed): nothing to cancel.
 void CancelFreezeTimer() {
   struct kevent ev;
   EV_SET(&ev, kFreezeTimerIdent, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
-  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
+  ChangeQueue(ev);
 }
 
-void WakeWatcher() {
-  if (g_kq < 0) {
-    return;
-  }
-  struct kevent ev;
-  EV_SET(&ev, kWakeIdent, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
-  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
-}
-
-// The watcher thread: until the freeze timer fires, a wake, or `wait_ns` (< 0: no timeout).
+// The watcher thread: until the freeze timer fires, a wake, or `wait_ns` (< 0: no timeout). Should the kqueue itself
+// fail, it sleeps the wait instead (100 ms for a park), so the watcher polls rather than spins.
 void WaitForWatcher(int64_t wait_ns) {
   struct kevent out[2];
-  if (wait_ns < 0) {
-    kevent(g_kq, nullptr, 0, out, 2, nullptr);
+  struct timespec timeout = {(time_t)(wait_ns / 1000000000), (long)(wait_ns % 1000000000)};
+  const int n = kevent(g_kq, nullptr, 0, out, 2, wait_ns < 0 ? nullptr : &timeout);
+  if (n >= 0 || errno == EINTR) {
     return;
   }
-  const struct timespec timeout = {(time_t)(wait_ns / 1000000000), (long)(wait_ns % 1000000000)};
-  kevent(g_kq, nullptr, 0, out, 2, &timeout);
+  if (wait_ns < 0) {
+    timeout = {0, 100 * 1000000};
+  }
+  nanosleep(&timeout, nullptr);
 }
 
 mainfreeze::Clock MakeClock() {
@@ -392,7 +418,11 @@ void MainFreezeInstall(CFRunLoopRef main_loop) {
   }
   struct kevent wake;
   EV_SET(&wake, kWakeIdent, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);
-  kevent(g_kq, &wake, 1, nullptr, 0, nullptr);
+  if (ChangeQueue(wake) != 0) {  // without its wakes the watcher couldn't start: not installed
+    close(g_kq);
+    g_kq = -1;
+    return;
+  }
   g_installed_at.store(CFAbsoluteTimeGetCurrent());
   g_main_loop = main_loop;
   g_clock = MakeClock();
@@ -420,7 +450,7 @@ void MainFreezeInstall(CFRunLoopRef main_loop) {
                                                           MainFreezeCheckpoint(activity);
                                                         });
   CFRunLoopAddObserver(main_loop, g_sleep_observer, kCFRunLoopCommonModes);
-  g_installed.store(true);
+  g_installed.store(true, std::memory_order_release);  // after the clock and threshold, which stats read once it's set
 }
 
 void MainFreezeStart() {
@@ -449,7 +479,11 @@ void MainFreezeCheckpoint(CFRunLoopActivity activity) {
   }
   switch (g_beats.Note(cp, NowTicks())) {
     case mainfreeze::kFreezeTimerArm:
-      ArmFreezeTimer();
+      // Not while stopped (nor before the first start): no watcher to wake. A start while main is awake wakes the
+      // watcher itself, and it checks on its own timed waits until main sleeps.
+      if (g_running.load(std::memory_order_relaxed)) {
+        ArmFreezeTimer();
+      }
       break;
     case mainfreeze::kFreezeTimerCancel:
       CancelFreezeTimer();
@@ -472,6 +506,10 @@ void MainFreezeResetBudgetForTesting() {
 }
 
 NSDictionary* MainFreezeStats() {
+  // Off (DEW_NO_MAIN_FREEZE=1, or the kqueue refused) or not yet installed: nothing else is set up, the clock included.
+  if (!g_installed.load(std::memory_order_acquire)) {
+    return @{@"installed" : @NO};
+  }
   NSMutableDictionary* stalls = [NSMutableDictionary dictionary];
   NSMutableArray* stall_names = [NSMutableArray array];
   for (int b = 0; b < mainfreeze::kStallBuckets; ++b) {
@@ -497,7 +535,7 @@ NSDictionary* MainFreezeStats() {
     };
   }
   NSMutableDictionary* d = [@{
-    @"installed" : @(g_installed.load()),
+    @"installed" : @YES,
     @"since" : [NSDate dateWithTimeIntervalSinceReferenceDate:g_installed_at.load()],
     @"freezeLengthNames" : stall_names,
     @"delayNames" : delay_names,
@@ -512,6 +550,7 @@ NSDictionary* MainFreezeStats() {
     @"watcherTicks" : @(g_ticks.load()),
     @"watcherParks" : @(g_parks.load()),
     @"watcherCPUMs" : @((double)ThreadCPUNs(g_watcher_port.load(), nullptr) / 1e6),
+    @"timerArmFailures" : @(g_arm_failures.load(std::memory_order_relaxed)),
     @"symbolLookups" : PumpWatchSymbolLookups(),
     @"input" : input,
   } mutableCopy];
