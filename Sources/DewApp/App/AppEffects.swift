@@ -765,6 +765,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let launchScreen = precreated?.liveState.launchLinkScreen
     let alreadyOpen: BrowserTab?
     if let precreated {
+      if miniWindows.isOpen(precreated) { LaunchMarks.mark("link.miniWindowAdopted") }
       let wasAlreadyOpen = precreated.liveState.launchLinkAlreadyOpen
       precreated.liveState.launchLinkOriginalURL = nil
       precreated.liveState.launchLinkAlreadyOpen = false

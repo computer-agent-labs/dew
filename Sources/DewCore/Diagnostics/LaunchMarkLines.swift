@@ -17,6 +17,18 @@ public enum LaunchMarkLines {
     "dew launch: \(name) \(String(format: "%.1f", ms)) ms\n"
   }
 
+  /// Whether the requested marks each occur once, in the expected order, among the other launch and engine logs.
+  public static func containsInOrder(_ expected: [String], in log: String) -> Bool {
+    let names = Set(expected)
+    let observed = log.split(separator: "\n").compactMap { line -> String? in
+      let prefix = "dew launch: "
+      guard line.hasPrefix(prefix), let end = line.dropFirst(prefix.count).firstIndex(of: " ") else { return nil }
+      let name = String(line[line.index(line.startIndex, offsetBy: prefix.count)..<end])
+      return names.contains(name) ? name : nil
+    }
+    return observed == expected
+  }
+
   /// `dew launch step: totals.<label> at <ms> ms: …`, the totals so far: the root view's layout passes, the engine's
   /// main-thread pump turns and the request contexts made (counts and ms; -1 where the engine gave none).
   public static func totals(_ label: String, atMs: Double, rootLayouts: Int, rootLayoutMs: Double, pumpTurns: Double,

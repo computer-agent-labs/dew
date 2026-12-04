@@ -4,6 +4,17 @@ import XCTest
 /// The launch marks' switch and lines (`LaunchMarkLines`): off unless `DEW_LAUNCH_MARKS=1`, and the exact lines the
 /// launch timing pass reads.
 final class LaunchMarkLinesTests: XCTestCase {
+  func testColdLinkOrderingRejectsTheLateOrMissingPreview() {
+    let preview = LaunchMarkLines.mark("link.miniWindowPumped", ms: 420)
+    let commands = LaunchMarkLines.mark("commands.made", ms: 420)
+    let backend = LaunchMarkLines.mark("backend.installed", ms: 441)
+    let confirm = LaunchMarkLines.mark("link.miniWindowConfirmed", ms: 453)
+    let expected = ["link.miniWindowPumped", "commands.made", "backend.installed", "link.miniWindowConfirmed"]
+    XCTAssertTrue(LaunchMarkLines.containsInOrder(expected, in: preview + commands + "engine: ready\n" + backend + confirm))
+    XCTAssertFalse(LaunchMarkLines.containsInOrder(expected, in: commands + backend + preview + confirm))
+    XCTAssertFalse(LaunchMarkLines.containsInOrder(expected, in: preview + commands + backend))
+  }
+
   func testOnOnlyForExactlyOne() {
     XCTAssertTrue(LaunchMarkLines.isOn(environment: ["DEW_LAUNCH_MARKS": "1"]))
     XCTAssertFalse(LaunchMarkLines.isOn(environment: [:]), "unset is off")

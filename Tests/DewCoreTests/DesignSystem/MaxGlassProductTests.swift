@@ -63,7 +63,7 @@ final class MaxGlassProductTests: XCTestCase {
   @MainActor func testOpaqueCutoutSplitsIntoNonOverlappingStrips() {
     let bounds = CGRect(x: 0, y: 0, width: 600, height: 600)
     let cutout = CGRect(x: 17, y: 63, width: 566, height: 512)
-    let strips = MaxGlassCutout.strips(bounds: bounds, cutout: cutout)
+    let strips = MaxGlassCutout(page: cutout).regions(in: bounds)
     XCTAssertEqual(strips?.count, 4)
     if let strips {
       for (i, a) in strips.enumerated() {
@@ -80,12 +80,11 @@ final class MaxGlassProductTests: XCTestCase {
     }
 
     // Degenerate or tiny cutouts fall back to a single full-bounds backdrop.
-    XCTAssertNil(MaxGlassCutout.strips(bounds: bounds, cutout: nil))
-    XCTAssertNil(MaxGlassCutout.strips(bounds: bounds, cutout: CGRect(x: 100, y: 100, width: 20, height: 20)))
-    XCTAssertNil(MaxGlassCutout.strips(bounds: .zero, cutout: cutout))
+    XCTAssertNil(MaxGlassCutout(page: CGRect(x: 100, y: 100, width: 20, height: 20)).regions(in: bounds))
+    XCTAssertNil(MaxGlassCutout(page: cutout).regions(in: .zero))
 
     // Fractional cutouts snap inward so strips slightly widen rather than leaving sub-pixel seams.
-    let fractional = MaxGlassCutout.strips(bounds: bounds, cutout: CGRect(x: 16.4, y: 62.6, width: 566.2, height: 512.2))
+    let fractional = MaxGlassCutout(page: CGRect(x: 16.4, y: 62.6, width: 566.2, height: 512.2)).regions(in: bounds)
     XCTAssertEqual(fractional?.count, 4)
     if let fractional {
       let snapped = CGRect(x: 17, y: 63, width: 565, height: 511)
@@ -93,18 +92,39 @@ final class MaxGlassProductTests: XCTestCase {
       XCTAssertEqual(area + snapped.width * snapped.height, bounds.width * bounds.height, accuracy: 0.5)
     }
 
-    // View integration: toggling `opaqueCutout` switches cleanly between 4 strip backdrops and 1 full-bounds backdrop.
+    let rounded = MaxGlassCutout(page: cutout, cornerRadius: 9)
+    let corners = [
+      CGRect(x: 17, y: 63, width: 14, height: 14), CGRect(x: 17, y: 561, width: 14, height: 14),
+      CGRect(x: 569, y: 63, width: 14, height: 14), CGRect(x: 569, y: 561, width: 14, height: 14),
+    ]
+    XCTAssertEqual(rounded.regions(in: bounds), (strips ?? []) + corners)
+  }
+
+  @MainActor func testPageCutoutSharesOneCapturePerGlassView() throws {
+    guard !MaxGlassRecipe.drawsFlat, !MaxGlassSpatial.liveTrial else { throw XCTSkip("Live strip backdrops unavailable") }
+    let bounds = CGRect(x: 0, y: 0, width: 600, height: 600)
+    let cutout = MaxGlassCutout(page: CGRect(x: 9, y: 45, width: 582, height: 546), cornerRadius: 9)
+    func regions(in view: MaxGlassView) -> [CALayer] {
+      (view.layer?.sublayers ?? []).filter { !$0.isHidden && $0.frame != bounds }
+    }
+    func groups(in view: MaxGlassView) -> Set<String> {
+      Set(regions(in: view).compactMap { $0.value(forKey: "groupName") as? String })
+    }
     let view = MaxGlassView(frame: bounds)
-    view.opaqueCutout = cutout
-    view.layoutSubtreeIfNeeded()
-    let sublayersCutout = view.layer?.sublayers ?? []
-    let visibleStrips = sublayersCutout.filter { !$0.isHidden && $0.frame != bounds }
-    XCTAssertEqual(visibleStrips.count, 4)
+    let otherView = MaxGlassView(frame: bounds)
+    for glass in [view, otherView] {
+      glass.opaqueCutout = cutout
+      glass.layoutSubtreeIfNeeded()
+      XCTAssertEqual(regions(in: glass).map(\.frame), cutout.regions(in: bounds))
+      let group = try XCTUnwrap(groups(in: glass).first)
+      XCTAssertTrue(regions(in: glass).allSatisfy { ($0.value(forKey: "groupName") as? String) == group })
+    }
+    XCTAssertTrue(groups(in: view).isDisjoint(with: groups(in: otherView)))
 
     view.opaqueCutout = nil
     view.layoutSubtreeIfNeeded()
-    let visibleAfterClear = (view.layer?.sublayers ?? []).filter { !$0.isHidden && $0.frame != bounds }
-    XCTAssertEqual(visibleAfterClear.count, 0)
+    XCTAssertTrue(regions(in: view).isEmpty)
+    XCTAssertFalse(regions(in: otherView).isEmpty)
   }
 
   #if DEW_MAX_GLASS_LAB

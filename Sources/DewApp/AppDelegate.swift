@@ -278,9 +278,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       var precreatedExternalTab: BrowserTab?
       var precreatedExternalWasNew = false
       var precreatedExternalClosePopOut = false
-      var precreatedExternalAlreadyOpen = false
+      var earlyExternalAppNavigation: URL?
       var earlyExternalMiniWindow: NSWindow?
       var deferAppStartForExternalLink = false
+
+      func openLaunchMiniWindow(for tab: BrowserTab, deferChrome: Bool, linkHeadStart: Bool = false) {
+        app.updatePalette()
+        if let early = precreatedWindow {
+          app.layout.windowCornerRadius = WindowCorners.radius(of: early)
+        } else if #available(macOS 26, *) {
+          app.layout.windowCornerRadius = 16
+        } else {
+          app.layout.windowCornerRadius = 10
+        }
+        app.effects.miniWindows.open(tab: tab, app: app, index: 0, external: true,
+                                     alreadyOpen: tab.liveState.launchLinkAlreadyOpen,
+                                     screen: tab.liveState.launchLinkScreen,
+                                     ordersFront: false, deferSwiftUIChrome: deferChrome, linkHeadStart: linkHeadStart)
+      }
+
+      func discardPrecreatedMainWindow() {
+        guard let early = precreatedWindow else { return }
+        MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+        early.orderOut(nil)
+        early.close()
+        precreatedWindow = nil
+      }
+
+      func showLaunchMiniWindow(for tab: BrowserTab, deferChrome: Bool) {
+        guard let mini = app.effects.miniWindows.window(for: tab.id) else { return }
+        if deferChrome, let browser = app.runtime.browser(for: tab) {
+          app.effects.miniWindows.controller(for: mini)?.attachEarlyBrowser(browser)
+        }
+        if !AppActivation.suppressedAtLaunch {
+          mini.orderFront(nil)
+          LaunchMarks.mark("link.miniWindowOrdered")
+        }
+        mini.contentView?.layoutSubtreeIfNeeded()
+        mini.displayIfNeeded()
+        CATransaction.flush()
+        app.engine.pumpLaunchWork()
+        LaunchMarks.mark("link.miniWindowPumped")
+        earlyExternalMiniWindow = mini
+      }
+
       if firstLaunch, !LaunchAfterShow.sameTurn, !earlyWantsFullScreen, !pendingURLs.isEmpty,
          !AppActivation.suppressedAtLaunch, !AppActivation.startedInBackground,
          options.e2eSuite == nil, !options.engineHarness, !TestLaunch.isAutomated(),
@@ -293,13 +334,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           return (scheme == "http" || scheme == "https") && !isSignInLink(url)
         }
         if !earlyHasPendingDewURL, let url = earlyFirstExternalHTTPURL {
-          // External http(s) link pre-subsystem head start: create/reuse the tab and spawn its Chromium browser at
-          // exact mini-window dimensions BEFORE installCommandSystem / HindsightService / installBackend / services.start
-          // (~40-65 ms) so renderer posix_spawn + DNS/TLS/HTTP fetch run in parallel with Swift shell subsystem wiring.
-          // Defer MiniWindowRegistry.open and orderFront until after installBackend confirms `requiresSignIn == false`
-          // so production sign-in gates never reject or flash a window.
+          // Start the renderer and show its bare mini-window while command, backend and service setup is still ahead.
+          // The preloaded session allows this preview; the authoritative gate below still has the final word.
           services.applyInitialEnginePreferencesIfNeeded()
           engine.setUserScripts(Self.earlyLaunchUserScripts(dataDirectory: options.dataDirectory))
+          // The ready single-profile context returns without pumping. Older engines can still need to open it.
           _ = engine.pumpUntilAccountProfileReady(budgetMs: 25)
           _ = app.actions.ensureWorkspaceExists()
           let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
@@ -311,7 +350,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           if let existing {
             existing.liveState.launchLinkOriginalURL = url
             existing.liveState.launchLinkAlreadyOpen = true
-            precreatedExternalAlreadyOpen = true
             externalTab = existing
           } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) {
             made.liveState.openingFromExternalLink = true
@@ -335,12 +373,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               externalTab.liveState.launchLinkScreen = screen  // placed and adopted on the display it's sized for
               services.earlyExternalMiniWindowSize = MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults)
             }
+            // A cached redirect can arrive in the first pump. Hold app-owned destinations for the backend's
+            // navigation interceptor so it can still handle sign-in and billing before Chromium loads them.
+            if !plan.closePopOut {
+              app.runtime.navigationInterceptor = { url, tabID in
+                guard tabID == externalTab.id,
+                      DewMagicLink.parse(url, apiBase: earlyAPIBase) != nil
+                        || DewBillingReturn.parse(url, apiBase: earlyAPIBase) != nil
+                        || DewLandingPlanLink.parse(url) != nil else { return false }
+                earlyExternalAppNavigation = url
+                return true
+              }
+            }
             if let existing, url.fragment != nil, existing.url != url {
               app.runtime.navigate(existing, to: url)
             } else {
               app.runtime.ensureBrowser(for: externalTab)
             }
             LaunchMarks.mark("link.earlyHeadStart")
+            if !plan.closePopOut {
+              openLaunchMiniWindow(for: externalTab, deferChrome: true, linkHeadStart: true)
+              if app.effects.miniWindows.isOpen(externalTab) {
+                app.engine.startMessagePump()
+                showLaunchMiniWindow(for: externalTab, deferChrome: true)
+              }
+            }
           }
         }
       }
@@ -452,12 +509,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let scheme = url.scheme?.lowercased()
         return (scheme == "http" || scheme == "https") && !isMagicLink(url)
       }
-      // Reconcile any external link whose browser was pre-spawned before installCommandSystem/installBackend: now that
-      // `app.requiresSignIn` and `app.onboarding` are authoritative, tear down cleanly if a gate applies, or open its
-      // mini-window and start pumping immediately.
+      // The backend and onboarding are authoritative now. Close the preview before unloading its browser
+      // so the registry and displayed-tab state release their claim on the page.
       services.earlyExternalMiniWindowSize = nil
       if let earlyTab = precreatedExternalTab {
-        if app.requiresSignIn || app.onboarding != nil {
+        if app.showsWelcomeCard {
+          app.effects.miniWindows.close(tabID: earlyTab.id, showingPage: false)
+          earlyExternalMiniWindow = nil
           app.runtime.unload(earlyTab)
           earlyTab.liveState.launchLinkOriginalURL = nil
           earlyTab.liveState.launchLinkAlreadyOpen = false
@@ -470,38 +528,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           app.deferMainPaneUntilExternalLink = false
         } else {
           app.engine.startMessagePump()
-          if !precreatedExternalClosePopOut {
-            app.updatePalette()
-            if let early = precreatedWindow {
-              app.layout.windowCornerRadius = WindowCorners.radius(of: early)
-            } else if #available(macOS 26, *) {
-              app.layout.windowCornerRadius = 16
-            } else {
-              app.layout.windowCornerRadius = 10
+          if let mini = earlyExternalMiniWindow, app.effects.miniWindows.confirmLinkHeadStart(tab: earlyTab, app: app, window: mini) {
+            LaunchMarks.mark("link.miniWindowConfirmed")
+            discardPrecreatedMainWindow()
+          } else if !precreatedExternalClosePopOut {
+            earlyExternalMiniWindow = nil
+            openLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
+            if app.effects.miniWindows.isOpen(earlyTab) {
+              discardPrecreatedMainWindow()
+              showLaunchMiniWindow(for: earlyTab, deferChrome: deferMiniChrome)
             }
-            app.effects.miniWindows.open(tab: earlyTab, app: app, index: 0, external: true,
-                                         alreadyOpen: precreatedExternalAlreadyOpen,
-                                         screen: earlyTab.liveState.launchLinkScreen ?? LinkSourceDisplay.screen,
-                                         ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
-            if let miniWin = app.effects.miniWindows.window(for: earlyTab.id) {
-              if deferMiniChrome, let browser = app.runtime.browser(for: earlyTab) {
-                app.effects.miniWindows.controller(for: miniWin)?.attachEarlyBrowser(browser)
-              }
-              if let early = precreatedWindow {
-                MaxGlassWallpaper.clearFirstShowDeferral(for: early)
-                early.orderOut(nil)
-                early.close()
-                precreatedWindow = nil
-              }
-              if !AppActivation.suppressedAtLaunch {
-                miniWin.orderFront(nil)
-              }
-              miniWin.contentView?.layoutSubtreeIfNeeded()
-              miniWin.displayIfNeeded()
-              CATransaction.flush()
-              app.engine.pumpLaunchWork()
-              earlyExternalMiniWindow = miniWin
-            }
+          }
+          if let url = earlyExternalAppNavigation {
+            app.runtime.browser(for: earlyTab)?.load(url)
           }
         }
       } else if firstLaunch, !LaunchAfterShow.sameTurn, !app.requiresSignIn, app.onboarding == nil, let url = firstExternalHTTPURL {
@@ -533,50 +572,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           }
           app.engine.startMessagePump()
           if !plan.closePopOut {
-            // Seed palette (customTheme / glassFrame / incognito) and windowCornerRadius before creating
-            // MiniWindowController so its first frame renders with exact chrome and zero flash.
-            app.updatePalette()
-            if let early = precreatedWindow {
-              app.layout.windowCornerRadius = WindowCorners.radius(of: early)
-            } else if #available(macOS 26, *) {
-              app.layout.windowCornerRadius = 16
-            } else {
-              app.layout.windowCornerRadius = 10
-            }
-            // Open the mini-window BEFORE ensureBrowser/navigate so preferredBrowserSize sees exact mini-window
-            // dimensions (zero initial resize). On cold launch, defer the window's chrome until first load completes.
-            // Decided once, kept for the link's adoption (`openLinkFromOtherApp`).
+            // Open before ensureBrowser/navigate so preferredBrowserSize sees the exact mini-window dimensions.
             externalTab.liveState.launchLinkScreen = LinkSourceDisplay.screen
-            app.effects.miniWindows.open(tab: externalTab, app: app, index: 0, external: true,
-                                         alreadyOpen: existing != nil, screen: externalTab.liveState.launchLinkScreen,
-                                         ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
+            openLaunchMiniWindow(for: externalTab, deferChrome: deferMiniChrome)
           }
           if let existing, url.fragment != nil, existing.url != url {
             app.runtime.navigate(existing, to: url)
           } else {
             app.runtime.ensureBrowser(for: externalTab)
           }
-          if !plan.closePopOut, let miniWin = app.effects.miniWindows.window(for: externalTab.id) {
-            if deferMiniChrome, let browser = app.runtime.browser(for: externalTab) {
-              app.effects.miniWindows.controller(for: miniWin)?.attachEarlyBrowser(browser)
-            }
-            // Discard any precreated empty main window so it never flashes behind or over the external-link mini-window.
-            if let early = precreatedWindow {
-              MaxGlassWallpaper.clearFirstShowDeferral(for: early)
-              early.orderOut(nil)
-              early.close()
-              precreatedWindow = nil
-            }
-            // Order front and run the mini-window's first layout + CA flush now that the browser exists, so
-            // Chromium un-hides the compositor and paints directly into the visible mini-window immediately.
-            if !AppActivation.suppressedAtLaunch {
-              miniWin.orderFront(nil)
-            }
-            miniWin.contentView?.layoutSubtreeIfNeeded()
-            miniWin.displayIfNeeded()
-            CATransaction.flush()
-            app.engine.pumpLaunchWork()
-            earlyExternalMiniWindow = miniWin
+          if !plan.closePopOut, app.effects.miniWindows.isOpen(externalTab) {
+            discardPrecreatedMainWindow()
+            showLaunchMiniWindow(for: externalTab, deferChrome: deferMiniChrome)
           }
         }
       }

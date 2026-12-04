@@ -34,19 +34,24 @@ public enum MaxGlassOutline {
   }
 }
 
-/// Splits a glass view's bounds around an opaque interior cutout into up to four non-overlapping strips (top, bottom,
-/// left, right) so WindowServer blurs only the visible chrome around an opaque web page (e.g. a Mini Window floating
-/// over playing video) instead of running a full-window Gaussian blur every frame.
-public enum MaxGlassCutout {
+/// The opaque page above the glass, with continuous corners.
+public struct MaxGlassCutout: Equatable {
+  public let page: CGRect
+  public let cornerRadius: CGFloat
+
+  public init(page: CGRect, cornerRadius: CGFloat = 0) {
+    self.page = page
+    self.cornerRadius = cornerRadius
+  }
+
   /// Minimum width and height of the opaque interior before splitting into strips; smaller cutouts stay on a single
   /// full-bounds backdrop.
-  public static let minimumCutoutSide: CGFloat = 32
+  private static let minimumCutoutSide: CGFloat = 32
 
-  /// Returns up to four non-overlapping strips covering `bounds \ cutout`, or `nil` when the caller should keep a
-  /// single full-bounds backdrop (nil cutout, empty bounds, or cutout narrower/shorter than `minimumCutoutSide`).
-  public static func strips(bounds: CGRect, cutout: CGRect?) -> [CGRect]? {
-    guard let cutout, bounds.width >= 1, bounds.height >= 1 else { return nil }
-    let clipped = cutout.intersection(bounds)
+  /// Four edge strips and just the patches under the rounded corners. Nil keeps the full-bounds backdrop.
+  func regions(in bounds: CGRect) -> [CGRect]? {
+    guard bounds.width >= 1, bounds.height >= 1 else { return nil }
+    let clipped = page.intersection(bounds)
     guard !clipped.isNull, !clipped.isEmpty else { return nil }
     // Snap inward to whole points so strips never leave sub-pixel gaps along the cutout boundary.
     let minX = ceil(clipped.minX)
@@ -55,9 +60,9 @@ public enum MaxGlassCutout {
     let maxY = floor(clipped.maxY)
     let width = maxX - minX
     let height = maxY - minY
-    guard width >= minimumCutoutSide, height >= minimumCutoutSide else { return nil }
+    guard width >= Self.minimumCutoutSide, height >= Self.minimumCutoutSide else { return nil }
     var result: [CGRect] = []
-    result.reserveCapacity(4)
+    result.reserveCapacity(cornerRadius > 0 ? 8 : 4)
     let topH = minY - bounds.minY
     if topH > 0 { result.append(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: topH)) }
     let bottomH = bounds.maxY - maxY
@@ -66,6 +71,19 @@ public enum MaxGlassCutout {
     if leftW > 0 { result.append(CGRect(x: bounds.minX, y: minY, width: leftW, height: height)) }
     let rightW = bounds.maxX - maxX
     if rightW > 0 { result.append(CGRect(x: maxX, y: minY, width: rightW, height: height)) }
+    if cornerRadius > 0 {
+      // A continuous corner reaches 1.53 radii along the edges. Only its square needs glass inside the page.
+      let reach = ceil(1.53 * cornerRadius)
+      let midX = min(maxX, max(minX, floor(page.midX)))
+      let midY = min(maxY, max(minY, floor(page.midY)))
+      let horizontal = [(minX, min(midX, ceil(page.minX + reach))), (max(midX, floor(page.maxX - reach)), maxX)]
+      let vertical = [(minY, min(midY, ceil(page.minY + reach))), (max(midY, floor(page.maxY - reach)), maxY)]
+      for (left, right) in horizontal where left < right {
+        for (top, bottom) in vertical where top < bottom {
+          result.append(CGRect(x: left, y: top, width: right - left, height: bottom - top))
+        }
+      }
+    }
     return result
   }
 }
@@ -87,10 +105,8 @@ public final class MaxGlassView: NSView {
   public var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
   }
-  /// An opaque interior rectangle (in this view's flipped bounds coordinates) that completely hides the glass behind
-  /// it. When non-nil and large enough (`MaxGlassCutout`), the glass splits its `CABackdropLayer` into non-overlapping
-  /// strips around the cutout so WindowServer skips blurring pixels covered by the opaque content.
-  public var opaqueCutout: CGRect? {
+  /// The opaque page in this view's flipped bounds. The surrounding glass backdrops share one capture.
+  public var opaqueCutout: MaxGlassCutout? {
     didSet { if opaqueCutout != oldValue { cutChanged = true; needsLayout = true } }
   }
   private var cutChanged = true
@@ -155,7 +171,7 @@ public final class MaxGlassView: NSView {
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
-  /// Up to four non-overlapping strip backdrops allocated lazily only when `opaqueCutout` is used.
+  /// Non-overlapping edge and corner backdrops allocated lazily only when `opaqueCutout` is used.
   private var cutoutBackdrops: [CALayer] = []
   /// Whether `cutoutBackdrops` are currently active instead of the full-bounds `backdrop`.
   private var usingCutout = false
@@ -270,20 +286,21 @@ public final class MaxGlassView: NSView {
     defer { CATransaction.commit() }
     let bounds = self.bounds
     tone.frame = bounds
-    if !reduceTransparency, tail == nil, let strips = MaxGlassCutout.strips(bounds: bounds, cutout: opaqueCutout) {
+    if !reduceTransparency, tail == nil, let regions = opaqueCutout?.regions(in: bounds) {
       usingCutout = true
       backdrop.isHidden = true
       let aware = window.map { !$0.isOpaque } ?? true
-      while cutoutBackdrops.count < strips.count {
-        let strip = MaxGlassRecipe.makeBackdrop(windowServerAware: aware)
+      let groupName = backdrop.value(forKey: "groupName") as? String
+      while cutoutBackdrops.count < regions.count {
+        let strip = MaxGlassRecipe.makeBackdrop(windowServerAware: aware, groupName: groupName)
         MaxGlassRecipe.applyBackdrop(strip, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
         root.insertSublayer(strip, below: tone)
         cutoutBackdrops.append(strip)
       }
       for (index, strip) in cutoutBackdrops.enumerated() {
-        if index < strips.count {
+        if index < regions.count {
           strip.isHidden = false
-          strip.frame = strips[index]
+          strip.frame = regions[index]
         } else {
           strip.isHidden = true
         }

@@ -70,9 +70,8 @@ final class MaxGlassSurfaceView: NSView {
 
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
-  /// An opaque interior rectangle (in this view's flipped coordinates) covered completely by opaque content above the
-  /// glass: forwarded to `MaxGlassView.opaqueCutout` so WindowServer blurs only the visible bezel/header strips.
-  var opaqueCutout: CGRect? {
+  /// The opaque page above the glass, in this view's flipped coordinates.
+  var opaqueCutout: MaxGlassCutout? {
     didSet {
       if opaqueCutout != oldValue {
         own?.opaqueCutout = opaqueCutout

@@ -629,15 +629,10 @@ final class MiniWindowRoot: NSView {
     let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
     let page = card.insetWithin(dx: inset, dy: inset)   // MiniWindowRootView's: never `CGRect.null` for a card under its outline
     let pageRadius = max(0, radius - inset)
-    // Skip blurring behind the opaque web page interior once the page is attached and painted, keeping a >= 16 pt
-    // margin tucked under the opaque page on all four sides (wider than the glass blur radius and continuous corners).
-    let cornerReach = ceil(1.53 * pageRadius)
-    let cutoutMargin = max(16, cornerReach)
-    let cutout = page.insetBy(dx: cutoutMargin, dy: cutoutMargin)
+    // The glass only needs to reach under the page at its rounded corners once the page is attached and painted.
     let canCutout = pageReadyForCutout && host.hasAttachedPage && !fullscreen && peekHandle == nil
       && engineFullscreenCard == nil && host.cutBack == 0
-      && cutout.width >= MaxGlassCutout.minimumCutoutSide && cutout.height >= MaxGlassCutout.minimumCutoutSide
-    background.opaqueCutout = canCutout ? cutout : nil
+    background.opaqueCutout = canCutout ? MaxGlassCutout(page: page, cornerRadius: pageRadius) : nil
     host.frame = page
     suggestions?.frame = page
     host.cornerRadius = pageRadius
@@ -763,7 +758,7 @@ final class MiniWindowBackground: NSView {
   private let fill = GlassFillView()
   private let glass = GlassView()
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
-  var opaqueCutout: CGRect? { didSet { if opaqueCutout != oldValue { needsLayout = true } } }
+  var opaqueCutout: MaxGlassCutout? { didSet { if opaqueCutout != oldValue { needsLayout = true } } }
   private var observation: StateObservation?
 
   init(app: AppState) {

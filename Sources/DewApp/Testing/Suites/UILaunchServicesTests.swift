@@ -12,6 +12,46 @@ import DewCore
 /// them in place, before the window is made, which this test expects to see in that arm.
 extension UISuites {
   func addLaunchServicesTests(_ s: E2ESuite) {
+    s.test("cold external link: the mini-window is ordered before command and backend setup",
+           timeout: 30, requires: [.fixtures, .realEngine, .foreground]) { ctx in
+      // Launch a second process without E2E switches so it takes the shipped cold-link path.
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-cold-link-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let stderr = root.appendingPathComponent("launch.stderr")
+      let appURL = Bundle.main.bundleURL.standardizedFileURL
+      let existingPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+      func launchedCopy() -> NSRunningApplication? {
+        NSWorkspace.shared.runningApplications.first {
+          $0.bundleURL?.standardizedFileURL == appURL && !existingPIDs.contains($0.processIdentifier)
+        }
+      }
+      ctx.onCleanup {
+        if let copy = launchedCopy() {
+          copy.terminate()
+          try? await ctx.waitUntil("cold-link copy quits", timeout: 5) { copy.isTerminated }
+          if !copy.isTerminated { copy.forceTerminate() }
+        }
+        try? FileManager.default.removeItem(at: root)
+      }
+      let page = try ctx.fixture("/theme/blue.html")
+      let open = Process()
+      open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+      open.arguments = ["-n", appURL.path, "--env", "DEW_LAUNCH_MARKS=1", "--stderr", stderr.path,
+                        "--args", "--skip-onboarding", "--disable-updates", "--use-mock-keychain",
+                        "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)",
+                        "--settings-in-profile", page.absoluteString]
+      try open.run()
+      var marks = ""
+      try await ctx.waitUntil("the cold-link copy completes launch", timeout: 15) {
+        marks = (try? String(contentsOf: stderr, encoding: .utf8)) ?? ""
+        return marks.contains("dew launch: app.didFinishLaunchingEnd ")
+      }
+      let order = ["link.earlyHeadStart", "link.miniWindowOrdered", "link.miniWindowPumped", "commands.made", "backend.installed",
+                   "services.started", "link.miniWindowConfirmed", "link.miniWindowAdopted"]
+      ctx.expect(LaunchMarkLines.containsInOrder(order, in: marks), "the same mini-window is shown early and accepted after wiring")
+      ctx.attach(Data(marks.utf8), name: "cold-link-launch.stderr")
+    }
+
     /// The services' steps, in the order they started before.
     var order = ["services.sync", "services.backend", "services.analytics", "services.creditWaits", "services.hindsight",
                  "services.suspension", "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",
