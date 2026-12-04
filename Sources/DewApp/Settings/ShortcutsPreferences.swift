@@ -536,7 +536,14 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
   /// The words in the field, and in its editor while it's being typed in: a field that keeps the keys while the page
   /// changes under it (Settings › Shortcuts) would otherwise go on showing the old words.
   private func put(_ text: String) {
-    (field.currentEditor() as? NSTextView)?.string = text
+    if let editor = field.currentEditor() as? NSTextView {
+      editor.string = text
+      // The typing it replaces goes from Undo too: its steps name ranges of the old words, and ⌘Z would run them on the
+      // new ones (an out-of-range exception). The field's own undo, never the window's.
+      if let undo = editor.undoManager {
+        if undo !== window?.undoManager { undo.removeAllActions() } else if let storage = editor.textStorage { undo.removeAllActions(withTarget: storage) }
+      }
+    }
     field.stringValue = text
   }
 
