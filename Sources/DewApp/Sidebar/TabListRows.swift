@@ -13,7 +13,8 @@ struct RowContent {
     case sectionLabel(TabListSection, atTop: Bool)
     case createPage(TabListSection?)
     case divider(PageDivider, PageFolder, card: SidebarRow.CardEdges?)
-    case emptyDropArea(TabListSection)
+    /// `workspace`: the list's (`EmptyDropArea.workspace`: whether it's Quick's own line).
+    case emptyDropArea(TabListSection, workspace: Workspace?)
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
     case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?)
@@ -105,12 +106,11 @@ struct RowContent {
         return row
       }
       return DividerRow(app: app, divider: divider, folder: folder, card: card, drawOnly: drawOnly)
-    case .emptyDropArea(let section):
-      if let area = current as? EmptyDropArea {
-        area.show(section)
-        return area
-      }
-      return EmptyDropArea(app: app, section: section)
+    case let .emptyDropArea(section, workspace):
+      let area = (current as? EmptyDropArea) ?? EmptyDropArea(app: app, section: section)
+      area.show(section)
+      area.workspace = workspace
+      return area
     case let .folderDropArea(folder, card):
       if let area = current as? FolderDropArea {
         area.show(folder, card: card)
@@ -333,7 +333,7 @@ extension TabListController {
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
     case .pinDropArea(let taken): return RowContent(app: app, kind: .pinDropArea(taken: taken, workspace: workspace))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
-    case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
+    case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section, workspace: workspace))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))

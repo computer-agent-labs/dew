@@ -32,7 +32,7 @@ final class DropOutline {
 final class EmptyDropArea: NSView {
   private let app: AppState
   private let preview: Bool
-  /// The preview's workspace; nil: the window's current one (the list's).
+  /// Its list's workspace (the list's or the preview's, set with its row); nil: the window's current one.
   weak var workspace: Workspace? {
     didSet { if workspace !== oldValue { shown = Shown(self); observation?.resync(); needsLayout = true } }
   }
@@ -73,7 +73,10 @@ final class EmptyDropArea: NSView {
   private struct Shown: Equatable {
     var targeted = false
     var color = NSColor.clear
-    /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), not during a drag (`EmptyAreaCell`).
+    /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), not during a drag (`EmptyAreaCell`). In Quick's list
+    /// Main's area with no page dragged is there only while Quick is empty (`SidebarRowsBuilder`): that's for the rows to
+    /// say, not read here. Q's New Page made Quick non-empty a turn before the list took the area's row away, so the
+    /// frame between, and the row's fade-out drawn from it, had the generic line.
     var quick = false
     /// Go to Quick's keys as hints show them (`AppState.glyphs(.goToQuick)`); nil when it has none.
     var quickKeys: String?
@@ -84,7 +87,7 @@ final class EmptyDropArea: NSView {
       targeted = drag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
       let ws = view.workspace ?? view.app.currentWorkspace
-      quick = drag == nil && ws?.isQuick == true && ws?.tabs.isEmpty == true
+      quick = drag == nil && view.section == .main && ws?.isQuick == true
       quickKeys = view.app.glyphs(.goToQuick)
     }
   }

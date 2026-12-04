@@ -419,6 +419,114 @@ extension UISuites {
       }
       ctx.checkTree(d, "after emptying Quick")
     }
+
+    // Empty Quick's drop area says what Quick is for. Q's New Page takes its place: the line goes with its row, as it
+    // was, and the list never shows the generic "Drop a page here …" line in between (its row read whether Quick was
+    // empty live, so Q's page turned it generic a turn before the list took its row away: that turn's frame, and the
+    // row's fade-out drawn from it, had the generic line). Watched from before Q: the areas on screen after every
+    // turn's commit, then captures through the change. Q in Quick, then Q from another workspace into an empty Quick.
+    // Runs Q's command, not the key.
+    s.test("Quick: Q in an empty Quick, or into one, goes from Quick's own line straight to its New Page, never the generic drop line",
+           requires: [.shellDriver, .commandDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let home = try await ctx.workspace(d, "Q over empty Quick", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = app.actions.ensureQuick()
+      for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+      let generic = EmptyAreaCopy.text(for: .main)
+      let probe = QuickEmptyLineProbe(window: w)
+      ctx.onCleanup { probe.stop() }
+
+      for from in ["in Quick", "from another workspace"] {
+        await d.e2eSelectTab(id: home["home"])
+        try await ctx.waitUntil("\(from): home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+        if from == "in Quick" {
+          app.actions.goToWorkspace(quick)   // as ⌘↓ or a swipe land on it: no New Page
+          app.refreshDisplayedTabs(immediately: true)
+          try await ctx.waitUntil("\(from): empty Quick shows its own line", timeout: 3) {
+            app.currentWorkspace === quick && probe.areas().contains { $0.line != generic && !$0.line.isEmpty }
+          }
+          await ctx.sleep(0.4)
+        }
+        let shownBefore = probe.areas().map(\.view)
+        probe.start()
+        env.run(.goToQuick, keyboardShortcut: true)   // Q
+        // The area as this turn would draw it, before the list takes its row away (a turn later or in this one, by the
+        // machine's timing): the turn's updates, then its layout. Its fade-out is drawn from that.
+        UpdateCycle.shared.flush()
+        let drawn = shownBefore.filter { $0.window != nil }.map { area in
+          area.layoutSubtreeIfNeeded()
+          return QuickEmptyLineProbe.line(of: area)
+        }
+        ctx.log("\(from): \(drawn.count) areas still in the list after Q's turn: \(drawn.map { $0.prefix(24) })")
+        if from == "in Quick" { ctx.expect(!drawn.isEmpty, "in Quick: its area is still in the list right after Q") }
+        ctx.expect(!drawn.contains(generic), "\(from): the leaving area keeps Quick's line", drawn.joined(separator: " | "))
+        for i in 0..<8 { ctx.capture(w, "quick-q-\(from == "in Quick" ? "in" : "into")-\(i)"); await ctx.sleep(1.0 / 60) }
+        try await ctx.waitUntil("\(from): Q's New Page in Quick, Lazy Search open", timeout: 3) {
+          app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+        }
+        await ctx.sleep(0.4)
+        let turns = probe.stop()
+        let shown = turns.filter { !$0.isEmpty }.count, generics = turns.filter { $0.contains(generic) }.count
+        ctx.log("\(from): \(turns.count) turns, a drop area on screen after \(shown), the generic line after \(generics)")
+        ctx.expect(generics == 0, "\(from): no turn draws the generic line", "\(generics) of \(turns.count) turns")
+        ctx.expect(probe.areas().isEmpty, "\(from): the drop area has gone, the New Page in its place")
+        env.modals.clickOut(keyboardShortcut: true)   // Esc: Quick is empty again, back home
+        try await ctx.waitUntil("\(from): Esc goes back home", timeout: 4) {
+          d.e2eCurrentWorkspaceID() == home.ws && !commands.e2eIsCommandBarOpen && quick.tabs.isEmpty
+        }
+      }
+    }
+  }
+}
+
+/// Every empty drop area in `window`'s sidebar while armed (`EmptyDropArea`): the lines on screen after each run-loop
+/// turn's Core Animation commit, so every turn's drawn state, even one the list takes away the next turn (its row's
+/// fade-out is drawn from that state, `startFadeOutGhosts`), before any display-link tick would see it.
+@MainActor
+final class QuickEmptyLineProbe {
+  struct Area { let view: EmptyDropArea; let line: String }
+  private weak var window: NSWindow?
+  private var observer: CFRunLoopObserver?
+  private var turns: [[String]] = []
+
+  init(window: NSWindow) { self.window = window }
+
+  static func line(of area: EmptyDropArea) -> String { area.subviews.compactMap { $0 as? NSTextField }.first?.stringValue ?? "" }
+
+  func areas() -> [Area] {
+    var found: [Area] = []
+    func walk(_ view: NSView) {
+      if let area = view as? EmptyDropArea, area.window != nil, !area.isHiddenOrHasHiddenAncestor {
+        found.append(Area(view: area, line: Self.line(of: area)))
+      }
+      view.subviews.forEach(walk)
+    }
+    if let content = window?.contentView { walk(content) }
+    return found
+  }
+
+  func start() {
+    turns = []
+    guard observer == nil else { return }
+    // After AppKit's display cycle and CA's commit (beforeWaiting at ~1,999,000 / 2,000,000).
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_000) { [weak self] _, _ in
+      MainActor.assumeIsolated { guard let self else { return }; self.turns.append(self.areas().map(\.line)) }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    self.observer = observer
+  }
+
+  /// The lines on screen after each turn since `start`.
+  @discardableResult
+  func stop() -> [[String]] {
+    if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    observer = nil
+    return turns
   }
 }
 
