@@ -239,10 +239,8 @@ public final class TabRuntime {
   /// Test hook allowing deterministic unit tests on `MockBrowserEngine` to exercise spare-browser preload & adoption.
   internal static var allowMockSpareForTesting = false
   /// Pages the user typed into, pasted, dropped or dictated text into (a key reached a focused field, or a field of the
-  /// page got a trusted `input`): what's typed is lost if the page is freed. Until the page's next main document commits
-  /// (`mainDocumentStarted`: another address, a form sent, a reload): what was typed went with the document it was typed
-  /// in, so a search typed on one site doesn't keep the next site loaded. A same-document change (a `#fragment`,
-  /// `history.pushState`) keeps it. A field only focused doesn't count: pages focus their own fields as they load.
+  /// page got a trusted `input`): what's typed is lost if the page is freed. For the browser's lifetime (Back can bring a
+  /// draft back from the back/forward cache). A field only focused doesn't count: pages focus their own fields as they load.
   private var typedTabs: Set<UUID> = []
   /// Popups and Peeks the person typed into (as `typedTabs`): WebKit routing turned off leaves them open.
   private(set) var typedPopups: Set<BrowserID> = []
@@ -2650,14 +2648,17 @@ public final class TabRuntime {
     func own(_ set: Set<Int32>) -> UInt64 { set.filter { users[$0] == 1 }.reduce(0) { $0 + (renderers[$1] ?? 0) } }
     var count = 0
     var bytes: UInt64 = 0
-    // Checked again after the awaits: a spare adopted, a page shown or no longer ahead stays.
+    // Checked again after the awaits: a spare adopted stays, and a page shown, no longer ahead, or now kept as any hidden
+    // page is (a favorite, being deleted, a keep reason: `SuspensionPolicy.pressureKeepReason`) stays.
     if let spareHandle, spareBrowser?.handle === spareHandle {
       discardSpareBrowser()
       count += 1
       bytes += own(sparePIDs)
     }
     for id in ahead.sorted(by: { $0.uuidString < $1.uuidString }) {
-      guard loadedAhead.contains(id), !visibleTabIDs.contains(id), let tab = findTab(id), browsers[id] != nil else { continue }
+      guard loadedAhead.contains(id), !visibleTabIDs.contains(id), let tab = findTab(id), browsers[id] != nil,
+            !tab.isFavorite, !tab.liveState.pendingDeletion,
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { continue }
       let held = own(pids.removeValue(forKey: id) ?? [])
       guard dropLoadedAhead(tab) else { continue }
       count += 1
@@ -4528,8 +4529,6 @@ public final class TabRuntime {
   }
 
   fileprivate func mainDocumentStarted(in tab: BrowserTab, url: URL?) {
-    // What was typed belonged to the document that just went (`typedTabs`).
-    typedTabs.remove(tab.id)
     pendingHistoryTitle[tab.id] = nil
     lastRealTitle[tab.id] = nil
     if let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterDocument(at: url) }

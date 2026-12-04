@@ -901,7 +901,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// The renderer processes the page reports (`rendererProcessIDs`).
   public var simulatedRendererPIDs: [Int32] = []
-  public func rendererProcessIDs() async -> [Int32] { state.isDiscarded ? [] : simulatedRendererPIDs }
+  /// Awaited by each renderer lookup first (tests that change a page while a pass waits on its answer).
+  public var rendererProcessIDsGate: (@MainActor () async -> Void)?
+  public func rendererProcessIDs() async -> [Int32] {
+    if let gate = rendererProcessIDsGate { await gate() }
+    return state.isDiscarded ? [] : simulatedRendererPIDs
+  }
 
   /// The page uses the camera, the microphone or shares the screen (or stops).
   public func simulateCapture(camera: Bool = false, microphone: Bool = false, screen: Bool = false) {

@@ -2600,10 +2600,10 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: mini))
     XCTAssertNotNil(runtime.browser(for: form), "typed-in pages stay")
 
-    // On to its next document: what was typed went with the last one, so the next pass frees it.
+    // Away and back: Back can bring the draft back from the back/forward cache, so the page stays typed into.
     mock(form).load(URL(string: "https://form.test/elsewhere")!)
     await waitForClosedWindowRelease()
-    XCTAssertNil(runtime.browser(for: form), "typed into the document before: freed")
+    XCTAssertNotNil(runtime.browser(for: form), "typed into for the browser's lifetime")
   }
 
   /// A page sharing another page: both rows show it (`screenShare`, `sharedBy`), a switch moves the mark, either row's
@@ -2823,29 +2823,6 @@ final class TabRuntimeTests: XCTestCase {
     let pass = await runtime.relieveMemoryPressure(.critical, census: census([2]))
     XCTAssertTrue(pass.freed.isEmpty, "memory pressure keeps it")
     XCTAssertTrue(page.isLoaded)
-  }
-
-  /// What's typed belongs to the document it was typed in: a change within the page (`#fragment`, `pushState`) keeps the
-  /// page, its next document (a search sent, a login Dew filled and sent) doesn't keep it loaded any more.
-  func testATypedPageIsKeptOnlyUntilItsNextDocument() async {
-    let shown = openTab("https://shown.test/")
-    let search = openTab("https://search.test/")
-    let login = openTab("https://login.test/")
-    mock(search).simulateEditableFocus(true)
-    _ = mock(search).simulateKeyDown("x")
-    runtime.notePageFilled(tabID: login.id)
-    mock(search).simulateSPARouteChange(to: URL(string: "https://search.test/#results")!)
-    runtime.setVisibleTabs([shown])
-    runtime.closedWindowReleaseSpacing = .zero
-    let within = await runtime.relieveMemoryPressure(.critical, census: census([]))
-    XCTAssertTrue(within.freed.isEmpty, "a change within the document keeps what was typed")
-
-    mock(search).simulateNavigation(to: URL(string: "https://results.test/?q=x")!, userGesture: true, isRedirect: false)
-    mock(login).simulateNavigation(to: URL(string: "https://login.test/done")!, userGesture: true, isRedirect: false,
-                                   method: "POST", hasBody: true)
-    let next = await runtime.relieveMemoryPressure(.critical, census: census([]))
-    XCTAssertEqual(Set(next.freed), [search.id, login.id], "their next documents hold nothing typed")
-    XCTAssertNotNil(runtime.browser(for: shown))
   }
 
   func testSuspensionFreesPagesInPlaceKeepingTheirHistoryAndKeepsWhatItAlwaysKept() async {
@@ -3585,11 +3562,18 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(PressureRelief.targetBytes(budget: 2_150 * mb) / mb, 1_827, "8 GB: down to 1.78 GB")
     XCTAssertEqual(PressureRelief.budget(forMemory: 8 * gb, overrideMiB: "2731"), 2_731 * mb, "8 GB's old third, for an A/B run")
     XCTAssertEqual(PressureRelief.budget(forMemory: 24 * gb, overrideMiB: "2150"), 2_150 * mb)
-    for bad in ["", "0", "-1", "2.5", "lots"] {
+    XCTAssertEqual(PressureRelief.budget(forMemory: 8 * gb, overrideMiB: "256"), 256 * mb, "lowest accepted")
+    XCTAssertEqual(PressureRelief.budget(forMemory: 8 * gb, overrideMiB: "32768"), 32 * gb, "highest accepted")
+    XCTAssertEqual(PressureRelief.firstCheckDelay(forMemory: 8 * gb, overrideSeconds: "1"), 1, "lowest accepted")
+    XCTAssertEqual(PressureRelief.firstCheckDelay(forMemory: 8 * gb, overrideSeconds: "3600"), 3_600, "highest accepted")
+    XCTAssertEqual(PressureRelief.firstCheckDelay(forMemory: 8 * gb, overrideSeconds: "75"), 75)
+    let overflow = "99999999999999999999999"
+    for bad in ["", "0", "-1", "2.5", "lots", "255", "32769", overflow] {
       XCTAssertEqual(PressureRelief.budget(forMemory: 8 * gb, overrideMiB: bad), 2_150 * mb, "ignored: \(bad)")
+    }
+    for bad in ["", "0", "-1", "2.5", "lots", "3601", overflow] {
       XCTAssertEqual(PressureRelief.firstCheckDelay(forMemory: 8 * gb, overrideSeconds: bad), 25, "ignored: \(bad)")
     }
-    XCTAssertEqual(PressureRelief.firstCheckDelay(forMemory: 8 * gb, overrideSeconds: "75"), 75)
   }
 
   /// A pass gives back idle engine memory first, the Lazy Search spare and a page loaded ahead (neither one the person
@@ -3598,6 +3582,50 @@ final class TabRuntimeTests: XCTestCase {
     let saved = TabRuntime.allowMockSpareForTesting
     TabRuntime.allowMockSpareForTesting = true
     defer { TabRuntime.allowMockSpareForTesting = saved }
+    let (a, b, left, ahead) = try await pageLoadedAheadAndPageLeft()
+    runtime.preloadInSpareBrowser(url: URL(string: "https://guess.test/")!, for: ws.profileKind(forPage: UUID()),
+                                  preferredSize: CGSize(width: 1200, height: 800))
+    let spare = try XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    spare.simulatedRendererPIDs = [4]
+
+    // 900 MB over an 850 MB budget: ~178 MB to free down to 85 %; the spare and b's 200 MB are enough.
+    let idleOnly = await runtime.relieveMemoryPressure(.budget, census: census([1, 2, 3, 4]), budget: 850 << 20)
+    XCTAssertEqual(idleOnly.idleReclaimed, 2)
+    XCTAssertEqual(idleOnly.idleBytes, 200 << 20)
+    XCTAssertTrue(idleOnly.freed.isEmpty, "no page the person left reloads")
+    XCTAssertTrue(spare.isClosed)
+    XCTAssertNil(runtime.browser(for: b), "loaded ahead: freed")
+    XCTAssertNotNil(runtime.browser(for: left))
+    XCTAssertTrue(ahead.isClosed || ahead.state.isDiscarded, "its browser went")
+
+    // Nothing idle left: macOS's warning frees the page that was left.
+    let warning = await runtime.relieveMemoryPressure(.warning, census: census([1, 3]))
+    XCTAssertEqual(warning.idleReclaimed, 0)
+    XCTAssertEqual(warning.freed, [left.id])
+    XCTAssertNotNil(runtime.browser(for: a))
+  }
+
+  /// A page loaded ahead that becomes a favorite while the pass waits on its renderers is kept as any favorite is.
+  func testAPageLoadedAheadThatBecomesAFavoriteMidPassStays() async throws {
+    let (_, b, left, ahead) = try await pageLoadedAheadAndPageLeft()
+    final class Hold { var reached = false; var waiting: CheckedContinuation<Void, Never>? }
+    let hold = Hold()
+    ahead.rendererProcessIDsGate = { hold.reached = true; await withCheckedContinuation { hold.waiting = $0 } }
+    // 800 MB over a 700 MB budget: ~205 MB to free.
+    let pass = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 2, 3]), budget: 700 << 20) }
+    let reached = await pollUntil(timeout: 5) { hold.reached }
+    XCTAssertTrue(reached, "the pass asks b's renderers")
+    library.insertFavorite(b, in: .shared)
+    ahead.rendererProcessIDsGate = nil
+    hold.waiting?.resume()
+    let result = await pass.value
+    XCTAssertEqual(result.idleReclaimed, 0, "a favorite isn't idle memory")
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "kept, not loaded again")
+    XCTAssertEqual(result.freed, [left.id], "a page the person left goes instead")
+  }
+
+  /// a shown with b loaded ahead after it (renderers 1 and 2), and a hidden page left (renderer 3), each 100 MB.
+  private func pageLoadedAheadAndPageLeft() async throws -> (BrowserTab, BrowserTab, BrowserTab, MockBrowserHandle) {
     runtime.loadsPageAfterClosing = true
     runtime.pageAfterClosingDelay = .zero
     runtime.memoryIsShort = { false }
@@ -3614,28 +3642,10 @@ final class TabRuntimeTests: XCTestCase {
     runtime.setVisibleTabs([a])
     await settle()
     let ahead = try XCTUnwrap(runtime.browser(for: b) as? MockBrowserHandle, "b loads ahead")
-    runtime.preloadInSpareBrowser(url: URL(string: "https://guess.test/")!, for: ws.profileKind(forPage: UUID()),
-                                  preferredSize: CGSize(width: 1200, height: 800))
-    let spare = try XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
     mock(a).simulatedRendererPIDs = [1]
     ahead.simulatedRendererPIDs = [2]
     mock(left).simulatedRendererPIDs = [3]
-    spare.simulatedRendererPIDs = [4]
-
-    // 900 MB over an 850 MB budget: ~178 MB to free down to 85 %; the spare and b's 200 MB are enough.
-    let idleOnly = await runtime.relieveMemoryPressure(.budget, census: census([1, 2, 3, 4]), budget: 850 << 20)
-    XCTAssertEqual(idleOnly.idleReclaimed, 2)
-    XCTAssertEqual(idleOnly.idleBytes, 200 << 20)
-    XCTAssertTrue(idleOnly.freed.isEmpty, "no page the person left reloads")
-    XCTAssertTrue(spare.isClosed)
-    XCTAssertNil(runtime.browser(for: b), "loaded ahead: freed")
-    XCTAssertNotNil(runtime.browser(for: left))
-
-    // Nothing idle left: macOS's warning frees the page that was left.
-    let warning = await runtime.relieveMemoryPressure(.warning, census: census([1, 3]))
-    XCTAssertEqual(warning.idleReclaimed, 0)
-    XCTAssertEqual(warning.freed, [left.id])
-    XCTAssertNotNil(runtime.browser(for: a))
+    return (a, b, left, ahead)
   }
 
   func testProfilePerPage_sharedByDefault_separatePerWorkspace_privatePerPage() async {

@@ -171,16 +171,22 @@ public enum PressureRelief {
   /// The budget on such a Mac: 2.1 GB, so passes free down to 1.78 GB (`targetBytes`).
   public static let lowMemoryBudgetBytes: UInt64 = 2_150 << 20
 
+  /// What `DEW_MEMORY_BUDGET_MIB` may set, in MiB (256 MB to 32 GB); outside it, the Mac's own budget.
+  public static let budgetOverrideRangeMiB: ClosedRange<UInt64> = 256...32_768
+
   /// The budget for a Mac with `bytes` of memory: 2.1 GB at 8 GB or less, else a third of it (8 GB on 24 GB, 5.3 GB on
-  /// 16 GB). `overrideMiB`, a whole number of MiB above zero (`DEW_MEMORY_BUDGET_MIB=2731` is 8 GB's old third), wins.
+  /// 16 GB). `overrideMiB`, a whole number of MiB in `budgetOverrideRangeMiB` (`DEW_MEMORY_BUDGET_MIB=2731` is 8 GB's
+  /// old third), wins.
   public static func budget(forMemory bytes: UInt64, overrideMiB: String? = nil) -> UInt64 {
-    if let mib = overrideMiB.flatMap({ UInt64($0.trimmingCharacters(in: .whitespaces)) }), mib > 0, mib < 1 << 24 { return mib << 20 }
+    if let mib = overrideMiB.flatMap({ UInt64($0.trimmingCharacters(in: .whitespaces)) }), budgetOverrideRangeMiB.contains(mib) {
+      return mib << 20
+    }
     return bytes <= lowMemoryMacBytes ? lowMemoryBudgetBytes : bytes / 3
   }
 
   /// How long after launch the first budget check waits (macOS's own warnings come at once regardless): 25 s at 8 GB or
   /// less, where a restored window can pass the budget before 75 s, else 75 s, past the launch's first idle stretch.
-  /// `overrideSeconds` (`DEW_MEMORY_FIRST_CHECK_S`), a whole number of seconds, wins.
+  /// `overrideSeconds` (`DEW_MEMORY_FIRST_CHECK_S`), a whole number of seconds from 1 to 3,600, wins.
   public static func firstCheckDelay(forMemory bytes: UInt64, overrideSeconds: String? = nil) -> TimeInterval {
     if let seconds = overrideSeconds.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), (1...3_600).contains(seconds) {
       return TimeInterval(seconds)
