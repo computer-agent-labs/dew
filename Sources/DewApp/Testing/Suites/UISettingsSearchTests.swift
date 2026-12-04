@@ -131,6 +131,61 @@ extension UISuites {
       }
     }
 
+    // ⌘Z after the search's words were cleared while it keeps the keys (Esc with text, the field's ✕): the typing that was
+    // cleared doesn't come back as an undo that names words no longer there (it threw out of range and quit Dew).
+    s.test("settings search: ⌘Z after Esc or the ✕ cleared the typed words leaves the field empty, Settings open",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.onCleanup { env.modals.dismiss() }
+      try await ctx.env.ensureForeground(w)
+      env.modals.present(.accountPreferences(nil))
+      try await ctx.waitUntil("Settings with its search field", timeout: 4) { E2EViewFrames.frame("preferences.search", in: w) != nil }
+      await ctx.sleep(0.5)
+      /// The title row's field: the search field where `preferences.search` is.
+      @MainActor func searchField() -> PrefSearchField? {
+        guard let at = E2EViewFrames.frame("preferences.search", in: w) else { return nil }
+        func find(_ v: NSView) -> PrefSearchField? {
+          if let f = v as? PrefSearchField, f.convert(f.bounds, to: nil).intersects(at) { return f }
+          for sub in v.subviews { if let found = find(sub) { return found } }
+          return nil
+        }
+        return w.contentView.flatMap { find($0.superview ?? $0) }
+      }
+      let search = try ctx.unwrap(searchField(), "Settings' search field")
+      @MainActor func editor() -> NSTextView? { w.firstResponder as? NSTextView }
+      @MainActor func undoByKey(_ label: String) async throws {
+        await E2EInput.press("z", modifiers: .command, in: w, via: .send)
+        await ctx.sleep(0.3)
+        ctx.expect(env.modals.modal == .accountPreferences(nil), "\(label): Settings stays open")
+        ctx.expectEqual(search.text, "", "\(label): the field stays empty")
+      }
+      try await ctx.waitUntil("the search field has the keys", timeout: 3) { editor() != nil }
+      // Typing undone once (its own Undo), then more typing.
+      await E2EInput.type("abc def", in: w, via: .send)
+      await E2EInput.press("z", modifiers: .command, in: w, via: .send)
+      try await ctx.waitUntil("⌘Z undoes the typing", timeout: 2) { search.text.isEmpty }
+
+      // Esc with words clears them and the field keeps the keys.
+      await E2EInput.type("ghi", in: w, via: .send)
+      await E2EInput.press(.escape, in: w, via: .send)
+      try await ctx.waitUntil("Esc clears the words", timeout: 2) { search.text.isEmpty }
+      ctx.expect(editor() != nil, "the field keeps the keys after Esc")
+      try await undoByKey("⌘Z after Esc")
+
+      // The ✕ at the field's end.
+      await E2EInput.type("jkl", in: w, via: .send)
+      try await ctx.waitUntil("the ✕ shows", timeout: 2) { search.subviews.contains { $0 is BasicButton && !$0.isHidden } }
+      search.layoutSubtreeIfNeeded()
+      let clear = try ctx.unwrap(search.subviews.first { $0 is BasicButton && !$0.isHidden }, "the ✕")
+      let at = clear.convert(NSPoint(x: clear.bounds.midX, y: clear.bounds.midY), to: nil)
+      await E2EInput.click(at: at, in: w)
+      try await ctx.waitUntil("the ✕ clears the words", timeout: 2) { search.text.isEmpty }
+      ctx.expect(editor() != nil, "the field keeps the keys after the ✕")
+      try await undoByKey("⌘Z after the ✕")
+    }
+
     // Rows whose controls moved into a sheet over Settings › AI (`AISettingsSheets`) are found as before; Enter marks
     // their row on the page and opens nothing, as Waypoints' row (Settings has one way of showing a sub-view).
     s.test("settings search: Enter on How Tidy sorts, Folders or auto mode's sign-ins marks its row on AI and opens no sheet; with Use your files off, its switch",
