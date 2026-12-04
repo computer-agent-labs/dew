@@ -105,9 +105,9 @@ enum TabRowMenu {
       case nil: break
       }
     })
-    // Not the tour's Playground.
+    // Not the tour's Playground, nor the Agents hub.
     let elsewhere = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      $0 !== workspace && !$0.isPlayground && !$0.isAgents && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
     }
     let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
     let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
