@@ -2102,6 +2102,8 @@ final class UISuites: E2ESuiteProvider {
       addAgentCursorTests(s)
       addAgentPopupTests(s)
       addAgentPointTests(s)
+      // An agent's question on a page in a mini-window (UIAgentMiniWindowAskTests.swift)
+      addAgentMiniWindowAskTests(s)
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)

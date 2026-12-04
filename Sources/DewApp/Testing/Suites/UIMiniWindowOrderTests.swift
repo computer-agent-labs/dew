@@ -151,19 +151,19 @@ extension UISuites {
       // that fast (posted while the stand-in is up: keys through the window server can arrive after the link): while the
       // window standing in for the activation has the keyboard they wait, then go to the mini-window, none to the main
       // window, none lost. Dew Agent's key meanwhile (an Escape it sends its own window, here the main window) goes there,
-      // not held, not to the mini-window.
+      // not held, not to the mini-window: straight to the window, so the app's key monitors don't see it.
       let seen = OrderTestLog()
       // Pointer action: none — the test watches which window keys reach
       let keyWatch = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         nonisolated(unsafe) let event = event
         MainActor.assumeIsolated {
           seen.keys.append((event.charactersIgnoringModifiers ?? "", NSApp.keyWindow?.windowNumber ?? 0, event.windowNumber))
-          if event.charactersIgnoringModifiers == "\u{1b}" { seen.agentKeyWhileUp = ActivationStandIn.isUp }
         }
         return event
       }
       ctx.onCleanup { if let keyWatch { NSEvent.removeMonitor(keyWatch) } }
       let sentOnBefore = ActivationStandIn.keysSentOn
+      let agentsBefore = ActivationStandIn.agentKeysPassedOn
       ActivationStandIn.onShowForTests = {
         ActivationStandIn.onShowForTests = nil
         for character: Character in ["x", "z"] {
@@ -184,9 +184,10 @@ extension UISuites {
         ctx.expect(ActivationStandIn.keysSentOn - sentOnBefore == 4, "keys: typed while the activation's stand-in had the keyboard, X and Z (down and up) were held and sent on, the agent's Escape not",
                    "\(ActivationStandIn.keysSentOn - sentOnBefore) sent on")
         let agents = seen.keys.filter { $0.key == "\u{1b}" }
-        ctx.log("keys: the agent's Escape \(seen.agentKeyWhileUp ? "handled while the stand-in was up" : "handled with no stand-in up"), seen addressed to \(agents.map { $0.addressed == mainNumber ? "main" : $0.addressed == mini.windowNumber ? "mini" : "#\($0.addressed)" })")
-        ctx.expect(seen.agentKeyWhileUp, "keys: the agent's Escape was handled while the stand-in had the keyboard")
-        ctx.expect(agents.count == 1 && agents.allSatisfy { $0.addressed == mainNumber }, "keys: the agent's Escape reaches the main window it was sent, once, and not the mini-window")
+        let passedOn = ActivationStandIn.agentKeysPassedOn - agentsBefore
+        ctx.log("keys: the agent's Escape passed straight to the window it was sent: \(passedOn) events; seen by the key monitor addressed to \(agents.map { $0.addressed == mainNumber ? "main" : $0.addressed == mini.windowNumber ? "mini" : "#\($0.addressed)" })")
+        ctx.expect(passedOn == 2, "keys: the agent's Escape (down and up), sent while the stand-in had the keyboard, went straight to the main window it was sent", "\(passedOn)")
+        ctx.expect(!agents.contains { $0.window == mini.windowNumber || $0.addressed == mini.windowNumber }, "keys: the agent's Escape doesn't reach the mini-window")
       }) {
         try UISuites.launchServicesOpen(["-a", dew, typed.absoluteString])
       }
@@ -479,6 +480,7 @@ extension UISuites {
         try UISuites.launchServicesOpen(["-a", dew, second.absoluteString])
       }
     }
+    addMiniWindowOrderCaseTests(s)
   }
 }
 
@@ -543,7 +545,6 @@ extension UISuites {
 @MainActor private final class OrderTestLog {
   /// The key, the key window as it was handled, and the window it was addressed to.
   var keys: [(key: String, window: Int, addressed: Int)] = []
-  var agentKeyWhileUp = false
   var standIns = 0
   /// Each activation: its event's `data2` (-1: not the activation event), what Dew read from it, whether an order was
   /// kept to put back, whether the stand-in was up.
