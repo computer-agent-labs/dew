@@ -225,7 +225,8 @@ extension CommandTrackSuites {
     // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
     // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
     // A page keeping a Dew shortcut that Dew would run after it: a quick second press says so and offers the command.
-    s.test("page kept shortcut: ⌘K twice on a page that cancels it names the site, with \"Hold fn\" where fn puts Dew first",
+    // Command line is ⇧⌘K under "Always the website" (⌘K is the page's there), ⌘K under Dew (not in Focus).
+    s.test("page kept shortcut: ⇧⌘K (Always the website) and ⌘K twice on a page that cancels them name the site, with \"Hold fn\" where fn puts Dew first",
            timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -241,32 +242,34 @@ extension CommandTrackSuites {
       @MainActor func nextDay() { day += 1; let today = "e2e-day-\(day)"; system.pipeline.today = { today } }
       system.env.setShortcutPreference(.preferWebsite)
       let workspace = d.e2eCurrentWorkspaceID()
-      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "meta+k"]), workspaceID: workspace, parentID: nil, select: true)
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "meta+k,meta+shift+k"]), workspaceID: workspace, parentID: nil,
+                                       select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
       _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
-      @MainActor func toast() -> Toast? { app.toasts.visibleToasts.first { $0.title.hasSuffix(" is using ⌘K") } }
+      @MainActor func toast(_ glyphs: String) -> Toast? { app.toasts.visibleToasts.first { $0.title.hasSuffix(" is using \(glyphs)") } }
       // "Hold fn" only where holding it runs the shortcut before the page: not a layer-behind key (unit tests check each kind).
-      let commandK = try ctx.unwrap(system.env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) }, "⌘K")
+      let commandK = try ctx.unwrap(system.env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", [.command, .shift]) },
+                                    "⇧⌘K")
       let expectsHold = !(system.env.isLayerBehind(commandK.id) || commandK.shortcut.layerBehind)
 
       for scheme in [ColorSchemeSetting.light, .dark] {
-        try await ctx.step("⌘K twice quickly (\(scheme.rawValue)): the page keeps it; \"<site> is using ⌘K\"") {
+        try await ctx.step("⇧⌘K twice quickly (\(scheme.rawValue)): the page keeps it; \"<site> is using ⇧⌘K\"") {
           app.colorScheme = scheme
           nextDay()
           app.toasts.dismiss(id: "pageKeptShortcut")
           await ctx.sleep(0.3)
-          await E2EInput.press("k", modifiers: .command, in: w)
-          await E2EInput.press("k", modifiers: .command, in: w)
-          try await ctx.waitUntil("the toast", timeout: 3) { toast() != nil }
-          let shown = try ctx.unwrap(toast(), "toast")
-          ctx.expectEqual(shown.title, "127.0.0.1 is using ⌘K", "the site and the key")
+          await E2EInput.press("k", modifiers: [.command, .shift], in: w)
+          await E2EInput.press("k", modifiers: [.command, .shift], in: w)
+          try await ctx.waitUntil("the toast", timeout: 3) { toast("⇧⌘K") != nil }
+          let shown = try ctx.unwrap(toast("⇧⌘K"), "toast")
+          ctx.expectEqual(shown.title, "127.0.0.1 is using ⇧⌘K", "the site and the key")
           ctx.expect(shown.action == nil, "no button")
           ctx.expectEqual(shown.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip only where holding it puts Dew first")
           ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
-          let keys = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' && e.combo === 'meta+k' }).length")
-          ctx.expect((keys.int ?? 0) >= 2, "the page got both ⌘K", "\(keys)")
+          let keys = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' && e.combo === 'meta+shift+k' }).length")
+          ctx.expect((keys.int ?? 0) >= 2, "the page got both ⇧⌘K", "\(keys)")
           await ctx.sleep(0.4)
           ctx.capture(w, "page-kept-shortcut-\(scheme.rawValue)")
         }
@@ -279,14 +282,82 @@ extension CommandTrackSuites {
         try await ctx.focusField("field", in: b, window: w)
         await E2EInput.press("k", modifiers: .command, in: w)
         await E2EInput.press("k", modifiers: .command, in: w)
-        try await ctx.waitUntil("the toast", timeout: 3) { toast() != nil }
-        ctx.expectEqual(toast()?.title, "127.0.0.1 is using ⌘K", "the site and the key")
-        ctx.expectEqual(toast()?.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip, in a field too")
+        try await ctx.waitUntil("the toast", timeout: 3) { toast("⌘K") != nil }
+        ctx.expectEqual(toast("⌘K")?.title, "127.0.0.1 is using ⌘K", "the site and the key")
+        ctx.expectEqual(toast("⌘K")?.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip, in a field too")
         ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
         await ctx.sleep(0.4)
         ctx.capture(w, "page-kept-shortcut-field")
         _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
         system.env.setShortcutPreference(.preferWebsite)
+      }
+
+      await d.e2eCloseTab(id: tabID)
+    }
+
+    // A site opening its own palette on ⌘K without cancelling the key (app.useautumn.com: react-hotkeys-hook's default):
+    // Chromium hands the key back as unhandled. Under "Always the website" ⌘K stays the site's, and Command line is ⇧⌘K,
+    // its menu item too; under Dew (not in Focus) ⌘K is Command line, before the page, as before.
+    s.test("site ⌘K: a page using ⌘K without cancelling it keeps it under Always the website; Command line is ⇧⌘K there",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let saved = system.env.settings.settings
+      defer { system.env.modals.dismiss(); system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
+      system.env.setShortcutPreference(.preferWebsite)
+      let workspace = d.e2eCurrentWorkspaceID()
+      // Nothing cancelled: every key the page gets goes back to Dew as unhandled.
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "none"]), workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+      @MainActor func commandLineShown() -> Bool { system.env.modals.modal == .lazySearch(LazySearchRequest(filter: .command)) }
+      func pageGot(_ combo: String) -> String {
+        "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' && e.combo === '\(combo)' && !e.consumed }).length"
+      }
+      let commandsMenu = system.env.menuBarModel().menus.first { $0.title == "Commands" }?.items.first
+      ctx.expectEqual(commandsMenu?.shortcut, Shortcut("k", [.command, .shift]), "the menu's Command Line key leaves ⌘K to the page")
+
+      try await ctx.step("Always the website: ⌘K reaches the site, not cancelled, and Command line doesn't open over it") {
+        await E2EInput.press("k", modifiers: .command, in: w)
+        try await ctx.waitForJS(b, "\(pageGot("meta+k")) >= 1", timeout: 3)
+        // The page's answer (not handled) comes back to Dew right after: give it time to have run anything.
+        await ctx.sleep(0.6)
+        ctx.expect(system.env.modals.modal == nil, "no Command line", "\(String(describing: system.env.modals.modal))")
+        ctx.capture(w, "site-cmdk-website-first-cmdk")
+      }
+
+      try await ctx.step("Always the website, typing in the page's field: ⌘K is the site's there too (the menu's key isn't ⌘K)") {
+        try await ctx.focusField("field", in: b, window: w)
+        let before = try await ctx.js(b, pageGot("meta+k")).int ?? 0
+        await E2EInput.press("k", modifiers: .command, in: w)
+        try await ctx.waitForJS(b, "\(pageGot("meta+k")) >= \(before + 1)", timeout: 3)
+        await ctx.sleep(0.6)
+        ctx.expect(system.env.modals.modal == nil, "no Command line", "\(String(describing: system.env.modals.modal))")
+        _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
+      }
+
+      try await ctx.step("Always the website: ⇧⌘K the page passed on opens Command line") {
+        await E2EInput.press("k", modifiers: [.command, .shift], in: w)
+        try await ctx.waitForJS(b, "\(pageGot("meta+shift+k")) >= 1", timeout: 3)
+        try await ctx.waitUntil("Command line", timeout: 3) { commandLineShown() }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "site-cmdk-website-first-shift-cmdk")
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
+      }
+
+      try await ctx.step("Dew (not in Focus): ⌘K is Command line, before the page") {
+        system.env.setShortcutPreference(.preferWebsiteInFocusMode)
+        let before = try await ctx.js(b, pageGot("meta+k")).int ?? 0
+        await E2EInput.press("k", modifiers: .command, in: w)
+        try await ctx.waitUntil("Command line", timeout: 3) { commandLineShown() }
+        let after = try await ctx.js(b, pageGot("meta+k")).int ?? 0
+        ctx.expectEqual(after, before, "Dew had it first: the page didn't get it")
+        ctx.expectEqual(system.env.menuBarModel().menus.first { $0.title == "Commands" }?.items.first?.shortcut, Shortcut("k", .command),
+                        "the menu's key is ⌘K again")
+        system.env.modals.dismiss()
       }
 
       await d.e2eCloseTab(id: tabID)

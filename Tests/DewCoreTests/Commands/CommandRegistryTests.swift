@@ -1075,6 +1075,11 @@ final class CommandRegistryTests: XCTestCase {
   func testMenuBarReflectsRemaps() {
     let commandsMenu = { self.env.menuBarModel().menus.first { $0.title == "Commands" }!.items.first! }
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("k", .command))
+    // "Always the website": the menu's key moves with Command line, so its key equivalent leaves ⌘K to the page.
+    env.setShortcutPreference(.preferWebsite)
+    XCTAssertEqual(commandsMenu().shortcut, Shortcut("k", [.command, .shift]))
+    env.setShortcutPreference(.preferWebsiteInFocusMode)
+    XCTAssertEqual(commandsMenu().shortcut, Shortcut("k", .command))
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!

@@ -55,6 +55,62 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(store.isDefaultMapping)
   }
 
+  /// "Always the website": ⌘K is the page's (a site's own command palette), and Command line is on ⇧⌘K, in both styles;
+  /// any other choice keeps ⌘K. The keys follow the choice however it's set (Settings, `dew settings`, sync), with
+  /// nothing else asked to build them again, and the moved key is still the default.
+  func testCommandLineIsShiftCommandKUnderAlwaysTheWebsite() {
+    let (store, _) = makeStore()
+    let commandK = Shortcut("k", .command), shiftCommandK = Shortcut("k", [.command, .shift])
+    func dewHasCommandK() -> Bool { store.appMapping.pairs.contains { Shortcut($0.shortcut.key, $0.shortcut.modifiers) == commandK } }
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      store.settings.settings.shortcutMappingMode = mode
+      store.rebuild()
+      for preference in ShortcutModePreference.allCases {
+        store.settings.settings.shortcutPreference = preference
+        let websiteFirst = preference == .preferWebsite
+        XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [websiteFirst ? shiftCommandK : commandK], "\(mode), \(preference)")
+        XCTAssertEqual(dewHasCommandK(), !websiteFirst, "\(mode), \(preference): ⌘K is Dew's only when the website isn't first")
+        XCTAssertTrue(store.isDefault(.lazySearchCommands), "\(mode), \(preference)")
+        XCTAssertTrue(store.isDefaultMapping, "\(mode), \(preference)")
+      }
+    }
+
+    // A ⇧⌘K the person put on another command stays theirs (also on one whose own new keys give way, Save page): Command
+    // line's gives way, and has ⌘K again off the setting.
+    for other in [CommandID.reloadPage, .savePage] {
+      store.settings.settings.shortcutPreference = .preferWebsite
+      store.setShortcuts([shiftCommandK], for: other)
+      XCTAssertEqual(store.shortcuts(for: other), [shiftCommandK], "\(other.rawValue)")
+      XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [], "gave way to \(other.rawValue)")
+      store.settings.settings.shortcutPreference = .preferDew
+      XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [commandK], "\(other.rawValue)")
+      store.resetToDefault(other)
+    }
+
+    // Not to Peek's own keys: they never match in a window.
+    store.settings.settings.shortcutPreference = .preferWebsite
+    store.setShortcuts([shiftCommandK], for: .closePeek)
+    XCTAssertEqual(store.shortcuts(for: .closePeek), [shiftCommandK])
+    XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [shiftCommandK], "a Peek-only key takes nothing")
+    store.resetToDefault(.closePeek)
+
+    // The other way round: a ⌘K put on another command while ⌘K was the page's (the Firefox preset's, for Lazy Search) stays
+    // that command's once Command line is on ⌘K again.
+    store.settings.settings.shortcutPreference = .preferWebsite
+    store.setShortcuts([commandK], for: .lazySearch)
+    store.settings.settings.shortcutPreference = .preferDew
+    XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [], "gave way to Lazy Search's ⌘K")
+    XCTAssertEqual(store.appMapping.pairs.first { Shortcut($0.shortcut.key, $0.shortcut.modifiers) == commandK }?.id, .lazySearch)
+    store.resetToDefault(.lazySearch)
+    XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [commandK])
+
+    // ⌘K put back on Command line by hand under "Always the website" is the person's choice: kept.
+    store.settings.settings.shortcutPreference = .preferWebsite
+    store.setShortcuts([commandK], for: .lazySearchCommands)
+    XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [commandK])
+    XCTAssertFalse(store.isDefault(.lazySearchCommands))
+  }
+
   func testModernDefaultsTableSpotChecks() {
     let (store, _) = makeStore()
     XCTAssertEqual(store.shortcuts(for: .lazySearch), [Shortcut(.space), Shortcut("/"), Shortcut("j", .command)])

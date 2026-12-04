@@ -51,23 +51,24 @@ public final class ShortcutStore {
     self.remappableOrder = remappableOrder
     self.remappableIDs = Set(remappableOrder)
     self.layoutID = layoutID
-    self.settings.onSearchFromAnyAppChange = { [weak self] in self?.rebuild() }
+    self.settings.onKeysChange = { [weak self] in self?.rebuild() }
     rebuild()
   }
 
   public var mappingMode: ShortcutMappingMode { settings.settings.shortcutMappingMode }
 
-  /// The mapping mode's defaults (`DefaultShortcuts.defaults(for:)`). Kept per mode: every row of Preferences › Shortcuts
-  /// asks for them (`isDefault`) each time it's drawn, and building them (`yieldingLast`) on each ask held the main thread
-  /// while a recording redrew the rows.
+  /// The mapping mode's defaults (`DefaultShortcuts.defaults(for:websiteFirst:)`), with Command line on ⇧⌘K under
+  /// "Always the website". Kept per mode and that choice: every row of Preferences › Shortcuts asks for them (`isDefault`)
+  /// each time it's drawn, and building them (`yieldingLast`) on each ask held the main thread while a recording redrew
+  /// the rows.
   public var defaultStandardMapping: ShortcutMapping {
-    let mode = mappingMode
-    if let cached = cachedDefaults, cached.mode == mode { return cached.mapping }
-    let mapping = DefaultShortcuts.defaults(for: mode)
-    cachedDefaults = (mode, mapping)
+    let mode = mappingMode, websiteFirst = settings.settings.websiteFirst
+    if let cached = cachedDefaults, cached.mode == mode, cached.websiteFirst == websiteFirst { return cached.mapping }
+    let mapping = DefaultShortcuts.defaults(for: mode, websiteFirst: websiteFirst)
+    cachedDefaults = (mode, websiteFirst, mapping)
     return mapping
   }
-  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, mapping: ShortcutMapping)?
+  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, websiteFirst: Bool, mapping: ShortcutMapping)?
 
   // MARK: Queries
 
@@ -527,6 +528,18 @@ public final class ShortcutStore {
     for (id, key) in keysGivingWay {
       guard let shortcuts = mapping[id] else { continue }
       mapping.set(shortcuts.filter { Shortcut($0.key, $0.modifiers) != key }, for: id)
+    }
+    // Command line's key moves with "Always the website" (⌘K, or ⇧⌘K there: `DefaultShortcuts.commandLineKey`). The one it
+    // has now gives way to the same key the person put on another command in use here (no other default has either key),
+    // so a key they chose while it was free stays theirs when the choice changes (the Firefox preset's ⌘K for Lazy Search,
+    // saved under "Always the website"). Not to a Peek-only key: those never match in a window.
+    let commandLineKey = settings.settings.websiteFirst ? DefaultShortcuts.commandLineKeyWebsiteFirst : DefaultShortcuts.commandLineKey
+    if remaps[CommandID.lazySearchCommands.rawValue] == nil, let shortcuts = mapping[.lazySearchCommands],
+       mapping.entries.contains(where: { entry in
+         entry.id != .lazySearchCommands && !DefaultShortcuts.popupOnly.contains(entry.id)
+           && entry.shortcuts.contains { Shortcut($0.key, $0.modifiers) == commandLineKey }
+       }) {
+      mapping.set(shortcuts.filter { Shortcut($0.key, $0.modifiers) != commandLineKey }, for: .lazySearchCommands)
     }
     let remappedIDs = Set(remaps.keys.map { CommandID($0) })
     standardMapping = DefaultShortcuts.yieldingLast(mapping, except: remappedIDs)

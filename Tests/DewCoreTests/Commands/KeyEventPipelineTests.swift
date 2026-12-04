@@ -481,6 +481,38 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(filter: .command)))
   }
 
+  /// A site opening its own palette on ⌘K without cancelling the key (app.useautumn.com: react-hotkeys-hook's default)
+  /// passes it on. Under "Always the website" Dew runs nothing after it, in both styles, on the page and in its field:
+  /// Command line is ⇧⌘K there, run after the page as ⌘K was. Under the other choices ⌘K stays Command line's.
+  func testAlwaysTheWebsiteLeavesCommandKToTheSite() {
+    let commandK: NSEvent.ModifierFlags = .command
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      env.setShortcutPreference(.preferWebsite)
+      for snapshot in [page, typingInPage] {
+        let name = "\(mode), typing: \(snapshot.editableFocused)"
+        context.primaryTabID = context.tabs[0].id
+        let k = down("k", commandK)
+        XCTAssertEqual(pipeline.handleKeyDown(k, snapshot: snapshot), .passThrough, "\(name): the page first")
+        XCTAssertFalse(pipeline.handleUnconsumedKeyDown(k, snapshot: snapshot), "\(name): passed on, still the site's")
+        _ = pipeline.handleKeyUp(up("k", commandK), snapshot: snapshot)
+        XCTAssertNil(env.modals.modal, "\(name): no Command line over the site's palette")
+        let shiftK = down("k", commandShift)
+        XCTAssertEqual(pipeline.handleKeyDown(shiftK, snapshot: snapshot), .passThrough, "\(name): the page first")
+        XCTAssertTrue(pipeline.handleUnconsumedKeyDown(shiftK, snapshot: snapshot), "\(name): ⇧⌘K is Command line")
+        _ = pipeline.handleKeyUp(up("k", commandShift), snapshot: snapshot)
+        XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(filter: .command)), name)
+        env.modals.dismiss()
+      }
+      // Off "Always the website", ⌘K the page passed on is Command line again.
+      env.setShortcutPreference(.preferWebsiteInFocusMode)
+      context.primaryTabID = context.tabs[0].id
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("k", commandK), snapshot: typingInPage), "\(mode)")
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(filter: .command)), "\(mode)")
+      env.modals.dismiss()
+    }
+  }
+
   func testSecondPassIgnoresSingleKeysAndCommandZWhenWebsitePreferred() {
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: typingInPage), "single keys never run post-dispatch")
     context.chrome.focusMode = true // default preference → website preferred in focus mode
@@ -1306,7 +1338,8 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// A ⌘ shortcut the page passed on ran: no toast after a quick second press, whether the page answers after or before
-  /// the key-up; nor after one without ⌘. One the page kept twice quickly: "<Site> is using ⌘K".
+  /// the key-up; nor after one without ⌘. One the page kept twice quickly: "<Site> is using ⇧⌘K" (Command line's key
+  /// under "Always the website").
   func testAToastOnlyForAKeyThePageKept() {
     classicAlwaysTheWebsite()
     for _ in 0..<2 {
@@ -1320,26 +1353,26 @@ final class KeyEventPipelineTests: XCTestCase {
       // The page's answer after the key-up…
       env.modals.dismiss()
       context.primaryTabID = context.tabs[0].id
-      let k = down("k", .command)
+      let k = down("k", commandShift)
       XCTAssertEqual(pipeline.handleKeyDown(k, snapshot: page), .passThrough)
-      _ = pipeline.handleKeyUp(up("k", .command), snapshot: page)
+      _ = pipeline.handleKeyUp(up("k", commandShift), snapshot: page)
       XCTAssertTrue(pipeline.handleUnconsumedKeyDown(k, snapshot: page))
     }
     for _ in 0..<2 {
       // …and before it.
       env.modals.dismiss()
       context.primaryTabID = context.tabs[0].id
-      let k = down("k", .command)
+      let k = down("k", commandShift)
       XCTAssertEqual(pipeline.handleKeyDown(k, snapshot: page), .passThrough)
       XCTAssertTrue(pipeline.handleUnconsumedKeyDown(k, snapshot: page))
-      _ = pipeline.handleKeyUp(up("k", .command), snapshot: page)
+      _ = pipeline.handleKeyUp(up("k", commandShift), snapshot: page)
     }
     env.modals.dismiss()
     XCTAssertTrue(context.toasts.isEmpty, "\(context.toasts.map(\.title))")
     context.primaryTabID = context.tabs[0].id
-    _ = press("k", .command, page)
-    _ = press("k", .command, page)
-    XCTAssertEqual(context.toasts.map(\.title), ["\(site(0)) is using ⌘K"])
+    _ = press("k", commandShift, page)
+    _ = press("k", commandShift, page)
+    XCTAssertEqual(context.toasts.map(\.title), ["\(site(0)) is using ⇧⌘K"])
   }
 
   // MARK: "<Site> is using ⌘K": a Dew shortcut Dew would run after the page, kept by the page
@@ -1347,6 +1380,9 @@ final class KeyEventPipelineTests: XCTestCase {
   private func site(_ index: Int) -> String {
     KeyEventPipeline.siteName(renamed: context.tabs[index].overriddenTitle, url: context.tabs[index].url)
   }
+
+  /// Command line's key under "Always the website" (`DefaultShortcuts.commandLineKeyWebsiteFirst`): ⌘K is the page's.
+  private let commandShift: NSEvent.ModifierFlags = [.command, .shift]
 
   /// Pressed twice quickly, the page keeping it both times (no second pass).
   private func pressKeptTwice(_ character: Character, _ flags: NSEvent.ModifierFlags, _ snapshot: KeyboardFocusSnapshot) {
@@ -1357,9 +1393,9 @@ final class KeyEventPipelineTests: XCTestCase {
   func testAKeptShortcutNamesTheSite() throws {
     classicAlwaysTheWebsite()
     context.tabs[0].overriddenTitle = nil
-    pressKeptTwice("k", .command, page)
+    pressKeptTwice("k", commandShift, page)
     let toast = try XCTUnwrap(context.toasts.last)
-    XCTAssertEqual(toast.title, "\(site(0)) is using ⌘K")
+    XCTAssertEqual(toast.title, "\(site(0)) is using ⇧⌘K")
     XCTAssertFalse(site(0).hasPrefix("www."))
     XCTAssertNil(toast.subtitle)
     XCTAssertEqual(toast.shortcutText, "Hold", "the override key's chip")
@@ -1369,8 +1405,8 @@ final class KeyEventPipelineTests: XCTestCase {
   func testAKeptShortcutOnARenamedPageUsesTheSidebarName() {
     classicAlwaysTheWebsite()
     context.tabs[0].overriddenTitle = "Figma"
-    pressKeptTwice("k", .command, page)
-    XCTAssertEqual(context.toasts.last?.title, "Figma is using ⌘K")
+    pressKeptTwice("k", commandShift, page)
+    XCTAssertEqual(context.toasts.last?.title, "Figma is using ⇧⌘K")
     XCTAssertEqual(KeyEventPipeline.siteName(renamed: nil, url: URL(string: "https://www.github.com/x")), "github.com")
   }
 
@@ -1378,16 +1414,16 @@ final class KeyEventPipelineTests: XCTestCase {
     classicAlwaysTheWebsite()
     var day = "2026-11-10"
     pipeline.today = { day }
-    _ = press("k", .command, page)
+    _ = press("k", commandShift, page)
     XCTAssertTrue(context.toasts.isEmpty, "one press: nothing")
-    _ = press("k", .command, page)
+    _ = press("k", commandShift, page)
     XCTAssertEqual(context.toasts.count, 1)
-    pressKeptTwice("k", .command, page)
+    pressKeptTwice("k", commandShift, page)
     XCTAssertEqual(context.toasts.count, 1, "the same site and shortcut that day")
     XCTAssertEqual(env.settings.settings.pageKeptShortcutToastDay, day, "remembered across launches")
     XCTAssertFalse(env.settings.settings.pageKeptShortcutToastKeys.contains { $0.contains(".") }, "no address kept")
     day = "2026-11-11"
-    pressKeptTwice("k", .command, page)
+    pressKeptTwice("k", commandShift, page)
     XCTAssertEqual(context.toasts.count, 2, "the next day")
     XCTAssertEqual(env.settings.settings.pageKeptShortcutToastKeys.count, 1, "only that day's")
   }
@@ -1456,7 +1492,7 @@ final class KeyEventPipelineTests: XCTestCase {
         && !env.isLayerBehind($0.id) && !$0.shortcut.layerBehind
     }, "a ⌃-letter shortcut")
     let cases: [(Character, NSEvent.ModifierFlags, CommandID)] = [
-      ("k", .command, .lazySearchCommands), ("o", .option, .toggleMainPagePopOut),
+      ("k", commandShift, .lazySearchCommands), ("o", .option, .toggleMainPagePopOut),
       (control.shortcut.key.character, .control, control.id),
     ]
     for (character, flags, id) in cases {
@@ -1473,22 +1509,23 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// ⌃ as the override key: held with H / J / K / L it is the override key as with any other key, not step 10's focus
-  /// key (⌃H / J / K / L), which took them before Dew's shortcuts. So Dew runs ⌘K and a single J first, and both toasts
-  /// offer it ("Hold ⌃"). The events are macOS's: ⌃ makes a control character of the letter.
+  /// key (⌃H / J / K / L), which took them before Dew's shortcuts. So Dew runs ⇧⌘K (Command line under "Always the
+  /// website") and a single J first, and both toasts offer it ("Hold ⌃"). The events are macOS's: ⌃ makes a control
+  /// character of the letter.
   func testControlAsTheOverrideKeyRunsHJKLToo() throws {
     classicAlwaysTheWebsite()
     env.settings.settings.overrideModifier = .control
-    let commandK = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) },
-                                 "⌘K is one of Dew's shortcuts")
-    let toast = toastAfterKeptTwice("k", .command, page)
-    XCTAssertEqual(toast?.title, "\(site(0)) is using ⌘K")
+    let commandK = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", [.command, .shift]) },
+                                 "⇧⌘K is one of Dew's shortcuts")
+    let toast = toastAfterKeptTwice("k", commandShift, page)
+    XCTAssertEqual(toast?.title, "\(site(0)) is using ⇧⌘K")
     XCTAssertEqual(toast?.shortcutText, "Hold", "\"Hold ⌃\"")
     XCTAssertEqual(toast?.shortcut?.modifiers, .control)
     env.run(.copyLinkMainPage)
     flags(.control)
-    XCTAssertEqual(pipeline.handleKeyDown(controlKey("k", [.command, .control]), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("k", [.command, .shift, .control]), snapshot: page), .consume)
     flags([])
-    XCTAssertEqual(env.lastExecutedCommandID, commandK.id, "⌃ held: Dew ran ⌘K before the page")
+    XCTAssertEqual(env.lastExecutedCommandID, commandK.id, "⌃ held: Dew ran ⇧⌘K before the page")
     env.modals.dismiss()
     context.primaryTabID = context.tabs[0].id
     // "Shortcuts disabled" for a single J (next page).
@@ -1678,16 +1715,16 @@ final class KeyEventPipelineTests: XCTestCase {
   /// then is taken back when Dew runs the command.
   func testASlowPagePassingTheKeyOnTakesTheToastBack() {
     classicAlwaysTheWebsite()
-    pressKeptTwice("k", .command, page)
+    pressKeptTwice("k", commandShift, page)
     XCTAssertEqual(context.toasts.count, 1)
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("k", .command), snapshot: page))
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("k", commandShift), snapshot: page))
     XCTAssertTrue(context.toasts.isEmpty, "\(context.toasts.map(\.title))")
     XCTAssertEqual(env.lastExecutedCommandID, .lazySearchCommands)
     env.modals.dismiss()
     // It wasn't shown after all: the page really keeping it later that day still gets it.
     context.primaryTabID = context.tabs[0].id
-    _ = press("k", .command, page)  // its key-up is the one the late second pass swallows
-    pressKeptTwice("k", .command, page)
+    _ = press("k", commandShift, page)  // its key-up is the one the late second pass swallows
+    pressKeptTwice("k", commandShift, page)
     XCTAssertEqual(context.toasts.count, 1)
   }
 

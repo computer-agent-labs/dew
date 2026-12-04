@@ -129,7 +129,7 @@ public enum DefaultShortcuts {
       (.editMainPageLink, Shortcut(.space, .option)),
       (.editSidePageLink, Shortcut(.space, [.option, .shift])),
 
-      (.lazySearchCommands, Shortcut("k", .command)),
+      (.lazySearchCommands, commandLineKey),
       // The quick search over the page you're on (`quickSearchKey`): no order of its own, so "When shortcuts clash"
       // decides who gets it, as for Dew's other keys.
       (.lazySearch, Shortcut("j", .command)),
@@ -265,7 +265,7 @@ public enum DefaultShortcuts {
       (.editMainPageLink, Shortcut(.space, .option)),
       (.editSidePageLink, Shortcut(.space, [.option, .shift])),
 
-      (.lazySearchCommands, Shortcut("k", .command)),
+      (.lazySearchCommands, commandLineKey),
       // The quick search over the page you're on (`quickSearchKey`): no order of its own, so "When shortcuts clash"
       // decides who gets it, as for Dew's other keys. Chrome's ⇧⌘T reopens a closed page here.
       (.lazySearch, Shortcut("j", .command)),
@@ -542,8 +542,28 @@ public enum DefaultShortcuts {
     return chromeOrdered(mapping)
   }()
 
-  public static func defaults(for mode: ShortcutMappingMode) -> ShortcutMapping {
-    yieldingLast(mode == .modern ? modern : classicStyle)
+  /// Command line's key in both styles. Sites use ⌘K for their own command palettes, and many open it without cancelling
+  /// the key (react-hotkeys-hook's default): Chromium then hands it back as unhandled, and Dew ran Command line over the
+  /// site's palette after the page (`KeyEventPipeline.secondPassMatch`), also under "Always the website". Chrome has no
+  /// ⌘K on the Mac, so the palette works there. Under "Always the website" Command line is on ⇧⌘K instead
+  /// (`commandLineKeyWebsiteFirst`), so ⌘K is the page's alone.
+  public static let commandLineKey = Shortcut("k", .command)
+  public static let commandLineKeyWebsiteFirst = Shortcut("k", [.command, .shift])
+
+  /// The style's defaults. `websiteFirst` ("When shortcuts clash: Always the website", `CommandSettings.websiteFirst`):
+  /// Command line's ⌘K moves to ⇧⌘K.
+  public static func defaults(for mode: ShortcutMappingMode, websiteFirst: Bool = false) -> ShortcutMapping {
+    var mapping = yieldingLast(mode == .modern ? modern : classicStyle)
+    if websiteFirst, let keys = mapping[.lazySearchCommands] {
+      mapping.set(keys.map { key in
+        guard Shortcut(key.key, key.modifiers) == commandLineKey else { return key }
+        var moved = commandLineKeyWebsiteFirst
+        moved.reserved = key.reserved
+        moved.layerBehind = key.layerBehind
+        return moved
+      }, for: .lazySearchCommands)
+    }
+    return mapping
   }
 
   /// Popup modal: commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
