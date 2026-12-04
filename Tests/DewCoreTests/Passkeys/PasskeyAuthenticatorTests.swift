@@ -247,6 +247,81 @@ final class PasskeyAuthenticatorTests: XCTestCase {
     XCTAssertEqual(try store.passkeys().map(\.credentialID.base64URLEncoded), [kept], "the old passkey is still there")
   }
 
+  /// Dew Agent's sign-in the person allowed (Allow, then Touch ID): the next sign-in from Dew Agent's tab's page on that site
+  /// takes that passkey only, with no second prompt, once; the next one asks again; another tab, an iframe or another
+  /// site never takes it; and whoever waits hears it was used. Without a verification at the Allow it never claims UV.
+  @MainActor
+  func testAnAllowedDewAgentSignInIsOneSignInWithOnePasskey() async throws {
+    let store = InMemoryPasskeyStore()
+    let auth = PasskeyAuthenticator(store: store)
+    let a = try auth.makeCredential(makeRequest(), userVerified: true).passkey
+    let b = try auth.makeCredential(makeRequest(user: Data([7])), userVerified: true).passkey
+    let verifier = CountingVerifier()
+    verifier.answer = false
+    let service = PasskeyService(authenticator: auth, verifier: verifier)
+    let tab = BrowserID(7)
+    let get: [String: Any] = ["rpId": rp, "clientDataHash": clientHash.base64URLEncoded, "uv": "required", "browserId": 7,
+                              "mainFrame": true]
+    func call(_ changes: [String: Any] = [:]) async throws -> [String: Any] {
+      try json(await service.handle(kind: "get", json: JSONSerialization.data(withJSONObject: get.merging(changes) { $1 })))
+    }
+    service.allowOnce(rpID: "GitHub.com", credentialID: b.credentialID, browser: tab, verified: true)
+    let use = service.expectUse(of: b.credentialID)
+    var answer = try await call()
+    let assertions = try XCTUnwrap(answer["assertions"] as? [[String: Any]])
+    XCTAssertEqual(assertions.map { $0["credentialId"] as? String }, [b.credentialID.base64URLEncoded], "that passkey only")
+    var authData = try XCTUnwrap(Data(base64URLEncoded: assertions[0]["authenticatorData"] as? String ?? ""))
+    XCTAssertEqual(authData[32] & 0x04, 0x04, "UV: the Touch ID at the Allow")
+    XCTAssertTrue(verifier.reasons.isEmpty, "no second prompt")
+    let used = await service.waitForUse(use, timeout: .seconds(5))
+    XCTAssertTrue(used)
+    // Used up: the next sign-in asks (and here the person says no).
+    answer = try await call()
+    XCTAssertEqual(answer["status"] as? String, "denied")
+    XCTAssertEqual(verifier.reasons.count, 1)
+
+    // Another tab, an iframe on Dew Agent's page, a page the engine couldn't name, another site: each asks.
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: true)
+    for page: [String: Any] in [["browserId": 8], ["mainFrame": false], ["browserId": 0]] { _ = try await call(page) }
+    service.allowOnce(rpID: "gitlab.com", credentialID: b.credentialID, browser: tab, verified: true)
+    _ = try await call(["allow": [b.credentialID.base64URLEncoded]])
+    XCTAssertEqual(verifier.reasons.count, 5)
+    service.revokeAllowance(credentialID: a.credentialID)
+    _ = try await call()
+    XCTAssertEqual(verifier.reasons.count, 6, "revoked")
+
+    // An expired one is gone.
+    var clock = Date()
+    service.now = { clock }
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: true, for: 60)
+    clock = clock.addingTimeInterval(61)
+    _ = try await call()
+    XCTAssertEqual(verifier.reasons.count, 7)
+
+    // Allowed on a Mac that couldn't verify the person: refused where the site requires UV, UV 0 where it doesn't.
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: false)
+    answer = try await call()
+    XCTAssertEqual(answer["status"] as? String, "denied")
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: false)
+    answer = try await call(["uv": "preferred"])
+    authData = try XCTUnwrap(Data(base64URLEncoded: ((answer["assertions"] as? [[String: Any]])?.first?["authenticatorData"] as? String) ?? ""))
+    XCTAssertEqual(authData[32] & 0x05, 0x01, "UP 1, no UV claimed")
+    XCTAssertEqual(verifier.reasons.count, 7, "the allowance asked nobody")
+
+    // Auto mode's (unverified) on a site that requires UV: the person's card and Touch ID first (`verifyNow`), then UV 1;
+    // their no refuses it.
+    var cards = 0
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: false, verifyNow: { cards += 1; return true })
+    answer = try await call()
+    authData = try XCTUnwrap(Data(base64URLEncoded: ((answer["assertions"] as? [[String: Any]])?.first?["authenticatorData"] as? String) ?? ""))
+    XCTAssertEqual(authData[32] & 0x05, 0x05, "UP and UV: the card's Touch ID")
+    service.allowOnce(rpID: rp, credentialID: a.credentialID, browser: tab, verified: false, verifyNow: { cards += 1; return false })
+    answer = try await call()
+    XCTAssertEqual(answer["status"] as? String, "denied")
+    XCTAssertEqual(cards, 2)
+    XCTAssertEqual(verifier.reasons.count, 7, "the store's own Touch ID never ran")
+  }
+
   // MARK: Keychain store
 
   func testKeychainItemsBesideLoginsPerAccountAndSync() throws {

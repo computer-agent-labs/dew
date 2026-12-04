@@ -138,7 +138,8 @@ authenticatorData ‖ SHA-256(clientDataJSON) with the key the create gave.</p>
   async function get(key, mediation) {
     const challenge = crypto.getRandomValues(new Uint8Array(32));
     try {
-      const options = {publicKey: {challenge: challenge, timeout: 120000, rpId: rpId, userVerification: 'required'}};
+      const options = {publicKey: {challenge: challenge, timeout: 120000, rpId: rpId,
+                                    userVerification: F.params.get('uv') || 'required'}};
       if (mediation) options.mediation = mediation;
       const cred = await navigator.credentials.get(options);
       const r = cred.response;

@@ -20,6 +20,23 @@ import Foundation
   public var onSaved: (Passkey) -> Void = { _ in }
   public var onUsed: (Passkey) -> Void = { _ in }
 
+  /// Sign-ins the person allowed Dew Agent (its Allow card, then Touch ID): the next sign-in with that passkey from Dew Agent's
+  /// tab's page (its main frame, on the rpId: Chromium checked the page against it) takes it without asking again,
+  /// once, before `until`. `verified`: the person was verified at the Allow (UV); false on a Mac that can't verify them,
+  /// or for auto mode's sign-in, whose `verifyNow` (the person's card and Touch ID) a site that requires UV gets first.
+  private struct Allowance {
+    var rpID: String
+    var credentialID: Data
+    var browser: BrowserID
+    var verified: Bool
+    var verifyNow: (@MainActor () async -> Bool)?
+    var until: Date
+  }
+  private var allowances: [Allowance] = []
+  /// Sign-ins expected with a passkey (`expectUse`): their outcome once known, or who waits for it.
+  private var expected: [UUID: (credentialID: Data, used: Bool?, resume: CheckedContinuation<Bool, Never>?)] = [:]
+  public var now: () -> Date = Date.init
+
   public init(authenticator: PasskeyAuthenticator, verifier: any PasskeyVerifying) {
     self.authenticator = authenticator
     self.verifier = verifier
@@ -58,6 +75,60 @@ import Foundation
       Self.lastAnswer = (rpID.lowercased(), Self.browser(request)?.rawValue ?? 0, Status(rawValue: status) ?? .error, Date())
     }
     return answer
+  }
+
+  // MARK: Dew Agent
+
+  /// The person allowed Dew Agent one sign-in with this passkey (Allow, then Touch ID, `verified` when it ran): it is the
+  /// user verification of the next sign-in on `rpID` with it from `browser`'s main frame.
+  public func allowOnce(rpID: String, credentialID: Data, browser: BrowserID, verified: Bool,
+                        verifyNow: (@MainActor () async -> Bool)? = nil, for duration: TimeInterval = 120) {
+    allowances.removeAll { $0.until < now() || ($0.rpID == rpID.lowercased() && $0.credentialID == credentialID) }
+    allowances.append(Allowance(rpID: rpID.lowercased(), credentialID: credentialID, browser: browser, verified: verified,
+                                verifyNow: verifyNow, until: now().addingTimeInterval(duration)))
+  }
+
+  /// Takes back an allowance not used (the sign-in ended).
+  public func revokeAllowance(credentialID: Data) { allowances.removeAll { $0.credentialID == credentialID } }
+
+  /// Starts listening for the next sign-in with `credentialID` (before the page is asked, so none is missed).
+  public func expectUse(of credentialID: Data) -> UUID {
+    let token = UUID()
+    expected[token] = (credentialID, nil, nil)
+    return token
+  }
+
+  /// Stops listening without waiting (the sign-in didn't reach the page).
+  public func stopExpecting(_ token: UUID) {
+    expected.removeValue(forKey: token)?.resume?.resume(returning: false)
+  }
+
+  /// True once that sign-in succeeded, false when it failed or `timeout` passed first.
+  public func waitForUse(_ token: UUID, timeout: Duration) async -> Bool {
+    if let used = expected[token]?.used {
+      expected[token] = nil
+      return used
+    }
+    guard expected[token] != nil else { return false }
+    let timer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: timeout)
+      guard let self, let resume = self.expected[token]?.resume else { return }
+      self.expected[token] = nil
+      resume.resume(returning: false)
+    }
+    defer { timer.cancel() }
+    return await withCheckedContinuation { expected[token]?.resume = $0 }
+  }
+
+  private func finishWaiters(credentialID: Data, used: Bool) {
+    for (token, entry) in expected where entry.credentialID == credentialID && entry.used == nil {
+      if let resume = entry.resume {
+        expected[token] = nil
+        resume.resume(returning: used)
+      } else {
+        expected[token]?.used = used
+      }
+    }
   }
 
   // MARK: Calls
@@ -99,21 +170,49 @@ import Foundation
 
   func get(_ r: [String: Any]) async -> Data {
     guard let rpID = r["rpId"] as? String, let hash = Self.bytes(r["clientDataHash"]) else { return Self.answer(.error) }
-    let request = PasskeyAuthenticator.GetRequest(rpID: rpID, clientDataHash: hash, allowList: Self.ids(r["allow"]))
+    var request = PasskeyAuthenticator.GetRequest(rpID: rpID, clientDataHash: hash, allowList: Self.ids(r["allow"]))
     // A passkey deleted since the account list showed it: say so before asking for Touch ID.
     guard let usable = try? authenticator.passkeys(rpID: rpID, allowList: request.allowList), !usable.isEmpty else {
       return Self.answer(.notRecognized)
     }
-    // One passkey it can sign in with: macOS's sheet names its account ("Dew is trying to sign in to github.com as
-    // octocat"), the one prompt a sign-in that skips Dew's card shows.
-    let account = usable.count == 1 ? Self.sheetName(usable[0].userName) : nil
-    guard let verified = await verify(uv: r["uv"] as? String, reason: "sign in to \(rpID)" + (account.map { " as \($0)" } ?? "")),
-          !Task.isCancelled else {
-      return Self.answer(.denied)
+    let verified: Bool
+    allowances.removeAll { $0.until < now() }
+    let page = Self.browser(r)
+    if r["mainFrame"] as? Bool == true, let page,
+       let index = allowances.firstIndex(where: { a in
+         a.rpID == rpID.lowercased() && a.browser == page && usable.contains { $0.credentialID == a.credentialID }
+       }) {
+      // Dew Agent's sign-in the person (or auto mode, on their words) allowed, on Dew Agent's page: that passkey only, and
+      // the yes at the Allow was this one's. Never UV without a verification: a site that requires it gets the
+      // person's card and Touch ID first (`verifyNow`), or is refused.
+      let allowance = allowances.remove(at: index)
+      var checked = allowance.verified
+      if !checked, r["uv"] as? String == "required" {
+        guard let verifyNow = allowance.verifyNow, await verifyNow(), !Task.isCancelled, verifier.canVerify else {
+          finishWaiters(credentialID: allowance.credentialID, used: false)
+          return Self.answer(.denied)
+        }
+        checked = true
+      }
+      request.allowList = [allowance.credentialID]
+      verified = checked
+    } else {
+      // One passkey it can sign in with: macOS's sheet names its account ("Dew is trying to sign in to github.com as
+      // octocat"), the one prompt a sign-in that skips Dew's card shows.
+      let account = usable.count == 1 ? Self.sheetName(usable[0].userName) : nil
+      guard let asked = await verify(uv: r["uv"] as? String, reason: "sign in to \(rpID)" + (account.map { " as \($0)" } ?? "")),
+            !Task.isCancelled else {
+        for passkey in usable { finishWaiters(credentialID: passkey.credentialID, used: false) }
+        return Self.answer(.denied)
+      }
+      verified = asked
     }
     do {
       let assertions = try authenticator.getAssertion(request, userVerified: verified)
-      if assertions.count == 1 { onUsed(assertions[0].passkey) }
+      if assertions.count == 1 {
+        onUsed(assertions[0].passkey)
+        finishWaiters(credentialID: assertions[0].passkey.credentialID, used: true)
+      }
       return Self.answer(.ok, ["assertions": assertions.map { a -> [String: Any] in
         ["authenticatorData": a.authenticatorData.base64URLEncoded, "signature": a.signature.base64URLEncoded,
          "credentialId": a.passkey.credentialID.base64URLEncoded, "user": Self.user(a.passkey)]

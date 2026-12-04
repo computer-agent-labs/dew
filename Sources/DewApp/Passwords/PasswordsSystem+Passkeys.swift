@@ -20,6 +20,7 @@ extension PasswordsSystem {
   func installPasskeyStore(engine: any BrowserEngine) {
     guard engine.supportsPasskeyStore else { return }
     engine.setPasskeyStore(passkeyService)
+    passkeyStoreActive = true
   }
 
   // MARK: Autofill

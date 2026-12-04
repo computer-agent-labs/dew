@@ -49,6 +49,8 @@ final class PasswordsSystem {
   @ObservationIgnored var passkeysRead: (revision: Int, passkeys: [Passkey])?
   /// The passkey whose card Settings › Passwords shows (the list and its card read it), by credential id.
   var selectedPasskeyID: Data?
+  /// The engine answers sites' WebAuthn with Dew's store (Chromium patch 0051): Dew Agent may sign in with passkeys.
+  @ObservationIgnored var passkeyStoreActive = false
 
   // MARK: App hooks
 
