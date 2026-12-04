@@ -50,7 +50,7 @@ final class OnboardingSystem {
     AppChoice(id: "gmail", name: "Gmail", icon: "gmail"), AppChoice(id: "google calendar", name: "Calendar", icon: "calendar"),
     AppChoice(id: "slack", name: "Slack", icon: "slack"), AppChoice(id: "notion", name: "Notion", icon: "notion"),
     AppChoice(id: "figma", name: "Figma", icon: "figma"), AppChoice(id: "spotify", name: "Spotify", icon: "spotify"),
-    AppChoice(id: "whatsapp", name: "WhatsApp", icon: "whatsapp"), AppChoice(id: "chatgpt", name: "ChatGPT", icon: "chatgpt"),
+    AppChoice(id: "whatsapp", name: "WhatsApp", icon: "whatsapp"), AppChoice(id: "x", name: "X", icon: "x"),
     AppChoice(id: "linear", name: "Linear", icon: "linear"), AppChoice(id: "github", name: "GitHub", icon: "github"),
     AppChoice(id: "youtube", name: "YouTube", icon: "youtube"), AppChoice(id: "discord", name: "Discord", icon: "discord"),
   ]
