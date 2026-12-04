@@ -151,6 +151,7 @@ public enum ExtensionDefaults {
     KnownExtension(id: "bfogiafebfohielmmehodmfbbebbbpei", name: "Keeper", assetName: "keeper", site: "keepersecurity.com"),
     KnownExtension(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", assetName: "bitwarden", site: "bitwarden.com"),
     KnownExtension(id: "ghmbeldphafepmbegfdlkpapadhbakde", name: "Proton Pass", assetName: "proton-pass", site: "proton.me"),
+    KnownExtension(id: "kmcfomidfpdkfieipokbalgegidffkal", name: "Enpass", assetName: "enpass", site: "enpass.io"),
   ]
 
   /// More password managers Dew knows by id, kept out of the pickers (Setup's and Settings' list only `passwordManagers`):
