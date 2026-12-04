@@ -3615,7 +3615,8 @@ final class TabRuntimeTests: XCTestCase {
     let pass = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 2, 3]), budget: 700 << 20) }
     let reached = await pollUntil(timeout: 5) { hold.reached }
     XCTAssertTrue(reached, "the pass asks b's renderers")
-    library.insertFavorite(b, in: .shared)
+    XCTAssertTrue(actions.makeFavorite(b))
+    XCTAssertTrue(b.isFavorite)
     ahead.rendererProcessIDsGate = nil
     hold.waiting?.resume()
     let result = await pass.value
