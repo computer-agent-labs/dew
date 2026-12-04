@@ -658,8 +658,8 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(transport.requests("DELETE", "/v1/me").isEmpty)
   }
 
-  func testAvatarHashIsTheDjb2Variant() {
-    // djb2 variant with 127 and a 56-bit mask.
+  func testAvatarHashAndInitialSymbol() {
+    // `strHash`: a djb2 variant with 127 and a 56-bit mask.
     var expected = UInt64(5381)
     for byte in "ann@x.com".utf8 { expected = 127 * (expected & 0x00ff_ffff_ffff_ffff) + UInt64(byte) }
     XCTAssertEqual(DewAccount.Profile.strHash("ann@x.com"), Int(expected))

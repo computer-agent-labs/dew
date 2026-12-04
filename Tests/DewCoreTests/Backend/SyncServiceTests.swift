@@ -191,7 +191,7 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertNil(defaults.object(forKey: "autoSync"))
   }
 
-  func testAutoSyncOptionsFollow1xRules() {
+  func testAutoSyncOptionsToggleRules() {
     XCTAssertEqual(AutoSyncOptions().toggling(.cookies), [.session, .cookies], "anything on turns the session on")
     XCTAssertEqual(AutoSyncOptions([.session, .cookies]).toggling(.session), [], "session off turns everything off")
     XCTAssertEqual(AutoSyncOptions([.session, .cookies]).toggling(.cookies), [.session])
