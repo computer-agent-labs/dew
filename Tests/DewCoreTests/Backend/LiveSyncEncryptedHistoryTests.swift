@@ -198,13 +198,15 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
       }
       return (fields, opaque)
     }
-    let server = try table("server/convex/live.ts", start: "export const SEALED: Record<string, { fields: Set<string>, opaqueIds?: RegExp }> = {",
-                           entry: #"(\w+): \{ fields: sealedFields\(([^)]*)\)(,\s*opaqueIds)?"#)
     let mock = try table("scripts/mock-dew/sync.mjs", start: "const SEALED = {", entry: #"(\w+): (?:\{\.\.\.)?fieldsOf\(([^)]*)\)(, opaqueIds)?"#)
-    XCTAssertEqual(server.fields, LiveSyncRecords.sealedFields, "live.ts's sealed fields")
-    XCTAssertEqual(server.opaque, LiveSyncRecords.opaqueIDs, "live.ts's opaque ids")
     XCTAssertEqual(mock.fields, LiveSyncRecords.sealedFields, "the mock's sealed fields")
     XCTAssertEqual(mock.opaque, LiveSyncRecords.opaqueIDs, "the mock's opaque ids")
+    try XCTSkipUnless(FileManager.default.fileExists(atPath: root.appendingPathComponent("server").path),
+                      "this checkout has no server/: checked the mock's table only")
+    let server = try table("server/convex/live.ts", start: "export const SEALED: Record<string, { fields: Set<string>, opaqueIds?: RegExp }> = {",
+                           entry: #"(\w+): \{ fields: sealedFields\(([^)]*)\)(,\s*opaqueIds)?"#)
+    XCTAssertEqual(server.fields, LiveSyncRecords.sealedFields, "live.ts's sealed fields")
+    XCTAssertEqual(server.opaque, LiveSyncRecords.opaqueIDs, "live.ts's opaque ids")
   }
 
   /// The key's state as kept in the database: what came readable and waits to go up sealed survives a relaunch, and

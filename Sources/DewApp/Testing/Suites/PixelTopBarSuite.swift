@@ -14,7 +14,7 @@ import DewEngine
 final class PixelTopBarSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-topbar", explicitOnly: true) { s in
-      s.summary = "Pixel sweep: the top bar and title pill in every state, light and dark, for pixel_diff.py."
+      s.summary = "Pixel sweep: the top bar and title pill in every state, light and dark, for a pixel diff."
       PixelTopBar.add(s)
     }, E2ESuite("pixel-topbar-hover", explicitOnly: true) { s in
       s.summary = "Pixel sweep guard: a top-bar button's hover follows the posted pointer, not the real one left on it."

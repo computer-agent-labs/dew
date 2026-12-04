@@ -2,10 +2,10 @@
 <body style="background:#000;color:#ccc;font:14px system-ui">
 <video id="v" width="640" height="360" muted playsinline autoplay></video><p id="s">start</p>
 <script>
-// FairPlay, as a Dew E2E
-// fixture: EZDRM's public FairPlay demo stream (HLS, SAMPLE-AES) with its public certificate and licence server.
+// A FairPlay fixture for Dew's E2E tests: EZDRM's public FairPlay demo stream (HLS, SAMPLE-AES) with its public
+// certificate and licence server.
 // ?lic=deny sends every licence request to the fixture server's /status/403 instead: no key, so the video waits for one
-// and never plays (the lab's refused-licence control: 0 s, 0 frames on a real Mac). ?paused=1 loads it without playing
+// and never plays (a refused-licence control: 0 s, 0 frames on a real Mac). ?paused=1 loads it without playing
 // (a preload: the test presses play later).
 const M3U8 = 'https://fps.ezdrm.com/demo/video/ezdrm.m3u8';
 const CERT = 'https://fps.ezdrm.com/demo/video/eleisure.cer';

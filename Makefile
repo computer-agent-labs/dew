@@ -132,8 +132,6 @@ test-changed:
 	@test -n "$(BASE)" || { echo "usage: make test-changed BASE=<commit> [HEAD=<commit>]"; exit 2; }
 	@$(MAKE) --no-print-directory test UNIT_BASE=$(BASE) UNIT_HEAD=$(HEAD)
 
-UV ?= uv
-
 ifeq ($(E2E),off)
 e2e:
 	@echo 'make e2e needs the test harness. Remove E2E=off.' >&2; exit 2

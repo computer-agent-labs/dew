@@ -243,7 +243,7 @@ struct LazySearchOptionsBuilder {
   /// no reports. Dropped before titles are matched.
   static let reportWords: Set<Substring> = ["report", "reports", "bug", "bugs", "dew"]
 
-  /// A typed code's name as the server reads it (`normalizeCode`): "DEW", "DEW-" or "DEW "
+  /// A typed code's name as the server reads it (its `normalizeCode`): "DEW", "DEW-" or "DEW "
   /// dropped only in front (D, E and W are code characters too: DEW-DEWX), I and L read as 1, O as 0. "7K2M".
   static func codeName(_ text: String, dropsDew: Bool = true) -> String {
     var body = Substring(text.uppercased())
@@ -265,7 +265,7 @@ struct LazySearchOptionsBuilder {
     let words = terms.filter { !Self.reportWords.contains($0) }
     let asksReports = words.count < terms.count
     // A typed code: the whole text, or with "report", "bug" or "dew" around it ("report DEW-7K2M", "7K2M bug"), each
-    // word of what's left too. Read as the server reads one (`normalizeCode`).
+    // word of what's left too. Read as the server reads one (its `normalizeCode`).
     var typed = [Self.codeName(trimmed)]
     if asksReports {
       let rest = trimmed.split(whereSeparator: \.isWhitespace)

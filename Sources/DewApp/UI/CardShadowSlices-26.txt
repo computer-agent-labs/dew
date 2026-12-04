@@ -1,4 +1,4 @@
-# CardShadowSlices: CardLevitationShadow.slice (ImageRenderer over Cast)
+# CardShadowSlices: CardLevitationShadow.slice (ImageRenderer over Cast), made ahead of time through public API
 # macOS 26.6.2 (25G83)
 # layers: lift
 # radius	curve	look	scale	width	height	alpha (rows from the top, raw deflate, base64)

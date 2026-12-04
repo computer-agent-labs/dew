@@ -17,7 +17,7 @@ import MachO
 final class PixelShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel", explicitOnly: true) { s in
-      s.summary = "Pixel sweep captures: two runs (main and a change) diffed with pixel_diff.py"
+      s.summary = "Pixel sweep captures: two runs (main and a change) diffed pixel by pixel"
       PixelShell.add(s)
     }]
   }
