@@ -144,6 +144,9 @@ public extension LiveSyncRecords {
     return address
   }
 
+  /// `clash`'s `byHand` is always false: Dew no longer keeps a hand-picked clash option across a style switch, and an
+  /// older Dew that reads it (and keeps a choice marked true) then moves it with the style too. Incoming ones are read past.
+  ///
   /// `local`: "Search from anywhere" left out (a dev copy's own, `CommandSettingsStore.searchFromAnyAppIsLocal`): a field
   /// a record doesn't carry is never sent, and the account's value stays as it is.
   nonisolated static func commandSettingsRecord(_ s: CommandSettings, local: Bool = false) -> LiveFields {
@@ -151,7 +154,7 @@ public extension LiveSyncRecords {
       "style": .string(s.shortcutMappingMode.rawValue),
       "singleKeys": .bool(s.enableSingleKeyShortcuts),
       "focusToggle": .bool(s.mergeEnterAndExitFocusMode),
-      "clash": .object(["choice": .string(clashName(s.shortcutPreference)), "byHand": .bool(s.shortcutPreferenceSetByHand)]),
+      "clash": .object(["choice": .string(clashName(s.shortcutPreference)), "byHand": .bool(false)]),
       "searchFromAnyApp": .bool(s.searchFromAnyApp),
       "blur": .bool(s.allowBlurBehindModals),
       "quitProtection": .bool(!s.blockAccidentalQuitProtection),
@@ -236,7 +239,6 @@ extension LiveSyncApplier {
       read("singleKeys", \.bool) { settings.enableSingleKeyShortcuts = $0 }
       read("focusToggle", \.bool) { settings.mergeEnterAndExitFocusMode = $0 }
       read("clash", { $0.object?["choice"]?.string.flatMap(LiveSyncRecords.clashPreference) }) { settings.shortcutPreference = $0 }
-      if let byHand = f["clash"]?.object?["byHand"]?.bool { settings.shortcutPreferenceSetByHand = byHand }
       if !shortcuts.settings.searchFromAnyAppIsLocal { read("searchFromAnyApp", \.bool) { settings.searchFromAnyApp = $0 } }
       read("blur", \.bool) { settings.allowBlurBehindModals = $0 }
       read("quitProtection", \.bool) { settings.blockAccidentalQuitProtection = !$0 }

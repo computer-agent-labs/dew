@@ -1,8 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// "When shortcuts clash" follows the shortcut style until it's picked by hand: Modern → Dew (not in Focus), Classic →
-/// Always the website.
+/// "When shortcuts clash" follows the shortcut style, also after it was picked by hand: Modern → Dew (not in Focus),
+/// Classic → Always the website. A pick stays until the next style switch.
 @MainActor
 final class ClashOptionFollowsStyleTests: XCTestCase {
   private func environment(_ settings: CommandSettings = CommandSettings()) -> CommandEnvironment {
@@ -17,7 +17,6 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
     env.setMappingMode(.modern)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsiteInFocusMode)
     XCTAssertTrue(env.settings.settings.enableSingleKeyShortcuts)
-    XCTAssertFalse(env.settings.settings.shortcutPreferenceSetByHand)
   }
 
   func testPickingTheSameStyleAgainLeavesTheClashOption() {
@@ -28,46 +27,34 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew)
   }
 
-  func testAClashOptionPickedByHandStaysInBothDirections() throws {
+  func testAClashOptionPickedByHandStaysUntilTheNextStyleSwitch() throws {
     let env = environment()
     env.setShortcutPreference(.preferDew)
-    XCTAssertTrue(env.settings.settings.shortcutPreferenceSetByHand)
-    env.setMappingMode(.classic)
-    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew)
     env.setMappingMode(.modern)
-    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew)
-    // `dew settings` counts as by hand too, also when it picks a style's default.
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew, "the same style: the pick stays")
+    env.setMappingMode(.classic)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "switching replaces the pick with Classic's")
+    env.setShortcutPreference(.preferDew)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew, "picked back by hand")
+    env.setMappingMode(.modern)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsiteInFocusMode, "and replaced with Modern's")
+    // `dew settings` picks the same way.
     let other = environment()
-    XCTAssertEqual(try DewSettings.set("shortcut-conflicts", to: "dew-except-focus", env: other), "dew-except-focus")
+    XCTAssertEqual(try DewSettings.set("shortcut-conflicts", to: "website", env: other), "website")
     other.setMappingMode(.classic)
+    other.setMappingMode(.modern)
     XCTAssertEqual(other.settings.settings.shortcutPreference, .preferWebsiteInFocusMode)
   }
 
-  func testTheHandPickedMarkIsSavedAndReadBack() throws {
-    var settings = CommandSettings()
-    settings.shortcutPreference = .preferWebsite
-    settings.shortcutPreferenceSetByHand = true
-    let decoded = try JSONDecoder().decode(CommandSettings.self, from: JSONEncoder().encode(settings))
-    XCTAssertEqual(decoded, settings)
-    XCTAssertFalse(try JSONDecoder().decode(CommandSettings.self, from: Data("{}".utf8)).shortcutPreferenceSetByHand)
-  }
-
-  /// Saved before the mark existed: the clash option was only saved once something changed, so one other than the
-  /// default was picked by hand; the default wasn't.
-  func testAFileFromBeforeTheMarkCountsANonDefaultClashOptionAsPickedByHand() throws {
-    for (raw, byHand) in [(1, true), (-1, true), (0, false)] {
-      let json = #"{"shortcutMappingMode": "modern", "shortcutPreference": \#(raw)}"#
-      let decoded = try JSONDecoder().decode(CommandSettings.self, from: Data(json.utf8))
-      XCTAssertEqual(decoded.shortcutPreferenceSetByHand, byHand, "raw \(raw)")
-    }
-    // Classic with "Always the website" picked earlier: kept when switching to Modern.
-    let picked = environment(try JSONDecoder().decode(CommandSettings.self, from: Data(#"{"shortcutMappingMode": "traditional", "shortcutPreference": -1}"#.utf8)))
-    picked.setMappingMode(.modern)
-    XCTAssertEqual(picked.settings.settings.shortcutPreference, .preferWebsite)
-    // Classic on the old default: switching moves it.
-    let onDefault = environment(try JSONDecoder().decode(CommandSettings.self, from: Data(#"{"shortcutMappingMode": "traditional", "shortcutPreference": 0}"#.utf8)))
-    onDefault.setMappingMode(.modern)
-    onDefault.setMappingMode(.classic)
-    XCTAssertEqual(onDefault.settings.settings.shortcutPreference, .preferWebsite)
+  /// A file saved while Dew kept a hand-picked mark (`shortcutPreferenceSetByHand`) reads as before, and the mark no
+  /// longer keeps the choice across a switch.
+  func testAFileWithTheOldHandPickedMarkStillReadsAndFollowsTheStyle() throws {
+    let json = #"{"shortcutMappingMode": "traditional", "shortcutPreference": 1, "shortcutPreferenceSetByHand": true}"#
+    let decoded = try JSONDecoder().decode(CommandSettings.self, from: Data(json.utf8))
+    XCTAssertEqual(decoded.shortcutMappingMode, .classic)
+    XCTAssertEqual(decoded.shortcutPreference, .preferDew)
+    let env = environment(decoded)
+    env.setMappingMode(.modern)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsiteInFocusMode)
   }
 }

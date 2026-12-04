@@ -47,13 +47,30 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
                    "keys changed since by a build that sends only them")
   }
 
-  /// A newer Dew's keys in the clash object stay in this build's record.
+  /// A newer Dew's keys in the clash object stay in this build's record; an older Dew's `byHand` mark doesn't.
   func testTheClashObjectKeepsKeysANewerBuildAdded() {
-    let mine: LiveFields = ["clash": .object(["choice": .string("dew"), "byHand": .bool(true)]), "blur": .bool(true)]
-    let theirs: LiveFields = ["clash": .object(["choice": .string("website"), "byHand": .bool(false), "later": .number(1)])]
+    let mine: LiveFields = ["clash": .object(["choice": .string("dew"), "byHand": .bool(false)]), "blur": .bool(true)]
+    let theirs: LiveFields = ["clash": .object(["choice": .string("website"), "byHand": .bool(true), "later": .number(1)])]
     XCTAssertEqual(LiveSyncRecords.keepingUnknown(mine, base: theirs),
-                   ["clash": .object(["choice": .string("dew"), "byHand": .bool(true), "later": .number(1)]), "blur": .bool(true)])
+                   ["clash": .object(["choice": .string("dew"), "byHand": .bool(false), "later": .number(1)]), "blur": .bool(true)])
     XCTAssertEqual(LiveSyncRecords.keepingUnknown(mine, base: nil), mine)
+  }
+
+  /// An older Dew marks a clash option picked by hand (`byHand`) and keeps it across a style switch. Here the mark is
+  /// read past: the choice is taken, the next switch replaces it with the style's default, and this Mac's record says
+  /// not by hand, so the older Macs move it with the style too.
+  func testAnOlderDewsHandPickedMarkIsReadPast() {
+    let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                              remappableOrder: CommandRegistry.standard.remappableOrder)
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: BrowserLibrary(), shortcuts: store))
+    let all = LiveRecordKey(LiveSyncRecords.commandSettings, "all")
+    let (result, _) = applier.apply(LiveApplyPlan(upserts: [all: ["clash": .object(["choice": .string("dew"), "byHand": .bool(true)])]]))
+    XCTAssertNil(result.declined[all])
+    var settings = store.settings.settings
+    XCTAssertEqual(settings.shortcutPreference, .preferDew)
+    XCTAssertEqual(LiveSyncRecords.commandSettingsRecord(settings)["clash"], .object(["choice": .string("dew"), "byHand": .bool(false)]))
+    settings.switchMappingMode(to: .classic)
+    XCTAssertEqual(settings.shortcutPreference, .preferWebsite)
   }
 
   /// An edit made after the first push reached the server, before its row came back, stays the newer one: the first

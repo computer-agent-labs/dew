@@ -7,10 +7,9 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var shortcutMappingMode: ShortcutMappingMode = .modern
   public var enableSingleKeyShortcuts = true
   public var mergeEnterAndExitFocusMode = true
+  /// "When shortcuts clash". Switching the shortcut style moves it to that style's default
+  /// (`defaultShortcutPreference(for:)`), also when it was picked by hand; a pick stays until the next switch.
   public var shortcutPreference: ShortcutModePreference = .preferWebsiteInFocusMode
-  /// "When shortcuts clash" was picked by hand (Preferences, `dew settings`). Until it is, switching the shortcut style
-  /// moves it to that style's default (`defaultShortcutPreference(for:)`); after that, it stays the person's pick.
-  public var shortcutPreferenceSetByHand = false
   public var overrideModifier: OverrideModifier = .function
   /// Old name kept: `true` = quit protection OFF.
   public var blockAccidentalQuitProtection = false
@@ -89,8 +88,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   }
 
   /// The style switched to `mode` with what goes with it (`CommandEnvironment.setMappingMode`): Modern forces single-key
-  /// shortcuts on; switching to Classic turns them off; switching moves "When shortcuts clash" to the style's default
-  /// unless it was picked by hand.
+  /// shortcuts on; switching to Classic turns them off; switching moves "When shortcuts clash" to the style's default,
+  /// whatever was picked before. Picking the same style again changes nothing.
   public mutating func switchMappingMode(to mode: ShortcutMappingMode) {
     let switched = shortcutMappingMode != mode
     shortcutMappingMode = mode
@@ -99,13 +98,13 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     } else if switched {
       enableSingleKeyShortcuts = false
     }
-    if switched, !shortcutPreferenceSetByHand {
+    if switched {
       shortcutPreference = Self.defaultShortcutPreference(for: mode)
     }
   }
 
   enum CodingKeys: String, CodingKey {
-    case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
+    case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
     case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts, siteSearchOff
@@ -119,10 +118,6 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     enableSingleKeyShortcuts = (try? c.decodeIfPresent(Bool.self, forKey: .enableSingleKeyShortcuts)) ?? d.enableSingleKeyShortcuts
     mergeEnterAndExitFocusMode = (try? c.decodeIfPresent(Bool.self, forKey: .mergeEnterAndExitFocusMode)) ?? d.mergeEnterAndExitFocusMode
     shortcutPreference = (try? c.decodeIfPresent(ShortcutModePreference.self, forKey: .shortcutPreference)) ?? d.shortcutPreference
-    // Saved before the flag existed: the clash choice is only ever saved once something changed, so one other than
-    // the old default ("Dew (not in Focus)") was picked by hand.
-    shortcutPreferenceSetByHand = (try? c.decodeIfPresent(Bool.self, forKey: .shortcutPreferenceSetByHand))
-      ?? (shortcutPreference != d.shortcutPreference)
     overrideModifier = (try? c.decodeIfPresent(OverrideModifier.self, forKey: .overrideModifier)) ?? d.overrideModifier
     blockAccidentalQuitProtection = (try? c.decodeIfPresent(Bool.self, forKey: .blockAccidentalQuitProtection)) ?? d.blockAccidentalQuitProtection
     preferredSearchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .preferredSearchEngine)) ?? d.preferredSearchEngine

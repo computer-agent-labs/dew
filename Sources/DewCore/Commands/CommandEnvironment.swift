@@ -628,7 +628,7 @@ public final class CommandEnvironment {
 
   /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Classic turns
   /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
-  /// clash" to the new style's default, unless it was picked by hand.
+  /// clash" to the new style's default, also when it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {
     var updated = settings.settings
     updated.switchMappingMode(to: mode)
@@ -636,12 +636,10 @@ public final class CommandEnvironment {
     shortcuts.rebuild()
   }
 
-  /// "When shortcuts clash" picked by hand (Preferences, `dew settings`): kept from then on, whatever the style.
+  /// "When shortcuts clash" picked by hand (Preferences, `dew settings`): kept until the shortcut style next changes,
+  /// which moves it to that style's default (`setMappingMode`).
   public func setShortcutPreference(_ preference: ShortcutModePreference) {
-    var updated = settings.settings
-    updated.shortcutPreference = preference
-    updated.shortcutPreferenceSetByHand = true
-    settings.settings = updated
+    settings.settings.shortcutPreference = preference
   }
 }
 
