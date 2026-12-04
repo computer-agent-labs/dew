@@ -92,6 +92,10 @@
    Private/ path past a hook point (check-public-private.py's PRIVATE_POINTS: the folders the build adds, the server
    settings, the optional scripts, helpers and fixtures) or an internal doc listed in the optional private file. A
    checkout that tracks Private/ passes.
+21. Every set of live-sync records a migration applies again (`applyLearnedRecords(db, keys: …)` in
+   Sources/DewCore/Persistence/AppDatabase.swift) is in `AppDatabase.learnedRecordSets`, in the same order: a set left
+   off is never applied again after an older build ran on the data (LiveSyncLedger.applyLearnedAgain), with nothing to
+   say so. Checked on the file itself, wherever it is (a root without it has nothing to check).
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -1033,6 +1037,28 @@ def lang_sample_scripts(root):
     return []
 
 
+LEARNED_FILE = "Sources/DewCore/Persistence/AppDatabase.swift"
+LEARNED_CALL = re.compile(r"\btry applyLearnedRecords\(db, keys: (\w+)\)")
+LEARNED_LIST = re.compile(r"\blearnedRecordSets: \[String\] = \[(.*?)\n\s*\]", re.S)
+
+
+def learned_record_sets(root):
+    """Rule 21: the migrations' `applyLearnedRecords` keys are `learnedRecordSets`, in order."""
+    path = os.path.join(root, LEARNED_FILE)
+    if not os.path.exists(path):
+        return []
+    text = "\n".join(code_of(line) for line in read_lines(path))
+    calls = LEARNED_CALL.findall(text)
+    found = LEARNED_LIST.search(text)
+    listed = re.findall(r"\b(\w+)\s*,", found.group(1)) if found else []
+    if not calls or not found:
+        return [f"{LEARNED_FILE}: no `applyLearnedRecords(db, keys:)` calls or no `learnedRecordSets` list found (rule 21)"]
+    if calls != listed:
+        return [f"{LEARNED_FILE}: `learnedRecordSets` is {listed}, but the migrations apply again {calls}: each migration's "
+                f"keys go at the end of the list, in the same change (rule 21)"]
+    return []
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -1064,6 +1090,7 @@ def main(argv=None):
     problems += brand_font_tracked(args.root)
     problems += private_names(args.root)
     problems += lang_sample_scripts(args.root)
+    problems += learned_record_sets(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

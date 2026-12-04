@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import os
 
 /// One record's live sync state as stored (`liveRecord`): the server's row as last seen, this Mac's changes not
 /// confirmed yet, the fields an open page kept, and whether the record is one this Mac couldn't make.
@@ -49,6 +50,9 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public static let detached = "detached"
   /// `LiveSyncState.historyKeys`, as JSON (nil: nothing known).
   public static let historyKeys = "historyKeys"
+  /// `"<sets> <cursor>"`: how many of `AppDatabase.learnedRecordSets` the build that last moved the cursor knew, and the
+  /// cursor it left. Written with the cursor, so a cursor that moved without it was moved by a build from before it.
+  public static let learned = "learned"
 }
 
 /// The live sync state a change batch writes, in its transaction (`ChangeBatch.live`).
@@ -79,20 +83,28 @@ public struct LiveStateWrites: Sendable, Equatable {
 public final class LiveSyncLedger {
   public private(set) var state = LiveSyncState()
   public let accountID: UUID
+  /// How many of `AppDatabase.learnedRecordSets` this build applies (fewer only in tests, as an older build).
+  public let learned: Int
   private var dirty = Set<String>()
   private var replaceAll = false
   private var metaDirty = false
 
-  public init(accountID: UUID, state: LiveSyncState = LiveSyncState(), replaceAll: Bool = false) {
+  public init(accountID: UUID, state: LiveSyncState = LiveSyncState(), replaceAll: Bool = false,
+              learned: Int = AppDatabase.learnedRecordSets.count) {
     self.accountID = accountID
+    self.learned = learned
     self.state = state
     self.replaceAll = replaceAll
     metaDirty = replaceAll
   }
 
   /// The state saved for `accountID` (an empty one, replacing what's there, for another account's or none).
-  public nonisolated static func load(accountID: UUID, from database: AppDatabase) async throws -> (state: LiveSyncState, fresh: Bool) {
-    try await database.writer.read { db in
+  /// `learned`: how many of `AppDatabase.learnedRecordSets` this build applies. The records of the sets the build that
+  /// moved the cursor last didn't know are applied again first (`applyLearnedAgain`).
+  public nonisolated static func load(accountID: UUID, from database: AppDatabase,
+                                      learned: Int = AppDatabase.learnedRecordSets.count) async throws -> (state: LiveSyncState, fresh: Bool) {
+    await applyLearnedAgain(accountID: accountID, in: database, learned: learned)
+    return try await database.writer.read { db in
       let meta = Dictionary(try LiveMetaRecord.fetchAll(db).map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
       guard meta[LiveMetaRecord.account] == accountID.uuidString else { return (LiveSyncState(), true) }
       var state = LiveSyncState()
@@ -125,6 +137,43 @@ public final class LiveSyncLedger {
       }
       return (state, false)
     }
+  }
+
+  /// Before the state is read, so its rows come back unapplied: an older build ran on this data since this one did
+  /// (another copy opened for a while) and took in rows of what it didn't know, and left them marked applied. The
+  /// migrations that apply them for an update ran before it did, and don't run again. This build's stamp is written
+  /// when there's none, or with what it applied again; a newer build's stays (an older one opened without syncing took
+  /// nothing in), and `takeWrites` writes this build's once the cursor moves.
+  /// Its own write: when it fails (a full disk), it's logged and the state loads as it is, the stamp unchanged, so the
+  /// next launch tries again. Never a failed load, which starts live sync over (a join: what wasn't sent yet is lost).
+  nonisolated static func applyLearnedAgain(accountID: UUID, in database: AppDatabase, learned: Int) async {
+    do {
+      try await database.writer.write { db in
+        let meta = Dictionary(try LiveMetaRecord.fetchAll(db).map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+        guard meta[LiveMetaRecord.account] == accountID.uuidString else { return }
+        let cursor = (meta[LiveMetaRecord.cursor] ?? nil).flatMap { Int($0) } ?? 0
+        let stored = meta[LiveMetaRecord.learned] ?? nil
+        if let from = learnedSince(stored, cursor: cursor) {
+          guard from < learned else { return }
+          for keys in AppDatabase.learnedRecordSets[from..<learned] { try AppDatabase.applyLearnedRecords(db, keys: keys) }
+        }
+        try LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(learned) \(cursor)").upsert(db)
+      }
+    } catch {
+      Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
+        .error("applying again what an older build took in failed (next launch tries again): \(String(describing: error), privacy: .public)")
+    }
+  }
+
+  /// The first of `AppDatabase.learnedRecordSets` the build that moved the cursor last didn't know, from its stamp
+  /// (`LiveMetaRecord.learned`): 0 when the cursor moved since it (a build from before the stamp: it may know none of
+  /// them, so all are applied again; the server's copy of a record this Mac's build didn't apply is the one to take).
+  /// Nil without a stamp: the first launch of a build that writes it, after builds that knew what they took in.
+  nonisolated static func learnedSince(_ stamp: String?, cursor: Int) -> Int? {
+    guard let stamp else { return nil }
+    let parts = stamp.split(separator: " ").compactMap { Int($0) }
+    guard parts.count == 2, parts[1] == cursor else { return 0 }
+    return parts[0]
   }
 
   /// Changes the state; `body` returns the keys whose records' state it changed (the epoch and cursor are compared).
@@ -204,7 +253,8 @@ public final class LiveSyncLedger {
                      LiveMetaRecord(key: LiveMetaRecord.siteSearchJoined, value: state.siteSearchJoined ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.wireFormat, value: state.wireFormat == 0 ? nil : String(state.wireFormat)),
                      LiveMetaRecord(key: LiveMetaRecord.historyKeys,
-                                    value: state.historyKeys == LiveSyncState.HistoryKeys() ? nil : json(state.historyKeys))]
+                                    value: state.historyKeys == LiveSyncState.HistoryKeys() ? nil : json(state.historyKeys)),
+                     LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(learned) \(state.cursor)")]
     }
     dirty.removeAll()
     replaceAll = false

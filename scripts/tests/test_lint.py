@@ -525,6 +525,24 @@ class LintTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(self.findings(rel, f"func f() {{\n  {code}\n}}\n"), [(2, code)])
 
+    # 21. The learned record sets.
+
+    def test_the_learned_record_sets_follow_the_migrations(self):
+        migrations = ('m.registerMigration("v8") { db in\n  try applyLearnedRecords(db, keys: tweakRecordKeys)\n}\n'
+                      'm.registerMigration("v9") { db in\n  try applyLearnedRecords(db, keys: commandRecordKeys)\n}\n')
+        cases = [
+            ("both, in order", "    tweakRecordKeys,   // v8\n    commandRecordKeys, // v9\n", True),
+            ("one left off", "    tweakRecordKeys,   // v8\n", False),
+            ("out of order", "    commandRecordKeys,\n    tweakRecordKeys,\n", False),
+        ]
+        for name, listed, ok in cases:
+            with self.subTest(name):
+                self.write(lint.LEARNED_FILE, migrations + "static let learnedRecordSets: [String] = [\n" + listed + "  ]\n"
+                           "static func applyLearnedRecords(_ db: Database, keys: String) throws {}\n")
+                self.assertEqual(lint.learned_record_sets(self.root) == [], ok)
+        os.remove(os.path.join(self.root, lint.LEARNED_FILE))
+        self.assertEqual(lint.learned_record_sets(self.root), [], "a root without the file has nothing to check")
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

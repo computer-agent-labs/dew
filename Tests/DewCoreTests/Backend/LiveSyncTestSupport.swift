@@ -670,7 +670,8 @@ final class LiveMac {
   /// Its `commands.json` (kept across relaunches), and the shortcuts built from it.
   let commandsFile = InMemorySettingsPersistence()
   private(set) var shortcuts: ShortcutStore!
-  /// A build from before the command settings synced: live sync has no store for them (`relaunch` to switch).
+  /// A build from before the command settings synced: live sync has no store for them, nor knows the records
+  /// `v9-command-settings` and the migrations after it apply again (`AppDatabase.learnedRecordSets`). `relaunch` to switch.
   var olderBuild = false
   /// The account's settings on this Mac (preferences, tips).
   let defaults: UserDefaults
@@ -728,6 +729,7 @@ final class LiveMac {
     sync.live = live
     live.cookies = LiveCookies(store: cookieStore)
     live.usesDoorbell = false
+    if olderBuild { live.learnedRecords = AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.commandRecordKeys)! }
     // Only the test's own rounds sync.
     live.pollInterval = .seconds(3600)
     live.urgentDelay = .seconds(3600)

@@ -123,6 +123,9 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var cookieInterval: Duration = .seconds(300)
   /// Whether the doorbell may be used (tests and the mock poll).
   @ObservationIgnored public var usesDoorbell = true
+  /// How many of `AppDatabase.learnedRecordSets` this build applies (`LiveSyncLedger.load`): fewer only in tests, as an
+  /// older build.
+  @ObservationIgnored public var learnedRecords = AppDatabase.learnedRecordSets.count
   @ObservationIgnored public var now: () -> Date = Date.init
 
   @ObservationIgnored public private(set) var ledger: LiveSyncLedger?
@@ -311,12 +314,12 @@ public final class LiveSyncService: LiveSyncTap {
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
       if let database = self.session?.database {
-        loaded = (try? await LiveSyncLedger.load(accountID: id, from: database)) ?? loaded
+        loaded = (try? await LiveSyncLedger.load(accountID: id, from: database, learned: self.learnedRecords)) ?? loaded
       }
       guard self.isActive, self.accountID == id else { return }
       if loaded.fresh { try? await self.history?.markAllUnsynced() }
       guard self.isActive, self.accountID == id else { return }
-      self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh)
+      self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh, learned: self.learnedRecords)
       // Before anything is compared: what an older build kept of the server's row without applying it. Only from a state
       // that really loaded (a fresh one has no copy, and its join applies the server's rows anyway).
       if !loaded.fresh, let p = self.sources.preferences {

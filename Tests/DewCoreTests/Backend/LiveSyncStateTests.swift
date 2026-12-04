@@ -62,6 +62,43 @@ final class LiveSyncStateTests: XCTestCase {
     return (work, folder, profile)
   }
 
+  /// Loading the state applies again the records of the sets the build that moved the cursor last didn't know
+  /// (`LiveMetaRecord.learned`), before they're read, and stamps this build's when it applied them or there was none.
+  /// When that write fails, the state still loads as it is, and the stamp stays for the next launch.
+  func testLoadingAppliesAgainWhatAnOlderBuildTookInSince() async throws {
+    let count = AppDatabase.learnedRecordSets.count
+    let tweak = "tweak/t", command = "commandsettings/all", page = "page/p"
+    let failing = "CREATE TEMP TRIGGER failing BEFORE %@ ON %@ BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    let cases: [(name: String, stamp: String?, failing: String?, again: Set<String>, after: String)] = [
+      ("no stamp: the first launch of a build that writes it", nil, nil, [], "\(count) 5"),
+      ("this build's own", "\(count) 5", nil, [], "\(count) 5"),
+      ("a newer build's, which stays (nothing came in)", "\(count + 1) 5", nil, [], "\(count + 1) 5"),
+      ("an older build that knew the tweaks only", "1 5", nil, [command, page], "\(count) 5"),
+      ("a build from before the stamp moved the cursor since", "\(count) 3", nil, [tweak, command, page], "\(count) 5"),
+      ("the rows can't be written", "1 5", String(format: failing, "UPDATE", "liveRecord"), [], "1 5"),
+      ("the stamp can't be written", "1 5", String(format: failing, "UPDATE", "liveMeta"), [], "1 5"),
+    ]
+    for c in cases {
+      let database = try AppDatabase.inMemory()
+      try await database.writer.write { db in
+        try LiveMetaRecord(key: LiveMetaRecord.account, value: FakeLiveServer.accountID.uuidString).insert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.cursor, value: "5").insert(db)
+        if let stamp = c.stamp { try LiveMetaRecord(key: LiveMetaRecord.learned, value: stamp).insert(db) }
+        for (key, base) in [(tweak, #"{"fields":{},"times":{}}"#), (command, #"{"fields":{},"times":{}}"#),
+                            (page, #"{"fields":{"profile":"p1"},"times":{}}"#)] {
+          try LiveRecordRow(key: key, base: base, pending: nil, held: nil, unapplied: false, shown: #"{"x":"y"}"#).insert(db)
+        }
+        if let failing = c.failing { try db.execute(sql: failing) }
+      }
+      let loaded = try await LiveSyncLedger.load(accountID: FakeLiveServer.accountID, from: database)
+      XCTAssertFalse(loaded.fresh, c.name)
+      XCTAssertEqual(loaded.state.unapplied, c.again, c.name)
+      XCTAssertTrue(c.again.allSatisfy { loaded.state.shown[$0] == nil }, "\(c.name): applied as the server has it")
+      let stamp = try await database.writer.read { try LiveMetaRecord.fetchOne($0, key: LiveMetaRecord.learned)?.value }
+      XCTAssertEqual(stamp, c.after, "\(c.name): the stamp")
+    }
+  }
+
   /// A Mac on a build from before per-page profiles took in a page's profile and left its page without one. Updated
   /// (`v34-page-profile`), it applies it, rather than sending it up cleared with its next change to the page.
   func testAMacThatUpdatesKeepsAPageProfileItsOlderBuildTookIn() async throws {

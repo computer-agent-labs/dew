@@ -455,6 +455,38 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing")
   }
 
+  /// A Mac back on a newer build after an older one ran on its data (someone opened an older copy for a while): what the
+  /// older build took in and left, marked applied, is applied now. The migration that does it for an update
+  /// (`v9-command-settings`) ran before the older build did and doesn't run again, so without this the Mac takes the
+  /// account's newer settings for its own older ones changed, and sends them over everyone's.
+  func testAMacBackFromAnOlderBuildTakesWhatItTookInMeanwhile() async throws {
+    customize(a, style: .classic, engine: .ecosia)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .ecosia, "B took the account's settings")
+
+    // An older build on B's data: A changes the engine meanwhile, and B takes the row in and leaves it.
+    b.olderBuild = true
+    try await b.relaunch()
+    a.clock += 60
+    a.shortcuts.settings.settings.preferredSearchEngine = .bing
+    try await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing")
+
+    // Back on this build: its migrations ran before the older build did.
+    b.olderBuild = false
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .bing, "B takes A's change")
+    XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing",
+                   "B doesn't send its older engine over A's")
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .bing)
+  }
+
   /// Keys saved on one Mac read the same on the others (`LiveSyncRecords.remapRecord`'s `saved`), for each command whose
   /// saved keys read otherwise when not marked as this Dew's (`ShortcutStore.rebuild`).
   func testKeysSavedOnOneMacReadTheSameOnTheOthers() async throws {

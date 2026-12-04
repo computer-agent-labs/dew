@@ -271,7 +271,7 @@ public struct AppDatabase: Sendable {
     }
     // The tips seen (`Tips`): synced since this build; an earlier one took the record in and left it.
     m.registerMigration("v9-tips") { db in
-      try applyLearnedRecords(db, keys: "key = 'tips/all'")
+      try applyLearnedRecords(db, keys: tipsRecordKeys)
     }
     // The Pinned section (`PinnedSection`): a folder above the workspace's hairline (`PageFolder.isPinned`). Existing
     // folders start under it; loading puts the ones holding pinned pages right (`PinnedSection.repair`).
@@ -636,6 +636,8 @@ public struct AppDatabase: Sendable {
   /// The live-sync records `v30-remap-saved` applies again: the remapped commands (a range of the key's index, as
   /// `lockedSectionRecordsSQL`).
   static let remapRecordKeys = "key >= 'remap/' AND key < 'remap0'"
+  /// The live-sync record `v9-tips` learned: the tips seen.
+  static let tipsRecordKeys = "key = 'tips/all'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
   /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.
@@ -649,6 +651,25 @@ public struct AppDatabase: Sendable {
   /// The live-sync records `v34-page-profile` applies again: pages whose server copy names a profile (the stored copy
   /// is compact JSON, `LiveSyncEngine.Base`; a page without one has `"profile":null`).
   static let pageProfileRecordKeys = #"key >= 'page/' AND key < 'page0' AND base LIKE '%"profile":"%'"#
+
+  /// Every set of records a migration applies again (`applyLearnedRecords`), in the order builds learned them: a build
+  /// knows the first `count`. The migration runs once, when a build first meets the data; when an older build runs on
+  /// the data after it (someone opened an older copy for a while), it takes the same records in and leaves them again,
+  /// and live sync applies again the sets that build didn't know when this one comes back
+  /// (`LiveSyncLedger.applyLearnedAgain`, `LiveMetaRecord.learned`).
+  /// Rule: a migration that calls `applyLearnedRecords` adds its keys at the end here, in the same change (`make lint`,
+  /// rule 21). Never reorder or remove one: a stored count names the sets before it.
+  public static let learnedRecordSets: [String] = [
+    tweakRecordKeys,          // v8-tweaks
+    commandRecordKeys,        // v9-command-settings
+    tipsRecordKeys,           // v9-tips
+    bookmarkRecordKeys,       // v16-bookmark-sync
+    extensionRecordKeys,      // v22-extension-sync
+    drawnSymbolRecordKeys,    // v28-drawn-symbols
+    remapRecordKeys,          // v30-remap-saved
+    siteSearchRecordKeys,     // v31-site-search-sync
+    pageProfileRecordKeys,    // v34-page-profile
+  ]
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")
