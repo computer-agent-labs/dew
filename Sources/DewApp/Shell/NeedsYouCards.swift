@@ -1005,6 +1005,7 @@ final class CornerAgentBox: NSView, CornerPart {
           self?.go { self?.permissions?.answer(question, allow: false) }
         },
       ]
+      notice = AgentPermissionModalView.signerText(question.agent)
       text = AgentSwitchModalView.text
     default:
       break

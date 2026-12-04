@@ -51,7 +51,7 @@ public struct AccountDataFolders: Sendable {
   /// goes inside a folder older builds keep (`Accounts/`, as `DataFormatMarker` does) or is listed here.
   /// - The profile lock, the session token (automated runs and dev copies) and the Mac's settings (`--settings-in-profile`).
   /// - `dew` command line control, which is the Mac's whoever is signed in: the answers given to agents
-  ///   (`agent-grants.json`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
+  ///   (`agent-grants.json`, with its seal: `AgentGrantStore.sealFileNames`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
   ///   settings (`agent-backups/`), the commands' catalogue for `dew mcp` while Dew is closed (`dew-catalogue.json`) and
   ///   the socket (`dew.sock`). Unlisted, every launch swept them into `Left over/`, and "Always allow" answers were gone
   ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
@@ -63,9 +63,10 @@ public struct AccountDataFolders: Sendable {
   ///   folders must stay where Continue looks for them.
   public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
-                                                 DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
                                                  DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName,
-                                                 AnalyticsClient.queueFileName] + agentItemNames)
+                                                 AnalyticsClient.queueFileName, DewAgentGuide.skillCopyFolder,
+                                                 DewAgentGuide.agentBackupsFolder] + agentItemNames)
+    .union(AgentGrantStore.sealFileNames)
   /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`, `AgentNoProject.folderName`), by name:
   /// a build without them still leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json", "Agent Chats"]

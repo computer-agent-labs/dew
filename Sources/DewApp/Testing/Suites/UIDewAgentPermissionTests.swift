@@ -125,13 +125,14 @@ extension UISuites {
       let first = try await question("the first read")
       ctx.expectEqual(first.site, site, "about the page's site")
       ctx.expectEqual(first.agent.key, key, "for the caller the app found")
-      // Dew itself is the caller: an ad hoc build (a test Mac's) is known by where it is, and the card says it isn't
-      // signed; a build a team signed says nothing about its signature.
+      // Dew itself is the caller: an ad hoc build (a test Mac's) is known by where it is, and the card says Dew can't tell
+      // who made it; a build a team signed says nothing about who made it.
       let says = AgentPermissionModalView.text(first)
       if key.hasPrefix("app:/") {
-        ctx.expect(says.hasPrefix("This app isn't signed.\n\n"), "an unsigned app's card says so", says)
+        ctx.expect(says.hasPrefix(AgentPermissionModalView.unknownMakerText + "\n\n"), "an unsigned app's card says so", says)
+        ctx.expectEqual(AgentPermissionModalView.unknownMakerText, "Dew can't tell who made this app.", "in words anyone reads")
       } else {
-        ctx.expect(!says.contains("isn't signed"), "a signed app's card says nothing about it", says)
+        ctx.expect(!says.contains("who made"), "a signed app's card says nothing about it", says)
       }
       ctx.expectEqual(NSApp.isActive, wasActive, "asking doesn't bring Dew forward")
       ctx.capture(w, "agent permission question")
@@ -170,14 +171,14 @@ extension UISuites {
       ctx.expectEqual(await shell.run(["click", "5,5", "--tab", id]).status, 0, "and input")
       ctx.expect(!permissions.hasOpenQuestion, "without asking")
 
-      // 4. An agent: a shell run as claude (`argv[0]`) is Claude Code to the parent walk, a session of its own. Nobody answers: exit 8,
-      // and the question stays; a late Always holds, in its next session too.
+      // 4. An agent: a script named claude that an interpreter runs is Claude Code to the parent walk, a session of its own,
+      // known by where the script is (no team signed it: Dew can't confirm it's Claude Code). Nobody answers: exit 8, and
+      // the question stays; a late Always holds, in its next session too.
       let agentFolder = scratch.appendingPathComponent("agent", isDirectory: true)
       try FileManager.default.createDirectory(at: agentFolder, withIntermediateDirectories: true)
-      let claude = agentFolder.appendingPathComponent("claude")
-      // A link, not a copy: macOS kills a copied /bin/sh (its signature is the system's).
-      try FileManager.default.createSymbolicLink(at: claude, withDestinationURL: URL(fileURLWithPath: "/bin/sh"))
-      let agentKey = "claude-code"
+      let claude = try DewShell.scriptShell(named: "claude", in: agentFolder)
+      let agentKey = try ctx.unwrap(KnownAgent.key(ofCommand: "claude-code", place: claude.script.resolvingSymlinksInPath().path),
+                                    "Claude Code's key at the script's place")
       store.removeAll(agentKey: agentKey)
       ctx.onCleanup { store.removeAll(agentKey: agentKey) }
       // Its sessions end with the test, their threads in Agents archived.
@@ -188,9 +189,14 @@ extension UISuites {
       shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
       running = read()
       let agentQuestion = try await question("Claude Code")
-      ctx.expectEqual(agentQuestion.agent.key, agentKey, "the caller is Claude Code")
+      ctx.expectEqual(agentQuestion.agent.key, agentKey, "the caller is Claude Code, known by its script's place")
       ctx.expectEqual(agentQuestion.agent.name, "Claude Code", "by name")
       ctx.expectEqual(agentQuestion.agent.sessionKind, .own, "its own process is the session")
+      ctx.expect(agentQuestion.agent.isUnverifiedAgent, "not signed by Claude Code's team")
+      ctx.expect(!agentQuestion.allowsEverySite, "so it isn't offered every site")
+      let agentSays = AgentPermissionModalView.text(agentQuestion)
+      ctx.expect(agentSays.hasPrefix("Dew can't confirm this is Claude Code: it runs from "), "and its card says so", agentSays)
+      ctx.capture(w, "agent permission unconfirmed agent")
       ran = await running.value
       ctx.expectEqual(ran.status, DewCommands.unansweredCode, "unanswered: exit \(DewCommands.unansweredCode)")
       ctx.expect(ran.stderr.contains("haven't answered"), "and says so", ran.stderr)
@@ -211,7 +217,8 @@ extension UISuites {
       try await press("Don't allow")
       ctx.expectEqual(await running.value.status, DewCommands.notAllowedCode, "asked again, and refused")
 
-      // 6. Every site: chosen on the question, another site doesn't ask; removing it in Settings asks again.
+      // 6. Every site, for a caller it's offered to (the app, Dew itself here): chosen on the question, another site doesn't
+      // ask; removing it in Settings asks again.
       let file = scratch.appendingPathComponent("every-site.html")
       try Data("<title>Every site</title><p>files</p>".utf8).write(to: file)
       // In the person's workspace: a page in an agent run's own thread in Agents is that run's alone, and the next
@@ -220,7 +227,8 @@ extension UISuites {
       try ctx.require(fileOpened.status == 0, "dew open a file", fileOpened.stderr)
       let fileID = try ctx.unwrap((fileOpened.json as? [String: Any])?["id"] as? String, "the file page's id")
       shell.end()
-      shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
+      shell = try DewShell(tool: tool, profile: profile, folder: scratch)
+      let everyKey = key
       running = read()
       _ = try await question("before every site")
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this session", in: w) != nil, "this site, this session, first")
@@ -235,16 +243,16 @@ extension UISuites {
       let pastLast = E2EViewFrames.frame("agentPermission.scope", in: w) != nil ? 3 : 7
       ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", pastLast)),
                  "no Allow once for every site: its list has this session, a line and Always allow every site")
-      ctx.expect(!store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "choosing Every site grants nothing by itself")
+      ctx.expect(!store.grants.contains { $0.agentKey == everyKey && $0.everySite }, "choosing Every site grants nothing by itself")
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow every site", in: w) != nil, "the main button says every site")
       ctx.capture(w, "agent permission every site")
       // Its buttons say every site.
       try await press("Always allow every site")
       ctx.expectEqual(await running.value.status, 0, "allowed on every site")
-      ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "kept as every site")
+      ctx.expect(store.grants.contains { $0.agentKey == everyKey && $0.everySite }, "kept as every site")
       ctx.expectEqual(await shell.run(["text", "--tab", fileID]).status, 0, "another site")
       ctx.expect(!permissions.hasOpenQuestion, "without asking")
-      // Another agent's answers beside Claude Code's (put there for the test), so the page shows two agents. Choosing
+      // Another agent's answers beside the app's (put there for the test), so the page shows two agents. Choosing
       // Codex in the menu narrows the list to its answers, and the button then takes away all of Codex's, and no more.
       let otherKey = "codex"
       ctx.onCleanup { store.removeAll(agentKey: otherKey) }
@@ -271,15 +279,15 @@ extension UISuites {
       }
       try await click("preferences.menuCell.agentAccess.\(otherKey)", "Codex in the menu", in: popover)
       try await ctx.waitUntil("only Codex's answers", timeout: 3) {
-        E2EViewFrames.frame("preferences.row.agentGrant.\(agentKey).everySite", in: w) == nil
+        E2EViewFrames.frame("preferences.row.agentGrant.\(everyKey).everySite", in: w) == nil
           && E2EViewFrames.frame("preferences.row.agentGrant.\(otherKey).github.com", in: w) != nil
       }
       ctx.capture(w, "agent access codex")
       try await click("preferences.button.agentAccess.remove", "Remove Codex's answers")
       try await ctx.waitUntil("Codex's answers went", timeout: 3) { !store.grants.contains { $0.agentKey == otherKey } }
-      ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "Claude Code's answer stays")
-      try await pickAndRemove("agentGrant.\(agentKey).everySite", "every site")
-      try await ctx.waitUntil("every site went", timeout: 3) { !store.grants.contains { $0.agentKey == agentKey && $0.everySite } }
+      ctx.expect(store.grants.contains { $0.agentKey == everyKey && $0.everySite }, "the app's answer stays")
+      try await pickAndRemove("agentGrant.\(everyKey).everySite", "every site")
+      try await ctx.waitUntil("every site went", timeout: 3) { !store.grants.contains { $0.agentKey == everyKey && $0.everySite } }
       env.modals.dismiss()
       let fileRead = Task { @MainActor [shell] in await shell.run(["text", "--tab", fileID]).status }
       let again = try await question("after removing every site")
@@ -751,10 +759,10 @@ extension UISuites {
       let says = AgentPermissionModalView.text(question)
       if question.agent.signer == .unverified {
         ctx.expectEqual(question.agent.key, "app:" + fake.path, "an unsigned app is known by where it is")
-        ctx.expect(says.hasPrefix("This app isn't signed.\n\n"), "the card says so, and not where it is", says)
+        ctx.expect(says.hasPrefix(AgentPermissionModalView.unknownMakerText + "\n\n"), "the card says so, and not where it is", says)
         ctx.capture(w, "agent permission unsigned copy")
       } else {
-        ctx.expect(!says.contains("isn't signed"), "signed by this build's team: the card doesn't say", says)
+        ctx.expect(!says.contains("who made"), "signed by this build's team: the card doesn't say", says)
         ctx.capture(w, "agent permission signed copy")
       }
       // Always, for the copy: its own answer, beside the real app's.
@@ -786,16 +794,33 @@ final class DewShell {
   private let folder: URL
   private var count = 0
 
-  /// `shell`: the shell to run (a link named `claude` makes the caller Claude Code, as the parent walk sees it).
-  init(tool: URL, profile: String, folder: URL, shell: URL = URL(fileURLWithPath: "/bin/sh")) throws {
+  /// `shell`: the shell to run (`scriptShell`: a script named `claude` makes the caller Claude Code, as the parent walk
+  /// sees it).
+  convenience init(tool: URL, profile: String, folder: URL, shell: URL = URL(fileURLWithPath: "/bin/sh")) throws {
+    try self.init(tool: tool, profile: profile, folder: folder, shell: (shell, ["-s"]))
+  }
+
+  convenience init(tool: URL, profile: String, folder: URL, shell script: (interpreter: URL, script: URL)) throws {
+    try self.init(tool: tool, profile: profile, folder: folder, shell: (script.interpreter, [script.script.path]))
+  }
+
+  private init(tool: URL, profile: String, folder: URL, shell: (URL, [String])) throws {
     self.tool = tool; self.profile = profile; self.folder = folder
-    process.executableURL = shell
-    process.arguments = ["-s"]
+    process.executableURL = shell.0
+    process.arguments = shell.1
     process.standardInput = input
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     process.currentDirectoryURL = folder
     try process.run()
+  }
+
+  /// A shell that's a script named `name`, run by an interpreter (perl), as an npm install's agent is run by node: each
+  /// line it reads, `/bin/sh` runs.
+  static func scriptShell(named name: String, in folder: URL) throws -> (interpreter: URL, script: URL) {
+    let script = folder.appendingPathComponent(name)
+    try Data("$| = 1;\nwhile (my $line = <STDIN>) { system('/bin/sh', '-c', $line); }\n".utf8).write(to: script)
+    return (URL(fileURLWithPath: "/usr/bin/perl"), script)
   }
 
   static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }

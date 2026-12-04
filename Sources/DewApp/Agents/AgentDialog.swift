@@ -71,16 +71,29 @@ enum AgentPermissionModalView {
 
   /// What "this session" is for this caller, said only where it isn't what anyone would guess.
   static func sessionText(_ agent: AgentIdentity) -> String? {
-    guard !agent.isUpdatedApp, !agent.sessionIsShortcutRun, agent.sessionKind == .own, agent.kind == .unknown else { return nil }
+    guard !agent.isUpdated, !agent.sessionIsShortcutRun, agent.sessionKind == .own, agent.kind == .unknown else { return nil }
     return "Lasts while this \(agent.name) process runs."
   }
 
-  /// For an app that isn't signed, or only ad hoc: that it isn't signed. For an updated app: why Dew can't check it. Nil
-  /// for a developer's app, macOS's own and agents.
+  /// For an app that isn't signed, or only ad hoc: that Dew can't tell who made it. For an updated app or agent: why Dew
+  /// can't check it. For an agent found by a name Dew can't confirm (`AgentIdentity.isUnverifiedAgent`): where it runs
+  /// from, or who made it (its signer, with the team id a look-alike name can't copy). Nil for a developer's app, macOS's own and agents Dew knows by their signature.
   static func signerText(_ agent: AgentIdentity) -> String? {
-    if agent.isUpdatedApp { return "\(agent.name) changed since it opened, so Dew can't check who made it." }
-    return agent.isUnsignedApp ? "This app isn't signed." : nil
+    if agent.isUpdated { return "\(agent.name) changed since it opened, so Dew can't check who made it." }
+    if agent.isUnverifiedAgent {
+      let unconfirmed = "Dew can't confirm this is \(agent.name)"
+      if let place = agent.commandPlace { return "\(unconfirmed): it runs from \(place)." }
+      if case .developer(let team, _, let name)? = agent.signer {
+        let maker = name.map(AgentIdentity.shown(name:)).flatMap { $0.isEmpty ? nil : "\($0) (\(team))" } ?? team
+        return "\(unconfirmed): it was made by \(maker)."
+      }
+      return unconfirmed + "."
+    }
+    return agent.isUnsignedApp ? Self.unknownMakerText : nil
   }
+
+  /// An app that isn't signed, said on its card.
+  static let unknownMakerText = "Dew can't tell who made this app."
 
   /// What a password manager's own pages let an agent see, said on their card.
   static let passwordManagerText = "This is your password manager: the agent could see your logins."
@@ -268,7 +281,7 @@ enum AgentDialogs {
       PromptCard.Button(title: "Not now", role: .cancelAction) { answer(false) },
     ]
     card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
-              title: AgentSwitchQuestion.title(question.agent), notice: nil, text: AgentSwitchModalView.text, list: nil, buttons: buttons,
+              title: AgentSwitchQuestion.title(question.agent), notice: AgentPermissionModalView.signerText(question.agent), text: AgentSwitchModalView.text, list: nil, buttons: buttons,
               footnote: nil, extra: nil)
     return card
   }

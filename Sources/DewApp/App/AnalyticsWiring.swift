@@ -79,6 +79,6 @@ extension AgentIdentity {
   /// The caller for `agent_active_day`: a known agent's key without who signed it ("claude-code", "cursor"), else its
   /// kind ("app", "unknown"). Never a program's name, id or path.
   var analyticsName: String {
-    kind == .agent ? String(key.split(separator: "@").first ?? "agent") : kind.rawValue
+    kind == .agent ? KnownAgent.agentKey(of: key) ?? String(key.split(separator: "@").first ?? "agent") : kind.rawValue
   }
 }

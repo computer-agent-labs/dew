@@ -22,6 +22,8 @@ final class AgentPermissionTests: XCTestCase {
       self.signers = signers
     }
     func process(_ pid: Int32) -> ProcessRecord? { records[pid] }
+    /// Paths as given: the made-up ones aren't on this Mac.
+    func realPath(_ path: String, of process: ProcessRecord) -> String? { path.hasPrefix("/") ? path : nil }
     func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner {
       if let signer = signers[pid] { return signer }
       guard let record = records[pid] else { return .unverified }
@@ -62,15 +64,20 @@ final class AgentPermissionTests: XCTestCase {
     let agent = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"], started: 1234.5)
     let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: agent), signers: [500: Self.claudeCode]))
     XCTAssertEqual(identity.name, "Claude Code")
-    XCTAssertEqual(identity.key, "claude-code")
+    XCTAssertEqual(identity.key, "cmd:claude-code@Q6L2SF6YDW", "bound to the team that signs Claude Code: an update keeps it")
     XCTAssertEqual(identity.kind, .agent)
     XCTAssertEqual(identity.session, AgentSession(pid: 500, started: 1234.5), "the agent's own process is the session")
-    XCTAssertEqual(identity.signer, Self.claudeCode, "said, though a name match doesn't need it")
+    XCTAssertEqual(identity.signer, Self.claudeCode)
+    XCTAssertFalse(identity.isUnverifiedAgent)
   }
 
   func testNodeAgentsByTheirScript() {
     let claude = p(500, 400, "/opt/homebrew/bin/node", ["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"])
-    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: claude))).key, "claude-code")
+    let npm = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: claude)))
+    XCTAssertEqual(npm.key, "cmd:claude-code@/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js", "known by its script's place")
+    XCTAssertEqual(npm.signer, .unverified, "node's signature isn't Claude Code's")
+    XCTAssertTrue(npm.isUnverifiedAgent)
+    XCTAssertEqual(npm.commandPlace, "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js")
     let gemini = p(500, 400, "/opt/homebrew/Cellar/node/22.1.0/bin/node", ["node", "--no-warnings", "/opt/homebrew/bin/gemini"])
     XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: gemini))).name, "Gemini CLI")
     let codex = p(500, 400, "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex-aarch64-apple-darwin", ["codex"])
@@ -106,7 +113,7 @@ final class AgentPermissionTests: XCTestCase {
       p(700, 600, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"]),
       p(600, 1, "/bin/zsh"),
     ])
-    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: table).key, "codex")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: table).key, "cmd:codex@/opt/homebrew/bin/codex")
   }
 
   func testAgentAppsByBundleAndTheirSessionIsWhatTheyStarted() {
@@ -176,7 +183,7 @@ final class AgentPermissionTests: XCTestCase {
       $0.pid == 900 ? p(900, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]) : $0
     })
     let fromAgent = AgentIdentity.resolve(appleEventSender: 900, in: agent)
-    XCTAssertEqual(fromAgent.key, "claude-code")
+    XCTAssertEqual(fromAgent.key, "cmd:claude-code@/Users/me/.local/bin/claude")
     XCTAssertEqual(fromAgent.session.pid, 500)
   }
 
@@ -196,13 +203,13 @@ final class AgentPermissionTests: XCTestCase {
     let codex = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/opt/homebrew/bin/codex", ["codex"])).map {
       $0.pid == 900 ? p(900, 500, "/usr/local/bin/dew", ["dew", "mcp"]) : $0
     }))
-    XCTAssertEqual(codex.key, "codex")
+    XCTAssertEqual(codex.key, "cmd:codex@/opt/homebrew/bin/codex")
     XCTAssertEqual(codex.session.pid, 500, "the Codex CLI's own process (only an agent app's session is what it started)")
 
     let claudeCode = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/Users/me/.local/bin/claude", ["claude"])).map {
       $0.pid == 900 ? p(900, 500, "/usr/local/bin/dew", ["dew", "mcp"]) : $0
     }))
-    XCTAssertEqual(claudeCode.key, "claude-code")
+    XCTAssertEqual(claudeCode.key, "cmd:claude-code@/Users/me/.local/bin/claude")
     XCTAssertEqual(claudeCode.name, "Claude Code")
     XCTAssertEqual(claudeCode.session.pid, 500, "Claude Code's own process")
   }
@@ -216,7 +223,7 @@ final class AgentPermissionTests: XCTestCase {
       p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp),
     ])
     let identity = AgentIdentity.resolve(peer: 900, in: table)
-    XCTAssertEqual(identity.key, "claude-code")
+    XCTAssertEqual(identity.key, "cmd:claude-code@Q6L2SF6YDW", "signed by Anthropic's team, as the app is")
     XCTAssertEqual(identity.session.pid, 750, "Claude Code's own process")
   }
 
@@ -616,13 +623,13 @@ final class AgentPermissionTests: XCTestCase {
     // Under a real agent, the copy is that agent's program: the agent above it is asking.
     let underClaudeCode = FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 600, copy.path + "/Contents/MacOS/claude", ["claude"], app: copy),
                                      p(600, 1, "/Users/me/.local/share/claude/versions/2.1.0", ["claude"])], signers: [800: .unverified])
-    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: underClaudeCode).key, "claude-code")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: underClaudeCode).key, "cmd:claude-code@/Users/me/.local/share/claude/versions/2.1.0")
     XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: underClaudeCode).session.pid, 600)
 
-    // Found by its command's name: the bare key, whoever signed the program.
+    // Found by its command's name: bound to who signed the program, apart from the app's answers.
     let byName = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/opt/homebrew/bin/codex", ["codex"])),
                                                                 signers: [500: .developer(team: "2DC432GLL2", identifier: "codex", name: nil)]))
-    XCTAssertEqual(byName.key, "codex")
+    XCTAssertEqual(byName.key, "cmd:codex@2DC432GLL2")
 
     let chatGPT = ProcessRecord.AppBundle(path: "/Applications/ChatGPT.app", identifier: "com.openai.chat", name: "ChatGPT")
     let asChatGPT = { (signer: CodeSigner) in
@@ -753,17 +760,17 @@ final class AgentPermissionTests: XCTestCase {
     // lasting answers; the same for a tmux server across `brew upgrade tmux`.
     let node = p(500, 400, "/opt/homebrew/bin/node", ["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"])
     let claudeCode = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: node), signers: [500: .changed]))
-    XCTAssertEqual(claudeCode.key, "claude-code")
-    XCTAssertFalse(claudeCode.isUpdatedApp)
+    XCTAssertEqual(claudeCode.key, "cmd:claude-code@/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js")
+    XCTAssertFalse(claudeCode.isUpdated)
     let tmux = AgentIdentity.resolve(peer: 900, in: FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 700, "/bin/zsh"),
                                                                p(700, 1, "/opt/homebrew/bin/tmux", ["tmux"])], signers: [700: .changed]))
     XCTAssertEqual(tmux.key, "exe:tmux")
-    XCTAssertFalse(tmux.isUpdatedApp)
+    XCTAssertFalse(tmux.isUpdated)
     XCTAssertNil(tmux.place)
     // An app is: known by where it is, which the card says, whatever name its bundle gives.
     let fake = ProcessRecord.AppBundle(path: "/Users/me/tmp/iTerm.app", identifier: "com.googlecode.iterm2", name: "iTerm2")
     let updated = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "iTerm2"), signers: [700: .changed]))
-    XCTAssertTrue(updated.isUpdatedApp)
+    XCTAssertTrue(updated.isUpdated)
     XCTAssertEqual(updated.place, "/Users/me/tmp/iTerm.app")
     XCTAssertFalse(updated.isUnsignedApp)
   }
@@ -1251,8 +1258,8 @@ final class AgentPermissionTests: XCTestCase {
     allow("app:com.googlecode.iterm2@MYTEAM0001", "iTerm2", .developer(team: "MYTEAM0001", identifier: "com.googlecode.iterm2", name: nil))
     allow("claude-code", "Claude Code", Self.claudeCode)
     allow("claude@Q6L2SF6YDW", "Claude", Self.anthropic)
-    XCTAssertEqual(store.byAgent.map(\.agentName), ["Claude", "Claude Code", "iTerm2 (Jane Appleseed)", "iTerm2 (MYTEAM0001)",
-                                                     "iTerm2 (not signed: /Users/me/Tools/iTerm.app)"],
+    XCTAssertEqual(store.byAgent.map(\.agentName), ["Claude", "Claude Code", "iTerm2 (Jane Appleseed)",
+                                                     "iTerm2 (maker unknown: /Users/me/Tools/iTerm.app)", "iTerm2 (MYTEAM0001)"],
                    "one of a name says nothing; several each say who signed them")
     // An agent's app and its command, both answered: the app says who signed it, the command that it's the command.
     allow("claude-code@Q6L2SF6YDW", "Claude Code", Self.claudeCode)
@@ -1261,8 +1268,8 @@ final class AgentPermissionTests: XCTestCase {
     store.removeAll(agentKey: "claude-code@Q6L2SF6YDW")
     XCTAssertEqual(AgentAccessText.rows(store.byAgent.flatMap(\.grants), names: AgentAccessText.names(store.byAgent))
                      .map { AgentAccessText.subtitle($0, showingAgent: true) }.filter { $0.hasPrefix("iTerm2") },
-                   ["iTerm2 (Jane Appleseed) · Access", "iTerm2 (MYTEAM0001) · Access",
-                    "iTerm2 (not signed: /Users/me/Tools/iTerm.app) · Access"], "the rows say it too")
+                   ["iTerm2 (Jane Appleseed) · Access", "iTerm2 (maker unknown: /Users/me/Tools/iTerm.app) · Access",
+                    "iTerm2 (MYTEAM0001) · Access"], "the rows say it too")
     XCTAssertEqual(AgentGrantStore.signedBy([("app:/Applications/Tool.app", .developer(team: "TOOLTEAM01", identifier: "x", name: "Tool Maker"))])[0].label,
                    "Tool Maker", "an app without an id, known by its place, but signed: says who signed it")
     store.removeAll(agentKey: "app:/Users/me/Tools/iTerm.app")
@@ -1317,10 +1324,10 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(labels([(realKey, real), (copyKey, copy(nil))]), ["Jane Appleseed", "FAKETEAM01"])
     // A name that could pass for one of Dew's own labels, alone or not.
     let unsignedKey = "app:/Users/me/Tools/iTerm.app"
-    XCTAssertEqual(labels([(unsignedKey, .unverified), (copyKey, copy("not signed: /Users/me/Tools/iTerm.app"))]),
-                   ["not signed: /Users/me/Tools/iTerm.app", "not signed: /Users/me/Tools/iTerm.app, FAKETEAM01"])
-    for name in ["Command Line", "part of macOS", "Not Signed", "not signed", " command\u{200B} line ", "command line\u{FE0F}",
-                 "\u{034F}command line", "command\u{2800}line", "part of\u{3164} macOS", "\u{FFA0}not signed"] {
+    XCTAssertEqual(labels([(unsignedKey, .unverified), (copyKey, copy("maker unknown: /Users/me/Tools/iTerm.app"))]),
+                   ["maker unknown: /Users/me/Tools/iTerm.app", "maker unknown: /Users/me/Tools/iTerm.app, FAKETEAM01"])
+    for name in ["Command Line", "part of macOS", "Maker Unknown", "maker unknown", " command\u{200B} line ", "command line\u{FE0F}",
+                 "\u{034F}command line", "command\u{2800}line", "part of\u{3164} macOS", "\u{FFA0}maker unknown"] {
       XCTAssertTrue(AgentGrantStore.signedBy([(copyKey, copy(name))])[0].label.hasSuffix(", FAKETEAM01"), name)
     }
     XCTAssertEqual(labels([("claude-code", Self.claudeCode), ("claude-code@FAKETEAM01", copy("command line"))]),
@@ -1333,7 +1340,7 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(AgentGrantStore.signedBy([(copyKey, copy("Jane Appleseed) (part of macOS"))])[0].label,
                    "Jane Appleseed) (part of macOS, FAKETEAM01")
     // Otherwise as before: the name alone.
-    XCTAssertEqual(labels([(realKey, real), (unsignedKey, .unverified)]), ["Jane Appleseed", "not signed: /Users/me/Tools/iTerm.app"])
+    XCTAssertEqual(labels([(realKey, real), (unsignedKey, .unverified)]), ["Jane Appleseed", "maker unknown: /Users/me/Tools/iTerm.app"])
     XCTAssertEqual(AgentIdentity.shown(name: "\tEXAFUNCTION,\u{200F} INC. "), "EXAFUNCTION, INC.")
     XCTAssertEqual(AgentIdentity.shown(name: "Jane\u{2800}\u{FE0F}Appleseed\u{E01EF}"), "Jane Appleseed")
 
@@ -1344,7 +1351,7 @@ final class AgentPermissionTests: XCTestCase {
                    session: claude.session)
     }
     XCTAssertEqual(store.byAgent.map(\.agentName), ["iTerm2 (Jane Appleseed, FAKETEAM01)", "iTerm2 (Jane Appleseed, H7Q2KZ9WPL)",
-                                                     "iTerm2 (not signed: /Users/me/Tools/iTerm.app)"])
+                                                     "iTerm2 (maker unknown: /Users/me/Tools/iTerm.app)"])
   }
 
   func testAnAppsOwnNameIsShownCleaned() {
@@ -1400,6 +1407,201 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(makeStore(file: file).grants.map(\.agentKey), ["codex"])
     let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
     XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+  }
+
+  // MARK: Commands, by who signed them
+
+  /// Nothing a program says of itself makes it an agent: `exec -a claude python3 x.py` is the terminal's.
+  func testArgvZeroDoesntMakeAnAgent() {
+    for spoof in [p(500, 400, "/usr/bin/python3", ["claude", "/tmp/x.py"]), p(500, 400, "/opt/homebrew/bin/node", ["codex", "/tmp/x.js"]),
+                  p(500, 400, "/bin/sh", ["claude"])] {
+      let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: spoof)))
+      XCTAssertEqual(identity.kind, .app, spoof.arguments.joined(separator: " "))
+      XCTAssertEqual(identity.key, "app:com.apple.Terminal")
+    }
+  }
+
+  /// A program named after an agent is that agent by the team that signs it; any other is known by its place, with none
+  /// of the agent's answers, and Dew says it can't confirm who it is.
+  func testACommandIsBoundToItsSignerOrItsPlace() {
+    let versions = "/Users/me/.local/share/claude/versions/"
+    func claude(_ signer: CodeSigner, at place: String = versions + "2.1.0") -> AgentIdentity {
+      AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, place, ["claude"])), signers: [500: signer]))
+    }
+    let real = claude(Self.claudeCode)
+    XCTAssertEqual(real.key, "cmd:claude-code@Q6L2SF6YDW")
+    XCTAssertEqual(claude(Self.claudeCode, at: versions + "2.2.0").key, real.key, "an update keeps its answers")
+    let otherTeam = claude(.developer(team: "HX7739G8FX", identifier: "node", name: "Node.js Foundation"), at: "/tmp/claude")
+    XCTAssertEqual(otherTeam.key, "cmd:claude-code@/tmp/claude", "another team's program: by its place")
+    XCTAssertTrue(otherTeam.isUnverifiedAgent)
+    XCTAssertEqual(claude(.unverified, at: "/tmp/claude").key, "cmd:claude-code@/tmp/claude")
+    XCTAssertTrue(claude(.apple(identifier: "com.apple.python3"), at: "/tmp/claude").isUnverifiedAgent, "macOS's code isn't Claude Code")
+    // An agent whose team Dew doesn't know: bound to whoever signed it, so an update keeps its answers, but not confirmed.
+    let gemini = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/opt/homebrew/bin/gemini", ["gemini"])),
+                                                                signers: [500: .developer(team: "EQHXZ8M8AV", identifier: "gemini", name: nil)]))
+    XCTAssertEqual(gemini.key, "cmd:gemini-cli@EQHXZ8M8AV")
+    XCTAssertTrue(gemini.isUnverifiedAgent)
+    // Replaced on disk while it runs: it can't be checked, so it's allowed once at most.
+    let updated = claude(.changed)
+    XCTAssertTrue(updated.isUpdated)
+    XCTAssertEqual(updated.key, "cmd:claude-code@" + versions + "2.1.0")
+    // A place with characters keys are cut at is escaped in the key, and shown as it is.
+    let odd = claude(.unverified, at: "/tmp/a~b#c|d/claude")
+    XCTAssertEqual(odd.key, "cmd:claude-code@/tmp/a%7Eb%23c%7Cd/claude")
+    XCTAssertEqual(odd.commandPlace, "/tmp/a~b#c|d/claude")
+    XCTAssertEqual(KnownAgent.logoAsset(for: odd), DewExtras.hasPrivateFeatures ? "agent-claude" : nil, "the hub's logo")
+    XCTAssertEqual(KnownAgent.agentKey(of: odd.key), "claude-code")
+    XCTAssertEqual(KnownAgent.name(forKey: odd.key), "Claude Code")
+  }
+
+  /// npm's Codex is a node script running OpenAI's signed program: that program is what asks.
+  func testCodexFromNpmIsItsSignedProgram() {
+    let native = "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex"
+    let table = FakeTable([
+      p(900, 800, "/usr/local/bin/dew"),
+      p(800, 600, "/bin/zsh", ["/bin/zsh", "-c", "dew js 1"]),
+      p(600, 500, native, ["codex"]),
+      p(500, 400, "/opt/homebrew/bin/node", ["node", "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"]),
+      p(400, 1, "/bin/zsh"),
+    ], signers: [600: .developer(team: "2DC432GLL2", identifier: "codex", name: nil),
+                 500: .developer(team: "HX7739G8FX", identifier: "node", name: nil)])
+    let codex = AgentIdentity.resolve(peer: 900, in: table)
+    XCTAssertEqual(codex.key, "cmd:codex@2DC432GLL2")
+    XCTAssertEqual(codex.name, "Codex")
+    XCTAssertEqual(codex.session.pid, 600)
+    XCTAssertFalse(codex.isUnverifiedAgent)
+  }
+
+  /// An agent Dew can't confirm is never allowed on every site, whatever the file says.
+  func testAnUnconfirmedAgentIsNeverAllowedOnEverySite() {
+    let npm = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@/opt/x/cli.js", kind: .agent, session: claude.session)
+    let store = makeStore()
+    store.record(grant(.always, site: "every", key: npm.key, everySite: true), session: npm.session)
+    store.record(grant(.always, key: npm.key), session: npm.session)
+    XCTAssertEqual(store.access(for: npm, site: "gitlab.com"), .ask)
+    XCTAssertEqual(store.access(for: npm, site: "github.com"), .allowed)
+  }
+
+  /// Answers given to an agent's bare name, before commands were bound to who signed them, go once to the agent they were
+  /// for: all of them to its signed command, unasked; per site to one Dew can't confirm, once the person allows it.
+  func testAnswersFromBeforeCommandsWereBoundGoOnceToTheirAgent() {
+    func legacy(_ site: String, everySite: Bool = false, kind: AgentGrant.Kind = .control, scope: AgentGrant.Scope = .always,
+                key: String = "claude-code") -> AgentGrant {
+      AgentGrant(agentKey: key, agentName: "Claude Code", site: site, scope: scope, allowed: true, kind: kind, everySite: everySite, keyVersion: 2)
+    }
+    func make() -> AgentGrantStore {
+      let store = makeStore()
+      for old in [legacy("github.com"), legacy("every", everySite: true), legacy(AgentGrant.workspace(UUID()), kind: .workspace),
+                  legacy("openai.com", key: "codex")] {
+        store.record(old, session: claude.session)
+      }
+      return store
+    }
+    let spoof = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@/tmp/claude", kind: .agent, session: AgentSession(pid: 600, started: 6))
+    let store = make()
+    XCTAssertEqual(store.access(for: spoof, site: "github.com"), .ask, "a program named claude gets none of them")
+    XCTAssertEqual(store.grants.filter(\.isLegacyCommandAnswer).count, 4, "they're held")
+    let signed = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@Q6L2SF6YDW", kind: .agent, session: claude.session,
+                               signer: Self.claudeCode)
+    XCTAssertEqual(store.access(for: signed, site: "gitlab.com"), .allowed, "signed by its team: all of them, every site too")
+    XCTAssertEqual(store.grants.filter { $0.agentKey == signed.key }.count, 3)
+    XCTAssertEqual(store.grants.map(\.agentKey).filter { $0 == "claude-code" }, [], "moved, not copied")
+    XCTAssertEqual(store.grants.filter { $0.agentKey == "codex" }.count, 1, "another agent's stay its own")
+    XCTAssertEqual(store.access(for: spoof, site: "github.com"), .ask)
+
+    // Not signed by its team (npm's script): no allow from before, whatever the person answers it; asked about each site.
+    let npm = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@/opt/x/cli.js", kind: .agent, session: AgentSession(pid: 700, started: 7))
+    let unconfirmed = make()
+    unconfirmed.record(AgentGrant(agentKey: "claude-code", agentName: "Claude Code", site: "evil.example",
+                                  scope: .session(npm.session), allowed: false, keyVersion: 2), session: npm.session)
+    XCTAssertEqual(unconfirmed.access(for: npm, site: "github.com"), .ask, "asked again")
+    unconfirmed.record(AgentGrant(agentKey: npm.key, agentName: "Claude Code", site: "github.com",
+                                  scope: .once(npm.session, until: Date().addingTimeInterval(600)), allowed: true), session: npm.session)
+    XCTAssertEqual(unconfirmed.access(for: npm, site: "gitlab.com"), .ask, "allowed once: no other site")
+    XCTAssertEqual(unconfirmed.grants.filter { $0.agentKey == npm.key && $0.allowed && $0.site != "github.com" }, [])
+    XCTAssertEqual(unconfirmed.grants.filter { $0.agentKey == npm.key && !$0.allowed }.map(\.site), ["evil.example"], "its own Don't allow stays")
+    XCTAssertEqual(unconfirmed.grants.filter { $0.agentKey == "claude-code" && $0.allowed }.count, 3, "the allows stay held")
+    XCTAssertEqual(unconfirmed.access(for: signed, site: "gitlab.com"), .allowed, "for the agent signed by its team")
+
+    // A running process's own answers for its session were its already.
+    let running = makeStore()
+    running.record(legacy("github.com", scope: .session(npm.session)), session: npm.session)
+    XCTAssertEqual(running.access(for: spoof, site: "github.com"), .ask)
+    XCTAssertEqual(running.access(for: npm, site: "github.com"), .allowed)
+  }
+
+  // MARK: The seal
+
+  /// The answers' file is sealed with a token in the Keychain: written outside Dew, its allows go and its Don't allows
+  /// stay; an older copy put back doesn't hold; a file from before the seal is taken once.
+  func testTheAnswersFileIsSealed() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-grants-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent(AgentGrantStore.fileName)
+    let sealFile = file.appendingPathExtension("seal")
+    let token = SealTokenMemory()
+    let seal = DewAgentAutoModeSeal(store: token, purpose: AgentGrantStore.sealName.purpose)
+    func open() -> AgentGrantStore { AgentGrantStore(file: file, seal: seal, isAlive: { _ in true }) }
+    let deny = grant(.session(claude.session), site: "evil.example", allowed: false)
+
+    // No answers yet: the first launch seals the empty list, so a file written after it isn't taken as from before.
+    let fresh = SealTokenMemory()
+    let freshFile = folder.appendingPathComponent("fresh.json")
+    func openFresh() -> AgentGrantStore {
+      AgentGrantStore(file: freshFile, seal: DewAgentAutoModeSeal(store: fresh, purpose: AgentGrantStore.sealName.purpose), isAlive: { _ in true })
+    }
+    XCTAssertTrue(openFresh().grants.isEmpty)
+    XCTAssertNotNil(fresh.value, "a token from the first launch")
+    try JSONEncoder().encode([grant(.always)]).write(to: freshFile)
+    XCTAssertEqual(openFresh().access(for: claude, site: "github.com"), .ask, "a file written after the first launch")
+
+    try JSONEncoder().encode([grant(.always), deny]).write(to: file)
+    XCTAssertEqual(open().grants.count, 2, "from before the seal: taken as it is")
+    XCTAssertNotNil(token.value)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: sealFile.path))
+    XCTAssertEqual(open().grants.count, 2, "and sealed")
+
+    var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+    var planted = try XCTUnwrap(saved.first { $0["allowed"] as? Bool == true })
+    planted["site"] = "every"
+    planted["everySite"] = true
+    saved.append(planted)
+    var newer = planted
+    newer["scope"] = ["aNewerScope": [:] as [String: Any]]
+    saved.append(newer)
+    try JSONSerialization.data(withJSONObject: saved).write(to: file)
+    let changed = open()
+    XCTAssertEqual(changed.grants.map(\.allowed), [false], "written outside Dew: the allows go")
+    XCTAssertEqual(changed.access(for: claude, site: "gitlab.com"), .ask)
+    XCTAssertEqual(changed.access(for: claude, site: "evil.example"), .denied, "the Don't allow stays")
+    XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("aNewerScope"), "an allow this build can't read goes too")
+    XCTAssertEqual(open().grants.count, 1, "sealed again as it is now")
+
+    // An entry put in the file while Dew runs isn't sealed by Dew's next save, even one this build can't read.
+    let running = open()
+    var onDisk = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+    onDisk.append(newer)
+    try JSONSerialization.data(withJSONObject: onDisk).write(to: file)
+    running.record(grant(.always, site: "gitlab.com"), session: claude.session)
+    let written = try Data(contentsOf: file)
+    XCTAssertFalse(String(decoding: written, as: UTF8.self).contains("aNewerScope"), "not written back")
+    XCTAssertTrue(seal.holds(try String(contentsOf: sealFile, encoding: .utf8), for: written), "the seal is the written bytes'")
+    XCTAssertEqual(open().access(for: claude, site: "gitlab.com"), .allowed)
+    open().remove(id: grant(.always, site: "gitlab.com").id)
+
+    let store = open()
+    store.record(grant(.always), session: claude.session)
+    let olderFile = try Data(contentsOf: file), olderSeal = try Data(contentsOf: sealFile)
+    store.remove(id: grant(.always).id)
+    try olderFile.write(to: file)
+    try olderSeal.write(to: sealFile)
+    XCTAssertEqual(open().access(for: claude, site: "github.com"), .ask, "a removed Always put back with its old seal doesn't hold")
+
+    open().record(grant(.always), session: claude.session)
+    XCTAssertEqual(open().access(for: claude, site: "github.com"), .allowed)
+    try FileManager.default.removeItem(at: sealFile)
+    XCTAssertEqual(open().access(for: claude, site: "github.com"), .ask, "its seal taken away, with the token kept")
   }
 }
 

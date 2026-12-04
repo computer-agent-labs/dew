@@ -69,9 +69,19 @@ public enum KeptJSONFile {
   public static func saveList<T: Codable>(_ items: [T], to url: URL, encoder: JSONEncoder = JSONEncoder(),
                                           decoder: JSONDecoder = JSONDecoder(), permissions: Int? = nil,
                                           dropping: (JSONValue) -> Bool = { _ in false }) throws {
-    var list = (JSONValue.decode(try encoder.encode(items))?.array) ?? []
-    list += try keptEntries(T.self, at: url, decoder: decoder).filter { !dropping($0) }
-    try write(encoded(.array(list), like: encoder), to: url, permissions: permissions)
+    try writeList(items, keeping: try keptEntries(T.self, at: url, decoder: decoder).filter { !dropping($0) }, to: url,
+                  encoder: encoder, permissions: permissions)
+  }
+
+  /// Writes `items`, then `kept` (entries this build can't read that the caller holds, not the file's now), to `url` as
+  /// a JSON list. Returns the bytes written, for a caller that seals what it wrote and nothing else.
+  @discardableResult
+  public static func writeList<T: Encodable>(_ items: [T], keeping kept: [JSONValue], to url: URL, encoder: JSONEncoder = JSONEncoder(),
+                                             permissions: Int? = nil) throws -> Data {
+    let list = ((JSONValue.decode(try encoder.encode(items))?.array) ?? []) + kept
+    let data = try encoded(.array(list), like: encoder)
+    try write(data, to: url, permissions: permissions)
+    return data
   }
 
   /// The entries of the list at `url` this build can't read (kept by the next save). A file that isn't a list is set

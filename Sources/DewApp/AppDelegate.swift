@@ -2261,7 +2261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let commands = DewCommands(appDelegate: self)
     dewCommands = commands
     let table = LiveProcessTable()
-    let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent(AgentGrantStore.fileName),
+    let grantsSeal = DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: AgentGrantStore.sealName.token),
+                                          purpose: AgentGrantStore.sealName.purpose)
+    let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent(AgentGrantStore.fileName), seal: grantsSeal,
                                 isAlive: { $0.isAlive(in: table) })
     AgentGrantStore.current = store
     // Dew Agent's and outside agents' files: Use your files' folders and logs, attached and sent copies, kept per

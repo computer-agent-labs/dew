@@ -71,14 +71,17 @@ final class AgentQuestion: AgentAsk {
   }
 
   /// Whether an answer may outlive the question ("For this session", "Always", a remembered "Don't allow"): not for a
-  /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor an app updated on disk since it opened, whose
-  /// signature can't be checked (`CodeSigner.changed`), nor a page whose site can't be told.
-  var allowsLastingAnswers: Bool { agent.sessionKind != .none && !agent.isUpdatedApp && site != AgentSite.unloadedPage }
+  /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor an app or agent updated on disk since it
+  /// opened, whose signature can't be checked (`CodeSigner.changed`), nor a page whose site can't be told.
+  var allowsLastingAnswers: Bool { agent.sessionKind != .none && !agent.isUpdated && site != AgentSite.unloadedPage }
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
-  /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`).
-  var allowsEverySite: Bool { allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) }
+  /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`). Nor an agent Dew can't
+  /// confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`): it's asked about each site.
+  var allowsEverySite: Bool {
+    allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) && !agent.isUnverifiedAgent
+  }
 }
 
 /// "Let Claude Code use Dew?": asked while Settings › AI "Allow agents" is off

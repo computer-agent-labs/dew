@@ -19,9 +19,11 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
 
   /// What the person sees: "Claude Code", "Codex", "Terminal", "tmux".
   public var name: String
-  /// The same agent across runs, for grants that last: "claude-code", "claude@Q6L2SF6YDW", "app:com.apple.Terminal",
-  /// "app:com.googlecode.iterm2@ABCDE12345", "app:/Users/me/Tools/Foo.app", "exe:tmux". An app's is its bundle id bound
-  /// to who signed it (`appKey`), and so is an agent's found by its app (`KnownAgent.key(signer:)`).
+  /// The same agent across runs, for grants that last: "cmd:claude-code@Q6L2SF6YDW", "claude@Q6L2SF6YDW",
+  /// "app:com.apple.Terminal", "app:com.googlecode.iterm2@ABCDE12345", "app:/Users/me/Tools/Foo.app", "exe:tmux". An app's
+  /// is its bundle id bound to who signed it (`appKey`), and so is an agent's found by its app (`KnownAgent.key(signer:)`);
+  /// an agent found by its command's name is bound to who signed the command, or else to where it runs from
+  /// (`KnownAgent.commandKey`).
   public var key: String
   /// Dew Agent's key (`dewAgent`): its answers in Agent access are filed under it.
   public static let dewAgentKey = "dewAgent"
@@ -46,8 +48,9 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// What that process is, for saying what "this session" means.
   public var sessionKind: SessionKind
   public var bundleIdentifier: String?
-  /// Who signed the agent's or app's running code (`ProcessTable.signer(ofProcess:started:)`). An app's key is bound to it; for
-  /// an agent found by name it's only said. Nil in an identity saved before it was kept, or made up (Dew Agent, tests).
+  /// Who signed the agent's or app's running code (`ProcessTable.signer(ofProcess:started:)`), which its key is bound to:
+  /// unverified for an agent that's an interpreter's script (the interpreter's signature isn't the agent's). Nil in an
+  /// identity saved before it was kept, or made up (Dew Agent, tests).
   public var signer: CodeSigner?
   /// One of several runs inside the same process, each stopped on its own: a Dew Agent chat. Its Stop, marker and row in the
   /// menu bar are its own (`DewCaller.processKey`); grants stay the agent's (`key`). Nil for an agent's own process.
@@ -95,8 +98,8 @@ public enum CodeSigner: Hashable, Codable, Sendable {
   case developer(team: String, identifier: String, name: String?)
   /// Ad hoc, self-signed, unsigned, invalid, or not checked (the process went).
   case unverified
-  /// The app on disk isn't what's running any more (an update or `brew upgrade` replaced it while it ran): it can't be
-  /// checked until it's reopened, so it's allowed once at most (`AgentQuestion.allowsLastingAnswers`).
+  /// The app or command on disk isn't what's running any more (an update or `brew upgrade` replaced it while it ran): it
+  /// can't be checked until it's reopened, so it's allowed once at most (`AgentQuestion.allowsLastingAnswers`).
   case changed
 
   public var team: String? {
@@ -183,10 +186,16 @@ public protocol ProcessTable: Sendable {
   /// Who signed a running process's code (`LiveProcessTable.signer(ofProcess:started:)`), for the process that started
   /// at `started` (the walk's record of it): another that has its pid since is unverified.
   func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner
+  /// Where a path a process was given (an interpreter's script) is, links followed. Nil for a relative one: Dew can't
+  /// tell where it is, so the caller gets no lasting answer.
+  func realPath(_ path: String, of process: ProcessRecord) -> String?
 }
 
 extension ProcessTable {
   public func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner { .unverified }
+  public func realPath(_ path: String, of process: ProcessRecord) -> String? {
+    path.hasPrefix("/") ? URL(fileURLWithPath: path).resolvingSymlinksInPath().path : nil
+  }
 }
 
 // MARK: - Known agents
@@ -194,7 +203,8 @@ extension ProcessTable {
 /// Agents Dew knows by name. A process is one when its executable (or, run by an interpreter such as node, its script)
 /// has one of `executables` as its name, when its path or script has one of `markers` in it, or when it's inside an app
 /// with one of `bundleIdentifiers` that a developer signed as that app (`accepts`). Found by its app, its key carries the
-/// signer's team (`key(signer:)`), as any app's does.
+/// signer's team (`key(signer:)`), as any app's does; found by its command, the command's signer's team or the place it
+/// runs from (`commandKey`).
 public struct KnownAgent: Sendable {
   /// The mark an agent's ask shows: a known agent's, picked by its key, never by a name an app
   /// or program gives itself (an unsigned "Claude Helper.app" would borrow Claude's). Nil for everything else.
@@ -215,12 +225,16 @@ public struct KnownAgent: Sendable {
   /// What it's called when found by its app, when that isn't `name`: the Codex app is ChatGPT since OpenAI folded ChatGPT
   /// into it (2026-07-09; its bundle id stayed `com.openai.codex`), while the `codex` command is still Codex.
   var appName: String?
+  /// The teams that sign the agent's own command (`codesign -dv`, 2026-12-04): its command signed by one of them is the
+  /// agent (`isVerified(key:)`), with answers that last and may cover every site. Empty where Dew doesn't know them.
+  var teams: [String] = []
 
   public static let all: [KnownAgent] = [
     KnownAgent(key: "claude-code", name: "Claude Code", executables: ["claude"], markers: ["@anthropic-ai/claude-code", "/claude/versions/"],
-               bundleIdentifiers: ["com.anthropic.claude-code"]),
+               bundleIdentifiers: ["com.anthropic.claude-code"], teams: ["Q6L2SF6YDW"]),
+    // npm's `codex` is a node script that runs OpenAI's signed native `codex`, below it: the native one is what's asked.
     KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"],
-               runsOthers: true, appName: "ChatGPT"),
+               runsOthers: true, appName: "ChatGPT", teams: ["2DC432GLL2"]),
     KnownAgent(key: "gemini-cli", name: "Gemini CLI", executables: ["gemini"], markers: ["@google/gemini-cli"]),
     KnownAgent(key: "grok", name: "Grok Build", executables: ["grok"], markers: ["@xai-official/grok"]),
     KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
@@ -251,13 +265,6 @@ public struct KnownAgent: Sendable {
   /// Programs that run a script named in their arguments: the script is what to look at.
   static let interpreters: Set<String> = ["node", "bun", "deno", "python", "ruby", "perl"]
 
-  /// Names a process goes by: its executable's, its `argv[0]`'s, and an interpreter's script's.
-  static func names(of process: ProcessRecord) -> [String] {
-    var names = [process.path, process.arguments.first ?? ""].map { ($0 as NSString).lastPathComponent }
-    if let script = script(of: process) { names.append((script as NSString).lastPathComponent) }
-    return names.filter { !$0.isEmpty }.map { $0.lowercased() }
-  }
-
   /// The script an interpreter runs: its first argument that isn't an option.
   static func script(of process: ProcessRecord) -> String? {
     let executable = ((process.path.isEmpty ? process.arguments.first ?? "" : process.path) as NSString).lastPathComponent.lowercased()
@@ -281,10 +288,55 @@ public struct KnownAgent: Sendable {
     return signer.signs(bundle: id)
   }
 
-  /// The key of this agent found by its app, signed by `signer` (`accepts`): `claude@Q6L2SF6YDW`. Found by its program's
-  /// name, it's `key` alone: an npm install runs as `node`, with nothing signed to check.
+  /// The key of this agent found by its app, signed by `signer` (`accepts`): `claude@Q6L2SF6YDW`.
   func key(signer: CodeSigner) -> String {
     signer.team.map { key + "@" + $0 } ?? key
+  }
+
+  /// The key of this agent found by its command's name, never `key` alone (any program could be called `claude`): bound to
+  /// the team that signed the running program (`cmd:claude-code@Q6L2SF6YDW`), which an update keeps, or, for a program
+  /// no team signed and an interpreter's script, to the real path it runs from (`cmd:claude-code@/opt/…/cli.js`).
+  func commandKey(team: String) -> String { "cmd:\(key)@\(team)" }
+  func commandKey(place: String) -> String { "cmd:\(key)@\(Self.escaped(place: place))" }
+
+  /// A path as a key holds it: the characters keys are cut at (`~`, `#`, `|`) and anything hidden, percent-escaped.
+  static func escaped(place: String) -> String {
+    place.unicodeScalars.map { scalar in
+      "%~#|".unicodeScalars.contains(scalar) || AgentIdentity.isHidden(scalar)
+        ? String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined() : String(scalar)
+    }.joined()
+  }
+
+  /// A known agent's key found by its command at `place` (`commandKey(place:)`); nil for an agent Dew doesn't know.
+  public static func key(ofCommand agentKey: String, place: String) -> String? {
+    all.first { $0.key == agentKey }?.commandKey(place: place)
+  }
+
+  /// The known agent a command key (`commandKey`) is, and what follows its `@`: a team or a place.
+  static func command(ofKey key: String) -> (agent: KnownAgent, signedBy: String)? {
+    guard key.hasPrefix("cmd:"), let at = key.firstIndex(of: "@") else { return nil }
+    let base = key[key.index(key.startIndex, offsetBy: 4)..<at]
+    guard let agent = all.first(where: { $0.key == base }) else { return nil }
+    return (agent, String(key[key.index(after: at)...]))
+  }
+
+  /// Whether a key is a known agent's command signed by a team that signs it (`teams`).
+  public static func isVerified(key: String) -> Bool {
+    command(ofKey: key).map { $0.agent.teams.contains($0.signedBy) } ?? false
+  }
+
+  /// Where a command known by its place runs from (`commandKey(place:)`); nil for any other key.
+  static func place(ofKey key: String) -> String? {
+    guard let signedBy = command(ofKey: key)?.signedBy, signedBy.hasPrefix("/") else { return nil }
+    return signedBy.removingPercentEncoding ?? signedBy
+  }
+
+  /// The known agent's own key in a caller's key, however it was found: "claude-code" for `cmd:claude-code@…`,
+  /// `claude-code@TEAM` and `claude-code`. Nil for a key that isn't a known agent's.
+  public static func agentKey(of key: String) -> String? {
+    if let command = command(ofKey: key) { return command.agent.key }
+    let base = String(key.prefix { $0 != "@" })
+    return all.contains { $0.key == base } ? base : nil
   }
 
   /// What it's called when found by its app (`appName`), else by its program.
@@ -293,7 +345,7 @@ public struct KnownAgent: Sendable {
   /// What the answers under an agent's key are listed as now: a known agent's current name, so a rename (Windsurf's to
   /// Devin) reaches answers given before it. Nil for any other key (an app's, a program's).
   static func name(forKey key: String) -> String? {
-    if let agent = all.first(where: { $0.key == key }) { return agent.name }
+    if let agent = all.first(where: { $0.key == key }) ?? command(ofKey: key)?.agent { return agent.name }
     guard let at = key.firstIndex(of: "@"), let agent = all.first(where: { $0.key == key[..<at] }), !agent.bundleIdentifiers.isEmpty
     else { return nil }
     return agent.nameByApp
@@ -303,17 +355,29 @@ public struct KnownAgent: Sendable {
   /// the bare key is from before (`AgentGrant.isUnboundAnswer`).
   static let appOnlyKeys: Set<String> = Set(all.filter { $0.executables.isEmpty && $0.markers.isEmpty }.map(\.key))
 
-  /// By the program itself.
-  func matchesByName(_ process: ProcessRecord) -> Bool {
-    // A process whose executable is unknown is matched by nothing it says about itself: the Claude app, say, isn't
-    // taken for Claude Code's `claude` by its argv[0].
-    guard !process.path.isEmpty else { return false }
-    // A versioned or per-platform build ("codex-aarch64-apple-darwin") counts; text in other arguments (a prompt) doesn't.
-    let names = Self.names(of: process)
-    if names.contains(where: { name in executables.contains { name == $0 || name.hasPrefix($0 + "-") } }) { return true }
-    let places = [process.path, Self.script(of: process) ?? ""].map { $0.lowercased() }
-    return markers.contains { marker in places.contains { $0.contains(marker.lowercased()) } }
+  /// Agents found by their command's name: their answers under the bare key are from before commands were bound to who
+  /// signed them (`AgentGrant.isLegacyCommandAnswer`).
+  static let commandKeys: Set<String> = Set(all.filter { !$0.executables.isEmpty || !$0.markers.isEmpty }.map(\.key))
+
+  /// How a process is this agent by name: its own program, or the script an interpreter runs.
+  enum Match: Equatable {
+    case program
+    case script(String)
   }
+
+  /// By the program itself (its executable, never its `argv[0]`, which a program sets to anything: `exec -a`), or the
+  /// script an interpreter runs.
+  func match(_ process: ProcessRecord) -> Match? {
+    // A process whose executable is unknown is matched by nothing it says about itself.
+    guard !process.path.isEmpty else { return nil }
+    // A versioned or per-platform build ("codex-aarch64-apple-darwin") counts; text in other arguments (a prompt) doesn't.
+    let named = { (name: String) in executables.contains { name == $0 || name.hasPrefix($0 + "-") } }
+    let marked = { (place: String) in markers.contains { place.lowercased().contains($0.lowercased()) } }
+    if named((process.path as NSString).lastPathComponent.lowercased()) || marked(process.path) { return .program }
+    guard let script = Self.script(of: process) else { return nil }
+    return named((script as NSString).lastPathComponent.lowercased()) || marked(script) ? .script(script) : nil
+  }
+
 }
 
 // MARK: - The parent walk
@@ -390,13 +454,36 @@ extension AgentIdentity {
         signer = run.signer
       }
       let byApp = claimed
-      guard let agent = byApp ?? KnownAgent.all.first(where: { $0.matchesByName(process) }) else { continue }
+      let byName = byApp == nil ? KnownAgent.all.lazy.compactMap { agent in agent.match(process).map { (agent, $0) } }.first : nil
+      guard let agent = byApp ?? byName?.0 else { continue }
       let runsOthers = byApp?.runsOthers == true
       let sessionProcess = runsOthers ? process.app.map { session(below: $0, from: index, in: chain) } ?? process : process
-      return AgentIdentity(name: byApp?.nameByApp ?? agent.name, key: signer.map(agent.key(signer:)) ?? agent.key, kind: .agent,
-                           session: sessionProcess.sessionValue,
-                           sessionKind: runsOthers && sessionProcess.pid != process.pid ? .started : .own,
-                           bundleIdentifier: process.app?.identifier, signer: signer ?? signerOf(process))
+      var identity = AgentIdentity(name: byApp?.nameByApp ?? agent.name, key: signer.map(agent.key(signer:)) ?? agent.key, kind: .agent,
+                                   session: sessionProcess.sessionValue,
+                                   sessionKind: runsOthers && sessionProcess.pid != process.pid ? .started : .own,
+                                   bundleIdentifier: process.app?.identifier, signer: signer ?? signerOf(process))
+      // Found by its command's name, which any program can have: bound to who signed the program, or where it runs from.
+      switch byName?.1 {
+      case .program?:
+        let own = signerOf(process)
+        if let team = own.team, own != .changed, agent.teams.isEmpty || agent.teams.contains(team) {
+          identity.key = agent.commandKey(team: team)
+        } else {
+          identity.key = agent.commandKey(place: process.path)
+        }
+      case .script(let script)?:
+        // The interpreter's signature isn't the agent's: an npm install is `node` running Claude Code's script.
+        identity.signer = .unverified
+        if let place = table.realPath(script, of: process) {
+          identity.key = agent.commandKey(place: place)
+        } else {
+          // Where it runs from can't be told: nothing that lasts.
+          identity.key = agent.commandKey(place: script)
+          identity.sessionKind = .none
+        }
+      case nil: break
+      }
+      return identity
     }
 
     if let index = chain.firstIndex(where: { $0.app != nil }), let app = chain[index].app {
@@ -473,10 +560,18 @@ extension AgentIdentity {
   /// isn't an app.
   public var isUnsignedApp: Bool { signer == .unverified && place != nil }
 
-  /// An app replaced on disk since it opened (`CodeSigner.changed`): it can't be checked until it's reopened, so it's
-  /// allowed once at most. Only an app: its key is bound to its signature. An agent found by name, or a program such as
-  /// tmux, goes by its name, so a `brew upgrade` under it changes nothing.
-  public var isUpdatedApp: Bool { kind == .app && signer == .changed }
+  /// An app or an agent's command replaced on disk since it opened (`CodeSigner.changed`): it can't be checked until it's
+  /// reopened, so it's allowed once at most. Only those whose keys are bound to their signature: a program such as tmux
+  /// goes by its name, and an agent's script by its place, so a `brew upgrade` under them changes nothing.
+  public var isUpdated: Bool { (kind == .app || key.hasPrefix("cmd:")) && signer == .changed }
+
+  /// An agent found by its command's name that Dew can't confirm is that agent: a script an interpreter runs, a program
+  /// no team signed, or one signed by a team other than the agent's (`KnownAgent.isVerified(key:)`). Its card says so,
+  /// and it's never allowed on every site (`AgentQuestion.allowsEverySite`, `AgentGrantStore.access`).
+  public var isUnverifiedAgent: Bool { kind == .agent && key.hasPrefix("cmd:") && !KnownAgent.isVerified(key: key) }
+
+  /// Where an unverified agent's command runs from (`KnownAgent.commandKey(place:)`), as the person reads it.
+  public var commandPlace: String? { KnownAgent.place(ofKey: key).map(Self.shown(path:)) }
 
   /// Where an app known by its place is (an unsigned or updated one: `appKey`), as the person reads it.
   public var place: String? {
