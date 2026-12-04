@@ -24,7 +24,8 @@ enum AgentsSettings {
     return connect.pathLine != nil ? "Add the dew command to your PATH." : "None connected"
   }
 
-  /// Let agents control Dew (Manage while it's on: Full access and the agents, `connectedAgentsSheet`), then `extra`
+  /// Let agents control Dew (Manage while it's on, and turning it on here: Full access and the agents,
+  /// `connectedAgentsSheet`), then `extra`
   /// (Settings › AI's "Continue agents after restarts"), then Agent access once an agent has asked.
   static func group(env: CommandEnvironment, app: AppState, state: AgentsSettingsState, title: String?, footer: String?,
                     extra: [Settings.Row] = [], navigate: @escaping (PreferencesCategory) -> Void) -> Settings.Group {
@@ -38,7 +39,17 @@ enum AgentsSettings {
     }
     var allow = Settings.Row(title: AgentSwitchText.title, subtitle: agentsLine(connect, allowed: allowed),
                              control: .toggle(id: "commandLine", disabled: false, disabledValue: false, get: { ctx.boolPreference(.allowCommandLineControl) },
-                                              set: { ctx.setBoolPreference(.allowCommandLineControl, $0) }))
+                                              set: { on in
+                                                let was = ctx.boolPreference(.allowCommandLineControl)
+                                                ctx.setBoolPreference(.allowCommandLineControl, on)
+                                                // The person turned it on here: Connected agents opens at once, as Manage
+                                                // does, to connect their agents. Set any other way (the dew command, Dew
+                                                // Agent, a sync, at launch) it doesn't: those never come through this switch.
+                                                // Read back after the write: a switch whose seal the Keychain won't take
+                                                // goes back off, and nothing opens over it.
+                                                guard !was, ctx.boolPreference(.allowCommandLineControl), !AgentInput.isActive else { return }
+                                                PreferencesView.sheets(for: env)?.present(sheet: connectedAgentsSheet(app: app, state: state))
+                                              }))
     // Manage whenever agents are let in: its sheet holds Full access, which must be reachable even where Dew can't look
     // for agents (no dew command of its own to offer).
     if allowed {
