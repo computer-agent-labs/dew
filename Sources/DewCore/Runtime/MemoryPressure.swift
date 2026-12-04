@@ -160,8 +160,39 @@ public enum PressureRelief {
     }
   }
 
-  /// A third of the Mac's memory (8 GB on 24 GB, 5.3 GB on 16 GB).
-  public static var budgetBytes: UInt64 { ProcessInfo.processInfo.physicalMemory / 3 }
+  /// This Mac's budget (`budget(forMemory:overrideMiB:)`), with `DEW_MEMORY_BUDGET_MIB` for A/B runs.
+  public static var budgetBytes: UInt64 { thisMacBudget }
+  private static let thisMacBudget = budget(forMemory: ProcessInfo.processInfo.physicalMemory,
+                                            overrideMiB: ProcessInfo.processInfo.environment["DEW_MEMORY_BUDGET_MIB"])
+
+  /// A Mac with this much memory or less (a base M1–M3) gets the tighter budget and the sooner first check: a third of
+  /// 8 GB (2.67 GB) left macOS and the person's other apps 0.3–0.8 GB before Dew freed anything.
+  public static let lowMemoryMacBytes: UInt64 = 8 << 30
+  /// The budget on such a Mac: 2.1 GB, so passes free down to 1.78 GB (`targetBytes`).
+  public static let lowMemoryBudgetBytes: UInt64 = 2_150 << 20
+
+  /// The budget for a Mac with `bytes` of memory: 2.1 GB at 8 GB or less, else a third of it (8 GB on 24 GB, 5.3 GB on
+  /// 16 GB). `overrideMiB`, a whole number of MiB above zero (`DEW_MEMORY_BUDGET_MIB=2731` is 8 GB's old third), wins.
+  public static func budget(forMemory bytes: UInt64, overrideMiB: String? = nil) -> UInt64 {
+    if let mib = overrideMiB.flatMap({ UInt64($0.trimmingCharacters(in: .whitespaces)) }), mib > 0, mib < 1 << 24 { return mib << 20 }
+    return bytes <= lowMemoryMacBytes ? lowMemoryBudgetBytes : bytes / 3
+  }
+
+  /// How long after launch the first budget check waits (macOS's own warnings come at once regardless): 25 s at 8 GB or
+  /// less, where a restored window can pass the budget before 75 s, else 75 s, past the launch's first idle stretch.
+  /// `overrideSeconds` (`DEW_MEMORY_FIRST_CHECK_S`), a whole number of seconds, wins.
+  public static func firstCheckDelay(forMemory bytes: UInt64, overrideSeconds: String? = nil) -> TimeInterval {
+    if let seconds = overrideSeconds.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), (1...3_600).contains(seconds) {
+      return TimeInterval(seconds)
+    }
+    return bytes <= lowMemoryMacBytes ? 25 : 75
+  }
+
+  /// This Mac's first check (`firstCheckDelay(forMemory:overrideSeconds:)`).
+  public static let firstCheckDelayOnThisMac = firstCheckDelay(
+    forMemory: ProcessInfo.processInfo.physicalMemory,
+    overrideSeconds: ProcessInfo.processInfo.environment["DEW_MEMORY_FIRST_CHECK_S"])
+
   /// Passes free down to 85 % of the budget, so the next sample doesn't start another pass at once.
   public static func targetBytes(budget: UInt64) -> UInt64 { budget / 100 * 85 }
   public static let warningMinimumBytes: UInt64 = 512 << 20
@@ -203,6 +234,10 @@ public enum PressureRelief {
     public var estimatedBytes: UInt64 = 0
     public var renderers = 0
     public var candidates = 0
+    /// Idle engine memory given back before any page: the Lazy Search spare browser and pages loaded ahead
+    /// (`TabRuntime.reclaimIdleEngineMemory`), how many, and what their own renderers held.
+    public var idleReclaimed = 0
+    public var idleBytes: UInt64 = 0
     public init(level: Level) { self.level = level }
   }
 }

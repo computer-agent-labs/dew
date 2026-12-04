@@ -239,8 +239,10 @@ public final class TabRuntime {
   /// Test hook allowing deterministic unit tests on `MockBrowserEngine` to exercise spare-browser preload & adoption.
   internal static var allowMockSpareForTesting = false
   /// Pages the user typed into, pasted, dropped or dictated text into (a key reached a focused field, or a field of the
-  /// page got a trusted `input`): what's typed is lost if the page is freed. For the browser's lifetime (Back can bring a
-  /// draft back from the back/forward cache). A field only focused doesn't count: pages focus their own fields as they load.
+  /// page got a trusted `input`): what's typed is lost if the page is freed. Until the page's next main document commits
+  /// (`mainDocumentStarted`: another address, a form sent, a reload): what was typed went with the document it was typed
+  /// in, so a search typed on one site doesn't keep the next site loaded. A same-document change (a `#fragment`,
+  /// `history.pushState`) keeps it. A field only focused doesn't count: pages focus their own fields as they load.
   private var typedTabs: Set<UUID> = []
   /// Popups and Peeks the person typed into (as `typedTabs`): WebKit routing turned off leaves them open.
   private(set) var typedPopups: Set<BrowserID> = []
@@ -2564,15 +2566,16 @@ public final class TabRuntime {
     }
   }
 
-  /// Frees hidden pages until the app is under `budget`'s target (`PressureRelief`): the ones whose own renderers hold
-  /// the most first, one per run-loop turn, each checked again right before it's freed (in place when the engine can,
-  /// `discard`, else its browser closes). Favorites stay.
+  /// Frees hidden pages until the app is under `budget`'s target (`PressureRelief`), after idle engine memory
+  /// (`reclaimIdleEngineMemory`) whose renderers count against it: the ones whose own renderers hold the most first, one
+  /// per run-loop turn, each checked again right before it's freed (in place when the engine can, `discard`, else its
+  /// browser closes). Favorites stay.
   @discardableResult
   public func relieveMemoryPressure(_ level: PressureRelief.Level, census: ProcessCensus,
                                     budget: UInt64 = PressureRelief.budgetBytes) async -> PressureRelief.Result {
     var result = PressureRelief.Result(level: level)
     lastFootprint = (census.footprintBytes, budget)
-    let excess = PressureRelief.excess(at: level, footprint: census.footprintBytes, budget: budget)
+    var excess = PressureRelief.excess(at: level, footprint: census.footprintBytes, budget: budget)
     guard excess != 0 else { return result }
     guard !relievingPressure else {
       if level != .budget, (pendingPressureLevel.map { Self.strength($0) < Self.strength(level) } ?? true) { pendingPressureLevel = level }
@@ -2590,6 +2593,18 @@ public final class TabRuntime {
           await self?.relieveMemoryPressure(next, census: census, budget: budget)
         }
       }
+    }
+    // Idle engine memory first: what it gives back counts against what's to free, so pages the person looked at reload
+    // only when that wasn't enough.
+    let idle = await reclaimIdleEngineMemory(census: census)
+    result.idleReclaimed = idle.count
+    result.idleBytes = idle.bytes
+    if idle.count > 0 { lastPressureFreeAt = Date() }
+    excess = excess.map { $0 > idle.bytes ? $0 - idle.bytes : 0 }
+    guard excess != 0 else {
+      lastPressureRelief = result
+      log.info("memory pressure (\(level.rawValue, privacy: .public)): \(idle.count, privacy: .public) idle browser(s) freed, ~\(idle.bytes >> 20, privacy: .public) MB; no page needed")
+      return result
     }
     var pages = await pressureCandidates(census: census, level: level)
     // The app's own budget: only pages whose own renderers give memory back (the browser, GPU and shared processes alone
@@ -2613,8 +2628,42 @@ public final class TabRuntime {
     if !result.freed.isEmpty {
       FlightJournal.shared.note(.memoryRelief, count: result.freed.count, bytes: result.estimatedBytes, note: level.rawValue)
     }
-    log.info("memory pressure (\(level.rawValue, privacy: .public)): \(result.freed.count, privacy: .public) of \(result.candidates, privacy: .public) hidden page(s) freed, ~\(result.estimatedBytes >> 20, privacy: .public) MB in \(result.renderers, privacy: .public) renderer(s)")
+    log.info("memory pressure (\(level.rawValue, privacy: .public)): \(idle.count, privacy: .public) idle browser(s) freed first (~\(idle.bytes >> 20, privacy: .public) MB), then \(result.freed.count, privacy: .public) of \(result.candidates, privacy: .public) hidden page(s), ~\(result.estimatedBytes >> 20, privacy: .public) MB in \(result.renderers, privacy: .public) renderer(s)")
     return result
+  }
+
+  /// A pressure pass's first step: browsers holding idle engine memory that no page the person looked at needs, closed
+  /// before any hidden page is freed. The Lazy Search spare (empty, or preloading a guess: made again when Lazy Search
+  /// next asks) and pages loaded ahead and not shown since (`loadPageAfterClosing`: freed as when they stop being next,
+  /// loaded again when shown). How many went, and what the census says their own renderers held (a renderer a page
+  /// still uses isn't counted).
+  func reclaimIdleEngineMemory(census: ProcessCensus) async -> (count: Int, bytes: UInt64) {
+    let spareHandle = spareBrowser?.handle
+    let ahead = loadedAhead.subtracting(visibleTabIDs)
+    guard spareHandle != nil || !ahead.isEmpty else { return (0, 0) }
+    var pids = await rendererProcessIDsByPage()
+    let sparePIDs = Set(await spareHandle?.rendererProcessIDs() ?? [])
+    var users: [Int32: Int] = [:]
+    for set in pids.values { for pid in set { users[pid, default: 0] += 1 } }
+    for pid in sparePIDs { users[pid, default: 0] += 1 }
+    let renderers = census.renderers
+    func own(_ set: Set<Int32>) -> UInt64 { set.filter { users[$0] == 1 }.reduce(0) { $0 + (renderers[$1] ?? 0) } }
+    var count = 0
+    var bytes: UInt64 = 0
+    // Checked again after the awaits: a spare adopted, a page shown or no longer ahead stays.
+    if let spareHandle, spareBrowser?.handle === spareHandle {
+      discardSpareBrowser()
+      count += 1
+      bytes += own(sparePIDs)
+    }
+    for id in ahead.sorted(by: { $0.uuidString < $1.uuidString }) {
+      guard loadedAhead.contains(id), !visibleTabIDs.contains(id), let tab = findTab(id), browsers[id] != nil else { continue }
+      let held = own(pids.removeValue(forKey: id) ?? [])
+      guard dropLoadedAhead(tab) else { continue }
+      count += 1
+      bytes += held
+    }
+    return (count, bytes)
   }
 
   private static func strength(_ level: PressureRelief.Level) -> Int {
@@ -4479,6 +4528,8 @@ public final class TabRuntime {
   }
 
   fileprivate func mainDocumentStarted(in tab: BrowserTab, url: URL?) {
+    // What was typed belonged to the document that just went (`typedTabs`).
+    typedTabs.remove(tab.id)
     pendingHistoryTitle[tab.id] = nil
     lastRealTitle[tab.id] = nil
     if let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterDocument(at: url) }

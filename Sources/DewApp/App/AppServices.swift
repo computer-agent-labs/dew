@@ -677,8 +677,9 @@ final class AppServices {
     }
   }
 
-  /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass a third of the Mac's
-  /// memory (checked every 30 s, off the main thread): `TabRuntime.relieveMemoryPressure`.
+  /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass their budget (a third of
+  /// the Mac's memory, 2.1 GB at 8 GB or less: `PressureRelief.budgetBytes`; checked every 30 s, off the main thread):
+  /// `TabRuntime.relieveMemoryPressure`.
   private func startMemoryPressureWatch() {
     let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
     source.setEventHandler { [weak self, weak source] in
@@ -691,9 +692,10 @@ final class AppServices {
     memoryBudgetTimer = Task { @MainActor [weak self] in
       var firstTick = true
       while true {
-        // Delay the first periodic census cleanly past the initial post-launch fresh-idle window (and well before
-        // 2-min settled idle); macOS memory pressure notifications (`memoryPressureSource`) still fire immediately.
-        let delay = firstTick ? max(FlightRecorder.sampleInterval, 75) : FlightRecorder.sampleInterval
+        // The first periodic census: past the post-launch fresh-idle window (75 s, well before 2-min settled idle), or
+        // 25 s on a Mac with 8 GB or less (`PressureRelief.firstCheckDelay`); macOS memory pressure notifications
+        // (`memoryPressureSource`) still fire immediately.
+        let delay = firstTick ? PressureRelief.firstCheckDelayOnThisMac : FlightRecorder.sampleInterval
         firstTick = false
         do { try await Task.sleep(for: .seconds(delay)) } catch { return }
         guard let self else { return }
