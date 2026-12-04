@@ -105,7 +105,11 @@ extension DewAPIClient {
 /// one format sync whatever their builds, nightly and stable alike. A raise locks out every Mac on the account still on
 /// an older Dew until it updates.
 public enum LiveSyncFormat {
-  public static let current = 0
+  /// 1: favorites and pinned pages under their names: the `favorite` collection, `pinned` and `pinnedUrl` fields, the
+  /// settings and command ids that said locked or applet (`LiveSyncNames`, `LegacyNames`). 0: before.
+  public static var current: Int { forTests ?? 1 }
+  /// E2E only: this Mac as one on an earlier format (`DewSyncTests`), without a second build.
+  nonisolated(unsafe) public static var forTests: Int?
 
   /// This Dew's build (`CFBundleVersion`), sent so the server knows which builds sync; nil for a build without one.
   public static let build: Int? = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) }

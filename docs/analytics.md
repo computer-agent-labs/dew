@@ -72,15 +72,15 @@ the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog 
 | `setting_changed` | A switch in Settings is flipped | Which switch, and on or off |
 | `page_created` | A page opens in the sidebar | A New Page, a subpage or another page; main or side |
 | `page_closed` | A page is marked as done on purpose | Nothing |
-| `page_locked` | Pages are pinned | How many, and whether it was their folder |
-| `page_unlocked` | Pages are unpinned | How many, and whether it was their folder |
+| `page_pinned` | Pages are pinned | How many, and whether it was their folder |
+| `page_unpinned` | Pages are unpinned | How many, and whether it was their folder |
 | `page_moved_to_workspace` | You move a page to another workspace | Nothing |
 | `split_view_opened` | A page goes to the side | Nothing |
 | `mini_window_opened` | A mini-window opens | Whether it was for a link from another app |
 | `peek_opened` | A link opens in Peek | Nothing |
-| `applet_added` | A favorite is added | From a page you added, or new from the picker |
-| `applet_removed` | A favorite is removed | Nothing |
-| `applet_opened` | You open a favorite, once a day | Nothing |
+| `favorite_added` | A favorite is added | From a page you added, or new from the picker |
+| `favorite_removed` | A favorite is removed | Nothing |
+| `favorite_opened` | You open a favorite, once a day | Nothing |
 | `folder_created` | A folder or a divider is made | Folder or divider |
 | `folder_marked_done` | A folder is marked as done | How many pages it closed |
 | `workspace_cleaned_up` | You clean up a workspace | How many pages it closed |
@@ -102,7 +102,9 @@ the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog 
 | `sync_key_joined` | A Mac gets your encryption key | How: iCloud Keychain, another Mac's Allow or the recovery code |
 | `agent_active_day` | An outside agent uses Dew through the `dew` tool, once a day per agent | The agent (Claude Code, Codex…), or "app" for a terminal or script |
 
-Agents (the `dew` tool) and Dew Agent acting in Dew show as `by` on the events above, and an
+`page_created` doesn't count what a New Page's bar opens: it loads in that New Page (since 2026-12-03).
+
+Agents (the `dew` tool) and Dew Agent acting in Dew show as `by` on the events above (`dew_agent` for Dew Agent), and an
 agent's name once a day (`agent_active_day`). Dew's own build adds events for its AI features, listed with their code;
 they, and setup's ai and agents pages, come from Dew's own build only: a build without `Private/` has no AI features
 (docs/public-repo.md).

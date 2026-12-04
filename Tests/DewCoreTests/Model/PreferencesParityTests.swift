@@ -172,7 +172,14 @@ final class PreferencesParityTests: XCTestCase {
     defaults.set("dark", forKey: "preferredColorScheme")
     defaults.set(["fr"], forKey: "languagesWithTranslationDisabled")
     defaults.set("", forKey: "downloadsFolderURL")
+    // Pinned pages' and favorites' switches from before sync format 1.
+    defaults.set(true, forKey: "orderedLockedTabList")
+    defaults.set(false, forKey: "peekAppletLinks")
+    defaults.set(false, forKey: "peekLockedPageLinks")
     let prefs = Preferences(defaults: defaults)
+    XCTAssertTrue(prefs.orderedPinnedTabList)
+    XCTAssertFalse(prefs.peekFavoriteLinks)
+    XCTAssertFalse(prefs.peekPinnedPageLinks)
     XCTAssertFalse(prefs.enableAnimations)
     XCTAssertFalse(prefs.prefer60FPS, "120 FPS was on")
     XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, true)
@@ -180,7 +187,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.languagesWithTranslationDisabled, ["fr"])
     XCTAssertNil(prefs.downloadsFolder, "Ask me first")
     for kept in ["enableAnimations", "languagesWithTranslationDisabled"] { XCTAssertNotNil(defaults.object(forKey: kept), kept) }
-    for old in ["prefer60FPS", "preferredColorScheme", "downloadsFolderURL"] { XCTAssertNil(defaults.object(forKey: old), old) }
+    for old in ["prefer60FPS", "preferredColorScheme", "downloadsFolderURL", "orderedLockedTabList", "peekAppletLinks", "peekLockedPageLinks"] { XCTAssertNil(defaults.object(forKey: old), old) }
     defaults.set("light", forKey: "preferredColorScheme")
     XCTAssertEqual(Preferences(defaults: defaults).colorScheme, .dark, "a value already under the new name wins")
   }

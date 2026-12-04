@@ -103,7 +103,7 @@ public extension AnalyticsEvent {
 
   /// Pages were pinned or unpinned (`pages`: how many at once; `folder`: with their folder).
   static func pagePinChanged(pinned: Bool, pages: Int = 1, folder: Bool = false) -> AnalyticsEvent {
-    AnalyticsEvent(pinned ? "page_locked" : "page_unlocked", ["pages": .int(pages), "folder": .bool(folder)])
+    AnalyticsEvent(pinned ? "page_pinned" : "page_unpinned", ["pages": .int(pages), "folder": .bool(folder)])
   }
 
   /// The person moved a page to another workspace.
@@ -121,13 +121,13 @@ public extension AnalyticsEvent {
   static let peekOpened = AnalyticsEvent("peek_opened")
 
   /// A favorite was added to the tiles: a page pinned there ("page"), or a new one from the picker ("new").
-  static func favoriteAdded(from: String) -> AnalyticsEvent { AnalyticsEvent("applet_added", ["from": .string(from)]) }
+  static func favoriteAdded(from: String) -> AnalyticsEvent { AnalyticsEvent("favorite_added", ["from": .string(from)]) }
 
   /// A favorite was unpinned (it is a page again).
-  static let favoriteRemoved = AnalyticsEvent("applet_removed")
+  static let favoriteRemoved = AnalyticsEvent("favorite_removed")
 
   /// A favorite was opened: who uses them, not each click.
-  static let favoriteOpened = AnalyticsEvent("applet_opened", oncePerDay: "applet_opened")
+  static let favoriteOpened = AnalyticsEvent("favorite_opened", oncePerDay: "favorite_opened")
 
   static func folderCreated(divider: Bool) -> AnalyticsEvent {
     AnalyticsEvent("folder_created", ["kind": divider ? "divider" : "folder"])
@@ -231,8 +231,8 @@ public struct AnalyticsWho: Sendable, Equatable {
   public init() {}
 
   var properties: [String: AnalyticsValue] {
-    ["workspaces": .int(workspaces), "pages": .int(pages), "locked_pages": .int(pinnedPages),
-     "folders": .int(folders), "applets": .int(favorites), "extensions": .int(extensions), "tweaks": .int(tweaks), "profiles": .int(profiles),
+    ["workspaces": .int(workspaces), "pages": .int(pages), "pinned_pages": .int(pinnedPages),
+     "folders": .int(folders), "favorites": .int(favorites), "extensions": .int(extensions), "tweaks": .int(tweaks), "profiles": .int(profiles),
      "remapped_shortcuts": .int(remappedShortcuts), "default_browser": .bool(isDefaultBrowser),
      "search_engine": .string(searchEngine), "theme": .string(theme),
      "shortcut_style": .string(shortcutStyle), "high_refresh_rate": .string(highRefreshRate), "link_previews": .string(linkPreviews),
@@ -275,15 +275,15 @@ public extension AnalyticsEvent {
     .init(name: "setting_changed", when: "a switch in Settings is flipped", carries: "which switch, and on or off"),
     .init(name: "page_created", when: "a page opens in the sidebar", carries: "a New Page, a subpage or another page; main or side"),
     .init(name: "page_closed", when: "a page is marked as done on purpose", carries: "nothing"),
-    .init(name: "page_locked", when: "pages are pinned", carries: "how many, and whether it was their folder"),
-    .init(name: "page_unlocked", when: "pages are unpinned", carries: "how many, and whether it was their folder"),
+    .init(name: "page_pinned", when: "pages are pinned", carries: "how many, and whether it was their folder"),
+    .init(name: "page_unpinned", when: "pages are unpinned", carries: "how many, and whether it was their folder"),
     .init(name: "page_moved_to_workspace", when: "you move a page to another workspace", carries: "nothing"),
     .init(name: "split_view_opened", when: "a page goes to the side", carries: "nothing"),
     .init(name: "mini_window_opened", when: "a mini-window opens", carries: "whether it was for a link from another app"),
     .init(name: "peek_opened", when: "a link opens in Peek", carries: "nothing"),
-    .init(name: "applet_added", when: "a favorite is added", carries: "from a page you added, or new from the picker"),
-    .init(name: "applet_removed", when: "a favorite is removed", carries: "nothing"),
-    .init(name: "applet_opened", when: "you open a favorite, once a day", carries: "nothing"),
+    .init(name: "favorite_added", when: "a favorite is added", carries: "from a page you added, or new from the picker"),
+    .init(name: "favorite_removed", when: "a favorite is removed", carries: "nothing"),
+    .init(name: "favorite_opened", when: "you open a favorite, once a day", carries: "nothing"),
     .init(name: "folder_created", when: "a folder or a divider is made", carries: "folder or divider"),
     .init(name: "folder_marked_done", when: "a folder is marked as done", carries: "how many pages it closed"),
     .init(name: "workspace_cleaned_up", when: "you clean up a workspace", carries: "how many pages it closed"),
@@ -315,7 +315,7 @@ public extension LazySearchAction {
     case .historyVisit, .historyItem: return "history"
     case .tab: return "page"
     case .workspace: return "workspace"
-    case .favorite: return "applet"
+    case .favorite: return "favorite"
     case .folder: return "folder"
     case .goTo: return "address"
     case .search: return "search"

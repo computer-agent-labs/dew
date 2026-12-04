@@ -90,7 +90,7 @@ final class LegacyNamesTests: XCTestCase {
   }
 
   func testACommandsIdFromBeforeTheRenameReadsAsItsIdNow() throws {
-    let (old, new) = try XCTUnwrap(LegacyNames.commandIDs.first)
+    let (old, new) = ("viewOlderPasswords", try XCTUnwrap(LegacyNames.commandIDs["viewOlderPasswords"]))
     XCTAssertEqual(CommandID.viewDewPasswords.rawValue, new)
     XCTAssertEqual(CommandID(old), .viewDewPasswords, "a button, a step or a script naming it")
     // A remap saved under the old id is the command's now; one saved under the id now wins.
@@ -101,6 +101,22 @@ final class LegacyNamesTests: XCTestCase {
     saved.remappedCommands[new] = [Shortcut("o", .command)]
     XCTAssertEqual(try JSONDecoder().decode(CommandSettings.self, from: JSONEncoder().encode(saved)).remappedCommands,
                    [new: [Shortcut("o", .command)]])
+  }
+
+  /// Pinned pages' and favorites' command ids from before sync format 1 name a command that exists, and read as its id
+  /// now: in a remap, a button, a step, `dew run` or a synced record.
+  func testPinnedPagesAndFavoritesCommandIdsFromBeforeReadAsTheirIdsNow() throws {
+    for (old, new) in LegacyNames.pinAndFavoriteCommandIDs where !old.hasPrefix("goToApplet") || CommandRegistry.standard[CommandID(new)] != nil {
+      XCTAssertNotNil(CommandRegistry.standard[CommandID(new)], "\(old) → \(new) is a command")
+      XCTAssertEqual(CommandID(old).rawValue, new, old)
+    }
+    XCTAssertEqual(CommandID("lockMainPage"), .pinMainPage)
+    XCTAssertEqual(CommandID("pinPageAsApplet"), .addPageToFavorites)
+    XCTAssertEqual(CommandID("goToApplet2"), .goToFavorite(2))
+    let buttons = try JSONDecoder().decode([CommandID].self, from: Data(#"["lockMainPage", "unpinApplet"]"#.utf8))
+    XCTAssertEqual(buttons, [.pinMainPage, .unfavorite])
+    XCTAssertEqual(DewSettings.setting("locked-pages-first")?.key, "pinned-pages-first", "a script's setting name from before")
+    XCTAssertEqual(DewSettings.setting("peek_applet_links")?.key, "peek-favorite-links")
   }
 
   func testTheIncognitoHatFromBeforeTheRenameIsStillTheHat() {

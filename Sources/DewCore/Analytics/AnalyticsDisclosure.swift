@@ -20,8 +20,8 @@ public enum AnalyticsDisclosure {
   public static let sent: [Group] = [
     Group(symbol: "hand.tap", title: "Features you use", detail: "what you use, not how",
           sentence: "Which parts of Dew you use, like side pages, Peek or folders. Not how you use them, and never what's on your pages.", events: [
-      "command_used", "lazy_search_used", "page_created", "page_closed", "page_locked", "page_unlocked", "page_moved_to_workspace",
-      "split_view_opened", "mini_window_opened", "peek_opened", "applet_added", "applet_removed", "applet_opened", "folder_created",
+      "command_used", "lazy_search_used", "page_created", "page_closed", "page_pinned", "page_unpinned", "page_moved_to_workspace",
+      "split_view_opened", "mini_window_opened", "peek_opened", "favorite_added", "favorite_removed", "favorite_opened", "folder_created",
       "folder_marked_done", "workspace_cleaned_up", "focus_mode_changed", "picture_in_picture_used", "download_started",
       "workspace_created", "workspace_deleted", "workspace_archived", "extension_installed", "extension_removed", "password_saved",
       "password_filled", "card_filled", "suggestion_answered", "tweak_added", "report_sent",

@@ -94,7 +94,7 @@ extension UISuites {
       ctx.expect(!gone.ok && gone.err.contains("-1728"), "a closed page can't be got", gone.err)
     }
 
-    s.test("applescript: Dew's terms and Arc's: workspaces, spaces, select, locked, properties, run command",
+    s.test("applescript: Dew's terms and Arc's: workspaces, spaces, select, pinned, properties, run command",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -136,10 +136,10 @@ extension UISuites {
       try await ctx.waitUntil("AppleScript one is in front", timeout: 5) { app.currentWorkspaceID?.uuidString == one }
 
       // Pinned pages, as Dew says and as Arc says.
-      try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to true").ok, "lock a page")
-      ctx.expect(app.tab(UUID(uuidString: page)!)?.isPinned == true, "it's locked")
+      try ctx.require(await Self.appleScript("set pinned of tab id \"\(page)\" to true").ok, "pin a page")
+      ctx.expect(app.tab(UUID(uuidString: page)!)?.isPinned == true, "it's pinned")
       ctx.expectEqual(await Self.appleScript("get location of tab id \"\(page)\"").out, "\"pinned\"", "Arc's location says pinned")
-      try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to false").ok, "unlock it")
+      try ctx.require(await Self.appleScript("set pinned of tab id \"\(page)\" to false").ok, "unpin it")
 
       // Making a workspace.
       let workspace = await Self.appleScript("make new workspace with properties {title:\"AppleScript made\", icon:\"🧪\"}")

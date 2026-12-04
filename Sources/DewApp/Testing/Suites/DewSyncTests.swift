@@ -234,7 +234,7 @@ final class DewSyncSuites: E2ESuiteProvider {
           ["collection": "page", "id": b.id.uuidString, "set": set(["overriddenTitle": "Renamed there"])],
           ["collection": "page", "id": added.uuidString, "create": true, "set": set([
             "workspace": ws.id.uuidString, "parent": a.id.uuidString, "order": b.sortKey + 1, "url": urlC.absoluteString, "title": "Added there",
-            "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "locked": false, "lockedUrl": NSNull(), "collapsed": false,
+            "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "pinned": false, "pinnedUrl": NSNull(), "collapsed": false,
             "snooze": NSNull(), "folder": NSNull(), "divider": NSNull()])],
           ["collection": "workspace", "id": otherWS.uuidString, "create": true, "set": set([
             "title": "From the other Mac", "icon": "🛰️", "iconUrl": NSNull(), "profile": NSNull(), "autoClosing": false, "archived": NSNull(),
@@ -311,8 +311,8 @@ final class DewSyncSuites: E2ESuiteProvider {
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "page", "id": intoQuick.uuidString, "create": true, "set": set([
             "workspace": Workspace.quickWorkspaceId.uuidString, "parent": NSNull(), "order": 0, "url": urlB.absoluteString,
-            "title": "Locked there", "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "locked": true,
-            "lockedUrl": urlB.absoluteString, "collapsed": false, "snooze": Date().timeIntervalSince1970 + 3600, "folder": NSNull(),
+            "title": "Pinned there", "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "pinned": true,
+            "pinnedUrl": urlB.absoluteString, "collapsed": false, "snooze": Date().timeIntervalSince1970 + 3600, "folder": NSNull(),
             "divider": NSNull()])],
         ]])
         try await ctx.waitUntil("their page is in Quick", timeout: 10) { quick.tabs.contains { $0.id == intoQuick } }
@@ -553,6 +553,79 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await round()
         ctx.expect(live.lastError == nil, "syncs again", live.lastError ?? "")
         ctx.expect(try await onServer(made.id), "what waited went up")
+      }
+
+      s.test("sync format 1: an account from before (a favorite under applet, a page pinned as locked) shows whole and moves to favorite and pinned; a Mac still on format 0 then pauses, sends nothing and keeps what it has") { ctx in
+        try await E2EDew.resetMock(ctx)
+        _ = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-names@example.com"
+        let savedAutoSync = sync.autoSync
+        ctx.onCleanup {
+          LiveSyncFormat.forTests = nil
+          live.forgetUpdateRequiredForTests()
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+        }
+        @MainActor func round() async throws {
+          try await ctx.waitUntil("live sync is ready", timeout: 15) { !live.isSyncing }
+          app.session.flushSynchronously()
+          await live.syncNow()
+          try await ctx.waitUntil("live sync finished", timeout: 15) { !live.isSyncing }
+        }
+        @MainActor func row(_ collection: String, _ id: UUID) async throws -> JSONValue? {
+          let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.first { $0["collection"].string == collection && $0["id"].string == id.uuidString }
+        }
+        // As a Mac from before format 1 left the account.
+        let ws = UUID(), page = UUID(), favorite = UUID(), at = Date().timeIntervalSince1970 * 1000
+        func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, at] as [Any] } }
+        let changes: [[String: Any]] = [
+          ["collection": "workspace", "id": ws.uuidString, "create": true,
+           "set": set(["incognito": false, "title": "From before", "icon": "🧪", "order": 0])],
+          ["collection": "page", "id": page.uuidString, "create": true,
+           "set": set(["workspace": ws.uuidString, "order": 0, "url": "https://plan.example/next", "title": "Plan",
+                       "locked": true, "lockedUrl": "https://plan.example"])],
+          ["collection": LegacyNames.favoriteCollection, "id": favorite.uuidString, "create": true,
+           "set": set(["order": 0, "url": "https://mail.example", "title": "Mail", "locked": false])],
+        ]
+        try await E2EDew.signIn(ctx, email: email)
+        sync.setAutoSync([.session], showNotification: false)
+        try await round()
+        // Then a Mac from before writes them, as one would have before this Mac moved the account (the account back on 0
+        // for it: this Mac's first push raised it).
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/sync-format", body: ["email": email, "format": 0])
+        let planted = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "mac-before", "changes": changes, "format": 0])
+        ctx.expect(planted["error"].isNull, "the Mac from before's push went in", "\(planted)")
+        try await round()
+        try await round()
+        ctx.expect(live.lastError == nil, "format 1 syncs", live.lastError ?? "")
+        let shown = app.library.allFavorites.first { $0.id == favorite }
+        ctx.expect(shown?.title == "Mail", "the favorite from before is a favorite here")
+        let pinned = app.library.allTabs.first { $0.id == page }
+        ctx.expect(pinned?.pinned == true && pinned?.pinnedURL?.absoluteString == "https://plan.example", "the page from before is pinned, to its address")
+        // Moved: the favorite under `favorite`, gone under `applet`; the page's pin under its field now; the account on 1.
+        let moved = try await row(LiveSyncRecords.favorite, favorite)
+        ctx.expect(moved?["deleted"].bool == false, "the favorite under its collection now")
+        ctx.expect(try await row(LegacyNames.favoriteCollection, favorite)?["deleted"].bool == true, "and deleted under the old one")
+        ctx.expect(try await row(LiveSyncRecords.page, page)?["fields"]["pinned"].truthy == true, "the page's pin under its field now")
+        let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")
+        ctx.expectEqual(records["format"].int, 1, "the account is on format 1")
+
+        // This Mac as one still on format 0: paused, nothing sent, what it has stays.
+        LiveSyncFormat.forTests = 0
+        let pushes = records["pushes"].int ?? -1
+        let made = Workspace(title: "Made on format 0", icon: "🧪")
+        app.library.insertIntoWorkspaces(made, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        ctx.onCleanup { app.library.removeFromWorkspaces(made) }
+        try await round()
+        ctx.expect(live.updateRequired, "paused for an update")
+        try await round()
+        ctx.expectEqual(try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["pushes"].int, pushes, "nothing went up")
+        ctx.expect(try await row(LiveSyncRecords.workspace, made.id) == nil, "the workspace waits on this Mac")
+        ctx.expect(app.library.allFavorites.contains { $0.id == favorite } && app.library.allTabs.contains { $0.id == page }, "and what it had stays")
       }
 
       s.test("cookies opt-out: queued sets stay local past 10 seconds and resume only when enabled",

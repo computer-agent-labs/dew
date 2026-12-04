@@ -143,7 +143,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   // they are now; `POST /v1/sync/versions/restore` writes them back whole with times newer than every one the server
   // has, and deletes the restorable records made since (but profiles). The private-workspace rule is the server's
   // (its own tests).
-  static let restorable: Set<String> = ["workspace", "page", "folder", "divider", "applet", "profile", "bookmark"]
+  static let restorable: Set<String> = ["workspace", "page", "folder", "divider", "applet", "favorite", "profile", "bookmark"]
   private var versions: [String: [String: Row]] = [:]
   /// Restores asked for.
   private(set) var restores = 0

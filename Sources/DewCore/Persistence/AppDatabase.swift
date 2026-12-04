@@ -446,6 +446,23 @@ public struct AppDatabase: Sendable {
       }
       try applyLearnedRecords(db, keys: pageProfileRecordKeys)
     }
+    // Favorites and pinned pages under their own names: the favorites' table was `applet`, a pin's columns `locked`
+    // and `lockedURL` (`LegacyNames.favoriteTable`, `.pinColumns`). Renamed in place, rows and indexes as they are.
+    m.registerMigration("v35-favorite-and-pinned-names", foreignKeyChecks: .immediate) { db in
+      try db.rename(table: LegacyNames.favoriteTable, to: FavoriteRecord.databaseTableName)
+      for (table, columns) in [("tab", ["locked", "lockedURL"]), ("folder", ["locked"]), (FavoriteRecord.databaseTableName, ["locked", "lockedURL"])] {
+        try db.alter(table: table) { t in
+          for old in columns { t.rename(column: old, to: LegacyNames.pinColumns[old]!) }
+        }
+      }
+    }
+    // Snooze's column, NULL since `v21-snooze-retired`: only builds from before `v35-favorite-and-pinned-names` wrote it,
+    // and none of them opens this data any more.
+    m.registerMigration("v36-snooze-column-gone", foreignKeyChecks: .immediate) { db in
+      if try db.columns(in: "tab").contains(where: { $0.name == "snoozeDate" }) {
+        try db.alter(table: "tab") { t in t.drop(column: "snoozeDate") }
+      }
+    }
     return m
   }
 

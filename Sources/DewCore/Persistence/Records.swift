@@ -45,12 +45,6 @@ public struct FolderRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
     self.id = id; self.workspaceId = workspaceId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
     self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter; self.pinned = pinned
   }
-
-  // Its columns: a property renamed in code keeps its key.
-  enum CodingKeys: String, CodingKey {
-    case id, workspaceId, sortKey, name, icon, collapsed, anchorBefore, anchorAfter
-    case pinned = "locked"
-  }
 }
 
 /// A folder's divider (`PageDivider`), in its folder's order (`sortKey`).
@@ -100,13 +94,6 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var attachedTo: String? = nil
   /// `BrowserTab.profileID` (`v34-page-profile`).
   public var profileId: String? = nil
-
-  // Its columns: a property renamed in code keeps its key.
-  enum CodingKeys: String, CodingKey {
-    case id, workspaceId, sortKey, parentId, url, title, overriddenTitle, faviconURL, displayInSideView, collapseChildren, lastAccessed, createdAt, dewAgentReport, folderId, dividerId, overriddenTitleAddress, overriddenTitleFromVisit, attachedTo, profileId
-    case pinned = "locked"
-    case pinnedURL = "lockedURL"
-  }
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
@@ -567,7 +554,7 @@ public enum AppStateKey {
 /// A favorite (`BrowserLibrary.favorites(in:)`): favorites belong to no workspace, so they have no `tab` row. In its set's
 /// order (`sortKey`).
 public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
-  public static let databaseTableName = "applet"
+  public static let databaseTableName = "favorite"
   public var id: String
   /// `FavoriteScope.storageKey`: nil for the shared set, else the id of the profile whose set it is in.
   public var scope: String?
@@ -603,12 +590,5 @@ public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, Per
     self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
     self.pinned = pinned; self.pinnedURL = pinnedURL; self.dewAgentReport = dewAgentReport
     self.overriddenTitleAddress = overriddenTitleAddress; self.overriddenTitleFromVisit = overriddenTitleFromVisit
-  }
-
-  // Its columns: a property renamed in code keeps its key.
-  enum CodingKeys: String, CodingKey {
-    case id, scope, sortKey, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport, overriddenTitleAddress, overriddenTitleFromVisit
-    case pinned = "locked"
-    case pinnedURL = "lockedURL"
   }
 }

@@ -56,7 +56,7 @@ final class AnalyticsClientTests: XCTestCase {
   func testAnEventGoesToTheProjectAsABatchWithTheBuildOnIt() async throws {
     let client = makeClient()
     account = "user_1"
-    client.capture(.commandUsed("lockMainPage", source: .shortcut))
+    client.capture(.commandUsed("pinMainPage", source: .shortcut))
     await client.flush()
 
     let request = try XCTUnwrap(transport.requests("POST", "/batch").first)
@@ -68,7 +68,7 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertNotNil(event["uuid"], "a retry isn't counted twice")
     XCTAssertEqual(event["timestamp"] as? String, "2026-11-06T21:20:00.000Z")
     let p = properties(event)
-    XCTAssertEqual(p["command"] as? String, "lockMainPage")
+    XCTAssertEqual(p["command"] as? String, "pinMainPage")
     XCTAssertEqual(p["source"] as? String, "shortcut")
     XCTAssertEqual(p["$app_version"] as? String, "0.1.2")
     XCTAssertEqual(p["$app_build"] as? String, "34")
@@ -308,7 +308,7 @@ final class AnalyticsClientTests: XCTestCase {
     client.capture(.commandUsed(.smoothScrollDown, source: .shortcut))
     await client.flush()
     XCTAssertEqual(sent.map { properties($0)["command"] as? String ?? $0["event"] as? String },
-                   ["doc.smoothScrollDown", "doc.smoothScrollDown", CommandID.nextPage.rawValue, "lockMainPage", "lockMainPage",
+                   ["doc.smoothScrollDown", "doc.smoothScrollDown", CommandID.nextPage.rawValue, "pinMainPage", "pinMainPage",
                     "agent_active_day", "doc.smoothScrollDown"])
     XCTAssertEqual(properties(sent[0])["once_a_day"] as? Bool, true)
     XCTAssertEqual(properties(sent[3])["once_a_day"] as? Bool, false)

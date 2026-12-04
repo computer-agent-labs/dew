@@ -41,7 +41,7 @@ public enum DewPointerActions {
           commands: [.openLinkInSplitScreen], keywords: "open link split screen side page shift click"),
     .init("link-peek", how: "⌘⌥-click a link",
           does: "Opens it in Peek, a big card over the page; close it with Esc or a click beside it. Links to other sites from a pinned page or a favorite open in Peek with a plain click.",
-          settings: ["peek-locked-page-links", "peek-applet-links"], keywords: "peek glance preview link popup command option click"),
+          settings: ["peek-pinned-page-links", "peek-favorite-links"], keywords: "peek glance preview link popup command option click"),
     .init("link-right-click", how: "Right-click a link",
           does: "The link's menu adds Open Link as Subpage, as Side Page and in Separate Page.",
           commands: [.openLinkInSeparatePage], keywords: "link menu context separate page subpage side page"),

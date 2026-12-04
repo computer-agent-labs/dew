@@ -324,8 +324,8 @@ public final class PreviewCommandContext: CommandContext {
   public private(set) var madeFavorites: [UUID] = []
   public func canMakeFavorite(_ tabID: UUID) -> Bool { favoritable.contains(tabID) && !isFavorite(tabID) }
   public func makeFavorite(_ tabID: UUID) { madeFavorites.append(tabID); record("pinAsApplet(\(tabID))") }
-  public func unfavorite(_ tabID: UUID) { madeFavorites.removeAll { $0 == tabID }; record("unpinApplet(\(tabID))") }
-  public func goToFavorite(_ tabID: UUID) { activeFavoriteID = tabID; record("goToApplet(\(tabID))") }
+  public func unfavorite(_ tabID: UUID) { madeFavorites.removeAll { $0 == tabID }; record("unfavorite(\(tabID))") }
+  public func goToFavorite(_ tabID: UUID) { activeFavoriteID = tabID; record("goToFavorite(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }
   public func goToLastAccessedWorkspace() { record("goToLastAccessedWorkspace") }

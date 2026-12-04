@@ -106,9 +106,9 @@ final class SettingsSearchTests: XCTestCase {
       XCTAssertEqual(DewSettings.setting(key)?.get(env), value, key)
     }
     try set("classic-sidebar", "false")
-    XCTAssertEqual(try landing("settings.locked-pages-first"), ["settings.classic-sidebar"])
+    XCTAssertEqual(try landing("settings.pinned-pages-first"), ["settings.classic-sidebar"])
     try set("classic-sidebar", "true")
-    XCTAssertEqual(try landing("settings.locked-pages-first"), ["settings.locked-pages-first"], "shown: the row itself, alone on its tab")
+    XCTAssertEqual(try landing("settings.pinned-pages-first"), ["settings.pinned-pages-first"], "shown: the row itself, alone on its tab")
     try set("ai", "false")
     XCTAssertEqual(try landing("settings.translation-language").last, "settings.ai")
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")

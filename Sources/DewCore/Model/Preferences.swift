@@ -470,7 +470,7 @@ public final class Preferences {
       (Keys.downloadsFolder, "downloadsFolderURL"),
       // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
       (DewAgentSettings.Keys.model, "chatBotModel"),
-  ]
+  ] + LegacyNames.settingFields.map { (key: $0.value, legacy: $0.key) }  // pinned pages and favorites, before sync format 1
 
   /// "High refresh rate" as stored: the choice, if the switch's key still agrees with it (true only for Always), else
   /// the switch's (on: Always; off: Off, kept for anyone who turned it off). Neither stored, so never chosen (a new
@@ -507,7 +507,7 @@ public final class Preferences {
     public static let colorScheme = "colorScheme"
     public static let customTheme = "customTheme"
     public static let enableAnimations = "enableAnimations"
-    public static let orderedPinnedTabList = "orderedLockedTabList"
+    public static let orderedPinnedTabList = "orderedPinnedTabList"
     public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"
     public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
     /// "Unload after"'s seconds (`PageUnloadDelay`).
@@ -539,8 +539,8 @@ public final class Preferences {
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let perPageProfiles = "perPageProfiles"
-    public static let peekFavoriteLinks = "peekAppletLinks"
-    public static let peekPinnedPageLinks = "peekLockedPageLinks"
+    public static let peekFavoriteLinks = "peekFavoriteLinks"
+    public static let peekPinnedPageLinks = "peekPinnedPageLinks"
     public static let localProjects = "localProjects"
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey

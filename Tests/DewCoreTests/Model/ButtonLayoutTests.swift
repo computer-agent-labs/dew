@@ -49,7 +49,7 @@ final class ButtonLayoutTests: XCTestCase {
   func testABuiltInALayoutPredatesShowsInItsDefaultPlace() {
     // Stored before downloads was in the layout: neither listed nor removed, so it comes back in its default place, first
     // (focus mode, the one before it by default, is removed). Dew Agent stays where the person had it.
-    let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:lockMainPage", LegacyNames.agentID], "titleBar": ["copyLink"], "removed": ["focusMode"]])
+    let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:pinMainPage", LegacyNames.agentID], "titleBar": ["copyLink"], "removed": ["focusMode"]])
     XCTAssertEqual(layout?.topBar, [.builtIn(.downloads), .builtIn(.splitScreen), .command(lock), .builtIn(.dewAgent)])
     XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
     XCTAssertEqual(layout?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
@@ -214,7 +214,7 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testANewerBuildsTokensSurviveAndDontCount() {
     // A newer build's top bar: four built-ins, four of its own kind, then Lock page.
-    let newer = ["focusMode", LegacyNames.agentID, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"]
+    let newer = ["focusMode", LegacyNames.agentID, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:pinMainPage"]
     let storage: [String: [String]] = ["topBar": newer,
                                        "titleBar": ["backForward", "reload", "copyLink", "widget:e", "widget:f", "widget:g", "widget:h"],
                                        "sidebar": ["sidebarToggle", "lazySearch"], "removed": []]
@@ -319,7 +319,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(layout.topBar.contains(.command(lock)))
     XCTAssertEqual(layout.titleBar.filter { $0 == .command(lock) }.count, 1)
     // A stored layout with it twice (a tweak, another build): the first copy stays.
-    let stored = ButtonLayout(storage: ["topBar": ["focusMode", "command:lockMainPage"], "titleBar": ["command:lockMainPage", "copyLink"]])!
+    let stored = ButtonLayout(storage: ["topBar": ["focusMode", "command:pinMainPage"], "titleBar": ["command:pinMainPage", "copyLink"]])!
     XCTAssertEqual(stored.topBar.filter(\.isOwn), [.command(lock)])
     XCTAssertFalse(stored.titleBar.contains(.command(lock)))
   }
@@ -467,8 +467,8 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   func testANewerBuildsListsAreKept() {
-    let layout = ButtonLayout(storage: ["topBar": ["focusMode"], "titleBar": ["copyLink"], "dock": ["command:lockMainPage"]])!
-    XCTAssertEqual(layout.storage["dock"], ["command:lockMainPage"], "written back as it came")
+    let layout = ButtonLayout(storage: ["topBar": ["focusMode"], "titleBar": ["copyLink"], "dock": ["command:pinMainPage"]])!
+    XCTAssertEqual(layout.storage["dock"], ["command:pinMainPage"], "written back as it came")
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
   }
 

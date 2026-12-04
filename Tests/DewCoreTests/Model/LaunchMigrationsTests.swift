@@ -85,12 +85,12 @@ final class LaunchMigrationsTests: XCTestCase {
       XCTAssertTrue(applied.contains("v11-dew-agent-reports-v1c"))
       XCTAssertTrue(applied.contains("v12-shelves"))
       XCTAssertTrue(try Bool.fetchOne(db, sql: "PRAGMA foreign_keys") == true, "foreign keys stay on")
-      XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder WHERE locked ORDER BY name"), ["a"])
+      XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder WHERE pinned ORDER BY name"), ["a"])
       XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder ORDER BY name"), ["a", "b", "c"])
       XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM tab"), "Report page")
-      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM applet"), "Report applet")
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM favorite"), "Report applet")
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM tab WHERE dewAgentReport IS NOT NULL"), 0)
-      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM applet WHERE dewAgentReport IS NOT NULL"), 0)
+      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM favorite WHERE dewAgentReport IS NOT NULL"), 0)
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit"), 1)
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM liveRecord"), 5, "live records are left as they were")
       // v10 reads the folder records through the key's index, not every live record.
@@ -132,7 +132,7 @@ final class LaunchMigrationsTests: XCTestCase {
     try database.writer.read { db in
       XCTAssertTrue(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations").contains("v11-dew-agent-reports-v1c"))
       XCTAssertNil(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM tab"))
-      XCTAssertNil(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM applet"))
+      XCTAssertNil(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM favorite"))
     }
   }
 }

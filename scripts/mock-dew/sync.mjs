@@ -2,7 +2,8 @@
 //
 // Test controls (under /mock-api):
 //   GET  /__mock/records?email=E       live sync's records: {epoch, seq, pushes, records: [row…]}
-//   POST /__mock/records               {email, deviceId?, changes}: push as another Mac would (→ the push's answer)
+//   POST /__mock/records               {email, deviceId?, changes, format?}: push as another Mac would, on the account's
+//                                      format unless `format` is given (→ the push's answer)
 //                                      Or {email, preset: "baseline"|"large"|"heavy", options?} or {email, dump}: a Mac
 //                                      session (presets.mjs) as the records that Mac pushes (`recordsOf`); what the
 //                                      account had and the session hasn't becomes a tombstone (→ {seq, records, tabs})
@@ -40,7 +41,7 @@ import crypto from 'node:crypto';
 import {buildPreset, PRESETS, recordsOf} from './presets.mjs';
 
 // As the server does it.
-const RESTORABLE = new Set(['workspace', 'page', 'folder', 'divider', 'applet', 'profile', 'bookmark']);
+const RESTORABLE = new Set(['workspace', 'page', 'folder', 'divider', 'applet', 'favorite', 'profile', 'bookmark']);
 const RECENT_MINUTES = [5, 15, 30];
 
 function canonical(value) {
@@ -477,7 +478,9 @@ export function createSyncRoutes(ctx) {
           return sendJSON(res, 200, {ok: true, seq: l.seq, records: changes.length, tabs: changes.filter((c) => c.collection === 'page').length,
                                      ...(preset ? {preset: b.preset} : {})});
         }
-        const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || [], keyId: b.keyId});
+        // Another Mac on the account's format, unless the test names one (a Mac from before: `format`).
+        const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || [],
+                                    format: b.format ?? live(user).format, keyId: b.keyId});
         return sendJSON(res, out.status, out.body);
       }
     }

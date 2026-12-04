@@ -70,9 +70,9 @@ public enum SettingsSearch {
     // Pages & Links
     "link-preview": Extra(group: "Links from other apps", subtitle: LinkPreviewMode.settingSubtitle),
     "preview-links": Extra(group: "Hover and peek", subtitle: "The address shows at the bottom of the page.", keywords: "url status bar"),
-    "peek-applet-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.", keywords: "favorite applet"),
-    "peek-locked-page-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.", keywords: "locked page"),
-    "locked-pages-first": Extra(group: "Pages", subtitle: "Pinned pages stay at the top of their workspace.", keywords: "pinned tabs locked pages",
+    "peek-favorite-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.", keywords: "favorite applet"),
+    "peek-pinned-page-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.", keywords: "locked page"),
+    "pinned-pages-first": Extra(group: "Pages", subtitle: "Pinned pages stay at the top of their workspace.", keywords: "pinned tabs locked pages",
                                 revealedBy: "settings.classic-sidebar"),
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
@@ -373,7 +373,7 @@ public enum SettingsSearch {
   /// functions (`DewSettings.set`), as the page's row is: a switch for an on/off setting, a menu with the page's names for
   /// two choices. Only settings Help may put on a card (`DewSettings.helpAccess`); the person's own (AI, Allow agents,
   /// cookies…) keep their page row's checks, and Hindsight's rows ask or delete, so those lead to their row instead.
-  static let notPlainSwitches: Set<String> = ["hardware-video-on-youtube", "locked-pages-first"]
+  static let notPlainSwitches: Set<String> = ["hardware-video-on-youtube", "pinned-pages-first"]
 
   public enum LiveControl {
     case toggle(DewSetting)

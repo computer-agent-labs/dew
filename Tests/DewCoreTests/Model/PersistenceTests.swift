@@ -224,7 +224,7 @@ final class SessionStoreTests: XCTestCase {
     // Moved on before the quit, the record kept in an older state: what a crash or a stale row could leave.
     try await db.writer.write { db in
       try db.execute(sql: "UPDATE tab SET url = 'https://b.com' WHERE id IN (?, ?)", arguments: [leftIt.id.uuidString, named.id.uuidString])
-      try db.execute(sql: "UPDATE applet SET url = 'https://b.com'")
+      try db.execute(sql: "UPDATE favorite SET url = 'https://b.com'")
     }
     let restored = try SessionStore.loadLibrary(from: db)
     let tabs = try XCTUnwrap(restored.workspace(withID: ws.id)?.tabs)
@@ -232,6 +232,38 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(tabs[0].overriddenTitleFromVisit, true)
     XCTAssertNil(tabs[1].overriddenTitleAddress)
     XCTAssertNil(restored.favorites(in: .shared).first?.overriddenTitle)
+  }
+
+  /// `v35-favorite-and-pinned-names`: a profile from before keeps its favorites and pins, under their names now (the
+  /// favorites' table was `applet`, a pin's columns `locked` and `lockedURL`).
+  func testAProfileFromBeforeKeepsItsFavoritesAndPinsUnderTheirNamesNow() throws {
+    let queue = try DatabaseQueue()
+    let migrator = AppDatabase.migrator
+    try migrator.migrate(queue, upTo: "v27-agent-thread-lead")
+    try queue.write { db in
+      try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES ('w', 'W', 0, '2026-01-01')")
+      try db.execute(sql: "INSERT INTO folder (id, workspaceId, sortKey, name, collapsed, locked) VALUES ('f', 'w', 0, 'Kept', 0, 1)")
+      try db.execute(sql: """
+        INSERT INTO tab (id, workspaceId, sortKey, url, displayInSideView, locked, lockedURL, collapseChildren, createdAt)
+          VALUES ('p', 'w', 0, 'https://plan.example/next', 0, 1, 'https://plan.example', 0, '2026-01-01')
+        """)
+      try db.execute(sql: """
+        INSERT INTO applet (id, sortKey, url, createdAt, locked, lockedURL)
+          VALUES ('a', 0, 'https://mail.example/inbox', '2026-01-01', 1, 'https://mail.example')
+        """)
+    }
+    try migrator.migrate(queue)
+    try queue.read { db in
+      XCTAssertFalse(try db.tableExists("applet"))
+      let favorites = try FavoriteRecord.fetchAll(db)
+      XCTAssertEqual(favorites.map(\.id), ["a"])
+      XCTAssertEqual(favorites.first?.pinned, true)
+      XCTAssertEqual(favorites.first?.pinnedURL, "https://mail.example")
+      let page = try XCTUnwrap(try TabRecord.fetchOne(db, key: "p"))
+      XCTAssertTrue(page.pinned)
+      XCTAssertEqual(page.pinnedURL, "https://plan.example")
+      XCTAssertEqual(try FolderRecord.fetchOne(db, key: "f")?.pinned, true)
+    }
   }
 
   /// `v17-tab-title-from-visit` marks a name as a visit's only where the tab recorded the page it was given on and that

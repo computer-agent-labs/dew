@@ -47,7 +47,7 @@ final class RecentPagesSwitcherTests: XCTestCase {
     let again = env.recentPages.pages.firstIndex { $0.id == pinned.id }
     context.favoriteIDs = []
     env.commitRecentPage(index: again)
-    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("goToApplet") || $0.hasPrefix("goToTab") })
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("goToFavorite") || $0.hasPrefix("goToTab") })
   }
 
   func testQuickTapCommitsSecondWithoutShowingCard() {

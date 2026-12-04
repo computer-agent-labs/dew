@@ -22,7 +22,7 @@ public enum LegacyNames {
   // MARK: Ids in stored data
 
   /// Command ids a saved or synced remap, button or step may still name, with their id now (`CommandID.aliases`).
-  public static let commandIDs = ["viewOlderPasswords": "viewDewPasswords"]
+  public static let commandIDs = ["viewOlderPasswords": "viewDewPasswords"].merging(pinAndFavoriteCommandIDs) { now, _ in now }
   /// The Keychain service of the T3 Code grant (`KeychainT3GrantStore.service` now). A launch deletes its item.
   public static let t3GrantService = "com.dewbrowser.macos.t3code-mcp"
   /// The incognito hat's older name, as earlier workspaces store their icon (`Workspace.isIncognitoIcon`).
@@ -99,4 +99,28 @@ public enum LegacyNames {
   public static let agentReportColumn = "dewAgentReport"
   public static let agentRunJournalTable = "dewAgentRunJournal"
   public static let iosAgentModelColumn = "dew_agent_model"
+  // MARK: Favorites and pinned pages
+
+  // Until sync format 1, pinned pages were "locked" and favorites "applets" in what Dew stored and synced.
+
+  /// The command ids, with their id now (in `commandIDs`).
+  public static let pinAndFavoriteCommandIDs: [String: String] = [
+    "lockMainPage": "pinMainPage", "unlockMainPage": "unpinMainPage", "toggleLockPage": "togglePinPage",
+    "lockSidePage": "pinSidePage", "unlockSidePage": "unpinSidePage", "editLockedUrl": "editPinnedUrl",
+    "editSideLockedUrl": "editSidePinnedUrl", "goBackToMainLockedUrl": "goBackToMainPinnedUrl",
+    "goBackToSideLockedUrl": "goBackToSidePinnedUrl", "pinPageAsApplet": "addPageToFavorites", "unpinApplet": "unfavorite",
+    "addApplet": "addFavorite",
+  ].merging((0..<20).map { ("goToApplet\($0)", "goToFavorite\($0)") }) { now, _ in now }
+  /// The live sync collection of favorites (`LiveSyncRecords.favorite` now).
+  public static let favoriteCollection = "applet"
+  /// Fields of synced records: a page's, folder's or favorite's pin, and the account's settings (`LiveSyncNames`).
+  public static let pinFields = ["locked": "pinned", "lockedUrl": "pinnedUrl"]
+  public static let settingFields = ["orderedLockedTabList": "orderedPinnedTabList", "peekAppletLinks": "peekFavoriteLinks",
+                                     "peekLockedPageLinks": "peekPinnedPageLinks"]
+  /// The database's favorites table and the pin's columns, before `v35-favorite-and-pinned-names`.
+  public static let favoriteTable = "applet"
+  public static let pinColumns = ["locked": "pinned", "lockedURL": "pinnedURL"]
+  /// Settings as `dew settings` named them (`DewSettings`), with their name now.
+  public static let settingNames = ["locked-pages-first": "pinned-pages-first", "peek-applet-links": "peek-favorite-links",
+                                    "peek-locked-page-links": "peek-pinned-page-links"]
 }

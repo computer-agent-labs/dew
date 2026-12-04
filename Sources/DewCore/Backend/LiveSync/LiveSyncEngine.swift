@@ -221,7 +221,9 @@ public enum LiveSyncEngine {
   /// none here any more) per item that changed. A field keeps the time it first had its value; a new value gets `now`.
   /// Returns the keys whose state changed.
   @discardableResult
-  public static func diff(_ local: [LiveRecordKey: LiveFields?], state: inout LiveSyncState, now: Double) -> Set<String> {
+  /// `moves`: whether a record under its key now may be made from its row under the key before (`LiveSyncNames`); not
+  /// before this launch's first exchange has brought the server's rows in, so a week-old copy can't make it.
+  public static func diff(_ local: [LiveRecordKey: LiveFields?], state: inout LiveSyncState, now: Double, moves: Bool = true) -> Set<String> {
     var changed = Set<String>()
     for (key, record) in local {
       let k = key.string
@@ -285,6 +287,10 @@ public enum LiveSyncEngine {
         continue
       }
       let base = state.base[k]
+      // The move waits (`LiveSyncNames`): before this launch's first exchange, and while the row under the key before
+      // is in but not applied here yet (compared now, the model's value would look like this Mac's change, made now).
+      if base == nil, LiveSyncNames.earlierRow(key, in: state) != nil,
+         !moves || LiveSyncNames.earlier(key).contains(where: { state.unapplied.contains($0.string) }) { continue }
       var pending = state.pending[k] ?? LiveSyncState.Pending()
       // Closed here, the close sent, and back since (Undo, Recent Pages): made again after that close, as over the
       // tombstone the server has or is about to have. Its row coming back with the push's answer then leaves it
@@ -292,7 +298,18 @@ public enum LiveSyncEngine {
       let closedHere = pending.deleteSent == true ? pending.delete : nil
       pending.delete = nil
       pending.deleteSent = nil
-      if base == nil || base!.isDeleted || closedHere != nil {
+      if base == nil, closedHere == nil, let before = LiveSyncNames.earlierRow(key, in: state) {
+        // Under its key now for the first time, its row under the key before (a favorite under `applet`, a remap under an
+        // old id; `LiveSyncNames`): with that row's times, not now, so a change or a delete made since on any Mac stays
+        // newer. A value that differs from that row's is this Mac's own change, and goes as one.
+        pending.create = true
+        for (field, value) in fields {
+          let time = LiveSyncNames.time(of: field, in: before, collection: key.collection)
+          let was = LiveSyncNames.value(of: field, in: before, collection: key.collection)
+          note(field, value, in: &pending, now: was == value ? time : max(now, time + 1))
+        }
+        pending.fields = pending.fields.filter { fields[$0.key] != nil }
+      } else if base == nil || base!.isDeleted || closedHere != nil {
         pending.create = true
         // Over a tombstone: later than the delete, or the server keeps it deleted.
         let after = max(base.map { ($0.deletedAt ?? 0) + 1 } ?? 0, closedHere.map { $0 + 1 } ?? 0)
@@ -327,8 +344,15 @@ public enum LiveSyncEngine {
             } else {
               pending.drop(field)
             }
+          } else if base!.fields[field] == nil, let old = LiveSyncNames.earlierField(field, in: key.collection), let was = base!.fields[old] {
+            // The field under its name now for the first time (`LiveSyncNames`): with its name before's time when it's
+            // that value, so an edit made since on any Mac stays newer; a different value is this Mac's change.
+            let time = base!.times[old] ?? 0
+            note(field, value, in: &pending, now: was == value ? time : max(now, time + 1))
           } else {
-            note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1))
+            // Later than the value it replaces, under either name (a row's name before can be the newer).
+            let before = LiveSyncNames.earlierField(field, in: key.collection).flatMap { base!.times[$0] } ?? 0
+            note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1, before + 1))
           }
         }
         pending.keepOnly(fields)
@@ -351,19 +375,23 @@ public enum LiveSyncEngine {
   /// `held`: keys of records that are here but don't sync for now (`LiveSyncRecords.heldAgentRecords`): left as they
   /// are, never taken for deletes.
   public static func diffAll(_ all: [LiveRecordKey: LiveFields], collections: Set<String>, state: inout LiveSyncState,
-                             now: Double, held: Set<String> = []) -> Set<String> {
+                             now: Double, held: Set<String> = [], moves: Bool = true) -> Set<String> {
     var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
     for (k, base) in state.base where !base.isDeleted && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
+      // A key before (`LiveSyncNames`) goes only with the move: once this launch's first exchange is in, and its row is
+      // applied here.
+      if LiveSyncNames.current(key) != key, !moves || state.unapplied.contains(k) { continue }
       // Always there; none here is a profile still untouched (`CommandSettings.untouched`): it waits for the account's.
       if key.collection == LiveSyncRecords.commandSettings { continue }
       local[key] = .some(nil)
     }
     for k in state.pending.keys where !state.unapplied.contains(k) && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
+      if !moves, LiveSyncNames.current(key) != key { continue }
       local[key] = .some(nil)
     }
-    return diff(local, state: &state, now: now)
+    return diff(local, state: &state, now: now, moves: moves)
   }
 
   /// What `diff` compares a record with: the server's row, or what the model showed of one taken in and not applied yet
@@ -509,6 +537,10 @@ public enum LiveSyncEngine {
           } else if rowTime == mine.time {
             pending?.drop(field)
           }
+        } else if let now = LiveSyncNames.renamedFields(row.key.collection)[field], let mine = pending?.fields[now],
+                  mine.time >= rowTime {
+          // The field's name before, on a row this Mac has a newer change of under its name now: that change stands.
+          continue
         } else {
           apply[field] = value
         }
@@ -546,8 +578,13 @@ public enum LiveSyncEngine {
         if pending?.create != true { plan.deletes.insert(key) }
       } else if pending?.delete == nil {
         // A field pending here with the server's own value (a reseal of a record not in the model yet) is applied too:
-        // it's the same value, and skipping it would leave the model without it.
-        plan.upserts[key] = base.fields.filter { field in pending?.fields[field.key].map { $0.value == field.value } ?? true }
+        // it's the same value, and skipping it would leave the model without it. A field under its name before waits
+        // too while a change of it under its name now does.
+        let renamed = LiveSyncNames.renamedFields(key.collection)
+        func waiting(_ name: String, _ value: LiveValue) -> Bool { pending?.fields[name].map { $0.value != value } ?? false }
+        plan.upserts[key] = base.fields.filter { field, value in
+          !waiting(field, value) && renamed[field].map { !waiting($0, value) } != false
+        }
       }
     }
     return plan

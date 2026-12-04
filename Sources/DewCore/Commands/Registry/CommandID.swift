@@ -63,11 +63,11 @@ public extension CommandID {
   static let togglePipInSidePage: CommandID = "togglePipInSidePage"
 
   // MARK: Customization
-  static let pinMainPage: CommandID = "lockMainPage"
-  static let unpinMainPage: CommandID = "unlockMainPage"
-  static let togglePinPage: CommandID = "toggleLockPage"
-  static let pinSidePage: CommandID = "lockSidePage"
-  static let unpinSidePage: CommandID = "unlockSidePage"
+  static let pinMainPage: CommandID = "pinMainPage"
+  static let unpinMainPage: CommandID = "unpinMainPage"
+  static let togglePinPage: CommandID = "togglePinPage"
+  static let pinSidePage: CommandID = "pinSidePage"
+  static let unpinSidePage: CommandID = "unpinSidePage"
   static let editButtons: CommandID = "editButtons"
   static let renameMainPage: CommandID = "renameMainPage"
   static let renameSidePage: CommandID = "renameSidePage"
@@ -77,8 +77,8 @@ public extension CommandID {
   static let removeSubpage: CommandID = "removeSubpage"
   static let makeSideSubpage: CommandID = "makeSideSubpage"
   static let removeSideSubpage: CommandID = "removeSideSubpage"
-  static let editPinnedUrl: CommandID = "editLockedUrl"
-  static let editSidePinnedUrl: CommandID = "editSideLockedUrl"
+  static let editPinnedUrl: CommandID = "editPinnedUrl"
+  static let editSidePinnedUrl: CommandID = "editSidePinnedUrl"
 
   // MARK: Web navigation
   static let findText: CommandID = "findText"
@@ -94,8 +94,8 @@ public extension CommandID {
   static let previousLastAccessedPage: CommandID = "previousLastAccessedPage"
   static let nextLastAccessedPage: CommandID = "nextLastAccessedPage"
   static let printPage: CommandID = "printPage"
-  static let goBackToMainPinnedUrl: CommandID = "goBackToMainLockedUrl"
-  static let goBackToSidePinnedUrl: CommandID = "goBackToSideLockedUrl"
+  static let goBackToMainPinnedUrl: CommandID = "goBackToMainPinnedUrl"
+  static let goBackToSidePinnedUrl: CommandID = "goBackToSidePinnedUrl"
   static let zoomIn: CommandID = "zoomIn"
   static let zoomOut: CommandID = "zoomOut"
   static let zoomTextIn: CommandID = "zoomTextIn"
@@ -168,10 +168,10 @@ public extension CommandID {
   static let toggleMainPagePopOut: CommandID = "toggleMainPagePopOut"
   static let toggleSidePagePopOut: CommandID = "toggleSidePagePopOut"
   static let markMiniWindowAsDone: CommandID = "miniWindow.markAsDone"
-  static let addPageToFavorites: CommandID = "pinPageAsApplet"
-  static let unfavorite: CommandID = "unpinApplet"
-  static let addFavorite: CommandID = "addApplet"
-  static func goToFavorite(_ index: Int) -> CommandID { CommandID("goToApplet\(index)") }
+  static let addPageToFavorites: CommandID = "addPageToFavorites"
+  static let unfavorite: CommandID = "unfavorite"
+  static let addFavorite: CommandID = "addFavorite"
+  static func goToFavorite(_ index: Int) -> CommandID { CommandID("goToFavorite\(index)") }
   static let reloadMiniWindow: CommandID = "miniWindow.reload"
   static let copyMiniWindowLink: CommandID = "miniWindow.copyLink"
   static let findInMiniWindow: CommandID = "miniWindow.find"

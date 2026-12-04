@@ -150,7 +150,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.describe("settings.quit-protection"), "Ask before quitting, in Settings › General.")
     XCTAssertEqual(UIAnchors.describe("settings.preview-links"), "Show a link's address on hover, in Settings › Pages & Links.")
     XCTAssertEqual(UIAnchors.describe("settings.notifications"), "Notifications from workspaces, in Settings › Websites.")
-    XCTAssertEqual(UIAnchors.describe("settings.locked-pages-first"),
+    XCTAssertEqual(UIAnchors.describe("settings.pinned-pages-first"),
                    "Keep pinned pages on top, in Settings › Pages & Links (with Classic sidebar on).")
     XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Expert Mode, in the Shortcuts cheat sheet.")
     XCTAssertEqual(UIAnchors.describe("settings.reduce-hints"), "Reduce informational hints, in Settings › General.")
@@ -223,7 +223,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").place, "in Settings › Advanced")
     XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").shows, "dew settings open advanced")
     XCTAssertEqual(UIAnchors.whereIs("preferences.waypoints").shows, "dew settings open pages")
-    XCTAssertEqual(UIAnchors.whereIs("settings.locked-pages-first").place, "in Settings › Pages & Links, with Classic sidebar on")
+    XCTAssertEqual(UIAnchors.whereIs("settings.pinned-pages-first").place, "in Settings › Pages & Links, with Classic sidebar on")
     XCTAssertEqual(UIAnchors.whereIs("preferences.shortcuts.search").shows, "dew settings open shortcuts")
     XCTAssertNil(UIAnchors.whereIs("settings.expert-mode").shows)
     XCTAssertNil(UIAnchors.whereIs("commandBar.field").shows)

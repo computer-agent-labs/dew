@@ -92,7 +92,7 @@ final class InternalPagesTests: XCTestCase {
       }
     }
     _ = try AppDatabase(queue)
-    let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM applet ORDER BY id") }
+    let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM favorite ORDER BY id") }
     XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
   }
 

@@ -356,7 +356,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
   case enableAnimations, reduceHints, showUrlInTitleBar, prefer60FPS, enableNudges
-  case orderedPinnedTabList = "orderedLockedTabList"  // its synced field
+  case orderedPinnedTabList
   /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
   case pagePreviews
   /// "Dew is here" in Mission Control (`MissionControlOverlays`): off by default. Per Mac.
@@ -372,8 +372,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Experimental "Per-page profiles" (`BrowserLibrary.ownProfileID(of:)`): a page can have a profile of its own.
   case perPageProfiles
   /// Preferences › External links: links favorites and pinned pages open as new pages show in Peek.
-  case peekFavoriteLinks = "peekAppletLinks"  // its synced field
-  case peekPinnedPageLinks = "peekLockedPageLinks"  // its synced field
+  case peekFavoriteLinks
+  case peekPinnedPageLinks
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
   /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).

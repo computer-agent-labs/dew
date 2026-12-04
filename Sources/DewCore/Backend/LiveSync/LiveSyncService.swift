@@ -144,6 +144,10 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var cookieTask: Task<Void, Never>?
   /// Initial `syncNow()` completed for the active session, so server cookies landed before local cookie polling starts.
   @ObservationIgnored private var initialSyncDone = false
+  /// This launch's first exchange is in (pushed and pulled to the end): favorites and remaps under their keys from before
+  /// format 1 may move now (`LiveSyncNames`). Before it, this Mac's copy of the server's rows can be days old, and a move
+  /// made from it would bring back what other Macs changed or removed meanwhile.
+  @ObservationIgnored private var movesReady = false
   /// Sites whose cookies the person cleared on purpose in this run (Preferences › Websites › Clear data), by cookie record
   /// key, with the number of that clear (`clears`). The first cookie check that starts reading after it marks the site's
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
@@ -330,6 +334,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   private func deactivate() {
     initialSyncDone = false
+    movesReady = false
     pushTask?.cancel()
     resetShelvesWait()
     pollTask?.cancel()
@@ -410,7 +415,7 @@ public final class LiveSyncService: LiveSyncTap {
       noteAll()
     } else {
       let records = withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources))))
-      if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
+      if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS, moves: movesReady) } }
       // The keyboard settings as a whole: a remap reverted here is a record that goes.
       if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
       if drained.settings.contains(LiveSyncRecords.extensionsSetting) { noteExtensions() }
@@ -433,10 +438,17 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteAll() {
     guard let ledger else { return }
     reopenLearnedSiteSearch()
+    // Changes kept under the names before format 1 (made while paused on an older Dew): under the names now, with their
+    // times, before anything is compared.
+    ledger.mutate { state -> Set<String> in
+      let before = state.pending
+      LiveSyncNames.movePending(&state, keys: movesReady)
+      return before == state.pending ? [] : Set(before.keys).union(state.pending.keys)
+    }
     let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
-      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held)
+      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held, moves: movesReady)
         .union(LiveSyncEngine.diff(extensions, state: &state, now: nowMS))
     }
   }
@@ -854,7 +866,7 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger, syncsCommands else { return }
     reopenLearnedSiteSearch()
     let commands = keepingUnknown(LiveSyncRecords.commandRecords(sources))
-    ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS) }
+    ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS, moves: movesReady) }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
   }
 
@@ -1292,7 +1304,7 @@ public final class LiveSyncService: LiveSyncTap {
       // rest are picked from what can go (thousands held mustn't fill the push and keep the others back).
       let chosen = Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
                                                                limit: Self.pushChanges - keys.count - requests.count, includeCookies: includeCookies,
-                                                               skipping: blockedAgentWrites(ledger.state)))
+                                                               skipping: blockedAgentWrites(ledger.state).union(heldMoves(ledger.state))))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
       if chosen.contains(where: { $0.delete != nil }) {
@@ -1380,6 +1392,27 @@ public final class LiveSyncService: LiveSyncTap {
     // What it queued (an answer, a reveal, a delete) goes in another pass now: the other device is waiting on it.
     if !keyRequests.outbox.isEmpty { runAgain = true }
     caughtUp = same()
+    // The server's rows are in: favorites and remaps under their keys from before move now, from them, and go up next.
+    if caughtUp, !movesReady {
+      movesReady = true
+      noteAll()
+      if ledger.state.hasPending { schedulePush(urgent: false) }
+    }
+  }
+
+  /// The move's changes waiting to go up, held until this launch's first exchange is in (`movesReady`): changes under keys
+  /// from before format 1 (made while paused on an older Dew), and every record waiting to be made under a key now that
+  /// has a key before and no row yet (a move made on an earlier launch that couldn't send, a shortcut changed meanwhile),
+  /// whether or not its row before is still live: a pull during the exchange can delete that row, and the make, let go
+  /// then, would bring the item back. Once the server's rows are in they're compared again: a favorite removed elsewhere
+  /// meanwhile has left this Mac, and its make goes. A favorite made new here just waits one exchange.
+  private func heldMoves(_ state: LiveSyncState) -> Set<String> {
+    guard !movesReady else { return [] }
+    return Set(state.pending.compactMap { k, pending -> String? in
+      guard let key = LiveRecordKey(string: k) else { return nil }
+      if LiveSyncNames.current(key) != key { return k }
+      return pending.create && state.base[k] == nil && !LiveSyncNames.earlier(key).isEmpty ? k : nil
+    })
   }
 
   /// While a join waits: this Mac's request for the key (made by itself, at most once an hour, only while the key is
@@ -1995,8 +2028,11 @@ public final class LiveSyncService: LiveSyncTap {
     return plan
   }
 
-  private func apply(_ plan: LiveApplyPlan, summary: inout LiveSyncApplySummary) {
-    guard let ledger, !plan.isEmpty else { return }
+  private func apply(_ incoming: LiveApplyPlan, summary: inout LiveSyncApplySummary) {
+    guard let ledger, !incoming.isEmpty else { return }
+    // Under the names now (`LiveSyncNames`): records from before format 1, and the moves' deletes, which never take an
+    // item the server still has under its other key.
+    let plan = LiveSyncNames.current(incoming) { key in ledger.state.base[key.string] }
     var applier = LiveSyncApplier(sources: sources)
     applier.extensionsUnion = ledger.state.webextUnion
     applier.siteSearchUnion = LiveSyncRecords.isSiteSearchFirstSync(ledger.state)
@@ -2024,7 +2060,7 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     local = keepingUnknown(local)
-    let planned = Set(plan.upserts.keys).union(plan.deletes)
+    let planned = Set(plan.upserts.keys).union(plan.deletes).union(incoming.upserts.keys).union(incoming.deletes)
     ledger.mutate { state -> Set<String> in
       LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
       return Set(touched.map(\.string))
@@ -2038,6 +2074,12 @@ public final class LiveSyncService: LiveSyncTap {
     summary.changedWorkspaceProfiles.formUnion(applied.changedWorkspaceProfiles)
     summary.sitesChanged = summary.sitesChanged || applied.sitesChanged
     summary.republish.formUnion(applied.republish)
+    // Names from before came in (an account not moved yet, a version from before): this Mac moves them now, as a launch
+    // would, rather than leave both keys on the server until then.
+    if LiveSyncNames.hasEarlierNames(incoming) {
+      noteAll()
+      if ledger.state.hasPending { schedulePush(urgent: false) }
+    }
   }
 
   // MARK: History

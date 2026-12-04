@@ -39,7 +39,7 @@ public enum LiveSyncRecords {
   public nonisolated static let folder = "folder"
   public nonisolated static let divider = "divider"
   public nonisolated static let profile = "profile"
-  public nonisolated static let favorite = "applet"
+  public nonisolated static let favorite = "favorite"
   public nonisolated static let site = "site"
   public nonisolated static let rule = "rule"
   /// A tweak (`Tweak`).
@@ -176,8 +176,12 @@ public enum LiveSyncRecords {
   /// The collections made from the library and the settings (a whole library's records cover these).
   /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
   /// never takes those for deleted).
+  /// With favorites' collection from before format 1 (`LegacyNames.favoriteCollection`): this Mac no longer makes a
+  /// record there, so its full diff deletes what the account still has there, as it sends each under `favorite`
+  /// (`LiveSyncNames`).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
-                                                          symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, agentThread]
+                                                          symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, agentThread,
+                                                          LegacyNames.favoriteCollection]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
@@ -402,8 +406,8 @@ public enum LiveSyncRecords {
       "favicon": LiveValue(faviconString(tab.faviconURL)),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "side": .bool(tab.displayInSideView),
-      "locked": .bool(tab.pinned),
-      "lockedUrl": LiveValue(urlString(tab.pinnedURL)),
+      "pinned": .bool(tab.pinned),
+      "pinnedUrl": LiveValue(urlString(tab.pinnedURL)),
       "collapsed": .bool(tab.collapseChildren),
       // The main page this side page is attached to (`BrowserTab.attachedToID`). A Mac on an earlier build leaves it as
       // it is and sends the page back without it, which keeps it (fields merge one by one).
@@ -432,7 +436,7 @@ public enum LiveSyncRecords {
       "collapsed": .bool(f.isCollapsed),
       "before": LiveValue(f.anchor.before),
       "after": LiveValue(f.anchor.after),
-      "locked": .bool(f.isPinned),
+      "pinned": .bool(f.isPinned),
     ]
   }
 
@@ -464,8 +468,8 @@ public enum LiveSyncRecords {
       "title": LiveValue(tab.title),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "favicon": LiveValue(faviconString(tab.faviconURL)),
-      "locked": .bool(tab.pinned),
-      "lockedUrl": LiveValue(urlString(tab.pinnedURL)),
+      "pinned": .bool(tab.pinned),
+      "pinnedUrl": LiveValue(urlString(tab.pinnedURL)),
       "originWorkspace": LiveValue(origin?.workspaceID),
       "originPreviousTab": LiveValue(origin?.previousTabID),
       "originParentTab": LiveValue(origin?.parentTabID),

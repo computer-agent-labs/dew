@@ -17,5 +17,5 @@
   ],
   "done": "Links from pinned pages open in a Peek.",
   "doItForMe": "Pin this page",
-  "run": "lockMainPage"
+  "run": "pinMainPage"
 }

@@ -89,7 +89,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .historyItem: return "historyItem"
     case .tab: return "tab"
     case .workspace: return "workspace"
-    case .favorite: return "applet"
+    case .favorite: return "favorite"
     case .folder: return "folder"
     case .goTo: return "goTo"
     case .search: return "search"
