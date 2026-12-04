@@ -2600,10 +2600,10 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: mini))
     XCTAssertNotNil(runtime.browser(for: form), "typed-in pages stay")
 
-    // Away and back: Back can bring the draft back from the back/forward cache, so the page stays typed into.
+    // On to its next document: what was typed went with the last one, so the next pass frees it.
     mock(form).load(URL(string: "https://form.test/elsewhere")!)
     await waitForClosedWindowRelease()
-    XCTAssertNotNil(runtime.browser(for: form), "typed into for the browser's lifetime")
+    XCTAssertNil(runtime.browser(for: form), "typed into the document before: freed")
   }
 
   /// A page sharing another page: both rows show it (`screenShare`, `sharedBy`), a switch moves the mark, either row's
