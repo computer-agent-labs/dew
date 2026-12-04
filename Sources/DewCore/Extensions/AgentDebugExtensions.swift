@@ -18,10 +18,11 @@ public enum AgentDebugExtensions {
   static let passwordWords = ["password", "passkey", "keepass", "bitwarden", "dashlane", "lastpass", "nordpass", "protonpass",
                               "roboform", "enpass", "1password"]
 
-  /// A password manager, by id (`ExtensionDefaults.passwordManagers`, which an unpacked build setting the manager's
-  /// `key` has too), by being the one picked in Settings › Password manager (`chosen`), or by its words.
+  /// A password manager, by id (`ExtensionDefaults.isKnownPasswordManager`: the pickers' and the hidden list, which an
+  /// unpacked build setting the manager's `key` has too), by being the one picked in Settings › Password manager
+  /// (`chosen`), or by its words.
   public static func isPasswordManager(_ info: ExtensionInfo, chosen: String) -> Bool {
-    if ExtensionDefaults.isPasswordManager(info.id) || ExtensionDefaults.normalizedPasswordManager(chosen) == info.id { return true }
+    if ExtensionDefaults.isKnownPasswordManager(info.id) || ExtensionDefaults.normalizedPasswordManager(chosen) == info.id { return true }
     let text = (info.name + " " + info.description).lowercased().filter { $0.isLetter || $0.isNumber }
     return passwordWords.contains { text.contains($0) }
   }

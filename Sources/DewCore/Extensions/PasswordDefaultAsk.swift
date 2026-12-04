@@ -6,8 +6,8 @@ import Foundation
 /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`). Either answer is remembered
 /// (`ExtensionSettings.passwordDefaultAsked`). One that does it as it comes in was asked by its install's question; one
 /// turned down there and doing it later, by its own setting, is asked once more. Any extension is asked, not only the
-/// password managers Dew knows (`ExtensionDefaults.passwordManagers`): turning the browser's saving off is what a password
-/// manager does to be the default.
+/// password managers Dew knows by id (`ExtensionDefaults.isKnownPasswordManager`: the pickers' and the hidden list):
+/// turning the browser's saving off is what a password manager does to be the default.
 public enum PasswordDefaultAsk {
   /// How long after its install's question an extension turning saving off counts as part of that install.
   public static let installWindow: TimeInterval = 60

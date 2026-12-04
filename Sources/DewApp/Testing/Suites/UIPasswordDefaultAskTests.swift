@@ -142,6 +142,93 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
           await ctx.sleep(0.3)
         }
       }
+      // Dew's hidden list (`ExtensionDefaults.hiddenPasswordManagers`): a store install of one is asked about as it
+      // comes in, as the pickers' are, by Dew's short name. The mock engine's list stands in for the store's install (a
+      // real one can't take NordPass's id): the store's name, Dew's prompt having said where it goes (`expectInstall`).
+      s.test("a password manager on Dew's hidden list: asked as it installs, by its short name, and Settings names it so",
+             timeout: 60, requires: [.shellDriver, .captures]) { ctx in
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let system = try ctx.unwrap(app.extensions, "extensions system")
+        guard let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions else {
+          try ctx.skip("needs the mock engine: run with --mock")
+        }
+        let model = system.model
+        let nordPass = "eiaeiblijfjekdanodkjadfinkhbfgcd"
+        try ctx.require(ExtensionDefaults.isKnownPasswordManager(nordPass) && !ExtensionDefaults.isPasswordManager(nordPass),
+                        "NordPass is on the hidden list, not the pickers'")
+        let savedDefault = model.settings.defaultPasswordManager
+        let savedScheme = app.colorScheme
+        let shortcuts = system.env.shortcuts
+        let savedKeys = shortcuts.shortcuts(for: .openPasswordManager)
+        // Restored as it was: a default isn't saved back as a remap (`setShortcuts` stores even the defaults).
+        let wasRemapped = shortcuts.isRemapped(.openPasswordManager)
+        system.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        ctx.onCleanup {
+          system.env.modals.dismiss()
+          if wasRemapped { shortcuts.setShortcuts(savedKeys, for: .openPasswordManager) } else { shortcuts.resetToDefault(.openPasswordManager) }
+          mock.installed.removeAll { $0.id == nordPass }
+          model.reloadInstalled()
+          model.setDefaultPasswordManager(savedDefault)
+          app.colorScheme = savedScheme
+        }
+        @MainActor func ask() -> SensitiveOperation? {
+          guard case .sensitiveOperation(let op)? = system.env.modals.modal else { return nil }
+          return op.title?.hasSuffix("as your default password manager?") == true ? op : nil
+        }
+        let pinned = "The extension will be pinned to your top bar"
+        // The question names the person's own key for Open password manager, as it is now.
+        @MainActor func expectKeys(_ why: String) throws {
+          let keys = try ctx.unwrap(shortcuts.glyphs(for: .openPasswordManager), "Open password manager's key")
+          ctx.expectEqual(ask()?.message, "\(pinned), and you will be able to open it quickly by hitting \(keys).", why)
+        }
+
+        try await ctx.step("it installs from the store under its store name: asked at once, by Dew's short name") {
+          app.colorScheme = .light
+          model.expectInstall(nordPass, scope: .global)
+          mock.installed.append(ExtensionInfo(id: nordPass, name: "NordPass® Password Manager & Digital Vault", version: "1.0",
+                                              description: "", isEnabled: true, iconPNG: MockExtensionsController.icon(hue: 0.55),
+                                              hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+          mock.onChange?()
+          try await ctx.waitUntil("the install's question", timeout: 5) { ask() != nil }
+          ctx.expectEqual(ask()?.title, "Set NordPass as your default password manager?", "the question, by the short name")
+          try expectKeys("the default key")
+          await ctx.sleep(1.2)
+          if E2EShots.enabled { E2EWindowHelpers.captureWithPopovers(ctx, w, "hidden-password-manager-ask-light") }
+        }
+        // Asked again for the same install (`handleNewlyInstalledDefaultCandidate`), so the text is read after a change.
+        try await ctx.step("remapped: the question names the new key") {
+          system.env.modals.dismiss()
+          let remap = Shortcut("k", [.command, .option, .shift])
+          shortcuts.setShortcuts([remap], for: .openPasswordManager)
+          try ctx.require(shortcuts.shortcuts(for: .openPasswordManager) == [remap], "Open password manager remapped")
+          system.handleNewlyInstalledDefaultCandidate(nordPass)
+          try await ctx.waitUntil("the question again", timeout: 5) { ask() != nil }
+          try expectKeys("the remapped key")
+          ctx.expect(ask()?.message.contains(shortcuts.glyphs(for: remap)) == true, "the remap's own glyphs",
+                     ask()?.message ?? "no question")
+        }
+        try await ctx.step("no key: the question only says where it goes") {
+          system.env.modals.dismiss()
+          shortcuts.setShortcuts([], for: .openPasswordManager)
+          try ctx.require(shortcuts.glyphs(for: .openPasswordManager) == nil, "Open password manager unbound")
+          system.handleNewlyInstalledDefaultCandidate(nordPass)
+          try await ctx.waitUntil("the question again", timeout: 5) { ask() != nil }
+          ctx.expectEqual(ask()?.message, "\(pinned).", "no key named")
+          await ctx.sleep(1.2)
+          if E2EShots.enabled { E2EWindowHelpers.captureWithPopovers(ctx, w, "hidden-password-manager-ask-unbound-light") }
+        }
+        try await ctx.step("yes: the default, and Settings' picker and Dew Agent call it NordPass") {
+          let op = try ctx.unwrap(ask(), "the question")
+          let yes = try ctx.unwrap(op.buttons.first { $0.style == .mainAction }, "its main button")
+          system.env.modals.dismiss()
+          yes.action()
+          try await ctx.waitUntil("NordPass the default", timeout: 5) { system.currentPasswordManager == nordPass }
+          ctx.expectEqual(system.passwordManagerChoices.first { $0.id == nordPass }?.title, "NordPass", "Settings' picker")
+          if let names = E2EDew.dewAgentNamesPasswordManager { ctx.expect(names(app, "NordPass"), "Dew Agent names it") }
+          ctx.expect(system.passwordInstallAskedAt[nordPass] != nil, "its install's question counts as the ask (no card later)")
+        }
+      }
     }]
   }
 }

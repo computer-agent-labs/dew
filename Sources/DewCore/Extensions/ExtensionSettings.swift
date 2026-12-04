@@ -153,6 +153,29 @@ public enum ExtensionDefaults {
     KnownExtension(id: "ghmbeldphafepmbegfdlkpapadhbakde", name: "Proton Pass", assetName: "proton-pass", site: "proton.me"),
   ]
 
+  /// More password managers Dew knows by id, kept out of the pickers (Setup's and Settings' list only `passwordManagers`):
+  /// well-used Chrome Web Store managers that work on a Mac. Each is the vendor's own listing,
+  /// a password manager first (not a security suite that also keeps passwords), with 20,000 users or more (the store's
+  /// counts on 2026-12-04, beside each). Installing one asks at once whether to make it the default, as the pickers' do
+  /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogueNames`); once it's the
+  /// default, Settings shows it as any other installed one (`otherPasswordManagerChoice`). Not here: Apple's iCloud
+  /// Passwords, which doesn't work in Dew yet.
+  public static let hiddenPasswordManagers: [KnownExtension] = [
+    KnownExtension(id: "eiaeiblijfjekdanodkjadfinkhbfgcd", name: "NordPass", assetName: nil, site: "nordpass.com"), // 10M
+    KnownExtension(id: "caljgklbbfbcjjanaijlacgncafpegll", name: "Avira Password Manager", assetName: nil, site: "avira.com"), // 9M
+    KnownExtension(id: "admmjipmmciaobhojoghlmleefbicajg", name: "Norton Password Manager", assetName: nil, site: "norton.com"), // 5M
+    KnownExtension(id: "oboonakemofpalcgghocfoadofidjkkk", name: "KeePassXC", assetName: nil, site: "keepassxc.org"), // 800K
+    KnownExtension(id: "pnlccmojcmeohlpggmfnbbiapkmbliob", name: "RoboForm", assetName: nil, site: "roboform.com"), // 600K
+    KnownExtension(id: "didegimhafipceonhjepacocaffmoppf", name: "Passbolt", assetName: nil, site: "passbolt.com"), // 400K
+    KnownExtension(id: "igkpcodhieompeloncfnbekccinhapdb", name: "Zoho Vault", assetName: nil, site: "zoho.com"), // 200K
+    KnownExtension(id: "kmcfomidfpdkfieipokbalgegidffkal", name: "Enpass", assetName: nil, site: "enpass.io"), // 100K
+    KnownExtension(id: "gcmahhkjkpigcpfpmdjnbiakmbdegfeh", name: "Bitdefender SecurePass", assetName: nil, site: "bitdefender.com"), // 100K
+    KnownExtension(id: "bnfdmghkeppfadphbnkjcicejfepnbfe", name: "Sticky Password", assetName: nil, site: "stickypassword.com"), // 90K
+    KnownExtension(id: "ekifnffalhhngejphianpodckfadgala", name: "Avast Password Manager", assetName: nil, site: "avast.com"), // 30K
+    KnownExtension(id: "eljmjmgjkbmpmfljlmklcfineebidmlo", name: "Psono", assetName: nil, site: "psono.com"), // 20K
+    KnownExtension(id: "njimencmbpfibibelblbbabiffimoajp", name: "Total Password", assetName: nil, site: "totalpassword.com"), // 20K
+  ]
+
   /// Dew's own catalogue name for extensions it knows ("Dashlane", not the store name "Dashlane — Password Manager"),
   /// the extension's own name otherwise. These are the extensions the app lists itself (password managers, ad
   /// blockers) and two more whose tiles keep their short names.
@@ -161,7 +184,7 @@ public enum ExtensionDefaults {
       "kbfnbcaeplbcioakkpcpgfkobkghlhen": "Grammarly",
       "eimadpbcbfnmbkopoojfekhnkhdbieeh": "Dark Reader",
     ]
-    for known in passwordManagers + adBlockers { names[known.id] = known.name }
+    for known in passwordManagers + hiddenPasswordManagers + adBlockers { names[known.id] = known.name }
     return names
   }()
 
@@ -188,6 +211,11 @@ public enum ExtensionDefaults {
   /// The built-in choice as earlier builds stored it, read as the current one.
   public static func normalizedBuiltIn(_ raw: String) -> String { raw == legacyBuiltIn ? builtIn : raw }
 
+  /// One of the pickers' password managers (`passwordManagers`).
   public static func isPasswordManager(_ id: String) -> Bool { passwordManagers.contains { $0.id == id } }
+  /// Any password manager Dew knows by id: the pickers' and the hidden list (`hiddenPasswordManagers`).
+  public static func isKnownPasswordManager(_ id: String) -> Bool {
+    isPasswordManager(id) || hiddenPasswordManagers.contains { $0.id == id }
+  }
   public static func isAdBlocker(_ id: String) -> Bool { adBlockers.contains { $0.id == id } }
 }

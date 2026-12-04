@@ -128,16 +128,18 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       context.showToast(ToastRequest(title: "\(info.name) was added to Dew!", icon: "checkmark.circle.fill", sentiment: .positive))
       return
     }
-    let isPasswordManager = ExtensionDefaults.isPasswordManager(id) && currentPasswordManager == ExtensionDefaults.builtIn
+    // The hidden list's managers too (`ExtensionDefaults.hiddenPasswordManagers`): asked here, by their short name.
+    let isPasswordManager = ExtensionDefaults.isKnownPasswordManager(id) && currentPasswordManager == ExtensionDefaults.builtIn
     let isAdBlocker = ExtensionDefaults.isAdBlocker(id) && currentAdBlocker == ExtensionDefaults.builtIn
     guard isPasswordManager || isAdBlocker else { return }
     if isPasswordManager { passwordInstallAskedAt[id] = Date() }
     model.dismissNewExtension()
+    // The person's own key for Open password manager (remapped, or none), as a sentence shows it.
+    let keys = isPasswordManager ? env.shortcuts.glyphs(for: .openPasswordManager) : nil
     env.modals.present(.sensitiveOperation(SensitiveOperation(
       title: "Set \(info.name) as your default \(isPasswordManager ? "password manager" : "ad blocker")?",
-      message: isPasswordManager
-        ? "The extension will be pinned to your top bar, and you will be able to open it quickly by hitting P."
-        : "The extension will be pinned to your top bar.",
+      message: keys.map { "The extension will be pinned to your top bar, and you will be able to open it quickly by hitting \($0)." }
+        ?? "The extension will be pinned to your top bar.",
       icon: .symbol(isPasswordManager ? "key.fill" : "shield.checkerboard"),
       buttons: [ModalButton(title: "", style: .mainAction) { [weak self] in
         if isPasswordManager { self?.setDefaultPasswordManager(id) } else { self?.setDefaultAdBlocker(id) }

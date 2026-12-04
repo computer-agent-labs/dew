@@ -32,6 +32,39 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.info(grammar)?.name, controller.installed.first { $0.id == grammar }?.name, "unknown: its own name")
   }
 
+  /// The hidden list: store ids Dew knows as password managers (asked about at install, by a short name, kept from agent
+  /// debugging) that the pickers don't list. Its own, with none of the pickers' or ad blockers' ids, and no iCloud Passwords.
+  func testHiddenPasswordManagersAreKnownByIdAndShortNameButNotPickersOwn() throws {
+    let hidden = ExtensionDefaults.hiddenPasswordManagers
+    let ids = hidden.map(\.id)
+    XCTAssertFalse(hidden.isEmpty)
+    XCTAssertEqual(Set(ids).count, ids.count, "each id once")
+    XCTAssertEqual(Set(hidden.map(\.name)).count, hidden.count, "each name once")
+    for known in hidden {
+      XCTAssertTrue(ExtensionDefaults.isWebStoreID(known.id), "\(known.name): a store id")
+      XCTAssertTrue(ExtensionDefaults.isKnownPasswordManager(known.id), known.name)
+      XCTAssertFalse(ExtensionDefaults.isPasswordManager(known.id), "\(known.name): not one of the pickers'")
+      XCTAssertFalse(ExtensionDefaults.isAdBlocker(known.id), known.name)
+      XCTAssertEqual(ExtensionDefaults.displayName(id: known.id, installedName: "Store name"), known.name, "its short name")
+    }
+    XCTAssertTrue(Set(ids).isDisjoint(with: ExtensionDefaults.passwordManagers.map(\.id) + ExtensionDefaults.adBlockers.map(\.id)))
+    XCTAssertFalse(ids.contains("pejdijmoenmkgeppbflobdenhhabjlaj"), "iCloud Passwords: Dew's card says it doesn't work yet")
+    for known in ExtensionDefaults.passwordManagers { XCTAssertTrue(ExtensionDefaults.isKnownPasswordManager(known.id), known.name) }
+    for other in [ubol, adGuard, "kbfnbcaeplbcioakkpcpgfkobkghlhen"] { XCTAssertFalse(ExtensionDefaults.isKnownPasswordManager(other)) }
+
+    // Installed from the store, under its store name: Dew's short one, and agents can't debug a build of it.
+    let first = try XCTUnwrap(hidden.first)
+    controller.installed.append(ExtensionInfo(id: first.id, name: "\(first.name)® Password Manager & Digital Vault", version: "1",
+                                              description: "", isEnabled: true, iconPNG: nil, hasPopup: true, optionsURL: nil,
+                                              homepageURL: nil, isUnpacked: true, permissions: []))
+    model.reloadInstalled()
+    let info = try XCTUnwrap(model.info(first.id))
+    XCTAssertEqual(info.name, first.name)
+    var plain = info
+    plain.name = "Vault"
+    XCTAssertTrue(AgentDebugExtensions.isPasswordManager(plain, chosen: ExtensionDefaults.builtIn), "by its id, whatever it's called")
+  }
+
   func testIsolatedProfileGetsGlobalAndWorkspaceScopedExtensions() {
     // A separate-cookies workspace's profile gets what is active there: global ∪ its own workspace scope.
     model.move(grammar, to: .workspace(work), from: work)
