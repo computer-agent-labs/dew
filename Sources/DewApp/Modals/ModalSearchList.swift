@@ -1086,9 +1086,12 @@ enum ListModals {
       env.context.selectedTabIDs = []
     }
     // One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer. Not
-    // Agents (`Workspace.isMoveTarget`).
+    // Agents (`Workspace.isMoveTarget`), nor the one every page is already in (a mixed selection can go to any of theirs).
     let movesPractice = target.tabIDs.contains { PlaygroundPages.isPractice(env.context.tab($0)?.url) }
-    let workspaces = movesPractice ? [] : env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate && $0.isMoveTarget }
+    let homes = Set(target.tabIDs.map { env.context.tab($0)?.workspaceID })
+    let workspaces = movesPractice ? [] : env.context.visibleWorkspaces.filter {
+      $0.isPrivate == movesPrivate && $0.isMoveTarget && homes != [$0.id]
+    }
     let options = workspaces.enumerated().map { index, workspace in
       ModalOption(title: workspace.title, icon: workspace.iconSpec, shortcutLabels: ["\(index + 1)"]) { move(workspace.id) }
     }
