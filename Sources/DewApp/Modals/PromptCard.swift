@@ -877,7 +877,14 @@ final class PromptCard: NSView {
     /// Its role (where a modal's row places it, `ModalButtonRow`).
     var role: ActionButtonRole { spec.role }
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
-    var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
+    /// A `symbol` instead: its width and the 5 pt after it, as `layout()` places it (Show me's scope cut its title short).
+    var iconWidth: CGFloat {
+      if let symbol = spec.symbol, let g = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: .labelColor,
+                                                           appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        return g.size.width + 5
+      }
+      return spec.icon == nil ? 0 : 20
+    }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true {
       didSet {

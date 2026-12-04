@@ -127,6 +127,101 @@ extension UISuites {
       ctx.expectEqual(state["unread"].bool, false, "the server knows it was seen")
     }
 
+    s.test("reports: a Dew team reply's Show me opens Settings at the switch and points at it as the Dew team, with its ✓ once it's flipped; a sidebar control shows in a hidden sidebar; a button this version doesn't know is a line",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "show@example.com", name: "Show")
+      let scheme = app.preferences.colorScheme
+      let previews = try ctx.unwrap(DewSettings.setting("preview-links")?.get(env), "Show a link's address on hover")
+      let sidebar = app.layout.showLeftPanel
+      let floating = app.layout.leftPanelFloatingEnabled
+      ctx.onCleanup {
+        GuidePlayer.shared.end()
+        env.modals.dismiss()
+        _ = try? DewSettings.set("preview-links", to: previews, env: env)
+        app.layout.showLeftPanel = sidebar
+        app.layout.leftPanelFloatingEnabled = floating
+        app.colorScheme = scheme
+      }
+      app.colorScheme = .light
+      _ = try DewSettings.set("preview-links", to: "false", env: env)
+
+      let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "I can't see where a link goes before I click it.",
+                                                                    app: ReportDetails.current().app, mac: ReportDetails.current().mac))
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
+        "code": sent.code,
+        "text": "You can have a link's address show when you hover it: it's in Settings › Pages & Links. New workspace, in the sidebar, makes one for each project.",
+        "show": [["anchor": "settings.preview-links", "note": "Turn this on to see a link's address when you hover it."], ["anchor": "sidebar.newWorkspace"]],
+      ])
+      // As a newer server would send: a control this version doesn't have.
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
+        "code": sent.code, "text": "There's a newer way to do it, too.", "show": [["anchor": "settings.from-a-newer-dew"]], "unchecked": true,
+      ])
+      await backend.reports.refresh()
+      @MainActor func openThread() async throws {
+        env.modals.present(.reports(code: sent.code))
+        try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.frame("report.thread.show.0.1", in: w) != nil }
+        await ctx.sleep(0.4)
+      }
+      try await openThread()
+      ctx.expect(E2EViewFrames.frame("report.thread.show.0.0", in: w) != nil, "Show me on the Settings switch")
+      ctx.expect(E2EViewFrames.frame("report.thread.show.1.line", in: w) != nil, "the line for a button this version doesn't know")
+      ctx.expect(E2EViewFrames.frame("report.thread.show.1.0", in: w) == nil, "and no button for it")
+      // The thread scrolled to its end, so the shot has that line too (a screen capture: the dialog's glass draws whole).
+      if let line = E2EViewFrames.taggedView("report.thread.show.1.line", in: w) { line.scrollToVisible(line.bounds) }
+      await ctx.sleep(0.3)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-thread")
+      if let top = E2EViewFrames.taggedView("report.thread.show.0.0", in: w) { top.scrollToVisible(top.bounds) }
+      await ctx.sleep(0.2)
+
+      // Show me on the switch: Settings at Pages & Links, the box on its row, the card the Dew team's.
+      let settingsButton = try ctx.unwrap(E2EViewFrames.frame("report.thread.show.0.0", in: w), "Show me")
+      await E2EInput.click(at: NSPoint(x: settingsButton.midX, y: settingsButton.midY), in: w)
+      try await ctx.waitUntil("Settings at Pages & Links", timeout: 3) {
+        if case .accountPreferences(.pagesAndLinks)? = env.modals.modal { return true } else { return false }
+      }
+      try await ctx.waitUntil("the box on the switch", timeout: 5) { GuidePlayer.shared.pointedAt?.id == "settings.preview-links" }
+      ctx.expectEqual(GuidePlayer.shared.look.byline, "Dew team", "the card is the Dew team's")
+      ctx.expectEqual(GuidePlayer.shared.cardNote, "Turn this on to see a link's address when you hover it.", "the team's note")
+      await ctx.sleep(0.6)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-settings-card")
+      // The person flips it: a click on the row's switch.
+      @MainActor func firstSwitch(in view: NSView) -> NSSwitch? {
+        if let s = view as? NSSwitch { return s }
+        for sub in view.subviews { if let s = firstSwitch(in: sub) { return s } }
+        return nil
+      }
+      // The anchor is a probe placed in the row (`ViewAnchors.anchor`): the row is its superview.
+      let row = try ctx.unwrap(E2EViewFrames.taggedView("settings.preview-links", in: w)?.superview, "the switch's row")
+      let toggle = try ctx.unwrap(firstSwitch(in: row), "the switch")
+      let at = toggle.convert(toggle.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: at.midX, y: at.midY), in: w)
+      try await ctx.waitUntil("its ✓ once the switch is on", timeout: 3) { GuidePlayer.shared.stepDone }
+      ctx.expectEqual(DewSettings.setting("preview-links")?.get(env), "true", "the click turned it on")
+      await ctx.sleep(0.3)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-settings-done")
+      try await ctx.waitUntil("then the card goes", timeout: 6) { !GuidePlayer.shared.isPlaying }
+      env.modals.dismiss()
+
+      // New workspace, in a hidden sidebar: it shows while the box is on it, and hides again after.
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !app.layout.sidebarVisible }
+      try await openThread()
+      let sidebarButton = try ctx.unwrap(E2EViewFrames.frame("report.thread.show.0.1", in: w), "Show me: New workspace")
+      await E2EInput.click(at: NSPoint(x: sidebarButton.midX, y: sidebarButton.midY), in: w)
+      try await ctx.waitUntil("the box on New workspace", timeout: 5) { GuidePlayer.shared.pointedAt?.id == "sidebar.newWorkspace" }
+      ctx.expect(env.modals.modal == nil, "Your reports closed")
+      ctx.expect(app.layout.guideHoldsSidebar && app.layout.sidebarVisible, "the hidden sidebar shows while the box is on it")
+      await ctx.sleep(0.6)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-sidebar")
+      GuidePlayer.shared.end()
+      try await ctx.waitUntil("the sidebar hidden again", timeout: 3) { !app.layout.guideHoldsSidebar && !app.layout.sidebarVisible }
+    }
+
     s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed what you reported",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

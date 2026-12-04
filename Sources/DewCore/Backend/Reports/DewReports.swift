@@ -187,9 +187,32 @@ public struct DewReportMessage: Codable, Equatable, Sendable, Identifiable {
   public var author: Author
   public var text: String
   public var at: Double
+  /// A Dew team reply's Show me buttons (`ReportShow`), as sent: `knownShow` has those this version can do.
+  public var show: [DewReportShow]
   public var id: String { "\(author.rawValue)-\(at)-\(text.hashValue)" }
-  public init(author: Author, text: String, at: Double) { self.author = author; self.text = text; self.at = at }
+  public init(author: Author, text: String, at: Double, show: [DewReportShow] = []) {
+    self.author = author; self.text = text; self.at = at; self.show = show
+  }
   public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+  private enum CodingKeys: String, CodingKey { case author, text, at, show }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    author = try c.decode(Author.self, forKey: .author)
+    text = try c.decode(String.self, forKey: .text)
+    at = try c.decode(Double.self, forKey: .at)
+    // A kind of button this version doesn't know is dropped, and anything malformed drops only the buttons.
+    show = author == .person ? [] : ((try? c.decodeIfPresent(ReportShowList.self, forKey: .show))??.items ?? [])
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(author, forKey: .author)
+    try c.encode(text, forKey: .text)
+    try c.encode(at, forKey: .at)
+    if !show.isEmpty { try c.encode(ReportShowList(show), forKey: .show) }
+  }
 }
 
 /// What a report sends, exactly as the send sheet shows it.

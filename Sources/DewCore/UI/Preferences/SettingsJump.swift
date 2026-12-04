@@ -47,6 +47,14 @@ public enum SettingsJump {
   @discardableResult
   public static func reveal(_ view: NSView, colour: NSColor, animated: Bool) -> Bool {
     guard view.window != nil else { return false }
+    scroll(to: view)
+    mark(view, colour: colour, animated: animated)
+    return true
+  }
+
+  /// Scrolls `view`'s page so its top sits `scrollFraction` down the visible part (no further than the page goes), with
+  /// no mark: for a guide box that's drawn on it instead (a Dew team reply's Show me).
+  public static func scroll(to view: NSView) {
     if let scroll = view.enclosingScrollView, let document = scroll.documentView {
       let clip = scroll.contentView
       let inDocument = view.convert(view.bounds, to: document)
@@ -58,8 +66,6 @@ public enum SettingsJump {
       clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
       scroll.reflectScrolledClipView(clip)
     }
-    mark(view, colour: colour, animated: animated)
-    return true
   }
 
   /// The brackets on `view`'s frame, in its scroll view's document (so they scroll with the row), or over the view.

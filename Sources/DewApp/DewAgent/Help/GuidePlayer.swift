@@ -54,6 +54,8 @@ final class GuidePlayer {
   var drawn: [NSRect] {
     [markWindow?.screenBox, cardPanel.flatMap { $0.isVisible ? $0.frame : nil }].compactMap { $0 }
   }
+  /// The step's ✓ shows (read by the E2E tests).
+  var stepDone: Bool { isPlaying && card.done }
   /// The last card says Done.
   var isFinishing: Bool { isPlaying && card.finished }
   /// What the card says now (read by the E2E tests).
@@ -72,11 +74,28 @@ final class GuidePlayer {
 
   // MARK: Playing
 
-  func play(_ guide: Guide, app: AppState, env: CommandEnvironment) {
+  /// Whose card it is and how it ends: Help's (Dew Agent's Show me), or the Dew team's from a report's reply
+  /// (`ReportShowPlayer`), which says when a missing control shows and is done once the control is clicked.
+  struct Look {
+    var byline = "Help"
+    /// What the card says while the control can't be found; nil for Help's line.
+    var missingNote: String?
+    /// A click on the control does the step (a control with no state to wait for).
+    var doneOnClick = false
+    static let help = Look()
+  }
+
+  private(set) var look = Look.help
+  private var clickMonitor: Any?
+
+  func play(_ guide: Guide, app: AppState, env: CommandEnvironment, look: Look = .help) {
     end()
     self.guide = guide
     self.app = app
     self.env = env
+    self.look = look
+    card.byline = look.byline
+    card.missingNote = look.missingNote
     card.title = guide.title
     card.total = guide.steps.count
     card.next = { [weak self] in self?.next() }
@@ -85,6 +104,13 @@ final class GuidePlayer {
       guard let self, event.keyCode == 53, self.isPlaying, self.escapeEndsGuide(event) else { return event }
       self.end()
       return nil
+    }
+    if look.doneOnClick {
+      // Pointer action: none — plumbing: the click goes on to the control; it only marks the step done.
+      clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        self?.clicked(at: event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? NSEvent.mouseLocation)
+        return event
+      }
     }
     windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
       [weak self] _ in MainActor.assumeIsolated { self?.end() }
@@ -144,6 +170,13 @@ final class GuidePlayer {
     if stepIndex + 1 < guide.steps.count { begin(stepIndex + 1) } else { finish() }
   }
 
+  /// A click on the box's control (`Look.doneOnClick`): the step is done, its ✓, then the guide ends.
+  private func clicked(at point: NSPoint) {
+    guard let box = pointedAt?.screen, box.contains(point), doneAt == nil, !card.finished else { return }
+    card.done = true
+    doneAt = Date()
+  }
+
   func end() {
     timer?.invalidate()
     timer = nil
@@ -151,6 +184,8 @@ final class GuidePlayer {
     appActivity = []
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
     if let windowClosing { NotificationCenter.default.removeObserver(windowClosing) }
     windowClosing = nil
     release()
@@ -473,6 +508,10 @@ final class GuideMarkModel {
 
 @MainActor @Observable
 final class GuideCardModel {
+  /// Whose card: "Help", or "Dew team" (`GuidePlayer.Look`).
+  var byline = "Help"
+  /// What it says while the control can't be found, when not Help's line.
+  var missingNote: String?
   var title = ""
   var note = ""
   var index = 0
@@ -611,6 +650,8 @@ final class GuideMarkView: NSView {
 final class GuideCardView: NSView {
   private let model: GuideCardModel
   private struct Shown: Equatable {
+    var byline = "Help"
+    var missingNote: String?
     var title = ""
     var note = ""
     var index = 0
@@ -720,15 +761,15 @@ final class GuideCardView: NSView {
   }
 
   private func read() -> Shown {
-    Shown(title: model.title, note: model.note, index: model.index, total: model.total, done: model.done,
+    Shown(byline: model.byline, missingNote: model.missingNote, title: model.title, note: model.note, index: model.index, total: model.total, done: model.done,
           missing: model.missing, finished: model.finished, notchEdge: model.notch?.edge, notchOffset: model.notch?.offset ?? 0)
   }
 
   /// The words and which parts show, from `shown`.
   private func apply() {
-    header.setIfChanged(NSAttributedString(string: "Help · \(shown.title)", attributes: [
+    header.setIfChanged(NSAttributedString(string: "\(shown.byline) · \(shown.title)", attributes: [
       .font: DewType.font(11, weight: .semibold), .foregroundColor: NSColor.dewAgent]))
-    let words = shown.finished ? shown.note : (shown.missing ? "Can't find that here. Next goes on without it." : shown.note)
+    let words = shown.finished ? shown.note : (shown.missing ? (shown.missingNote ?? "Can't find that here. Next goes on without it.") : shown.note)
     note.setIfChanged(NSAttributedString(string: words, attributes: [
       .font: DewType.font(13, weight: shown.finished ? .regular : .semibold), .foregroundColor: NSColor.labelColor]))
     note.isHidden = shown.finished && shown.note.isEmpty

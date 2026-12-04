@@ -1,0 +1,205 @@
+import Foundation
+
+// Show me: a Dew team reply can carry up to 3 buttons that show the person where something is in Dew. A button names
+// one of Dew's own controls (an anchor, `UIAnchors`) or one of Help's bundled guides; the app owns what each does: it
+// opens what holds the control and plays Help's guide box on it, or plays the guide. It only points and opens: nothing
+// is changed for the person, and there's no command, address or script in it.
+
+/// A button on a Dew team reply (`GET /v1/tickets/<code>` › `messages[].show`).
+public struct DewReportShow: Codable, Equatable, Sendable {
+  public enum Target: Equatable, Sendable {
+    /// One of `ReportShow.targets`: `settings.preview-links`, `sidebar.tidy`, `tabRow.row.{front}`.
+    case anchor(String)
+    /// A bundled guide's id (`Resources/Help/guide-<id>.json`).
+    case guide(String)
+  }
+
+  public var target: Target
+  /// The button's words, when the team set them.
+  public var label: String?
+  /// What the guide card says, when the team wrote it.
+  public var note: String?
+
+  public init(_ target: Target, label: String? = nil, note: String? = nil) {
+    self.target = target; self.label = label; self.note = note
+  }
+
+  private enum CodingKeys: String, CodingKey { case anchor, guide, label, note }
+
+  /// One item; a kind this version doesn't know (neither `anchor` nor `guide`) fails, and `ReportShowList` drops it.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    if let anchor = try c.decodeIfPresent(String.self, forKey: .anchor) {
+      target = .anchor(anchor)
+    } else if let guide = try c.decodeIfPresent(String.self, forKey: .guide) {
+      target = .guide(guide)
+    } else {
+      throw DecodingError.dataCorruptedError(forKey: .anchor, in: c, debugDescription: "neither anchor nor guide")
+    }
+    label = try c.decodeIfPresent(String.self, forKey: .label)
+    note = try c.decodeIfPresent(String.self, forKey: .note)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    switch target {
+    case .anchor(let id): try c.encode(id, forKey: .anchor)
+    case .guide(let id): try c.encode(id, forKey: .guide)
+    }
+    try c.encodeIfPresent(label, forKey: .label)
+    try c.encodeIfPresent(note, forKey: .note)
+  }
+}
+
+/// A message's buttons as decoded: items of a kind this version doesn't know are dropped, not the whole thread.
+public struct ReportShowList: Codable, Equatable, Sendable {
+  public var items: [DewReportShow]
+  public init(_ items: [DewReportShow]) { self.items = items }
+
+  private struct Lenient: Decodable {
+    let item: DewReportShow?
+    init(from decoder: any Decoder) throws { item = try? DewReportShow(from: decoder) }
+  }
+
+  public init(from decoder: any Decoder) throws {
+    items = try decoder.singleValueContainer().decode([Lenient].self).compactMap(\.item)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.singleValueContainer()
+    try c.encode(items)
+  }
+}
+
+public enum ReportShow {
+  /// At most this many a message; a label and a note at most this long (the server's `SHOW_LIMITS`).
+  public static let perMessage = 3
+  public static let labelLimit = 30
+  public static let noteLimit = Guide.noteLimit
+  /// The card's name: the Dew team, as the thread names them.
+  public static let byline = "Dew team"
+
+  /// What holds a control: opened before it's pointed at.
+  public enum Opener: Equatable, Sendable {
+    /// On screen already, or in a hidden sidebar or top bar, which the guide box shows.
+    case onScreen
+    /// Settings, at this section (its row scrolled into sight).
+    case settings(PreferencesCategory)
+    /// A Dew command that only shows something: Lazy Search, a workspace's settings, All workspaces.
+    case command(String)
+  }
+
+  /// A control the team may point at: its id, what it is, where it is, and what holds it.
+  public struct Target: Equatable, Sendable {
+    public let id: String
+    public let description: String
+    public let place: String
+    public let opener: Opener
+  }
+
+  /// Shell anchors left out: shown only mid-action (a drag, keys being recorded, Find), a page's row other than the
+  /// one in front (patterns), or Settings' own (they come from `SettingsSearch`, with their section).
+  static let leftOut: Set<String> = ["applets.add", "preferences.shortcuts.refused", "findBar"]
+
+  /// Shell anchors that need something opened first.
+  static func shellOpener(_ id: String) -> Opener? {
+    if id.hasPrefix("commandBar.") { return .command("lazySearch") }
+    if id.hasPrefix("workspaceSettings.") { return .command("editWorkspaceSettings") }
+    if id == "workspaceOverview.search" { return .command("showAllWorkspaces") }
+    if id == "preferences.waypoints" { return .settings(.pagesAndLinks) }
+    if id == "preferences.shortcuts.search" { return .settings(.shortcuts) }
+    if id == "preferences.search" || id == "preferences.close" { return .settings(.general) }
+    return nil
+  }
+
+  /// Where a shell control is, for the dashboard's list.
+  @MainActor
+  static func shellPlace(_ id: String) -> String {
+    if id.hasPrefix("topbar.") { return "in the top bar" }
+    if id.hasPrefix("sidebar") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.") || id.hasPrefix("workspaceTitle.") { return "in the sidebar" }
+    return UIAnchors.whereIs(id).place
+  }
+
+  /// Every control the team may point at: each row and section of Settings (`SettingsSearch.entries`), Dew's other fixed
+  /// controls, and the row of the page in front. The person's own settings included (2026-12-04): a point only
+  /// shows where, and what only the person answers is never an anchor. `server/convex/lib/showTargets.json` is written
+  /// from this (`ReportShowTargetsTests`).
+  @MainActor
+  public static var targets: [Target] {
+    var out: [Target] = []
+    var seen: Set<String> = []
+    func add(_ target: Target) { if seen.insert(target.id).inserted { out.append(target) } }
+    for entry in SettingsSearch.entries() {
+      guard let description = UIAnchors.describe(entry.anchor) ?? (entry.anchor.hasPrefix("preferences.") ? "\(entry.label)." : nil) else { continue }
+      let where_ = entry.anchor.hasPrefix("preferences.category.")
+        ? "Settings' list of sections"
+        : "Settings › \(entry.tab.name)\(entry.group.map { " › \($0)" } ?? "")"
+      add(Target(id: entry.anchor, description: description, place: where_, opener: .settings(entry.tab)))
+    }
+    for entry in UIAnchors.shellAnchors where !entry.isPattern && !leftOut.contains(entry.id) {
+      let opener = shellOpener(entry.id)
+      if entry.id.hasPrefix("preferences."), opener == nil { continue }
+      add(Target(id: entry.id, description: entry.description, place: shellPlace(entry.id), opener: opener ?? .onScreen))
+    }
+    add(Target(id: "tabRow.row.{front}", description: "The row of the page in front, in the sidebar.", place: "in the sidebar", opener: .onScreen))
+    return out
+  }
+
+  /// `id`'s target, if the team may point at it in this version.
+  @MainActor
+  public static func target(_ id: String) -> Target? { targets.first { $0.id == id } }
+
+  /// The words on a button: the team's label, else "Show me" alone, or with the control's (or guide's) name when a
+  /// message has several.
+  @MainActor
+  public static func buttonTitle(_ show: DewReportShow, among count: Int, guideTitle: (String) -> String? = { _ in nil }) -> String {
+    if let label = show.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
+    guard count > 1 else { return "Show me" }
+    switch show.target {
+    case .anchor(let id): return UIAnchors.name(id.replacingOccurrences(of: "{front}", with: "x")).map { "Show me: \($0)" } ?? "Show me"
+    case .guide(let id): return guideTitle(id).map { "Show me: \($0)" } ?? "Show me"
+    }
+  }
+
+  /// What the card says without a note from the team: a Settings row is where it's changed; another control, its line in
+  /// the catalogue.
+  @MainActor
+  public static func defaultNote(_ id: String) -> String {
+    if id.hasPrefix("settings.") || id.hasPrefix("preferences.find.") { return "Here's where you change it." }
+    if id.hasPrefix("tabRow.row.") { return "This is the page's row." }
+    return UIAnchors.describe(id.replacingOccurrences(of: "{front}", with: "x")) ?? "Here it is."
+  }
+
+  /// What the card says when the control isn't on screen: when a Settings row shows ("Keep pinned pages on top shows
+  /// with Classic sidebar on."), else that it isn't in this window.
+  @MainActor
+  public static func missingNote(_ id: String) -> String {
+    let name = UIAnchors.name(id.replacingOccurrences(of: "{front}", with: "x")) ?? "It"
+    if id.hasPrefix("settings."), let setting = DewSettings.setting(String(id.dropFirst("settings.".count))),
+       let place = UIAnchors.place(for: setting), let when = place.shownWhen {
+      return "\(place.label) shows \(when)."
+    }
+    let entries = SettingsSearch.entries()
+    if let entry = entries.first(where: { $0.anchor == id }), let by = entry.revealedBy, let revealer = entries.first(where: { $0.anchor == by }) {
+      return "\(entry.label) shows with \(revealer.label) on."
+    }
+    return "\(name) isn't in this window now."
+  }
+}
+
+extension DewReportMessage {
+  /// Its buttons (a Dew team reply's), those this version knows how to show.
+  @MainActor
+  public var knownShow: [DewReportShow] { show.filter { $0.isKnown } }
+}
+
+extension DewReportShow {
+  /// This version can do it: an anchor in `ReportShow.targets`, or a guide bundled with it.
+  @MainActor
+  public var isKnown: Bool {
+    switch target {
+    case .anchor(let id): return ReportShow.target(id) != nil
+    case .guide(let id): return Guide.bundled().contains { $0.id == id }
+    }
+  }
+}

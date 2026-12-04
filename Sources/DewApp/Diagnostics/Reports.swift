@@ -1522,6 +1522,10 @@ final class ReportThread: NSView {
     content.updateSend()
     needsLayout = true
     superview?.needsLayout = true
+    // The layer sizes the card from its content's `fittingSize` when it lays out (`WorkspaceAndReportModals.frame`): a
+    // thread that arrives after the card opened (its replies, their Show me) has it lay out again, or the card keeps
+    // its first height and the thread runs out past it.
+    sequence(first: self as NSView, next: \.superview).first { $0 is ModalLayer }?.needsLayout = true
     if editing != nil, let window {
       window.makeFirstResponder(content.field)
       if let selection { content.field.currentEditor()?.selectedRange = selection }
@@ -1565,6 +1569,19 @@ final class ReportThread: NSView {
         self.error = DewAPIError.from(error).errorDescription
       }
       self.rebuild()
+    }
+  }
+
+  /// Why the last Show me pressed couldn't play, under its message's buttons.
+  fileprivate var showRefusal: (message: Int, line: String)?
+
+  fileprivate func showMe(_ show: DewReportShow) {
+    guard let index = thread?.messages.firstIndex(where: { $0.show.contains(show) }) else { return }
+    if let line = ReportShowPlayer.play(show, app: app, env: env) {
+      showRefusal = (index, line)
+      rebuild()
+    } else {
+      showRefusal = nil
     }
   }
 
@@ -1654,8 +1671,23 @@ final class ReportThread: NSView {
         let bubbles = CappedScroll(cap: 260)
         bubbles.stack.spacing = 10
         var rows: [NSView] = [Bubble(author: "You", text: report.text, date: report.created, mine: true)]
-        for message in messages {
+        for (index, message) in messages.enumerated() {
           rows.append(Bubble(author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person))
+          // A Dew team reply's Show me (`ReportShow`): the buttons this version can do, a line for any it can't.
+          if message.author == .dew, !message.show.isEmpty {
+            let known = message.knownShow
+            let buttons = known.enumerated().map { i, show in
+              PromptCard.ActionButton(app: app, raised: true, spec: .init(
+                title: ReportShow.buttonTitle(show, among: known.count, guideTitle: { id in Guide.bundled().first { $0.id == id }?.title }),
+                role: .secondaryAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false, symbol: "scope") { [weak owner] in
+                owner?.showMe(show)
+              })
+            }
+            var lines: [String] = []
+            if known.count < message.show.count { lines.append(ReportShowPlayer.updateLine) }
+            if let refused = owner.showRefusal, refused.message == index { lines.append(refused.line) }
+            rows.append(ShowRow(buttons: buttons, lines: lines, identifier: "report.thread.show.\(index)"))
+          }
         }
         bubbles.stack.rows = rows
         scroll = bubbles
@@ -1773,6 +1805,56 @@ final class ReportThread: NSView {
       body.preferredMaxLayoutWidth = bounds.width - 20
       let bs = body.intrinsicContentSize
       body.frame = CGRect(x: 10 - 2, y: 10 + hs.height + 3, width: bounds.width - 16, height: ceil(bs.height))
+    }
+  }
+
+  /// A Dew team reply's Show me buttons, in a row that wraps (8 apart), and a quiet line under them for a button this
+  /// version can't do or one that couldn't play.
+  final class ShowRow: NSView, DialogContent {
+    private let buttons: [PromptCard.ActionButton]
+    private let labels: [WrappingLabel]
+    init(buttons: [PromptCard.ActionButton], lines: [String], identifier: String) {
+      self.buttons = buttons
+      labels = lines.map { WrappingLabel($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor) }
+      super.init(frame: .zero)
+      buttons.forEach(addSubview)
+      labels.forEach(addSubview)
+      for label in labels {
+        AccessibilityFixes.setIdentifier("\(identifier).line", on: label)
+        ViewAnchors.tag(label, "\(identifier).line")
+      }
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    /// Each button's frame, flowing into rows as wide as `width`.
+    private func frames(_ width: CGFloat) -> [CGRect] {
+      var x: CGFloat = 0, y: CGFloat = 0
+      return buttons.map { button in
+        let w = min(button.naturalWidth, width)
+        if x > 0, x + w > width { x = 0; y += PromptCard.ActionButton.height + 8 }
+        defer { x += w + 8 }
+        return CGRect(x: x, y: y, width: w, height: PromptCard.ActionButton.height)
+      }
+    }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      var h = frames(width).last.map(\.maxY) ?? 0
+      for label in labels { h += (h > 0 ? 6 : 0) + label.height(for: width, available: available) }
+      return h
+    }
+
+    override func layout() {
+      super.layout()
+      for (button, frame) in zip(buttons, frames(bounds.width)) { button.frame = frame }
+      var y = frames(bounds.width).last.map(\.maxY) ?? 0
+      for label in labels {
+        if y > 0 { y += 6 }
+        let h = label.height(for: bounds.width, available: .greatestFiniteMagnitude)
+        label.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: h)
+        y += h
+      }
     }
   }
 

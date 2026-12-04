@@ -5,9 +5,36 @@
 // Controls (under /mock-api), standing in for the server's developer controls:
 //   POST /__mock/report-status {code, status, closedReason?, fixedInBuild?, fixedInVersion?, fixedNote?}
 //                                                                                a status change (fixed, with a version and note)
-//   POST /__mock/report-reply {code, text, internal?}                           the Dew team's message
+//   POST /__mock/report-reply {code, text, internal?, show?, unchecked?}        the Dew team's message, with Show me buttons
+//                                                                                checked as the server does (`unchecked`: sent as
+//                                                                                a newer server would, an id this app may not know)
 //   GET  /__mock/reports                                                        every report, its files included
 //                                                                                (`attachments`; `crash` is the crash report's)
+
+import {readFileSync} from 'node:fs';
+
+// What a reply's `show` may name: the server's file, written from the app.
+const SHOW_TARGETS = JSON.parse(readFileSync(new URL('../../server/convex/lib/showTargets.json', import.meta.url), 'utf8'));
+const SHOW_ANCHORS = new Set(SHOW_TARGETS.anchors.map((a) => a.id));
+const SHOW_GUIDES = new Set(SHOW_TARGETS.guides.map((g) => g.id));
+const SHOW_LIMITS = {perMessage: 3, label: 30, note: 140};
+
+// A reply's buttons, as the server's `checkShow` (lib/showTargets.ts): an error's words, or the buttons.
+function checkShow(items, unchecked) {
+  if (!Array.isArray(items)) return {error: '`show` is a list'};
+  if (items.length > SHOW_LIMITS.perMessage) return {error: `A message has ${SHOW_LIMITS.perMessage} buttons at most.`};
+  const out = [];
+  for (const item of items) {
+    const anchor = item.anchor?.trim(), guide = item.guide?.trim();
+    if ((anchor === undefined) === (guide === undefined)) return {error: 'Each button names one `anchor` or one `guide`.'};
+    if (!unchecked && anchor !== undefined && !SHOW_ANCHORS.has(anchor)) return {error: `No control called ${anchor}.`};
+    if (!unchecked && guide !== undefined && !SHOW_GUIDES.has(guide)) return {error: `No guide called ${guide}.`};
+    const words = (text, limit) => text === undefined ? undefined : text.replace(/\s+/g, ' ').trim().slice(0, limit);
+    const label = words(item.label, SHOW_LIMITS.label), note = words(item.note, SHOW_LIMITS.note);
+    out.push({...(anchor !== undefined ? {anchor} : {guide}), ...(label ? {label} : {}), ...(note ? {note} : {})});
+  }
+  return {show: out};
+}
 
 const LIMITS = {title: 120, text: 4000, reply: 4000, attachment: 2 * 1024 * 1024, attachments: 8 * 1024 * 1024, attachmentCount: 12,
                 perDay: 10, open: 20};
@@ -35,7 +62,7 @@ export function createReportsRoutes(ctx) {
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
     attachments: t.attachments.map(({kind, name, bytes}) => ({kind, name, bytes})),
   });
-  const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at}) => ({author, text, at}));
+  const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at, show}) => ({author, text, at, ...(show?.length ? {show} : {})}));
   // A later write than the last one, even within the same millisecond (the app compares these times).
   const now = () => { state.reportClock = Math.max(Date.now(), (state.reportClock || 0) + 1); return state.reportClock; };
   const byCode = (code) => state.reports.find((t) => t.code === String(code || '').toUpperCase());
@@ -66,7 +93,14 @@ export function createReportsRoutes(ctx) {
       const b = r.json() || {};
       const t = byCode(b.code);
       if (!t || !b.text) return sendError(res, 400, 'bad_request', 'mock: unknown report or empty text');
-      t.messages.push({author: 'dew', visibility: b.internal ? 'internal' : 'person', text: b.text, at: now()});
+      let show;
+      if (b.show?.length) {
+        if (b.internal) return sendError(res, 400, 'bad_request', 'An internal note never reaches the person: Show me goes on a reply to them.');
+        const checked = checkShow(b.show, b.unchecked);
+        if (checked.error) return sendError(res, 400, 'bad_request', checked.error);
+        show = checked.show;
+      }
+      t.messages.push({author: 'dew', visibility: b.internal ? 'internal' : 'person', text: b.text, at: now(), ...(show ? {show} : {})});
       if (!b.internal) t.updatedForPersonAt = now();
       return sendJSON(res, 200, view(t));
     }
