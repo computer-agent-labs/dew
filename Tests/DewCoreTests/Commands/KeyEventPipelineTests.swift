@@ -2087,6 +2087,9 @@ final class KeyEventPipelineTests: XCTestCase {
     let devTools = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .devTools)
     XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: devTools), .consumeAndCloseKeyWindow)
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: devTools), .passThrough)
+    // ⌃Tab switches pages only from DevTools docked beside the page: in its own window it stays DevTools'.
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: devTools), .passThrough)
+    XCTAssertFalse(env.recentPages.isOpen, "no recent pages switcher from DevTools in its own window")
   }
 
   /// In DevTools docked beside the page, every key is DevTools' but its own ⌥⌘I and ⌥⌘J, which Dew runs: passed on,
@@ -2100,6 +2103,18 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.log.last, "showDevToolsConsole(\(page))")
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: docked), .passThrough, "typing is DevTools'")
     XCTAssertEqual(pipeline.handleKeyDown(down("l", .command), snapshot: docked), .passThrough, "its other ⌘ keys too")
+    // ⌃Tab and ⌃⇧Tab step through Recent Pages from it, as from a page being typed in, in both styles.
+    let mode = env.settings.settings.shortcutMappingMode
+    for style in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(style)
+      for flags: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
+        XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: flags), snapshot: docked), .consume,
+                       "\(style) \(flags)")
+        XCTAssertTrue(env.recentPages.isOpen, "\(style) \(flags): the recent pages switcher")
+        env.recentPages.cancel()
+      }
+    }
+    env.setMappingMode(mode)
 
     // A mini-window's page: ⌥⌘I and ⌥⌘J work from the page and from DevTools docked in the mini-window, for that
     // page; D typed in its DevTools stays DevTools'.

@@ -181,15 +181,22 @@ public final class KeyEventPipeline {
     // 5. A key press ends a modifier long-press.
     longPressTimer.cancel()
 
-    // 6. No shortcuts while typing in DevTools, but DevTools' own ⌥⌘I and ⌥⌘J (their bound keys): inside DevTools docked
-    // beside the page they close it (⌥⌘I) as in Chrome. Passed on, DevTools leaves them to the page's window, where
-    // the engine runs no Chrome command.
+    // 6. No shortcuts while typing in DevTools, but DevTools' own ⌥⌘I and ⌥⌘J (their bound keys), and ⌃Tab and ⌃⇧Tab
+    // from DevTools docked in the main window. ⌥⌘I and ⌥⌘J inside DevTools docked beside the page close it (⌥⌘I) as in
+    // Chrome: passed on, DevTools leaves them to the page's window, where the engine runs no Chrome command.
     if snapshot.responder == .devTools {
       for id in [CommandID.showInspectorMain, .showConsoleMain] where env.shortcuts.shortcuts(for: id).contains(where: { bound in
         let key = env.shortcuts.keycap(bound)
         return !env.shortcuts.isDisabled(bound) && flags == key.modifiers && keyCharacter == key.key.character
       }) {
         if !event.isARepeat { env.run(id, keyboardShortcut: true) }
+        return consumed(event)
+      }
+      // ⌃Tab and ⌃⇧Tab step through Recent Pages from DevTools as from a page being typed in, in both styles: Chrome
+      // switches tabs from DevTools too, and DevTools has no use for them. Its other keys stay its own.
+      let asPageTyping = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(.primary), editableFocused: true)
+      if let id = reservedCommand(event, keys: keys, snapshot: asPageTyping), Self.devToolsPageSwitching.contains(id) {
+        env.run(id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat)
         return consumed(event)
       }
       // Modern (not in Focus): Esc twice within the double-Esc window gives the keyboard back to the page beside it and
@@ -398,6 +405,9 @@ public final class KeyEventPipeline {
     guard let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) else { return false }
     return handleUnconsumedKeyDown(event, snapshot: typing)
   }
+
+  /// Reserved commands DevTools' keyboard runs as a page's would (step 6): Recent Pages' ⌃Tab and ⌃⇧Tab.
+  static let devToolsPageSwitching: Set<CommandID> = [.recentPageNext, .recentPagePrevious]
 
   /// Keys a text field moves or deletes with, ⌘ held too (⌘← to the line's start, ⌘⌫ to delete to it): the field's.
   /// ←, →, ↓, ↑, ⌫, ⌦, Home, End, Page Up, Page Down.
