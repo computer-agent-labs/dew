@@ -500,8 +500,19 @@ final class PromptCard: NSView {
     let lastGap: CGFloat = buttons.count > 2 && specs[buttons.count - 2].role != .cancelAction ? 7 : 0
     let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : rowFrames(inner: inner, y: 0) != nil || buttonRow(inner).row ? h
       : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
-    return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
+    return (iconSize, title.isHidden ? 0 : Self.wrappedHeight(title), text.isHidden ? 0 : Self.wrappedHeight(text),
             contentHeight, buttonsHeight)
+  }
+
+  /// A wrapping field's height at its `preferredMaxLayoutWidth`: the taller of its intrinsic size and its cell's. On macOS 26
+  /// the intrinsic size measures the bare text, without the cell's 2 pt either side, so a text whose width falls in those
+  /// 4 pt measured one line and drew two, its frame cutting the second (a passkey card's "… You sign in with" without
+  /// "Touch ID."). The cell's measure is what it draws.
+  private static func wrappedHeight(_ field: NSTextField) -> CGFloat {
+    let intrinsic = field.intrinsicContentSize.height
+    guard field.maximumNumberOfLines != 1, field.preferredMaxLayoutWidth > 0, let cell = field.cell else { return ceil(intrinsic) }
+    let drawn = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.preferredMaxLayoutWidth, height: .greatestFiniteMagnitude)).height
+    return ceil(max(intrinsic, drawn))
   }
 
   /// A centred title's or text's field, framed by its text: as wide as its widest line (counted up to a whole point),
