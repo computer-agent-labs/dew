@@ -8,18 +8,32 @@ enum Menus {
   static func menu(_ items: [DewMenuItem]) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
-    add(items, to: menu)
+    add(items, to: menu, ticks: hasTicks(items))
     return menu
   }
 
-  private static func add(_ items: [DewMenuItem], to menu: NSMenu) {
+  /// Whether the menu shows a tick anywhere (its sections' items included): AppKit then gives every row a tick's
+  /// column before its words, and a row of swatches moves over with them.
+  private static func hasTicks(_ items: [DewMenuItem]) -> Bool {
+    items.contains { item in
+      if case .section(let inner) = item.kind, !item.isSwatchRow { return hasTicks(inner) }
+      if case .action = item.kind { return item.checked }
+      return false
+    }
+  }
+
+  private static func add(_ items: [DewMenuItem], to menu: NSMenu, ticks: Bool) {
     for item in items {
       switch item.kind {
       case .divider:
         menu.addItem(.separator())
+      case .section(let inner) where item.isSwatchRow:
+        let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+        entry.view = SwatchRow(title: item.title, items: inner, besideTicks: ticks)
+        menu.addItem(entry)
       case .section(let inner):
         if !item.title.isEmpty { menu.addItem(NSMenuItem.sectionHeader(title: item.title)) }
-        add(inner, to: menu)
+        add(inner, to: menu, ticks: ticks)
       case .submenu(let inner):
         let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
         entry.image = image(item)
@@ -459,3 +473,128 @@ enum DividerMenu {
     return items
   }
 }
+
+/// A menu's row of colour dots (`DewMenuItem.swatches`), as Finder's tags row: 16 pt dots 6 pt apart, the first dot's
+/// edge on the menu's words (17 pt in; 31 pt when the menu has a tick's column, measured on Dew's own menus), so the
+/// row lines up with the rows under it either way; the one now ticked (a white ✓ in it, readable on its colour); a
+/// hovered dot ringed in the primary at 35 %.
+/// A click picks it and closes the menu. Each dot is a button to VoiceOver, named by its item's title.
+@MainActor
+final class SwatchRow: NSView {
+  private let items: [DewMenuItem]
+  private var dots: [CALayer] = []
+  private var rings: [CAShapeLayer] = []
+  private var ticks: [CALayer] = []
+  private var hovered: Int?
+  private var tracking: NSTrackingArea?
+  private static let dot: CGFloat = 16
+  private static let gap: CGFloat = 6
+  /// Where a menu's words start: without a tick's column, and with one.
+  private static let wordsInset: CGFloat = 17
+  private static let wordsInsetBesideTicks: CGFloat = 31
+  private let inset: CGFloat
+
+  init(title: String, items: [DewMenuItem], besideTicks: Bool = false) {
+    self.items = items
+    inset = besideTicks ? Self.wordsInsetBesideTicks : Self.wordsInset
+    let width = inset + 17 + CGFloat(items.count) * Self.dot + CGFloat(max(0, items.count - 1)) * Self.gap
+    super.init(frame: CGRect(x: 0, y: 0, width: width, height: Self.dot + 12))
+    wantsLayer = true
+    for _ in items {
+      let ring = CAShapeLayer()
+      ring.fillColor = nil
+      ring.lineWidth = 1.5
+      layer?.addSublayer(ring)
+      rings.append(ring)
+      let dot = CALayer()
+      dot.cornerRadius = Self.dot / 2
+      layer?.addSublayer(dot)
+      dots.append(dot)
+      let tick = CALayer()
+      layer?.addSublayer(tick)
+      ticks.append(tick)
+    }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func dotRect(_ k: Int) -> CGRect {
+    CGRect(x: inset + CGFloat(k) * (Self.dot + Self.gap), y: (bounds.height - Self.dot) / 2, width: Self.dot, height: Self.dot)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (k, item) in items.enumerated() {
+      let r = dotRect(k)
+      let color = item.swatch ?? .labelColor
+      dots[k].frame = r
+      dots[k].backgroundColor = color.cgColor(in: appearance)
+      dots[k].opacity = item.enabled ? 1 : 0.5
+      rings[k].frame = bounds
+      rings[k].path = CGPath(ellipseIn: r.insetBy(dx: -3, dy: -3), transform: nil)
+      rings[k].strokeColor = NSColor.labelColor.opacity(hovered == k ? 0.35 : 0).cgColor(in: appearance)
+      ticks[k].isHidden = !item.checked
+      if item.checked, let tick = SymbolImages.image("checkmark", pointSize: 9, weight: .bold, color: NSColor.white.readable(on: color),
+                                                     appearance: appearance, scale: scale) {
+        tick.apply(to: ticks[k])
+        ticks[k].frame = CGRect(x: r.midX - tick.size.width / 2, y: r.midY - tick.size.height / 2, width: tick.size.width, height: tick.size.height)
+      }
+    }
+    CATransaction.commit()
+  }
+
+  private func index(at event: NSEvent) -> Int? {
+    let p = convert(event.locationInWindow, from: nil)
+    return items.indices.first { dotRect($0).insetBy(dx: -3, dy: -3).contains(p) }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover ring
+    let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover ring
+  override func mouseMoved(with event: NSEvent) { setHovered(index(at: event)) }
+  // Pointer action: none — the hover ring
+  override func mouseEntered(with event: NSEvent) { setHovered(index(at: event)) }
+  // Pointer action: none — the hover ring
+  override func mouseExited(with event: NSEvent) { setHovered(nil) }
+
+  private func setHovered(_ k: Int?) {
+    guard k != hovered else { return }
+    hovered = k
+    needsLayout = true
+  }
+
+  // Pointer action: none — a menu row (picked on release, as a menu item is)
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a menu row
+  override func mouseUp(with event: NSEvent) {
+    guard let k = index(at: event), items[k].enabled, case .action(let perform) = items[k].kind else { return }
+    enclosingMenuItem?.menu?.cancelTracking()
+    perform()
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    items.enumerated().map { k, item in
+      let element = NSAccessibilityElement.element(withRole: .button, frame: NSAccessibility.screenRect(fromView: self, rect: dotRect(k)),
+                                                   label: item.title, parent: self) as AnyObject
+      return element
+    }
+  }
+}
+

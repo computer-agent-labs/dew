@@ -356,9 +356,9 @@ enum HindsightSettings {
     state.sheetPage = content
     // Saved pages' count, when its page hasn't counted yet (opened from search or a guide before the page built).
     if state.usage == nil { refresh() }
-    var sheet = SettingsSheet(id: "hindsight", kind: .panel(title: "Hindsight", content: content, footer: nil),
+    var sheet = SettingsSheet(id: AISettingsSheets.hindsight, kind: .panel(title: "Hindsight", content: content, footer: nil),
                               onClose: { [weak state] in state?.sheetPage = nil })
     sheet.subtitle = "Dew keeps a page's text on this Mac after you read it for 10 seconds."
-    return sheet
+    return sheet.sized(to: content)
   }
 }

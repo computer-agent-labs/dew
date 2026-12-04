@@ -2,7 +2,9 @@ import AppKit
 import DewCore
 
 /// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
-/// 24 pt over the tab strip (Passwords, Addresses, Cards) and the chosen list.
+/// 20 pt over the tab strip (Passwords, Addresses, Cards), 10 pt over the chosen list (whose search field is 10 pt over
+/// its card: one gap down the strip, the field and the card), which ends 10 pt above the panel's bottom, level with the
+/// page list's card beside it, so the panel's corners never cut it.
 ///
 /// Tooltips: the toolbar's buttons; each field's name on its icon and "Copy …" on its copy button; the generator.
 @MainActor
@@ -40,6 +42,9 @@ final class PasswordsPage: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Room under the list: the page list's card's (10 pt above the panel's bottom), so the two cards end on one line.
+  static let bottomInset: CGFloat = 10
+
   private func rebuildGroup() {
     group?.removeFromSuperview()
     group = nil
@@ -52,7 +57,7 @@ final class PasswordsPage: NSView {
     let current = provider.currentPasswordManager
     let filling = provider.passwordManagerChoices.first { $0.id == current }?.title
     let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil } ?? nil
-    var row = Settings.Row(title: "Password manager", subtitle: subtitle ?? "Fills in and saves your logins, addresses and cards.",
+    var row = Settings.Row(title: "Password manager", subtitle: subtitle,
                                control: .picker(id: nil, titles: choices.map(\.title),
                                                 selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
                                                 pick: { provider.setDefaultPasswordManager(choices[$0].id) }))
@@ -106,7 +111,7 @@ final class PasswordsPage: NSView {
     if let group {
       let h = group.height(width: bounds.width)
       group.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
-      y = h + 24
+      y = h + 20
     }
     if !tabs.isEmpty {
       var x: CGFloat = 0
@@ -117,21 +122,25 @@ final class PasswordsPage: NSView {
         x += s.width + 4
         th = max(th, s.height)
       }
-      y += th + 8
+      y += th + 10
     }
-    content?.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(300, bounds.height - y))
+    content?.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y - Self.bottomInset))
   }
 }
 
-/// A tab of the strip: its title (semibold primary when chosen, else grey), 12 pt in, 6 above and below, the accent at 14 %
-/// behind the chosen one, r7.
+/// A tab of the strip: its title (semibold primary when chosen, else grey), 14 pt in, 8 above and below, on the page rows'
+/// key (`SettingsRowKey`: the chosen one raised in the accent's tint, a hovered one lifted in two thirds of it, r10).
 @MainActor
 final class AutofillTab: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let label = Label(labelWithString: "")
+  private let key = SettingsRowKey()
   private let action: () -> Void
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
   var isSelected = false { didSet { needsLayout = true } }
   /// The theme's accent, read by `paletteObservation`, not in `layout()`.
   private var accent: NSColor
@@ -143,8 +152,8 @@ final class AutofillTab: NSView {
     accent = app.palette.accent
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 7
-    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = false
+    addSubview(key)
     label.stringValue = title
     addSubview(label)
     setAccessibilityRole(.button)
@@ -166,22 +175,41 @@ final class AutofillTab: NSView {
   override var fittingSize: NSSize {
     label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
     let s = label.intrinsicContentSize
-    return NSSize(width: s.width - 4 + 24, height: s.height + 12)
+    return NSSize(width: s.width - 4 + 28, height: s.height + 16)
   }
 
   override func layout() {
     super.layout()
     label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
     label.textColor = isSelected ? .labelColor : .secondaryLabelColor
-    layer?.backgroundColor = accent.opacity(isSelected ? 0.14 : 0).cgColor(in: effectiveAppearance)
+    key.frame = bounds
+    key.accent = accent
+    key.state = isSelected ? .chosen : hovering ? .hovered : .rest
+    key.pressed = pressed
     let s = label.intrinsicContentSize
-    label.frame = CGRect(x: 12 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    // Its words 14 pt in: on the cards' row words above and below it.
+    label.frame = CGRect(x: 14 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
 
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button (pressed, its key goes flat)
+  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
+    pressed = false
+    needsLayout = true
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
   }
 }
@@ -250,7 +278,7 @@ final class PasswordManager: NSView {
     colors = PaletteColors(app.palette)
     imageCache = app.commandSystem?.imageCache
     lockView = PasswordsLock(app: app)
-    search = PrefSearchField(app: app, placeholder: "Search credentials by website, username, label…")
+    search = PrefSearchField(app: app, placeholder: "Search passwords")
     super.init(frame: .zero)
     wantsLayer = true
     lockView.unlock = { [weak self] in self?.unlock() }
@@ -533,8 +561,15 @@ final class PasswordManager: NSView {
       return
     }
     let gone = view.frame.offsetBy(dx: card.bounds.width - view.frame.minX, dy: 0)
+    // The card keeps its height while the closing card slides out (it clips what it holds), then fits its list again.
+    closing = view
     CATransaction.begin()
-    CATransaction.setCompletionBlock { view.removeFromSuperview() }
+    CATransaction.setCompletionBlock { [weak self] in
+      view.removeFromSuperview()
+      guard let self, self.closing === view else { return }
+      self.closing = nil
+      self.layoutCard()
+    }
     LayerMotion.set(view, frame: gone, animation: animation)
     LayerMotion.set(layer, "opacity", to: 0, animation: animation)
     CATransaction.commit()
@@ -546,7 +581,7 @@ final class PasswordManager: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     lockView.frame = bounds
-    // The toolbar: the search field and three 32 pt squares, 6 pt apart; 6 pt over the card.
+    // The toolbar: the search field and three 32 pt squares, 6 pt apart; 10 pt over the card.
     let fs = search.fittingSize
     let bar = max(32, fs.height)
     var x = bounds.width
@@ -563,15 +598,49 @@ final class PasswordManager: NSView {
       }
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, x), height: fs.height)
-    card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
-    cardGlass.frame = card.frame
+    barHeight = bar
     layoutCard()
   }
 
+  /// The card's height with nothing to scroll at `width`: the header, then the rows 3 pt apart (or the empty line), then
+  /// the passkeys' header and rows, 10 pt under them.
+  private func contentHeight(width: CGFloat) -> CGFloat {
+    let w = width - Self.listInset * 2
+    var y = 10 + header.intrinsicContentSize.height + 20 + 3
+    if !empty.isHidden {
+      y += empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude)).height + 20 + 3
+    }
+    for r in rows { y += r.height + 3 }
+    if !passkeyRows.isEmpty {
+      y += 10 + passkeyHeader.intrinsicContentSize.height + 20 + 3
+      for r in passkeyRows { y += r.height + 3 }
+    }
+    return ceil(y + 10)
+  }
+
+  /// The list's inset in the card: its rows (r6) 4 pt in from the card's r10, so their corners are concentric; their
+  /// words, and the header's, 14 pt in, on the cards' row words above.
+  private static let listInset: CGFloat = 4
+
+  /// The toolbar's height as last laid out: the card starts 10 pt under it.
+  private var barHeight: CGFloat = 32
+
+  /// A login's or passkey's card sliding out (`close(animated:)`): the card stays as tall as the room until it's gone.
+  private var closing: NSView?
+
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
-    let inner = card.bounds.insetBy(dx: 10, dy: 0)
-    let detailWidth: CGFloat = openCard == nil ? 0 : 460 + 10
+    // As tall as what it holds (its header and rows, or the empty line, then any passkeys), down to the room there is
+    // (then its rows scroll); the whole room while a login's or a passkey's card is open beside the list. Laid out with
+    // every change of either.
+    let room = max(0, bounds.height - barHeight - 10)
+    let height = openCard == nil && closing == nil ? min(room, contentHeight(width: bounds.width)) : room
+    card.frame = CGRect(x: 0, y: barHeight + 10, width: bounds.width, height: height)
+    cardGlass.frame = card.frame
+    let inner = card.bounds.insetBy(dx: Self.listInset, dy: 0)
+    // At most 460 pt and 62 % of the card, so the list keeps room in Settings' 671 pt page.
+    let detailSize = min(460, floor(inner.width * 0.62))
+    let detailWidth: CGFloat = openCard == nil ? 0 : detailSize + 10
     // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
     // glass, which is see-through to them.
     let hs = header.intrinsicContentSize
@@ -579,7 +648,7 @@ final class PasswordManager: NSView {
     let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     if let openCard {
-      openCard.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
+      openCard.frame = CGRect(x: listRect.maxX + 10, y: 10, width: detailSize, height: max(0, card.bounds.height - 20))
     }
     // The header: 10 pt from the top, 10 pt in, title 3 semibold, a hairline under it (design rule G7).
     header.textColor = .labelColor
@@ -644,7 +713,7 @@ final class PasswordsLock: NSView {
 
   /// The cards' lock says "Cards are locked" with a card (26 pt).
   init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked",
-       text: String = "Authorize access with Touch ID or your password to manage passwords saved in Dew.") {
+       text: String = "Unlock with Touch ID or your Mac password.") {
     self.app = app
     self.symbol = symbol
     self.symbolSize = symbolSize
@@ -748,7 +817,7 @@ final class CredentialRow: NSView {
     site.stringValue = credential.prettyHostWithLabel
     site.lineBreakMode = .byTruncatingTail
     addSubview(site)
-    user.font = .systemFont(ofSize: 10)
+    user.font = .systemFont(ofSize: 11)
     user.stringValue = credential.username
     user.lineBreakMode = .byTruncatingTail
     addSubview(user)
@@ -841,7 +910,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private let icon = StillLayer()
   private let heading = Label(labelWithString: "")
   private let statusLabel = Label(labelWithString: "")
-  private let warning = Label(labelWithString: "⚠️ Deleting credentials can not be reverted.")
+  private let warning = Label(labelWithString: "This can't be undone.")
   private var fields: [Field] = []
   private let generator = BasicButton(symbol: "slider.horizontal.3")
   private var generatorTip: ToolTip?
@@ -900,14 +969,14 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     addSubview(heading)
     statusLabel.font = .systemFont(ofSize: 13)
     addSubview(statusLabel)
-    warning.font = .systemFont(ofSize: 10)
+    warning.font = .systemFont(ofSize: 11)
     addSubview(warning)
     addSubview(generatorFill)
     generator.action = { [weak self] in self?.toggleGenerator() }
     generator.setAccessibilityLabel("Generate secure password")
     generatorTip = ToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
-    codeSeconds.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    codeSeconds.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     addSubview(codeSeconds)
     addSubview(removeCodeFill)
     removeCode.action = { [weak self] in

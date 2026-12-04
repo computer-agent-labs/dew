@@ -41,7 +41,7 @@ public enum DewAgentSignInSettings {
 
   /// The offer's question, and what hovering its switch and its ✕ says.
   public static let offerText = "Let auto mode allow sign-ins you ask for?"
-  public static let switchSubtitle = "Only where you asked Dew Agent to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask."
+  public static let switchSubtitle = "Only when you ask in your own words. Skips Touch ID. Email, banks, health and government sites always ask."
   public static let offerDismissHelp = "Don't ask again"
 
   /// The offer's switch, flipped by the person: sets Settings' switch, as Settings does (from the next sign-in; the card

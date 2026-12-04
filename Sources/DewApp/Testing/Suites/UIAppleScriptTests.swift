@@ -223,7 +223,7 @@ extension UISuites {
       ctx.onCleanup { app.setBoolPreference(.allowCommandLineControl, on) }
       app.setBoolPreference(.allowCommandLineControl, false)
       let off = await run("document.title")
-      ctx.expect(!off.ok && off.err.contains("Allow agents") && off.err.contains("(12)"), "execute is off with Allow agents", off.err)
+      ctx.expect(!off.ok && off.err.contains("Let agents control Dew") && off.err.contains("(12)"), "execute is off with Let agents control Dew off", off.err)
       let dewOff = await Self.appleScript("dew {\"tabs\"}")
       ctx.expect(!dewOff.ok && dewOff.err.contains("(12)"), "so is dew", dewOff.err)
       ctx.expect(await Self.appleScript("get URL of active tab of front window").ok, "reading pages needs no setting")

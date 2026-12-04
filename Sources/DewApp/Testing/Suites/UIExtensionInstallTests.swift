@@ -108,10 +108,10 @@ extension UISuites {
         ctx.expect(env.modals.modal == nil, "OK closes it")
       }
 
-      try await ctx.step("Change Theme: Settings › General, with Dew's Theme row") {
+      try await ctx.step("Change Theme: Settings › Appearance, with Dew's Theme row") {
         extensions.presentThemeNotSupported()
         let alert = try ctx.unwrap(themeAlert(), "the alert")
-        try await expectChangeThemeOpensGeneral(ctx, env: env, window: w, alert: alert)
+        try await expectChangeThemeOpensAppearance(ctx, env: env, window: w, alert: alert)
         env.modals.dismiss()
       }
 
@@ -170,21 +170,21 @@ extension UISuites {
         }
         ctx.expectEqual(content.title, "Not supported", "the theme alert, as for the Web Store")
         ctx.expectEqual(content.text, "Try Dew's own themes instead.", "its text")
-        try await expectChangeThemeOpensGeneral(ctx, env: env, window: w, alert: content)
+        try await expectChangeThemeOpensAppearance(ctx, env: env, window: w, alert: content)
         env.modals.dismiss()
       }
     }
   }
 }
 
-/// The theme alert's Change Theme: Settings opens on General, scrolled so Dew's Theme row is in view (the spec doesn't
+/// The theme alert's Change Theme: Settings opens on Appearance, scrolled so Dew's Theme row is in view (the spec doesn't
 /// scroll), and the page took the scroll target.
 @MainActor
-func expectChangeThemeOpensGeneral(_ ctx: E2EContext, env: CommandEnvironment, window w: NSWindow, alert: ModalContent) async throws {
+func expectChangeThemeOpensAppearance(_ ctx: E2EContext, env: CommandEnvironment, window w: NSWindow, alert: ModalContent) async throws {
   let change = try ctx.unwrap(alert.buttons.first { $0.title == "Change Theme" }, "Change Theme")
   change.action()
-  try await ctx.waitUntil("Settings › General", timeout: 5) {
-    if case .accountPreferences(let shown)? = env.modals.modal { return (env.modals.shownPreferencesCategory ?? shown ?? .general) == .general }
+  try await ctx.waitUntil("Settings › Appearance", timeout: 5) {
+    if case .accountPreferences(let shown)? = env.modals.modal { return (env.modals.shownPreferencesCategory ?? shown ?? .general) == .appearance }
     return false
   }
   let inView = await ctx.poll(timeout: 3, interval: 0.1) { UIAnchors.visibleFrame("settings.theme", in: w) != nil }

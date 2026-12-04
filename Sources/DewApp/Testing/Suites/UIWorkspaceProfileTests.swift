@@ -154,6 +154,20 @@ extension UISuites {
         app.library.profile(withID: made.id)?.name == typed && E2EViewFrames.frame("preferences.profiles.row.\(typed)", in: w) != nil
       }
       _ = ctx.capture(w, "preferences-profiles-named")
+
+      // Esc while a just-made profile's name is typed takes that profile away again, and Settings stays.
+      let beforeEsc = Set(app.library.profiles.map(\.id))
+      let newAgain = try await ctx.visibleControl("preferences.profiles.new", in: w, "New Profile")
+      await E2EInput.click(at: NSPoint(x: newAgain.midX, y: newAgain.midY), in: w)
+      try await ctx.waitUntil("New Profile made another and focused its name", timeout: 3) {
+        app.library.profiles.count == beforeEsc.count + 1 && w.firstResponder is NSTextView
+      }
+      let dropped = try ctx.unwrap(app.library.profiles.first { !beforeEsc.contains($0.id) }, "the second new profile")
+      ctx.onCleanup { if app.library.profile(withID: dropped.id) != nil { app.actions.deleteProfile(dropped.id) } }
+      if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
+      try await ctx.waitUntil("Esc took the new profile away; Settings stays on Profiles", timeout: 3) {
+        app.library.profile(withID: dropped.id) == nil && env.modals.modal == .accountPreferences(.profiles)
+      }
       env.modals.dismiss()
 
       app.actions.deleteProfile(team.id)

@@ -99,8 +99,8 @@ enum AgentsSettings {
       }
       return [Settings.Group(title: nil, footer: nil, rows: rows)]
     }
-    var sheet = SettingsSheet(id: "connectedAgents", kind: .panel(title: "Connected agents", content: content, footer: nil))
+    var sheet = SettingsSheet(id: AISettingsSheets.connectedAgents, kind: .panel(title: "Connected agents", content: content, footer: nil))
     sheet.subtitle = "Agents can open, read and control pages. Each asks first."
-    return sheet
+    return sheet.sized(to: content)
   }
 }

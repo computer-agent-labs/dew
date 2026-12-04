@@ -8,7 +8,7 @@ import QuartzCore
 // `ListRow`s for the Settings kit's hand-made rows (`Settings.Row.made(_:_:)`).
 
 /// The theme as the setup's Look cards, bigger, 5 across (GeneralPreferencesView.swift's `ThemePickerRow`, in AppKit):
-/// "Theme" and "How the window around your pages looks." (the Settings row's text), 12 pt over the cards; Magic, Light,
+/// "Theme" (the Settings row's text; in incognito, why it can't change), 12 pt over the cards; Magic, Light,
 /// Dark, System and Custom, each a picture of the app in that look (`thumbnail`, the setup's `SetupLookThumbnail`;
 /// without one, a flat swatch of the look), its name (13 pt semibold) with the check on the right when it's the theme,
 /// and a line on what it does (11 pt grey). A click picks it; Custom's card, picked or not, also opens the theme picker
@@ -29,8 +29,13 @@ final class ThemePickerRow: NSView, ListRow {
 
   /// The setup's order (Magic first), then Custom.
   static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
-  /// 5 across the card's 716 pt (the 744 pt page less the row's insets), 10 pt apart.
-  static let tileWidth: CGFloat = 135
+  /// 5 across the card's 643 pt (Appearance's 671 pt page less the row's insets), 10 pt apart.
+  static let tileWidth: CGFloat = 120
+  /// Between tiles: at least 10 pt, spread so the last tile ends on the row's right inset (14 pt), as every control does.
+  static func gap(width: CGFloat, count: Int) -> CGFloat {
+    guard count > 1 else { return 10 }
+    return max(10, ((width - 28 - CGFloat(count) * tileWidth) / CGFloat(count - 1) * 2).rounded() / 2)
+  }
   static let tilePadding: CGFloat = 9
   static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
   /// The setup's thumbnails' shape (130 × 69), at the picture's width.
@@ -59,7 +64,7 @@ final class ThemePickerRow: NSView, ListRow {
     self.thumbnail = thumbnail
     self.editCustom = editCustom
     self.locked = locked
-    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : "How the window around your pages looks.")
+    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : nil)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
@@ -90,7 +95,7 @@ final class ThemePickerRow: NSView, ListRow {
   /// The setup's lines.
   static func detail(_ scheme: ColorSchemeSetting) -> String {
     switch scheme {
-    case .magic: return "Tinted by each site"
+    case .magic: return "Site colours"
     case .light: return "Always light"
     case .dark: return "Always dark"
     case .system: return "Follows your Mac"
@@ -119,8 +124,9 @@ final class ThemePickerRow: NSView, ListRow {
     let th = text.height(width: bounds.width - 28)
     text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
     let y = 10 + th + 12
+    let gap = Self.gap(width: bounds.width, count: tiles.count)
     for (k, entry) in tiles.enumerated() {
-      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + 10), y: y, width: Self.tileWidth, height: entry.tile.height)
+      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + gap), y: y, width: Self.tileWidth, height: entry.tile.height)
     }
   }
 
@@ -169,7 +175,7 @@ final class ThemePickerRow: NSView, ListRow {
 @MainActor
 final class AppIconPickerRow: NSView, ListRow {
   /// 5 across Theme's 716 pt, 10 pt apart.
-  static let tileWidth: CGFloat = 135
+  static let tileWidth: CGFloat = 120  // as the Theme row's, 5 across Appearance's 643 pt card
   static let tilePadding: CGFloat = ThemePickerRow.tilePadding
   static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
   /// Theme's pictures' height, so both rows' cards are as tall.
@@ -179,7 +185,7 @@ final class AppIconPickerRow: NSView, ListRow {
 
   private let app: AppState
   private let choices: AppIconChoices
-  private let text = SettingsRowText(title: "App icon", subtitle: "Dew's icon in the Dock while it's open, light or dark with your Mac.")
+  private let text = SettingsRowText(title: "App icon", subtitle: "Shown in the Dock while Dew is open.")
   private var tiles: [(id: String, tile: SettingsChoiceTile)] = []
   /// The pick, from `choices.selected()` the first time it's needed (at the first layout, not while a page builds its
   /// rows).
@@ -230,9 +236,10 @@ final class AppIconPickerRow: NSView, ListRow {
     text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
     let y = 10 + th + 12
     let picked = selection
+    let gap = ThemePickerRow.gap(width: bounds.width, count: tiles.count)
     for (k, entry) in tiles.enumerated() {
       entry.tile.on = entry.id == picked
-      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + 10), y: y, width: Self.tileWidth, height: entry.tile.height)
+      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + gap), y: y, width: Self.tileWidth, height: entry.tile.height)
     }
   }
 
@@ -258,6 +265,107 @@ final class AppIconPickerRow: NSView, ListRow {
       selection = picked()
       needsLayout = true
     })
+  }
+}
+
+/// Appearance's Sidebar position: Theme's cards for the two sides, in Theme's first two columns. Each card's picture is
+/// the top of the whole Dew window in the theme picked (`SettingsLookPicture` with `sidebar`), the sidebar on that side,
+/// following the theme as it changes; its name with the check when it's the side, and its line. A click sets
+/// `sidebarPlacement` (every window, this Mac's only). The cards are `preferences.sidebarPosition.<side>`, selected when
+/// picked; the pick made elsewhere (`dew settings sidebar-position`, the command bar) shows while it's open.
+@MainActor
+final class SidebarPlacementPickerRow: NSView, ListRow {
+  private let app: AppState
+  private let context: any CommandContext
+  private let text = SettingsRowText(title: "Sidebar position", subtitle: nil)
+  private var tiles: [(side: SidebarPlacement, tile: SettingsChoiceTile, picture: SettingsLookPicture)] = []
+  /// The palette, the theme the pictures show and the side picked, while in a window.
+  private var observation: StateObservation?
+
+  private struct Shown: Equatable {
+    var colors: SettingsChoiceColors
+    var look: ColorSchemeSetting
+    var side: SidebarPlacement
+  }
+
+  init(app: AppState, context: any CommandContext) {
+    self.app = app
+    self.context = context
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(text)
+    for side in SidebarPlacement.allCases {
+      let picture = SettingsLookPicture(app: app, look: context.colorScheme, width: ThemePickerRow.pictureWidth, sidebar: side)
+      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight, title: side.title,
+                                    detail: Self.detail(side)) { [weak self] in self?.pick(side) }
+      tile.setAccessibilityLabel("Sidebar on the \(side.title.lowercased())")
+      tile.setAccessibilityIdentifier("preferences.sidebarPosition.\(side.rawValue)")
+      ViewAnchors.tag(tile, "preferences.sidebarPosition.\(side.rawValue)")
+      addSubview(tile)
+      tiles.append((side, tile, picture))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Each card's line.
+  static func detail(_ side: SidebarPlacement) -> String {
+    switch side {
+    case .left: return "Default"
+    case .right: return "Mirrored"
+    }
+  }
+
+  private func pick(_ side: SidebarPlacement) {
+    context.sidebarPlacement = side
+    apply()
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let tileHeight = tiles.first?.tile.height ?? 0
+    return max(40, 10 + text.height(width: width - 28) + 12 + tileHeight + 10)
+  }
+
+  override func layout() {
+    super.layout()
+    let th = text.height(width: bounds.width - 28)
+    text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
+    let y = 10 + th + 12
+    // Theme's columns, so the two cards stand under its first two.
+    let gap = ThemePickerRow.gap(width: bounds.width, count: ThemePickerRow.looks.count)
+    for (k, entry) in tiles.enumerated() {
+      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (ThemePickerRow.tileWidth + gap), y: y, width: ThemePickerRow.tileWidth,
+                                height: entry.tile.height)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      observation?.cancel()
+      observation = nil
+      return
+    }
+    guard observation == nil else { return }
+    observation = StateObservation(value: { [weak self] in self?.read() ?? Shown(colors: .init(), look: .system, side: .left) },
+                                  changed: { [weak self] _ in self?.apply() })
+    apply()
+  }
+
+  private func read() -> Shown {
+    Shown(colors: SettingsChoiceColors(app: app), look: context.colorScheme, side: context.sidebarPlacement)
+  }
+
+  private func apply() {
+    let shown = read()
+    for entry in tiles {
+      entry.tile.on = entry.side == shown.side
+      entry.tile.colors = shown.colors
+      entry.picture.look = shown.look
+    }
   }
 }
 
@@ -398,7 +506,8 @@ final class SettingsChoiceTile: NSView {
     self.picture = picture
     self.pictureHeight = pictureHeight
     self.action = action
-    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .semibold))
+    // Medium, a step under a page's semibold labels: the card's name, not a heading (few text styles).
+    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium))
     detailLabel = SetupText.line(detail, font: Settings.subtitleFont, color: Settings.secondaryText)
     check = SettingsChoiceCheck(app: app)
     super.init(frame: .zero)

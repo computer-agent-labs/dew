@@ -160,9 +160,12 @@ public enum ImportKind: Equatable, Sendable { case passwords }
 public enum MigrationImportType: String, Sendable { case bookmarks, cookies, history, extensions, session, passwords }
 
 /// Preferences modal tabs.
-/// The Settings window's tabs: each family of settings in one place (syncing is part of Account).
+/// The Settings window's pages, in its left list: each family of settings in one place (syncing is part of Account).
 public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   case general, dewAgent, pagesAndLinks
+  /// Settings › Appearance: the theme, the app icon, motion, where the sidebar and the top bar sit, and the buttons
+  /// (they were General's Look group).
+  case appearance
   case websiteSettings(WebsiteSection)
   case passwordManager, profiles, shortcuts
   /// Settings › Tweaks (`TweaksPreferencesView`): shown once there's a tweak.
@@ -181,7 +184,9 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
 
   public static var allCases: [PreferencesCategory] {
-    [.general, .dewAgent, .pagesAndLinks, .websiteSettings(.settings), .passwordManager, .profiles, .shortcuts, .tweaks, .account, .planAndUsage, .advanced]
+    // The left list's order (`PreferencesView.sections`): App, You, Browsing, then Advanced on its own.
+    [.general, .appearance, .dewAgent, .shortcuts, .account, .planAndUsage, .pagesAndLinks, .websiteSettings(.settings), .passwordManager,
+     .profiles, .tweaks, .advanced]
   }
 
   /// The tab Agent access is a sub-page of, with "Let agents control Dew": AI, or Advanced in a build without AI (which
@@ -195,6 +200,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     switch self {
     case .agentAccess: return Self.agentAccessHost.name
     case .general, .siteSearch: return "General"
+    case .appearance: return "Appearance"
     // Not in a build without AI's list (`PreferencesView.isAvailable`).
     case .dewAgent: return "AI"
     case .pagesAndLinks: return "Pages & Links"
@@ -212,6 +218,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public var icon: IconSpec {
     switch self {
     case .general, .siteSearch: return .symbol("gearshape")
+    case .appearance: return .symbol("paintpalette")
     case .dewAgent: return .custom(DewSymbol.agentOutline.rawValue)
     case .agentAccess: return Self.agentAccessHost.icon
     case .pagesAndLinks: return .symbol("link")
@@ -219,7 +226,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .passwordManager: return .symbol("key")
     case .profiles: return .symbol("person.2")
     case .shortcuts: return .symbol("keyboard")
-    case .tweaks: return .symbol("wand.and.stars")
+    // Drawn in the app (`SpecialWorkspaceGlyph.tweaks`, a page and a marker), never a wand (design rule I2).
+    case .tweaks: return .workspaceGlyph("settings-tweaks")
     case .account: return .symbol("person.circle")
     case .planAndUsage: return .symbol("creditcard")
     case .advanced: return .symbol("slider.horizontal.3")

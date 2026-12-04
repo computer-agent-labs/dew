@@ -82,7 +82,7 @@ extension DewCommands {
       if Task.isCancelled { return DewResponse(exitCode: 1, stderr: "dew batch: stopped") }
       let argv = step.argv
       if index > 0, !(delegate?.services?.preferences.allowCommandLineControl ?? false) {
-        stop = ("\"Allow agents\" was turned off in Dew", 4)
+        stop = ("\"\(AgentSwitchText.title)\" was turned off in Dew", 4)
         break
       }
       // A copy of the batch's request, so what it carries (the folder, --json, a session) carries over.

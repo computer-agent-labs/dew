@@ -159,6 +159,10 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Pinned section as
   /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
   public var workspaceRow = false
+  /// The sidebar on the window's right (`SidebarPlacement.right`, Settings › Appearance's Right tile): the page on the
+  /// left, the sidebar's parts on the right with the workspace column on the outer edge, the stoplights still top left
+  /// (over the page's bar, as the app's top bar has them alone there).
+  public var sidebarOnRight = false
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
   /// The Pinned section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it

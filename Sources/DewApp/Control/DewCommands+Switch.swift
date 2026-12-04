@@ -36,10 +36,10 @@ extension DewCommands {
     }
   }
 
-  static let switchIsOffMessage = """
-    AI agents and the dew command are off in Dew. Ask the person to turn on Settings › AI › \
-    "Allow agents"
-    """
+  /// `AI agents and the dew command are off in Dew. Ask the person to turn on Settings › AI › "Let agents control Dew"`.
+  static var switchIsOffMessage: String {
+    "AI agents and the dew command are off in Dew. Ask the person to turn on \(AgentSwitchText.place)"
+  }
 
   static func notNowMessage(minutes: Int) -> String {
     "the person said Not now to letting AI agents use Dew. Don't retry: ask them in your chat. Dew won't ask them again for \(minutes) minutes"

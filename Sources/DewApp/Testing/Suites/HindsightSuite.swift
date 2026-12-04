@@ -371,10 +371,14 @@ final class HindsightSuites: E2ESuiteProvider {
           let left = try await store.stats().versions
           ctx.expectEqual(left, 0, "what was kept of the site is gone")
 
-          // Settings shows the pause and the skipped site.
+          // Settings shows the pause on the page, and the skipped site in Hindsight's sheet (Manage).
           hindsight.pause(until: Date().addingTimeInterval(3600))
           env.modals.present(.accountPreferences(.dewAgent))
-          _ = try await ctx.visibleControl("preferences.hindsight.skippedSites", in: w, "sites it skips")
+          _ = try await ctx.visibleControl("preferences.button.hindsight.resume", in: w, "Paused's Resume", scrollingIn: "preferences.dewAgent.list")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "hindsight-settings-paused")
+          try await ctx.openSettingsSheet("hindsight.manage", sheet: AISettingsSheets.hindsight, on: "dewAgent", in: w)
+          _ = try await ctx.visibleControl("preferences.hindsight.skippedSites", in: w, "sites it skips", scrollingIn: "preferences.hindsight.list")
           await ctx.sleep(0.4)
           ctx.capture(w, "hindsight-settings-paused-skipped")
           env.modals.dismiss()

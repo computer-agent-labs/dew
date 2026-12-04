@@ -6,9 +6,9 @@ import DewCore
 
 private struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: Double; var hostLayouts: Int; var hostMs: Double; var draws: Int }
 
-/// Settings › General › Theme's pictures as stills (`SettingsLookPicture`).
+/// Settings › Appearance › Theme's pictures as stills (`SettingsLookPicture`).
 ///
-/// 1. Cost: opens Settings › General 1 + 6 times and logs, per opening, the main-thread time of the opening turn (present,
+/// 1. Cost: opens Settings › Appearance 1 + 6 times and logs, per opening, the main-thread time of the opening turn (present,
 ///    lay out the modal host, draw the window) and the root and modal-host layout passes in the 0.5 s after. The first
 ///    opening (pictures not drawn yet) is reported apart. Run it with and without `DEW_SETTINGS_LIVE_PREVIEWS=1` and
 ///    compare the two runs' `settings_open.*` metrics.
@@ -57,7 +57,7 @@ extension UISuites {
         let host0 = (CommandModalHostingView.layouts, CommandModalHostingView.layoutMs)
         let draws0 = SettingsLookPictures.draws
         let t0 = CACurrentMediaTime()
-        env.modals.present(.accountPreferences(.general))
+        env.modals.present(.accountPreferences(.appearance))
         system.modalHostingView?.layoutSubtreeIfNeeded()
         w.displayIfNeeded()
         CATransaction.flush()
@@ -135,8 +135,8 @@ extension UISuites {
           ctx.log("DEW_SETTINGS_LIVE_PREVIEWS=1: the cards draw no stills, so only the draws below are checked")
         } else {
           SettingsLookPictures.reset()
-          env.modals.present(.accountPreferences(.general))
-          _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
+          env.modals.present(.accountPreferences(.appearance))
+          _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.appearance.list")
           try await ctx.waitUntil("each look's picture is drawn for \(scheme.rawValue)", timeout: 5) {
             SettingsLookPictures.drawnCount(dark: dark) == ColorSchemeSetting.allCases.count
           }
@@ -188,8 +188,8 @@ extension UISuites {
                                                                     custom: nil, workspaceRow: row))
         }
         SettingsLookPictures.reset()
-        env.modals.present(.accountPreferences(.general))
-        _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
+        env.modals.present(.accountPreferences(.appearance))
+        _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.appearance.list")
         try await ctx.waitUntil("Light's picture of the sidebar the person has", timeout: 5) { light(row) != nil }
         // Kept now: a card keeps the latest picture only, so the other sidebar's replaces it.
         let a = try ctx.unwrap(light(row)?.first, "the first picture")
@@ -223,8 +223,8 @@ extension UISuites {
       /// Each card's picture's pixels (with its shadow's 3 pt), from a capture of the open General page: the card's title,
       /// subtitle and check are the same in both, so they'd dilute the limit.
       @MainActor func cards(_ name: String) async throws -> [ColorSchemeSetting: E2ERegion] {
-        env.modals.present(.accountPreferences(.general))
-        _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
+        env.modals.present(.accountPreferences(.appearance))
+        _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.appearance.list")
         /// Each card's picture (with its shadow's 3 pt) in `image`, and whether every one shows a picture: a card shows
         /// its still or its live copy a turn or more after the page opens (later on a busy Mac), a flat fill until then.
         @MainActor func pictures(_ image: CGImage) throws -> (regions: [ColorSchemeSetting: E2ERegion], shown: Bool) {

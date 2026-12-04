@@ -305,7 +305,7 @@ extension Commands {
       CommandDefinition(.showTweaks, row: { env in
         guard let library = env.context.tweakLibrary, !library.tweaks.isEmpty else { return nil }
         return CommandRow(title: "Tweaks", subtitle: "\(library.tweaks.count) \("tweak".pluralize(count: library.tweaks.count))",
-                          icon: .symbol("wand.and.stars"), category: .settingsPrivacy, keywords: "settings tweaks customize personalize", priority: .low)
+                          icon: PreferencesCategory.tweaks.icon, category: .settingsPrivacy, keywords: "settings tweaks customize personalize", priority: .low)
       }) { inv in inv.modals.present(.accountPreferences(.tweaks), keyboardShortcut: inv.keyboardShortcut) },
 
       CommandDefinition(.turnOffAllTweaks, row: { env in

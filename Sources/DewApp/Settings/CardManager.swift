@@ -52,13 +52,13 @@ final class CardManager: NSView {
     self.system = system
     colors = PaletteColors(app.palette)
     lockView = PasswordsLock(app: app, symbol: "creditcard.fill", symbolSize: 26, title: "Cards are locked",
-                                 text: "Authorize access with Touch ID or your password to manage cards saved in Dew.")
+                                 text: "Unlock with Touch ID or your Mac password.")
     super.init(frame: .zero)
     wantsLayer = true
     newTip = ToolTip(on: newButton, app: app, text: { "New card" })
     lockView.unlock = { [weak self] in self?.unlock() }
     addSubview(lockView)
-    caption.font = .systemFont(ofSize: 10)
+    caption.font = .systemFont(ofSize: 11)
     addSubview(caption)
     newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
     newButton.content.wantsLayer = true
@@ -244,14 +244,16 @@ final class CardManager: NSView {
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
     let inner = card.bounds.insetBy(dx: 10, dy: 0)
-    let detailWidth: CGFloat = detail == nil ? 0 : 400 + 10
+    // At most 400 pt and 62 % of the card, so the list keeps room in Settings' 671 pt page.
+    let detailSize = min(400, floor(inner.width * 0.62))
+    let detailWidth: CGFloat = detail == nil ? 0 : detailSize + 10
     // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
     // glass, which is see-through to them.
     let hs = header.intrinsicContentSize
     let listTop = 10 + hs.height + 20 + 3
     let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
-    detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 400, height: max(0, card.bounds.height - 20))
+    detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: detailSize, height: max(0, card.bounds.height - 20))
     header.textColor = .labelColor
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
@@ -305,7 +307,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   private var iconHosts: [NSView] = []
   private var fieldTips: [ToolTip] = []
   private let statusLabel = Label(labelWithString: "")
-  private let warning = Label(labelWithString: "⚠️ Deleting a card can not be reverted.")
+  private let warning = Label(labelWithString: "This can't be undone.")
   private var buttons: [StandardButton] = []
   /// The theme's colours, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
   var colors: PaletteColors {
@@ -342,7 +344,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     addSubview(heading)
     statusLabel.font = .systemFont(ofSize: 13)
     addSubview(statusLabel)
-    warning.font = .systemFont(ofSize: 10)
+    warning.font = .systemFont(ofSize: 11)
     addSubview(warning)
     rebuild()
   }

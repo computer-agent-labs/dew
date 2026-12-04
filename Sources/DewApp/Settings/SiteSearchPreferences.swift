@@ -164,7 +164,7 @@ final class SiteSearchPreferences: NSView {
     var groups = [
       // How to use a keyword is the sheet's subtitle; the card's footer is about its addresses only.
       Settings.Group(title: "Your keywords", footer: "In the address, %s is where your search goes.", rows: ownRows),
-      Settings.Group(title: "Built in", footer: "Search engines and popular sites with a search of their own.",
+      Settings.Group(title: "Built in", footer: nil,
                          rows: [Settings.Row(title: "Find", custom: { _ in (findRow, findRow.height) })]),
     ]
     let off = env.settings.settings.siteSearchOff, accent = app.palette.accent

@@ -728,13 +728,13 @@ final class ExtensionsSystem {
   }
 
   /// Dew installs no Chrome themes: said for a Web Store theme the engine declined and for a theme's
-  /// folder Load unpacked refused. "Change Theme" opens Settings › General scrolled to Dew's Theme row.
+  /// folder Load unpacked refused. "Change Theme" opens Settings › Appearance scrolled to Dew's Theme row.
   func presentThemeNotSupported() {
     env.modals.present(.modalAlert(ModalContent(
       title: "Not supported", icon: .symbol("paintpalette.fill"), text: "Try Dew's own themes instead.",
       buttons: [ModalButton(title: "Change Theme", style: .mainAction) { [env] in
         env.settingsScrollTarget = "settings.theme"
-        env.modals.present(.accountPreferences(.general))
+        env.modals.present(.accountPreferences(.appearance))
       },
                 ModalButton(title: "OK", style: .cancelAction) { [env] in env.modals.dismiss() }]), large: false))
   }

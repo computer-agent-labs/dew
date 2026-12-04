@@ -241,7 +241,7 @@ final class TweakTests: XCTestCase {
     XCTAssertEqual(TweaksSettingsText.actionTitle(picked: 0, allOff: true), "Turn tweaks back on")
     XCTAssertEqual(TweaksSettingsText.actionTitle(picked: 2, allOff: true), "Remove 2 tweaks")
     XCTAssertEqual(TweaksSettingsText.intro(off: false, held: true), "Dew opened with ⌥ held, so tweaks are off until you turn them back on.")
-    XCTAssertEqual(TweaksSettingsText.intro(off: true, held: true), "All tweaks are off. Turn them back on below.")
+    XCTAssertEqual(TweaksSettingsText.intro(off: true, held: true), "All tweaks are off.")
 
     var t = Tweak(recipe: TweakCheck.check(shorts).recipe)
     XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil), "Page · youtube.com")

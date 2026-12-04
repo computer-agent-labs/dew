@@ -473,18 +473,21 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
   }
 }
 
-/// Settings › Pages & Links' "Apps that open without asking" (`AppsOpenedWithoutAskingRows`), in the row's insets: its
-/// title over its subtitle, then each app (its icon at 18 pt, its name, Remove at the end), 8 pt apart.
+/// Settings › Pages & Links' "Apps a page can open without asking" (`AppsOpenedWithoutAskingRows`), on its own card
+/// ("Opening other apps"), in the row's insets: its title over its subtitle, then each app (its icon at 18 pt, its name,
+/// Remove at the end), 8 pt apart. An app gets here from the "Open <App>?" card's "Always open <App>" (its ⌄ menu).
 @MainActor
 final class AppsOpenedWithoutAskingView: NSView {
   private let context: any CommandContext
   private let changed: () -> Void
-  private let title = Label(labelWithString: "Apps that open without asking")
+  /// The row's title and its card's label: whose apps they are (a page's), which "Apps that open without asking" didn't say.
+  static let title = SettingsSearch.appsWithoutAskingTitle
+  static let group = SettingsSearch.appsWithoutAskingGroup
+  private let title = Label(labelWithString: AppsOpenedWithoutAskingView.title)
   private let subtitle = WrapLabel(wrappingLabelWithString: "")
-  private var rows: [(icon: NSImageView, name: Label, remove: NSButton)] = []
-  private var targets: [LinkRulesView.Target] = []
+  private var rows: [(icon: NSImageView, name: Label, remove: StandardButton)] = []
 
-  init(context: any CommandContext, changed: @escaping () -> Void) {
+  init(app: AppState, context: any CommandContext, changed: @escaping () -> Void) {
     self.context = context
     self.changed = changed
     super.init(frame: .zero)
@@ -495,23 +498,21 @@ final class AppsOpenedWithoutAskingView: NSView {
     addSubview(title)
     addSubview(subtitle)
     let apps = context.appsOpenedWithoutAsking
-    subtitle.stringValue = apps.isEmpty ? "None yet: tick “Always allow” when a page asks to open an app." : "Remove an app to be asked again."
+    // A grey line only while there's none (how one gets here); the apps' Remove buttons say the rest.
+    subtitle.stringValue = apps.isEmpty ? "None yet: choose “Always open” in the ⌄ menu when a page asks to open an app." : ""
+    subtitle.isHidden = !apps.isEmpty
     for id in apps {
       let icon = NSImageView(image: Self.icon(id))
       icon.imageScaling = .scaleProportionallyUpOrDown
       let name = Label(labelWithString: Self.name(id))
       name.font = .systemFont(ofSize: 13)
       name.textColor = .labelColor
-      let remove = NSButton(title: "Remove", target: nil, action: nil)
-      remove.bezelStyle = .push
-      let target = LinkRulesView.Target { [weak self] in
+      // A Settings row button, as every other Remove in Settings (`SettingsButton`).
+      let remove = SettingsButton.make(app: app, title: "Remove", id: "externalLinks.removeApp.\(id)") { [weak self] in
         guard let self else { return }
         self.context.appsOpenedWithoutAsking.removeAll { $0 == id }
         self.changed()
       }
-      targets.append(target)
-      remove.target = target
-      remove.action = #selector(LinkRulesView.Target.run)
       AccessibilityFixes.setIdentifier("preferences.externalLinks.removeApp.\(id)", on: remove)
       ViewAnchors.tag(remove, "preferences.externalLinks.removeApp.\(id)")
       for view in [icon, name, remove] as [NSView] { addSubview(view) }
@@ -534,17 +535,17 @@ final class AppsOpenedWithoutAskingView: NSView {
     appURL(id).map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .application)
   }
 
-  private func rowHeight(_ row: (icon: NSImageView, name: Label, remove: NSButton)) -> CGFloat {
-    max(18, ceil(row.name.intrinsicContentSize.height), row.remove.intrinsicContentSize.height)
+  private func rowHeight(_ row: (icon: NSImageView, name: Label, remove: StandardButton)) -> CGFloat {
+    max(18, ceil(row.name.intrinsicContentSize.height), SettingsButton.size(row.remove).height)
   }
 
   private func subtitleHeight(_ inner: CGFloat) -> CGFloat {
-    ceil(subtitle.sizeThatFits(NSSize(width: inner + 4, height: .greatestFiniteMagnitude)).height)
+    subtitle.isHidden ? 0 : ceil(subtitle.sizeThatFits(NSSize(width: inner + 4, height: .greatestFiniteMagnitude)).height)
   }
 
   func height(width: CGFloat) -> CGFloat {
     let inner = width - 28
-    var h = 10 + ceil(title.intrinsicContentSize.height) + 3 + subtitleHeight(inner)
+    var h = 10 + ceil(title.intrinsicContentSize.height) + (subtitle.isHidden ? 0 : 3 + subtitleHeight(inner))
     for row in rows { h += 8 + rowHeight(row) }
     return max(40, h + 10)
   }
@@ -555,7 +556,7 @@ final class AppsOpenedWithoutAskingView: NSView {
     var y: CGFloat = 10
     let t = title.intrinsicContentSize
     title.frame = CGRect(x: 14 - 2, y: y, width: t.width, height: ceil(t.height))
-    y += ceil(t.height) + 3
+    y += ceil(t.height) + (subtitle.isHidden ? 0 : 3)
     let sh = subtitleHeight(inner)
     subtitle.frame = CGRect(x: 14 - 2, y: y, width: inner + 4, height: sh)
     y += sh
@@ -564,8 +565,8 @@ final class AppsOpenedWithoutAskingView: NSView {
       let h = rowHeight(row)
       row.icon.frame = CGRect(x: 14, y: y + (h - 18) / 2, width: 18, height: 18)
       let n = row.name.intrinsicContentSize
-      let r = row.remove.intrinsicContentSize
-      row.remove.frame = CGRect(x: 14 + inner - r.width, y: y + (h - r.height) / 2, width: r.width, height: r.height)
+      let r = SettingsButton.size(row.remove)
+      SettingsButton.place(row.remove, at: CGPoint(x: 14 + inner - r.width, y: y + (h - r.height) / 2))
       row.name.frame = CGRect(x: 14 + 18 + 8 - 2, y: y + (h - n.height) / 2, width: min(n.width, row.remove.frame.minX - 8 - (14 + 18 + 8 - 2)), height: n.height)
       y += h
     }

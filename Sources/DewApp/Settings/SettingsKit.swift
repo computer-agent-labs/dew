@@ -119,6 +119,67 @@ final class SettingsEmbossFace: NSView {
   }
 }
 
+/// A chosen or hovered row in one of Settings' lists, as the sidebar's page row (`TabRow`, design rules K13, G14): the
+/// raised key, r10, its face the accent at 25 % when chosen and two thirds of that while hovered, the emboss's light and
+/// shadow and the key's side under it; pressed, it goes flat. Nothing at rest. A background: under its row's own layers
+/// (`zPosition` -1), the pointer goes through it, and its shadow and side reach past its bounds.
+@MainActor
+final class SettingsRowKey: NSView {
+  enum State: Equatable { case rest, hovered, chosen }
+  var state = State.rest { didSet { if state != oldValue { needsLayout = true } } }
+  var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
+  /// The accent the face is tinted with (the theme's, read by the row's palette observation).
+  var accent = NSColor.controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+  static let cornerRadius: CGFloat = 10
+  private let face = StillShapeLayer()
+  private let emboss = Emboss()
+  private let keyEdge = KeyEdge()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.zPosition = -1
+    face.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    // Under the face: the emboss's shadow, then the key's side; over it: the pressed foot, then the emboss's light.
+    for sub in [emboss.shadow, keyEdge.side, face, keyEdge.foot, emboss.light] as [CALayer] { layer?.addSublayer(sub) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var clipsToBounds: Bool { get { false } set {} }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func isAccessibilityElement() -> Bool { false }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.masksToBounds = false
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
+    let radius = min(Self.cornerRadius, bounds.height / 2)
+    let raised = state != .rest && !pressed
+    face.frame = bounds
+    face.path = Shapes.continuous(bounds, radius: radius)
+    let tint: Double = state == .chosen ? 0.25 : state == .hovered ? 0.25 * 2 / 3 : 0
+    face.fillColor = accent.opacity(tint).cgColor(in: appearance)
+    keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale)
+  }
+}
+
 /// A field's fill on a Settings card: flat, the primary at 7 % as the Settings search field (`PrefSearchField`), r7. Not
 /// carved in and not raised. A background: under its superview's layers (`zPosition` -1), the pointer goes through it.
 @MainActor
@@ -170,16 +231,22 @@ enum SettingsHairline {
 /// The Settings window's visual system (UI/Preferences/SettingsComponents.swift, in AppKit): a page is a scrolling
 /// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small grey label (12 pt semibold,
 /// primary 62 %, on the rows' text edge) 8 pt over a rounded card (primary 4.5 % with a primary 8 % edge, r10); a card's
-/// rows are a title (13 pt) and an optional grey subtitle (11 pt) with one control on the right edge, 14 pt in and 10
+/// rows are a title (13 pt) and an optional grey subtitle (12 pt) with one control on the right edge, 14 pt in and 10
 /// above and below (at least 40 pt), split by hairlines (primary 7 %, from the text edge).
 @MainActor
 enum Settings {
   static let titleFont = NSFont.systemFont(ofSize: 13)
-  static let subtitleFont = NSFont.systemFont(ofSize: 11)
+  /// A row's grey line and a group's footer: 12 pt (11 read as tiny).
+  static let subtitleFont = NSFont.systemFont(ofSize: 12)
   static let groupLabelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
   static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
+  /// A group's label over its card: a step above the rows' grey lines (62 %), so the eye lands on it before the rows.
+  static var groupLabelText: NSColor { NSColor.labelColor.opacity(0.8) }
   /// Between groups (`SettingsMetrics.groupSpacing`).
   static let groupSpacing: CGFloat = 24
+  /// A neutral button's fill, the pop-ups' (primary 8 %, 12 % hovered): one fill for every control that ends a row.
+  static var buttonFill: NSColor { NSColor.labelColor.opacity(0.08) }
+  static var buttonHoverFill: NSColor { NSColor.labelColor.opacity(0.12) }
 
   /// A row's control.
   enum Control {
@@ -375,6 +442,22 @@ final class SettingsPage: NSView {
   /// as the page's accent changed: the rule typed next went nowhere).
   private func show() {
     KeptSettingsRow.keepingKeys(in: column) { showGroups() }
+    sizeChanged?()
+  }
+
+  /// Runs after each build: a sheet as tall as its page (`contentHeight`) lays itself out again.
+  var sizeChanged: (() -> Void)?
+
+  /// Where the column's content starts: a first card with no label over it starts where a label's words would (6 pt
+  /// lower), so every page's content starts the same distance under its title.
+  private var contentTop: CGFloat { 4 + (built.first.map { $0.title == nil } == true ? 6 : 0) }
+
+  /// The content's height at `width`, from its top to its last group's end: a sheet as tall as its page
+  /// (`SettingsSheet.contentHeight`: Settings › AI's Page features, Hindsight, Connected agents).
+  func contentHeight(width: CGFloat) -> CGFloat {
+    var y = contentTop
+    for (k, g) in groups.enumerated() { y += g.height(width: width) + built[k].bottom + (k + 1 < groups.count ? 24 : 0) }
+    return ceil(y)
   }
 
   /// Group by group, in order: a group shown under the same header keeps its view. Same rows: they refresh in place
@@ -421,15 +504,18 @@ final class SettingsPage: NSView {
     super.layout()
     scroll.frame = bounds
     fade.frame = scroll.bounds
-    let h = max(1, bounds.height)
-    fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
-    var y: CGFloat = 4
+    var y = contentTop
     for (k, g) in groups.enumerated() {
       let gh = g.height(width: bounds.width)
       g.frame = CGRect(x: 0, y: y, width: bounds.width, height: gh)
       y += gh + built[k].bottom + (k + 1 < groups.count ? 24 : 0)
     }
-    column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y + 24))
+    // The last 24 pt fade only while the page scrolls (a page that fits ends on its card's edge, nothing faded).
+    let h = max(1, bounds.height)
+    fade.locations = y > h + 0.5 ? [0, NSNumber(value: Double((h - 24) / h)), 1] : [0, 1, 1]
+    // 24 pt of room under the last card only while it scrolls (so the fade clears it): a page or sheet that fits doesn't
+    // scroll at all (a sheet sized to its rows moved 24 pt into nothing).
+    column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: y > h + 0.5 ? y + 24 : bounds.height)
     if bounds.width > 0, let mark = opensScrolledTo,
        let index = built.firstIndex(where: { $0.title == mark.group }), index < groups.count {
       opensScrolledTo = nil
@@ -594,7 +680,7 @@ final class SettingsGroupView: NSView {
     let appearance = effectiveAppearance
     var y: CGFloat = 0
     if !label.isHidden {
-      label.textColor = Settings.secondaryText
+      label.textColor = Settings.groupLabelText
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 14 - 2, y: 0, width: ls.width, height: ls.height)
       y += ceil(ls.height) + 8
@@ -693,14 +779,18 @@ final class SettingsRowView: NSView {
   /// the button is recoloured (and laid out) only when its colour really changed.
   private var buttonTint: NSColor?
 
-  /// `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered; a prominent button's colour is the accent, so
-  /// a new accent recolours it in place (`refresh`).
+  /// `.simple(…, slim: true)`: the pop-ups' fill, a step lighter hovered; a prominent button is the main action
+  /// (`SettingsMainButton`) in the accent, so a new accent recolours it in place (`refresh`).
   private func tintButton(_ button: StandardButton, prominent: Bool) {
     let color = prominent ? app.palette.accent : NSColor.secondaryLabelColor
     guard buttonTint.map({ $0 === color || $0 == color }) != true else { return }
     buttonTint = color
-    button.color = color.opacity(0.3)
-    button.hoveredColor = color.opacity(0.2)
+    if let main = button as? SettingsMainButton {
+      main.tint(accent: color, background: app.palette.background)
+      return
+    }
+    button.color = Settings.buttonFill
+    button.hoveredColor = Settings.buttonHoverFill
   }
 
   private let title = Label(labelWithString: "")
@@ -791,7 +881,8 @@ final class SettingsRowView: NSView {
       spinner.startAnimation(nil)
       control = spinner
     case let .button(buttonTitle, prominent, id, action):
-      let button = StandardButton()
+      let button = prominent ? SettingsMainButton() : StandardButton()
+      button.radius = 6
       let label = Label(labelWithString: buttonTitle)
       label.font = Settings.titleFont
       button.content.addSubview(label)
@@ -907,12 +998,11 @@ final class SettingsRowView: NSView {
 
   private var controlSize: CGSize {
     guard let control else { return .zero }
-    if let button = control as? StandardButton, let label = button.content.subviews.first as? NSTextField {
-      let s = label.intrinsicContentSize
-      return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
-    }
+    // A button: `SettingsButton`'s size, 24 pt tall as the pop-ups.
+    if let button = control as? StandardButton { return SettingsButton.size(button) }
     // In a 180 pt slot, on its right: the picker's ideal size, as wide as its widest choice.
-    if let popup = control as? LazyPopUp { return popup.idealSize }
+    // At least 136 pt, so a short value ("Left") starts near the others down the page.
+    if let popup = control as? LazyPopUp { return CGSize(width: max(136, popup.idealSize.width), height: popup.idealSize.height) }
     if control is NSProgressIndicator { return CGSize(width: 16, height: 16) }
     return control.intrinsicContentSize
   }
@@ -1185,11 +1275,12 @@ final class SettingsInstallStrip: NSView {
       buttonLabel = nil
     } else {
       let button = StandardButton()
+      button.radius = 6
       let label = Label(labelWithString: "Try again")
       label.font = Settings.titleFont
       button.content.addSubview(label)
-      button.color = NSColor.secondaryLabelColor.opacity(0.3)
-      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.color = Settings.buttonFill
+      button.hoveredColor = Settings.buttonHoverFill
       button.action = problem.retry
       button.setAccessibilityLabel("Try again")
       button.setAccessibilityIdentifier("preferences.button.\(problem.id).retry")
@@ -1219,7 +1310,7 @@ final class SettingsInstallStrip: NSView {
   private var trailingSize: CGSize {
     if let buttonLabel {
       let s = buttonLabel.intrinsicContentSize
-      return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
+      return CGSize(width: s.width - 4 + 8 + 20, height: max(24, s.height + 8))
     }
     let s = installing?.intrinsicContentSize ?? .zero
     return CGSize(width: 12 + 6 + s.width - 4, height: max(22, s.height))

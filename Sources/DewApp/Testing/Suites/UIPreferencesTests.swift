@@ -223,11 +223,11 @@ extension UISuites {
       try await ctx.waitUntil("Preview URL on", timeout: 2) { app.preferences.showLinksOnHover }
       ctx.capture(w, "preferences-pages-and-links")
 
-      // Settings › General › "Always show the top bar" off: the top bar floats (auto-hides).
-      env.modals.present(.accountPreferences(.general))
-      try await ctx.clickSettingsSwitch("Always show the top bar", on: "general", in: w)
+      // Settings › Appearance › "Always show the top bar" off: the top bar floats (auto-hides).
+      env.modals.present(.accountPreferences(.appearance))
+      try await ctx.clickSettingsSwitch("Always show the top bar", on: "appearance", in: w)
       try await ctx.waitUntil("top bar auto-hides", timeout: 2) { app.preferences.enableAutoHideTopBar && app.layout.autoHideTopBar }
-      try await ctx.clickSettingsSwitch("Always show the top bar", on: "general", in: w)
+      try await ctx.clickSettingsSwitch("Always show the top bar", on: "appearance", in: w)
       try await ctx.waitUntil("top bar always shown again", timeout: 2) { !app.layout.autoHideTopBar }
 
       // Close with the red button, hover a link: the pill names where it goes.
@@ -604,11 +604,11 @@ extension UISuites {
         }
       }
       @MainActor func clickCard(_ id: String) async throws {
-        let f = try await ctx.visibleControl("preferences.appIcon.\(id)", in: w, "\(id) card", scrollingIn: "preferences.general.list")
+        let f = try await ctx.visibleControl("preferences.appIcon.\(id)", in: w, "\(id) card", scrollingIn: "preferences.appearance.list")
         await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
       }
 
-      env.modals.present(.accountPreferences(.general))
+      env.modals.present(.accountPreferences(.appearance))
       AppIconController.macIsDarkOverride = false
       try await clickCard("luna")
       try await ctx.waitUntil("Luna picked", timeout: 2) { icons.choice == .luna }

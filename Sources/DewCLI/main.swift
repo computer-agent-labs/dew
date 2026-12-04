@@ -9,7 +9,7 @@ import Foundation
 let usage = """
   usage: dew [--profile DIR] [--json] [--timeout SECONDS] <command> [arguments]
 
-  Drives Dew from the command line, once \(switchPlace) is on. Every
+  Drives Dew from the command line, once \(DewTarget.publicSwitchPlace) is on. Every command but these few
   runs in the app; while Dew is running, `dew help` lists them all.
 
     dew launch [--foreground]   start Dew (behind the app you're using unless --foreground) and wait until it's ready
@@ -17,7 +17,7 @@ let usage = """
                                 a different `dew` already there
     dew where                   the app, profile and socket this dew talks to
     dew connect [<agent>…]      connect your AI agents (Claude Code, Codex…) to Dew: Dew's skill where they read it;
-                                shows the plan and asks first. dew disconnect undoes it\(cliExtras?.usageLines ?? "")
+                                shows the plan and asks first. dew disconnect undoes it
 
   Options:
     --profile DIR     a profile other than the app's own (a dev instance: build/dev-app/<name>); also DEW_PROFILE
@@ -138,14 +138,7 @@ let bundleID = appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? DewWire.p
 let usesDefaultProfile = profileOption == nil
 let profile = profileOption.map(resolveProfile) ?? DewWire.defaultProfile(bundleIdentifier: bundleID)
 
-let target: DewTarget = {
-  var target = DewTarget(appURL: appURL, bundleID: bundleID, profile: profile, usesDefaultProfile: usesDefaultProfile, noLaunch: noLaunch)
-  if let cliExtras {
-    target.switchPlace = cliExtras.switchPlace
-    target.allowed = cliExtras.allowed
-  }
-  return target
-}()
+let target = DewTarget(appURL: appURL, bundleID: bundleID, profile: profile, usesDefaultProfile: usesDefaultProfile, noLaunch: noLaunch)
 let socketPath = target.socketPath
 
 /// The tool's own failures print and exit with their status.
@@ -176,9 +169,6 @@ let socketPath = target.socketPath
   exit(0)
 }
 
-if let command = commandArgs.first, ["connect", "disconnect"].contains(command), connectInTerminal() { exit(0) }
-if let command = commandArgs.first, cliExtras?.run(command) == true { exit(0) }
-
 switch commandArgs.first {
 case nil:
   print(usage)
@@ -191,6 +181,34 @@ case "where":
   print("socket   \(socketPath)")
   print("running  \(target.runningPID().map { "yes (pid \($0))" } ?? "no")")
   exit(0)
+case "connect", "disconnect":
+  // In a terminal: the plan, one question, then the same plan done (`--expect`). Anything else goes to the app as it is,
+  // which wants --dry-run or --yes.
+  let flags = commandArgs.prefix { $0 != "--" }
+  guard isatty(STDIN_FILENO) != 0, isatty(STDOUT_FILENO) != 0, !json,
+        !flags.contains(where: { ["--yes", "--dry-run", "--help", "-h"].contains($0) }) else { break }
+  let cwd = FileManager.default.currentDirectoryPath
+  func ask(_ argv: [String], json: Bool) -> DewResponse {
+    let fd = attempt { try target.connectOrLaunch() }
+    defer { close(fd) }
+    return attempt { try target.send(DewRequest.fromTool(argv, cwd: cwd, json: json), over: fd, timeout: timeout) }
+  }
+  let planned = ask(commandArgs + ["--dry-run"], json: true)
+  guard planned.exitCode == 0, let data = try? JSONSerialization.jsonObject(with: Data(planned.stdout.utf8)) as? [String: Any] else {
+    if !planned.stderr.isEmpty { FileHandle.standardError.write(Data((planned.stderr + "\n").utf8)) }
+    exit(planned.exitCode == 0 ? 1 : planned.exitCode)
+  }
+  print(data["text"] as? String ?? "")
+  guard data["status"] as? String == "planned", let fingerprint = data["fingerprint"] as? String else { exit(0) }
+  print("\nGo ahead? [y/N] ", terminator: "")
+  guard let answer = readLine()?.trimmingCharacters(in: .whitespaces).lowercased(), ["y", "yes"].contains(answer) else {
+    print("Nothing changed.")
+    exit(0)
+  }
+  let done = ask(commandArgs + ["--yes", "--expect", fingerprint], json: false)
+  if !done.stdout.isEmpty { print(done.stdout) }
+  if !done.stderr.isEmpty { FileHandle.standardError.write(Data((done.stderr + "\n").utf8)) }
+  exit(done.exitCode)
 case "launch":
   if let fd = target.connectSocket() { close(fd); print("Dew is already running."); exit(0) }
   // Restarting to install an update: the new Dew is waited for, never opened here; a mark that goes with none leaves the
@@ -224,7 +242,7 @@ if commandArgs.first == "help" || options.contains("--help") {
   guard let fd = target.connectSocket() else {
     print(usage)
     print(target.runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
-          : "\n  Dew isn't taking commands, so that's the short list: turn on \(switchPlace).")
+          : "\n  Dew isn't taking commands, so that's the short list: turn on \(DewTarget.publicSwitchPlace).")
     exit(0)
   }
   close(fd)

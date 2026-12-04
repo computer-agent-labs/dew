@@ -35,9 +35,40 @@ struct SettingsSheet {
   var category: PreferencesCategory?
   /// Runs after the sheet closes, however it closes (✕, Esc, a click outside, a dialog's button).
   var onClose: (() -> Void)?
+  /// The sheet it was opened from (How Tidy sorts from Page features): closing this one shows that one again in its
+  /// place, Settings staying blurred under them, instead of going back to the page.
+  var back: (() -> SettingsSheet)?
   /// A panel as tall as its content (its height at the content's width) instead of the one size every panel has: Change
   /// plan's cards. Nil: `SettingsSheetMetrics.panelHeight`.
   var contentHeight: ((CGFloat) -> CGFloat)?
+}
+
+extension SettingsSheet {
+  /// This sheet as tall as `page`'s content (at most Settings' height less 32 pt), laid out again when the page is built
+  /// again (a switch adding or taking its nested rows).
+  @MainActor
+  func sized(to page: SettingsPage) -> SettingsSheet {
+    var sheet = self
+    sheet.contentHeight = { [weak page] width in page?.contentHeight(width: width) ?? 0 }
+    page.sizeChanged = { [weak page] in
+      var view = page?.superview
+      while let v = view {
+        v.needsLayout = true
+        if v is SettingsSheetLayer { break }
+        view = v.superview
+      }
+    }
+    return sheet
+  }
+}
+
+/// A sheet's content with a column down its left from the sheet's top (`SettingsPanelSheet.layout`): the column's width
+/// (to where what's beside it starts, its gap included; 0: no column), and how far down the sheet's header reaches over
+/// the rest (the content puts what's beside the column under it).
+@MainActor
+protocol SettingsSheetSideColumn: AnyObject {
+  var sideColumnWidth: CGFloat { get }
+  var headerHeight: CGFloat { get set }
 }
 
 /// `SettingsSheetMetrics`: every panel one size (as wide as Settings' cards, as tall as the page less 14 pt); Settings
@@ -95,7 +126,7 @@ final class SettingsPanelSheet: NSView {
   private let edge = StillShapeLayer()
   private let title = Label(labelWithString: "")
   private let subtitle = WrapLabel(wrappingLabelWithString: "")
-  private let close = CloseX()
+  private let close = CloseX(identifier: "preferences.sheet.close", plate: false)
   private let content: NSView
   private let footer: (view: NSView, height: (CGFloat) -> CGFloat)?
   private let contentHeight: ((CGFloat) -> CGFloat)?
@@ -128,8 +159,9 @@ final class SettingsPanelSheet: NSView {
     self.subtitle.isHidden = subtitle == nil
     addSubview(self.subtitle)
     self.close.action = close
-    addSubview(self.close)
     addSubview(content)
+    // Over the content: a content with a side column (`SettingsSheetSideColumn`) runs from the sheet's top, under ✕.
+    addSubview(self.close)
     if let footer { addSubview(footer.view) }
     edge.fillColor = nil
     edge.lineWidth = 1
@@ -144,13 +176,15 @@ final class SettingsPanelSheet: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  /// The title's and subtitle's words from the content's left edge: a row's words' 14 pt.
+  static let textInset: CGFloat = 14
   override var fittingSize: NSSize {
     let width = SettingsSheetMetrics.panelWidth
     guard let contentHeight else { return NSSize(width: width, height: SettingsSheetMetrics.panelHeight) }
     // The header as `layout()` places it, the content, then 20 pt to the edge (the footer's room when there is one).
     let inner = width - 40
     let footerHeight = footer.map { $0.height(inner) + 12 } ?? 0
-    return NSSize(width: width, height: ceil(headerHeight(textWidth: inner - 24 - 10) + contentHeight(inner) + footerHeight + 20))
+    return NSSize(width: width, height: ceil(headerHeight(textWidth: inner - 24 - 10 - Self.textInset) + contentHeight(inner) + footerHeight + 20))
   }
 
   /// Where the content starts: the title over its subtitle, 16 pt down, at least the ✕'s 24 pt, then 12 pt.
@@ -194,17 +228,23 @@ final class SettingsPanelSheet: NSView {
     glassClip.layer?.cornerRadius = SettingsMetrics.sheetRadius - 1
     glass.frame = CGRect(x: -1, y: -1, width: bounds.width, height: bounds.height)
     let inner = bounds.insetBy(dx: 20, dy: 0)
-    // The header: the title over its subtitle, ✕ (24 pt) at the top right, 10 pt from the text.
+    // A content with a column down its left (Site settings' sites, `SettingsSheetSideColumn`), as Settings' own page
+    // list: the content from the sheet's top, 10 pt in as that list is, and the header over the rest, its words on the
+    // words of what's beside the column.
+    let side = (content as? SettingsSheetSideColumn).flatMap { $0.sideColumnWidth > 0 ? $0 : nil }
+    // The header: the title over its subtitle, ✕ (24 pt) at the top right, 10 pt from the text. The words start on the
+    // rows' words, 14 pt into the cards (as a page's name over its page; a label's frame 2 pt before its words).
     let closeSize: CGFloat = 24
     close.frame = CGRect(x: inner.maxX - closeSize, y: 16, width: closeSize, height: closeSize)
-    let textWidth = inner.width - closeSize - 10
+    let textX = side.map { 10 + $0.sideColumnWidth + Self.textInset } ?? inner.minX + Self.textInset
+    let textWidth = inner.maxX - textX - closeSize - 10
     let ts = title.intrinsicContentSize
-    title.frame = CGRect(x: inner.minX - 2, y: 16, width: min(ts.width, textWidth + 4), height: ceil(ts.height))
+    title.frame = CGRect(x: textX - 2, y: 16, width: min(ts.width, textWidth + 4), height: ceil(ts.height))
     var y = 16 + ceil(ts.height)
     subtitle.textColor = Settings.secondaryText
     if !subtitle.isHidden {
       let sh = ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height)
-      subtitle.frame = CGRect(x: inner.minX - 2, y: y + 3, width: textWidth + 4, height: sh)
+      subtitle.frame = CGRect(x: textX - 2, y: y + 3, width: textWidth + 4, height: sh)
       y += 3 + sh
     }
     y = max(y, 16 + closeSize) + 12
@@ -214,6 +254,11 @@ final class SettingsPanelSheet: NSView {
       let fh = footer.height(inner.width)
       footer.view.frame = CGRect(x: inner.minX, y: bottom - fh, width: inner.width, height: fh)
       bottom -= fh + 12
+    }
+    if let side {
+      content.frame = CGRect(x: 10, y: 10, width: max(0, inner.maxX - 10), height: max(0, bounds.height - 20))
+      side.headerHeight = y - 10
+      return
     }
     content.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: max(0, bottom - y))
   }
@@ -225,17 +270,28 @@ final class SettingsPanelSheet: NSView {
     var action: (() -> Void)?
     private let glyph = StillLayer()
     private var tip: ToolTip?
+    /// Design rule K25's plate (primary 8 % hovered, 14 % pressed, r6) with the × centred in its 24 pt box: the
+    /// Settings window's ✕. Off (the sheets'), the × sits on the box's right with no plate, as before.
+    private let showsPlate: Bool
+    private let plate = StillLayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
 
-    override init(frame: NSRect) {
-      super.init(frame: frame)
+    init(identifier: String, plate: Bool) {
+      showsPlate = plate
+      super.init(frame: .zero)
       wantsLayer = true
+      self.plate.cornerRadius = 6
+      self.plate.cornerCurve = .continuous
+      self.plate.actions = ["backgroundColor": NSNull(), "frame": NSNull()]
+      if plate { layer?.addSublayer(self.plate) }
       glyph.actions = ["contents": NSNull(), "frame": NSNull()]
       layer?.addSublayer(glyph)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel("Close")
-      setAccessibilityIdentifier("preferences.sheet.close")
-      ViewAnchors.tag(self, "preferences.sheet.close")
+      setAccessibilityIdentifier(identifier)
+      ViewAnchors.tag(self, identifier)
       Pointer.button(self)
     }
 
@@ -256,14 +312,32 @@ final class SettingsPanelSheet: NSView {
       if let image = SymbolImages.image("xmark", pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
-        glyph.frame = CGRect(x: bounds.width - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width,
-                             height: image.size.height)
+        let x = showsPlate ? (bounds.width - image.size.width) / 2 : bounds.width - image.size.width
+        glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      }
+      if showsPlate {
+        plate.frame = bounds
+        plate.backgroundColor = NSColor.labelColor.opacity(pressed ? 0.14 : hovering ? 0.08 : 0).cgColor(in: effectiveAppearance)
       }
     }
 
     /// The press began here: only then does the release act (a button's click).
-    private var pressed = false
+    private var pressed = false { didSet { if showsPlate { needsLayout = true } } }
 
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      guard showsPlate else { return }
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover plate
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: none — the hover plate
+    override func mouseEntered(with event: NSEvent) { hovering = true; if showsPlate { needsLayout = true } }
+    // Pointer action: none — the hover plate
+    override func mouseExited(with event: NSEvent) { hovering = false; if showsPlate { needsLayout = true } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { pressed = true }
     // Pointer action: none — a button
@@ -340,7 +414,9 @@ final class SettingsSheetLayer: NSView {
     frost.frame = bounds
     CATransaction.commit()
     dim.frame = bounds
-    let s = sheetView.fittingSize
+    // A panel as tall as its content stays 16 pt clear of Settings' edges; its content scrolls past that.
+    var s = sheetView.fittingSize
+    s.height = min(s.height, max(0, bounds.height - 32))
     sheetView.frame = CGRect(x: ((bounds.width - s.width) / 2).rounded(), y: ((bounds.height - s.height) / 2).rounded(), width: s.width, height: s.height)
   }
 

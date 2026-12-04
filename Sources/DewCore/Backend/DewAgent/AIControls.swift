@@ -35,6 +35,10 @@ public enum AIFeature: String, CaseIterable, Sendable {
   /// Tidy: a workspace's loose pages put in order (their titles and addresses).
   case tidyTabs
 
+  /// The six that work on the pages you read (Reading's and Organizing's): Settings › AI keeps them in one sheet,
+  /// "Page features".
+  public static var pageFeatures: [AIFeature] { allCases.filter { $0.group != .dewAgent } }
+
   public enum Group: String, CaseIterable, Sendable {
     case dewAgent = "Dew Agent"
     case reading = "Reading"
@@ -55,7 +59,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     case .chat: return "Ask Dew"
     case .voice: return "Ask by voice"
     case .files: return "Use your files"
-    case .agents: return "Your agents"
+    case .agents: return "Message your agents"
     case .previews: return "Magic Previews"
     case .summaries: return "Summarize pages"
     case .rewrite: return "Reword and translate"
@@ -69,15 +73,15 @@ public enum AIFeature: String, CaseIterable, Sendable {
   public var subtitle: String {
     switch self {
     case .chat: return "Chat about a page or a selection."
-    case .voice: return "Ask out loud from the command bar."
+    case .voice: return "Ask out loud from Lazy Search."
     case .files: return "Read files in folders you choose."
-    case .agents: return "See and message your other AI agents on this Mac."
+    case .agents: return "Read and message your Claude Code, Codex and other agent sessions."
     case .previews: return "Hold ⌘ over a link for a summary."
-    case .summaries: return "A short report on the page you're on."
-    case .rewrite: return "Simpler, shorter or another language."
+    case .summaries: return ""
+    case .rewrite: return ""
     case .names: return "When you pin a page or start a workspace."
     case .tidyDownloads: return "“doc_8f3a.pdf” becomes “March electricity bill.pdf”."
-    case .tidyTabs: return "One click sorts loose pages into folders."
+    case .tidyTabs: return "Sorts loose pages into folders."
     }
   }
 

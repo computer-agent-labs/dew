@@ -17,8 +17,8 @@ enum AccountPreferences {
     var grid: (selection: AutoSyncOptions, narrow: Bool, view: AutoSyncGrid)?
   }
 
-  /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
-  static let narrowTileWidth: CGFloat = 130
+  /// Sync's tiles beside the card: three across the narrower column (671 − 256 − 24 = 391 pt; 363 inside the row).
+  static let narrowTileWidth: CGFloat = 110
 
   /// The profile with a user id the card is for: before the check-in brings one (an old cached profile), none, so never a
   /// stand-in mascot.
@@ -142,15 +142,16 @@ enum AccountPreferences {
   private static func deleteAccountGroup(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment,
                                          app: AppState) -> Settings.Group {
     let reset = Settings.Row(title: "Reset account",
-                             subtitle: "Delete what's synced from Dew's server. Every Mac joins again, and what's on your Macs stays.",
-                             control: .button(title: "Reset account", prominent: false, id: "account.reset") {
+                             subtitle: "Clears synced data. Your Macs keep theirs.",
+                             // One verb (design rule W5): the row says what's reset, and the grey line keeps its room.
+                             control: .button(title: "Reset", prominent: false, id: "account.reset") {
                                confirmReset(env: env, app: app)
                              }, controlFrameID: "account.reset")
-    let subtitle = "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."
+    let subtitle = "Your data on this Mac stays."
     let row = account.isDeletingAccount
       ? Settings.Row(title: "Delete account", subtitle: subtitle, control: .spinner)
       : Settings.Row(title: "Delete account", subtitle: subtitle,
-                         control: .button(title: "Delete account", prominent: false, id: "account.delete") {
+                         control: .button(title: "Delete", prominent: false, id: "account.delete") {
                            confirmDelete(profile, account: account, env: env)
                          }, controlFrameID: "account.delete")
     return Settings.Group(title: nil, footer: nil, rows: [reset, row])
@@ -243,7 +244,10 @@ enum AccountPreferences {
     var rows = [Settings.Row(title: "Sync", custom: { width in (grid, grid.height(width: width)) })]
     if signedIn {
       let title: String
-      if sync.status.isSyncing {
+      // Said once: with nothing chosen, the row says Sync is off (no footer repeating it).
+      if sync.autoSync.isEmpty {
+        title = "Sync is off"
+      } else if sync.status.isSyncing {
         title = "Syncing…"
       } else if let last = sync.lastSync {
         title = "Last synced \(SyncService.relative(last, now: Date()))"
@@ -255,7 +259,7 @@ enum AccountPreferences {
       var row = Settings.Row(title: updateRequired ? "Sync paused" : title, subtitle: sync.lastError,
                                  control: updateRequired
                                    ? .button(title: "Update Dew", prominent: true, id: "sync.updateDew") { [weak app] in app?.checkForUpdates() }
-                                   : .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
+                                   : .button(title: "Sync now", prominent: false, id: "sync.syncNow") { Task { await sync.syncNow() } })
       row.controlDisabled = !updateRequired && (sync.status.isSyncing || sync.autoSync.isEmpty)
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
       // Version history (`VersionHistoryRow`): the list over Settings.
@@ -284,8 +288,7 @@ enum AccountPreferences {
         rows.append(row.tagged(app: app, accessibility: "preferences.sync.recoveryCode", controlFrame: "preferences.sync.recoveryCode"))
       }
     }
-    return Settings.Group(title: "Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
-                                : "Changes reach your other Macs within seconds.", rows: rows)
+    return Settings.Group(title: "Sync", footer: nil, rows: rows)
   }
 }
 
@@ -380,9 +383,11 @@ final class AccountProfileRow: NSView {
     }
     // Log out: `SettingsButton` (title font, 4 + 10 pt in, 2 pt above and below; secondary at 30 %).
     let ls = logOutLabel.intrinsicContentSize
-    let bs = CGSize(width: ls.width - 4 + 8 + 20, height: ls.height + 4)
-    logOut.color = NSColor.secondaryLabelColor.opacity(0.3)
-    logOut.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+    // Its word's width (not the rows' 88 pt): beside the email, every point goes to the address.
+    let bs = CGSize(width: ls.width - 4 + 8 + 20, height: max(24, ls.height + 8))
+    logOut.radius = 6
+    logOut.color = Settings.buttonFill
+    logOut.hoveredColor = Settings.buttonHoverFill
     logOut.frame = CGRect(x: bounds.width - 14 - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
     logOutLabel.frame = CGRect(x: (bs.width - ls.width) / 2, y: (bs.height - ls.height) / 2, width: ls.width, height: ls.height)
     // The two lines beside the avatar, 3 pt apart, centred on it.
@@ -667,19 +672,20 @@ final class AutoSyncGrid: NSView {
     super.init(frame: .zero)
     for option in AutoSyncOptions.tiles {
       let tile = option.tile
-      let view = Tile(app: app, icon: .emoji(tile.icon), title: tile.title, text: tile.text, lines: lines, selected: selection.contains(option)) {
+      // Drawn glyphs (SettingsGlyphs.swift), never the emoji the tile's words come with (design rule I1).
+      let icon = option.glyph.map(Tile.Icon.glyph) ?? .emoji(tile.icon)
+      let view = Tile(app: app, icon: icon, title: tile.title, text: tile.text, lines: lines, selected: selection.contains(option)) {
         select(selection.toggling(option))
       }
       view.setAccessibilityIdentifier("\(idPrefix).\(tile.title)")
       ViewAnchors.tag(view, "\(idPrefix).\(tile.title)")
       tiles.append(view)
     }
-    let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", lines: lines,
+    let incognito = Tile(app: app, icon: .glyph(.syncIncognito), title: "Incognito", text: "Never synced", lines: lines,
                          selected: false, action: nil)
-    // `.disabled(true).opacity(narrow ? 0.62 : 0.45)` on a `.dewPlain` (system `.plain`) button, which draws a disabled
-    // label at about half opacity too: the tile comes to ~22.5 % wide (measured: its title 203 on 250, the
-    // app's 45 % drew 154), 31 % beside the member card. Readable there (it says something), still plainly not a choice.
-    incognito.alphaValue = (lines == nil ? 0.45 : 0.62) * 0.5
+    // Not a choice: its icon dimmed (and no hover), its words as the others' on the same tile (the whole tile faded read as
+    // missing, dimmed words as broken).
+    incognito.contentOpacity = 0.45
     incognito.setAccessibilityIdentifier("\(idPrefix).Incognito")
     ViewAnchors.tag(incognito, "\(idPrefix).Incognito")
     tiles.append(incognito)
@@ -721,11 +727,14 @@ final class AutoSyncGrid: NSView {
     /// Enabled to VoiceOver while it's a choice (Incognito, never a choice, reads disabled), and pressable.
     override func isAccessibilityEnabled() -> Bool { action != nil }
     override func accessibilityPerformPress() -> Bool { guard let action else { return false }; action(); return true }
-    enum Icon { case emoji(String), image(String) }
+    /// An emoji, Dew's own symbol, or a drawn glyph (`SettingsGlyphs.swift`) that springs out while the tile is hovered.
+    enum Icon { case emoji(String), image(String), glyph(SpecialWorkspaceGlyph) }
     private let app: AppState
     private let selected: Bool
     private let action: (() -> Void)?
     private let icon = StillLayer()
+    /// A `.glyph` icon's drawing (made on its first layout).
+    private var spring: SpringGlyph?
     /// The accent over the background while chosen or hovered.
     private let tint = StillLayer()
     private let iconSpec: Icon
@@ -735,6 +744,8 @@ final class AutoSyncGrid: NSView {
     /// point smaller), so the texts under titles of different lengths share a line (`PrefGridTile.titleLines`).
     private let lines: Int?
     private var hovering = false
+    /// The icon's opacity (Incognito, never a choice: 45 %), the tile and its words as every other's.
+    var contentOpacity: CGFloat = 1 { didSet { if contentOpacity != oldValue { needsLayout = true } } }
     private var tracking: NSTrackingArea?
     /// The background and accent, read while in a window (layout reads only these): the auto-sync modal's tiles had
     /// nothing observing the palette.
@@ -777,8 +788,8 @@ final class AutoSyncGrid: NSView {
       addSubview(self.text)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      // Its name is its label's texts in order: the emoji, the title, the line under it ("🗂, Workspaces & Pages,
-      // Keep your session the same"; "Incognito, Never synced").
+      // Its name is its label's texts in order: an emoji icon's emoji, the title, the line under it ("Workspaces & Pages,
+      // Same on every Mac"; "Incognito, Never synced").
       var words: [String] = []
       if case .emoji(let emoji) = icon { words.append(emoji) }
       words += [title, text].filter { !$0.isEmpty }
@@ -802,6 +813,7 @@ final class AutoSyncGrid: NSView {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       colorFeed.follow(self, app: app)
+      if window == nil { spring?.stop() }
     }
 
     func height(width: CGFloat) -> CGFloat {
@@ -827,13 +839,29 @@ final class AutoSyncGrid: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       layer?.backgroundColor = colorFeed.colors.background.opacity(0.7).cgColor(in: appearance)
+      icon.opacity = Float(contentOpacity)
       tint.frame = bounds
       tint.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
       // The icon at its own size, centred in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero
       var symbol: SymbolImages.Rendered?
+      if case .glyph = iconSpec {} else { spring?.layer.isHidden = true }
       switch iconSpec {
+      case let .glyph(glyph):
+        // Drawn like the sidebar's own tiles, springing out while hovered (a choice): a 32 pt square centred on the icon's
+        // 28 pt line, so the drawing (its 24 pt design keeps a margin) comes out as big as the emoji it replaced.
+        let drawing: SpringGlyph
+        if let spring { drawing = spring } else {
+          drawing = SpringGlyph()
+          layer?.addSublayer(drawing.layer)
+          spring = drawing
+        }
+        drawing.layer.isHidden = false
+        let frame = Pixel.origin(CGRect(x: (bounds.width - 32) / 2, y: 15 - 2, width: 32, height: 32), scale: scale)
+        // Its ink at the content's opacity (the drawing sets its own layer's).
+        drawing.show(glyph, open: hovering && action != nil, frame: frame, color: NSColor.labelColor.opacity(contentOpacity),
+                     appearance: appearance, scale: scale, host: self)
       case let .emoji(glyph):
         let string = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 28)])
         image = Raster.draw(size: string.size(), scale: scale, appearance: appearance) { string.draw(at: .zero) }
@@ -899,8 +927,8 @@ final class AutoSyncGrid: NSView {
 }
 
 /// Settings › Account with the member card (`AccountPreferencesView.memberCard`): signed in with a user id, the card
-/// stands at the top left, 4 pt down, level with the first group, the Share, Copy and Save buttons 16 pt under it, and
-/// the page's groups beside it, a group's spacing away; otherwise the page alone.
+/// stands on the left, centred on the page's groups beside it (a group's spacing away), the Share, Copy and Save buttons
+/// 12 pt under it; otherwise the page alone.
 @MainActor
 final class AccountCardPage: NSView {
   private let app: AppState
@@ -955,9 +983,13 @@ final class AccountCardPage: NSView {
       return
     }
     let width = MemberCard.size.width
-    column.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
     let x = width + Settings.groupSpacing
     page.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height)
+    // The card and its buttons centred on the groups beside them (their cards' top to their last card's bottom), never
+    // above the first card's top; level with it when the groups are shorter.
+    let groups = min(page.contentHeight(width: page.frame.width), bounds.height) - AccountCardColumn.top
+    column.offset = max(0, floor((groups - AccountCardColumn.blockHeight) / 2))
+    column.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
   }
 }
 
@@ -990,8 +1022,8 @@ final class AccountCardColumn: NSView {
       glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
       glyph.contentTintColor = .labelColor
       button.content.addSubview(glyph)
-      button.color = NSColor.secondaryLabelColor.opacity(0.3)
-      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.color = Settings.buttonFill
+      button.hoveredColor = Settings.buttonHoverFill
       button.action = action
       button.setAccessibilityLabel(label)
       button.setAccessibilityIdentifier(id)
@@ -1007,9 +1039,16 @@ final class AccountCardColumn: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The first card's top on the page beside it (a first card with no label starts 6 pt lower: `SettingsPage.layout`), and
+  /// the card with its buttons under it (12 pt, then 28 pt squares).
+  static let top: CGFloat = 4 + 6
+  static var blockHeight: CGFloat { MemberCard.size.height + 12 + 28 }
+  /// How far below `top` the card stands, centring it on the groups beside it (`AccountCardPage`).
+  var offset: CGFloat = 0 { didSet { if offset != oldValue { needsLayout = true } } }
+
   override func layout() {
     super.layout()
-    card.frame = CGRect(x: 0, y: 4, width: MemberCard.size.width, height: MemberCard.size.height)
+    card.frame = CGRect(x: 0, y: Self.top + offset, width: MemberCard.size.width, height: MemberCard.size.height)
     let side: CGFloat = 28
     let row = CGFloat(buttons.count) * side + CGFloat(buttons.count - 1) * 8
     var x = (bounds.width - row) / 2

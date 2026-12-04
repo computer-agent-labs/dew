@@ -11,6 +11,12 @@ public enum AISettingsSheets {
   public static let folders = "dewAgentFolders"
   /// Under Tidy pages: the person's instructions for Tidy, with the characters left.
   public static let tidy = "tidyInstructions"
+  /// Browsing's one row: the six page features' switches, Reading's and Organizing's, with their own settings.
+  public static let pageFeatures = "pageFeatures"
+  /// Manage on Hindsight's row: how long it keeps pages, what else it keeps, the sites it skips, Export, Delete everything.
+  public static let hindsight = "hindsight"
+  /// Manage on Let agents control Dew: the dew command, the agents found, the MCP server.
+  public static let connectedAgents = "connectedAgents"
 
   /// Auto mode's sheet. What it may answer is `DewAgentReviewTag.reviewable` (DewAgentActionGate, DewAgentToolbox), what always
   /// asks the gate's floors (`DewAgentReviewTag.floor`) and its refusals (`DewAgentActionGate.secretsRefusal`). A switch for
@@ -23,7 +29,7 @@ public enum AISettingsSheets {
     /// The switch for site cards (`DewAgentSiteSettings.autoDecide`, `DewAgentToolbox.siteAnswer`), sealed and the person's,
     /// as sign-ins' is. A site card's Allow ⌄ menu turns it on too (`sitesItem`).
     public static let sitesTitle = "Let auto mode decide sites"
-    public static let sitesSubtitle = "Auto mode chooses which sites Dew Agent works on, by what you asked in the chat. Payments and the rest below still ask you."
+    public static let sitesSubtitle = "Chooses sites from what you asked. Payments and the rest below still ask."
     /// The item in a site card's Allow ⌄ menu that turns the switch on (`DewAgentChat.letAutoModeDecideSites`).
     public static let sitesItem = "Let auto mode decide sites from now on"
     /// What another agent's click on the switch or the item hears (`AgentInput.refused`).
@@ -33,8 +39,7 @@ public enum AISettingsSheets {
     public static let asksSubtitle = "Also moving money, anything on a page that takes a payment, changing how you sign in, "
       + "and any step Dew can't check."
     /// The asks outside a page (DewAgentToolbox+Files, +Commands, DewAgentHubTools): created as floors, the person's.
-    public static let localSubtitle = "Letting Dew Agent into a folder or a file that holds secrets, letting it run commands, and "
-      + "messaging your agents unless you let Dew Agent coordinate them."
+    public static let localSubtitle = "Opening folders or secret files, running commands, and messaging your agents unless coordination is on."
     public static let asksFooter = "Dew Agent never types passwords, one-time codes or card details. You fill those in, or Dew fills a login you allowed."
   }
 
@@ -44,9 +49,9 @@ public enum AISettingsSheets {
     public static let sheetSubtitle = "Folders Dew Agent can always read. A folder you give for one chat stays with that chat."
     public static let empty = "Dew Agent can't see any folders yet."
 
-    /// "None yet", "1 folder", "3 folders · 1 not found" (one whose bookmark leads nowhere now, `DewAgentFolderStore.missing`).
+    /// "No folders yet.", "1 folder", "3 folders · 1 not found" (one whose bookmark leads nowhere now, `DewAgentFolderStore.missing`).
     public static func summary(count: Int, missing: Int) -> String {
-      guard count > 0 else { return "None yet" }
+      guard count > 0 else { return "No folders yet." }
       let folders = count == 1 ? "1 folder" : "\(count) folders"
       return missing > 0 ? "\(folders) · \(missing) not found" : folders
     }
@@ -54,10 +59,10 @@ public enum AISettingsSheets {
 
   /// How Tidy sorts' row and sheet.
   public enum Tidy {
-    public static let subtitle = "Tidy follows these within its own limits. It never closes pages or moves pinned ones."
+    public static let subtitle = "Write in your own words how to group your pages. Tidy never closes pages or moves pinned ones."
     public static let example = "Keep GitHub and Linear together. Group by project, not by site. Never make folders."
-    /// The row's line while there are no instructions.
-    public static let none = "Tell Tidy how you like your pages sorted."
+    /// The row's line while there are no instructions: what Edit is for.
+    public static let none = "Tell Tidy in your own words how to group your pages."
 
     /// The row's line: the instructions on one line, in quotes (the row cuts it to its width), or `none`.
     public static func summary(_ instructions: String) -> String {

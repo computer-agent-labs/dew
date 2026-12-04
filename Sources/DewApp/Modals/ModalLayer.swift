@@ -560,7 +560,9 @@ final class ModalLayer: NSView {
     // wider than the layer less 20 pt each side (a mini-window's page: `ModalCardWidth.room`).
     PromptCard.fitAll(in: content, room: bounds.width - 40)
     let width = (content as? PromptCard)?.cardWidth ?? (wide ? WideDialog.width : content is FavoritePickerView ? FavoritePickerView.width
-      : content is PreferencesView || content is SizedModal || content is SyncBrowserModalView ? content.fittingSize.width
+      // Settings (920 pt with its page list) never runs past a narrow window: 20 pt clear each side; its page side gives way.
+      : content is PreferencesView ? min(content.fittingSize.width, max(0, bounds.width - 40))
+      : content is SizedModal || content is SyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480)
     let height: CGFloat
     if let search = content as? LazySearch {

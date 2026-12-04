@@ -146,14 +146,14 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertNotNil(UIAnchors.describe("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))
     XCTAssertNil(UIAnchors.describe("tabRow.lock."), "a pattern needs its varying part")
     XCTAssertNil(UIAnchors.describe("setup.card"), "test-only anchors aren't for guides")
-    XCTAssertEqual(UIAnchors.describe("settings.animations"), "Animations, in Settings › General.")
+    XCTAssertEqual(UIAnchors.describe("settings.animations"), "Animations, in Settings › Appearance.")
     XCTAssertEqual(UIAnchors.describe("settings.quit-protection"), "Ask before quitting, in Settings › General.")
     XCTAssertEqual(UIAnchors.describe("settings.preview-links"), "Show a link's address on hover, in Settings › Pages & Links.")
     XCTAssertEqual(UIAnchors.describe("settings.notifications"), "Notifications from workspaces, in Settings › Websites.")
     XCTAssertEqual(UIAnchors.describe("settings.pinned-pages-first"),
-                   "Keep pinned pages on top, in Settings › Pages & Links (with Classic sidebar on).")
+                   "Keep pinned pages on top, in Settings › Advanced (with Classic sidebar on).")
     XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Expert Mode, in the Shortcuts cheat sheet.")
-    XCTAssertEqual(UIAnchors.describe("settings.reduce-hints"), "Reduce informational hints, in Settings › General.")
+    XCTAssertEqual(UIAnchors.describe("settings.reduce-hints"), "Fewer hints, in Settings › General.")
     XCTAssertNotNil(UIAnchors.describe("settings.ai"))
     for feature in AIFeature.synced { XCTAssertNotNil(UIAnchors.describe("settings.\(feature.settingKey)"), feature.settingKey) }
   }
@@ -193,7 +193,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
                "tabRow.done.\(page)", "preferences.category.Account", "preferences.category.Passwords & AutoFill",
                // Settings › AI's rows, the ones whose button opens a sheet and the switch in Auto mode's sheet.
                "preferences.find.auto-mode", "preferences.find.auto-sites", "preferences.find.auto-sign-ins",
-               "preferences.find.dew-agent-folders"] {
+               "preferences.find.ai-files"] {
       XCTAssertNotNil(UIAnchors.describe(id), "\(id) is an anchor")
       XCTAssertFalse(UIAnchors.isPointable(id), id)
     }
@@ -223,7 +223,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").place, "in Settings › Advanced")
     XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").shows, "dew settings open advanced")
     XCTAssertEqual(UIAnchors.whereIs("preferences.waypoints").shows, "dew settings open pages")
-    XCTAssertEqual(UIAnchors.whereIs("settings.pinned-pages-first").place, "in Settings › Pages & Links, with Classic sidebar on")
+    XCTAssertEqual(UIAnchors.whereIs("settings.pinned-pages-first").place, "in Settings › Advanced, with Classic sidebar on")
     XCTAssertEqual(UIAnchors.whereIs("preferences.shortcuts.search").shows, "dew settings open shortcuts")
     XCTAssertNil(UIAnchors.whereIs("settings.expert-mode").shows)
     XCTAssertNil(UIAnchors.whereIs("commandBar.field").shows)
@@ -245,7 +245,15 @@ final class UIAnchorCatalogueTests: XCTestCase {
       XCTAssertNotNil(UIAnchors.describe(control), "\(control) is an anchor")
       XCTAssertNotNil(UIAnchors.describe(row), "\(row) is an anchor")
       XCTAssertNil(UIAnchors.openedFrom[row], "\(row) is on the page, not in a sheet")
-      XCTAssertEqual(rows.first { $0.anchor == control }?.revealedBy, row, "Settings' search marks \(row) for \(control)")
+      // Settings' search falls back along `revealedBy` to the first row laid out: from the control (or the switch it's
+      // nested under, in the same sheet: Translate into under Reword and translate) it reaches the row.
+      var chain: [String] = []
+      var at = rows.first { $0.anchor == control }?.revealedBy
+      while let next = at, !chain.contains(next), chain.count < 4 {
+        chain.append(next)
+        at = rows.first { $0.anchor == next }?.revealedBy
+      }
+      XCTAssertTrue(chain.contains(row), "Settings' search marks \(row) for \(control) (\(chain))")
     }
   }
 }

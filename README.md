@@ -36,7 +36,7 @@ the code, running the app and the tests, the design rules, and sending a change.
 ## The `dew` command line tool
 
 `dew` drives a running Dew from a terminal or a coding agent: pages, workspaces, commands, settings, page input and
-screenshots. Turn on Settings › AI › "Allow agents" and press Install under it, or run
+screenshots. Turn on Settings › AI › "Let agents control Dew", press Manage, then Install, or run
 `Dew.app/Contents/Helpers/dew install`, then:
 
 ```

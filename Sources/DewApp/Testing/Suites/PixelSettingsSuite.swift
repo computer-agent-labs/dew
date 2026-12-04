@@ -65,6 +65,121 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      // Every page in full (its top, then a screen at a time to its end, for the pictures to be joined), signed in, with a
+      // tweak (so Tweaks shows). Only when named.
+      s.test("settings: every page in full, light and dark",
+             timeout: 2400, requires: shell.union([.fixtures])) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        await px.makeRoom()
+        let backend = try E2EDew.backend(ctx)
+        try await E2EDew.resetMock(ctx)
+        ctx.onCleanup { backend.account.logOut() }
+        let library = px.app.library
+        let before = Set(library.tweaks.map(\.id))
+        _ = library.addTweak(TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])]),
+                             source: TweakSource(by: "Dew Agent", whileReading: "youtube.com"))
+        ctx.onCleanup { for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) } }
+        try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester",
+                                pinned: ("0E2E0000-0000-4000-8000-000000000142", 1_790_856_000_000))
+        // Hindsight and Let agents control Dew on, so AI shows their Manage buttons and their sheets have rows.
+        let hindsight = px.app.services.hindsight
+        let (hindsightWas, agentsWas) = (hindsight?.preferences.settings.isOn ?? false, px.app.preferences.allowCommandLineControl)
+        ctx.onCleanup {
+          px.app.setBoolPreference(.allowCommandLineControl, agentsWas)
+          if !hindsightWas, let hindsight { Task { @MainActor in await hindsight.turnOff() } }
+        }
+        if !hindsightWas { hindsight?.turnOn() }
+        px.app.setBoolPreference(.allowCommandLineControl, true)
+        // Dew as the default browser, as on most Macs that use it: Pages & Links' links rows show live, not greyed.
+        DefaultBrowser.statusOverride = .dew
+        ctx.onCleanup { DefaultBrowser.statusOverride = nil }
+        // Each sheet with its page's list (its scroll), so a sheet taller than the window is shot whole: Settings › AI's
+        // (in a build with AI), each over the AI page, and Websites' Site settings over Websites.
+        let aiSheets = await PixelSettings.aiSheets?(px, backend) ?? []
+        let sheets: [PixelSettings.Sheet] = aiSheets + [
+          // Websites › Site settings: the sites' card beside Default's settings (as the row's sheet makes it).
+          ("websites-site-settings", "siteSettings", nil, {
+            guard let sites = px.app.commandSystem?.sitePreferences else { return nil }
+            let list = SitePreferencesList(sites: sites, env: px.env, app: px.app, initialSelection: .defaultRow, showsTitle: false)
+            var sheet = SettingsSheet(id: "siteSettings", kind: .panel(title: "Site settings", content: list, footer: nil))
+            sheet.subtitle = "Default applies to every site you haven't changed."
+            return sheet
+          }),
+        ]
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          for tab in PixelSettings.tabs {
+            guard await px.open(tab.category, waitFor: "preferences.category.\(tab.category.name)") else { continue }
+            await px.fullPage("full/A2/\(tab.slug)/\(look.name)", list: tab.list)
+          }
+          // The sheets, each over its page.
+          for sheet in sheets {
+            let ai = aiSheets.contains { $0.id == sheet.id }
+            let page: (PreferencesCategory, String) = ai ? (.dewAgent, "preferences.category.AI")
+              : (.websiteSettings(.settings), "preferences.websites.list")
+            guard await px.open(page.0, waitFor: page.1), let made = sheet.make() else { continue }
+            PreferencesView.sheets(for: px.env)?.present(sheet: made, animated: false)
+            guard await px.poll(4, { E2EViewFrames.frame("preferences.sheet.\(sheet.id)", in: px.w) != nil }) else {
+              ctx.log("pixel: the \(sheet.id) sheet never showed")
+              continue
+            }
+            await px.fullPage("full/A2/\(sheet.slug)/\(look.name)", list: sheet.list)
+            // Site settings' sites run down the sheet from its top, under its ✕: the ✕ still takes the click.
+            if sheet.id == "siteSettings" { try await ctx.closeSettingsSheet(sheet.id, in: px.w) }
+          }
+        }
+      }
+
+      // Settings' drawn icons: Tweaks' in the list, chosen and not, and the sync tiles' in the sync
+      // window at rest and hovered; each glyph large. Only when named.
+      s.test("settings: option icons, Tweaks' and the sync tiles', light and dark", timeout: 600, requires: shell.union([.fixtures])) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        await px.makeRoom()
+        let backend = try E2EDew.backend(ctx)
+        try await E2EDew.resetMock(ctx)
+        ctx.onCleanup { backend.account.logOut() }
+        let library = px.app.library
+        let before = Set(library.tweaks.map(\.id))
+        _ = library.addTweak(TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])]),
+                             source: TweakSource(by: "Dew Agent", whileReading: "youtube.com"))
+        ctx.onCleanup { for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) } }
+        try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester",
+                                pinned: ("0E2E0000-0000-4000-8000-000000000142", 1_790_856_000_000))
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          // Tweaks' icon in the list: chosen (its page open) and not (General open).
+          px.attachGlyph(.tweaks, look: look.name)
+          if await px.open(.tweaks, waitFor: "preferences.category.Tweaks") {
+            await px.shot("options/icon/chosen/\(look.name)")
+            px.logFrame("preferences.category.Tweaks", "options/icon/chosen/\(look.name)")
+          }
+          if await px.open(.general, waitFor: "preferences.category.Tweaks") {
+            await px.shot("options/icon/rest/\(look.name)")
+            px.logFrame("preferences.category.Tweaks", "options/icon/rest/\(look.name)")
+          }
+          // The sync tiles, in the sync window: at rest, then each hovered (Incognito is never a choice: no hover).
+          px.env.modals.dismiss()
+          await ctx.sleep(0.3)
+          px.env.modals.present(.autoSyncPreferences)
+          if await px.waitFor("autoSync.tile.Cookies") {
+            await px.shot("options/tiles/rest/\(look.name)")
+            for tile in ["Workspaces & Pages", "Cookies"] {
+              px.logFrame("autoSync.tile.\(tile)", "options/tiles/rest/\(look.name)")
+              await px.hover("autoSync.tile.\(tile)")
+              await ctx.sleep(0.2)
+              await px.shot("options/tiles/hover-\(tile == "Cookies" ? "cookies" : "pages")/\(look.name)", park: false)
+            }
+            px.logFrame("autoSync.tile.Incognito", "options/tiles/rest/\(look.name)")
+          }
+          for glyph in [SpecialWorkspaceGlyph.syncPages, .syncCookie, .syncIncognito] { px.attachGlyph(glyph, look: look.name) }
+          px.env.modals.dismiss()
+        }
+      }
+
       s.test("settings: General's rows and controls (default browser, theme cards, app icon, a switch off, a button hovered)",
              timeout: 300, requires: shell) { ctx in
         let px = try await PixelSettings(ctx)
@@ -82,20 +197,20 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         // Theme cards: the chosen one follows the theme; each scheme's own still is taken with it chosen.
         for scheme in [ColorSchemeSetting.light, .dark, .system, .magic] {
           await px.setScheme(scheme)
-          guard await px.open(.general, waitFor: "preferences.theme.\(scheme.rawValue)") else { continue }
-          _ = await px.reveal("preferences.theme.\(scheme.rawValue)", in: "preferences.general.list")
+          guard await px.open(.appearance, waitFor: "preferences.theme.\(scheme.rawValue)") else { continue }
+          _ = await px.reveal("preferences.theme.\(scheme.rawValue)", in: "preferences.appearance.list")
           await px.shot("general-theme-cards/chosen-\(scheme.rawValue)/\(scheme == .dark ? "dark" : "light")")
         }
         for look in PixelSettings.looks {
           await px.setLook(look)
-          guard await px.open(.general, waitFor: "preferences.general.list") else { continue }
-          if await px.reveal("preferences.theme.magic", in: "preferences.general.list") {
+          guard await px.open(.appearance, waitFor: "preferences.appearance.list") else { continue }
+          if await px.reveal("preferences.theme.magic", in: "preferences.appearance.list") {
             await px.hover("preferences.theme.magic")
             await px.shot("general-theme-cards/hover/\(look.name)", park: false)
           }
           // App icon: the second choice picked (it's put back after).
           let icons = UIAnchors.ids(prefix: "preferences.appIcon.", in: px.w)
-          if icons.count > 1, await px.reveal(icons[1], in: "preferences.general.list") {
+          if icons.count > 1, await px.reveal(icons[1], in: "preferences.appearance.list") {
             await px.click(icons[1])
             await px.shot("general-app-icon/second-chosen/\(look.name)")
             await px.click(icons[0])
@@ -104,14 +219,14 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           }
           // A switch off.
           px.app.setBoolPreference(.enableAnimations, false)
-          if await px.open(.general, waitFor: "preferences.general.list"),
-             await px.reveal("preferences.toggle.Animations", in: "preferences.general.list") {
+          if await px.open(.appearance, waitFor: "preferences.appearance.list"),
+             await px.reveal("preferences.toggle.Animations", in: "preferences.appearance.list") {
             await px.shot("general-switch/off/\(look.name)")
           }
           px.app.setBoolPreference(.enableAnimations, animations)
           // A button hovered.
-          if await px.open(.general, waitFor: "preferences.general.list"),
-             await px.reveal("preferences.button.editButtons", in: "preferences.general.list") {
+          if await px.open(.appearance, waitFor: "preferences.appearance.list"),
+             await px.reveal("preferences.button.editButtons", in: "preferences.appearance.list") {
             await px.hover("preferences.button.editButtons")
             await px.shot("general-button/hover/\(look.name)", park: false)
           }
@@ -222,6 +337,13 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         try await E2EDew.resetMock(ctx)
         ctx.onCleanup { backend.account.logOut() }
         backend.account.logOut()
+        // The same tweak as the every-tab test's, so Settings' page list is the same in every still (Tweaks shows).
+        let library = px.app.library
+        let before = Set(library.tweaks.map(\.id))
+        _ = library.addTweak(TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])]),
+                             source: TweakSource(by: "Dew Agent", whileReading: "youtube.com"))
+        ctx.onCleanup { for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) } }
 
         // Signed out: the Account tab is in the first test; here the sign-in modal's steps.
         for look in PixelSettings.looks {
@@ -305,8 +427,8 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           PixelShell.hookRenderBox()
           PixelShell.renderBoxLines.removeAll()
           await px.setScheme(.custom)
-          if await px.open(.general, waitFor: "preferences.general.list"),
-             await px.reveal("preferences.theme.custom", in: "preferences.general.list") {
+          if await px.open(.appearance, waitFor: "preferences.appearance.list"),
+             await px.reveal("preferences.theme.custom", in: "preferences.appearance.list") {
             await px.shot("general-theme-cards/chosen-custom/\(look.name)")
           }
           for line in PixelShell.renderBoxLines { ctx.log("renderbox custom \(look.name): \(line)") }
@@ -508,10 +630,15 @@ final class PixelSettingsSuites: E2ESuiteProvider {
       s.test("settings: Profiles with two profiles", timeout: 120, requires: shell) { ctx in
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
-        _ = px.app.actions.createProfile(name: "Work")
+        let work = px.app.actions.createProfile(name: "Work")
         for look in PixelSettings.looks {
           await px.setLook(look)
           if await px.open(.profiles, waitFor: "preferences.category.Profiles") { await px.shot("profiles-two/top/\(look.name)") }
+          // The ⋯ menu's colour row (a system menu can't be captured open): the row itself, drawn on a menu's grey.
+          let row = SwatchRow(title: "Color", items: ProfileColor.allCases.map { color in
+            .swatch(color.title, color: WorkspaceSettings.ProfileButton.color(color), checked: color == work.color) {}
+          })
+          px.attachView(row, name: "profiles-two/colour-row/\(look.name)", dark: look.name == "dark")
         }
       }
 
@@ -570,7 +697,8 @@ final class PixelSettings {
   static let looks = [Look(name: "light", scheme: .light), Look(name: "dark", scheme: .dark)]
   static let scrollStep: CGFloat = 360
   static let tabs: [Tab] = [
-    Tab(slug: "general", category: .general, list: "preferences.general.list", steps: 3),
+    Tab(slug: "general", category: .general, list: "preferences.general.list", steps: 2),
+    Tab(slug: "appearance", category: .appearance, list: "preferences.appearance.list", steps: 2),
     Tab(slug: "ai", category: .dewAgent, list: "preferences.dewAgent.list", steps: 3),
     Tab(slug: "pages-and-links", category: .pagesAndLinks, list: "preferences.pagesAndLinks.list", steps: 2),
     Tab(slug: "websites", category: .websiteSettings(.settings), list: "preferences.websites.list", steps: 2),
@@ -666,6 +794,104 @@ final class PixelSettings {
       }
       ctx.log("pixel frames \(name): " + frames.joined(separator: " | "))
     }
+  }
+
+  /// Room for the whole of Settings in the window: its panel sits 15 % of the window down, under the top bar, so the
+  /// window is made as tall as its screen leaves (at most 860 pt), logged.
+  func makeRoom() async {
+    guard let screen = w.screen else { return }
+    let titlebar = w.frame.height - (w.contentView?.bounds.height ?? w.frame.height)
+    let height = min(860, floor(screen.visibleFrame.height - titlebar - 24))
+    let content = NSRect(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.maxY - titlebar - height - 8, width: 1200, height: height)
+    w.setFrame(w.frameRect(forContentRect: content), display: true)
+    await ctx.sleep(0.5)
+    ctx.log("pixel: room for Settings, window content \(w.contentView?.bounds.size ?? .zero) on a \(screen.frame.size) screen at \(screen.backingScaleFactor)x")
+  }
+
+  /// The Settings panel's frame in the window (points, y up), if it shows.
+  func panelFrame() -> NSRect? {
+    func find(_ view: NSView) -> NSView? {
+      if view is PreferencesView { return view }
+      for sub in view.subviews { if let hit = find(sub) { return hit } }
+      return nil
+    }
+    guard let root = w.contentView?.superview ?? w.contentView, let panel = find(root) else { return nil }
+    return panel.convert(panel.bounds, to: nil)
+  }
+
+  /// `id`'s frame in the window, logged against a still's name (`pixel frame <name> <id>=x,y,w,h`, points, y up).
+  func logFrame(_ id: String, _ name: String) {
+    guard let f = UIAnchors.frame(id, in: w) else { ctx.log("pixel: no frame for \(id)"); return }
+    ctx.log(String(format: "pixel frame %@ %@=%.2f,%.2f,%.2f,%.2f", name, id, f.minX, f.minY, f.width, f.height))
+  }
+
+  /// The page in full: its top (`<name>/p0`), then down a screen at a time (the clip's height less 60 pt, so each still
+  /// covers the one before's fading foot) to its end (`p1`, `p2` …). The window, the panel, the page's scroll view and
+  /// each still's offset go to the log (`pixel stitch …`, points, y up) for the stills to be joined into one picture.
+  func fullPage(_ name: String, list: String?) async {
+    let panel = panelFrame() ?? .zero
+    var offsets: [CGFloat] = [0]
+    var scrollFrame = NSRect.zero
+    let parts = name.split(separator: "/")
+    let base = parts.dropLast().joined(separator: "/"), look = parts.last.map(String.init) ?? ""
+    await shot("\(base)/p0/\(look)")
+    if let list, let anchor = UIAnchors.frame(list, in: w), let scroll = Self.scrollView(covering: anchor, in: w),
+       let document = scroll.documentView {
+      let clip = scroll.contentView
+      scrollFrame = scroll.convert(scroll.bounds, to: nil)
+      let maxOffset = max(0, document.frame.height - clip.bounds.height)
+      let step = max(120, clip.bounds.height - 60)
+      var offset: CGFloat = 0
+      while offset < maxOffset - 0.5, offsets.count < 12 {
+        offset = min(offset + step, maxOffset)
+        let y = document.isFlipped ? offset : maxOffset - offset
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scroll.reflectScrolledClipView(clip)
+        await ctx.sleep(0.3)
+        offsets.append(offset)
+        await shot("\(base)/p\(offsets.count - 1)/\(look)")
+      }
+    }
+    let r = { (f: NSRect) in String(format: "%.2f,%.2f,%.2f,%.2f", f.minX, f.minY, f.width, f.height) }
+    ctx.log("pixel stitch \(base)/\(look) window=\(r(NSRect(origin: .zero, size: w.frame.size))) panel=\(r(panel)) scroll=\(r(scrollFrame)) "
+            + "offsets=\(offsets.map { String(format: "%.2f", $0) }.joined(separator: ";"))")
+  }
+
+  /// `glyph` drawn large (96 pt, at 2x), in the look's ink, as `pixel/settings/options/glyph/<id>/<look>`.
+  func attachGlyph(_ glyph: SpecialWorkspaceGlyph, look: String) {
+    let side = 192
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    c.translateBy(x: 0, y: CGFloat(side))
+    c.scaleBy(x: 2, y: -2)
+    SpringGlyph.drawStill(glyph, in: c, size: CGSize(width: 96, height: 96))
+    c.setBlendMode(.sourceIn)
+    c.setFillColor(look == "dark" ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 0.1, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: 96, height: 96))
+    guard let image = c.makeImage(), let png = E2ECapture.pngData(image) else { return }
+    _ = ctx.attach(png, name: E2EContext.slug("pixel/settings/options/glyph/\(glyph.rawValue)/\(look)") + ".png",
+               allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+  }
+
+  /// `view` drawn at 2x on a menu's grey (its layers, as a menu shows them), as `pixel/settings/<name>`.
+  func attachView(_ view: NSView, name: String, dark: Bool) {
+    view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    view.layoutSubtreeIfNeeded()
+    view.layout()
+    let size = view.bounds.size
+    let w = Int(size.width * 2), h = Int(size.height * 2)
+    guard w > 0, h > 0, let layer = view.layer, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    c.setFillColor(dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.94, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    // Top-down, as the view lays its layers out (a flipped view): the context flipped to match.
+    c.translateBy(x: 0, y: CGFloat(h))
+    c.scaleBy(x: 2, y: -2)
+    NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance { layer.render(in: c) }
+    guard let image = c.makeImage(), let png = E2ECapture.pngData(image) else { return }
+    _ = ctx.attach(png, name: E2EContext.slug("pixel/settings/\(name)") + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
   }
 
   /// The pointer over `id`'s middle; the still after it is taken with `park: false`.

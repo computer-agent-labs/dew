@@ -21,13 +21,8 @@ enum WebsitePreferences {
     // The list keeps its selection while the page is built again.
     let list = sites.map { SitePreferencesList(sites: $0, env: env, app: app, initialSelection: .defaultRow, showsTitle: false) }
     return SettingsPage(app: app, id: "websites") {
-      // First: the temporary width fit of pages a little too wide for their pane (`automaticPageWidthFit`).
-      var across: [Settings.Row] = [
-        Settings.Row(title: "Fit pages that are slightly too wide", subtitle: nil,
-                         control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
-                                          get: { ctx.boolPreference(.automaticPageWidthFit) },
-                                          set: { ctx.setBoolPreference(.automaticPageWidthFit, $0) })),
-      ]
+      // Trust and privacy across every site (fitting pages that are slightly too wide moved to Pages & Links › Pages).
+      var across: [Settings.Row] = []
       if let provider {
         let choices = provider.adBlockerChoices
         // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
@@ -38,7 +33,7 @@ enum WebsitePreferences {
         let blocking = choices.first { $0.id == current && $0.isExtension }?.title
         let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil }
           ?? nil
-        var row = Settings.Row(title: "Ad blocker", subtitle: subtitle ?? "Blocks ads and trackers. Turn it off for one site from its popup.",
+        var row = Settings.Row(title: "Ad blocker", subtitle: subtitle ?? "Turn it off for one site from its popup.",
                                    control: .picker(id: nil, titles: choices.map(\.title),
                                                     selected: { choices.firstIndex { $0.id == provider.currentAdBlocker } ?? 0 },
                                                     pick: { provider.setDefaultAdBlocker(choices[$0].id) }))
@@ -52,7 +47,7 @@ enum WebsitePreferences {
       }
       let settings = WebNotificationSetting.allCases
       across.append(Settings.Row(title: "Notifications from workspaces",
-                                     subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
+                                     subtitle: "Each website still asks first.",
                                      control: .picker(id: nil, titles: settings.map(Self.workspacesTitle),
                                                       selected: { settings.firstIndex(of: ctx.notificationSetting) ?? 0 },
                                                       pick: { ctx.notificationSetting = settings[$0] })))
@@ -71,11 +66,18 @@ enum WebsitePreferences {
       }
       var each: [Settings.Row] = []
       if let list {
-        each.append(Settings.Row(title: "Each website", custom: { _ in (list, 300) }))
+        // The sites and each one's settings in a sheet over Settings, as every sub-view (it was a 300 pt split view
+        // inside the card).
+        each.append(Settings.Row(title: "Site settings", subtitle: "Zoom, permissions and more.",
+                                     control: .link(value: nil, id: "websites.sites") {
+                                       var sheet = SettingsSheet(id: "siteSettings", kind: .panel(title: "Site settings", content: list, footer: nil))
+                                       sheet.subtitle = "Default applies to every site you haven't changed."
+                                       PreferencesView.sheets(for: env)?.present(sheet: sheet)
+                                     }))
       } else {
         each.append(Settings.Row(title: "Website settings aren't in this build."))
       }
-      each.append(Settings.Row(title: "Website data", subtitle: "See and clear the cookies and storage websites keep on this Mac.",
+      each.append(Settings.Row(title: "Website data", subtitle: "Cookies and storage kept on this Mac.",
                                    control: .link(value: nil, id: "websites.data") { navigate(.websiteSettings(.manageWebsiteData)) }))
       return [
         Settings.Group(title: "Across all websites", footer: nil, rows: across),
@@ -85,17 +87,26 @@ enum WebsitePreferences {
   }
 }
 
-/// "All websites" beside the chosen site's settings (`SitePreferencesListView`): the sites in a 150 pt column, 10 pt in, on
-/// the theme's background a step lighter at 50 %; Settings puts "Default" first with a hairline under it, the Website
+/// "All websites" beside the chosen site's settings (`SitePreferencesListView`): the sites on a flat card 170 pt wide, r14,
+/// its rows 4 pt in; Settings puts "Default" first with a hairline under it, the Website
 /// settings modal its big title over the list and "Default" at the bottom. The chosen site whose row goes away (Reset,
 /// or an edit that matches the default again) stays listed where it was while it's chosen.
 @MainActor
-final class SitePreferencesList: NSView {
+final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   enum InitialSelection { case firstSite, defaultRow }
+
+  /// In Settings' sheet (no title of its own): the sites' card runs down the sheet's left from its top, as Settings' page
+  /// list, and the sheet's title sits over the site's settings beside it (`SettingsSheetSideColumn`).
+  var sideColumnWidth: CGFloat { showsTitle ? 0 : 162 + Self.columnInset * 2 + 8 }
+  var headerHeight: CGFloat = 0 { didSet { if headerHeight != oldValue { needsLayout = true } } }
 
   /// A site's row (`SitePreferenceRow`): its name's line (the title font's, as tall as a label in it: 16 pt for 13 pt)
   /// or the 15 pt icon, 10 pt in above and below, 2 pt out. With 15 for the line, every row was 1 pt short of the
   /// reference.
+  /// The column card's corner and its rows' inset: r14 around the rows' r10, 4 pt in (concentric, design rule R3).
+  static let columnRadius: CGFloat = 14
+  static let columnInset: CGFloat = 4
+
   static let rowHeight: CGFloat = {
     let probe = Label(labelWithString: "Default")
     probe.font = Settings.titleFont
@@ -141,7 +152,11 @@ final class SitePreferencesList: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     side.wantsLayer = true
-    side.layer?.cornerRadius = 0
+    side.layer?.cornerRadius = Self.columnRadius
+    side.layer?.cornerCurve = .continuous
+    side.layer?.borderWidth = 1
+    // The keys' shadow and side reach past a row, not past the card: the card clips at its own corners only.
+    side.layer?.masksToBounds = false
     addSubview(side)
     title.font = .systemFont(ofSize: 17, weight: .semibold)
     title.isHidden = !showsTitle
@@ -151,6 +166,10 @@ final class SitePreferencesList: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     side.addSubview(listScroll)
+    // Rows scrolled out from under a still pointer get no exit from AppKit: a scroll ends every row's hover.
+    listScroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification,
+                                           object: listScroll.contentView)
     editorScroll.drawsBackground = false
     editorScroll.hasVerticalScroller = false
     editorScroll.documentView = editorHost
@@ -165,6 +184,8 @@ final class SitePreferencesList: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  @objc private func listScrolled() { for row in rows { row.endHover() } }
 
   private var hosts: [String] {
     sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
@@ -231,47 +252,52 @@ final class SitePreferencesList: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // The column: 150 pt + 10 pt in on every side; 8 pt to the settings.
-    let sideWidth: CGFloat = 150 + 20
+    // The column: a flat Settings card (the primary at 4.5 %, its 8 % edge), r14: its rows (r10) 4 pt in on every side,
+    // so their corners are concentric with its (design rule R3); 8 pt to the settings.
+    let pad = Self.columnInset
+    let sideWidth: CGFloat = 162 + pad * 2
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
-    side.layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
-    var y: CGFloat = 10
+    side.layer?.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    side.layer?.borderColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    var y: CGFloat = pad
     let rowHeight = Self.rowHeight
+    let rowWidth = sideWidth - pad * 2
     if showsTitle {
       let ts = title.intrinsicContentSize
-      title.frame = CGRect(x: 10 + 10 - 2, y: y + 10, width: ts.width, height: ts.height)
+      title.frame = CGRect(x: pad + 10 - 2, y: y + 10, width: ts.width, height: ts.height)
       y += ts.height + 20 + 4
     } else if let d = defaultRow {
-      d.frame = CGRect(x: 10, y: y, width: 150, height: rowHeight)
+      d.frame = CGRect(x: pad, y: y, width: rowWidth, height: rowHeight)
       y += rowHeight + 4
-      divider.frame = CGRect(x: 10, y: y + 2, width: 150, height: 1)
-      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
-      y += 5 + 4
+      divider.frame = CGRect(x: pad + 10, y: y, width: rowWidth - 20, height: 1)
+      divider.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      y += 1 + 4
     }
-    var bottom = bounds.height - 10
+    var bottom = bounds.height - pad
     if showsTitle, let d = defaultRow {
-      bottom -= rowHeight + 10
-      d.frame = CGRect(x: 10, y: bottom + 10, width: 150, height: rowHeight)
-      // `VStack(spacing: 0) { Divider; row.padding(.top, 10) }`: the 1 pt line, then 10 pt, then the row (it sat in the gap,
-      // 1 px low).
-      divider.frame = CGRect(x: 0, y: bottom - 1, width: sideWidth, height: 1)
-      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+      bottom -= rowHeight + 4
+      d.frame = CGRect(x: pad, y: bottom + 4, width: rowWidth, height: rowHeight)
+      divider.frame = CGRect(x: pad + 10, y: bottom - 1, width: rowWidth - 20, height: 1)
+      divider.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     }
     let listHeight = min(450, max(0, bottom - y))
-    listScroll.frame = CGRect(x: 10, y: y, width: 150, height: listHeight)
+    listScroll.frame = CGRect(x: pad, y: y, width: rowWidth, height: listHeight)
     var ry: CGFloat = 0
     for r in rows {
-      r.frame = CGRect(x: 0, y: ry, width: 150, height: rowHeight)
+      r.frame = CGRect(x: 0, y: ry, width: rowWidth, height: rowHeight)
       ry += rowHeight
     }
-    listColumn.frame = CGRect(x: 0, y: 0, width: 150, height: max(listHeight, ry))
+    listColumn.frame = CGRect(x: 0, y: 0, width: rowWidth, height: max(listHeight, ry))
     let ex = sideWidth + 8
-    editorScroll.frame = CGRect(x: ex, y: 0, width: max(0, bounds.width - ex), height: bounds.height)
+    // Under the sheet's header when the card runs from the sheet's top (`headerHeight`), else from the top.
+    let top = headerHeight
+    editorScroll.frame = CGRect(x: ex, y: top, width: max(0, bounds.width - ex), height: max(0, bounds.height - top))
     lastEditorWidth = editorScroll.frame.width
     if let editorView {
+      let room = editorScroll.frame.height
       let h = editorView.height(width: editorScroll.frame.width)
-      editorHost.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h + 8, bounds.height))
-      editorView.frame = CGRect(x: 0, y: 4, width: editorScroll.frame.width, height: max(h, bounds.height - 8))
+      editorHost.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h + 8, room))
+      editorView.frame = CGRect(x: 0, y: top > 0 ? 0 : 4, width: editorScroll.frame.width, height: max(h, room - 8))
     }
   }
 }
@@ -281,16 +307,17 @@ extension SitePreferencesList {
   /// column (its title, the sites up to 450 pt, Default under a hairline) beside the chosen site's settings, the taller.
   func fittingHeight(width: CGFloat) -> CGFloat {
     let rowHeight = Self.rowHeight
-    var column: CGFloat = 10
+    let pad = Self.columnInset
+    var column: CGFloat = pad
     if showsTitleForFitting {
       column += ceil(titleHeightForFitting) + 20 + 4
     } else {
-      column += rowHeight + 4 + 5 + 4
+      column += rowHeight + 4 + 1 + 4
     }
     column += min(450, CGFloat(rowCountForFitting) * rowHeight)
-    if showsTitleForFitting { column += 4 + 4 + 1 + 10 + rowHeight }
-    column += 10
-    let editor = (editorHeightForFitting(width: max(0, width - 178)) ?? 0) + 8
+    if showsTitleForFitting { column += 1 + 4 + rowHeight }
+    column += pad
+    let editor = (editorHeightForFitting(width: max(0, width - (162 + pad * 2 + 8))) ?? 0) + 8
     return max(column, editor)
   }
 }
@@ -345,7 +372,8 @@ final class PreferencesListModal: NSView {
 }
 
 /// A site in the list (`SitePreferenceRow`): its icon (15 pt; a globe for Default) 10 pt before its name ("www."
-/// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
+/// dropped; primary when chosen, else grey), 10 pt in, on the page rows' key (`SettingsRowKey`: chosen, the accent's
+/// tint raised; hovered, lifted in two thirds of it; r10), 2 pt above and below.
 @MainActor
 final class SitePreferenceRow: NSView {
   /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only brings
@@ -358,10 +386,11 @@ final class SitePreferenceRow: NSView {
   private let host: String
   private let selected: Bool
   private let select: () -> Void
-  private let fill = StillLayer()
+  private let key = SettingsRowKey()
   private let icon = StillLayer()
   private let label = Label(labelWithString: "")
   private var hovering = false
+  private var pressed = false
   private var tracking: NSTrackingArea?
   private let colorFeed = PaletteFeed()
   /// `.dewToolTipReveal(name, side: .trailing)`: the whole name while it's cut off; made on the first hover.
@@ -374,9 +403,8 @@ final class SitePreferenceRow: NSView {
     self.select = select
     super.init(frame: .zero)
     wantsLayer = true
-    fill.cornerRadius = 5
-    fill.cornerCurve = .continuous
-    layer?.addSublayer(fill)
+    layer?.masksToBounds = false
+    addSubview(key)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     label.font = Settings.titleFont
@@ -398,8 +426,10 @@ final class SitePreferenceRow: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let box = bounds.insetBy(dx: 0, dy: 2)
-    fill.frame = box
-    fill.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
+    key.frame = box
+    key.accent = colorFeed.colors.accent
+    key.state = selected ? .chosen : hovering ? .hovered : .rest
+    key.pressed = pressed
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
     if let drawn = IconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
@@ -422,6 +452,14 @@ final class SitePreferenceRow: NSView {
     tracking = area
   }
 
+  /// The list scrolled: AppKit sends no exit to a row that moved out from under a still pointer (rows stayed lit), so
+  /// every row lets go of its hover; the row the pointer is on lights again as the pointer moves.
+  func endHover() {
+    guard hovering else { return }
+    hovering = false
+    needsLayout = true
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     colorFeed.follow(self, app: app)
@@ -441,10 +479,12 @@ final class SitePreferenceRow: NSView {
 
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button (pressed, its key goes flat)
+  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
+    pressed = false
+    needsLayout = true
     if bounds.contains(convert(event.locationInWindow, from: nil)) { select() }
   }
 }
@@ -731,7 +771,7 @@ final class SitePreferencesView: NSView {
     if let websiteDataClearProblem { wrapped(websiteDataClearProblem) }
   }
 
-  /// A grey 11 pt line that wraps (`Text(…).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)`).
+  /// A grey 12 pt line that wraps (`Text(…).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)`).
   private func wrapped(_ text: String) {
     let label = WrapLabel(wrappingLabelWithString: text)
     label.font = Settings.subtitleFont

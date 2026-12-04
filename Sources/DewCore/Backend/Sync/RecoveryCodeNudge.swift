@@ -44,10 +44,10 @@ public enum RecoveryCodeRow {
   @MainActor
   public static func texts(_ live: LiveSyncService) -> (subtitle: String, button: String) {
     if live.needsHistoryKey { return ("Type it to read your synced data on this Mac.", "Enter code") }
-    if live.recoverySaving { return ("Saving. It's kept once Dew's server has it, as soon as you're online.", "Open") }
+    if live.recoverySaving { return ("Saving as soon as you're online.", "Open") }
     if let made = live.recoveryMade {
       return ("Made \(made.formatted(date: .abbreviated, time: .omitted)). The way back in if you lose every Mac.", "Make a new one")
     }
-    return ("Not made yet. The way back in to your synced data if you lose every Mac.", "Make one")
+    return ("Not made yet. Your way back in if you lose every Mac.", "Make one")
   }
 }

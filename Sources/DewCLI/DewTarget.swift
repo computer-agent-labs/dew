@@ -28,6 +28,7 @@ struct DewTarget: Sendable {
     "Dew isn't open, and AI agents are off in it. Run `dew launch` to open "
       + "Dew, then try again: Dew asks the person to allow it."
   }
+
   /// Dew is quitting to install an update and its new copy hasn't started yet: try again in a moment.
   static let updatingMessage = "Dew is restarting to install an update. Try again in a moment."
   /// How long a command waits for the new Dew while it updates.

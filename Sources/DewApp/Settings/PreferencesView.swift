@@ -1,12 +1,13 @@
 import AppKit
 import DewCore
 
-/// The Settings sheet (UI/Preferences/PreferencesModalView.swift's `PreferencesModalView`, in AppKit): the red close
-/// button and Settings' search field (300 × 28 pt, centred; its results a page in place of the tab's,
-/// SettingsSearch.swift), the
-/// icon tabs across 744 pt (the glyph 19 pt medium over the name 11 pt; the accent for the chosen one on the accent at
-/// 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt in; 15 pt around, on the panel glass (r18) with
-/// the panel outline.
+/// The Settings window (UI/Preferences/PreferencesModalView.swift's `PreferencesModalView`, in AppKit), 920 × 620 pt on
+/// the panel glass (r18) with the panel outline, like T3 Code's and Aside's: on the left a 190 pt floating sidebar card
+/// (the sidebar's embossed glass, 10 pt in from the panel's edges) holding Settings' search field and its pages, the
+/// chosen one Lazy Search's raised key, the sections a gap apart with no words (as the sidebar's), Advanced on its own
+/// under the last; on the right the page's name (20 pt semibold) with the ✕ (design rule K25) over the chosen page, 24
+/// pt in, scrolling under that header. While the search has text its results take the page's place
+/// (SettingsSearch.swift) and the header reads "Search". Never wider than the window less 40 pt (`ModalLayer`).
 ///
 /// Every tab's page is built. The pages under them (Site Search under General, Website data under Websites, Agent access
 /// under AI) open as sheets over their tab (`SettingsSheet`), as do Waypoints and every question a
@@ -28,8 +29,13 @@ final class PreferencesView: NSView {
   /// reference is dark; as Lazy Search's `clip`).
   private let glassClip = NSView()
   private let outline = StillShapeLayer()
-  private let close = CloseButton()
-  /// Settings' search: the title row's field, in place of "Dew Settings".
+  /// The window's ✕ (design rule K25), the sheets' own, with its hover plate (`preferences.close`).
+  private let close = SettingsPanelSheet.CloseX(identifier: "preferences.close", plate: true)
+  /// The page's name over it, or "Search" while the results show.
+  private let titleLabel = Label(labelWithString: "")
+  /// The floating sidebar under the list: the sidebar cards' embossed glass (`EmbossedCard`), a step up from the panel.
+  private let sidebarCard: EmbossedCard
+  /// Settings' search: the list's field, at its top.
   private let search: PrefSearchField
   /// The held result, and the results page over the tab's while there's text.
   private var held = 0
@@ -66,6 +72,7 @@ final class PreferencesView: NSView {
     let shown = missing ? .general : wanted
     self.selected = PreferencesModalView.sheetHost(shown) ?? shown
     glass = PanelGlass(app: app)
+    sidebarCard = EmbossedCard(app: app)
     super.init(frame: .zero)
     Self.byEnvironment.setObject(self, forKey: env)
     pendingSheet = subPageSheet(shown)
@@ -84,7 +91,20 @@ final class PreferencesView: NSView {
     // A cancel, as Esc is: back to the mini-window Settings was opened from (`ModalCenter.dismissCancelled`).
     close.action = { [weak env] in env?.modals.dismissCancelled() }
     addSubview(close)
-    // The Shortcuts tab's search field's look, compact (primary 7 %, no focus ring), 300 × 28, r7, 9 in.
+    titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+    titleLabel.textColor = .labelColor
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.setAccessibilityRole(.staticText)
+    titleLabel.setAccessibilityIdentifier("preferences.title")
+    addSubview(titleLabel)
+    sidebarCard.cornerRadius = 12
+    // A level up from the panel it lies on, so it stands apart in dark and Personal themes too.
+    sidebarCard.onPanel = true
+    // Over the panel's glass, under the field and the rows added after it (a card's own layer sits at -1, under its
+    // row's layers: here that would put it under the panel's glass).
+    sidebarCard.layer?.zPosition = 0
+    addSubview(sidebarCard)
+    // The Shortcuts tab's search field's look, compact (primary 7 %, no focus ring), 28 tall, r7, 9 in: the list's width.
     search.compact = true
     search.compactHeight = Self.headerHeight
     search.compactRadius = 7
@@ -97,7 +117,7 @@ final class PreferencesView: NSView {
     setAccessibilityIdentifier("preferences")
     let initial = tabsState()
     makeTabs(accent: initial.accent)
-    // The chosen tab's accent follows the theme (a look picked in General › Theme), and the Tweaks tab comes and goes
+    // The rows keep the theme's accent (a look picked in Appearance › Theme), and the Tweaks row comes and goes
     // with the tweaks (`isAvailable`, read again on each change).
     tabsObservation = StateObservation(value: { [weak self] in self?.tabsState() ?? TabsState(accent: .clear, hasTweaks: false) },
                                       changed: { [weak self] _ in self?.tabsChanged() })
@@ -108,6 +128,15 @@ final class PreferencesView: NSView {
     TabsState(accent: app.palette.accent, hasTweaks: env.context.tweakLibrary?.tweaks.isEmpty == false,
               hasBilling: billingIsOn(env))
   }
+
+  /// The list's sections in order, a gap apart (App, You, Browsing, then Advanced on its own). Tweaks, which shows once
+  /// there's a tweak, is the last of its section, so its coming and going moves no other row.
+  static let sections: [[PreferencesCategory]] = [
+    [.general, .appearance, .dewAgent, .shortcuts],
+    [.account, .planAndUsage],
+    [.pagesAndLinks, .websiteSettings(.settings), .passwordManager, .profiles, .tweaks],
+    [.advanced],
+  ]
 
   private func makeTabs(accent: NSColor) {
     for tab in tabs { tab.removeFromSuperview() }
@@ -142,30 +171,31 @@ final class PreferencesView: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override var fittingSize: NSSize {
-    NSSize(width: 784 + 30, height: 15 + Self.headerHeight + 12 + Self.windowSlack + Self.tabHeight + 12 + Self.pageHeight + 15)
-  }
+  override var fittingSize: NSSize { NSSize(width: Self.width, height: Self.height) }
 
-  /// The title row: as tall as the search field (`SettingsSearchField.height`), the close button centred on it.
+  /// The window at full size (`ModalLayer` caps its width to the browser window less 40 pt; the page side gives way).
+  static let width: CGFloat = 920
+  static let height: CGFloat = 620
+  /// The page list's column, the hairline after it, and the page's side insets.
+  static let listWidth: CGFloat = 200
+  static let pageInset: CGFloat = 24
+  /// The page side's header: the page's name and the ✕.
+  static let pageHeaderHeight: CGFloat = 52
+  /// The search field's height (`SettingsSearchField.height`), at the list's top.
   static let headerHeight: CGFloat = 28
-
-  /// 1 pt of the window's height that nothing is placed in (`fittingSize` only): it was a drop under the header, but
-  /// the reference capture's tabs and page sit on the sums at 1× and 2× (measured 2026-11-27, macOS 27, foreground
-  /// at both scales, and on macOS 15 and 26 at 1×: the app's were 1 pt low with it, the header exact). The
-  /// window keeps the height it had, so it stays centred where the header matches.
-  static let windowSlack: CGFloat = 1
-  /// A tab: 7 + its 26 pt glyph + 3 + its name + 5, the name's line 14 pt for the 11 pt text (measured 19 Nov: the
-  /// reference capture's tabs are 55 pt; the font's own line, 12.96, made them 53.96 and the page needed a 1 pt drop
-  /// under them).
-  static let tabHeight: CGFloat = 7 + 26 + 3 + 14 + 5
+  /// The middle of the header's line: the search field's, the page name's and the ✕'s (the field 8 pt into the card).
+  static let headerLine: CGFloat = 10 + 8 + headerHeight / 2
+  /// A page's row in the list, as the sidebar's page rows (`Metrics.tabRowHeight`'s room).
+  static let rowHeight: CGFloat = 36
+  /// A row's pitch: the page rows' 36 on 40, 4 pt between two keys.
+  static let rowPitch: CGFloat = 40
 
   /// `v` on the window's pixel grid (Settings' frames are whole points at 1×; unsnapped, the drops' fractions put the
-  /// close button 0.33 pt low and the tabs on half points).
+  /// close button 0.33 pt low and the rows on half points).
   private func px(_ v: CGFloat) -> CGFloat {
     let scale = window?.backingScaleFactor ?? 2
     return (v * scale).rounded() / scale
   }
-  static let tabNameRaise: CGFloat = 0.5
 
   /// Tweaks shows once there's a tweak, and stays while it's open.
   private func isAvailable(_ category: PreferencesCategory) -> Bool {
@@ -201,11 +231,14 @@ final class PreferencesView: NSView {
   }
 
   private func showPage() {
+    // Esc's hook (`armSheet`) from the first page on: `ModalCenter.present` cleared it as Settings opened.
+    armSheet()
     env.modals.shownPreferencesCategory = shownSheet?.category ?? selected
     page?.removeFromSuperview()
     let view: NSView
     switch selected {
     case .general: view = GeneralPreferences.page(env: env, app: app) { [weak self] in self?.go($0) }
+    case .appearance: view = GeneralPreferences.appearance(env: env, app: app)
     case .siteSearch: view = SiteSearchPreferences(app: app, env: env) { [weak self] in self?.select(.general) }
     case .advanced: view = GeneralPreferences.advanced(env: env, app: app) { [weak self] in self?.go($0) }
     case .pagesAndLinks: view = GeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.go($0) }
@@ -240,6 +273,7 @@ final class PreferencesView: NSView {
     view.isHidden = sheetLayer != nil || searchPage != nil
     page = view
     for tab in tabs { tab.isSelected = tab.category.isSameTab(as: selected) }
+    updateTitle()
     needsLayout = true
   }
 
@@ -252,29 +286,9 @@ final class PreferencesView: NSView {
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    var y: CGFloat = 15
-    // The header row is as tall as the search field (28 pt, centred), the close button centred on it. (The 0.5 pt drop
-    // the 15 pt title's line gave is gone with the title: the field is whole points.)
-    let header = Self.headerHeight
-    close.frame = CGRect(x: 15, y: px(y + (header - 12) / 2), width: 12, height: 12)
-    search.frame = CGRect(x: px((bounds.width - SettingsSearchPage.fieldWidth) / 2), y: y, width: SettingsSearchPage.fieldWidth, height: header)
-    y += header + 12
-    // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
-    // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
-    // AutoFill" was cut to "sswords & Auto"); each is as tall as its glyph and name (7 + 26 + 3 + name + 5, not 60).
-    let tabsWidth: CGFloat = 744
-    let widths = Self.shareWidths(tabs.map { $0.nameWidth }, total: tabsWidth - CGFloat(max(0, tabs.count - 1)) * 4)
-    y = px(y)
-    let tabHeight = Self.tabHeight
-    var x = (bounds.width - tabsWidth) / 2
-    for (tab, width) in zip(tabs, widths) {
-      // Each tab's edges on the pixel grid (65 and 66 pt in turn where the share is 65.5).
-      tab.frame = CGRect(x: px(x), y: y, width: px(x + width) - px(x), height: tabHeight)
-      x += width + 4
-    }
-    y += tabHeight + 12
-    page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
-    searchPage?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
+    let pageFrame = layoutListAndHeader()
+    page?.frame = pageFrame
+    searchPage?.frame = pageFrame
     sheetLayer?.frame = bounds
     closingLayer?.frame = bounds
     if pendingSheet != nil, window != nil, bounds.width > 0 {
@@ -284,6 +298,55 @@ final class PreferencesView: NSView {
         self.pendingSheet = nil
         self.present(sheet: sheet, animated: false)
       }
+    }
+  }
+
+  /// The page list on its floating sidebar card on the left, the page's name and the ✕ over the page on the right. The
+  /// page's frame.
+  private func layoutListAndHeader() -> CGRect {
+    let list = Self.listWidth
+    // The card, 10 pt in from the panel's edges; the field and the rows 8 pt in from the card's.
+    let card = CGRect(x: 10, y: 10, width: list - 10, height: max(0, bounds.height - 20))
+    sidebarCard.frame = card
+    let inset = card.minX + 8
+    // The field, the page's name and the ✕ share one line: their middles at `headerLine`.
+    var y: CGFloat = Self.headerLine - Self.headerHeight / 2
+    let fieldRight = card.maxX - 8
+    // As wide as the rows under it (the chosen one's key), one left edge down the list.
+    search.frame = CGRect(x: inset, y: y, width: fieldRight - inset, height: Self.headerHeight)
+    y += Self.headerHeight + 12
+    let rowWidth = fieldRight - inset
+    for (index, section) in Self.sections.enumerated() {
+      let shown = section.filter { page in tabs.contains { $0.category == page } }
+      guard !shown.isEmpty else { continue }
+      // No words between sections: a gap, as the sidebar's sections.
+      y += index == 0 ? 0 : 12
+      for page in shown {
+        tabs.first { $0.category == page }?.frame = CGRect(x: inset, y: px(y), width: rowWidth, height: Self.rowHeight)
+        y += Self.rowPitch
+      }
+    }
+    // The page side: its header (the name, the ✕), then the page under it.
+    let left = list + Self.pageInset
+    let pageWidth = max(0, bounds.width - left - Self.pageInset)
+    let closeSize: CGFloat = 24
+    // The ✕'s mark (6 pt in from its 24 pt box) ends on the cards' right edge; the page's name starts on the rows' words
+    // (a row's title is 14 pt into its card, its label's frame 2 pt before that).
+    close.frame = CGRect(x: bounds.width - Self.pageInset + 6 - closeSize, y: px(Self.headerLine - closeSize / 2), width: closeSize, height: closeSize)
+    let titleSize = titleLabel.intrinsicContentSize
+    titleLabel.frame = CGRect(x: left + 12, y: px(Self.headerLine - titleSize.height / 2), width: max(0, close.frame.minX - 10 - left - 12),
+                              height: titleSize.height)
+    // 8 pt of room under the header before a page's first group (its label, or its card), as between groups.
+    let pageTop = Self.pageHeaderHeight + 8
+    return CGRect(x: left, y: pageTop, width: pageWidth, height: max(0, bounds.height - pageTop))
+  }
+
+  /// The page's name over it: the chosen page's, or "Search" while the search's results show.
+  private func updateTitle() {
+    let text = searchPage != nil ? "Search" : selected.name
+    if titleLabel.stringValue != text {
+      titleLabel.stringValue = text
+      needsLayout = true
     }
   }
 
@@ -348,6 +411,7 @@ final class PreferencesView: NSView {
       tab.isSelected = !shown && tab.category.isSameTab(as: selected)
       tab.faded = shown && !results.contains { $0.tab.isSameTab(as: tab.category) }
     }
+    updateTitle()
     needsLayout = true
   }
 
@@ -375,7 +439,7 @@ final class PreferencesView: NSView {
   /// keys too.
   private func endSearch(unfocus: Bool) {
     if unfocus, search.isFocused { window?.makeFirstResponder(nil) }
-    // With text, `changed` runs `searchChanged`: the results go, the Esc hook with them.
+    // With text, `changed` runs `searchChanged`: the results go.
     search.setText("")
     held = 0
     updateSearchPage()
@@ -473,7 +537,7 @@ final class PreferencesView: NSView {
   var shownSheet: SettingsSheet? { sheetLayer?.sheet ?? pendingSheet }
 
   /// Settings' own views, hidden (out of reach and of VoiceOver) under a sheet.
-  private var settingsViews: [NSView] { [close, search] + tabs + [page].compactMap { $0 } }
+  private var settingsViews: [NSView] { [close, search, titleLabel, sidebarCard] + tabs + [page].compactMap { $0 } }
 
   /// A sub-page as a sheet over its tab (they were pages of their own, with a "‹ General" link back). Nil for a tab.
   private func subPageSheet(_ category: PreferencesCategory) -> SettingsSheet? {
@@ -501,6 +565,9 @@ final class PreferencesView: NSView {
       return nil
     }
   }
+
+  /// The page shown, built again from the settings (a question over it closed).
+  func reloadPage() { (page as? SettingsPage)?.reload() }
 
   /// Dew's sign-in card over Settings, which stays on Account.
   func signIn() {
@@ -564,6 +631,12 @@ final class PreferencesView: NSView {
   /// Closes the sheet (Settings stays on its tab), then runs its `onClose`.
   func closeSheet() {
     guard let closing = sheetLayer else { return }
+    // Opened from another sheet: that one again, in this one's place.
+    if let back = closing.sheet.back {
+      present(sheet: back())
+      closing.sheet.onClose?()
+      return
+    }
     sheetLayer = nil
     settingsStill = nil
     for v in settingsViews { v.isHidden = false }
@@ -585,10 +658,13 @@ final class PreferencesView: NSView {
   /// `ModalCenter.present` clears the hook. `dew ui state` names the sub-page a sheet shows.
   private func armSheet() {
     if sheetLayer == nil {
-      // Esc with text in the search clears it (and shows the tab again); with none, Settings closes. Esc only: a
-      // click on the window's backdrop still closes Settings.
-      env.modals.childClickOut = search.text.isEmpty ? nil : { [weak self] keyboardShortcut in
+      // Esc in a field that takes it itself (a profile's name being typed: the old name stays) goes there; with text
+      // in the search it clears it (and shows the tab again); with neither, Settings closes. Esc only: a click on the
+      // window's backdrop still closes Settings.
+      env.modals.childClickOut = { [weak self] keyboardShortcut in
         guard keyboardShortcut, let self else { return false }
+        if self.fieldTakesEscape() { return true }
+        guard !self.search.text.isEmpty else { return false }
         self.endSearch(unfocus: false)
         return true
       }
@@ -602,6 +678,14 @@ final class PreferencesView: NSView {
     env.modals.shownPreferencesCategory = sheetLayer?.sheet.category ?? selected
     // A sign-in link opened while the sign-in card is up asks there (BackendWiring's `handleDewURL`).
     env.modals.shownSettingsSheetID = sheetLayer?.sheet.id
+  }
+
+  /// Esc reaches Settings before the field being typed in (`KeyEventPipeline`): a field of Settings whose delegate takes
+  /// `cancelOperation` gets it first. True once it took it.
+  private func fieldTakesEscape() -> Bool {
+    guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+          let field = editor.delegate as? NSTextField, field.isDescendant(of: self), let delegate = field.delegate else { return false }
+    return delegate.control?(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true
   }
 
   /// Esc or a click outside a sheet: a panel closes; a confirmation runs its Cancel button on Esc and ignores clicks, as
@@ -671,54 +755,40 @@ final class PreferencesView: NSView {
     return super.accessibilityChildren()
   }
 
-  /// A line of text's height as SwiftUI's Text lays it out (ascender, descender and leading).
-  static func lineHeight(_ font: NSFont) -> CGFloat { font.ascender - font.descender + font.leading }
-
-  /// SwiftUI's HStack sharing for children that fill (`maxWidth: .infinity`) but won't go under `minimums`: the least
-  /// flexible first, each offered an equal share of what's left and taking at least its minimum.
-  static func shareWidths(_ minimums: [CGFloat], total: CGFloat) -> [CGFloat] {
-    var widths = Array(repeating: CGFloat(0), count: minimums.count)
-    var remaining = total
-    var left = minimums.count
-    for i in minimums.indices.sorted(by: { minimums[$0] > minimums[$1] }) {
-      let share = remaining / CGFloat(max(1, left))
-      widths[i] = max(share, minimums[i])
-      remaining -= widths[i]
-      left -= 1
-    }
-    return widths
-  }
-
-  /// A tab: its glyph over its name.
+  /// A page's row in the list, as a sidebar page row: its icon (15 pt in a 20 pt box) and name (13 pt), the chosen one
+  /// the page row's raised key tinted with the accent and a hovered one lifted in two thirds of that tint
+  /// (`SettingsRowKey`); pressed, flat.
   final class Tab: NSView {
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let category: PreferencesCategory
     var action: (() -> Void)?
-    var isSelected = false { didSet { needsLayout = true } }
-    /// No result in this tab while the search's results show: the glyph and name at 45 %.
+    var isSelected = false { didSet { if isSelected != oldValue { needsLayout = true } } }
+    /// No result on this page while the search's results show: the icon and name at 45 %.
     var faded = false { didSet { if faded != oldValue { needsLayout = true } } }
-    /// The theme's accent, as the sheet last read it (layout reads this, not the palette).
-    var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+    /// The theme's accent, as the window last read it: the chosen and hovered keys' tint.
+    var accent: NSColor = .controlAccentColor { didSet { key.accent = accent } }
     private let app: AppState
+    private let key = SettingsRowKey()
     private let glyph = StillLayer()
     private let name = Label(labelWithString: "")
     private var hovering = false
+    private var pressed = false
     private var tracking: NSTrackingArea?
-    /// The name's own width (`fixedSize`): the least the tab takes.
-    var nameWidth: CGFloat { max(0, name.intrinsicContentSize.width - 4) }
 
     init(app: AppState, category: PreferencesCategory) {
       self.app = app
       self.category = category
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.cornerRadius = 8
-      layer?.cornerCurve = .continuous
+      layer?.masksToBounds = false
+      key.accent = accent
+      addSubview(key)
       layer?.addSublayer(glyph)
-      name.font = .systemFont(ofSize: 11)
+      name.font = .systemFont(ofSize: 13)
       name.stringValue = category.name
-      // The tab's name, no text of its own (the tab is the button).
+      name.lineBreakMode = .byTruncatingTail
+      // The row's name, no text of its own (the row is the button).
       name.setAccessibilityElement(false)
       addSubview(name)
       setAccessibilityRole(.button)
@@ -737,21 +807,23 @@ final class PreferencesView: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let color = isSelected ? accent : NSColor.labelColor.opacity(0.75)
-      layer?.backgroundColor = accent.opacity(isSelected ? 0.1 : (hovering ? 0.05 : 0)).cgColor(in: appearance)
-      if let drawn = IconGlyph.draw(category.icon, .init(color: color, fontSize: 19, weight: .medium, size: 26, height: 26), cache: nil, offline: true,
+      key.frame = bounds
+      key.state = isSelected ? .chosen : hovering ? .hovered : .rest
+      key.pressed = pressed
+      let color = isSelected ? NSColor.labelColor : NSColor.labelColor.opacity(0.85)
+      if let drawn = IconGlyph.draw(category.icon, .init(color: color, fontSize: 15, weight: .regular, size: 20, height: 20), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
-        // On the window's pixel grid (a half to the right and down; on a half it drew a pixel off and blurred: shared
-        // cause 2).
-        glyph.frame = TextPixels.snapped(drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7), in: self)
+        // On the window's pixel grid (on a half it drew a pixel off and blurred).
+        glyph.frame = TextPixels.snapped(drawn.frame.offsetBy(dx: 8, dy: (bounds.height - 20) / 2), in: self)
       }
       name.textColor = color
       glyph.opacity = faded ? 0.45 : 1
       name.alphaValue = faded ? 0.45 : 1
       let ns = name.intrinsicContentSize
-      name.frame = CGRect(x: (bounds.width - ns.width) / 2, y: 7 + 26 + 3 - PreferencesView.tabNameRaise, width: ns.width, height: ns.height)
+      let x: CGFloat = 8 + 20 + 8
+      name.frame = CGRect(x: x, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, bounds.width - x - 6)), height: ns.height)
     }
 
     override func updateTrackingAreas() {
@@ -767,79 +839,12 @@ final class PreferencesView: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-    }
-
-    /// VoiceOver's press, as a click.
-    override func accessibilityPerformPress() -> Bool {
-      action?()
-      return action != nil
-    }
-  }
-
-  /// `PrefCloseButton`: a 12 pt mild-danger light, its × (8 pt bold, black at 50 % multiplied) on hover.
-  final class CloseButton: NSView {
-    /// Takes the first click into a window that isn't key (`StandardButton`'s note).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    var action: (() -> Void)?
-    private let fill = StillLayer()
-    private let glyph = StillLayer()
-    private var tracking: NSTrackingArea?
-
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      wantsLayer = true
-      fill.cornerRadius = 6
-      layer?.addSublayer(fill)
-      glyph.compositingFilter = "multiplyBlendMode"
-      glyph.opacity = 0
-      layer?.addSublayer(glyph)
-      setAccessibilityRole(.button)
-      setAccessibilityElement(true)
-      setAccessibilityLabel("Close")
-      setAccessibilityIdentifier("preferences.close")
-      ViewAnchors.tag(self, "preferences.close")
-      Pointer.button(self)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-      super.layout()
-      fill.frame = bounds
-      fill.backgroundColor = NSColor.mildDanger.cgColor(in: effectiveAppearance)
-      if let image = SymbolImages.image("multiply", pointSize: 8, weight: .bold, color: NSColor.black.withAlphaComponent(0.5), appearance: effectiveAppearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
-        image.apply(to: glyph)
-        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
-                             height: image.size.height)
-      }
-    }
-
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { glyph.opacity = 1 }
-    // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { glyph.opacity = 0 }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button (pressed, the key goes flat)
+    override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
+      pressed = false
+      needsLayout = true
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
 
@@ -867,7 +872,7 @@ enum GeneralPreferences {
   static func nightlyUpdatesRows() -> [Settings.Row] {
     guard NightlyUpdates.isAvailable() else { return [] }
     return [
-      Settings.Row(title: "Nightly updates", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",
+      Settings.Row(title: "Nightly updates", subtitle: "New versions every 3 hours. May have more bugs.",
                        control: .toggle(id: nil, disabled: false, disabledValue: false, get: { NightlyUpdates.isOn() },
                                         set: { NightlyUpdates.set($0) })),
     ]
@@ -877,22 +882,19 @@ enum GeneralPreferences {
     let ctx = env.context
     let settings = env.settings
     weak var page: SettingsPage?
-    // `ThemePickerRow`: the setup's pictures of each look, on its example app, drawn once each and shown as stills
-    // (`SettingsLookPicture`; `DEW_SETTINGS_LIVE_PREVIEWS=1` keeps the live copy); Custom's card opens the
-    // theme picker. `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac. Each made once for the page (they
-    // observe what they show), not on each call of the rows' size closures: a layout made three of each, each Theme row
-    // five setup pictures.
-    let theme = ThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
-                                   thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
-                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
-    let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
+    let pref = { (key: AppPreference) -> Settings.Control in
+      .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
+    }
     let built = SettingsPage(app: app, id: "general") {
       let status = ctx.defaultBrowserStatus
       let folder = ctx.downloadsFolder
       // A custom engine (or one only Dew's older builds offered) shows as the pick, not an empty menu.
       let engines = SearchEngine.settingsChoices(current: settings.settings.preferredSearchEngine)
+      let nightly = nightlyUpdatesRows()
       return [
-        Settings.Group(title: "Basics", footer: nil, rows: [
+        // The essentials first, in one card with no label: the default browser (the one place it's set; Pages & Links
+        // only says when its links skip it), where downloads go, and quitting.
+        Settings.Group(title: nil, footer: nil, rows: [
           Settings.Row(title: "Default browser", subtitle: status.isDew ? "Dew is your default browser." : "Links from other apps open in another browser.",
                            control: status.isDew ? .none : .button(title: "Set as default", prominent: false, id: "setDefault") {
                              // Once macOS's prompt is answered, the row reads the status again (`status = ctx.defaultBrowserStatus`).
@@ -917,25 +919,44 @@ enum GeneralPreferences {
                 }
               }
             }), controlAccessibilityID: "preferences.advanced.downloadLocation", pickerDividersBefore: [2], pickerSymbols: [0: "folder"]),
-          Settings.Row(title: "Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
+          Settings.Row(title: "Ask before quitting",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !settings.settings.blockAccidentalQuitProtection },
                                             set: { settings.settings.blockAccidentalQuitProtection = !$0 })),
-          Settings.Row(title: "Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.",
+        ]),
+        // Everything about Lazy Search: where it searches, Site Search's keywords, loading ahead, and its blur.
+        Settings.Group(title: "Lazy Search", footer: nil, rows: [
+          Settings.Row(title: "Search engine", control: .picker(id: nil, titles: engines.map(\.displayTitle),
+            selected: { engines.firstIndex(of: settings.settings.preferredSearchEngine) ?? 0 },
+            pick: { settings.settings.preferredSearchEngine = engines[$0] })),
+          // `SettingsLinkRow`: on to Site Search, its own keywords' count beside the chevron.
+          Settings.Row(title: "Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
+                           control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count,
+                                                           off: SiteSearchKeywords.shownOff(settings.settings).count), id: "general.siteSearch") {
+                             navigate(.siteSearch)
+                           }),
+          Settings.Row(title: "Preload top sites while typing",
+                           subtitle: "Off in private browsing.",
+                           control: pref(.preloadTopSites)),
+          Settings.Row(title: "Blur behind Lazy Search",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.allowBlurBehindModals },
+                                            set: { settings.settings.allowBlurBehindModals = $0 })),
+        ]),
+        Settings.Group(title: "Tips and suggestions", footer: nil, rows: [
+          Settings.Row(title: "Tips and shortcut hints",
                            // The one Tips switch (`enableNudges`, as `dew settings tips`): off, no tour offer, no hints and no
                            // shortcut nudges. The row keeps its id from when it was bound to `reduceHints`, which it no longer writes.
                            control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableNudges) },
                                             set: { ctx.setBoolPreference(.enableNudges, $0) })),
           // `reduceHints` (`dew settings reduce-hints`): fewer tips and no shortcut nudges while Tips is on, and tooltips
-          // and page previews wait 1.5 s whatever Tips is.
-          Settings.Row(title: "Reduce informational hints", subtitle: "Fewer tips and shortcut hints. Tooltips wait a little longer.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.reduceHints) },
+          // and page previews wait 1.5 s whatever Tips is. It keeps the id of its old title ("Fewer hints" is Tips' id).
+          Settings.Row(title: "Fewer hints", subtitle: "Fewer tips, and tooltips wait a little longer.",
+                           control: .toggle(id: "Reduce informational hints", disabled: false, disabledValue: false, get: { ctx.boolPreference(.reduceHints) },
                                             set: { ctx.setBoolPreference(.reduceHints, $0) })),
-          Settings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
-                                            set: { ctx.setBoolPreference(.pagePreviews, $0) })),
           Settings.Row(title: "Suggestions", subtitle: "Dew suggests a change when you repeat something.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.suggestions) },
                                             set: { ctx.setBoolPreference(.suggestions, $0) })),
+        ]),
+        Settings.Group(title: "Privacy", footer: nil, rows: [
           // GeneralPreferencesView's "Share usage stats" (docs/analytics.md): the switch AppState hands to the analytics client.
           Settings.Row(title: "Share usage stats", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.shareUsageStats) },
@@ -945,53 +966,70 @@ enum GeneralPreferences {
                              guard let env, let app else { return }
                              PreferencesView.sheets(for: env)?.present(sheet: UsageStatsSheet.sheet(app: app))
                            }),
-        ] + nightlyUpdatesRows()),
-        Settings.Group(title: "Search", footer: nil, rows: [
-          Settings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
-            selected: { engines.firstIndex(of: settings.settings.preferredSearchEngine) ?? 0 },
-            pick: { settings.settings.preferredSearchEngine = engines[$0] })),
-          // `SettingsLinkRow`: on to Site Search, its own keywords' count beside the chevron.
-          Settings.Row(title: "Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
-                           control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count,
-                                                           off: SiteSearchKeywords.shownOff(settings.settings).count), id: "general.siteSearch") {
-                             navigate(.siteSearch)
-                           }),
-          Settings.Row(title: "Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.allowBlurBehindModals },
-                                            set: { settings.settings.allowBlurBehindModals = $0 })),
         ]),
-        Settings.Group(title: "Look", footer: nil, rows: [
-          Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
-          Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
-          Settings.Row(title: "Animations", subtitle: "Turn them off to make Dew feel snappier.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
-                                            set: { ctx.setBoolPreference(.enableAnimations, $0) })),
-          // Every window's, this Mac's only (`SidebarPlacement`; GeneralPreferencesView's "Sidebar position").
-          Settings.Row(title: "Sidebar position", subtitle: "Which side of the window the sidebar sits on.",
-                           control: .picker(id: nil, titles: SidebarPlacement.allCases.map(\.title),
-                                            selected: { SidebarPlacement.allCases.firstIndex(of: ctx.sidebarPlacement) ?? 0 },
-                                            pick: { ctx.sidebarPlacement = SidebarPlacement.allCases[$0] })),
-          Settings.Row(title: "Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
-                                            set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0) })),
-          Settings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
-                                            set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
-          // "Your buttons": edited in the bars themselves (Settings closes).
-          Settings.Row(title: "Buttons", subtitle: "Add your own, hide some, or move them.",
-                           control: .button(title: "Customize Buttons", prominent: false, id: "editButtons") { ctx.customizeButtons() }),
-        ] + buttonResets(env: env, app: app)),
-      ]
+      ] + (nightly.isEmpty ? [] : [Settings.Group(title: "Updates", footer: nil, rows: nightly)])
     }
     // Coming back from System Settings (or a link router's own) reads the default browser again.
     built.reloadsOnActivation()
     // Nightly updates moved by the server's channel while the page is open (`NightlyUpdates.applyServerChannel`).
     built.reloads(on: NightlyUpdates.didChange)
+    page = built
+    return built
+  }
+
+  /// Appearance's second card: motion, the top bar and Mission Control's labels (`SettingsSearch`'s extras name it too).
+  static let windowGroup = SettingsSearch.appearanceWindowGroup
+  static let animationsLine = SettingsSearch.animationsLine
+  static let missionControlLine = SettingsSearch.missionControlLine
+
+  /// Settings › Appearance (General's Look, on a page of its own): the theme, the app icon and the sidebar's side as
+  /// pictures, then motion, the top bar and Mission Control's labels, and the buttons.
+  static func appearance(env: CommandEnvironment, app: AppState) -> NSView {
+    let ctx = env.context
+    // `ThemePickerRow`: the setup's pictures of each look, on its example app, drawn once each and shown as stills
+    // (`SettingsLookPicture`; `DEW_SETTINGS_LIVE_PREVIEWS=1` keeps the live copy); Custom's card opens the
+    // theme picker. `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac. Each made once for the page (they
+    // observe what they show), not on each call of the rows' size closures: a layout made three of each, each Theme row
+    // five setup pictures.
+    let theme = ThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
+                                   thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
+                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
+    let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
+    // Every window's, this Mac's only (`SidebarPlacement`): Theme's cards for the two sides.
+    let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
+    let built = SettingsPage(app: app, id: "appearance") {
+      [
+        Settings.Group(title: "Look", footer: nil, rows: [
+          Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
+          Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
+          Settings.Row(title: "Sidebar position", custom: { width in (sidebar, sidebar.height(width: width)) }, customIsLive: true),
+        ]),
+        Settings.Group(title: Self.windowGroup, footer: nil, rows: [
+          Settings.Row(title: "Animations", subtitle: Self.animationsLine,
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
+                                            set: { ctx.setBoolPreference(.enableAnimations, $0) })),
+          Settings.Row(title: "Always show the top bar", subtitle: "When off, hover the top of the window to show it.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
+                                            set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0) })),
+          Settings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
+                                            set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
+          // "Dew is here" on each window in Mission Control (`MissionControlOverlays`), this Mac's only.
+          Settings.Row(title: "Label windows in Mission Control", subtitle: Self.missionControlLine,
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.missionControlOverlay) },
+                                            set: { ctx.setBoolPreference(.missionControlOverlay, $0) })),
+        ]),
+        // "Your buttons": edited in the bars themselves (Settings closes).
+        Settings.Group(title: "Buttons", footer: nil, rows: [
+          Settings.Row(title: "Your buttons",
+                           control: .button(title: "Customize", prominent: false, id: "editButtons") { ctx.customizeButtons() }),
+        ] + buttonResets(env: env, app: app)),
+      ]
+    }
     // The theme alert's Change Theme opens the page at Look, Theme first.
     if env.settingsScrollTarget == "settings.theme" {
       built.opensScrolledTo = ("Look", { env.settingsScrollTarget = nil })
     }
-    page = built
     return built
   }
 
@@ -1012,23 +1050,22 @@ enum GeneralPreferences {
     }
     var rows: [Settings.Row] = []
     if !layout.placesAreStandard {
-      rows.append(Settings.Row(title: "Button layout", subtitle: "Changed from Dew's own.",
-                               control: .button(title: "Reset buttons", prominent: false, id: "resetButtons") { confirm(.reset, icons: nil) },
-                               indent: 20))
+      rows.append(Settings.Row(title: "Button layout",
+                               control: .button(title: "Reset buttons", prominent: false, id: "resetButtons") { confirm(.reset, icons: nil) }))
     }
     if !layout.icons.isEmpty {
       let count = layout.icons.count
-      rows.append(Settings.Row(title: "Command icons", subtitle: "Some commands show your own icon.",
+      rows.append(Settings.Row(title: "Command icons",
                                control: .button(title: "Reset icons (\(count))", prominent: false, id: "resetIcons") {
                                  confirm(.resetIcons, icons: count)
-                               }, indent: 20))
+                               }))
     }
     return rows
   }
 
-  /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages and after how long, fading their icons, 120 FPS's menu, hardware
-  /// video on YouTube), Experimental (the workspace row, protected video in WebKit), and in a build without AI, History
-  /// (Hindsight, `HindsightSettings`).
+  /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages and after how long, fading their icons, 120 FPS's menu,
+  /// hardware video on YouTube; preloading moved to General › Lazy Search), Experimental (the workspace row, protected
+  /// video in WebKit), and in a build without AI, History (Hindsight, `HindsightSettings`).
   static func advanced(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
     let ctx = env.context
     let pref = { (key: AppPreference) -> Settings.Control in
@@ -1040,8 +1077,7 @@ enum GeneralPreferences {
       Settings.Row(title: "Unload after", subtitle: "How long a page you left stays loaded. Shorter saves memory.",
                    control: .picker(id: "Unload after", titles: PageUnloadDelay.allCases.map(\.title),
                                     selected: { PageUnloadDelay.allCases.firstIndex(of: current) ?? 0 },
-                                    pick: { ctx.pageUnloadDelay = PageUnloadDelay.allCases[$0] }),
-                   indent: 20)
+                                    pick: { ctx.pageUnloadDelay = PageUnloadDelay.allCases[$0] }))
     }
     // Hindsight's group, in a build without AI (whose AI page has it).
     let hindsightState = HindsightSettingsState()
@@ -1060,13 +1096,13 @@ enum GeneralPreferences {
     let page = SettingsPage(app: app, id: "advanced") {
       [
         Settings.Group(title: "Performance", footer: nil, rows: [
-          Settings.Row(title: "Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
+          Settings.Row(title: "Unload unused pages",
                            control: pref(.enableAutomaticPageSuspension)),
         ] + (ctx.boolPreference(.enableAutomaticPageSuspension) ? [unloadAfter(ctx.pageUnloadDelay)] : []) + [
-          Settings.Row(title: "Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", control: pref(.onlyColorLoadedTabIcons)),
+          Settings.Row(title: "Fade icons of unloaded pages", control: pref(.onlyColorLoadedTabIcons)),
           // Off, Always or When plugged in (`HighRefreshRate`). It switches at once on an engine with
           // Chromium patch 0027; otherwise it asks for a restart.
-          Settings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays. When plugged in uses 60 FPS on battery.",
+          Settings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays.",
                            control: .picker(id: "High refresh rate (120 FPS)", titles: HighRefreshRate.allCases.map(\.title),
                                             selected: { HighRefreshRate.allCases.firstIndex(of: ctx.highRefreshRate) ?? 0 },
                                             pick: { index in
@@ -1085,18 +1121,15 @@ enum GeneralPreferences {
                            control: .toggle(id: nil, disabled: YouTubeVideoCodec.hardwareDecodesAV1, disabledValue: false,
                                             get: { ctx.boolPreference(.preferHardwareVideoOnYouTube) },
                                             set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
-          Settings.Row(title: "Preload top sites while typing",
-                           subtitle: "Starts loading your top match in Lazy Search before you press Return. Off in private browsing.",
-                           control: pref(.preloadTopSites)),
         ]),
         Settings.Group(title: "Experimental", footer: nil, rows: (ctx.showsClassicSidebar ? [
           // Only for the accounts with its flag (`DewFlag.classicSidebar`).
           Settings.Row(title: Preferences.classicSidebarTitle(),
-                           subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and pinned pages in their own section above Tidy and Clear.",
+                           subtitle: "Off puts workspaces in a row under the title and gives pinned pages their own section.",
                            control: pref(.classicSidebar)),
-        ] : []) + [
+        ] + lockedPagesFirst(env: env) : []) + [
           Settings.Row(title: "Play protected video with WebKit",
-                           subtitle: "Streaming sites open in a WebKit page so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
+                           subtitle: "Falls back to Chromium, then Safari or Chrome, if a streaming site can't play.",
                            control: pref(.playProtectedVideoWithWebKit)),
           // `BrowserLibrary.ownProfileID(of:)`: the page's menu gets a Profile list (`TabRowMenu.profileItems`).
           Settings.Row(title: "Per-page profiles", subtitle: "Set a page's profile from its menu. Other pages use their workspace's.",
@@ -1105,7 +1138,7 @@ enum GeneralPreferences {
       ] + agents() + history() + (ctx.showsDeveloperMode ? [
         // Developer mode (`DeveloperMode`): only where its switch shows (a dev build, or an account with the flag).
         Settings.Group(title: "Developer", footer: nil, rows: [
-          Settings.Row(title: "Developer mode", subtitle: "Adds a Developer menu and command bar section with tools for testing pages and extensions.",
+          Settings.Row(title: "Developer mode", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.",
                            control: pref(.developerMode)),
         ]),
       ] : [])
@@ -1116,6 +1149,31 @@ enum GeneralPreferences {
       page.opensScrolledTo = ("Developer", { env.settingsScrollTarget = nil })
     }
     return page
+  }
+
+  /// Under Classic sidebar, nested, while it's on (it was Pages & Links' Pages group): off, the Locked section keeps
+  /// locked pages on top (`PinnedSection`). Turning it on asks first, over Settings.
+  static func lockedPagesFirst(env: CommandEnvironment) -> [Settings.Row] {
+    let ctx = env.context
+    guard ctx.boolPreference(.classicSidebar) else { return [] }
+    return [
+      Settings.Row(title: "Keep pinned pages on top",
+                       control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
+                                        get: { ctx.boolPreference(.orderedPinnedTabList) }, set: { on in
+                                          if on {
+                                            // Over Settings, which stays open on this page (it closed for good when the alert
+                                            // replaced it). The page reads the switch again when the question closes.
+                                            let alert = AlertCatalogue.pinnedAtTheTop(context: ctx)
+                                            if let sheets = PreferencesView.sheets(for: env) {
+                                              sheets.ask("lockedAtTheTop", alert) { sheets.reloadPage() }
+                                            } else {
+                                              env.modals.present(.sensitiveOperation(alert))
+                                            }
+                                          } else {
+                                            ctx.setBoolPreference(.orderedPinnedTabList, false)
+                                          }
+                                        })),
+    ]
   }
 
   /// Settings › Pages & Links (`PagesAndLinksPreferencesView`): links from other apps (where they preview and go), hover
@@ -1136,12 +1194,10 @@ enum GeneralPreferences {
       let routes = status.routesLinksToDew
       let modes = LinkPreviewMode.allCases
       var links: [Settings.Row] = []
-      if !status.isDew {
-        links.append(Settings.Row(title: "Dew isn't your default browser",
-                                      subtitle: status.routesLinksToDew ? "Your link router sends links here, so these settings apply. Set it in General."
-                                        : "Links from other apps skip these settings. Set it in General.",
-                                      control: .link(value: nil, id: "externalLinks.setDefault") { navigate(.general) }))
-      }
+      // The default browser is set in General only: while Dew isn't it, the group says what that means for its rows.
+      let linksFooter: String? = status.isDew ? nil
+        : routes ? "These settings apply to links your router sends to Dew."
+        : "Dew isn't your default browser, so links from other apps skip these settings. Set it in General."
       // Read here so a pick in Waypoints' footer (the same setting) shows on this row when the sheet closes.
       _ = ctx.linkPreviewMode
       var preview = Settings.Row(title: LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle,
@@ -1167,61 +1223,49 @@ enum GeneralPreferences {
       // Help's and agents' anchor on the button (`.uiAnchor("preferences.waypoints")`, dew point --ui).
       waypoints.controlFrameID = "preferences.waypoints"
       links.append(waypoints)
+      // The apps a page's link may open without asking: its own card, not Links from other apps (whose footer, about the
+      // default browser, isn't true of it).
       let apps = appsRow.show(ctx.appsOpenedWithoutAsking) {
-        AppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
+        AppsOpenedWithoutAskingView(app: app, context: ctx) { page?.reload() }
       } height: { $0.height(width: $1) }
-      links.append(Settings.Row(title: "Apps that open without asking", custom: { width in (apps, apps.height(width: width)) },
-                                    customIsLive: true))
-      var groups = [
-        Settings.Group(title: "Links from other apps", footer: nil, rows: links),
+      let appsRows = [Settings.Row(title: AppsOpenedWithoutAskingView.title, custom: { width in (apps, apps.height(width: width)) },
+                                   customIsLive: true)]
+      // Fitting a page to its pane (it was in Websites; Keep pinned pages on top sits under Classic sidebar in Advanced).
+      let pages = [
+        Settings.Row(title: "Fit pages that are slightly too wide",
+                         control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.automaticPageWidthFit) },
+                                          set: { ctx.setBoolPreference(.automaticPageWidthFit, $0) })),
+      ]
+      return [
+        Settings.Group(title: "Links from other apps", footer: linksFooter, rows: links),
+        Settings.Group(title: AppsOpenedWithoutAskingView.group, footer: nil, rows: appsRows),
         Settings.Group(title: "Hover and peek", footer: nil, rows: [
-          Settings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.",
+          // The sidebar's page previews (they were in General): every hover setting in one place.
+          Settings.Row(title: "Page previews", subtitle: "Hover a page in the sidebar.", control: pref(.pagePreviews)),
+          Settings.Row(title: "Show a link's address on hover",
                            control: .toggle(id: "Preview URL", disabled: false, disabledValue: false, get: { ctx.boolPreference(.showLinksOnHover) },
                                             set: { ctx.setBoolPreference(.showLinksOnHover, $0) })),
-          Settings.Row(title: "Peek links from favorites", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.",
+          Settings.Row(title: "Peek links from favorites", subtitle: "Other sites open over the favorite. ⌘-click opens a page.",
                            control: pref(.peekFavoriteLinks)),
-          Settings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
+          Settings.Row(title: "Peek links from pinned pages", subtitle: "Other sites open over the pinned page. ⌘-click opens a page.",
                            control: pref(.peekPinnedPageLinks)),
         ]),
+        Settings.Group(title: "Pages", footer: nil, rows: pages),
         // On localhost pages, which folder serves them.
         Settings.Group(title: "Pages from this Mac", footer: nil, rows: [
           Settings.Row(title: "Show the project behind local pages",
                            subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
                            control: pref(.localProjects)),
           Settings.Row(title: "Keep dev servers running when Dew quits",
-                           subtitle: "Servers Dew starts stop when Dew quits, unless this is on.",
+                           subtitle: "Applies only to servers Dew started.",
                            control: pref(.localProjectsKeepServers)),
         ]),
       ]
-      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`PinnedSection`).
-      guard ctx.boolPreference(.classicSidebar) else { return groups }
-      groups.append(
-        Settings.Group(title: "Pages", footer: nil, rows: [
-          Settings.Row(title: "Keep pinned pages on top", subtitle: "Pinned pages stay at the top of their workspace.",
-                           control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
-                                            get: { ctx.boolPreference(.orderedPinnedTabList) }, set: { on in
-                                              if on {
-                                                // Over Settings, which stays open on this tab (it closed for good when the alert
-                                                // replaced it).
-                                                let alert = AlertCatalogue.pinnedAtTheTop(context: ctx)
-                                                if let sheets = PreferencesView.sheets(for: env) {
-                                                  sheets.ask("lockedAtTheTop", alert) { page?.reload() }
-                                                } else {
-                                                  env.modals.present(.sensitiveOperation(alert))
-                                                }
-                                              } else {
-                                                ctx.setBoolPreference(.orderedPinnedTabList, false)
-                                              }
-                                            })),
-        ]))
-      return groups
     }
     page = built
     return built
   }
-
-
-
 }
 
 /// What Pages & Links' "Always open in" reads as it's made (`LinkRulesView`): its rules, the workspaces they can name,

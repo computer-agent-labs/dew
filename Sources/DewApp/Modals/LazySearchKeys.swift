@@ -14,6 +14,21 @@ final class BarKeycap {
   /// How tall the key's side shows under its top: the travel a press takes up.
   static let travel: CGFloat = 2
 
+  /// A key's size: the bar's (`standard`), or half again as big (`large`, Settings › Shortcuts' keys). Only the key's size, its
+  /// corner (28 % of its height), its glyph and the gap between keys grow; its lines stay as thin (the 0.5 pt rim, the
+  /// 2 pt side, the emboss's light and shadow: design rule G15).
+  struct Metrics: Equatable {
+    var minWidth: CGFloat
+    var minHeight: CGFloat
+    var pad: CGFloat
+    var radius: CGFloat
+    var symbolSize: CGFloat
+    var textSize: CGFloat
+    var gap: CGFloat
+    static let standard = Metrics(minWidth: 20, minHeight: 18, pad: 5, radius: 5, symbolSize: 10, textSize: 11, gap: 4)
+    static let large = Metrics(minWidth: 30, minHeight: 27, pad: 8, radius: 8, symbolSize: 15, textSize: 16, gap: 6)
+  }
+
   let layer = StillLayer()
   private let side = StillLayer()
   private let top = StillLayer()
@@ -44,18 +59,19 @@ final class BarKeycap {
     var text: String
     var ink: String
     var scale: CGFloat
+    var size: CGFloat
   }
 
   private static var texts: [TextKey: (image: CGImage, size: CGSize)] = [:]
 
-  /// A word or character key (`KeyGlyph.Face.text`, already upper-cased): 11 pt rounded medium.
-  static func text(_ string: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+  /// A word or character key (`KeyGlyph.Face.text`, already upper-cased): 11 pt rounded medium (the metrics' size).
+  static func text(_ string: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat, size: CGFloat = 11) -> (image: CGImage, size: CGSize)? {
     guard !string.isEmpty else { return nil }
     let rgba = ink.rgba(for: appearance)
-    let key = TextKey(text: string, ink: "\(rgba)", scale: scale)
+    let key = TextKey(text: string, ink: "\(rgba)", scale: scale, size: size)
     if let cached = texts[key] { return cached }
-    let base = NSFont.systemFont(ofSize: 11, weight: .medium)
-    let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 11) ?? base
+    let base = NSFont.systemFont(ofSize: size, weight: .medium)
+    let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size) ?? base
     let attributed = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: ink])
     let measured = attributed.size()
     let size = CGSize(width: ceil(measured.width), height: ceil(measured.height))
@@ -65,45 +81,48 @@ final class BarKeycap {
   }
 
   /// Draws the key and sizes `layer` (its bounds; the caller places it). A change of `pressed` springs.
-  func update(_ token: String, emphasized: Bool, pressed: Bool, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) {
+  func update(_ token: String, emphasized: Bool, pressed: Bool, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
+              metrics: Metrics = .standard) {
     let dark = ColorMath.isDark(appearance)
+    let m = metrics
     let ink: NSColor = emphasized ? NSColor.labelColor.opacity(0.85) : .secondaryLabelColor
     var content = CGSize.zero
     glyph.contents = nil
     // The shared key table (`KeyGlyph`), as `BarKeycap.face`.
     switch KeyGlyph.face(for: token) {
     case .symbol(let name):
-      if let image = SymbolImages.image(name, pointSize: 10, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
+      if let image = SymbolImages.image(name, pointSize: m.symbolSize, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
         image.apply(to: glyph)
         content = image.size
       }
     case .text(let string):
-      if let drawn = Self.text(string, ink: ink, appearance: appearance, scale: scale) {
+      if let drawn = Self.text(string, ink: ink, appearance: appearance, scale: scale, size: m.textSize) {
         glyph.contents = drawn.image
         glyph.contentsScale = scale
         content = drawn.size
       }
     }
-    // `.padding(.horizontal, 5).frame(minWidth: 20, minHeight: 18)`.
-    let box = CGSize(width: max(20, content.width + 10), height: max(18, content.height))
+    // `.padding(.horizontal, 5).frame(minWidth: 20, minHeight: 18)` (half again, large).
+    let box = CGSize(width: max(m.minWidth, content.width + m.pad * 2), height: max(m.minHeight, content.height))
     size = CGSize(width: box.width, height: box.height + Self.travel)
     layer.bounds = CGRect(origin: .zero, size: size)
     // The side, the whole key's size.
-    Shapes.fill(side, layer.bounds, radius: 5.5)
+    Shapes.fill(side, layer.bounds, radius: m.radius + 0.5)
     side.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
     // The top, on it (moved by its transform when pressed).
     top.bounds = CGRect(origin: .zero, size: box)
     top.position = CGPoint(x: box.width / 2, y: box.height / 2)
     let topRect = top.bounds
     glass.frame = topRect
+    glass.cornerRadius = m.radius
     glass.colors = [NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor, NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor]
-    Shapes.fill(tintFill, topRect, radius: 5)
+    Shapes.fill(tintFill, topRect, radius: m.radius)
     // Tinted: the colour through the glass (kept while it fades out).
     if let tint { tintFill.backgroundColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
     rim.frame = topRect
-    rim.path = Shapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: 4.75)
+    rim.path = Shapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: m.radius - 0.25)
     rim.strokeColor = NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance)
-    emboss.update(rect: topRect, cornerRadius: 5, dark: dark, isOn: true)
+    emboss.update(rect: topRect, cornerRadius: m.radius, dark: dark, isOn: true)
     glyph.frame = CGRect(x: (box.width - content.width) / 2, y: (box.height - content.height) / 2, width: content.width, height: content.height)
     // `.animationWrapper(.spring(response: 0.22, dampingFraction: 0.82), value: pressed)`.
     let animation: Animation? = shownPressed.map { $0 != pressed } == true ? AnimationPolicy.app(.spring(response: 0.22, dampingFraction: 0.82)) : nil
@@ -129,8 +148,10 @@ final class BarKeys {
   private var stripPressed: [Bool]?
   private(set) var size = CGSize.zero
 
-  func update(_ tokens: [String], emphasized: Bool, pressed: Set<String> = [], tint: NSColor? = nil, appearance: NSAppearance, scale: CGFloat) {
-    if CommandBarKeys.drawn {
+  func update(_ tokens: [String], emphasized: Bool, pressed: Set<String> = [], tint: NSColor? = nil, appearance: NSAppearance, scale: CGFloat,
+              metrics: BarKeycap.Metrics = .standard) {
+    // The one-pass strip draws the bar's size only: larger keys are a cap each.
+    if CommandBarKeys.drawn, metrics == .standard {
       for key in keys { key.layer.removeFromSuperlayer() }
       keys.removeAll()
       updateDrawn(tokens, emphasized: emphasized, pressed: pressed, tint: tint, appearance: appearance, scale: scale)
@@ -148,16 +169,16 @@ final class BarKeys {
     while keys.count > tokens.count { keys.removeLast().layer.removeFromSuperlayer() }
     for (key, token) in zip(keys, tokens) {
       let down = pressed.contains(token)
-      key.update(token, emphasized: emphasized, pressed: down, tint: down ? tint : nil, appearance: appearance, scale: scale)
+      key.update(token, emphasized: emphasized, pressed: down, tint: down ? tint : nil, appearance: appearance, scale: scale, metrics: metrics)
     }
     let height = keys.map { $0.size.height }.max() ?? 0
     var x: CGFloat = 0
     for key in keys {
       // Centred in the row (HStack's centre alignment).
       key.layer.position = CGPoint(x: x + key.size.width / 2, y: height / 2)
-      x += key.size.width + 4
+      x += key.size.width + metrics.gap
     }
-    size = CGSize(width: max(0, x - 4), height: height)
+    size = CGSize(width: max(0, x - metrics.gap), height: height)
     layer.bounds = CGRect(origin: .zero, size: size)
   }
 

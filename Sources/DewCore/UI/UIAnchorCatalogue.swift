@@ -102,29 +102,30 @@ extension UIAnchors {
     "downloads-folder": SettingPlace("Save downloads to", .general),
     "quit-protection": SettingPlace("Ask before quitting", .general),
     "tips": SettingPlace("Tips and shortcut hints", .general),
-    "reduce-hints": SettingPlace("Reduce informational hints", .general),
-    "page-previews": SettingPlace("Page previews", .general),
+    "reduce-hints": SettingPlace("Fewer hints", .general),
+    "page-previews": SettingPlace("Page previews", .pagesAndLinks),
     "suggestions": SettingPlace("Suggestions", .general),
     "usage-stats": SettingPlace("Share usage stats", .general),
     "nightly-updates": SettingPlace("Nightly updates", .general, shownWhen: "in copies of Dew that update themselves"),
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
-    "theme": SettingPlace("Theme", .general),
-    "app-icon": SettingPlace("App icon", .general),
-    "animations": SettingPlace("Animations", .general),
-    "always-show-top-bar": SettingPlace("Always show the top bar", .general),
-    "sidebar-position": SettingPlace("Sidebar position", .general),
-    "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
+    "theme": SettingPlace("Theme", .appearance),
+    "app-icon": SettingPlace("App icon", .appearance),
+    "animations": SettingPlace("Animations", .appearance),
+    "always-show-top-bar": SettingPlace("Always show the top bar", .appearance),
+    "sidebar-position": SettingPlace("Sidebar position", .appearance),
+    "url-in-title-bar": SettingPlace("Website name in the top bar", .appearance),
+    "mission-control-labels": SettingPlace("Label windows in Mission Control", .appearance),
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-favorite-links": SettingPlace("Peek links from favorites", .pagesAndLinks),
     "peek-pinned-page-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "local-projects": SettingPlace("Show the project behind local pages", .pagesAndLinks),
     "local-projects-keep-servers": SettingPlace("Keep dev servers running when Dew quits", .pagesAndLinks),
-    "pinned-pages-first": SettingPlace("Keep pinned pages on top", .pagesAndLinks, shownWhen: "with \(Preferences.classicSidebarTitle()) on"),
+    "pinned-pages-first": SettingPlace("Keep pinned pages on top", .advanced, shownWhen: "with \(Preferences.classicSidebarTitle()) on"),
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
-    "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .websiteSettings(.settings)),
+    "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
@@ -139,14 +140,14 @@ extension UIAnchors {
     "fade-unloaded-icons": SettingPlace("Fade icons of unloaded pages", .advanced),
     "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
     "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
-    "preload-top-sites": SettingPlace("Preload top sites while typing", .advanced),
+    "preload-top-sites": SettingPlace("Preload top sites while typing", .general),
     "classic-sidebar": SettingPlace(Preferences.classicSidebarTitle(), .advanced, shownWhen: "for the accounts in its test cohort"),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
     "developer-mode": SettingPlace("Developer mode", .advanced, shownWhen: "in a dev build, or for testers"),
-    "ai": SettingPlace("AI", .dewAgent),
-    "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
-    "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),
-    "command-line": SettingPlace("Allow agents", PreferencesCategory.agentAccessHost),
+    "ai": SettingPlace("Use AI", .dewAgent),
+    "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "in Page features, with AI and Reword and translate on"),
+    "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "in Page features, with AI and Tidy pages on"),
+    "command-line": SettingPlace(AgentSwitchText.title, PreferencesCategory.agentAccessHost),
     "continue-agents": SettingPlace("Continue agents after restarts", .dewAgent),
   ]
 
@@ -154,7 +155,7 @@ extension UIAnchors {
   public static func place(for setting: DewSetting) -> SettingPlace? {
     if let place = settingPlaces[setting.key] { return place }
     guard let feature = AIFeature.synced.first(where: { $0.settingKey == setting.key }) else { return nil }
-    return SettingPlace(feature.title, .dewAgent, shownWhen: "with AI on")
+    return SettingPlace(feature.title, .dewAgent, shownWhen: feature.group == .dewAgent ? "with AI on" : "in Page features, with AI on")
   }
 
   /// Whether the setting `key` is changed in the Settings window, so Help's Show me where can open it there: not Expert
@@ -186,23 +187,34 @@ extension UIAnchors {
   /// Settings with no control of their own to point at, and where they're changed instead, in the person's words:
   /// Dew Agent says it as it is (`whereToChange`), so no ids, keys or tools.
   public static let settingsWithoutAnchor: [String: String] = [
-    "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
+    "theme-colors": "Settings › Appearance › Theme › Personal, in the picker Personal opens",
     // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
     "site-search": "Settings › General › Site Search",
     "site-search-built-in": "Settings › General › Site Search, under Built in",
-    // Its row (Settings › Appearance › Window) lands with the Settings layout branch, which then gives it a place in
-    // `settingPlaces` and takes this line out.
-    "mission-control-labels": "Dew Agent, for now (its Settings row is coming)",
   ]
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).
   /// While the sheet is closed, a guide's step on the control points at that row, as Set waypoints… stands for the
   /// waypoints; the person opens the sheet, and the step moves to the control. Being shown (`shown(<anchor>)`) is still
   /// the control's own.
-  public static let openedFrom: [String: String] = [
-    "preferences.find.auto-sites": "preferences.find.auto-mode",
-    "preferences.find.auto-sign-ins": "preferences.find.auto-mode",
-  ]
+  public static let openedFrom: [String: String] = {
+    var map = [
+      "preferences.find.auto-sites": "preferences.find.auto-mode",
+      "preferences.find.auto-sign-ins": "preferences.find.auto-mode",
+      // Settings › AI's sheets (2026-12-03): Page features (Browsing's row), Hindsight's and Connected agents' (Manage on
+      // their switches).
+      "settings.translation-language": "preferences.find.page-features",
+      "settings.tidy-instructions": "preferences.find.page-features",
+      "preferences.find.never-translate": "preferences.find.page-features",
+      "preferences.find.hindsight-keep": "preferences.find.hindsight",
+      "preferences.find.hindsight-export": "preferences.find.hindsight",
+      "preferences.find.hindsight-skips": "preferences.find.hindsight",
+      "preferences.find.dew-command": "settings.command-line",
+      "preferences.find.mcp-server": "settings.command-line",
+    ]
+    for feature in AIFeature.pageFeatures { map["settings.\(feature.settingKey)"] = "preferences.find.page-features" }
+    return map
+  }()
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }
 

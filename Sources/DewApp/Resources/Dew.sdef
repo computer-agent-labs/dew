@@ -193,7 +193,7 @@
       <direct-parameter description="The tab to stop." type="specifier"/>
     </command>
 
-    <command name="execute" code="CrSuExJa" description="Run JavaScript in a page and return its result (a promise&apos;s, once it settles); in several pages (every tab of window 1), a list of their results. As agents are: only with Settings › AI › Allow agents on, and Dew asks you once per site whether the app running the script may read and control it.">
+    <command name="execute" code="CrSuExJa" description="Run JavaScript in a page and return its result (a promise&apos;s, once it settles); in several pages (every tab of window 1), a list of their results. As agents are: only with Settings › AI › Let agents control Dew on, and Dew asks you once per site whether the app running the script may read and control it.">
       <cocoa class="DewExecuteScriptCommand"/>
       <direct-parameter description="The tab, or tabs, to run it in." type="specifier"/>
       <parameter name="javascript" code="JvSc" description="The JavaScript to run." type="text">
@@ -315,7 +315,7 @@
       <direct-parameter description="The workspace to show." type="specifier"/>
     </command>
 
-    <command name="dew" code="DwSuDewC" description="Run a dew command, as the dew command line tool does, and return what it prints: dew {&quot;tabs&quot;, &quot;--all&quot;}, or dew &quot;tabs --all&quot;. As the tool is: only with Settings › AI › Allow agents on, and what reads or controls a page asks you once per site.">
+    <command name="dew" code="DwSuDewC" description="Run a dew command, as the dew command line tool does, and return what it prints: dew {&quot;tabs&quot;, &quot;--all&quot;}, or dew &quot;tabs --all&quot;. As the tool is: only with Settings › AI › Let agents control Dew on, and what reads or controls a page asks you once per site.">
       <cocoa class="DewToolScriptCommand"/>
       <direct-parameter description="The command and its words, as a list of text, or one text split as a shell would. --json asks for JSON." type="any"/>
       <result description="What it printed." type="text"/>

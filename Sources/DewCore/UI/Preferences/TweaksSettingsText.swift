@@ -6,8 +6,8 @@ public enum TweaksSettingsText {
   /// The grey line above the list: what to do, and why nothing runs when that's so.
   public static func intro(off: Bool, held: Bool) -> String {
     if held && !off { return "Dew opened with ⌥ held, so tweaks are off until you turn them back on." }
-    if off { return "All tweaks are off. Turn them back on below." }
-    return "Ask Dew for a tweak. Switch one off, or pick some to remove them."
+    if off { return "All tweaks are off." }
+    return "Ask Dew for a tweak. Switch one off, or pick some to remove."
   }
 
   /// A row's subtitle: its kind, where it applies, and what keeps it from running when it's on.

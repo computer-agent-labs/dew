@@ -19,7 +19,7 @@ public enum AnalyticsDisclosure {
   /// What's sent, in the order shown.
   public static let sent: [Group] = [
     Group(symbol: "hand.tap", title: "Features you use", detail: "what you use, not how",
-          sentence: "Which parts of Dew you use, like side pages, Peek or folders. Not how you use them, and never what's on your pages.", events: [
+          sentence: "Which parts of Dew you use, like Side Pages, Peek or folders. Never how you use them or what's on your pages.", events: [
       "command_used", "lazy_search_used", "page_created", "page_closed", "page_pinned", "page_unpinned", "page_moved_to_workspace",
       "split_view_opened", "mini_window_opened", "peek_opened", "favorite_added", "favorite_removed", "favorite_opened", "folder_created",
       "folder_marked_done", "workspace_cleaned_up", "focus_mode_changed", "picture_in_picture_used", "download_started",
@@ -47,7 +47,7 @@ public enum AnalyticsDisclosure {
   ]
 
   /// Settings' sheet's line under its title.
-  public static let sheetSubtitle = "What Share usage stats sends the Dew team. Turn it off and nothing is sent."
+  public static let sheetSubtitle = "Turn off Share usage stats and nothing is sent."
 
   /// What's never sent, as one line.
   public static let neverSent = "Never sent: sites, page text, what you type or ask, or the names you give things."

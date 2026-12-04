@@ -142,7 +142,7 @@ final class PixelKitSuites: E2ESuiteProvider {
           await k.scenario("keycapsprefs", "keycaps/settings-shortcuts/window", look)
           await k.scenario("keycapscheatsheet", "keycaps/cheat-sheet/window", look)
           await k.scenario("keycapscommands", "keycaps/command-bar/window", look)
-          await k.modal(.accountPreferences(.general), "controls/settings-look/rest", look, settle: 0.9, scrolledToEnd: true)
+          await k.modal(.accountPreferences(.appearance), "controls/settings-look/rest", look, settle: 0.9, scrolledToEnd: true)
           await k.modal(.accountPreferences(.general), "controls/settings-general/rest", look)
           await k.scenario("main", "palette/window/rest", look, theme: "magic")
           await k.scenario("sidehome", "palette/side-home/rest", look, theme: "magic")

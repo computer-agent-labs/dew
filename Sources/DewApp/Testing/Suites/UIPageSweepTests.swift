@@ -123,7 +123,8 @@ extension UISuites {
       // A site modal can hold a root scroll lock well after initial layout.
       _ = try await ctx.js(page, "document.documentElement.style.overflowX = 'hidden'")
       app.setBoolPreference(.automaticPageWidthFit, true)
-      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      // Settings › Pages & Links › Pages (it was in Websites).
+      env.modals.present(.accountPreferences(.pagesAndLinks))
       try await ctx.waitUntil("the fit switch is visible in Settings", timeout: 5) {
         E2EViewFrames.frame("preferences.toggle.Fit pages that are slightly too wide", in: w) != nil
       }

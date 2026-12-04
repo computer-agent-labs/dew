@@ -153,7 +153,7 @@ final class ShortcutsPage: NSView {
     let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     for part in parts where part !== searchRowView { part.removeFromSuperview() }
     parts = []
-    parts.append(PrefSectionLabel("Options", top: 4))
+    parts.append(PrefSectionLabel("How shortcuts work", top: 4))
     let optionsGroup = SettingsGroupView(app: app, group: options()) { [weak self] in self?.rebuild() }
     self.optionsGroup = optionsGroup
     parts.append(optionsGroup)
@@ -188,22 +188,22 @@ final class ShortcutsPage: NSView {
     let settings = env.settings
     let modes = ShortcutMappingMode.allCases
     let clashes = ShortcutModePreference.allCases
-    var rows = [Settings.Row(title: "Shortcut style", subtitle: "Modern is easy to learn and friendly to single keys.",
+    var rows = [Settings.Row(title: "Shortcut style",
                                  control: .picker(id: "Preferred Shortcut System", titles: modes.map(\.title),
                                                   selected: { modes.firstIndex(of: settings.settings.shortcutMappingMode) ?? 0 },
                                                   pick: { [env] in env.setMappingMode(modes[$0]) }))]
     if settings.settings.shortcutMappingMode == .classic {
-      rows.append(Settings.Row(title: "Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.",
+      rows.append(Settings.Row(title: "Single-key shortcuts",
                                    control: .toggle(id: "Allow single key shortcuts", disabled: false, disabledValue: false,
                                                     get: { settings.settings.enableSingleKeyShortcuts },
                                                     set: { settings.settings.enableSingleKeyShortcuts = $0 })))
     }
     let keys = store.searchFromAnyAppKeys.map { " with \(store.glyphs(for: $0))" } ?? ""
     rows.append(Settings.Row(title: "Search from anywhere\(keys)",
-                                 subtitle: "From other apps: the search shows over the app in front; what you pick opens in a mini-window.",
+                                 subtitle: "What you pick opens in a mini-window.",
                                  control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.searchFromAnyApp },
                                                   set: { settings.settings.searchFromAnyApp = $0 })))
-    rows.append(Settings.Row(title: "One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
+    rows.append(Settings.Row(title: "One shortcut enters and leaves Focus mode",
                                  control: .toggle(id: "Enter and Leave Focus mode with the same shortcut", disabled: false, disabledValue: false,
                                                   get: { settings.settings.mergeEnterAndExitFocusMode },
                                                   set: { settings.settings.mergeEnterAndExitFocusMode = $0 })))
@@ -321,9 +321,9 @@ final class ShortcutsPage: NSView {
     fade.frame = scroll.bounds
     let h = max(1, listHeight)
     fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
-    // A legacy scroller (a Mac with a mouse) keeps its width to the right of the rows even where none is drawn: the
-    // rows end 15 pt short of the page's edge there (19 Nov, Settings › Shortcuts' key caps).
-    let width = bounds.width - (NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
+    // The rows reach the page's edge, as every other page's cards: the scroller is an overlay (`scrollerStyle`) in the
+    // 14 pt past it, so a Mac with a mouse no longer ends them 15 pt short.
+    let width = bounds.width
     var y: CGFloat = 0
     for (k, part) in parts.enumerated() {
       let ph: CGFloat
@@ -366,7 +366,8 @@ final class ShortcutsPage: NSView {
 /// each change to it.
 @MainActor
 final class ShortcutCard: NSView {
-  static let rowHeight: CGFloat = 44
+  /// A command's row: its keys half again the bar's size (`KeyBox`, 37 pt with their room) and 5 pt over and under.
+  static let rowHeight: CGFloat = 48
   let commands: [PaletteCommand]
   private let make: (PaletteCommand) -> ShortcutRemapRow
   /// The rows made so far, by place.
@@ -463,7 +464,7 @@ final class PrefSectionLabel: NSView {
 
   override func layout() {
     super.layout()
-    label.textColor = Settings.secondaryText
+    label.textColor = Settings.groupLabelText
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: 14 - 2, y: top, width: s.width, height: s.height)
   }
@@ -858,7 +859,8 @@ final class BasicButton: NSView {
   }
 }
 
-/// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box; hovered or while it
+/// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box, "or" between two (either
+/// shortcut runs it, not both in turn); hovered or while it
 /// records, "Revert to Default" (when changed) and a remove ✕ before each key; a clash's warning sign before the name
 /// (medium when changed or clashing). Right-click: Duplicate.
 ///
@@ -880,6 +882,8 @@ final class ShortcutRemapRow: NSView {
   private var clashTip: ToolTip?
   private let revert = BasicButton(title: "Revert to Default", font: Settings.subtitleFont)
   private var boxes: [KeyBox] = []
+  /// "or" between two boxes: `ors[k]` sits between box k and box k + 1.
+  private var ors: [Label] = []
   private var removes: [BasicButton?] = []
   private var removeTips: [ToolTip] = []
   /// The title's reveal (`dewToolTipReveal`), made on the row's first hover.
@@ -943,6 +947,14 @@ final class ShortcutRemapRow: NSView {
       } else {
         removes.append(nil)
       }
+    }
+    // Subtitle font in the secondary colour, as the row's other quiet words.
+    ors = boxes.dropFirst().map { _ in
+      let or = Label(labelWithString: "or")
+      or.font = Settings.subtitleFont
+      or.textColor = Settings.secondaryText
+      addSubview(or)
+      return or
     }
   }
 
@@ -1013,7 +1025,8 @@ final class ShortcutRemapRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let conflicted = boxes.contains { isConflicting($0.shortcut) }
     let active = self.active
-    // From the end: the boxes (each with its ✕ 3 pt before it while hovered), 8 pt apart.
+    // From the end: the boxes (each with its ✕ 3 pt before it while hovered), "or" 6 pt from the boxes on each side of
+    // it; 8 pt before the first box.
     var end = bounds.width - 14
     for (k, box) in boxes.enumerated().reversed() {
       let bs = box.fittingSize
@@ -1027,7 +1040,15 @@ final class ShortcutRemapRow: NSView {
           end = remove.frame.minX
         }
       }
-      end -= 8
+      if k > 0 {
+        let or = ors[k - 1]
+        let os = or.intrinsicContentSize
+        // 1 pt up from the box's middle: its letters have no ascenders, so they sit low in the line's box.
+        or.frame = CGRect(x: end - 6 - os.width, y: ((bounds.height - os.height) / 2).rounded() - 1, width: os.width, height: os.height)
+        end = or.frame.minX - 6
+      } else {
+        end -= 8
+      }
     }
     revert.isHidden = !(active && !isDefault)
     if !revert.isHidden {
@@ -1077,10 +1098,10 @@ final class ShortcutRemapRow: NSView {
     return Menus.menu([.button("Duplicate") { [weak self] in self?.env?.keyboard.recording = (id, nil) }])
   }
 
-  /// One shortcut's keys in a box you click to record new keys (empty: an unassigned slot): the glass keycaps of Lazy
-  /// Search (`BarKeys`, emphasized), 26 pt high, at least
-  /// 28 wide, 4 pt in, r6; the accent at 30 % while recording, 15 % while the row is hovered, else primary at 7 %; a clash
-  /// outlined in the alert red at 70 %.
+  /// One shortcut's keys, a place you click to record new keys: the glass keycaps of Lazy Search half again as big
+  /// (`BarKeys`, emphasized, `.large`: 27 pt keys), nothing behind them, 4 pt of room round them. While recording, the
+  /// keys are held down in the accent; an empty slot (no keys yet) is an add slot's dashed outline (design rule G8); a
+  /// clash is outlined in the alert red at 70 %, r10 round the keys' r8.
   @MainActor
   final class KeyBox: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
@@ -1100,7 +1121,13 @@ final class ShortcutRemapRow: NSView {
     /// The reason's tooltip, on an off key only.
     private var offTip: ToolTip?
     /// The accent as the page last read it (`recolour`: a new one recolours the box where it is).
-    var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
+    var accent: NSColor {
+      didSet {
+        guard accent != oldValue else { return }
+        if drawnRecording { redraw() }  // the held keys' tint
+        needsLayout = true
+      }
+    }
     /// The appearance and scale the keys were last drawn for (drawn when those change, not in layout).
     private var drawnFor: (appearance: NSAppearance.Name, scale: CGFloat)?
 
@@ -1112,10 +1139,8 @@ final class ShortcutRemapRow: NSView {
       self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.cornerRadius = 6
-      layer?.cornerCurve = .continuous
+      layer?.masksToBounds = false
       edge.fillColor = nil
-      edge.lineWidth = 1
       layer?.addSublayer(edge)
       layer?.addSublayer(glassKeys.layer)
       // Its keys read as `KeycapText` says them ("shift command K"), not as anonymous pictures.
@@ -1146,9 +1171,16 @@ final class ShortcutRemapRow: NSView {
     private func redraw() {
       let scale = window?.backingScaleFactor ?? 2
       let appearance = effectiveAppearance
+      let keys = shortcut == nil ? [] : ShortcutModifiers.menuOrdered(keycaps)
+      // Recording: every key held down, in the accent (the keys being replaced).
+      let recording = row?.isRecording(shortcut) == true
       drawnFor = (appearance.name, scale)
-      glassKeys.update(shortcut == nil ? [] : ShortcutModifiers.menuOrdered(keycaps), emphasized: true, appearance: appearance, scale: scale)
+      drawnRecording = recording
+      glassKeys.update(keys, emphasized: true, pressed: recording ? Set(keys) : [], tint: recording ? accent : nil, appearance: appearance,
+                       scale: scale, metrics: .large)
     }
+    /// Whether the keys were last drawn held down (recording).
+    private var drawnRecording = false
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -1161,20 +1193,29 @@ final class ShortcutRemapRow: NSView {
       needsLayout = true
     }
 
+    /// A large key's height, its side included (`BarKeycap.Metrics.large`), and the room round the keys.
+    static let keysHeight = BarKeycap.Metrics.large.minHeight + BarKeycap.travel
+    static let room: CGFloat = 4
+
     override var fittingSize: NSSize {
-      NSSize(width: max(28, drawn().width + 8), height: 26)
+      NSSize(width: max(BarKeycap.Metrics.large.minWidth, drawn().width) + Self.room * 2, height: Self.keysHeight + Self.room * 2)
     }
 
     override func layout() {
       super.layout()
       guard let row else { return }
       let appearance = effectiveAppearance
-      let fill = row.isRecording(shortcut) ? accent.opacity(0.3) : row.active ? accent.opacity(off ? 0.08 : 0.15)
-        : NSColor.labelColor.opacity(off ? 0.035 : 0.07)
-      layer?.backgroundColor = fill.cgColor(in: appearance)
+      if drawnRecording != row.isRecording(shortcut) { redraw() }
+      // No box behind the keys: only a clash's red outline, or an empty slot's dashed one (accent while recording).
       edge.frame = bounds
-      edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5)
-      edge.strokeColor = (row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear).cgColor(in: appearance)
+      let empty = shortcut == nil
+      edge.path = Shapes.continuous(bounds.insetBy(dx: empty ? 1 : 0.5, dy: empty ? 1 : 0.5), radius: BarKeycap.Metrics.large.radius + Self.room / 2)
+      edge.lineWidth = empty ? 2 : 1
+      edge.lineDashPattern = empty ? [4, 6] : nil
+      edge.lineCap = .round
+      let edgeColor: NSColor = empty ? (row.isRecording(shortcut) ? accent : NSColor.labelColor.opacity(0.25))
+        : row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear
+      edge.strokeColor = edgeColor.cgColor(in: appearance)
       let spoken = shortcut == nil ? "" : Keycap.spokenKeys(keycaps) + (off ? ", off" : "")
       // (An empty slot isn't a stop for VoiceOver.)
       setAccessibilityElement(!spoken.isEmpty)
@@ -1307,7 +1348,7 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
       label.font = .systemFont(ofSize: NSFont.systemFontSize)
       addSubview(label)
       layer?.addSublayer(heldKeys.layer)
-      refusal.font = .systemFont(ofSize: 11)
+      refusal.font = Settings.subtitleFont
       AccessibilityFixes.setIdentifier("preferences.shortcuts.refused", on: refusal)
       addSubview(refusal)
       layer?.addSublayer(refusalIcon)

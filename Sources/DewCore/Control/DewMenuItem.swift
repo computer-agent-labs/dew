@@ -24,6 +24,12 @@ public struct DewMenuItem {
   public var enabled = true
   public var role: DewMenuRole?
   public var kind: Kind
+  /// A colour choice's colour: in a row of swatches (`swatches`) the item is a dot of it; its title names it to VoiceOver,
+  /// in its tooltip and to `dew ui`.
+  public var swatch: NSColor?
+  /// A section drawn as one row of colour dots (`swatches`), Finder's tags row; lists that don't draw dots show its items
+  /// by name.
+  public var isSwatchRow = false
 
   public static func button(_ title: String, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
                             enabled: Bool = true, role: DewMenuRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {
@@ -40,6 +46,20 @@ public struct DewMenuItem {
   }
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
+
+  /// A colour choice for a row of swatches: its name, its colour, ticked when it's the one now.
+  public static func swatch(_ title: String, color: NSColor, checked: Bool, action: @escaping @MainActor () -> Void) -> DewMenuItem {
+    var item = DewMenuItem.button(title, checked: checked, action: action)
+    item.swatch = color
+    return item
+  }
+
+  /// A row of colour dots (`swatch` items), titled for VoiceOver and `dew ui`.
+  public static func swatches(_ title: String, _ items: [DewMenuItem]) -> DewMenuItem {
+    var item = DewMenuItem(title: title, kind: .section(items))
+    item.isSwatchRow = true
+    return item
+  }
 
   /// A card's split button's ⌄ list, as the needs-you card's (every card's ⌄ the same): the button's own answer first,
   /// ticked, running the button's action, then a line, then its other answers (`more`). A list that already starts with a

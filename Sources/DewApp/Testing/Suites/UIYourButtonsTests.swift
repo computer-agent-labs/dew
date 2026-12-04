@@ -258,8 +258,8 @@ extension UISuites {
       E2EInput.pressNow(.escape, in: w)
       try await ctx.waitUntil("Esc ended it", timeout: 3) { !app.buttonEditing.isEditing }
       ctx.expect(!layout().isStandard, "Esc kept the changes")
-      env.modals.present(.accountPreferences(.general))
-      let edit = try await ctx.visibleControl("preferences.button.editButtons", in: w, "Customize Buttons", scrollingIn: "preferences.general.list")
+      env.modals.present(.accountPreferences(.appearance))
+      let edit = try await ctx.visibleControl("preferences.button.editButtons", in: w, "Customize Buttons", scrollingIn: "preferences.appearance.list")
       await E2EInput.click(at: NSPoint(x: edit.midX, y: edit.midY), in: w)
       try await ctx.waitUntil("Settings closed, customizing", timeout: 3) { env.modals.modal == nil && app.buttonEditing.isEditing }
       await ctx.sleep(0.5)  // the panel slides in from above the window
@@ -2163,8 +2163,8 @@ extension UISuites {
 
       // Dew's own: Buttons alone.
       app.preferences.buttonLayout = .standard
-      env.modals.present(.accountPreferences(.general))
-      try await ctx.waitUntil("Settings › General's Buttons", timeout: 5) { shows("preferences.button.editButtons") }
+      env.modals.present(.accountPreferences(.appearance))
+      try await ctx.waitUntil("Settings › Appearance's Buttons", timeout: 5) { shows("preferences.button.editButtons") }
       ctx.expect(!shows(resetButtons) && !shows(resetIcons), "Dew's own: no resets")
 
       // Changed where only Dew Agent and `dew buttons` reach: a page row's part, the bottom row, an icon.
@@ -2234,8 +2234,8 @@ extension UISuites {
       changed.setIcon(.emoji("🚀"), for: .newPage)
       changed.setIcon(.symbol("flame.fill"), for: .pinMainPage)
       app.preferences.buttonLayout = changed
-      env.modals.present(.accountPreferences(.general))
-      try await ctx.waitUntil("Settings › General's Buttons", timeout: 5) { SettingsStills.view("preferences.button.editButtons", in: w) != nil }
+      env.modals.present(.accountPreferences(.appearance))
+      try await ctx.waitUntil("Settings › Appearance's Buttons", timeout: 5) { SettingsStills.view("preferences.button.editButtons", in: w) != nil }
       try await PageRowStills.both(ctx, w, "settings-buttons-resets") {
         SettingsStills.reveal("preferences.button.editButtons", in: w, below: 150)
         await ctx.sleep(0.4)

@@ -242,13 +242,15 @@ extension UISuites {
 
       try await search("how tidy", for: "settings.tidy-instructions")
       try await ctx.waitUntil("AI is shown", timeout: 3) { env.modals.shownPreferencesCategory == .dewAgent }
-      try await expectMarked("settings.tidy-instructions", "How Tidy sorts' row")
-      ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row's Edit opens it")
+      // How Tidy sorts is in Page features' sheet: the jump marks Page features' row, which opens it.
+      try await expectMarked("preferences.find.page-features", "Page features' row")
+      ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row opens it")
       await ctx.sleep(0.4)
       ctx.capture(w, "settings-search/4-jump-tidy-row")
 
-      try await search("folders", for: "preferences.find.dew-agent-folders")
-      try await expectMarked("preferences.find.dew-agent-folders", "the Folders row")
+      // Folders are behind Use your files' Manage: "folders" finds that switch's row.
+      try await search("folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
+      try await expectMarked("preferences.find.ai-\(AIFeature.files.rawValue)", "Use your files' row")
       ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row's Manage opens it")
       await ctx.sleep(0.4)
       ctx.capture(w, "settings-search/5-jump-folders-row")
@@ -258,9 +260,11 @@ extension UISuites {
       try await expectMarked("preferences.find.auto-mode", "Auto mode's row")
       ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: Configure opens it")
 
-      ai.set(.files, on: false)
-      try await search("folders", for: "preferences.find.dew-agent-folders")
-      try await expectMarked("preferences.find.ai-\(AIFeature.files.rawValue)", "Use your files' switch")
+      // Ask Dew off hides the switches nested under it: the jump lands on Ask Dew's.
+      ai.set(.chat, on: false)
+      ctx.onCleanup { ai.set(.chat, on: true) }
+      try await search("folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
+      try await expectMarked("settings.\(AIFeature.chat.settingKey)", "Ask Dew's switch")
     }
   }
 }

@@ -123,7 +123,7 @@ public enum DewSettings {
     // General
     // Without it, "dark mode" finds only Change color scheme, a command the person runs, so Dew Agent tells them to run it
     // instead of offering this on a card.
-    DewSetting("theme", section: "General", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
+    DewSetting("theme", section: "Appearance", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
                keywords: "dark mode light night appearance colours colors",
                get: { $0.context.colorScheme.rawValue },
                set: { env, value in
@@ -131,19 +131,19 @@ public enum DewSettings {
                  env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic
                }),
     themeColors,
-    .bool("animations", section: "General", title: "Allow animations", .enableAnimations),
-    .bool("always-show-top-bar", section: "General", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
+    .bool("animations", section: "Appearance", title: "Allow animations", .enableAnimations),
+    .bool("always-show-top-bar", section: "Appearance", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
     // App-wide and this Mac's only: not synced (`syncs`), each window keeping its own width and shown or hidden.
-    DewSetting("sidebar-position", section: "General", title: "Sidebar position",
+    DewSetting("sidebar-position", section: "Appearance", title: "Sidebar position",
                kind: .choice(SidebarPlacement.allCases.map(\.rawValue)),
                keywords: "sidebar side bar left right move page list tabs vertical position layout",
                get: { $0.context.sidebarPlacement.rawValue },
                set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
     appIcon,
-    .bool("url-in-title-bar", section: "General", title: "Show the URL in the title bar", .showUrlInTitleBar),
+    .bool("url-in-title-bar", section: "Appearance", title: "Show the URL in the title bar", .showUrlInTitleBar),
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
     .bool("tips", section: "General", title: "Tips", .enableNudges),
-    .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
+    .bool("page-previews", section: "Pages & Links", title: "Page previews", .pagePreviews),
     // "Dew is here" on Dew's windows in Mission Control (`MissionControlOverlays`). This Mac's only
     // (`LiveSyncRecords.perMacSwitches`), as its Mission Control is. Its row's title, word for word (Settings ›
     // Appearance › Window).
@@ -152,7 +152,7 @@ public enum DewSettings {
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     nightlyUpdates,
-    .bool("pinned-pages-first", section: "General", title: "Keep pinned pages first (with Classic sidebar on)", .orderedPinnedTabList),
+    .bool("pinned-pages-first", section: "Advanced", title: "Keep pinned pages first (with Classic sidebar on)", .orderedPinnedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
                get: { $0.context.downloadsFolder?.path ?? "ask" },
                set: { env, value in
@@ -164,25 +164,25 @@ public enum DewSettings {
                  }
                  env.context.downloadsFolder = URL(fileURLWithPath: path, isDirectory: true)
                }),
-    DewSetting("notifications", section: "General", title: "Notifications from webpages",
+    DewSetting("notifications", section: "Websites", title: "Notifications from webpages",
                kind: .choice(WebNotificationSetting.allCases.map(\.rawValue)),
                get: { $0.context.notificationSetting.rawValue },
                set: { env, value in env.context.notificationSetting = WebNotificationSetting(rawValue: value) ?? .all }),
     // Websites
     // Without it, "Show a link's address when I hover" finds only its command, which the person runs.
-    .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
+    .bool("preview-links", section: "Pages & Links", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     // Here so Dew Agent's Help can find and change it.
-    .bool("fit-wide-pages", section: "Websites", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
+    .bool("fit-wide-pages", section: "Pages & Links", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
           keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
-    .bool("peek-favorite-links", section: "Websites", title: "Peek links from favorites", .peekFavoriteLinks),
-    .bool("peek-pinned-page-links", section: "Websites", title: "Peek links from pinned pages", .peekPinnedPageLinks),
-    .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
+    .bool("peek-favorite-links", section: "Pages & Links", title: "Peek links from favorites", .peekFavoriteLinks),
+    .bool("peek-pinned-page-links", section: "Pages & Links", title: "Peek links from pinned pages", .peekPinnedPageLinks),
+    .bool("local-projects", section: "Pages & Links", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),
-    .bool("local-projects-keep-servers", section: "Websites", title: "Keep dev servers running when Dew quits",
+    .bool("local-projects-keep-servers", section: "Pages & Links", title: "Keep dev servers running when Dew quits",
           .localProjectsKeepServers, keywords: "localhost dev server npm run dev start stop quit"),
     // Pages & Links
     // Here so Dew Agent's Help can change it, not guess Set waypoints… and say it can't change the preview.
@@ -192,7 +192,7 @@ public enum DewSettings {
                get: { env in linkPreviewNames.first { $0.1 == env.context.linkPreviewMode }?.0 ?? "always" },
                set: { env, value in env.context.linkPreviewMode = linkPreviewNames.first { $0.0 == value }?.1 ?? .always }),
     // Search
-    DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with %s)",
+    DewSetting("search-engine", section: "General", title: "Search engine (a name, or a URL with %s)",
                kind: .text,
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
@@ -232,14 +232,14 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     highRefreshRate,
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
-    .bool("preload-top-sites", section: "Advanced", title: "Preload top sites while typing", .preloadTopSites),
+    .bool("preload-top-sites", section: "General", title: "Preload top sites while typing", .preloadTopSites),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the pinned section)", .classicSidebar),
     .bool("per-page-profiles", section: "Advanced", title: "Per-page profiles (a page's menu sets its own profile)", .perPageProfiles),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
     .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows it)", .developerMode),
     // Placed as the build shows it (`agentAccessHost`): on AI, or on Advanced without AI.
-    .bool("command-line", section: PreferencesCategory.agentAccessHost.name, title: "Allow agents", .allowCommandLineControl),
+    .bool("command-line", section: PreferencesCategory.agentAccessHost.name, title: AgentSwitchText.title, .allowCommandLineControl),
     .bool("continue-agents", section: "AI", title: "Continue agents after restarts", .continueAgentsAfterRestarts),
     tidyInstructions,
   ] + aiSwitches
@@ -268,7 +268,7 @@ public enum DewSettings {
   /// card is never offered for JSON that can't be set, and compares as the setting does. A card shows it in words
   /// (`HelpSettingChange.word(_:key:)`); Dew Agent gets the JSON.
   static var themeColors: DewSetting {
-    var setting = DewSetting("theme-colors", section: "General", title: "Personal theme colours", kind: .text,
+    var setting = DewSetting("theme-colors", section: "Appearance", title: "Personal theme colours", kind: .text,
                              keywords: "custom personal colour color hue accent gradient tint",
                              get: { $0.context.customTheme.json },
                              set: { env, value in
@@ -293,7 +293,7 @@ public enum DewSettings {
   /// on the Dock at once as its card's click does (`CommandContext.appIcon`, the app's `AppIconController`). Its id or its
   /// name ("Luna").
   static var appIcon: DewSetting {
-    DewSetting("app-icon", section: "General", title: "App icon", kind: .choice(AppIconChoice.allCases.map(\.rawValue)),
+    DewSetting("app-icon", section: "Appearance", title: "App icon", kind: .choice(AppIconChoice.allCases.map(\.rawValue)),
                keywords: "dock icon logo luna nebula neptune mars moon sun",
                get: { $0.context.appIcon.rawValue },
                set: { env, value in env.context.appIcon = AppIconChoice(rawValue: value) ?? .dew })
@@ -538,6 +538,7 @@ public enum DewSettings {
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
     "preferences.find.buttons": "Dew Agent's buttons tool changes them",
+    "preferences.find.page-features": "a sheet of the six page features' switches, each its own ai- setting",
     "preferences.find.reset-buttons": "Dew Agent's buttons tool resets them",
     "preferences.find.reset-icons": "Dew Agent's buttons tool resets them",
     // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
@@ -547,12 +548,12 @@ public enum DewSettings {
     "preferences.find.apps-without-asking": "which apps' links skip the mini-window is the person's, from the link's own prompt",
     "preferences.find.ad-blocker": "blocking ads and trackers is the person's: a page's text would want it off",
     "preferences.find.website-data": "it deletes websites' cookies and storage",
+    "preferences.find.site-settings": "each site's own settings are a list, on its own sheet",
     // Dew Agent's own permissions and what other agents may do: only the person grants them.
     "preferences.find.auto-mode": "Dew Agent's own permissions",
     "preferences.find.auto-sites": "Dew Agent's own permissions",
     "preferences.find.auto-sign-ins": "Dew Agent's own permissions",
     "preferences.find.coordinate-agents": "Dew Agent's own permissions",
-    "preferences.find.dew-agent-folders": "Dew Agent's own permissions",
     "preferences.find.ai-files": "AI's switches are the person's, as every ai- setting",
     "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
     "preferences.find.dew-command": "what other agents may do in Dew is the person's",
@@ -568,8 +569,8 @@ public enum DewSettings {
     "preferences.find.sign-in": "the account is the person's",
     "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",
-    "preferences.find.reset-account": "the account is the person's",
     "preferences.find.delete-account": "the account is the person's",
+    "preferences.find.reset-account": "the account is the person's, and it deletes what's synced",
     // Plan & usage: money, the person's.
     "preferences.find.buy-credits": "it charges the person's card",
     "preferences.find.auto-top-up": "it charges the person's card on its own",

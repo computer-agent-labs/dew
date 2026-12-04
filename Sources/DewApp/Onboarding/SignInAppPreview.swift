@@ -354,6 +354,14 @@ final class PreviewWindow: NSView {
   private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
   private var dy: CGFloat { row ? 2 : 0 }
   private var columnWidth: CGFloat { Self.columnWidth - dx }
+  /// The sidebar on the right (`SetupPreviewSpec.sidebarOnRight`): the page on the window's left, 8 pt in; the sidebar's
+  /// page column (favorites, title, rows, foot, its toolbar icons) `sx` further right, 9 pt from the page; the workspace
+  /// column on the outer edge, 11 pt in (`wsX`), as the app mirrors it. The stoplights stay top left, over the page.
+  private var right: Bool { spec.sidebarOnRight }
+  private var sx: CGFloat { right ? (row ? 564 : 513) : 0 }
+  private var wsX: CGFloat { right ? SetupPreviewSpec.windowSize.width - 11 - Metrics.workspaceTileSize : 11 }
+  /// Where the page card is: `pageFrame`, or on the window's left with the sidebar on the right.
+  private var pageRect: CGRect { right ? Self.pageFrame.offsetBy(dx: 8 - Self.pageFrame.minX, dy: 0) : Self.pageFrame }
   /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
   private let footBox = ClutterBoxGlyph()
   /// The window's stoplights (`TrafficLightsView`): raspberry, mandarin and fig in the preview's appearance.
@@ -414,7 +422,7 @@ final class PreviewWindow: NSView {
   /// A probe over `rect` (in the page card's area, window points), shown or not.
   private func placeProbe(_ probe: NSView, _ rect: CGRect?, area: CGRect) {
     guard let rect else { probe.isHidden = true; return }
-    let page = Self.pageFrame
+    let page = pageRect
     let r = rect.offsetBy(dx: page.minX + area.minX, dy: page.minY + area.minY)
     probe.frame = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
     probe.isHidden = false
@@ -562,7 +570,7 @@ final class PreviewWindow: NSView {
     let spacing = FavoriteGrid.columnSpacing(columns: 3)
     let height = FavoriteGrid.tileHeight
     let row = index / 3, column = index % 3
-    return CGRect(x: 60 + dx + CGFloat(column) * (width + spacing), y: 45.5 + dy + CGFloat(row) * (height + FavoriteGrid.rowSpacing),
+    return CGRect(x: 60 + dx + sx + CGFloat(column) * (width + spacing), y: 45.5 + dy + CGFloat(row) * (height + FavoriteGrid.rowSpacing),
                   width: width, height: height)
   }
 
@@ -713,17 +721,19 @@ final class PreviewWindow: NSView {
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
     let lightsFrame = CGRect(x: TopBar.stoplightsInset, y: 26 - size / 2, width: 3 * size + 2 * gap, height: size)
     let lights = d.group("lights", in: root, frame: lightsFrame)
+    // With the sidebar on the right they sit over the page's bar, as the app's top bar has them alone there.
+    lights.zPosition = right ? 1 : 0
     targets.append((part: .previewStoplights, layer: lights))
     for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
       d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
     }
-    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [("sidebar.left", 16, lightsFrame.maxX + 17), ("tornado", 15, 237),
-                                                              ("magnifyingglass", 16, 275)]
+    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [(right ? "sidebar.right" : "sidebar.left", 16, lightsFrame.maxX + 17),
+                                                              ("tornado", 15, 237), ("magnifyingglass", 16, 275)]
     if row { tools.remove(at: 1) }
     for (k, tool) in tools.enumerated() {
       // `.signInReveal` on the Group: each icon comes in on its own.
-      let box = d.group("tool.\(k)", in: root, frame: CGRect(x: tool.x, y: 11, width: 30, height: 30))
+      let box = d.group("tool.\(k)", in: root, frame: CGRect(x: tool.x + sx, y: 11, width: 30, height: 30))
       targets.append((part: .previewToolbar, layer: box))
       d.ink("tool.\(k).glyph", d.symbol(tool.name, size: tool.size, color: t.icon), in: box, center: CGPoint(x: 15, y: 15))
     }
@@ -735,7 +745,7 @@ final class PreviewWindow: NSView {
     let tile = Metrics.workspaceTileSize, pitch = Metrics.workspaceTilePitch
     let middle = CGPoint(x: tile / 2, y: tile / 2)
     for (i, icon) in spec.workspaces.enumerated() {
-      let g = d.group("ws.\(i)", in: root, frame: CGRect(x: 11, y: 47 + CGFloat(i) * pitch, width: tile, height: tile))
+      let g = d.group("ws.\(i)", in: root, frame: CGRect(x: wsX, y: 47 + CGFloat(i) * pitch, width: tile, height: tile))
       targets.append((part: .workspace(i), layer: g))
       if i == 0 {
         let lit = accent(t)
@@ -746,7 +756,7 @@ final class PreviewWindow: NSView {
       d.ink("ws.\(i).icon", PreviewWorkspaceIcon.drawn(icon, size: 21, color: t.icon, d: d), in: g, center: middle)
     }
     // The rail's "+" makes room for the workspaces' badge when they're marked.
-    let plus = d.group("ws.plus", in: root, frame: CGRect(x: 11, y: 47 + CGFloat(spec.workspaces.count) * pitch, width: tile, height: tile))
+    let plus = d.group("ws.plus", in: root, frame: CGRect(x: wsX, y: 47 + CGFloat(spec.workspaces.count) * pitch, width: tile, height: tile))
     targets.append((part: .workspacePlus, layer: plus))
     d.ink("ws.plus.glyph", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: plus, center: middle,
           opacity: spec.badges && spec.highlights.contains(where: \.isWorkspaces) ? 0 : 1)
@@ -757,7 +767,7 @@ final class PreviewWindow: NSView {
   /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column.
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
-    let frame = CGRect(x: 60 + dx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
+    let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
     let g = d.group("foot", in: base.content, frame: frame)
     let box = d.group("foot.box", in: g, frame: CGRect(x: 0, y: 0, width: cell, height: cell), opacity: 0.5)
     if footBox.layer.superlayer !== box { box.addSublayer(footBox.layer) }
@@ -815,7 +825,7 @@ final class PreviewWindow: NSView {
   /// semibold), 5 pt in, in a pill's height across the column.
   private func title(_ d: PreviewDraw, _ t: PreviewTheme) {
     if row {
-      let frame = CGRect(x: 60 + dx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)
+      let frame = CGRect(x: 60 + dx + sx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
       var x = Metrics.tabPadding
@@ -828,7 +838,7 @@ final class PreviewWindow: NSView {
       }
       return
     }
-    let frame = CGRect(x: 69, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)
+    let frame = CGRect(x: 69 + sx, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
     let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .labelColor, d: d) }
@@ -850,7 +860,7 @@ final class PreviewWindow: NSView {
     let width = columnWidth
     let pitch = Metrics.tabRowPitch
     let fill = accent(t)
-    let x0 = 60 + dx
+    let x0 = 60 + dx + sx
     var y: CGFloat = 198.5 + dy
     for (index, item) in spec.items.enumerated() {
       let key = "row.\(index)"
@@ -951,7 +961,7 @@ final class PreviewWindow: NSView {
   /// The page: its card (r10, a faint shadow), its 38 pt top bar (the page's icon and title in the middle, the reader
   /// and the link and Dew Agent at its ends, Magic's tint over it), and the site's picture or Dew's new page.
   private func page(_ d: PreviewDraw, _ t: PreviewTheme) {
-    let frame = Self.pageFrame
+    let frame = pageRect
     let width = frame.width, height = frame.height, barHeight: CGFloat = 38
     // Design exception P4 (X16): the bar's row is centred on the lights' line (26 pt down the picture), as the app's page
     // row and lights share one line, rather than on the band's middle (1 pt lower).
@@ -984,7 +994,9 @@ final class PreviewWindow: NSView {
     PreviewFavicon.draw("page.bar.icon", icon, size: 14, in: bar, origin: CGPoint(x: middleX, y: rowMid - 7), d: d)
     if let label { d.ink("page.bar.title", label, in: bar, origin: CGPoint(x: middleX + 20, y: rowMid - label.size.height / 2)) }
     if let reader = d.symbol("doc.plaintext", size: 15, color: t.icon) {
-      d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: 16, y: rowMid - reader.size.height / 2))
+      // Past the stoplights, 19 pt after them, when they're over the bar (the sidebar on the right).
+      let lightsEnd = TopBar.stoplightsInset + 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing - frame.minX
+      d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: right ? lightsEnd + 19 : 16, y: rowMid - reader.size.height / 2))
     }
     if let sparkles = d.symbol(DewSymbol.dewAgent.rawValue, size: 15, color: t.icon) {
       let x = width - 16 - sparkles.size.width
@@ -1151,7 +1163,7 @@ final class PreviewWindow: NSView {
   /// Light only: the new page quieter, so the step's ring reads first.
   private func pageVeil(_ d: PreviewDraw, _ t: PreviewTheme) {
     guard case .newPage = spec.page, spec.pageVeil > 0, !t.dark else { return }
-    let clip = d.group("veil", in: veil.content, frame: Self.pageFrame)
+    let clip = d.group("veil", in: veil.content, frame: pageRect)
     clip.masksToBounds = true
     clip.cornerRadius = 10
     clip.cornerCurve = .continuous
@@ -1165,11 +1177,11 @@ final class PreviewWindow: NSView {
     let root = marks.content
     for (i, highlight) in spec.highlights.enumerated() {
       let lineRoom = spec.lineRoom(for: highlight)
-      let rect = highlight.rect(row: row, lineRoom: lineRoom)
+      let rect = highlight.rect(row: row, lineRoom: lineRoom).offsetBy(dx: highlight.isWorkspaces && !row ? wsX - 11 : sx, dy: 0)
       PreviewHighlightRing.draw("ring.\(i)", in: root, frame: rect, cornerRadius: highlight.isWorkspaces ? 12 : 14,
                                     done: spec.checkBadges, d: d)
       guard spec.badges else { continue }
-      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom)
+      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom).applying(.init(translationX: highlight.isWorkspaces && !row ? wsX - 11 : sx, y: 0))
       let size = SetupPreviewSpec.Highlight.badgeSize
       let local = CGRect(x: 0, y: 0, width: size, height: size)
       let circle = CGPath(ellipseIn: local, transform: nil)
@@ -1219,7 +1231,7 @@ final class PreviewWindow: NSView {
       let width = 18 + (check?.size.width ?? 0) + 8 + (label?.size.width ?? 0) + 18
       pane.style(cornerRadius: 24, fill: (dark ? NSColor(white: 0.24, alpha: 1) : PreviewTheme.paper).withAlphaComponent(dark ? 0.92 : 0.9),
                  shadow: PreviewGlassPane.Shadow(opacity: 0.22, radius: 14, y: 5))
-      pane.place(CGRect(x: Self.pageFrame.minX + (Self.pageFrame.width - width) / 2, y: 64, width: width, height: 48), scale: scale, animation: motion)
+      pane.place(CGRect(x: pageRect.minX + (pageRect.width - width) / 2, y: 64, width: width, height: 48), scale: scale, animation: motion)
       pane.draw(ink: inkScale, appearance: appearance) { content, _ in
         var x: CGFloat = 18
         if let check {

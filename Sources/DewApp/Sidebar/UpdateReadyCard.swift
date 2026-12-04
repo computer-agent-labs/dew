@@ -30,6 +30,11 @@ final class EmbossedCard: NSView {
   /// Off for buttons (Dew Agent's prompt suggestions and option chips, a mini-window's header buttons, the restart circle):
   /// they keep the frame's fill; only cards step up (`EmbossedCardBackground.stepsUp`).
   var stepsUp = true { didSet { if stepsUp != oldValue { needsLayout = true } } }
+  /// On a floating panel (Settings' page list on its panel), already a level up: one more level, as Lazy Search's
+  /// highlighted row on its panel (design rule G13, `LazySearchRaisedRow.face`): light the theme's tint at 0.92, dark
+  /// the tint lifted 10 levels. Off, a card on the frame keeps the frame's fill in dark, so on a panel of the same tint
+  /// (dark, Personal) it showed only as its faint edge.
+  var onPanel = false { didSet { if onPanel != oldValue { needsLayout = true } } }
   /// Live glass wherever it lies: its own backdrop frosts what's under it, over the frosted picture too (where a card
   /// otherwise draws its fill alone on the page's blur), over the frame, and where the frame isn't glass (full screen,
   /// macOS 15, a solid frame), where a card is otherwise a see-through chip. For a control that floats over a chat's
@@ -311,8 +316,13 @@ final class EmbossedCard: NSView {
       if frosted {
         fill.layer?.backgroundColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
-        fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+        if onPanel {
+          let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
+          fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
+        } else {
+          let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
+          fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+        }
       }
       fill.alphaValue = 1
       chip.isHidden = true
@@ -321,7 +331,12 @@ final class EmbossedCard: NSView {
       chip.frame = bounds
       chip.path = path
       let white = frosted ? EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp) : (dark ? 0.06 : 0.42)
-      chip.fillColor = NSColor.white.withAlphaComponent(white).cgColor
+      if onPanel, !frosted {
+        let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
+        chip.fillColor = face.color.opacity(face.opacity).cgColor(in: appearance)
+      } else {
+        chip.fillColor = NSColor.white.withAlphaComponent(white).cgColor
+      }
     }
     wash.isHidden = washColor == nil
     wash.frame = bounds

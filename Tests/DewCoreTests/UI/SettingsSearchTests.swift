@@ -12,7 +12,9 @@ final class SettingsSearchTests: XCTestCase {
       ("the", "Theme"),
       ("an", "Animations"),
       ("dark", "Theme"),
-      ("page", "Page previews"),
+      // "page" starts AI's Page features and the Pages & Links tab alike: the earlier tab first; "page pre" the row.
+      ("page", "Page features"),
+      ("page pre", "Page previews"),
       ("animatoins", "Animations"),
       ("Ad", "Ad blocker"),
       ("cookies", "Third-party cookies"),
@@ -69,7 +71,8 @@ final class SettingsSearchTests: XCTestCase {
                                  "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide", "Page previews", "Suggestions", "Ask before quitting",
-                                 "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Reduce informational hints"]
+                                 "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Fewer hints",
+                                 "Label windows in Mission Control"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]
     var liveSwitches = Set<String>(), liveMenus = Set<String>()
     for entry in SettingsSearch.entries() {
@@ -88,7 +91,7 @@ final class SettingsSearchTests: XCTestCase {
   /// The grey line under a result.
   func testPath() {
     let entries = SettingsSearch.entries()
-    XCTAssertEqual(entries.first { $0.label == "Theme" }?.path, "General › Look")
+    XCTAssertEqual(entries.first { $0.label == "Theme" }?.path, "Appearance › Look")
     XCTAssertEqual(entries.first { $0.label == "Shortcut style" }?.path, "Shortcuts")
     XCTAssertEqual(entries.first { $0.anchor == "preferences.category.Shortcuts" }?.path, "Tab", "not its own name again")
   }
@@ -108,7 +111,9 @@ final class SettingsSearchTests: XCTestCase {
     try set("classic-sidebar", "false")
     XCTAssertEqual(try landing("settings.pinned-pages-first"), ["settings.classic-sidebar"])
     try set("classic-sidebar", "true")
-    XCTAssertEqual(try landing("settings.pinned-pages-first"), ["settings.pinned-pages-first"], "shown: the row itself, alone on its tab")
+    // Both on Advanced now (the row sits under Classic sidebar): the row, then the switch that shows it, on the same page.
+    XCTAssertEqual(try landing("settings.pinned-pages-first"), ["settings.pinned-pages-first", "settings.classic-sidebar"],
+                   "shown: the row itself, then its switch on the same page")
     try set("ai", "false")
     XCTAssertEqual(try landing("settings.translation-language").last, "settings.ai")
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")

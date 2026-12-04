@@ -23,6 +23,16 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
   case b12 = "B12"
   /// Agents: threads woven over and under; on hover the arch lifts and the wave rolls.
   case e10 = "E10"
+  // Settings' own drawn icons, in the same style (SettingsGlyphs.swift): the Tweaks page's, and the auto-sync tiles'
+  // (Settings › Account and the sync window).
+  /// Tweaks: a page and a marker; the marker swipes a line across it.
+  case tweaks = "settings-tweaks"
+  /// Workspaces & Pages: pages in a box; they pop up out of it.
+  case syncPages = "sync-pages"
+  /// Cookies: a cookie with a bite; it tilts and crumbs hop out.
+  case syncCookie = "sync-cookies"
+  /// Incognito: a hat over glasses; the hat tips.
+  case syncIncognito = "sync-incognito"
 
   var design: SpringGlyphDesign {
     switch self {
@@ -34,6 +44,10 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
     case .d12: Self.scannerVisor
     case .b12: Self.wavingBot
     case .e10: Self.hillWeave
+    case .tweaks: Self.markerPage
+    case .syncPages: Self.boxOfPages
+    case .syncCookie: Self.bittenCookie
+    case .syncIncognito: Self.hatAndGlasses
     }
   }
 

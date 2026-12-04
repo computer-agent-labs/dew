@@ -26,7 +26,7 @@ public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
   /// A tile's icon, title and text.
   public var tile: (icon: String, title: String, text: String) {
     switch self {
-    case .session: return ("🗂", "Workspaces & Pages", "Keep your session the same")
+    case .session: return ("🗂", "Workspaces & Pages", "Same on every Mac")
     case .cookies: return ("🍪", "Cookies", "Stay logged in everywhere")
     default: return ("", "", "")
     }

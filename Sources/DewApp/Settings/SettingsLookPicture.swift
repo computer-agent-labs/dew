@@ -23,8 +23,14 @@ import QuartzCore
 @MainActor
 final class SettingsLookPicture: NSView {
   private let app: AppState
-  let look: ColorSchemeSetting
+  /// The look it shows; Appearance's Sidebar position tiles set it to the theme picked, as it changes.
+  var look: ColorSchemeSetting {
+    didSet { if look != oldValue { refresh() } }
+  }
   let width: CGFloat
+  /// Appearance's Sidebar position tiles: the whole window's top (not the theme cards' top-left corner), with the
+  /// sidebar on that side, in the look's one window (System's: the Mac's appearance). Nil: a theme card.
+  let sidebar: SidebarPlacement?
   /// The live copy, while it shows (no still for the key yet, or the switch on).
   private var live: SetupLookThumbnail?
   /// One window of the still, back to front: its shadow, its frame (fill, grain, tint) with the app's image, cut to its
@@ -54,10 +60,11 @@ final class SettingsLookPicture: NSView {
   private var workspaceRow: Bool
   private var rowObservation: StateObservation?
 
-  init(app: AppState, look: ColorSchemeSetting, width: CGFloat) {
+  init(app: AppState, look: ColorSchemeSetting, width: CGFloat, sidebar: SidebarPlacement? = nil) {
     self.app = app
     self.look = look
     self.width = width
+    self.sidebar = sidebar
     customTheme = app.palette.customTheme
     workspaceRow = app.preferences.pinnedSectionEnabled
     super.init(frame: .zero)
@@ -127,13 +134,13 @@ final class SettingsLookPicture: NSView {
   private var key: SettingsLookPictures.Key {
     SettingsLookPictures.Key(look: look, width: width, dark: ColorMath.isDark(effectiveAppearance),
                              scale: window?.backingScaleFactor ?? 2, custom: look == .custom ? customTheme : nil,
-                             workspaceRow: workspaceRow)
+                             workspaceRow: workspaceRow, sidebar: sidebar)
   }
 
   /// What it shows: the live copy with the switch on; else the key's stills when drawn, or the live copy and a draw.
   private func refresh() {
     guard window != nil else { return }
-    if SettingsLookPictures.live {
+    if SettingsLookPictures.live, sidebar == nil {
       cancelDraw()
       showLive()
       return
@@ -144,7 +151,8 @@ final class SettingsLookPicture: NSView {
       showStills(stills, key: key)
       return
     }
-    showLive()
+    // A sidebar tile has no live copy (the setup's is the theme cards' corner): blank for the turn before its draw.
+    if sidebar == nil { showLive() } else { for face in faces { face.holder.isHidden = true } }
     // `.task(id: key)`: a new key drops the draw due for the old one.
     if drawDue?.key == key { return }
     cancelDraw()
@@ -289,6 +297,8 @@ final class SettingsLookPicture: NSView {
     var custom: CustomTheme?
     /// The workspace row instead of the column (`SetupPreviewSpec.workspaceRow`).
     var workspaceRow: Bool
+    /// A Sidebar position tile's side (the whole window's width); nil for a theme card.
+    var sidebar: SidebarPlacement? = nil
   }
 
   /// One window of a picture: its appearance, Magic's tint, Custom's theme (its frame).
@@ -307,8 +317,8 @@ final class SettingsLookPicture: NSView {
 
   static func stills(for key: Key) -> [CGImage]? { cache[key] }
 
-  /// How many pictures are drawn for this appearance (tests).
-  static func drawnCount(dark: Bool) -> Int { cache.keys.filter { $0.dark == dark }.count }
+  /// How many theme cards' pictures are drawn for this appearance (tests; the Sidebar position tiles' aren't counted).
+  static func drawnCount(dark: Bool) -> Int { cache.keys.filter { $0.dark == dark && $0.sidebar == nil }.count }
 
   /// A picture `width` wide (the setup's tiles: 130 × 69).
   static func pictureSize(width: CGFloat) -> CGSize { CGSize(width: width, height: width * 69 / 130) }
@@ -319,6 +329,8 @@ final class SettingsLookPicture: NSView {
   /// The windows `key`'s look shows, back to front: one, or two for System (Light, then Dark over the sidebar's right
   /// half).
   static func faces(_ key: Key) -> [Face] {
+    // A Sidebar position tile shows one window: System's is the Mac's appearance.
+    if key.sidebar != nil, key.look == .system { return [Face(dark: key.dark)] }
     switch key.look {
     case .magic:
       return [Face(dark: key.dark, tint: SetupLookThumbnail.defaultMagicTint.opacity(key.dark ? 0.3 : 0.26))]
@@ -334,9 +346,10 @@ final class SettingsLookPicture: NSView {
 
   /// The example the app in `face` shows: `SetupThumbWindow.show`'s spec (the look's tint on the frame, Custom's theme
   /// for its new page; no highlights, overlay, toast, rows or veil), with the sidebar `key` has.
-  static func appSpec(_ face: Face, workspaceRow: Bool) -> SetupPreviewSpec {
+  static func appSpec(_ face: Face, workspaceRow: Bool, sidebar: SidebarPlacement? = nil) -> SetupPreviewSpec {
     var spec = SetupPreviewSpec.example
     spec.workspaceRow = workspaceRow
+    spec.sidebarOnRight = sidebar == .right
     spec.frameTint = face.tint.map { SetupPreviewColor($0) }
     spec.customTheme = face.custom
     spec.highlights = []
@@ -360,7 +373,8 @@ final class SettingsLookPicture: NSView {
     if let custom = key.custom, custom != app.palette.customTheme { return }
     let t0 = CACurrentMediaTime()
     let size = pictureSize(width: key.width)
-    let scale = appScale(width: key.width)
+    // A Sidebar position tile: the window's whole width in the picture.
+    let scale = key.sidebar == nil ? appScale(width: key.width) : key.width / SetupPreviewSpec.windowSize.width
     var images: [CGImage] = []
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -371,7 +385,7 @@ final class SettingsLookPicture: NSView {
     // in its tree. Without a live copy to lend, a fresh window is made for the draw (`picture` draws its subviews,
     // whose layers aren't in its tree yet).
     var lent: [PreviewWindow] = []
-    if let live, live.look == key.look, live.spec.workspaceRow == key.workspaceRow, live.superview === host, live.bounds.size == size {
+    if key.sidebar == nil, let live, live.look == key.look, live.spec.workspaceRow == key.workspaceRow, live.superview === host, live.bounds.size == size {
       lent = appViews(in: live)
       if lent.count != shownFaces.count || lent.contains(where: { $0.bounds.width <= 0 }) { lent = [] }
     }
@@ -382,7 +396,7 @@ final class SettingsLookPicture: NSView {
         preview = lent[index]
         made = false
       } else {
-        preview = PreviewWindow(app: app, spec: appSpec(face, workspaceRow: key.workspaceRow))
+        preview = PreviewWindow(app: app, spec: appSpec(face, workspaceRow: key.workspaceRow, sidebar: key.sidebar))
         preview.appearance = NSAppearance(named: face.dark ? .darkAqua : .aqua)
         preview.scale = scale
         let window = SetupPreviewSpec.windowSize
@@ -396,7 +410,8 @@ final class SettingsLookPicture: NSView {
       images.append(image)
     }
     // A Custom theme being edited makes a new key on each change: keep the latest picture of each card only.
-    cache = cache.filter { $0.key.look != key.look || $0.key.dark != key.dark || $0.key.width != key.width || $0.key.scale != key.scale }
+    cache = cache.filter { $0.key.look != key.look || $0.key.dark != key.dark || $0.key.width != key.width || $0.key.scale != key.scale
+      || $0.key.sidebar != key.sidebar }
     cache[key] = images
     draws += 1
     if !lent.isEmpty { lentDraws += 1 }

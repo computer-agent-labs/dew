@@ -1,8 +1,9 @@
 import AppKit
 import DewCore
 
-/// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a grey note, then the profiles (390 pt) beside
-/// every workspace with its profile, 24 pt apart, each list a 180 pt card that scrolls; then what a profile keeps apart.
+/// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a grey note, then the profiles beside every
+/// workspace with its profile, two columns of one width 24 pt apart under one line of headers, the two cards one height
+/// (the longer list's, down to the page's room, then it scrolls inside); then what a profile keeps apart.
 /// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces and favorites (caption,
 /// grey), up to four of its workspaces' icons and its ⋯ menu (rename, colour, use for new workspaces, delete). A double
 /// click on the name renames it in place.
@@ -23,14 +24,16 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
   private let profilesCard = ScrollingCard()
   private let workspacesCard = ScrollingCard()
   private let notes: [(icon: String, text: String)] = [
-    ("person.2.circle", "Separate in each profile: cookies and sign-ins, site data, favorites, and what extensions are signed in to."),
-    ("square.on.square", "The same in every profile: history, saved passwords, and the extensions you install."),
+    ("person.2.circle", "Separate per profile: cookies, sign-ins, site data, favorites, and extension sign-ins."),
+    ("square.on.square", "Shared across profiles: history, saved passwords, and installed extensions."),
   ]
   private var noteLabels: [NSTextField] = []
   private var noteIcons: [CALayer] = []
   private var observation: StateObservation?
   /// The profile being renamed, and its field.
   private var renaming: UUID?
+  /// The profile New Profile just made, while its first name is typed: Esc then takes it away again.
+  private var creating: UUID?
   private var nameField: NSTextField?
 
   private var library: BrowserLibrary { app.library }
@@ -44,7 +47,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     scroll.documentView = column
     addSubview(scroll)
     intro.font = Settings.subtitleFont
-    intro.stringValue = "Each profile has its own cookies and sign-ins. Workspaces on the same profile share them, so workspaces on two profiles can be signed in to two accounts of the same site."
+    intro.stringValue = "Workspaces on the same profile share sign-ins. Use another profile for a second account."
     column.addSubview(intro)
     for label in [profilesLabel, workspacesLabel] {
       label.font = Settings.groupLabelFont
@@ -142,10 +145,13 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let actions = app.actions
     let isDefault = profile.id == library.defaultProfileID
     var items: [DewMenuItem] = [
-      .button("Rename") { [weak self] in self?.startRenaming(profile) },
-      .menu("Color", ProfileColor.allCases.map { color in
-        .button(color.title, checked: color == profile.color) { actions.setProfileColor(profile.id, to: color) }
+      // Its colour first, as a row of dots (the badge's colours), the one now ticked; then the words.
+      .swatches("Color", ProfileColor.allCases.map { color in
+        .swatch(color.title, color: WorkspaceSettings.ProfileButton.color(color), checked: color == profile.color) {
+          actions.setProfileColor(profile.id, to: color)
+        }
       }),
+      .button("Rename") { [weak self] in self?.startRenaming(profile) },
       .button(isDefault ? "Default for New Workspaces" : "Use for New Workspaces", checked: isDefault, enabled: !isDefault) {
         actions.setDefaultProfile(profile.id)
       },
@@ -177,10 +183,12 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
   private func createProfile() {
     let profile = app.actions.createProfile(name: "New Profile")
     startRenaming(profile)
+    creating = profile.id
   }
 
   private func startRenaming(_ profile: BrowserProfile) {
     commitRename()
+    creating = nil
     renaming = profile.id
     nameField = nil
     rebuild()
@@ -191,6 +199,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let name = nameField?.stringValue ?? ""
     renaming = nil
     nameField = nil
+    creating = nil
     app.actions.renameProfile(id, to: name)
     rebuild()
   }
@@ -200,9 +209,14 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       commitRename()
       return true
     }
+    // Esc: the old name stays; a profile New Profile has just made goes again (nothing was made, as far as the person
+    // is concerned).
     if selector == #selector(NSResponder.cancelOperation(_:)) {
+      let made = creating.flatMap { $0 == renaming ? $0 : nil }
       renaming = nil
       nameField = nil
+      creating = nil
+      if let made { app.actions.deleteProfile(made) }
       rebuild()
       return true
     }
@@ -253,6 +267,10 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
 
   // MARK: Layout
 
+  /// The two columns' gap, and the room under the page's last line.
+  private static let columnGap: CGFloat = 24
+  private static let bottomRoom: CGFloat = 24
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -263,55 +281,63 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     intro.textColor = Settings.secondaryText
     let ih = ceil(intro.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height)
     intro.frame = CGRect(x: 14 - 2, y: y, width: width - 28 + 4, height: ih)
-    y += ih + 12
-    // The columns' headers: "Profiles" and New Profile over the left, "Workspaces" (22 pt) over the right.
-    let leftWidth: CGFloat = 390
-    let rightX = leftWidth + 24
-    let rightWidth = max(0, width - rightX)
-    newProfile.color = NSColor.secondaryLabelColor.opacity(0.3)
-    newProfile.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+    y += ih + 16
+    // Two columns of one width, 24 pt apart: the profiles, and every workspace with its profile.
+    let columnWidth = floor((width - Self.columnGap) / 2)
+    let rightX = width - columnWidth
+    // The headers' line: "Profiles" and New Profile (a Settings row button: 24 pt, the pop-ups' fill) over the left,
+    // "Workspaces" over the right, every one centred on it.
+    newProfile.radius = 6
+    newProfile.color = Settings.buttonFill
+    newProfile.hoveredColor = Settings.buttonHoverFill
     let nl = newLabel.intrinsicContentSize
-    let plus = SymbolImages.image("plus", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale)
+    let plus = SymbolImages.image("plus", pointSize: 11, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale)
     let ps = plus?.size ?? .zero
-    let bw = 3 + 10 + ps.width + 4 + nl.width - 4 + 10 + 3
-    let bh = max(nl.height, ps.height) + 4
-    newProfile.frame = CGRect(x: leftWidth - bw, y: y, width: bw, height: bh)
+    let bh: CGFloat = 24
+    let bw = 10 + ps.width + 4 + nl.width - 4 + 10
+    newProfile.frame = CGRect(x: columnWidth - bw, y: y, width: bw, height: bh)
     newIcon.contents = plus?.image
     newIcon.contentsScale = plus?.scale ?? scale
-    newIcon.frame = CGRect(x: 13, y: (bh - ps.height) / 2, width: ps.width, height: ps.height)
+    newIcon.frame = CGRect(x: 10, y: ((bh - ps.height) / 2 * scale).rounded() / scale, width: ps.width, height: ps.height)
     newLabel.textColor = .labelColor
-    newLabel.frame = CGRect(x: 13 + ps.width + 4 - 2, y: (bh - nl.height) / 2, width: nl.width, height: nl.height)
-    let headerHeight = max(bh, 22)
-    profilesLabel.textColor = Settings.secondaryText
-    let pl = profilesLabel.intrinsicContentSize
-    profilesLabel.frame = CGRect(x: 14 - 2, y: y + (bh - pl.height) / 2, width: pl.width, height: pl.height)
-    newProfile.frame.origin.y = y
-    workspacesLabel.textColor = Settings.secondaryText
-    let wl = workspacesLabel.intrinsicContentSize
-    workspacesLabel.frame = CGRect(x: rightX + 14 - 2, y: y + (22 - wl.height) / 2, width: wl.width, height: wl.height)
-    let leftCardY = y + bh + 8
-    let rightCardY = y + 22 + 8
-    profilesCard.frame = CGRect(x: 0, y: leftCardY, width: leftWidth, height: 180)
-    workspacesCard.frame = CGRect(x: rightX, y: rightCardY, width: rightWidth, height: 180)
-    y = max(leftCardY, rightCardY) + 180 + 12
-    _ = headerHeight
-    // What a profile keeps apart: two labelled lines, 4 pt apart.
-    for (k, label) in noteLabels.enumerated() {
-      let icon = SymbolImages.image(notes[k].icon, pointSize: 11, color: Settings.secondaryText, appearance: appearance, scale: scale)
-      let iw = icon?.size.width ?? 0
+    newLabel.frame = CGRect(x: 10 + ps.width + 4 - 2, y: (bh - nl.height) / 2, width: nl.width, height: nl.height)
+    for (label, x) in [(profilesLabel, CGFloat(0)), (workspacesLabel, rightX)] {
       label.textColor = Settings.secondaryText
-      let textX = 14 + iw + 6
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: x + 14 - 2, y: y + (bh - ls.height) / 2, width: ls.width, height: ls.height)
+    }
+    let cardsY = y + bh + 8
+    // What a profile keeps apart, under the cards: its icon centred on its line's words, 6 pt before them.
+    var lines: [(label: NSTextField, height: CGFloat, textX: CGFloat, icon: SymbolImages.Rendered?)] = []
+    for (k, label) in noteLabels.enumerated() {
+      let icon = SymbolImages.image(notes[k].icon, pointSize: 12, color: Settings.secondaryText, appearance: appearance, scale: scale)
+      let textX: CGFloat = 14 + 16 + 6
+      label.textColor = Settings.secondaryText
       let lh = ceil(label.sizeThatFits(NSSize(width: width - textX - 14 + 4, height: .greatestFiniteMagnitude)).height)
-      label.frame = CGRect(x: textX - 2, y: y, width: width - textX - 14 + 4, height: lh)
-      if let icon {
+      lines.append((label, lh, textX, icon))
+    }
+    let notesHeight = lines.reduce(0) { $0 + $1.height } + CGFloat(max(0, lines.count - 1)) * 4
+    // The two cards at one size: tall enough for the longer list, down to the room the page has (then that list scrolls
+    // inside its card), never under 180 pt while a list needs it.
+    let needed = max(profilesCard.contentHeight(width: columnWidth), workspacesCard.contentHeight(width: columnWidth))
+    let room = bounds.height - cardsY - 16 - notesHeight - Self.bottomRoom
+    let cardHeight = ceil(max(min(needed, 180), min(needed, room)))
+    profilesCard.frame = CGRect(x: 0, y: cardsY, width: columnWidth, height: cardHeight)
+    workspacesCard.frame = CGRect(x: rightX, y: cardsY, width: columnWidth, height: cardHeight)
+    y = cardsY + cardHeight + 16
+    let line = ceil(Settings.subtitleFont.ascender - Settings.subtitleFont.descender)
+    for (k, note) in lines.enumerated() {
+      note.label.frame = CGRect(x: note.textX - 2, y: y, width: width - note.textX - 14 + 4, height: note.height)
+      if let icon = note.icon {
         noteIcons[k].contents = icon.image
         noteIcons[k].contentsScale = icon.scale
-        let line = ceil(Settings.subtitleFont.ascender - Settings.subtitleFont.descender)
-        noteIcons[k].frame = CGRect(x: 14, y: y + (line - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        // In a 16 pt slot, centred on the first line's words.
+        noteIcons[k].frame = CGRect(x: 14 + (16 - icon.size.width) / 2, y: y + (line - icon.size.height) / 2, width: icon.size.width,
+                                    height: icon.size.height)
       }
-      y += lh + (k + 1 < noteLabels.count ? 4 : 0)
+      y += note.height + (k + 1 < lines.count ? 4 : 0)
     }
-    y += 16
+    y += Self.bottomRoom
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(bounds.height, y))
   }
 }
@@ -361,6 +387,11 @@ final class ScrollingCard: NSView {
       hairlines.append(line)
     }
     needsLayout = true
+  }
+
+  /// Its rows' height with the hairlines between them, at `width`: the card's height with nothing to scroll.
+  func contentHeight(width: CGFloat) -> CGFloat {
+    rows.reduce(0) { $0 + $1.height(width: width) } + CGFloat(max(0, rows.count - 1))
   }
 
   override func layout() {
@@ -442,7 +473,7 @@ final class ProfileRow: NSView, ListRow {
     chipFill.isHidden = !isDefault
     layer?.addSublayer(chipFill)
     addSubview(chip)
-    self.summary.font = .systemFont(ofSize: 10)
+    self.summary.font = .systemFont(ofSize: 11)
     self.summary.stringValue = summary
     self.summary.lineBreakMode = .byTruncatingTail
     addSubview(self.summary)

@@ -194,7 +194,7 @@ final class SettingsListPage: NSView {
 
   private var actionSize: CGSize {
     let ls = actionLabel.intrinsicContentSize
-    return CGSize(width: ls.width - 4 + 8 + 20, height: ls.height + 4)
+    return CGSize(width: ls.width - 4 + 8 + 20, height: max(24, ls.height + 8))
   }
 
   private func layoutAction(animated: Bool) {
@@ -294,8 +294,9 @@ final class SettingsListPage: NSView {
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(listRect.height, ry + 1))
     // Disabled, half opacity on the fill and on the title each (`StandardButtonMetrics.disabledOpacity`).
     let dim: CGFloat = actionDisabled ? StandardButtonMetrics.disabledOpacity : 1
-    actionButton.color = NSColor.secondaryLabelColor.opacity(0.3 * dim)
-    actionButton.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2 * dim)
+    actionButton.radius = 6
+    actionButton.color = NSColor.labelColor.opacity(0.08 * dim)
+    actionButton.hoveredColor = NSColor.labelColor.opacity(0.12 * dim)
     actionLabel.textColor = NSColor.labelColor.opacity(dim)
   }
 }
@@ -1089,7 +1090,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, NSPopoverDelegate {
 @MainActor
 enum WebsiteDataPreferences {
   /// Its intro line (a sheet's subtitle).
-  static let intro = "Websites store data that can track you. Clearing it can sign you out."
+  static let intro = "Clearing website data can sign you out."
 
   /// `back` nil: in a sheet over Settings (its ✕ closes it).
   static func page(env: CommandEnvironment, app: AppState, back: (() -> Void)?) -> NSView {
