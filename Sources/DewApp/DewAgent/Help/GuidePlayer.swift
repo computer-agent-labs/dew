@@ -4,7 +4,8 @@ import Observation
 
 /// Plays a Help guide (`Guide`): for each step, a box on the
 /// control it names (in `dew point`'s style, in Dew Agent's colour) and a card beside it that says what to do, its notch
-/// towards the box, and Dew moves on by itself once the step's condition holds. Only Dew Agent starts one (its Show me).
+/// towards the box, and Dew moves on by itself once the step's condition holds. Dew Agent starts one (its Show me),
+/// and so does a Dew team reply's Show me in a report (`ReportShowPlayer`).
 ///
 /// - The box is drawn by a click-through window over the window the control is in: the guide's window or one of its own
 ///   (a popover, a panel), never another browser window. The person clicks the real control: pointing never clicks.

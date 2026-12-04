@@ -108,6 +108,9 @@ HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
     ("Sources/", ".swift", SOURCE_SCANS),
     ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
+    # Show me's list for the server: the bundled guides' ids and titles, and the file it must match.
+    ("Sources/DewApp/Resources/Help/", ".json", ["ReportShowTests"]),
+    ("server/convex/lib/showTargets.json", None, ["ReportShowTests"]),
     ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["EmojiSearchTests"]),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
     ("scripts/mock-dew/sync.mjs", None, ["LiveSyncEncryptedHistoryTests"]),

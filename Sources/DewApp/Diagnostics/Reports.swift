@@ -1575,8 +1575,8 @@ final class ReportThread: NSView {
   /// Why the last Show me pressed couldn't play, under its message's buttons.
   fileprivate var showRefusal: (message: Int, line: String)?
 
-  fileprivate func showMe(_ show: DewReportShow) {
-    guard let index = thread?.messages.firstIndex(where: { $0.show.contains(show) }) else { return }
+  /// `message`: the reply the button is under, where a line saying why it can't play goes.
+  fileprivate func showMe(_ show: DewReportShow, message index: Int) {
     if let line = ReportShowPlayer.play(show, app: app, env: env) {
       showRefusal = (index, line)
       rebuild()
@@ -1680,7 +1680,7 @@ final class ReportThread: NSView {
               PromptCard.ActionButton(app: app, raised: true, spec: .init(
                 title: ReportShow.buttonTitle(show, among: known.count, guideTitle: { id in Guide.bundled().first { $0.id == id }?.title }),
                 role: .secondaryAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false, symbol: "scope") { [weak owner] in
-                owner?.showMe(show)
+                owner?.showMe(show, message: index)
               })
             }
             var lines: [String] = []

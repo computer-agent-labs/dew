@@ -123,13 +123,15 @@ public enum ReportShow {
   /// Every control the team may point at: each row and section of Settings (`SettingsSearch.entries`), Dew's other fixed
   /// controls, and the row of the page in front. The person's own settings included (2026-12-04): a point only
   /// shows where, and what only the person answers is never an anchor. `server/convex/lib/showTargets.json` is written
-  /// from this (`ReportShowTargetsTests`).
+  /// from this (`ReportShowTests`).
   @MainActor
   public static var targets: [Target] {
     var out: [Target] = []
     var seen: Set<String> = []
     func add(_ target: Target) { if seen.insert(target.id).inserted { out.append(target) } }
-    for entry in SettingsSearch.entries() {
+    // Not Plan & usage while billing is off for everyone: Settings opens General in its place, so the card would find
+    // nothing. Its rows come back here when billing ships.
+    for entry in SettingsSearch.entries() where entry.tab != .planAndUsage {
       guard let description = UIAnchors.describe(entry.anchor) ?? (entry.anchor.hasPrefix("preferences.") ? "\(entry.label)." : nil) else { continue }
       let where_ = entry.anchor.hasPrefix("preferences.category.")
         ? "Settings' list of sections"

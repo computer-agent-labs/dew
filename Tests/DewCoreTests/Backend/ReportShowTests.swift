@@ -78,6 +78,9 @@ final class ReportShowTests: XCTestCase {
     XCTAssertNotNil(ReportShow.target("preferences.category.Account"))
     XCTAssertNil(ReportShow.target("tabRow.lock.{front}"))
     XCTAssertNil(ReportShow.target("report.send"))
+    // Nor Plan & usage while billing is off: Settings opens General in its place.
+    XCTAssertNil(ReportShow.target("preferences.find.buy-credits"))
+    XCTAssertNil(ReportShow.target("preferences.category.Plan & usage"))
     XCTAssertEqual(ReportShow.target("settings.preview-links")?.opener, .settings(.pagesAndLinks))
     XCTAssertEqual(ReportShow.target("sidebar.tidy")?.opener, ReportShow.Opener.onScreen)
   }

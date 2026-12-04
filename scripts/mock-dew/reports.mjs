@@ -23,15 +23,25 @@ const SHOW_LIMITS = {perMessage: 3, label: 30, note: 140};
 function checkShow(items, unchecked) {
   if (!Array.isArray(items)) return {error: '`show` is a list'};
   if (items.length > SHOW_LIMITS.perMessage) return {error: `A message has ${SHOW_LIMITS.perMessage} buttons at most.`};
+  // The team's words, spaces folded, refused as the server's `words` refuses them.
+  const words = (text, what, limit) => {
+    if (text === undefined) return {};
+    const folded = String(text).replace(/\s+/g, ' ').trim();
+    if (!folded) return {error: `A button's \`${what}\` is empty: leave it out instead.`};
+    if (folded.length > limit) return {error: `A button's \`${what}\` is ${folded.length} characters (${limit} at most).`};
+    if (folded.includes('://') || /\bwww\./i.test(folded)) return {error: `A button's \`${what}\` has a link: it only points in Dew.`};
+    return {value: folded};
+  };
   const out = [];
   for (const item of items) {
     const anchor = item.anchor?.trim(), guide = item.guide?.trim();
     if ((anchor === undefined) === (guide === undefined)) return {error: 'Each button names one `anchor` or one `guide`.'};
     if (!unchecked && anchor !== undefined && !SHOW_ANCHORS.has(anchor)) return {error: `No control called ${anchor}.`};
     if (!unchecked && guide !== undefined && !SHOW_GUIDES.has(guide)) return {error: `No guide called ${guide}.`};
-    const words = (text, limit) => text === undefined ? undefined : text.replace(/\s+/g, ' ').trim().slice(0, limit);
-    const label = words(item.label, SHOW_LIMITS.label), note = words(item.note, SHOW_LIMITS.note);
-    out.push({...(anchor !== undefined ? {anchor} : {guide}), ...(label ? {label} : {}), ...(note ? {note} : {})});
+    const label = words(item.label, 'label', SHOW_LIMITS.label), note = words(item.note, 'note', SHOW_LIMITS.note);
+    const refused = label.error || note.error;
+    if (refused) return {error: refused};
+    out.push({...(anchor !== undefined ? {anchor} : {guide}), ...(label.value ? {label: label.value} : {}), ...(note.value ? {note: note.value} : {})});
   }
   return {show: out};
 }
