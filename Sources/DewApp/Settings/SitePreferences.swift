@@ -23,28 +23,9 @@ enum WebsitePreferences {
     return SettingsPage(app: app, id: "websites") {
       // Trust and privacy across every site (fitting pages that are slightly too wide moved to Pages & Links › Pages).
       var across: [Settings.Row] = []
-      if let provider {
-        let choices = provider.adBlockerChoices
-        // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
-        // (`SettingsDefaultPicker`).
-        let install = provider.defaultInstall(.adBlocker)
-        let failed = install?.hasFailed == true
-        let current = provider.currentAdBlocker
-        let blocking = choices.first { $0.id == current && $0.isExtension }?.title
-        let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil }
-          ?? nil
-        var row = Settings.Row(title: "Ad blocker", subtitle: subtitle ?? "Turn it off for one site from its popup.",
-                                   control: .picker(id: nil, titles: choices.map(\.title),
-                                                    selected: { choices.firstIndex { $0.id == provider.currentAdBlocker } ?? 0 },
-                                                    pick: { provider.setDefaultAdBlocker(choices[$0].id) }))
-        row.frameID = "preferences.websites.adBlocker"
-        row.warning = failed
-        if let install, failed {
-          row.installProblem = .init(meanwhile: blocking.map { "\($0) blocks ads until it's in." } ?? "Ads show until it's in.",
-                                     isRetrying: install.isInstalling, id: "websites.adBlocker") { provider.retryDefaultInstall(.adBlocker) }
-        }
-        across.append(row)
-      }
+      // The pick at once, "Installing <name>…" while it installs, or what didn't install with Try again
+      // (`SettingsDefaultPicker`); the page's observation follows it.
+      if let provider { across.append(Settings.defaultPicker(.adBlocker, provider: provider)) }
       let settings = WebNotificationSetting.allCases
       across.append(Settings.Row(title: "Notifications from workspaces",
                                      subtitle: "Each website still asks first.",

@@ -73,9 +73,9 @@ public protocol ExtensionDefaultsProviding: AnyObject {
   func setDefaultAdBlocker(_ id: String)
   /// Setup's pick: quiet. Dew's own ad blocker installs once the person leaves Browse in peace (`installDewAdBlocker`).
   func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind)
-  /// What Setup's rows show as picked: a pick still installing (`ExtensionsModel.pendingDefaults`), else the default.
-  /// Display only: the default (what fills in, what blocks) stays the current one until the pick's install is in.
-  /// (Settings shows the default, with "Installing <name>…" under it.)
+  /// What the pickers show as picked (Setup's rows, Settings' `SettingsDefaultPicker`): a pick still installing
+  /// (`ExtensionsModel.pendingDefaults`), else the default. Display only: the default (what fills in, what blocks) stays
+  /// the current one until the pick's install is in. (Settings says "Installing <name>…" under it meanwhile.)
   func shownDefault(_ kind: ExtensionDefaultKind) -> String
   /// The pick's extension while it isn't in (Settings' rows): installing, or it didn't install (with Try again); nil
   /// when nothing waits.

@@ -95,6 +95,10 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     let uBOL = UBlockOriginLite.id
     let id = kind == .adBlocker && id == uBOL && (model.info(uBOL) == nil || model.adBlockerRemoval != nil) ? ExtensionDefaults.builtIn : id
     if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
+    // What the pick waited for, if its install already ended (it didn't come in): forgotten, so picked again it's a
+    // first install ("Installing <name>…"), with no "didn't install" left over. One still running ends unseen
+    // (`defaultInstallDidFinish`).
+    if let waiting = waitingID(kind), waiting != id, defaultInstallers[waiting]?.state != .installing { defaultInstallers[waiting] = nil }
     if model.pickDefault(id, kind: kind) {
       // None: uBlock Origin Lite is on its way out (`ExtensionsModel.pickDefault`), off in Chrome first (it stays off if
       // the uninstall fails, whatever the blocker was before); its popup closes, its icons go after.

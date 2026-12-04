@@ -21,7 +21,9 @@ extension ExtensionsSystem {
   /// Only once an install was tried this launch: running, or it didn't come in (before the launch's look, or with
   /// nothing tried, the rows say nothing).
   func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall? {
-    guard let id = waitingID(kind), let installer = defaultInstallers[id] else { return nil }
+    guard let id = waitingID(kind) else { return nil }
+    if defaultsAwaitingRemoval.contains(id) { return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: true) }
+    guard let installer = defaultInstallers[id] else { return nil }
     switch installer.state {
     case .installing: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: true, hasFailed: installer.hasFailed)
     case .failed: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: false, hasFailed: true)
@@ -37,7 +39,7 @@ extension ExtensionsSystem {
   }
 
   /// The extension a pick waits for: one picked before its install, or Dew's own ad blocker while the setting is it.
-  private func waitingID(_ kind: ExtensionDefaultKind) -> String? {
+  func waitingID(_ kind: ExtensionDefaultKind) -> String? {
     if let id = model.pendingDefaults[kind] { return id }
     if kind == .adBlocker, currentAdBlocker == ExtensionDefaults.builtIn { return UBlockOriginLite.id }
     return nil
@@ -83,6 +85,25 @@ extension ExtensionsSystem {
   /// leaves it off, and Dew uninstalls it (`ExtensionsModel.beginSilentInstall`).
   func installDefaultExtension(_ id: String, kind: ExtensionDefaultKind, forPick pick: String? = nil, announce: Bool) {
     guard installsDefaultExtensions else { return }
+    // Picked away and back after it landed: its withdrawn copy is on its way out. Installed again once it's gone (if
+    // it's still the pick), so the pick doesn't fall back to Dew's own when that uninstall ends.
+    if let removal = model.withdrawnRemoval(id) {
+      defaultsAwaitingRemoval.insert(id)
+      Task { @MainActor [weak self] in
+        await removal.value
+        guard let self else { return }
+        guard waitingID(kind) == id else {
+          defaultsAwaitingRemoval.remove(id)
+          return
+        }
+        // The install that brought that copy hasn't reported yet: it would stop this one (one at a time), then land
+        // with nothing in, so this one starts once it ends instead (`defaultInstallDidFinish`).
+        if defaultInstallers[id]?.state == .installing { return }
+        defaultsAwaitingRemoval.remove(id)
+        installDefaultExtension(id, kind: kind, forPick: pick, announce: announce)
+      }
+      return
+    }
     if model.info(id) != nil {
       defaultExtensionIsIn(id, kind: kind, announce: false)
       return
@@ -140,6 +161,19 @@ extension ExtensionsSystem {
 
   private func defaultInstallDidFinish(_ id: String, kind: ExtensionDefaultKind, state: DefaultExtensionInstaller.State, announce: Bool) {
     let name = Self.name(id, model: model)
+    // The pick moved on while it installed (Dew Keychain, another extension): nothing it says is the person's any more.
+    // Landed, it lands off and goes (`ExtensionsModel.beginSilentInstall`); didn't, it says nothing, and picked again it
+    // starts as a first install ("Installing <name>…"), not as one that failed.
+    let stillPicked = waitingID(kind) == id
+    // Picked again while Dew removed the copy this install brought, and this install outlived that removal: it's the
+    // one that starts again now, whatever it says (the copy it reports is gone).
+    if defaultsAwaitingRemoval.contains(id), model.withdrawnRemoval(id) == nil {
+      defaultsAwaitingRemoval.remove(id)
+      if stillPicked {
+        let pick = kind == .adBlocker && id == UBlockOriginLite.id && model.pendingDefaults[kind] == nil ? ExtensionDefaults.builtIn : id
+        return installDefaultExtension(id, kind: kind, forPick: pick, announce: announce)
+      }
+    }
     switch state {
     case .installed:
       if model.info(id) == nil { model.reloadInstalled() }
@@ -156,6 +190,10 @@ extension ExtensionsSystem {
       // The pick stays (Settings: "Not installed yet", Try again); the next launch tries once more. A late landing still
       // follows the pick.
       model.silentInstallDidNotLand(id, declined: false)
+      guard stillPicked else {
+        defaultInstallers[id] = nil
+        return
+      }
       if announce {
         context.showToast(ToastRequest(title: "Couldn't install \(name)", subtitle: "Try again in Settings.",
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))
@@ -171,7 +209,8 @@ extension ExtensionsSystem {
     let current = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
     let dewsOwn = kind == .adBlocker && id == UBlockOriginLite.id && current == ExtensionDefaults.builtIn
     guard model.pendingDefaults[kind] == id || dewsOwn || current == id else { return }
-    model.pickDefault(id, kind: kind)
+    // Not the default yet: the copy that's in is a withdrawn one on its way out, and the pick installs again after it.
+    guard model.pickDefault(id, kind: kind) else { return }
     adoptDefault(id)
     guard announce else { return }
     let name = Self.name(id, model: model)

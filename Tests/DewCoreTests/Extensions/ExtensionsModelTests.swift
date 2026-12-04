@@ -470,6 +470,33 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.scope(of: ubol, in: work), .disabled)
     await model.withdrawnUninstall?.value
     XCTAssertFalse(controller.installed.contains { $0.id == ubol })
+
+    // Picked away, it landed off, and picked back while Dew uninstalls that copy: the pick waits for its install again,
+    // and comes in as the default (before, it was the default at once, and Dew Keychain took over as the uninstall ended).
+    try await model.uninstall(bitwarden)
+    let gate = WithdrawnGate()
+    model.beforeWithdrawnUninstall = { await gate.wait() }
+    defer { model.beforeWithdrawnUninstall = nil }
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager))
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .disabled, "landed off")
+    let removal = try XCTUnwrap(model.withdrawnRemoval(bitwarden), "on its way out")
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager), "picked back: it waits for its install again")
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden)
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
+    gate.release()
+    await removal.value
+    XCTAssertNil(model.withdrawnRemoval(bitwarden))
+    XCTAssertFalse(controller.installed.contains { $0.id == bitwarden }, "that copy went")
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden, "still the pick")
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)  // the app installs it again
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "installed again: the default")
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
   }
 
   /// None uninstalls uBlock Origin Lite, whoever installed it, rather than keeping it off for "on again".
@@ -873,5 +900,23 @@ private final class SlowExtensionsController: ExtensionsController {
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
     try await mock.openAction(id, for: tab, presentation: presentation)
+  }
+}
+
+/// Holds a withdrawn install's uninstall (`ExtensionsModel.beforeWithdrawnUninstall`) until released.
+@MainActor
+private final class WithdrawnGate {
+  private var waiter: CheckedContinuation<Void, Never>?
+  private var isOpen = false
+
+  func wait() async {
+    guard !isOpen else { return }
+    await withCheckedContinuation { waiter = $0 }
+  }
+
+  func release() {
+    isOpen = true
+    waiter?.resume()
+    waiter = nil
   }
 }

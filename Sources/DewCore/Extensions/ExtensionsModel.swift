@@ -103,6 +103,12 @@ public final class ExtensionsModel {
   @ObservationIgnored private var withdrawnInstalls: Set<String> = []
   /// The uninstall of withdrawn installs that landed (tests wait on it).
   public private(set) var withdrawnUninstall: Task<Void, Never>?
+  /// Withdrawn installs that landed, while Dew uninstalls them: still listed, but on their way out. Picked again
+  /// meanwhile, one waits for its install like any pick not installed (`pickDefault`), and the app installs it again
+  /// once it's gone (`withdrawnRemoval`), so the pick never falls back to Dew's own when the uninstall ends.
+  @ObservationIgnored private var withdrawnRemovals: [String: Task<Void, Never>] = [:]
+  /// Tests: awaited before a withdrawn install's uninstall starts, to pick while it's on its way out.
+  @ObservationIgnored public var beforeWithdrawnUninstall: (@MainActor () async -> Void)?
   /// None's uninstall of uBlock Origin Lite while it runs (`pickDefault`).
   public private(set) var adBlockerRemoval: Task<Void, Never>?
   /// An import is installing uBlock Origin Lite turned on (`importBrings`) and it isn't in yet: Dew's own ad blocker waits
@@ -231,9 +237,15 @@ public final class ExtensionsModel {
       }
     }
     if !withdrawn.isEmpty {
-      withdrawnUninstall = Task { [weak self] in
-        for id in withdrawn { try? await self?.uninstall(id) }
+      let removal = Task { [weak self] in
+        await self?.beforeWithdrawnUninstall?()
+        for id in withdrawn {
+          try? await self?.uninstall(id)
+          self?.withdrawnRemovals[id] = nil
+        }
       }
+      withdrawnUninstall = removal
+      for id in withdrawn { withdrawnRemovals[id] = removal }
     }
     // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
     // model starts at launch with an empty list) and after a failed one, every pin and scope was dropped and saved,
@@ -888,6 +900,10 @@ public final class ExtensionsModel {
   /// A silent install whose pick moved on (it would land off and go).
   public func isWithdrawn(_ id: String) -> Bool { withdrawnInstalls.contains(id) }
 
+  /// The uninstall of `id`'s withdrawn copy while it runs (it landed after its pick moved on): an install for a pick of
+  /// it again waits for it.
+  public func withdrawnRemoval(_ id: String) -> Task<Void, Never>? { withdrawnRemovals[id] }
+
   /// A silent install that reported it didn't come in. Declined ("Don't allow"): forgotten. Failed: kept, since the
   /// engine can still finish it (`DefaultExtensionInstaller`'s late landing), and then it still follows the pick.
   public func silentInstallDidNotLand(_ id: String, declined: Bool) {
@@ -924,7 +940,8 @@ public final class ExtensionsModel {
       pendingScopes[installID] = forThisPick ? .global : .disabled
       quietInstalls.insert(installID)
     }
-    guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil else {
+    // Installed, unless it's a withdrawn copy on its way out: that one waits for its install again.
+    guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil && withdrawnRemovals[id] == nil else {
       pendingDefaults[kind] = id
       expectInstall(id, scope: .global)
       save()

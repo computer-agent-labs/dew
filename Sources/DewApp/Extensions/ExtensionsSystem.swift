@@ -78,6 +78,9 @@ final class ExtensionsSystem {
   /// The background installs of picked defaults' extensions this launch (uBlock Origin Lite, a password manager), by
   /// extension id (`DefaultExtensionInstalls`).
   var defaultInstallers: [String: DefaultExtensionInstaller] = [:]
+  /// Picks whose withdrawn copy Dew is still uninstalling: installed again once it's gone (`installDefaultExtension`);
+  /// Settings says "Installing <name>…" meanwhile.
+  var defaultsAwaitingRemoval: Set<String> = []
   /// Dew installs picked defaults' extensions by itself (off under automation: an E2E run turns it on for its spec).
   @ObservationIgnored var installsDefaultExtensions = true
   /// The extension the needs-you card asks about making the default password manager (`PasswordDefaultAsk`), until

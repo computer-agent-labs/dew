@@ -15,6 +15,11 @@ final class PasswordsPage: NSView {
   private let system: PasswordsSystem?
   private var group: SettingsGroupView?
   private var listedIDs: [String] = []
+  /// The picker's group as last built, its shape as shown, and what builds it again when what it read changes (a pick,
+  /// its install starting, failing or landing), as `SettingsPage` does: the row follows without the section being left.
+  private var built: Settings.Group?
+  private var shownShape: String?
+  private var groupObservation: StateObservation?
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
@@ -73,44 +78,24 @@ final class PasswordsPage: NSView {
     rebuildGroup()
   }
 
+  /// Built again from the settings (the managers listed, a row's own action).
   private func rebuildGroup() {
-    group?.removeFromSuperview()
-    group = nil
-    guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return needsLayout = true }
-    let listed = provider.passwordManagerChoices
-    listedIDs = listed.map(\.id)
-    let choices = listed.filter { $0.id != ExtensionDefaults.off }
-    // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
-    // (`SettingsDefaultPicker`).
-    let install = provider.defaultInstall(.passwordManager)
-    let failed = install?.hasFailed == true
-    let current = provider.currentPasswordManager
-    let filling = provider.passwordManagerChoices.first { $0.id == current }?.title
-    let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil } ?? nil
-    var row = Settings.Row(title: "Password manager", subtitle: subtitle,
-                               control: .picker(id: nil, titles: choices.map(\.title),
-                                                selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
-                                                pick: { provider.setDefaultPasswordManager(choices[$0].id) }))
-    // "On this Mac" under the managers whose Mac app is here, looked up as the menu opens (Dew Keychain keeps its place,
-    // first, and its own words).
-    let ids = choices.map(\.id)
-    row.pickerSubtitles = { [weak provider] in
-      guard let now = provider?.passwordManagerChoices else { return [:] }
-      return Dictionary(uniqueKeysWithValues: ids.enumerated().compactMap { index, id in
-        now.first { $0.id == id && $0.isExtension }?.subtitle.map { (index, $0) }
-      })
+    if groupObservation == nil {
+      groupObservation = StateObservation(read: { [weak self] in
+        guard let self else { return }
+        built = managerGroup()
+      }, changed: { [weak self] _ in self?.showGroup() })
+    } else {
+      built = managerGroup()
     }
-    row.frameID = "preferences.passwords.manager"
-    row.warning = failed
-    if let install, failed {
-      row.installProblem = .init(meanwhile: current == ExtensionDefaults.off || filling == nil ? "Nothing fills in your logins until it's in."
-                                   : "\(filling ?? "") fills in your logins until it's in.",
-                                 isRetrying: install.isInstalling, id: "passwords.manager") { [weak self] in
-        provider.retryDefaultInstall(.passwordManager)
-        self?.rebuildGroup()
-      }
-    }
-    var rows = [row]
+    showGroup()
+  }
+
+  /// The password manager picker (`SettingsDefaultPicker`) and, with Dew's AutoFill, its cards and addresses switch.
+  private func managerGroup() -> Settings.Group? {
+    guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return nil }
+    listedIDs = provider.passwordManagerChoices.map(\.id)
+    var rows = [Settings.defaultPicker(.passwordManager, provider: provider)]
     // Cards and addresses are Dew's whichever password manager fills logins; this turns them off (an extension that
     // fills them too would otherwise show its own menu beside Dew's).
     if system?.autofill != nil {
@@ -119,9 +104,27 @@ final class PasswordsPage: NSView {
                                                 get: { [app] in app.preferences.fillCardsAndAddresses },
                                                 set: { [app] in app.setBoolPreference(.fillCardsAndAddresses, $0) })))
     }
-    let view = SettingsGroupView(app: app, group: Settings.Group(title: nil, footer: nil, rows: rows)) { [weak self] in self?.rebuildGroup() }
-    column.addSubview(view)
-    group = view
+    return Settings.Group(title: nil, footer: nil, rows: rows)
+  }
+
+  /// `built` on screen: the same rows refresh in place (the pop-up keeps its view and focus), others are made again.
+  private func showGroup() {
+    guard let built else {
+      group?.removeFromSuperview()
+      group = nil
+      shownShape = nil
+      return needsLayout = true
+    }
+    let shape = Settings.shape([built])
+    if let group, shape == shownShape {
+      group.refresh(built)
+    } else if group?.update(built) != true {
+      group?.removeFromSuperview()
+      let view = SettingsGroupView(app: app, group: built) { [weak self] in self?.rebuildGroup() }
+      column.addSubview(view)
+      group = view
+    }
+    shownShape = shape
     needsLayout = true
   }
 
