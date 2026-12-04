@@ -4,12 +4,15 @@ import DewCore
 extension ExtensionsSystem: ExtensionDefaultsProviding {
   // MARK: Choices
 
-  /// Dew Keychain, the known password-manager extensions (installed or in the Web Store), the default when it's another
+  /// Dew Keychain, the known password-manager extensions (installed or in the Web Store; Enpass only with its app here,
+  /// `listedOnlyWithApp`), the default when it's another
   /// installed extension (one that asked to replace Dew Keychain, `PasswordDefaultAsk`), "No password manager".
   var passwordManagerChoices: [ExtensionDefaultChoice] {
     [ExtensionDefaultChoice(id: ExtensionDefaults.builtIn, title: "Dew Keychain", subtitle: "Dew default", icon: .symbol("key.icloud.fill"),
                             help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.")]
-      + ExtensionDefaults.passwordManagers.map(choice)
+      + ExtensionDefaults.listedPasswordManagers(kept: { [shown = shownDefault(.passwordManager), current = currentPasswordManager] id in
+          id == shown || id == current || self.model.info(id) != nil
+        }, appFound: { self.desktopApp(for: $0) != nil }).map(choice)
       + [otherPasswordManagerChoice].compactMap { $0 }
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "No password manager", icon: .symbol("viewfinder"))]
   }
@@ -43,8 +46,12 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     let icon: IconSpec = known.assetName.map(IconSpec.asset)
       ?? iconFileURL(known.id).map { .image($0, fallback: "puzzlepiece.extension.fill") }
       ?? URL(string: "https://\(known.site)").map { .favicon(page: $0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
-    return ExtensionDefaultChoice(id: known.id, title: known.name, icon: icon)
+    // Its Mac app is here (LaunchServices, as the import finds browsers): the person likely uses it already.
+    return ExtensionDefaultChoice(id: known.id, title: known.name, subtitle: desktopApp(for: known) == nil ? nil : Self.onThisMac, icon: icon)
   }
+
+  /// A choice's subtitle when its Mac app is installed here.
+  static let onThisMac = "On this Mac"
 
   var currentPasswordManager: String { ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager) }
   var currentAdBlocker: String { model.settings.defaultAdBlocker }

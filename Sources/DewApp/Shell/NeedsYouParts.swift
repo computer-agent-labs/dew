@@ -235,7 +235,9 @@ final class CornerButtonRow: NSView, CornerPart {
   private(set) var views: [NSView] = []
   private var tips: [ToolTip] = []
 
-  init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false) {
+  /// `raised`: a modal's buttons, each a raised key on its role's own fill (design rule G14, `ModalKeyFace`; the way out
+  /// too, grey), flat while pressed.
+  init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false, raised: Bool = false) {
     self.sharesRow = sharesRow
     super.init(frame: .zero)
     // macOS's order in a row: the way out first, the main one last, the others between in their own order.
@@ -245,7 +247,11 @@ final class CornerButtonRow: NSView, CornerPart {
       var spec = spec
       spec.shortcutEnabled = false
       let view: NSView
-      if spec.role == .mainAction || !spec.more.isEmpty {
+      if raised, spec.more.isEmpty {
+        let button = PromptCard.ActionButton(app: app, raised: true, spec: spec)
+        button.showsKeys = false
+        view = button
+      } else if spec.role == .mainAction || !spec.more.isEmpty {
         let button = PromptCard.makeButton(app: app, spec: spec)
         button.showsKeys = false
         view = button
@@ -295,5 +301,34 @@ final class CornerButtonRow: NSView, CornerPart {
       view.frame = CGRect(x: x, y: 0, width: w, height: Self.rowHeight)
       x += w + Self.spacing
     }
+  }
+}
+
+/// Steps in order as a breadcrumb ("Open Enpass › Click Enpass in Dew › Click Allow"): the card's
+/// 12 pt words in medium, each step kept whole on its line, a quiet "›" between them that stays with the step before it.
+@MainActor
+enum CornerSteps {
+  static func make(_ steps: [String], ink: HintInk, id: String) -> CornerText {
+    // The body's line spacing (`CornerCard.bodyWords`).
+    let style = CornerCard.bodyWords(" ", ink: ink.body).attribute(.paragraphStyle, at: 0, effectiveRange: nil) ?? NSParagraphStyle.default
+    let step: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: ink.body, .paragraphStyle: style]
+    let mark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink.quietLabel,
+                                               .paragraphStyle: style]
+    let words = NSMutableAttributedString()
+    for (i, text) in steps.enumerated() {
+      if i > 0 {
+        words.append(NSAttributedString(string: "\u{00A0}", attributes: step))
+        words.append(NSAttributedString(string: "›", attributes: mark))
+        words.append(NSAttributedString(string: " ", attributes: step))
+      }
+      words.append(NSAttributedString(string: text.replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: step))
+    }
+    let view = CornerText(words)
+    view.setAccessibilityElement(true)
+    view.setAccessibilityRole(.staticText)
+    view.setAccessibilityLabel(steps.joined(separator: ", then "))
+    view.setAccessibilityIdentifier(id)
+    ViewAnchors.tag(view, id)
+    return view
   }
 }

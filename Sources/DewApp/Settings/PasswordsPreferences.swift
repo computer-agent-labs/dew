@@ -13,6 +13,7 @@ final class PasswordsPage: NSView {
   private let env: CommandEnvironment
   private let system: PasswordsSystem?
   private var group: SettingsGroupView?
+  private var listedIDs: [String] = []
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
@@ -25,6 +26,9 @@ final class PasswordsPage: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     rebuildGroup()
+    // Back from installing a manager's Mac app: the list gains or loses it and moves it under Dew Keychain.
+    NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification,
+                                           object: nil)
     if system?.autofill != nil {
       for tab in AutofillSection.allCases {
         let view = AutofillTab(app: app, title: tab.title) { [weak self] in self?.choose(tab) }
@@ -45,11 +49,19 @@ final class PasswordsPage: NSView {
   /// Room under the list: the page list's card's (10 pt above the panel's bottom), so the two cards end on one line.
   static let bottomInset: CGFloat = 10
 
+  /// Only when the managers listed changed (an app came or went): a rebuild drops the picker's keyboard focus.
+  @objc private func appBecameActive() {
+    guard let provider = env.extensions as? any ExtensionDefaultsProviding, provider.passwordManagerChoices.map(\.id) != listedIDs else { return }
+    rebuildGroup()
+  }
+
   private func rebuildGroup() {
     group?.removeFromSuperview()
     group = nil
     guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return needsLayout = true }
-    let choices = provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }
+    let listed = provider.passwordManagerChoices
+    listedIDs = listed.map(\.id)
+    let choices = listed.filter { $0.id != ExtensionDefaults.off }
     // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
     // (`SettingsDefaultPicker`).
     let install = provider.defaultInstall(.passwordManager)
@@ -61,6 +73,15 @@ final class PasswordsPage: NSView {
                                control: .picker(id: nil, titles: choices.map(\.title),
                                                 selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
                                                 pick: { provider.setDefaultPasswordManager(choices[$0].id) }))
+    // "On this Mac" under the managers whose Mac app is here, looked up as the menu opens (Dew Keychain keeps its place,
+    // first, and its own words).
+    let ids = choices.map(\.id)
+    row.pickerSubtitles = { [weak provider] in
+      guard let now = provider?.passwordManagerChoices else { return [:] }
+      return Dictionary(uniqueKeysWithValues: ids.enumerated().compactMap { index, id in
+        now.first { $0.id == id && $0.isExtension }?.subtitle.map { (index, $0) }
+      })
+    }
     row.frameID = "preferences.passwords.manager"
     row.warning = failed
     if let install, failed {

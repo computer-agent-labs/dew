@@ -43,13 +43,16 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// saving off (`PasswordDefaultAsk`): either answer, or their install's question when they did it as they came in.
   /// Never asked again. This Mac's own, not synced.
   public var passwordDefaultAsked: [String] = []
+  /// The "connect its Mac app" cards the person ended here (`PasswordAppCard.key`: Done, Not now or its ✕), each never
+  /// shown again. This Mac's own, not synced: the app and its trust in Dew are this Mac's.
+  public var passwordAppCardDismissed: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
-    case passwordDefaultAsked
+    case passwordDefaultAsked, passwordAppCardDismissed
   }
 
   public init(from decoder: any Decoder) throws {
@@ -68,6 +71,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     pinStamps = c.lenient([String: Int].self, forKey: .pinStamps, in: decoder) ?? [:]
     agentDebugIDs = c.lenient([String].self, forKey: .agentDebugIDs, in: decoder) ?? []
     passwordDefaultAsked = c.lenient([String].self, forKey: .passwordDefaultAsked, in: decoder) ?? []
+    passwordAppCardDismissed = c.lenient([String].self, forKey: .passwordAppCardDismissed, in: decoder) ?? []
   }
 }
 
@@ -142,16 +146,43 @@ public enum ExtensionDefaults {
     public let assetName: String?
     /// Vendor site (favicon when the extension isn't installed yet).
     public let site: String
+    /// Its Mac app's bundle ids, any build (direct download, App Store, an older major): "On this Mac" beside it when one
+    /// is installed (`ExtensionsSystem.desktopApp`). Empty for a manager with no Mac app.
+    public var appBundleIDs: [String] = []
+    /// Where to get its Mac app, for a manager whose extension fills only through that app and whose app must allow Dew
+    /// before it does (Enpass trusts browsers from its own list, and Dew isn't on it): it gets the connect card
+    /// (`PasswordAppCard`). nil for the others.
+    public var appDownload: String?
+    /// Listed only on a Mac with its app (or when it's already the default, or its extension is in): a less common
+    /// manager the lists shouldn't offer everyone (Enpass). Picking it installs its extension as for the others.
+    public var listedOnlyWithApp = false
+  }
+
+  /// The known password managers the lists offer here: all but the `listedOnlyWithApp` ones whose app isn't on this
+  /// Mac, unless `kept` (the default, a pick still installing, an extension already in), so a pick never vanishes from
+  /// its own list. The ones whose app is on this Mac come first (right under Dew Keychain), each part in list order.
+  public static func listedPasswordManagers(kept: (String) -> Bool, appFound: (KnownExtension) -> Bool) -> [KnownExtension] {
+    let found = passwordManagers.map { ($0, appFound($0)) }
+    let listed = found.filter { known, here in !known.listedOnlyWithApp || here || kept(known.id) }
+    return listed.filter(\.1).map(\.0) + listed.filter { !$0.1 }.map(\.0)
   }
 
   public static let passwordManagers: [KnownExtension] = [
-    KnownExtension(id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa", name: "1Password", assetName: "one-password", site: "1password.com"),
-    KnownExtension(id: "fdjamakpfbbddfjaooikfcpapjohcfmg", name: "Dashlane", assetName: "dashlane", site: "dashlane.com"),
-    KnownExtension(id: "hdokiejnpimakedhajhdlcegeplioahd", name: "LastPass", assetName: "last-pass", site: "lastpass.com"),
-    KnownExtension(id: "bfogiafebfohielmmehodmfbbebbbpei", name: "Keeper", assetName: "keeper", site: "keepersecurity.com"),
-    KnownExtension(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", assetName: "bitwarden", site: "bitwarden.com"),
-    KnownExtension(id: "ghmbeldphafepmbegfdlkpapadhbakde", name: "Proton Pass", assetName: "proton-pass", site: "proton.me"),
-    KnownExtension(id: "kmcfomidfpdkfieipokbalgegidffkal", name: "Enpass", assetName: "enpass", site: "enpass.io"),
+    KnownExtension(id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa", name: "1Password", assetName: "one-password", site: "1password.com",
+                   appBundleIDs: ["com.1password.1password", "com.agilebits.onepassword7"]),
+    KnownExtension(id: "fdjamakpfbbddfjaooikfcpapjohcfmg", name: "Dashlane", assetName: "dashlane", site: "dashlane.com",
+                   appBundleIDs: ["com.dashlane.dashlanephonefinal"]),
+    KnownExtension(id: "hdokiejnpimakedhajhdlcegeplioahd", name: "LastPass", assetName: "last-pass", site: "lastpass.com",
+                   appBundleIDs: ["com.lastpass.LastPass", "com.lastpass.lastpassmacdesktop", "com.lastpass.lastpassforsafari"]),
+    KnownExtension(id: "bfogiafebfohielmmehodmfbbebbbpei", name: "Keeper", assetName: "keeper", site: "keepersecurity.com",
+                   appBundleIDs: ["com.keepersecurity.passwordmanager", "com.callpod.keepermac.lite"]),
+    KnownExtension(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", assetName: "bitwarden", site: "bitwarden.com",
+                   appBundleIDs: ["com.bitwarden.desktop"]),
+    KnownExtension(id: "ghmbeldphafepmbegfdlkpapadhbakde", name: "Proton Pass", assetName: "proton-pass", site: "proton.me",
+                   appBundleIDs: ["me.proton.pass.electron"]),
+    KnownExtension(id: "kmcfomidfpdkfieipokbalgegidffkal", name: "Enpass", assetName: "enpass", site: "enpass.io",
+                   appBundleIDs: ["in.sinew.Enpass-Desktop.App", "in.sinew.Enpass-Desktop"], appDownload: "https://www.enpass.io/downloads/",
+                   listedOnlyWithApp: true),
   ]
 
   /// More password managers Dew knows by id, kept out of the pickers (Setup's and Settings' list only `passwordManagers`):
@@ -160,7 +191,8 @@ public enum ExtensionDefaults {
   /// counts on 2026-12-04, beside each). Installing one asks at once whether to make it the default, as the pickers' do
   /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogueNames`); once it's the
   /// default, Settings shows it as any other installed one (`otherPasswordManagerChoice`). Not here: Apple's iCloud
-  /// Passwords, which doesn't work in Dew yet.
+  /// Passwords, which doesn't work in Dew yet, and Enpass (100K), which is in `passwordManagers` and listed on a Mac with
+  /// its app (`listedOnlyWithApp`).
   public static let hiddenPasswordManagers: [KnownExtension] = [
     KnownExtension(id: "eiaeiblijfjekdanodkjadfinkhbfgcd", name: "NordPass", assetName: nil, site: "nordpass.com"), // 10M
     KnownExtension(id: "caljgklbbfbcjjanaijlacgncafpegll", name: "Avira Password Manager", assetName: nil, site: "avira.com"), // 9M
@@ -169,7 +201,6 @@ public enum ExtensionDefaults {
     KnownExtension(id: "pnlccmojcmeohlpggmfnbbiapkmbliob", name: "RoboForm", assetName: nil, site: "roboform.com"), // 600K
     KnownExtension(id: "didegimhafipceonhjepacocaffmoppf", name: "Passbolt", assetName: nil, site: "passbolt.com"), // 400K
     KnownExtension(id: "igkpcodhieompeloncfnbekccinhapdb", name: "Zoho Vault", assetName: nil, site: "zoho.com"), // 200K
-    KnownExtension(id: "kmcfomidfpdkfieipokbalgegidffkal", name: "Enpass", assetName: nil, site: "enpass.io"), // 100K
     KnownExtension(id: "gcmahhkjkpigcpfpmdjnbiakmbdegfeh", name: "Bitdefender SecurePass", assetName: nil, site: "bitdefender.com"), // 100K
     KnownExtension(id: "bnfdmghkeppfadphbnkjcicejfepnbfe", name: "Sticky Password", assetName: nil, site: "stickypassword.com"), // 90K
     KnownExtension(id: "ekifnffalhhngejphianpodckfadgala", name: "Avast Password Manager", assetName: nil, site: "avast.com"), // 30K

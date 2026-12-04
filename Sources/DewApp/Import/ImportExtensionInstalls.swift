@@ -281,8 +281,10 @@ extension ExtensionsSystem {
     guard ext.isEnabled else { return }
     if model.info(ext.id) == nil { model.reloadInstalled() }
     guard model.info(ext.id) != nil else { return } // never the store page from here
-    // (Not over another one picked in Setup that's still waiting for its install.)
-    if ExtensionDefaults.isPasswordManager(ext.id), currentPasswordManager == ExtensionDefaults.builtIn,
+    // (Not over another one picked in Setup that's still waiting for its install, nor one that fills only through a Mac
+    // app this Mac lacks, `listedOnlyWithApp`: Dew Keychain keeps filling.)
+    let needsItsApp = ExtensionDefaults.passwordManagers.first { $0.id == ext.id && $0.listedOnlyWithApp }.map { desktopApp(for: $0) == nil } ?? false
+    if ExtensionDefaults.isPasswordManager(ext.id), !needsItsApp, currentPasswordManager == ExtensionDefaults.builtIn,
        model.pendingDefaults[.passwordManager].map({ $0 == ext.id }) ?? true {
       setDefaultPasswordManager(ext.id)
     } else if ExtensionDefaults.isAdBlocker(ext.id), currentAdBlocker == ExtensionDefaults.builtIn,

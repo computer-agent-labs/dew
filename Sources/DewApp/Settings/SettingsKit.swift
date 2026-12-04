@@ -303,6 +303,8 @@ enum Settings {
     var pickerDividersBefore: Set<Int> = []
     /// A picker's SF Symbols, by choice (`DewChoice.systemImage`).
     var pickerSymbols: [Int: String] = [:]
+    /// A picker's second lines in its open menu, by choice, read each time it opens (`LazyPopUp.subtitles`).
+    var pickerSubtitles: (() -> [Int: String])?
     /// A button row's value, in grey before its button (Waypoints' "3 waypoints · 1 paused", `LinkRulesRow`), and its
     /// accessibility id.
     var buttonValue: String?
@@ -746,6 +748,7 @@ final class SettingsRowView: NSView {
     case let .picker(_, titles, selected, pick):
       guard let popup = control as? LazyPopUp else { return }
       popup.set(Self.choices(titles, dividersBefore: newRow.pickerDividersBefore, symbols: newRow.pickerSymbols), selected: selected())
+      popup.subtitles = newRow.pickerSubtitles
       let changed = self.changed
       popup.picked = { pick($0); changed() }
       popup.selected = selected
@@ -875,6 +878,7 @@ final class SettingsRowView: NSView {
       popup.isBordered = true
       popup.controlSize = .regular
       popup.set(Self.choices(titles, dividersBefore: row.pickerDividersBefore, symbols: row.pickerSymbols), selected: selected())
+      popup.subtitles = row.pickerSubtitles
       popup.picked = { pick($0); changed() }
       popup.selected = selected
       // On its cell too: VoiceOver reads a popup through its cell.

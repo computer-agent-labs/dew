@@ -48,6 +48,9 @@ final class NeedsYou {
     /// An extension that turned the browser's own password saving off, asked about once as the default password manager
     /// (`PasswordDefaultAsk`): Not now and Use <name>, answered on its card only.
     case passwordDefault
+    /// The default password manager's Mac app must allow Dew (`PasswordAppCard`: Enpass): Get <name> when the app isn't
+    /// here, Open <name> and allow Dew when it is; Done or Not now ends it. Answered on its card only.
+    case passwordApp
   }
 
   /// One card.
@@ -363,6 +366,13 @@ final class NeedsYou {
                          heading: Text.title(name)),
                    Reach(isOnScreen: { false }, goTo: {})))
     }
+    if let card = services.extensions?.passwordAppCard {
+      typealias Text = ExtensionsSystem.PasswordAppCardText
+      let entryID = Self.passwordAppID(card)
+      asks.append((Entry(id: entryID, kind: .passwordApp, created: seen(entryID), agent: "Dew", need: Text.line(card.name, card.stage),
+                         heading: Text.title(card.name, card.stage)),
+                   Reach(isOnScreen: { false }, goTo: {})))
+    }
     if let ask = app.keyAskShown {
       let id = Self.keyAskID(ask)
       var need = KeyAskText.line(ask)
@@ -390,6 +400,20 @@ final class NeedsYou {
   }
 
   static func passwordDefaultID(_ extensionID: String) -> String { "passwordDefault.\(extensionID)" }
+
+  /// The card's stage is in its id: the app arriving makes the connect card in place of the get one.
+  static func passwordAppID(_ card: PasswordAppCardShown) -> String { "passwordApp.\(card.id).\(card.stage.rawValue)" }
+
+  /// The connect card's main action (Get or Open <name>: the card stays, its step in view) or its Done, Not now or ✕ (it
+  /// goes for that manager here): the person's, out of the guard, still the card it was.
+  func answerPasswordApp(_ entry: Entry, main: Bool, in host: Host) {
+    guard mayAnswer(entry, in: host), let extensions = services?.extensions, let card = extensions.passwordAppCard,
+          entry.id == Self.passwordAppID(card) else { return }
+    // The card as drawn: the flow checks it's still the one showing before it acts.
+    if main { extensions.passwordAppCardMain(card) } else { extensions.passwordAppCardDismiss(card) }
+    keysBack(from: host, now: true)
+    refreshSoon()
+  }
 
   /// Not now (its ✕ too) or Use on an extension's password-manager card: the person's, out of the guard, still the
   /// extension the card asks about.
@@ -821,6 +845,7 @@ final class NeedsYou {
       if let ask = app.keyAskShown { ids.append("\(Self.keyAskID(ask)).\(DewCommands.showsRecoveryCode(app))") }
     }
     if let id = services?.extensions?.passwordDefaultAsking { ids.append(Self.passwordDefaultID(id)) }
+    if let card = services?.extensions?.passwordAppCard { ids.append(Self.passwordAppID(card)) }
     return ids
   }
 
@@ -945,7 +970,8 @@ extension NeedsYou {
   /// notice go there. A T3 Code thread's card has only its Open T3 here, and no Go to it.
   func answersInCard(_ entry: Entry) -> Bool {
     if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
-    if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk || entry.kind == .passwordDefault { return true }
+    if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk || entry.kind == .passwordDefault
+      || entry.kind == .passwordApp { return true }
     if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
     return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
   }

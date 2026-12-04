@@ -571,7 +571,8 @@ final class BrowsingColumn: SetupPageColumn {
     let current = provider.shownDefault(.passwordManager)
     return provider.passwordManagerChoices.map { choice in
       let builtIn = choice.id == ExtensionDefaults.builtIn
-      return SetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: nil,
+      // "On this Mac" under a manager whose Mac app is here; Dew Keychain stays as it was, first and plain.
+      return SetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: builtIn ? nil : choice.subtitle,
                                        icon: builtIn ? nil : choice.icon, logo: builtIn, selected: choice.id == current) {
         provider.setDefaultInSetup(choice.id, kind: .passwordManager)
       }

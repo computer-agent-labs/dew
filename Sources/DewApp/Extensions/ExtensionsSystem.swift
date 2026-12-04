@@ -85,6 +85,14 @@ final class ExtensionsSystem {
   var passwordDefaultAsking: String?
   /// When each install's question asked about a password manager this launch (`PasswordDefaultAsk.installWindow`).
   @ObservationIgnored var passwordInstallAskedAt: [String: Date] = [:]
+  /// The needs-you card for the default password manager's Mac app (`PasswordAppCard`: Enpass), until it's ended or no
+  /// longer applies.
+  var passwordAppCard: PasswordAppCardShown?
+  /// Where a Mac app with this bundle id is (LaunchServices), nil when it isn't on this Mac. Tests: a fake.
+  @ObservationIgnored var appLocator: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+  /// Opens a Mac app (the connect card's Open). Tests: a fake.
+  @ObservationIgnored var openApp: (URL) -> Void = { NSWorkspace.shared.openApplication(at: $0, configuration: NSWorkspace.OpenConfiguration()) }
+  @ObservationIgnored var appActivationObserver: NSObjectProtocol?
   /// Dew's own ad blocker was asked for while an import's uBlock Origin Lite was on its way in: it installs if that copy
   /// doesn't come (`importedAdBlockerDidNotLand`).
   @ObservationIgnored var dewAdBlockerWaitsForImport = false
@@ -246,7 +254,11 @@ final class ExtensionsSystem {
       guard let self, let profile = UUID(uuidString: profileID) else { return [] }
       return self.model.isolatedProfileExtensionIDs(forWorkspaces: self.workspacesOnProfile(profile))
     }
-    model.onSettingsChange = { [weak controller] in controller?.isolatedProfileExtensionsDidChange() }
+    model.onSettingsChange = { [weak controller, weak self] in
+      controller?.isolatedProfileExtensionsDidChange()
+      self?.passwordAppCardMayShow()
+    }
+    observeActivationForPasswordAppCard()
     installLiveSyncHooks()
     writeIcons()
     model.activateDefaultsEverywhere()

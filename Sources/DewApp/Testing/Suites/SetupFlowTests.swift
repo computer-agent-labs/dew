@@ -377,12 +377,27 @@ extension DewAccountSuites {
         }
         ctx.log("ad clip: \(frames.count) frames over \(frames.last?.ms ?? 0) ms")
       }
-      // The password managers: in Dew's glass, its own window beside the card (`dewPopover`).
+      // The password managers: in Dew's glass, its own window beside the card (`dewPopover`). 1Password's Mac app on
+      // this Mac (a fake lookup): "On this Mac" under it, the rest as before, Dew Keychain first.
+      let savedLocator = extensions.appLocator
+      extensions.appLocator = { $0 == "com.1password.1password" ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
+      ctx.onCleanup { extensions.appLocator = savedLocator }
       try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
       try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
       await ctx.sleep(0.35)
       ctx.capture(w, "setup-browsing-passwords")
-      if let (mw, _) = windowShowing("setup.passwordsMenu") { _ = ctx.capture(mw, "setup-browsing-passwords-menu") }
+      if let (mw, _) = windowShowing("setup.passwordsMenu") {
+        _ = ctx.capture(mw, "setup-browsing-passwords-menu")
+        // Its rows in both appearances ("On this Mac" under 1Password).
+        let scheme = app.preferences.colorScheme
+        for look in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = look
+          await ctx.sleep(0.8)
+          _ = ctx.capture(mw, "setup-browsing-passwords-menu-\(look.rawValue)")
+        }
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+      }
       let (rw, row) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(ExtensionDefaults.off)"), "\"No password manager\" is a choice")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
       try await ctx.waitUntil("the menu goes, then the pick applies", timeout: 3) {

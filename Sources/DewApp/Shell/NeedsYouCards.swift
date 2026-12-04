@@ -572,8 +572,9 @@ enum CornerCards {
     // Encrypted sync's cards (another device's key request, this Mac's own ask): their line and digits are drawn with
     // their answers (`NeedsYouKeyAnswers`), and there's nowhere else to go.
     let key = entry.kind == .keyRequest || entry.kind == .keyAsk
-    // An extension asking to be the default password manager: its line, then Not now and Use; nowhere else to go.
-    let passwords = entry.kind == .passwordDefault
+    // An extension asking to be the default password manager (its line, then Not now and Use), or the default's Mac app
+    // to get or connect (Not now or Done, then Get or Open): nowhere else to go.
+    let passwords = entry.kind == .passwordDefault || entry.kind == .passwordApp
     let here = needsYou.answersInCard(entry)
     let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split || t3 ? entry.need : nil, quiet: t3, here: here)
     // A T3 Code thread's card has one button, Open T3: no Go to it.
@@ -583,7 +584,9 @@ enum CornerCards {
                               body: key ? nil : t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : here ? 3 : 2,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below, accessory: arrow) { [weak needsYou] in
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
-      if passwords {
+      if entry.kind == .passwordApp {
+        needsYou.answerPasswordApp(entry, main: false, in: host)
+      } else if passwords {
         needsYou.answerPasswordDefault(entry, use: false, in: host)
       } else if let modal = needsYou.heldModal(entry) {
         // An answer: not in the guard after the card came up.
@@ -775,6 +778,22 @@ final class NeedsYouBelow: NSView, CornerPart {
           needsYou?.answerPasswordDefault(entry, use: true, in: host)
         },
       ])
+    }
+    if entry.kind == .passwordApp, let card = app.services.extensions?.passwordAppCard {
+      // Connect's steps as a breadcrumb, then Done or Not now and Open or Get <name>: the main one on the right, raised
+      // keys as a modal's buttons.
+      typealias Text = ExtensionsSystem.PasswordAppCardText
+      let row = CornerButtonRow(app: app, buttons: [
+        PromptCard.Button(title: Text.quiet(card.stage), role: .cancelAction, testID: "needsYou.passwordApp.quiet", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordApp(entry, main: false, in: host)
+        },
+        PromptCard.Button(title: Text.main(card.name, card.stage), role: .mainAction, testID: "needsYou.passwordApp.main", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordApp(entry, main: true, in: host)
+        },
+      ], raised: true)
+      guard card.stage == .connect else { return row }
+      let steps = CornerSteps.make(Text.steps(card.name), ink: NeedsYouCornerLook.ink(PaletteColors(app.palette)), id: "needsYou.passwordApp.steps")
+      return CornerStack([steps, row], spacing: 12, top: 0)
     }
     return nil
   }

@@ -106,7 +106,16 @@ final class LazyPopUp: NSPopUpButton, NSMenuDelegate {
 
   // MARK: NSMenuDelegate
 
-  func menuNeedsUpdate(_ menu: NSMenu) { fill() }
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    fill()
+    // Second lines as they are now (a password manager's "On this Mac": its app may have come or gone since the last open).
+    let now = subtitles?() ?? [:]
+    for item in menu.items where !item.isSeparatorItem && (item.subtitle != nil || now[item.tag] != nil) { item.subtitle = now[item.tag] }
+  }
+
+  /// Second lines under choices' titles in the open menu, by choice (`NSMenuItem.subtitle`), read each time it opens. The
+  /// closed button and its width go by the titles alone.
+  var subtitles: (() -> [Int: String])?
 
   /// Every choice into the menu, in order, dividers where asked.
   func fill() {

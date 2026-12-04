@@ -978,6 +978,19 @@ public final class ExtensionsModel {
     save()
   }
 
+  /// The person ended a connect card here (`PasswordAppCard.key`, `ExtensionSettings.passwordAppCardDismissed`).
+  public func notePasswordAppCardDismissed(_ key: String) {
+    guard !settings.passwordAppCardDismissed.contains(key) else { return }
+    settings.passwordAppCardDismissed.append(key)
+    save()
+  }
+
+  /// Tests: extension `id`'s connect cards may show again (`notePasswordAppCardDismissed`).
+  public func forgetPasswordAppCardDismissed(_ id: String) {
+    guard settings.passwordAppCardDismissed.contains(where: { $0.hasPrefix("\(id).") }) else { return }
+    settings.passwordAppCardDismissed.removeAll { $0.hasPrefix("\(id).") }
+    save()
+  }
 
   /// Sets the value as it is; picks go through `pickDefault`.
   public func setDefaultPasswordManager(_ value: String) {

@@ -28,6 +28,7 @@ extension ExtensionsSystem {
                                              installAsked: passwordInstallAskedAt, now: Date())
     model.notePasswordDefaultAsked(decision.remember)
     if passwordDefaultAsking != decision.ask { passwordDefaultAsking = decision.ask }
+    passwordAppCardMayShow()
   }
 
   /// The name the card gives the extension it asks about (Dew's own for one it knows: "Bitwarden").
