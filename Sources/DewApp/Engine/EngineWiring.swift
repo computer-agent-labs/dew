@@ -50,13 +50,21 @@ enum EngineWiring {
       afterFrameworkLoad?()
       return MockBrowserEngine()
     }
-    var passthrough = options.passthroughSwitches
-    #if !DEBUG
-    // A published build always runs pages in Chromium's sandbox, whatever its arguments say.
-    let (kept, dropped) = SandboxSwitches.keepingSandbox(passthrough)
-    if !dropped.isEmpty { NSLog("Dew: ignored in a Release build: --%@", dropped.joined(separator: " --")) }
-    passthrough = kept
+    // A Release build runs pages in Chromium's sandbox and opens the browser to no other program, whatever its arguments
+    // say: no debugging port, pipe or address, no extensions from a folder, and only the Chromium switches on
+    // `ReleaseSwitches.chromiumAllowed`. Dew's own switches are still read from `options`.
+    #if DEBUG
+    let release = false
+    #else
+    let release = true
     #endif
+    let asked = ReleaseSwitches.Engine(remoteDebuggingPort: options.remoteDebuggingPort,
+                                       unpackedExtensions: options.unpackedExtensions,
+                                       chromiumSwitches: options.passthroughSwitches)
+    let (engineArguments, ignored, notPassed) = ReleaseSwitches.filtering(asked, release: release)
+    if !ignored.isEmpty { NSLog("Dew: ignored in a Release build: --%@", ignored.joined(separator: " --")) }
+    if !notPassed.isEmpty { NSLog("Dew: not passed to Chromium in a Release build: --%@", notPassed.joined(separator: " --")) }
+    let passthrough = engineArguments.chromiumSwitches
     var switches = passthrough.filter { !harnessOnlySwitches.contains($0.key) }
     if options.engineHarness, options.passthroughSwitches["engine-selftest"] != nil {
       // Self-tests share the screen with other apps: an occluded window must not throttle the page under test.
@@ -143,8 +151,8 @@ enum EngineWiring {
       accountProfile: accountProfile(options),
       useMockKeychain: options.useMockKeychain,
       inProcessGPU: options.inProcessGPU,
-      remoteDebuggingPort: options.remoteDebuggingPort,
-      unpackedExtensions: options.unpackedExtensions,
+      remoteDebuggingPort: engineArguments.remoteDebuggingPort,
+      unpackedExtensions: engineArguments.unpackedExtensions,
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
     engineOptions.liveMainFrameRate = true

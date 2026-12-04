@@ -1218,8 +1218,12 @@ BOOL DewBrowserIsInProfile(DewBrowser* browser, DewProfileKind kind, NSString* p
     _sandboxed = YES;
     // Off by default: with the proprietary-codec (non-official) CEF build, --remote-debugging-pipe on
     // fds 3/4 stops the network-service utility process from launching (pages never load). Opt in with
-    // DEW_ENGINE_PIPE=1 for diagnostics.
+    // DEW_ENGINE_PIPE=1 for diagnostics, in a Debug build only (like DEW_ENGINE_NO_SANDBOX).
+#if DEBUG
     _browserPipe = getenv("DEW_ENGINE_PIPE") != nullptr;
+#else
+    _browserPipe = NO;
+#endif
     _chromeToolbar = NO;
   }
   return self;

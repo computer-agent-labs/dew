@@ -5,9 +5,14 @@ import DewCore
 struct LaunchOptions: Sendable {
   /// Use Chromium's mock keychain (dev/test; avoids blocking Keychain prompts).
   var useMockKeychain = false
-  /// Run Chromium's GPU thread in-process so window captures include web content (E2E only).
-  var inProcessGPU = false
-  /// Expose CDP on 127.0.0.1:<port> (tests only).
+  /// Run Chromium's GPU thread in-process so window captures include web content (E2E only). It runs GPU code in the
+  /// browser process, outside the GPU sandbox: never in a build without the harness (`TestLaunch.isCompiled`).
+  var inProcessGPU: Bool {
+    get { TestLaunch.isCompiled && parsedInProcessGPU }
+    set { parsedInProcessGPU = newValue }
+  }
+  private var parsedInProcessGPU = false
+  /// Expose CDP on 127.0.0.1:<port>: Debug builds only (a Release build ignores it, `ReleaseSwitches`).
   var remoteDebuggingPort: Int?
   /// Root directory for all app data (defaults to ~/Library/Application Support/Dew).
   var userDataDirectory: URL?
@@ -41,7 +46,7 @@ struct LaunchOptions: Sendable {
   private var parsedE2EOutput: URL?
   /// Base URL of the local fixture server for E2E (`--fixtures-url=http://127.0.0.1:8765`).
   var fixturesURL: URL?
-  /// Unpacked extensions to load at startup (`--load-extension=a,b`).
+  /// Unpacked extensions to load at startup (`--load-extension=a,b`): Debug builds only, as above.
   var unpackedExtensions: [URL] = []
   /// Start with an empty profile (deletes the user data directory first; only honoured with --user-data-dir).
   var resetState = false
@@ -59,7 +64,8 @@ struct LaunchOptions: Sendable {
   /// Send usage analytics from a dev copy (`--analytics`, with `DEW_POSTHOG_KEY` naming a test project): otherwise only
   /// someone's own published Dew sends (`AppDelegate.installAnalytics`, docs/analytics.md).
   var analytics = false
-  /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium.
+  /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium (a Release build only those on
+  /// `ReleaseSwitches.chromiumAllowed`).
   var passthroughSwitches: [String: String?] = [:]
   /// Positional URLs (`http://`, `https://`, `dew://`) passed on the command line.
   var launchURLs: [URL] = []
