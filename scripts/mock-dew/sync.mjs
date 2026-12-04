@@ -15,6 +15,9 @@
 //   GET  /__mock/versions?email=E      the versions: {versions: [{id, at, kind, workspaces, pages, hash}]}
 //   POST /__mock/sync-format           {email, format}: the account's sync format; a push or pull
 //                                      below it is refused with 426 `update_required` (→ {format})
+//   POST /__mock/sync-formats          {email, formats}: the highest sync format the server knows (default 1; its
+//                                      pages say it, with the account's `format`). 0: a server from
+//                                      before format 1, whose pages say neither
 //   POST /__mock/encrypted-sync        {email, on}: the per-account switch: answers say `seal: true`
 //   POST /__mock/keyjoin/expire        {email, id}: a join request runs out now, as the server's expiry after 15 minutes
 //   POST /__mock/encrypted-sync-rollout {stage}: `manual` (the default), `new` or `nudge`: how far the
@@ -104,7 +107,8 @@ const OPAQUE = /^s\/[A-Za-z0-9_-]{16,64}$/;
 const fieldsOf = (...f) => ({fields: new Set(f)});
 const SEALED = {
   profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'pinnedExtensions'), folder: fieldsOf('name', 'icon'),
-  divider: fieldsOf('name', 'icon'), page: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
+  divider: fieldsOf('name', 'icon'), page: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl', 'lockedUrl'),
+  favorite: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl'),
   applet: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
   site: {...fieldsOf('camera', 'microphone', 'location', 'notifications', 'autoPlay', 'adBlock', 'popOuts', 'zoom', 'userAgent', 'openIn'), opaqueIds: OPAQUE},
   rule: fieldsOf('match', 'text'), tweak: fieldsOf('recipe', 'versions', 'source'),
@@ -254,7 +258,10 @@ export function createSyncRoutes(ctx) {
     // A whole page ends at the last sequence number, as the server's does.
     // `sealed`: the account is sealed, its epoch's key there or not yet (after Reset account), as the server says;
     // `seal`: the account is switched on for encrypted sync (a Mac makes the key if there's none).
+    // `format` and `formats`: the account's sync format and the highest the server knows (none from a server before 1).
+    const formats = l.formats ?? 1;
     return {epoch: l.epoch, seq: l.seq, records: kept.map(rowView), more, cursor: more ? kept.at(-1).seq : Math.max(l.seq, after), doorbell: null,
+            ...(formats >= 1 ? {format: l.format || 0, formats} : {}),
             ...(l.sealed ? {sealed: true} : {}), ...(user.encryptedSync ? {seal: true} : {})};
   }
 
@@ -490,6 +497,13 @@ export function createSyncRoutes(ctx) {
       if (!user) return sendJSON(res, 404, {error: 'no such user'});
       live(user).format = Math.max(0, Number(b.format) || 0);
       return sendJSON(res, 200, {format: live(user).format});
+    }
+    if (path === '/__mock/sync-formats' && m === 'POST') {
+      const b = body();
+      const user = state.users.get(String(b.email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      live(user).formats = Math.max(0, Number(b.formats) || 0);
+      return sendJSON(res, 200, {formats: live(user).formats});
     }
     if (path === '/__mock/hold-pushes' && m === 'POST') {
       const b = body();

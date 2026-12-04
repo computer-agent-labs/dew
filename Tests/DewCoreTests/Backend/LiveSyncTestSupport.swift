@@ -120,6 +120,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   }
   private var _accountFormat = 0
   /// The format each push and pull of the records API sent (nil: none), in order.
+  /// The highest sync format the server knows (live.ts's `LIVE_FORMAT`), which its pages say with the account's; nil: a
+  /// server from before format 1, whose pages say neither.
+  var formatsKnown: Int? {
+    get { lock.withLock { _formatsKnown } }
+    set { lock.withLock { _formatsKnown = newValue } }
+  }
+  private var _formatsKnown: Int? = 1
   var formatsSent: [Int?] { lock.withLock { _formatsSent } }
   private var _formatsSent: [Int?] = []
 
@@ -381,6 +388,10 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private func page(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
     var out = rawPage(after: after, limit: limit, pusher: pusher)
     if _sealsAccount { out["seal"] = true }
+    if let known = _formatsKnown {
+      out["format"] = _accountFormat
+      out["formats"] = known
+    }
     return out
   }
 

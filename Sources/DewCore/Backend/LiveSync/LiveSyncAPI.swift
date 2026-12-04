@@ -24,6 +24,11 @@ extension DewAPIClient {
     public var rejected: [Rejected]?
     /// The account is sealed (encrypted sync), its epoch's key there or not yet (after Reset account).
     public var sealed: Bool?
+    /// The account's sync format (`LiveSyncFormat`); nil from a server from before it said so.
+    public var format: Int?
+    /// The highest sync format the server knows (it seals and scrubs that format's names); nil: 0, a server from before
+    /// format 1. A Mac writes format 1's names only once a server says it knows them (`LiveSyncFormat.wire`).
+    public var formats: Int?
 
     public struct Rejected: Decodable, Sendable, Equatable {
       public var collection: String?
@@ -38,8 +43,10 @@ extension DewAPIClient {
     }
 
     public init(epoch: Int, seq: Int, records: [LiveRow], more: Bool, cursor: Int, doorbell: Doorbell? = nil, reset: Bool? = nil,
-                rejected: [Rejected]? = nil, sealed: Bool? = nil) {
+                rejected: [Rejected]? = nil, sealed: Bool? = nil, format: Int? = nil, formats: Int? = nil) {
       self.sealed = sealed
+      self.format = format
+      self.formats = formats
       self.epoch = epoch
       self.seq = seq
       self.records = records
@@ -52,18 +59,18 @@ extension DewAPIClient {
   }
 
   /// `POST /v1/sync/records {deviceId, epoch, after, changes, format, build, keyId}` → the rows since `after`, after the
-  /// merge. A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format, or a
+  /// merge. `format`: the names the changes are under (`LiveSyncFormat.wire`), which the account is raised to. A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format, or a
   /// sealed account to a caller that doesn't seal (`426 update_required`), throws `LiveUpdateRequired`.
   /// `keyID`: the account key the push's sealed records are sealed with; in a
   /// sealed epoch the server takes them only under the account's. `sealing`: the caller seals and opens records (the
   /// Mac's `LiveSyncService`, the iOS app's records source), so it sends `sealingHeader`.
-  public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, keyID: String? = nil,
+  public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, format: Int, keyID: String? = nil,
                           sealing: Bool = false, token: String) async throws -> LivePage {
     struct Body: Encodable {
       let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int?; let keyId: String?
     }
     var r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes,
-                                                                             format: LiveSyncFormat.current, build: LiveSyncFormat.build,
+                                                                             format: format, build: LiveSyncFormat.build,
                                                                              keyId: keyID))
     if sealing { r.setValue("1", forHTTPHeaderField: Self.sealingHeader) }
     r.timeoutInterval = 60
@@ -76,7 +83,8 @@ extension DewAPIClient {
     }
   }
 
-  /// `GET /v1/sync/records?after=&limit=&format=`. An account on a newer sync format throws `LiveUpdateRequired`.
+  /// `GET /v1/sync/records?after=&limit=&format=`, with the format this Dew reads (a pull never raises the account's).
+  /// An account on a newer sync format throws `LiveUpdateRequired`.
   /// `sealing` as for `pushRecords`.
   public func pullRecords(after: Int, limit: Int = 500, sealing: Bool = false, token: String) async throws -> LivePage {
     var components = URLComponents(url: config.api("/v1/sync/records"), resolvingAgainstBaseURL: false)!
@@ -107,7 +115,16 @@ extension DewAPIClient {
 public enum LiveSyncFormat {
   /// 1: favorites and pinned pages under their names: the `favorite` collection, `pinned` and `pinnedUrl` fields, the
   /// settings and command ids that said locked or applet (`LiveSyncNames`, `LegacyNames`). 0: before.
+  /// The highest format this Dew reads; what it writes is `wire`'s.
   public static var current: Int { forTests ?? 1 }
+
+  /// The format a Mac writes once it saw `page`, from the one it wrote before (`LiveSyncState.wireFormat`): never above
+  /// `current`, never below what it had (a format is never taken back), and raised only by a server that knows the
+  /// format (`formats`) or an account already on it. Until then it keeps writing the names before (format 0), so a
+  /// server that doesn't seal or scrub the names now never gets them, whichever of the app and the server ships first.
+  public static func wire(after page: DewAPIClient.LivePage, had: Int) -> Int {
+    min(current, max(had, page.formats ?? 0, page.format ?? 0))
+  }
   /// E2E only: this Mac as one on an earlier format (`DewSyncTests`), without a second build.
   nonisolated(unsafe) public static var forTests: Int?
 

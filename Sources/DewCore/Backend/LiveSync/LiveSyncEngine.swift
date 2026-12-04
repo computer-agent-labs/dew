@@ -95,6 +95,10 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var siteSearchJoined = false
   /// The last sequence number pulled.
   public var cursor = 0
+  /// The sync format this Mac's records go up in, and its state's rows and changes are kept in (`LiveSyncFormat.wire`):
+  /// 0 until the server says it knows format 1. At 0 the records are under the names before (`LiveSyncNames.wire`), as
+  /// an older Dew's; once 1, the names before move as on a Mac updated from one (`LiveSyncNames`).
+  public var wireFormat = 0
   public var base: [String: Base] = [:]
   public var pending: [String: Pending] = [:]
   /// An open page's fields that kept this Mac's value over the server's: not sent while they still have it.
@@ -225,6 +229,8 @@ public enum LiveSyncEngine {
   /// before this launch's first exchange has brought the server's rows in, so a week-old copy can't make it.
   public static func diff(_ local: [LiveRecordKey: LiveFields?], state: inout LiveSyncState, now: Double, moves: Bool = true) -> Set<String> {
     var changed = Set<String>()
+    // Under format 0 the records are under the names before, as the state's rows: nothing moves (`LiveSyncNames`).
+    let moving = state.wireFormat >= 1
     for (key, record) in local {
       let k = key.string
       // Shelves wait for their first meeting with the account's (nothing of this Mac's is sent before).
@@ -289,7 +295,7 @@ public enum LiveSyncEngine {
       let base = state.base[k]
       // The move waits (`LiveSyncNames`): before this launch's first exchange, and while the row under the key before
       // is in but not applied here yet (compared now, the model's value would look like this Mac's change, made now).
-      if base == nil, LiveSyncNames.earlierRow(key, in: state) != nil,
+      if moving, base == nil, LiveSyncNames.earlierRow(key, in: state) != nil,
          !moves || LiveSyncNames.earlier(key).contains(where: { state.unapplied.contains($0.string) }) { continue }
       var pending = state.pending[k] ?? LiveSyncState.Pending()
       // Closed here, the close sent, and back since (Undo, Recent Pages): made again after that close, as over the
@@ -298,7 +304,7 @@ public enum LiveSyncEngine {
       let closedHere = pending.deleteSent == true ? pending.delete : nil
       pending.delete = nil
       pending.deleteSent = nil
-      if base == nil, closedHere == nil, let before = LiveSyncNames.earlierRow(key, in: state) {
+      if moving, base == nil, closedHere == nil, let before = LiveSyncNames.earlierRow(key, in: state) {
         // Under its key now for the first time, its row under the key before (a favorite under `applet`, a remap under an
         // old id; `LiveSyncNames`): with that row's times, not now, so a change or a delete made since on any Mac stays
         // newer. A value that differs from that row's is this Mac's own change, and goes as one.
@@ -373,22 +379,24 @@ public enum LiveSyncEngine {
   /// server has of them that this Mac doesn't is deleted, except what isn't applied here yet (`unapplied`).
   @discardableResult
   /// `held`: keys of records that are here but don't sync for now (`LiveSyncRecords.heldAgentRecords`): left as they
-  /// are, never taken for deletes.
+  /// are, never taken for deletes. Under format 0 (`LiveSyncState.wireFormat`) the records are under the names before,
+  /// as the state's rows, and none of them is a key before.
   public static func diffAll(_ all: [LiveRecordKey: LiveFields], collections: Set<String>, state: inout LiveSyncState,
                              now: Double, held: Set<String> = [], moves: Bool = true) -> Set<String> {
+    let moving = state.wireFormat >= 1
     var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
     for (k, base) in state.base where !base.isDeleted && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       // A key before (`LiveSyncNames`) goes only with the move: once this launch's first exchange is in, and its row is
       // applied here.
-      if LiveSyncNames.current(key) != key, !moves || state.unapplied.contains(k) { continue }
+      if moving, LiveSyncNames.current(key) != key, !moves || state.unapplied.contains(k) { continue }
       // Always there; none here is a profile still untouched (`CommandSettings.untouched`): it waits for the account's.
       if key.collection == LiveSyncRecords.commandSettings { continue }
       local[key] = .some(nil)
     }
     for k in state.pending.keys where !state.unapplied.contains(k) && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
-      if !moves, LiveSyncNames.current(key) != key { continue }
+      if moving, !moves, LiveSyncNames.current(key) != key { continue }
       local[key] = .some(nil)
     }
     return diff(local, state: &state, now: now, moves: moves)
@@ -440,7 +448,10 @@ public enum LiveSyncEngine {
     first.reserveCapacity(min(limit, state.pending.count))
     for k in state.pending.keys {
       guard limit > 0, !skipping.contains(k), let key = LiveRecordKey(string: k), includeCookies || key.collection != LiveSyncRecords.cookies else { continue }
-      let place: Place = (order[key.collection] ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
+      // A collection under its name before: at format 0 in its place now (a favorite under `applet` is the live record);
+      // at format 1 last, so a move's create under the name now goes before its delete under the name before.
+      let earlier = state.wireFormat >= 1 ? nil : order[LiveSyncNames.current(key).collection]
+      let place: Place = (order[key.collection] ?? earlier ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
       if first.count == limit {
         guard before(place, first[limit - 1]) else { continue }
         first.removeLast()

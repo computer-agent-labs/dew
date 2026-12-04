@@ -148,6 +148,9 @@ public final class LiveSyncService: LiveSyncTap {
   /// format 1 may move now (`LiveSyncNames`). Before it, this Mac's copy of the server's rows can be days old, and a move
   /// made from it would bring back what other Macs changed or removed meanwhile.
   @ObservationIgnored private var movesReady = false
+  /// The sync format this Mac's records go up in (`LiveSyncState.wireFormat`): 0 until the server says it knows 1, and
+  /// never above what this Dew reads.
+  private var wire: Int { min(ledger?.state.wireFormat ?? 0, LiveSyncFormat.current) }
   /// Sites whose cookies the person cleared on purpose in this run (Preferences › Websites › Clear data), by cookie record
   /// key, with the number of that clear (`clears`). The first cookie check that starts reading after it marks the site's
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
@@ -414,7 +417,8 @@ public final class LiveSyncService: LiveSyncTap {
     if drained.library {
       noteAll()
     } else {
-      let records = withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources))))
+      let records = LiveSyncNames.wire(withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources)))),
+                                       format: wire)
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS, moves: movesReady) } }
       // The keyboard settings as a whole: a remap reverted here is a record that goes.
       if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
@@ -438,14 +442,16 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteAll() {
     guard let ledger else { return }
     reopenLearnedSiteSearch()
-    // Changes kept under the names before format 1 (made while paused on an older Dew): under the names now, with their
-    // times, before anything is compared.
-    ledger.mutate { state -> Set<String> in
-      let before = state.pending
-      LiveSyncNames.movePending(&state, keys: movesReady)
-      return before == state.pending ? [] : Set(before.keys).union(state.pending.keys)
+    // Changes kept under the names before format 1 (made while paused on an older Dew, or before the server knew format
+    // 1): under the names now, with their times, before anything is compared.
+    if wire >= 1 {
+      ledger.mutate { state -> Set<String> in
+        let before = state.pending
+        LiveSyncNames.movePending(&state, keys: movesReady)
+        return before == state.pending ? [] : Set(before.keys).union(state.pending.keys)
+      }
     }
-    let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
+    let all = LiveSyncNames.wire(everything(), format: wire), held = LiveSyncRecords.heldAgentRecords(sources)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
       LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held, moves: movesReady)
@@ -865,7 +871,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteCommands() {
     guard let ledger, syncsCommands else { return }
     reopenLearnedSiteSearch()
-    let commands = keepingUnknown(LiveSyncRecords.commandRecords(sources))
+    let commands = keepingUnknown(LiveSyncNames.wire(LiveSyncRecords.commandRecords(sources), format: wire))
     ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS, moves: movesReady) }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
   }
@@ -1037,6 +1043,7 @@ public final class LiveSyncService: LiveSyncTap {
         fresh.commandsJoined = ledger.state.commandsJoined
         fresh.webextJoined = ledger.state.webextJoined
         fresh.siteSearchJoined = ledger.state.siteSearchJoined
+        fresh.wireFormat = ledger.state.wireFormat
         // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
@@ -1093,6 +1100,13 @@ public final class LiveSyncService: LiveSyncTap {
       await account.checkIn()
     } catch let error as LiveUpdateRequired {
       guard same() else { return }
+      // This Mac's push under the names before, refused: the account is on a newer format than it wrote. One it reads
+      // is the server's own word that it knows that format: it writes it, and syncs again (`LiveSyncFormat.wire`).
+      if wire < LiveSyncFormat.current {
+        useFormat(LiveSyncFormat.current)
+        runAgain = true
+        return
+      }
       stopForUpdate(error)
     } catch {
       guard same() else { return }
@@ -1241,6 +1255,7 @@ public final class LiveSyncService: LiveSyncTap {
       var state = LiveSyncState()
       let first = try await api.pullRecords(after: 0, limit: 1, sealing: true, token: token)
       state.epoch = first.epoch
+      state.wireFormat = LiveSyncFormat.wire(after: first, had: ledger.state.wireFormat)
       noteSeal(first)
       serverAnswers += 1
       // A sealed account (its key there or not yet): nothing of the sealed collections goes up from here without it.
@@ -1331,10 +1346,12 @@ public final class LiveSyncService: LiveSyncTap {
       // not leave an earlier one's word standing).
       caughtUp = false
       let page = try await api.pushRecords(keys + requests + changes.map(sealOut) + visits.map(sealOut), deviceID: config.deviceID, epoch: ledger.state.epoch,
-                                           after: ledger.state.cursor, keyID: sealsRecords ? historyKey?.id : nil, sealing: true, token: token)
+                                           after: ledger.state.cursor, format: wire, keyID: sealsRecords ? historyKey?.id : nil, sealing: true,
+                                           token: token)
       serverAnswers += 1
       guard same() else { return }
       noteSealed(page)
+      noteFormat(page)
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
       noteSeal(page)
@@ -1407,7 +1424,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// then, would bring the item back. Once the server's rows are in they're compared again: a favorite removed elsewhere
   /// meanwhile has left this Mac, and its make goes. A favorite made new here just waits one exchange.
   private func heldMoves(_ state: LiveSyncState) -> Set<String> {
-    guard !movesReady else { return [] }
+    guard !movesReady, state.wireFormat >= 1 else { return [] }
     return Set(state.pending.compactMap { k, pending -> String? in
       guard let key = LiveRecordKey(string: k) else { return nil }
       if LiveSyncNames.current(key) != key { return k }
@@ -1426,11 +1443,12 @@ public final class LiveSyncService: LiveSyncTap {
       let requests = Array(keyRequests.outbox.prefix(100))
       guard !requests.isEmpty else { break }
       let page = try await api.pushRecords(requests, deviceID: config.deviceID, epoch: ledger.state.epoch, after: ledger.state.cursor,
-                                           keyID: nil, sealing: true, token: token)
+                                           format: wire, keyID: nil, sealing: true, token: token)
       serverAnswers += 1
       guard same() else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
+      noteFormat(page)
       noteSeal(page)
       keyRequests.sent(requests, rejected: (page.rejected ?? []).map(plainRejected))
       _ = try await take(page.records, cursor: page.more ? nil : page.cursor)
@@ -1560,6 +1578,7 @@ public final class LiveSyncService: LiveSyncTap {
       guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
+      noteFormat(page)
       if page.reset == true {
         if ledger.state.joining { ledger.mutate { $0.cursor = 0; return [] }; cursor = 0; continue }
         try await redownload(token: token, same: same)
@@ -1815,8 +1834,12 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     var plan = LiveApplyPlan()
-    for key in LiveSyncRecords.all(sources).keys where Self.isSession(key) && !kept.contains(key.string)
-      && state.base[key.string]?.isDeleted != false {
+    // The server's row under the key the state has it by (format 0: the names before; format 1: either, until it moved).
+    func onServer(_ key: LiveRecordKey) -> Bool {
+      ([LiveSyncNames.wire(key, format: state.wireFormat)] + (state.wireFormat >= 1 ? LiveSyncNames.earlier(key) : []))
+        .contains { state.base[$0.string]?.isDeleted == false }
+    }
+    for key in LiveSyncRecords.all(sources).keys where Self.isSession(key) && !kept.contains(key.string) && !onServer(key) {
       plan.deletes.insert(key)
     }
     let gone = Set(plan.deletes.filter { $0.collection == LiveSyncRecords.workspace }.map(\.id))
@@ -1842,6 +1865,7 @@ public final class LiveSyncService: LiveSyncTap {
       guard same(), page.reset != true else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
+      noteFormat(page)
       present.formUnion(try await take(page.records, cursor: nil))
       cursor = page.cursor
       if !page.more { break }
@@ -2049,11 +2073,15 @@ public final class LiveSyncService: LiveSyncTap {
       guard let base = ledger?.state.base[key.string] else { return caughtUp }
       return base.isDeleted
     }
-    let (result, applied) = applier.apply(plan)
+    let (applierResult, applied) = applier.apply(plan)
+    // By the keys and fields the state has (under format 0, the names before).
+    let result = LiveSyncNames.wire(applierResult, format: wire)
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]
     for key in touched {
-      local[key] = LiveSyncRecords.record(for: key, in: sources)
+      local[key] = LiveSyncRecords.record(for: LiveSyncNames.current(key), in: sources).map {
+        LiveSyncNames.wire($0, in: LiveSyncNames.current(key).collection, format: wire)
+      }
       // An extension's as it's sent once the row is applied: against the row.
       if key.collection == LiveSyncRecords.webext, let fields = local[key] {
         local[key] = outgoingExtension(key, fields, against: ledger.state.base[key.string].flatMap { $0.isDeleted ? nil : $0.fields })
@@ -2076,7 +2104,7 @@ public final class LiveSyncService: LiveSyncTap {
     summary.republish.formUnion(applied.republish)
     // Names from before came in (an account not moved yet, a version from before): this Mac moves them now, as a launch
     // would, rather than leave both keys on the server until then.
-    if LiveSyncNames.hasEarlierNames(incoming) {
+    if wire >= 1, LiveSyncNames.hasEarlierNames(incoming) {
       noteAll()
       if ledger.state.hasPending { schedulePush(urgent: false) }
     }
@@ -2120,6 +2148,24 @@ public final class LiveSyncService: LiveSyncTap {
   /// Reset account: the server takes nothing of them until a Mac sends the new key).
   private var holdsSealed: Bool {
     (accountKeyID != nil && !sealsRecords) || (accountKeyID == nil && (makesKey || ledger?.state.historyKeys.serverSealed == true))
+  }
+
+  /// The server knows format 1, or the account is on it (`LiveSyncFormat.wire`): this Mac's records go up under the
+  /// names now from here on. What it has under the names before (its rows and its changes not sent) moves once this
+  /// exchange is in (`movesReady`), as on a Mac updated from an older Dew (`LiveSyncNames`).
+  private func noteFormat(_ page: DewAPIClient.LivePage) {
+    guard let ledger else { return }
+    let format = LiveSyncFormat.wire(after: page, had: ledger.state.wireFormat)
+    if format != ledger.state.wireFormat { useFormat(format) }
+  }
+
+  private func useFormat(_ format: Int) {
+    guard let ledger else { return }
+    ledger.mutate { state -> Set<String> in
+      state.wireFormat = format
+      return []
+    }
+    movesReady = false
   }
 
   /// Keeps what the server says of the account's sealing (`historyKeys.serverSealed`).
@@ -2756,6 +2802,13 @@ public final class LiveSyncService: LiveSyncTap {
   func heard(_ ring: ConvexDoorbell.Ring) {
     guard isActive else { return }
     if ring.format > LiveSyncFormat.current { return stopForUpdate(LiveUpdateRequired()) }
+    // The account is on a format this Mac reads and doesn't write yet: it writes it now, and syncs so what it has under
+    // the names before moves.
+    if ring.format > wire {
+      useFormat(ring.format)
+      Task { await syncNow() }
+      return
+    }
     if ring.epoch != state.epoch || ring.seq > state.cursor { Task { await syncNow() } }
   }
 

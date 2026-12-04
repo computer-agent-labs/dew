@@ -151,7 +151,11 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
       XCTAssertTrue(sealed != LiveSyncRecords.wholeReadable.contains(collection), "\(collection) is sealed or readable whole, one of the two")
       if sealed { XCTAssertNotNil(LiveSyncRecords.readable(collection), "\(collection)'s readable fields are listed") }
     }
-    for (key, fields) in all {
+    // And as they go up before the server knows format 1 (`LiveSyncNames.wire`): a favorite under `applet`, the pin's
+    // fields and the settings' switches under their names before.
+    let before = LiveSyncNames.wire(all, format: 0)
+    XCTAssertTrue(before.keys.contains { $0.collection == LegacyNames.favoriteCollection } && before.values.contains { $0["locked"] != nil })
+    for (key, fields) in Array(all) + Array(before) {
       guard let sealed = LiveSyncRecords.sealedFields[key.collection] else {
         XCTAssertTrue(LiveSyncRecords.wholeReadable.contains(key.collection), "\(key.collection) is classed")
         continue
@@ -322,6 +326,101 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertNotNil(a.workspace("B's own"), "and reached A")
     let readOnB = try await urls(a, "https://b.example/read")
     XCTAssertEqual(readOnB, 1)
+  }
+
+  // MARK: Favorites and pinned pages (sync format 1)
+
+  /// A favorite and a pinned page on A.
+  private func favoriteAndPinnedPage() -> (favorite: BrowserTab, page: BrowserTab) {
+    let w = Fixture.workspace("Plans", in: a.library)
+    let page = Fixture.tab("https://plan.example/next", title: "Plan", in: w)
+    page.pinned = true
+    page.pinnedURL = URL(string: "https://plan.example/private")
+    let mail = BrowserTab(url: URL(string: "https://mail.example/inbox")!, title: "Mail")
+    a.library.insertFavorite(mail, in: .shared)
+    return (mail, page)
+  }
+
+  /// B types the recovery code A made, and syncs.
+  private func bTakesTheCode() async throws {
+    let code = RecoveryCode.generate()
+    let kept = await a.live.keepRecoveryCode(code)
+    XCTAssertTrue(kept)
+    try await rounds(b, 1)
+    let done = await b.live.useRecoveryCode(code.display)
+    XCTAssertEqual(done, .done)
+    try await rounds(b, 4)
+  }
+
+  /// A sealed account's favorite and a pinned page's address go up sealed under their names now (`favorite`,
+  /// `pinnedUrl`), whether it's pinned stays readable, and both open on a second Mac with the key.
+  func testASealedFavoriteAndAPinnedPagesAddressOpenOnASecondMac() async throws {
+    let (mail, page) = favoriteAndPinnedPage()
+    try await a.start()
+    try await rounds(a)
+    let row = try XCTUnwrap(server.row(LiveSyncRecords.favorite, mail.id.uuidString), "the favorite under favorite")
+    XCTAssertTrue(isSealed(row.fields["url"]) && isSealed(row.fields["title"]), "its address and title are sealed")
+    let pageRow = try XCTUnwrap(server.row(LiveSyncRecords.page, page.id.uuidString))
+    XCTAssertTrue(isSealed(pageRow.fields["pinnedUrl"]), "the pinned address is sealed")
+    XCTAssertEqual(pageRow.fields["pinned"] as? Bool, true, "whether it's pinned stays readable")
+    XCTAssertTrue(server.rows(LegacyNames.favoriteCollection).isEmpty, "nothing under applet")
+    XCTAssertTrue(server.readableSealedValues().isEmpty, "nothing readable: \(server.readableSealedValues())")
+
+    try await b.start()
+    try await bTakesTheCode()
+    let there = try XCTUnwrap(b.library.allFavorites.first { $0.id == mail.id }, "the favorite on B")
+    XCTAssertEqual(there.url?.absoluteString, "https://mail.example/inbox")
+    XCTAssertEqual(there.title, "Mail")
+    let pinned = try XCTUnwrap(b.library.allTabs.first { $0.id == page.id }, "the page on B")
+    XCTAssertTrue(pinned.pinned)
+    XCTAssertEqual(pinned.pinnedURL?.absoluteString, "https://plan.example/private", "pinned to its address")
+  }
+
+  /// A sealed account on a server from before format 1: A seals under the names before (`applet`, `lockedUrl`). Once the
+  /// server knows format 1, a Mac without the key moves nothing (it can't seal what it moves); A moves the account,
+  /// sealed again under the names now, and the Mac without the key has each item once when the code comes.
+  func testASealedAccountMovesOnlyFromAMacWithTheKeyAndOpensOnTheOthers() async throws {
+    server.formatsKnown = nil
+    let (mail, page) = favoriteAndPinnedPage()
+    try await a.start()
+    try await rounds(a)
+    XCTAssertEqual(server.accountFormat, 0)
+    XCTAssertTrue(server.rows(LiveSyncRecords.favorite).isEmpty)
+    let old = try XCTUnwrap(server.row(LegacyNames.favoriteCollection, mail.id.uuidString), "the favorite under applet")
+    XCTAssertTrue(isSealed(old.fields["url"]), "sealed under the names before")
+    XCTAssertTrue(isSealed(server.row(LiveSyncRecords.page, page.id.uuidString)?.fields["lockedUrl"]), "the pinned address as lockedUrl, sealed")
+    XCTAssertTrue(server.readableSealedValues().isEmpty)
+
+    // B joins without the key; then the server learns format 1.
+    try await b.start()
+    try await rounds(b, 2)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    server.formatsKnown = 1
+    try await rounds(b, 3)
+    XCTAssertEqual(b.live.state.wireFormat, 1, "B writes format 1 now")
+    XCTAssertTrue(server.rows(LiveSyncRecords.favorite).isEmpty, "B, without the key, moves nothing")
+    XCTAssertNil(server.row(LegacyNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "nor deletes it under applet")
+
+    // A moves it, sealed again; twice changes nothing.
+    try await rounds(a)
+    let moved = try XCTUnwrap(server.row(LiveSyncRecords.favorite, mail.id.uuidString), "moved")
+    XCTAssertTrue(isSealed(moved.fields["url"]) && isSealed(moved.fields["title"]))
+    XCTAssertNotNil(server.row(LegacyNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "gone under applet")
+    let pageRow = try XCTUnwrap(server.row(LiveSyncRecords.page, page.id.uuidString))
+    XCTAssertTrue(isSealed(pageRow.fields["pinnedUrl"]))
+    XCTAssertEqual(pageRow.fields["pinned"] as? Bool, true)
+    XCTAssertTrue(server.readableSealedValues().isEmpty, "nothing readable: \(server.readableSealedValues())")
+    XCTAssertEqual(server.accountFormat, 1)
+    let seq = moved.seq
+    try await rounds(a)
+    XCTAssertEqual(server.row(LiveSyncRecords.favorite, mail.id.uuidString)?.seq, seq, "the move is done once")
+
+    try await bTakesTheCode()
+    XCTAssertEqual(b.library.allFavorites.filter { $0.id == mail.id }.count, 1, "B has the favorite once")
+    XCTAssertEqual(b.library.allFavorites.first { $0.id == mail.id }?.url?.absoluteString, "https://mail.example/inbox")
+    XCTAssertEqual(b.library.allTabs.first { $0.id == page.id }?.pinnedURL?.absoluteString, "https://plan.example/private")
+    XCTAssertEqual(server.row(LiveSyncRecords.favorite, mail.id.uuidString)?.seq, seq, "and B's key moves nothing again")
+    XCTAssertTrue(server.readableSealedValues().isEmpty)
   }
 
   // MARK: Turning it on from the app

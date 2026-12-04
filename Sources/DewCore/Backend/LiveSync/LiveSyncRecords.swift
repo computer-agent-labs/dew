@@ -83,8 +83,11 @@ public enum LiveSyncRecords {
     workspace: ["title", "icon", "iconUrl", "pinnedExtensions"],
     folder: ["name", "icon"],
     divider: ["name", "icon"],
-    page: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
-    favorite: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
+    // A page's and a favorite's pinned address, under its name before format 1 too (`lockedUrl`, a favorite under
+    // `applet`): a Mac writes those until the server knows format 1, and rows of an account not moved yet have them.
+    page: ["url", "title", "overriddenTitle", "favicon", "pinnedUrl", "lockedUrl"],
+    favorite: ["url", "title", "overriddenTitle", "favicon", "pinnedUrl"],
+    LegacyNames.favoriteCollection: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
     site: ["camera", "microphone", "location", "notifications", "autoPlay", "adBlock", "popOuts", "zoom", "userAgent", "openIn"],
     rule: ["match", "text"],
     tweak: ["recipe", "versions", "source"],
@@ -121,10 +124,11 @@ public enum LiveSyncRecords {
     // Where a row is on Shelves, what it is, when it was added.
     bookmark: ["parent", "order", "kind", "added"],
     workspace: ["incognito", "profile", "autoClosing", "archived", "order"],
-    folder: ["workspace", "collapsed", "before", "after", "locked"],
+    folder: ["workspace", "collapsed", "before", "after", "pinned", "locked"],
     divider: ["folder", "order", "collapsed", "before", "after"],
-    page: ["workspace", "parent", "order", "side", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider", "profile"],
-    favorite: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
+    page: ["workspace", "parent", "order", "side", "pinned", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider", "profile"],
+    favorite: ["scope", "order", "pinned", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
+    LegacyNames.favoriteCollection: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
     site: [],
     rule: ["workspace", "order"],
     tweak: ["on", "version", "created", "updated", "order"],
@@ -153,6 +157,8 @@ public enum LiveSyncRecords {
   public static var readableSettingsFields: Set<String> {
     Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "model", "efforts", AIControls.enabledKey])
       .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
+      // The switches' names before format 1 (`LiveSyncNames.wire`).
+      .union(LegacyNames.settingFields.keys)
   }
   /// The fields known to stay readable in `collection` (`readableFields`, and `settings`' by name).
   public static func readable(_ collection: String) -> Set<String>? {

@@ -10,7 +10,66 @@ import Foundation
 /// a remap likewise. So for a while the account can hold both keys of one item, and a pull can bring the old key's
 /// delete before, with or after the new key's record. One rule keeps that from losing anything: an item is there while
 /// either of its keys is a live row on the server. A delete of one key goes to the model only when the other isn't live.
+///
+/// A Mac moves only once the server knows format 1 (`LiveSyncFormat.wire`). Until then it writes the names before
+/// (`wire`), as an older Dew does, and nothing here moves.
 public enum LiveSyncNames {
+  /// A record's key in `format`: under format 0, a favorite under `applet` and a remap of a renamed command under its id
+  /// before; under format 1, as it is.
+  public static func wire(_ key: LiveRecordKey, format: Int) -> LiveRecordKey {
+    guard format < 1 else { return key }
+    if key.collection == LiveSyncRecords.favorite { return LiveRecordKey(LegacyNames.favoriteCollection, key.id) }
+    if key.collection == LiveSyncRecords.remap, let id = commandIDsBefore[key.id] { return LiveRecordKey(LiveSyncRecords.remap, id) }
+    return key
+  }
+
+  /// A record's fields in `format`, for a record of `collection` (its collection now): under format 0, the pin's and
+  /// the settings' fields under their names before.
+  public static func wire(_ fields: LiveFields, in collection: String, format: Int) -> LiveFields {
+    guard format < 1 else { return fields }
+    let renamed = renamedFields(collection)
+    guard !renamed.isEmpty else { return fields }
+    var out = fields
+    for (old, now) in renamed {
+      guard let value = out.removeValue(forKey: now) else { continue }
+      out[old] = value
+    }
+    return out
+  }
+
+  /// Records (or nil, for an item that has none) in `format`.
+  public static func wire(_ records: [LiveRecordKey: LiveFields?], format: Int) -> [LiveRecordKey: LiveFields?] {
+    guard format < 1 else { return records }
+    var out: [LiveRecordKey: LiveFields?] = [:]
+    for (key, fields) in records { out[wire(key, format: format)] = fields.map { wire($0, in: key.collection, format: format) } }
+    return out
+  }
+
+  public static func wire(_ records: [LiveRecordKey: LiveFields], format: Int) -> [LiveRecordKey: LiveFields] {
+    guard format < 1 else { return records }
+    var out: [LiveRecordKey: LiveFields] = [:]
+    for (key, fields) in records { out[wire(key, format: format)] = wire(fields, in: key.collection, format: format) }
+    return out
+  }
+
+  /// What the model didn't take of a plan under the names now, in `format`: fields an open page kept, and records it
+  /// couldn't make, by the keys the state has them under.
+  public static func wire(_ result: LiveApplyResult, format: Int) -> LiveApplyResult {
+    guard format < 1 else { return result }
+    var out = result
+    out.declined = [:]
+    for (key, fields) in result.declined {
+      let renamed = renamedFields(key.collection)
+      let before = Dictionary(uniqueKeysWithValues: renamed.map { ($0.value, $0.key) })
+      out.declined[wire(key, format: format), default: []].formUnion(fields.map { before[$0] ?? $0 })
+    }
+    out.failed = Set(result.failed.map { wire($0, format: format) })
+    return out
+  }
+
+  /// The pin and favorite commands' ids before, by their id now (`LegacyNames.pinAndFavoriteCommandIDs`).
+  static let commandIDsBefore = Dictionary(LegacyNames.pinAndFavoriteCommandIDs.map { ($0.value, $0.key) }) { first, _ in first }
+
   /// The key now of a record under a name from before.
   public static func current(_ key: LiveRecordKey) -> LiveRecordKey {
     if key.collection == LegacyNames.favoriteCollection { return LiveRecordKey(LiveSyncRecords.favorite, key.id) }

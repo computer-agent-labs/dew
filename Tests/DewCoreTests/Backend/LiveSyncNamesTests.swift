@@ -46,6 +46,34 @@ final class LiveSyncNamesTests: XCTestCase {
     XCTAssertNotNil(plan([remap: [:]], live: [remap]).upserts[LiveRecordKey(LiveSyncRecords.remap, "pinMainPage")])
   }
 
+  /// Before the server knows format 1 a Mac writes the names an older Dew reads (`LiveSyncNames.wire`), and they read
+  /// back as the names now. Names that changed before format 1 (a remap of `viewDewPasswords`) and fields of the same name
+  /// elsewhere (an extension's `pinned`) stay as they are.
+  func testFormat0WritesTheNamesBeforeAndTheyReadBack() {
+    let id = UUID().uuidString
+    let settings = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
+    let records: [LiveRecordKey: LiveFields] = [
+      LiveRecordKey(favorite, id): ["url": .string("https://a.example"), "pinned": .bool(true), "pinnedUrl": .string("https://a.example/x")],
+      LiveRecordKey(LiveSyncRecords.page, id): ["title": .string("T"), "pinned": .bool(false), "pinnedUrl": .null],
+      LiveRecordKey(LiveSyncRecords.folder, id): ["name": .string("F"), "pinned": .bool(true)],
+      settings: ["peekFavoriteLinks": .bool(true), "orderedPinnedTabList": .bool(false), "colorScheme": .string("dark")],
+      LiveRecordKey(LiveSyncRecords.remap, "pinMainPage"): ["keys": .array([])],
+      LiveRecordKey(LiveSyncRecords.remap, "viewDewPasswords"): ["keys": .array([])],
+      LiveRecordKey(LiveSyncRecords.webext, "x"): ["pinned": .bool(true)],
+    ]
+    let before = LiveSyncNames.wire(records, format: 0)
+    XCTAssertEqual(before[LiveRecordKey(applet, id)], ["url": .string("https://a.example"), "locked": .bool(true), "lockedUrl": .string("https://a.example/x")])
+    XCTAssertEqual(before[LiveRecordKey(LiveSyncRecords.page, id)], ["title": .string("T"), "locked": .bool(false), "lockedUrl": .null])
+    XCTAssertEqual(before[LiveRecordKey(LiveSyncRecords.folder, id)], ["name": .string("F"), "locked": .bool(true)])
+    XCTAssertEqual(before[settings], ["peekAppletLinks": .bool(true), "orderedLockedTabList": .bool(false), "colorScheme": .string("dark")])
+    XCTAssertNotNil(before[LiveRecordKey(LiveSyncRecords.remap, "lockMainPage")])
+    XCTAssertNotNil(before[LiveRecordKey(LiveSyncRecords.remap, "viewDewPasswords")])
+    XCTAssertEqual(before[LiveRecordKey(LiveSyncRecords.webext, "x")], ["pinned": .bool(true)])
+    XCTAssertEqual(before.count, records.count)
+    XCTAssertEqual(LiveSyncNames.wire(records, format: 1), records, "format 1: as they are")
+    XCTAssertEqual(LiveSyncNames.current(LiveApplyPlan(upserts: before)) { _ in nil }.upserts, records, "read back")
+  }
+
   /// The move is no edit of this Mac's: a field or record under its name now for the first time keeps the time it had
   /// under its name before, so a change made since on another Mac (which moved the account first) stays. Here a Mac
   /// still holding the account as it was before the move updates at 1000; the other Mac moved it, unpinned the page at
@@ -53,6 +81,7 @@ final class LiveSyncNamesTests: XCTestCase {
   func testAMoveKeepsTheTimesFromBeforeSoChangesMadeSinceElsewhereStand() {
     let page = LiveRecordKey(LiveSyncRecords.page, "P"), now = LiveRecordKey(favorite, "G"), old = LiveRecordKey(applet, "G")
     var state = LiveSyncState()
+    state.wireFormat = 1
     state.base[page.string] = .init(fields: ["title": .string("Plan"), "locked": .bool(true)], times: ["title": 100, "locked": 100],
                                     deletedAt: nil, device: "mac-before")
     state.base[old.string] = .init(fields: ["url": .string("https://g.example"), "title": .string("G"), "locked": .bool(false)],
@@ -64,6 +93,8 @@ final class LiveSyncNamesTests: XCTestCase {
     XCTAssertEqual(state.pending[now.string]?.create, true)
     XCTAssertEqual(state.pending[now.string]?.fields["title"]?.time, 100, "the favorite under its key now, at its row's times")
     XCTAssertNotNil(state.pending[old.string]?.delete, "and gone under the key before")
+    let sent = LiveSyncEngine.changes(state).map { LiveRecordKey($0.collection, $0.id) }
+    XCTAssertLessThan(sent.firstIndex(of: now)!, sent.firstIndex(of: old)!, "the create goes up before the delete, a push cut between them losing nothing")
 
     let plan = LiveSyncEngine.receive([
       LiveRow(collection: LiveSyncRecords.page, id: "P", seq: 1, device: "mac-a",
@@ -84,6 +115,7 @@ final class LiveSyncNamesTests: XCTestCase {
 
     // Changes made under the names before while paused go up under the names now, at the time they were made.
     var paused = LiveSyncState()
+    paused.wireFormat = 1
     paused.pending[page.string] = LiveSyncState.Pending(fields: ["locked": .init(value: .bool(false), time: 200)])
     paused.pending[old.string] = LiveSyncState.Pending(delete: 250)
     LiveSyncNames.movePending(&paused)
@@ -154,6 +186,7 @@ final class LiveSyncNamesTests: XCTestCase {
   func testAPinChangeWaitingHereSurvivesARowWithTheStaleOldField() {
     let key = LiveRecordKey(LiveSyncRecords.page, "P")
     var state = LiveSyncState()
+    state.wireFormat = 1
     state.base[key.string] = .init(fields: ["locked": .bool(true), "pinned": .bool(true), "title": .string("Old")],
                                    times: ["locked": 100, "pinned": 100, "title": 100], deletedAt: nil, device: "a")
     LiveSyncEngine.diff([key: ["pinned": .bool(false), "title": .string("Old")]], state: &state, now: 1000)
@@ -175,6 +208,7 @@ final class LiveSyncNamesTests: XCTestCase {
   func testAnEditGoesLaterThanTheRowsOldNameToo() {
     let key = LiveRecordKey(LiveSyncRecords.page, "P")
     var state = LiveSyncState()
+    state.wireFormat = 1
     state.base[key.string] = .init(fields: ["locked": .bool(true), "pinned": .bool(true)], times: ["locked": 5000, "pinned": 50],
                                    deletedAt: nil, device: "a")
     LiveSyncEngine.diff([key: ["pinned": .bool(false)]], state: &state, now: 1000)
