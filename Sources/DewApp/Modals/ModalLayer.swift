@@ -1043,7 +1043,8 @@ enum CommandDialogs {
       return PromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
                             titleKeysLabel: AlertCatalogue.quittingKeysLabel,
                             text: AlertCatalogue.quittingStops(activeDownloads: env.context.activeDownloadCount,
-                                                               dewAgentChats: env.context.dewAgentRunningChatCount), buttons: [],
+                                                               dewAgentChats: env.context.dewAgentRunningChatCount,
+                                                               agents: env.context.agentsAtRestart), buttons: [],
                             keyRowAlways: false, identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return PromptCard(app: app, title: "Change default search engine", iconSpec: engine.logoIcon,

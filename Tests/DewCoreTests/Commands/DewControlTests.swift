@@ -363,6 +363,30 @@ final class DewControlTests: XCTestCase {
 
   // MARK: Wire
 
+  /// A Dew restarting to update leaves a mark that holds until its time, never longer than a mark can, and goes when
+  /// taken down; `dew` waits for the new Dew while it holds.
+  func testTheUpdatingMarkHoldsUntilItsTime() throws {
+    let profile = FileManager.default.temporaryDirectory.appendingPathComponent("dew-updating-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: profile) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    XCTAssertNil(DewWire.updatingUntil(profile: profile, now: now), "no mark")
+    DewWire.markUpdating(profile: profile, until: now.addingTimeInterval(60))
+    XCTAssertEqual(DewWire.updatingUntil(profile: profile, now: now)?.timeIntervalSince1970, now.addingTimeInterval(60).timeIntervalSince1970)
+    XCTAssertNil(DewWire.updatingUntil(profile: profile, now: now.addingTimeInterval(61)), "its time passed")
+    DewWire.markUpdating(profile: profile, until: now.addingTimeInterval(3600))
+    XCTAssertNil(DewWire.updatingUntil(profile: profile, now: now), "further off than a mark can be (a clock set back since): holds nothing")
+    let mine = now.addingTimeInterval(90), later = now.addingTimeInterval(100)
+    DewWire.markUpdating(profile: profile, until: later)
+    DewWire.clearUpdating(profile: profile, onlyUntil: mine)
+    XCTAssertEqual(DewWire.updatingUntil(profile: profile, now: now), later, "an earlier attempt's clean-up leaves a later one's mark")
+    DewWire.clearUpdating(profile: profile, onlyUntil: later)
+    XCTAssertNil(DewWire.updatingUntil(profile: profile, now: now), "its own attempt takes it down")
+    DewWire.markUpdating(profile: profile, until: later)
+    DewWire.clearUpdating(profile: profile)
+    XCTAssertNil(DewWire.updatingUntil(profile: profile, now: now), "the new Dew takes any down")
+  }
+
   func testSocketPathFitsAUnixSocket() {
     let short = URL(fileURLWithPath: "/Users/someone/Library/Application Support/Dew")
     XCTAssertEqual(DewWire.socketPath(forProfile: short), short.path + "/dew.sock")

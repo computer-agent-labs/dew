@@ -805,6 +805,24 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
   }
 
+  /// "Quitting Dew?" and the update card's Restart say what becomes of the agents working: with "Continue agents after
+  /// restarts" on, by bucket, empty ones left out; off, that Dew Agent's chats stop, as before.
+  func testQuittingSaysWhatBecomesOfTheAgentsWorking() {
+    let rows: [(AgentsAtRestart, Bool, String?)] = [
+      (.init(carryOn: 2, paused: 1, stop: 1), true, "2 agents can carry on after the restart. 1 will stay paused. 1 will stop."),
+      (.init(carryOn: 1), false, "1 agent can carry on when you open Dew again."),
+      (.init(paused: 2), true, "2 agents will stay paused."),
+      (.init(paused: 1, stop: 3), true, "1 agent will stay paused. 3 will stop."),
+      (.init(stop: 1), false, "1 agent will stop."),
+      (.init(), true, nil),
+    ]
+    for (agents, restart, words) in rows { XCTAssertEqual(AlertCatalogue.agentsAfter(agents, restart: restart), words) }
+    XCTAssertEqual(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init(carryOn: 3)),
+                   "3 agents can carry on when you open Dew again.", "the setting on: by bucket")
+    XCTAssertEqual(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3), AlertCatalogue.dewAgentStops(3), "off: as before")
+    XCTAssertNil(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init()), "on, none cut off: nothing to say")
+  }
+
   // MARK: Lazy Search field
 
   /// Space on an empty field closes whichever Lazy Search bar is up: the plain one, and history's, commands' and the Side

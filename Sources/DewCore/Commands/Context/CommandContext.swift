@@ -426,6 +426,9 @@ public protocol CommandContext: AnyObject {
   var activeDownloadCount: Int { get }
   /// Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`): "Quitting Dew?" says they stop.
   var dewAgentRunningChatCount: Int { get }
+  /// With "Continue agents after restarts" on, what quitting does to the agents working now (`AgentsAtRestart`); nil
+  /// with it off ("Quitting Dew?" then says Dew Agent's chats stop, as before).
+  var agentsAtRestart: AgentsAtRestart? { get }
   /// Help › Restart walkthrough: the tour again, in the Playground.
   func startWalkthrough()
   /// "Skip tour".
@@ -683,6 +686,7 @@ public extension CommandContext {
   }
   var activeDownloadCount: Int { 0 }
   var dewAgentRunningChatCount: Int { 0 }
+  var agentsAtRestart: AgentsAtRestart? { nil }
   func startWalkthrough() {}
   func endWalkthrough() {}
   var hasWhatsNew: Bool { false }

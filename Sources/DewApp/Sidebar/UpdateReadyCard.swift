@@ -467,8 +467,10 @@ final class UpdateReadyCard: NSView {
   private func buttonTip() -> String {
     if retries { return "Try again" }
     let version = app.readyUpdateVersion ?? ""
-    return ["Restart to get version \(version).", AlertCatalogue.dewAgentStops(app.library.dewAgentRunningThreadCount)].compactMap { $0 }
-      .joined(separator: " ")
+    // With "Continue agents after restarts" on: what becomes of each agent working; off, Dew Agent's chats stop.
+    let agents = app.agentsAtRestart.map { AlertCatalogue.agentsAfter($0, restart: true) }
+      ?? AlertCatalogue.dewAgentStops(app.library.dewAgentRunningThreadCount)
+    return ["Restart to get version \(version).", agents].compactMap { $0 }.joined(separator: " ")
   }
 
   /// The words and the button (or the spinner in its place) for `new`, set once per change (design rule M6).

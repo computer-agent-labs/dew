@@ -1907,18 +1907,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let machineDefaults = app.machineDefaults
     // (The update can't be installed any more: no restart is coming. Unless Dew's quit is already under way: then
     // the mark stays, the quit may be the updater's.)
+    let profile = options.resolvedUserDataDirectory
     updater.onUpdateLost = { [weak app, weak self] in
       app?.readyUpdateVersion = nil
-      if self?.isTerminating != true { machineDefaults.removeObject(forKey: HintSystem.restartedByUpdaterKey) }
+      if self?.isTerminating != true {
+        machineDefaults.removeObject(forKey: HintSystem.restartedByUpdaterKey)
+        DewWire.clearUpdating(profile: profile)
+      }
     }
     // Marked when it's asked for. A restart that doesn't come doesn't mark a later launch: if Dew is still here a
     // while after with no quit under way, the mark goes (a quit by hand after that is the person's own).
     updater.onRestartToUpdate = { [weak self] in
       let stamp = Date().timeIntervalSince1970
       machineDefaults.set(stamp, forKey: HintSystem.restartedByUpdaterKey)
+      // Outside agents' `dew` waits for the new Dew rather than opening one in the middle of the install.
+      let until = Date().addingTimeInterval(DewWire.updatingFor)
+      DewWire.markUpdating(profile: profile, until: until)
       Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(HintSystem.updaterQuitGrace))
-        HintSystem.forgetUpdaterRestartThatNeverCame(stamp: stamp, quitUnderWay: self?.isTerminating ?? true, in: machineDefaults)
+        let quitUnderWay = self?.isTerminating ?? true
+        HintSystem.forgetUpdaterRestartThatNeverCame(stamp: stamp, quitUnderWay: quitUnderWay, in: machineDefaults)
+        // Only this attempt's mark: a later Restart's stays.
+        if !quitUnderWay { DewWire.clearUpdating(profile: profile, onlyUntil: until) }
       }
     }
     app.updater = updater
@@ -2230,6 +2240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   private var quitKept: QuitKept?
   static let quitDeadline: TimeInterval = 10
+  /// This launch took down an update's restart mark (`startCommandLineControl`).
+  private static var updatingMarkCleared = false
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
   private var engineShutDown = false
 
@@ -2307,6 +2319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     services.commandLine = server
     server.update()
+    // The update's restart is over: this is the new Dew (`DewWire.markUpdating`). Once per launch: an account switch
+    // later in this process must not take down a Restart's mark.
+    if !Self.updatingMarkCleared {
+      Self.updatingMarkCleared = true
+      DewWire.clearUpdating(profile: options.resolvedUserDataDirectory)
+    }
     DewCommands.saveCatalogue(in: options.resolvedUserDataDirectory)
     // Connect's and the agents' skill: which Dew this is, its skill file saved, and its plain copies kept current.
     DewCommands.profile = (options.resolvedUserDataDirectory, isOwn: options.userDataDirectory == nil)

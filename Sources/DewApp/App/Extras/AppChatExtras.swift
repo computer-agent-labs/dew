@@ -30,6 +30,8 @@ protocol AppChatExtras: AnyObject {
   func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool, in app: AppState) -> Bool
   /// A running job's unseen page asked only to send notifications: left on the page, its worker told.
   func leftNotificationAsk(_ modal: ModalPresenter.Modal, on tab: BrowserTab, in app: AppState)
+  /// What a restart would do to the agents at work (`AppState.agentsAtRestart`).
+  func countAtRestart(_ agents: inout AgentsAtRestart, in app: AppState)
   /// Send to Agent's picking over a page (`hiding`: picking what to hide from agents).
   func startPick(_ tab: BrowserTab, hiding: Bool, in app: AppState)
   /// Send to Agent is picking in this window.

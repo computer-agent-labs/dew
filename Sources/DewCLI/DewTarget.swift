@@ -28,6 +28,11 @@ struct DewTarget: Sendable {
     "Dew isn't open, and AI agents are off in it. Run `dew launch` to open "
       + "Dew, then try again: Dew asks the person to allow it."
   }
+  /// Dew is quitting to install an update and its new copy hasn't started yet: try again in a moment.
+  static let updatingMessage = "Dew is restarting to install an update. Try again in a moment."
+  /// How long a command waits for the new Dew while it updates.
+  static let updatingWait: TimeInterval = 45
+
   /// The pid of the Dew that holds the profile (`ProfileLock` writes it into `Dew.lock`), if it's alive. Only read:
   /// taking the lock, even briefly, could make a Dew that's starting think another copy has it.
   func runningPID() -> pid_t? {
@@ -117,6 +122,22 @@ struct DewTarget: Sendable {
     guard process.terminationStatus == 0 else { throw Failure("couldn't start Dew (open exited \(process.terminationStatus))", code: 3) }
   }
 
+  /// While Dew quits to install an update (`DewWire.updatingUntil`): the new Dew's socket, waited for up to
+  /// `updatingWait` (a monotonic clock), Dew never opened meanwhile. Nil with no mark, or once it went with no new Dew
+  /// listening: the usual rules decide then. Throws once the wait is up with the mark still holding.
+  func waitThroughUpdate() throws -> Int32? {
+    guard DewWire.updatingUntil(profile: profile) != nil else { return nil }
+    let started = DispatchTime.now().uptimeNanoseconds
+    while DewWire.updatingUntil(profile: profile) != nil {
+      if let fd = connectSocket() { return fd }
+      if Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 > Self.updatingWait {
+        throw Failure(Self.updatingMessage, code: 3)
+      }
+      usleep(100_000)
+    }
+    return connectSocket()
+  }
+
   /// The profile's saved switch says no: there's no use starting Dew or waiting for it. Read, not asked of the app, so
   /// this works with Dew closed. Another profile's settings are readable only when kept in its folder
   /// (`--settings-in-profile`); unknown doesn't count as off.
@@ -135,7 +156,11 @@ struct DewTarget: Sendable {
   /// to ask the person (`AgentSwitchGate`), but a closed one isn't started for that: `dew launch` opens it.
   func connectOrLaunch(justLaunched: Bool = false) throws -> Int32 {
     if let fd = connectSocket() { return fd }
+    if let fd = try waitThroughUpdate() { return fd }
     let pid = runningPID()
+    // No Dew now: a mark written since the first look (the old Dew quit meanwhile) is waited through before any other
+    // rule answers or opens Dew.
+    if pid == nil, let fd = try waitThroughUpdate() { return fd }
     if pid == nil && !justLaunched && commandLineControlIsOff() { throw Failure(controlIsOffAndClosedMessage, code: 4) }
     var launched = justLaunched
     if pid == nil && !launched {

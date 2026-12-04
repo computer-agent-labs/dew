@@ -167,10 +167,26 @@ public enum AlertCatalogue {
 
   /// "Quitting Dew?"'s text under its keys: that the downloads in progress stop (quitting cancels them, and they aren't
   /// resumed at the next launch). `dewAgentChats`: Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`):
-  /// they stop, and offer Continue at the next launch. Nil when quitting stops nothing.
-  public static func quittingStops(activeDownloads: Int, dewAgentChats: Int = 0) -> String? {
-    let stops = [downloadsStop(activeDownloads), dewAgentStops(dewAgentChats)].compactMap { $0 }
+  /// they stop, and offer Continue at the next launch. With "Continue agents after restarts" on, `agents` says instead
+  /// what becomes of every agent working (`agentsAfter`). Nil when quitting stops nothing.
+  public static func quittingStops(activeDownloads: Int, dewAgentChats: Int = 0, agents: AgentsAtRestart? = nil) -> String? {
+    let agentWords = agents.map { agentsAfter($0, restart: false) } ?? dewAgentStops(dewAgentChats)
+    let stops = [downloadsStop(activeDownloads), agentWords].compactMap { $0 }
     return stops.isEmpty ? nil : stops.joined(separator: "\n\n")
+  }
+
+  /// What a restart (Update ready's Restart) or a quit does to the agents working now, as far as known before it:
+  /// "2 agents can carry on after the restart. 1 will stay paused. 1 will stop." Empty buckets are left out; it never
+  /// promises more than "can". Nil when no agent is working.
+  public static func agentsAfter(_ agents: AgentsAtRestart, restart: Bool) -> String? {
+    var parts: [String] = []
+    func lead(_ count: Int) -> String { parts.isEmpty ? "\(count) \(count == 1 ? "agent" : "agents")" : "\(count)" }
+    if agents.carryOn > 0 {
+      parts.append("\(lead(agents.carryOn)) can carry on \(restart ? "after the restart" : "when you open Dew again").")
+    }
+    if agents.paused > 0 { parts.append("\(lead(agents.paused)) will stay paused.") }
+    if agents.stop > 0 { parts.append("\(lead(agents.stop)) will stop.") }
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
 
   /// What quitting or restarting does to Dew Agent's runs going; nil when none is.

@@ -193,7 +193,20 @@ case "where":
   exit(0)
 case "launch":
   if let fd = target.connectSocket() { close(fd); print("Dew is already running."); exit(0) }
+  // Restarting to install an update: the new Dew is waited for, never opened here; a mark that goes with none leaves the
+  // launch to decide as usual (`DewTarget.waitThroughUpdate`).
+  if let fd = attempt({ try target.waitThroughUpdate() }) {
+    close(fd)
+    print("Dew is running.")
+    exit(0)
+  }
   let wasRunning = target.runningPID() != nil
+  // A mark written since the first look (the old Dew quit meanwhile): its wait, never an open.
+  if !wasRunning, let fd = attempt({ try target.waitThroughUpdate() }) {
+    close(fd)
+    print("Dew is running.")
+    exit(0)
+  }
   // With the switch off, Dew comes to the front: that's where it asks the person to turn it on.
   let isOff = target.commandLineControlIsOff()
   if !wasRunning { attempt { try target.launch(foreground: isOff || commandArgs.contains("--foreground")) } }

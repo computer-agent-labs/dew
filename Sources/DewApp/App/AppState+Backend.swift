@@ -103,6 +103,16 @@ extension AppState {
   var activeDownloadCount: Int { downloads.activeEntries.count }
   var dewAgentRunningChatCount: Int { library.dewAgentRunningThreadCount }
 
+  /// With "Continue agents after restarts" on, what a restart or a quit does to the agents working now, as far as known
+  /// before it, by the same rule the next launch reads: Dew Agent's chats as `DewAgentChatController.atRestart`
+  /// says, coding agents' runs as `AgentRuns.atRestart`. Nil with the setting off.
+  var agentsAtRestart: AgentsAtRestart? {
+    guard services.preferences.continueAgentsAfterRestarts else { return nil }
+    var agents = AgentsAtRestart()
+    AppExtras.appChat?.countAtRestart(&agents, in: self)
+    return agents
+  }
+
   /// The command logs out at once, unless downloads are running: Log out opens no account's data in place,
   /// which stops them, so it asks first and says so.
   func logOutOfDew(confirmed: Bool = false) {

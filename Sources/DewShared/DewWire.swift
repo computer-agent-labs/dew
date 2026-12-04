@@ -67,6 +67,39 @@ public enum DewWire {
   /// The profile's lock (`ProfileLock`), which holds the pid of the Dew that has it open.
   public static let lockFileName = "Dew.lock"
 
+  // MARK: Restarting to update
+
+  /// A Dew quitting to install an update leaves this mark beside its socket, holding until when (seconds since 1970):
+  /// while it holds, a `dew` that finds no socket waits for the new Dew's instead of opening Dew itself, which could
+  /// start the old copy in the middle of the install. The new Dew takes it down as it starts; a restart that never
+  /// comes takes it down too.
+  public static func updatingMarkPath(forProfile profile: URL) -> String { socketPath(forProfile: profile) + ".updating" }
+  /// The longest a mark holds: the quit, the install and the new Dew's start.
+  public static let updatingFor: TimeInterval = 120
+
+  public static func markUpdating(profile: URL, until: Date) {
+    try? String(until.timeIntervalSince1970).write(toFile: updatingMarkPath(forProfile: profile), atomically: true, encoding: .utf8)
+  }
+
+  /// Takes the mark down; with `onlyUntil`, only the mark that attempt wrote (a later attempt's stays).
+  public static func clearUpdating(profile: URL, onlyUntil until: Date? = nil) {
+    let path = updatingMarkPath(forProfile: profile)
+    if let until {
+      guard let text = try? String(contentsOfFile: path, encoding: .utf8), text == String(until.timeIntervalSince1970) else { return }
+    }
+    try? FileManager.default.removeItem(atPath: path)
+  }
+
+  /// Until when the profile's mark holds; nil when there's none, it can't be read, its time has passed, or it's further
+  /// off than a mark can be (a clock set back since, or not one of Dew's): such a mark holds nothing.
+  public static func updatingUntil(profile: URL, now: Date = Date()) -> Date? {
+    guard let text = try? String(contentsOfFile: updatingMarkPath(forProfile: profile), encoding: .utf8),
+          let seconds = TimeInterval(text.trimmingCharacters(in: .whitespacesAndNewlines)), seconds.isFinite else { return nil }
+    let until = Date(timeIntervalSince1970: seconds)
+    // A little slack over a mark's length, for the clock stepping back a moment during the restart.
+    return until > now && until <= now.addingTimeInterval(updatingFor + 30) ? until : nil
+  }
+
   /// The app's catalogue (`dew catalogue`), saved in the profile at each launch, so `dew mcp` can list the tools of a Dew
   /// that isn't running without starting it.
   public static let catalogueFileName = "dew-catalogue.json"
