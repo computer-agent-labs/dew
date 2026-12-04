@@ -320,7 +320,14 @@ final class PromptCard: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
-       let image = SymbolImages.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+       var image = SymbolImages.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+      // Before a title, a wide symbol (a key, two people) is drawn smaller to fit the icon's 30 pt (design rule K8), so
+      // its left edge keeps the card's 20 pt and the title the 10 pt after it.
+      if inlineIcon, image.size.width > 30,
+         let fitted = SymbolImages.image(name, pointSize: (30 * 30 / image.size.width * 2).rounded(.down) / 2, weight: .semibold,
+                                         color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+        image = fitted
+      }
       drawnIcon = (CGRect(origin: .zero, size: image.size), true, image, nil)
     } else if let drawn = IconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
                                                              palette: app.palette),
@@ -448,6 +455,22 @@ final class PromptCard: NSView {
   private var inlineIcon: Bool { leading && iconSpec != nil }
   /// The icon's 30 pt and the 10 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 40
+  /// One line of the 22 pt bold title, as its field measures it.
+  private static let titleLineHeight: CGFloat = {
+    let field = NSTextField(labelWithString: "Xg")
+    field.font = .boldSystemFont(ofSize: 22)
+    return ceil(field.intrinsicContentSize.height)
+  }()
+
+  /// The icon's and title's row, read from the left: the title's first line and the 30 pt icon centred on each other,
+  /// so a title on two lines keeps its icon beside its first line, not between the two. Tops and height from the row's
+  /// top.
+  private func inlineRow(_ titleHeight: CGFloat) -> (title: CGFloat, icon: CGFloat, height: CGFloat) {
+    let first = min(titleHeight, Self.titleLineHeight)
+    let row = max(30, first)
+    let titleTop = (row - first) / 2
+    return (titleTop, (row - 30) / 2, max(row, titleTop + titleHeight))
+  }
 
   /// Room past the column for a field to break its lines where SwiftUI's `Text` breaks them at the column: the field's
   /// cell needs a little more than a line's width and its 2 pt either side before it keeps the line whole (macOS 27:
@@ -654,7 +677,7 @@ final class PromptCard: NSView {
     var h: CGFloat = 20
     if inlineIcon {
       // The icon and the title on one row (`leading`).
-      h += 12 + max(30, m.title)
+      h += 12 + inlineRow(m.title).height
     } else {
       h += (m.iconSize != nil ? 10 + 30 : 0) + 12
       h += m.title
@@ -683,8 +706,8 @@ final class PromptCard: NSView {
     let m = measure(width: width)
     var y: CGFloat = 20
     if iconSpec != nil {
-      // Inline (`inlineIcon`): centred on the title's row, 12 pt down as the title is.
-      let box = inlineIcon ? CGRect(x: 20, y: y + 12 + (max(30, m.title) - 30) / 2, width: 30, height: 30)
+      // Inline (`inlineIcon`): centred on the title's first line, 12 pt down as the title is.
+      let box = inlineIcon ? CGRect(x: 20, y: y + 12 + inlineRow(m.title).icon, width: 30, height: 30)
         : CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
       if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
@@ -706,11 +729,11 @@ final class PromptCard: NSView {
       let titleColumn = tw - (inlineIcon ? Self.inlineIconRoom : 0)
       let titleRoom = Self.room(title, column: titleColumn)
       // The room past the column: to the right of a leading title (its words stay put), both sides of a centred one.
-      title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + (max(30, m.title) - m.title) / 2, width: titleColumn + 4 + titleRoom, height: m.title)
+      title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + inlineRow(m.title).title, width: titleColumn + 4 + titleRoom, height: m.title)
         : leading ? CGRect(x: 18, y: y, width: tw + 4 + titleRoom, height: m.title)
         : Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
                                 height: m.title, wrapsFillColumn: true).insetBy(dx: -titleRoom / 2, dy: 0)
-      y += (inlineIcon ? max(30, m.title) : m.title) + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
+      y += (inlineIcon ? inlineRow(m.title).height : m.title) + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []

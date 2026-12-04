@@ -48,6 +48,8 @@ extension UISuites {
                                     mechanisms: [.init(kind: .hybrid), .init(kind: .usb), .init(kind: .internal)])),
         ("qr", PasskeyState(step: .cableV2QRCode, isCreate: true, rpID: site, qr: StandInPasskey.qr, securityKeyOnQR: true,
                             mechanisms: [.init(kind: .internal), .init(kind: .hybrid), .init(kind: .usb)])),
+        ("usb", PasskeyState(step: .usbInsertAndActivate, isCreate: true, rpID: site,
+                             mechanisms: [.init(kind: .internal), .init(kind: .hybrid), .init(kind: .usb)])),
         // The two outcomes only Dew's store tells apart, as it answered this page's request (`PasskeyService.recentStatus`).
         ("excluded", PasskeyState(step: .keyAlreadyRegistered, isCreate: true, rpID: site)),
         ("touchid-canceled", PasskeyState(step: .errorInternalUnrecognized, rpID: site)),
@@ -69,6 +71,17 @@ extension UISuites {
       }
       request.perform(.cancel)
       while app.cards.top != nil { app.cards.topList.dismiss() }
+
+      // Another page card read from the left, for its icon and title beside the passkey cards'.
+      try await ctx.step("another page card: Open an app?") {
+        let questions = PageCards.presenter(for: tabID)
+        let opens = ModalPresenter.Modal.externalProtocol(StandInProtocol())
+        questions.present(opens, for: tabID)
+        try await ctx.waitUntil("the card shows", timeout: 5) { E2EViewFrames.frame("promptModal.button.Cancel", in: w) != nil }
+        await ctx.sleep(0.3)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "passkey-store-card-open-app", always: true)
+        questions.remove(id: opens.id)
+      }
 
       try await ctx.step("the list under the sign-in field: the page's passkey first") {
         passwords.controller.setPasskeyRequest(tabID: tabID, passkeys: [

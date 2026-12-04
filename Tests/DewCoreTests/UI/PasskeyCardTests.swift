@@ -50,6 +50,13 @@ final class PasskeyCardTests: XCTestCase {
     XCTAssertEqual(card.text, "Scan with your phone's camera to save it there.")
     // Another way than a phone or a key (Apple Passwords): back to the list.
     XCTAssertEqual(card.buttons.map(\.action), [.startOver, .cancel])
+    // A key alone is named, unless the code's note already says to insert it; a key and more: the list.
+    state.mechanisms = [.init(kind: .hybrid), .init(kind: .usb)]
+    XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.title), ["Cancel"])
+    state.securityKeyOnQR = false
+    XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.action), [.mechanism(1), .cancel])
+    state.mechanisms.append(.init(kind: .internal))
+    XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.action), [.startOver, .cancel])
   }
 
   func testTheWaysListLabelsTheKindsDewKnows() {
@@ -64,6 +71,10 @@ final class PasskeyCardTests: XCTestCase {
   func testTheSecurityKeyCardOffersThePhoneWhenThereIsOne() {
     var state = PasskeyState(step: .usbInsertAndActivate, rpID: "github.com", mechanisms: [.init(kind: .usb), .init(kind: .hybrid)])
     XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.action), [.mechanism(1), .cancel])
+    // More than one other way: "Other Ways" back to the list, never just the phone.
+    state.mechanisms.append(.init(kind: .internal))
+    XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.title), ["Other Ways", "Cancel"])
+    XCTAssertEqual(PasskeyCard.card(for: state).buttons.first?.action, .startOver)
     state.mechanisms = [.init(kind: .usb)]
     XCTAssertEqual(PasskeyCard.card(for: state).buttons.map(\.action), [.cancel])
     XCTAssertEqual(PasskeyCard.card(for: state).text, "Insert your security key and touch it.")
