@@ -66,6 +66,10 @@ final class MiniWindowRoot: NSView {
   /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over the page, as in a pane: only while
   /// this is the page's mini-window (one closing as the page pops out again keeps its hands off), under this window's own.
   private let pageCards = PageCardsLayerView()
+  /// An agent's marker on the page, at its top left (its questions go to the corner, not over the page), and the
+  /// extensions controlling it, on the page's top edge as on a page card: the header leaves the room above it.
+  private let agentMarker: AgentPageOverlay
+  private let extensionMarkers: ExtensionPageMarkers
   /// "Open subpage?" or one of this window's own cards (a Peek's), over a 10 % scrim on the page. Over the Peek and the
   /// pop-ups over it (`peekPopups`): a question over them dims them, a click on it a click beside the question.
   private let questionLayer = QuestionLayer()
@@ -114,6 +118,8 @@ final class MiniWindowRoot: NSView {
     let state = controller.state
     toasts = Toasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
     corner = NeedsYouColumn(app: app, host: .miniWindow(tab.id), presenter: controller.modals, width: NeedsYouPlacement.width)
+    agentMarker = AgentPageOverlay(app: app, tab: tab, showsQuestions: false)
+    extensionMarkers = ExtensionPageMarkers(app: app, page: .tab(tab), placement: .edge)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -637,6 +643,13 @@ final class MiniWindowRoot: NSView {
     host.cornerRadius = pageRadius
     if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
     trouble.frame = page
+    // The markers over the page and its trouble card, under its find bar, own cards and questions.
+    if agentMarker.superview == nil { addSubview(agentMarker, positioned: .above, relativeTo: trouble) }
+    if extensionMarkers.superview == nil { addSubview(extensionMarkers, positioned: .above, relativeTo: agentMarker) }
+    agentMarker.frame = page
+    agentMarker.contentFrame = CGRect(origin: .zero, size: page.size)
+    extensionMarkers.frame = bounds
+    extensionMarkers.pageRect = page
     trouble.layer?.cornerRadius = max(0, radius - inset)
     trouble.layer?.cornerCurve = .continuous
     trouble.layer?.masksToBounds = true

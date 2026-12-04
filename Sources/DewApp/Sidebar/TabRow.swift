@@ -97,6 +97,12 @@ final class TabRow: NSView {
   private var pinButton: PinToggle?
   private var doneButton: TabActionButton?
   private var audioButton: TabActionButton?
+  /// An extension controlling the page (`ExtensionDebuggers`): its icon, at rest, where a playing page shows its speaker.
+  /// Only a mark: the row takes its clicks and shows the page, with the marker and its Stop.
+  private var controlledButton: TabActionButton?
+  private var controlledIcon: ExtensionIcon?
+  /// The mark's frame id as last tagged (`tabRow.extension.<page>.<extension>`).
+  private var controlledTag: String?
   /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
   private var shareButton: TabActionButton?
   private var miniButton: TabActionButton?
@@ -147,7 +153,7 @@ final class TabRow: NSView {
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = Strikethrough()
-  /// A thread's chat in Agents: its ✋ or unread dot at the title's end, made the first time it shows.
+  /// A thread's chat in Agents: its ✋ or unread dot at the title's end (`AgentThreadMark`), made the first time it shows.
   private var threadMark: (any ThreadRowMark)?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
@@ -293,13 +299,14 @@ final class TabRow: NSView {
   // MARK: Controls made on first need
 
   /// The hover's actions, in the order they sit at the pill's end.
-  private enum Action: CaseIterable { case more, pin, done, audio, share, mini }
+  private enum Action: CaseIterable { case more, pin, done, controlled, audio, share, mini }
 
   private func action(_ kind: Action) -> TabActionButton? {
     switch kind {
     case .more: return moreButton
     case .pin: return pinButton
     case .done: return doneButton
+    case .controlled: return controlledButton
     case .audio: return audioButton
     case .share: return shareButton
     case .mini: return miniButton
@@ -381,6 +388,24 @@ final class TabRow: NSView {
           return [DewToolTip("Mark as done", shortcut: self.tab.pinned ? [] : keys)]
         }
       }
+    case .controlled:
+      button = TabActionButton(symbol: "puzzlepiece.extension.fill", drawOnly: drawOnly)
+      controlledButton = button
+      button.passesClicks = true
+      button.pointSize = 12
+      if let system = app.extensions {
+        // The extension's own icon at the favicon's size, in place of the puzzle piece.
+        let icon = ExtensionIcon(system: system, id: shown.controlledBy?.extensionID ?? "", size: 15)
+        button.addSubview(icon)
+        button.glyph.isHidden = true
+        controlledIcon = icon
+      }
+      tip = { [unowned button, unowned self] in
+        ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
+          guard let mark = self?.shown.controlledBy else { return [] }
+          return [DewToolTip(ExtensionMarkerLabel.spoken(mark.name))]
+        }
+      }
     case .audio:
       button = TabActionButton(symbol: "speaker.wave.2.fill", drawOnly: drawOnly)
       audioButton = button
@@ -423,7 +448,7 @@ final class TabRow: NSView {
     if let tip { addTip(slot: false, tip) }
     if gone, let layer = button.layer {
       shownActions[ObjectIdentifier(button)] = false
-      if kind == .audio || kind == .share || kind == .mini {
+      if kind == .controlled || kind == .audio || kind == .share || kind == .mini {
         scale(button, in: false, animation: nil)
       } else {
         LayerMotion.set(layer, "opacity", to: 0, animation: nil)
@@ -436,7 +461,7 @@ final class TabRow: NSView {
       case .more: anchorAction(button, "options", shows: true)
       case .pin: anchorAction(button, "lock", shows: true)
       case .done: anchorAction(button, "done", shows: true)
-      case .audio, .share, .mini: break
+      case .controlled, .audio, .share, .mini: break
       }
     }
     return button
@@ -740,10 +765,12 @@ final class TabRow: NSView {
     for kind in [Action.more, .pin, .done] where !wanted.contains(where: { $0.0 == .action(kind) }) { wanted.append((.action(kind), false)) }
     for id in ownButtons.keys where !drawnOwn.contains(id) { wanted.append((.own(id), false)) }
     wanted += pair ? [
+      (.action(.controlled), shown.controlledBy != nil),
       (.action(.audio), shown.audible || shown.muted),
       (.action(.share), shown.sharing || shown.shareInstead),
       (.action(.mini), shown.inMiniWindow),
     ] : [
+      (.action(.controlled), shown.controlledBy != nil && !renaming),
       (.action(.audio), (shown.audible || shown.muted) && !renaming),
       (.action(.share), (shown.sharing || shown.shareInstead) && !renaming),
       (.action(.mini), shown.inMiniWindow && !renaming),
@@ -770,6 +797,18 @@ final class TabRow: NSView {
       if showsDone { HintAnchors.tag(doneButton, .practiceDoneButton, of: tab.id) } else { HintAnchors.untag(doneButton) }
     }
     audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    // `e2eFrame("tabRow.extension.<page>.<extension>")` while an extension controls the page.
+    if let controlledButton {
+      let mark = shown.controlledBy
+      if let mark { controlledIcon?.id = mark.extensionID }
+      controlledButton.setAccessibilityLabel(mark.map { ExtensionMarkerLabel.spoken($0.name) })
+      let tag = mark.map { "tabRow.extension.\(tab.id.uuidString).\($0.extensionID)" }
+      if tag != controlledTag {
+        if let old = controlledTag { ViewAnchors.untag(controlledButton, id: old) }
+        if let tag { ViewAnchors.tag(controlledButton, tag) }
+        controlledTag = tag
+      }
+    }
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     miniButton?.shownSymbol = miniHovered ? "pip.exit" : "pip"
     // The mark turns into the stop glyph under the pointer (`ScreenShareRowButtons`, as the mini-window button does).
@@ -814,7 +853,7 @@ final class TabRow: NSView {
         actionHides[id] = nil
         button.isHidden = false
         let animation = was == nil || !pinChanged || pair ? nil : motion
-        if button === audioButton || button === shareButton || button === miniButton {
+        if button === controlledButton || button === audioButton || button === shareButton || button === miniButton {
           scale(button, in: shown, animation: animation)
         } else {
           LayerMotion.set(button.layer!, "opacity", to: shown ? (button === pinButton ? pinOpacity : 1) : 0, animation: animation)
@@ -831,6 +870,10 @@ final class TabRow: NSView {
           DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(animation)?.duration ?? 0), execute: hide)
         }
       }
+    }
+    if let controlledButton, let controlledIcon {
+      let b = controlledButton.bounds
+      controlledIcon.frame = CGRect(x: ((b.width - 15) / 2).rounded(), y: ((b.height - 15) / 2).rounded(), width: 15, height: 15)
     }
     // A pair's half: `e2eFrame("tabRow.pairOptions.<page>")` and `("tabRow.pairDone.<page>")` while they show.
     for (button, id) in [(moreButton, "tabRow.pairOptions.\(tab.id.uuidString)"), (doneButton, "tabRow.pairDone.\(tab.id.uuidString)")] {
@@ -871,6 +914,7 @@ final class TabRow: NSView {
     case .more: return Self.pairButtonWidth("ellipsis")
     case .pin: return Self.pairButtonWidth("dew.pin.fill")
     case .done: return Self.pairButtonWidth("checkmark")
+    case .controlled: return 15
     case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
     case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
     case .mini: return Self.pairButtonWidth("pip")
@@ -889,6 +933,7 @@ final class TabRow: NSView {
     if layout.shows(.pageMenu) { dew += 1 }
     if layout.shows(.pagePin), shown.pinned || shown.pinnable { dew += 1 }
     if layout.shows(.pageDone) { dew += 1 }
+    if shown.controlledBy != nil { dew += 1 }
     if shown.audible || shown.muted { dew += 1 }
     if shown.sharing || shown.shareInstead { dew += 1 }
     if shown.inMiniWindow { dew += 1 }
@@ -1384,6 +1429,8 @@ final class TabRow: NSView {
     /// Under the pointer, another page shares a page that can switch: "Share this page instead".
     var shareInstead = false
     var inMiniWindow = false
+    /// The first extension controlling the page (`ExtensionDebuggers`; a stopped one isn't): its mark at the row's end.
+    var controlledBy: ExtensionDebuggers.Mark?
     var overriddenTitle: String?
     var sideView = false
     /// Its parent's ✓ hovered, or Clean up hovered over a page Clear closes (the title struck through).
@@ -1551,6 +1598,7 @@ final class TabRow: NSView {
       // Read here (observed) only under the pointer: another page's share starting or ending updates the button.
       shareInstead = self.hovered && !sharing && app.runtime.shareInsteadOwner(for: tab) != nil
       inMiniWindow = tab.liveState.miniWindowID != nil
+      controlledBy = ExtensionDebuggers.shared.marks(on: tab.id).first { !$0.stopped }
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView
       // A pinned subpage isn't closed with its page (it's let go, `BrowserActions.removingTab`): not struck through.
@@ -1570,7 +1618,7 @@ final class TabRow: NSView {
         threadAgentName = thread?.agentName
         archivedThread = thread?.archivedAt != nil
         hubChat = AgentHub.chatRow(tab)
-        // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
+        // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
         faviconActive = true
       }
       // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
@@ -2092,7 +2140,7 @@ final class TabRow: NSView {
     let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
     if title.alphaValue != threadDim { title.alphaValue = threadDim }
     // A thread's chat in Agents: ✋ or its unread dot on the row's trailing edge, where the title's room
-    // ends (the mark's trailing inset: the pill's 5 pt and the title's 7 pt). Made the first time a thread's row
+    // ends (`AgentThreadMark.trailingInset`: the pill's 5 pt and the title's 7 pt). Made the first time a thread's row
     // shows.
     let showsMark = shown.isThread && !shown.renaming && !dragged
     if showsMark, threadMark == nil, let mark = AppExtras.sidebar?.threadMark(app: app) {

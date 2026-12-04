@@ -539,6 +539,8 @@ final class ExtensionsManager: NSView {
       var names: [String]
       var unpacked: [String]
       var unpackedToAdd: Int
+      /// What the extensions that can control pages are doing (`ExtensionDebuggers.status(of:)`), for their tiles.
+      var controlling: [String]
       /// The workspace zone's tint, taken when it's made.
       var accent: NSColor
     }
@@ -567,7 +569,11 @@ final class ExtensionsManager: NSView {
                       names: model.installed.map {
                         "\($0.id)|\($0.name)|\($0.needsPermissionApproval)|\($0.version)|\($0.optionsURL?.absoluteString ?? "")"
                       },
-                      unpacked: system.unpackedRecord.entries.map(\.id), unpackedToAdd: system.unpackedToAdd, accent: app.palette.accent)
+                      unpacked: system.unpackedRecord.entries.map(\.id), unpackedToAdd: system.unpackedToAdd,
+                      controlling: model.installed.filter(ExtensionDebuggers.canDebug).compactMap { info in
+                        ExtensionDebuggers.shared.status(of: info.id).map { "\(info.id)|\($0)" }
+                      },
+                      accent: app.palette.accent)
     }
 
     private var keycaps: (CommandID) -> [String] { { [weak self] in self?.system.env.shortcuts.keycaps(for: $0) ?? [] } }
@@ -1304,7 +1310,9 @@ enum RoundedFonts {
 
 /// A manager tile (`ExtensionManagerTile`): the icon (30 pt, 14 pt down), the name (callout,
 /// medium, centred, two lines' room in every tile so all tiles are one height) and, for one Chrome turned off until its
-/// new permissions are accepted, "Needs your OK" (caption, medium, orange), 6 pt apart, 8 pt in and 10 pt above and below;
+/// new permissions are accepted, "Needs your OK" (caption, medium, orange), or for one that can control pages
+/// (`ExtensionDebuggers.canDebug`) while it controls one or is stopped, "Controls a page" / "Controls 2 pages" / "Stopped"
+/// (caption, medium, secondary), 6 pt apart, 8 pt in and 10 pt above and below;
 /// the panel colour a step up at 40 %, 80 % while hovered (r8). A click opens its popup (a disabled tile is turned on in
 /// this workspace; one needing approval opens Dew's prompt); the pin in the tile's top right corner (12 pt semibold in a 22
 /// pt square, 3 pt in; an unpinned one faint, more so while the tile is hovered) pins it to the title row; a right click:
@@ -1323,6 +1331,10 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   private let icon: ExtensionIcon
   private let name: NSTextField
   private let needs = wrappingLabel("Needs your OK", font: .systemFont(ofSize: 10, weight: .medium), color: .systemOrange, alignment: .center, lines: 1)
+  /// What it's doing to pages, for one that can control them (`ExtensionDebuggers.status(of:)`), read as the tile is made:
+  /// the panel is made again when it changes. It takes "Needs your OK"'s place, which an extension Chrome turned off
+  /// never shows at the same time.
+  private let controlling = wrappingLabel("", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor, alignment: .center, lines: 1)
   private let pin = ModalGlyphButton(symbol: "pin.fill", pointSize: 12, weight: .semibold)
   private var hovered = false
   private var pinHovered = false
@@ -1367,6 +1379,11 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     for view in [icon, name, needs] as [NSView] { addSubview(view) }
     needs.isHidden = !info.needsPermissionApproval
     if info.needsPermissionApproval { ViewAnchors.tag(needs, "extension.tile.needsPermissions.\(info.id)") }
+    if !info.needsPermissionApproval, let text = Self.controllingText(info) {
+      controlling.stringValue = text
+      addSubview(controlling)
+      ViewAnchors.tag(controlling, "extension.tile.controlling.\(info.id)")
+    }
     if scope != .disabled {
       pin.action = { [weak self] in
         guard let self else { return }
@@ -1399,6 +1416,19 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
 
   private var isPinned: Bool { system.model.isPinned(info.id, in: workspaceID) }
 
+  /// The status line of an extension that can control pages: nil for one that can't, or that neither controls a page
+  /// nor is stopped.
+  static func controllingText(_ info: ExtensionInfo) -> String? {
+    guard ExtensionDebuggers.canDebug(info), let status = ExtensionDebuggers.shared.status(of: info.id) else { return nil }
+    switch status {
+    case .stopped: return "Stopped"
+    case .controls(let pages): return pages == 1 ? "Controls a page" : "Controls \(pages) pages"
+    }
+  }
+
+  /// The status line under the name: "Needs your OK" or what it's doing to pages.
+  private var statusLine: NSTextField? { !needs.isHidden ? needs : controlling.superview != nil ? controlling : nil }
+
   /// `.font(.callout).fontWeight(.medium)`.
   private static let nameFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
 
@@ -1430,7 +1460,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   /// 6 pt between each of the icon, the name, "Needs your OK" and the closing `Spacer(minLength: 0)` (the VStack's spacing
   /// counts before the Spacer too), 10 pt above and below.
   func height(width: CGFloat) -> CGFloat {
-    10 + 4 + 30 + 6 + nameHeight(width) + (needs.isHidden ? 0 : 6 + ceil(needs.intrinsicContentSize.height)) + 6 + 10
+    10 + 4 + 30 + 6 + nameHeight(width) + (statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0) + 6 + 10
   }
 
   private var pinTip: ToolTip?
@@ -1441,6 +1471,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     let fill = Self.fill(on: look.background, hovered: hovered)
     layer?.backgroundColor = Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
     needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
+    controlling.textColor = Grayscale.color(.secondaryLabelColor, amount: grayscale, appearance: appearance)
     // Top down, the room left under them (`Spacer(minLength: 0)` last).
     var y: CGFloat = 10 + 4
     icon.frame = CGRect(x: (bounds.width - 30) / 2, y: y, width: 30, height: 30)
@@ -1450,8 +1481,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     name.frame = fitsOneLine(bounds.width) ? CGRect(x: 2, y: y, width: max(0, bounds.width - 4), height: n)
       : CGRect(x: 8 - 2, y: y, width: bounds.width - 16 + 4, height: n)
     y += room
-    if !needs.isHidden {
-      needs.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(needs.intrinsicContentSize.height))
+    if let line = statusLine {
+      line.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(line.intrinsicContentSize.height))
     }
     if pin.superview != nil {
       let pinned = look.pinned
@@ -1573,6 +1604,16 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
         if AgentInput.refuse(AgentDebugExtensions.personOnly) { return }
         model.setLetsAgentsDebug(info.id, !on)
       })
+    }
+    // One that can control pages, while it controls one or is stopped (`ExtensionDebuggers`): every other extension's
+    // menu stays as it is.
+    if ExtensionDebuggers.canDebug(info), let status = ExtensionDebuggers.shared.status(of: info.id) {
+      let debuggers = ExtensionDebuggers.shared
+      items.append(.divider)
+      switch status {
+      case .stopped: items.append(.button("Resume controlling pages") { debuggers.resume(info.id) })
+      case .controls: items.append(.button("Stop controlling pages") { debuggers.stop(info.id) })
+      }
     }
     items.append(.divider)
     if enabled { items.append(.button("Disable") { system.disable(info.id) }) }

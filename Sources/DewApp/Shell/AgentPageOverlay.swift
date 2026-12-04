@@ -33,24 +33,6 @@ struct AgentPageMarks: Equatable {
   }
 }
 
-/// The palette's colours the agent's parts draw with, read in an observation (outside layout).
-struct AgentLook: Equatable {
-  var accent: NSColor = .controlAccentColor
-  var background: NSColor = .windowBackgroundColor
-  var dark = false
-
-  init() {}
-
-  @MainActor init(_ palette: Palette) {
-    accent = palette.accent
-    background = palette.background
-    dark = palette.resolvedColorScheme == .dark
-  }
-
-  /// `onAgentGlass`: the parts are drawn in the palette's appearance.
-  @MainActor var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
-}
-
 /// What a page shows of the agent driving it (Content/Feedback/AgentPageOverlay.swift's `AgentPageOverlay`, in AppKit),
 /// over the page in its card: the marker label at the page's top left where the card's edge has no room for it
 /// (`AgentEdgeLabel.room`), Dew Agent's notice beside it, and a question's banner, at the page's top or off a corner of the
@@ -83,16 +65,21 @@ final class AgentPageOverlay: NSView {
     /// The question marks a place on the page (`pointedQuestions`), and that place once the page said where it is.
     var questionPointed = false
     var questionPointing: AgentPresence.PointingBook.Entry?
-    var look = AgentLook()
+    var look = MarkerLook()
   }
 
   private var shown = Shown()
   /// The page's question (not comparable: `shown.marks.questionID` says when it's another).
   private var question: AgentPresence.Question?
 
-  init(app: AppState, tab: BrowserTab) {
+  /// Dew Agent's notice and a question's banner show (a mini-window's page shows only the marker: its questions go to
+  /// the mini-window's own corner).
+  let showsQuestions: Bool
+
+  init(app: AppState, tab: BrowserTab, showsQuestions: Bool = true) {
     self.app = app
     self.tab = tab
+    self.showsQuestions = showsQuestions
     super.init(frame: .zero)
     wantsLayer = true
     observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
@@ -118,6 +105,7 @@ final class AgentPageOverlay: NSView {
   override func removeFromSuperview() {
     observation?.cancel()
     for name in ["marker", "notice", "question"] { clearKeepClear(name) }
+    PageMarkerSpace.shared.setAgentPageEnd(nil, for: tab.id)
     super.removeFromSuperview()
   }
 
@@ -128,7 +116,7 @@ final class AgentPageOverlay: NSView {
     s.markersHidden = presence.markersHidden
     if let id = s.marks.questionID { s.questionPointed = presence.pointedQuestions.contains(id) }
     s.questionPointing = AgentQuestionPlace.pointing(on: tab.id)
-    s.look = AgentLook(app.palette)
+    s.look = MarkerLook(app.palette)
     return s
   }
 
@@ -156,7 +144,7 @@ final class AgentPageOverlay: NSView {
   private func refresh(animated: Bool) {
     let marks = shown.marks
     let look = shown.look
-    let noticeQuestion = question.flatMap { $0.isNotice ? $0 : nil }
+    let noticeQuestion = showsQuestions ? question.flatMap { $0.isNotice ? $0 : nil } : nil
     let onEdge = labelOnEdge
     let motion = animated ? AnimationPolicy.app(.easeOut(duration: 0.2)) : nil
     appearance = look.appearance
@@ -198,7 +186,7 @@ final class AgentPageOverlay: NSView {
       fadeOut(old, motion: motion, dy: -4)
     }
     // A question's banner.
-    if let question, noticeQuestion == nil {
+    if let question, noticeQuestion == nil, showsQuestions {
       if banner?.question.id != question.id {
         if let old = banner { fadeOut(old, motion: motion, dy: 0) }
         // Answered: what was typed for it goes.
@@ -271,7 +259,10 @@ final class AgentPageOverlay: NSView {
       let size = notice.fittingSize(maxWidth: max(0, bounds.width - 10 - x))
       notice.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
       report("notice", notice.frame)
+      x = notice.frame.maxX + 8
     }
+    // Where they end, for an extension's marker after them (`ExtensionPageMarkers`).
+    PageMarkerSpace.shared.setAgentPageEnd(marker != nil || notice != nil ? x - 8 : nil, for: tab.id)
     layoutBanner()
   }
 
@@ -363,7 +354,7 @@ final class AgentEdgeLabels: NSView {
     var side: Page?
     var markersHidden = 0
     var peek = false
-    var look = AgentLook()
+    var look = MarkerLook()
   }
 
   struct Page: Equatable {
@@ -404,7 +395,7 @@ final class AgentEdgeLabels: NSView {
     s.side = app.displayedSecondaryTab.map { Page(tab: $0.id, marks: AgentPageMarks($0.id)) }
     s.markersHidden = AgentPresence.shared.markersHidden
     s.peek = ModalLayerPeek.peekShown(app)
-    s.look = AgentLook(app.palette)
+    s.look = MarkerLook(app.palette)
     return s
   }
 
@@ -438,6 +429,12 @@ final class AgentEdgeLabels: NSView {
       fade(view, in: false, motion: motion)
     }
     isHidden = subviews.isEmpty
+    // Where they end, for an extension's marker after them (`ExtensionEdgeMarkers`).
+    let space = PageMarkerSpace.shared
+    for part in old where !parts.contains(where: { $0.tab == part.tab }) { space.setAgentEdgeEnd(nil, for: part.tab) }
+    for part in parts {
+      space.setAgentEdgeEnd([part.marker?.frame.maxX, part.notice?.frame.maxX].compactMap { $0 }.max(), for: part.tab)
+    }
   }
 
   private func add(_ page: Page?, card: CGRect, old: [(tab: UUID, marker: AgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)],
@@ -539,141 +536,6 @@ enum AgentPageColour {
   }
 }
 
-/// The agent's tinted glass under every agent part on a page (`AgentPointGlass`, in AppKit): Liquid Glass in the page
-/// rows' corner, the frame colour over it at the glass fill, the agent's colour at 25 % over that, embossed. In the
-/// palette's appearance (`onAgentGlass`).
-@MainActor
-final class AgentGlass: NSView {
-  private let palette: Palette
-  /// Drawn still (a page's screenshot): solid, no glass.
-  private let still: Bool
-  var colour: NSColor = .clear { didSet { if colour != oldValue { needsLayout = true } } }
-  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
-  private var glass: GlassView?
-  private let fill = GlassFillView()
-  private let tint = StillLayer()
-  private let emboss = Emboss()
-  /// Its palette's background (a Magic page's colours), read in its observation: `layout()` reads only this.
-  private var background: NSColor
-  private var observation: StateObservation?
-
-  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-
-  convenience init(app: AppState) { self.init(palette: app.palette) }
-
-  init(palette: Palette, still: Bool = false) {
-    self.palette = palette
-    self.still = still
-    background = palette.background
-    super.init(frame: .zero)
-    wantsLayer = true
-    fill.wantsLayer = true
-    if !still {
-      let view = GlassView()
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    } else {
-      addSubview(fill)
-    }
-    tint.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-    tint.cornerCurve = .continuous
-    layer?.addSublayer(tint)
-    // Over the glass subview (a sublayer of the view's own layer is drawn under its subviews').
-    tint.zPosition = 4
-    layer?.insertSublayer(emboss.shadow, at: 0)
-    layer?.addSublayer(emboss.light)
-    observation = StateObservation(value: { [weak self] in self?.palette.background }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.background = self.palette.background
-      self.needsLayout = true
-    })
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  override func layout() {
-    super.layout()
-    let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    let background = background.cgColor(in: appearance)
-    if let glass {
-      glass.frame = bounds
-      glass.cornerRadius = cornerRadius
-      // The opacity in the colour, not on the view.
-      fill.layer?.backgroundColor = background.copy(alpha: (background.alpha) * Palette.glassFillOpacity(dark: dark))
-      fill.alphaValue = 1
-    } else {
-      fill.frame = bounds
-      fill.layer?.cornerRadius = cornerRadius
-      fill.layer?.cornerCurve = .continuous
-      fill.layer?.backgroundColor = background
-    }
-    tint.frame = bounds
-    tint.cornerRadius = cornerRadius
-    tint.backgroundColor = colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true)
-    emboss.light.zPosition = 5
-  }
-}
-
-/// A word that's a button on the agent's glass (Stop, Resume agent): 11–11.5 pt semibold in its colour, the link pointer,
-/// Dew's tooltip.
-@MainActor
-final class AgentWordButton: NSView {
-  /// The first click into a window that isn't key (or with Dew behind) presses it.
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  let label = Label(labelWithString: "")
-  var action: (() -> Void)?
-  private var tip: ToolTip?
-
-  init(app: AppState, title: String, size: CGFloat, color: NSColor, tip: @escaping () -> String) {
-    super.init(frame: .zero)
-    label.font = .systemFont(ofSize: size, weight: .semibold)
-    label.stringValue = title
-    label.textColor = color
-    addSubview(label)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
-    setAccessibilityLabel(title)
-    self.tip = ToolTip(on: self, app: app, text: tip)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override var fittingSize: NSSize {
-    let s = label.intrinsicContentSize
-    return NSSize(width: ceil(s.width - 4), height: ceil(s.height))
-  }
-
-  override func layout() {
-    super.layout()
-    let s = label.intrinsicContentSize
-    label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-  }
-
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
-  // Pointer action: none — a button
-  override func mouseUp(with event: NSEvent) {
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-  }
-  override func accessibilityPerformPress() -> Bool { action?(); return true }
-  /// A button to VoiceOver, named by its words: its label isn't a text of its own.
-  override func accessibilityChildren() -> [Any]? { AccessibilityFixes.withoutTexts(super.accessibilityChildren() ?? []) }
-}
-
 /// "● fix login · Claude Code | Stop" (`AgentMarkerLabel`, in AppKit): on the card's edge (`dense`) or at the page's top
 /// left. Paused: a pause sign for the dot, "Paused" after the name and Resume agent after Stop. Only Stop and Resume
 /// agent take clicks.
@@ -685,21 +547,21 @@ final class AgentMarkerLabel: NSView {
   private var colour: NSColor
   /// The page is paused (the person has it) and the palette's look, from its overlay's observation.
   private var paused: Bool
-  private var look: AgentLook
+  private var look: MarkerLook
   let dense: Bool
   var showsName = true { didSet { if showsName != oldValue { needsLayout = true } } }
   var showsPaused = true { didSet { if showsPaused != oldValue { needsLayout = true } } }
-  private let glass: AgentGlass
+  private let glass: MarkerGlass
   private let dot = StillLayer()
   private let name = Label(labelWithString: "")
   private let pausedText = Label(labelWithString: "Paused")
   private let dividers = [StillLayer(), StillLayer()]
-  private let stop: AgentWordButton
-  private let resume: AgentWordButton
+  private let stop: MarkerWordButton
+  private let resume: MarkerWordButton
 
   private var fontSize: CGFloat { dense ? 11 : 11.5 }
 
-  init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: AgentLook,
+  init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: MarkerLook,
        dense: Bool = false) {
     self.app = app
     self.tabID = tabID
@@ -708,11 +570,11 @@ final class AgentMarkerLabel: NSView {
     self.paused = paused
     self.look = look
     self.dense = dense
-    glass = AgentGlass(app: app)
+    glass = MarkerGlass(app: app)
     let size: CGFloat = dense ? 11 : 11.5
-    stop = AgentWordButton(app: app, title: "Stop", size: size, color: .alertRed,
+    stop = MarkerWordButton(app: app, title: "Stop", size: size, color: .alertRed,
                                tip: { "Stop \(mark.label): its next commands are refused until you resume it" })
-    resume = AgentWordButton(app: app, title: "Resume agent", size: size, color: colour,
+    resume = MarkerWordButton(app: app, title: "Resume agent", size: size, color: colour,
                                  tip: { "Hand this page back to \(mark.label): its next step goes ahead" })
     super.init(frame: .zero)
     wantsLayer = true
@@ -772,7 +634,7 @@ final class AgentMarkerLabel: NSView {
     return AccessibilityFixes.identified(accessibilityIdentifier(), children)
   }
 
-  func update(mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: AgentLook) {
+  func update(mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: MarkerLook) {
     guard mark != self.mark || colour != self.colour || paused != self.paused || look != self.look else { return }
     self.mark = mark
     self.colour = colour
@@ -861,7 +723,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
   let question: AgentPresence.Question
   /// It marks a place on the page (`--point`): VoiceOver's hint.
   var pointsOut = false { didSet { setAccessibilityHelp(pointsOut ? "\(question.label) marked the place on the page" : "") } }
-  private let glass: AgentGlass
+  private let glass: MarkerGlass
   private let hand = StillLayer()
   private let header = Label(labelWithString: "")
   private let message = WrapLabel(wrappingLabelWithString: "")
@@ -886,7 +748,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
   private var keyMonitor: Any?
   private let replied: (String) -> Void
   /// The palette's look, from its overlay's observation: `layout()` reads only this.
-  var look: AgentLook { didSet { if look != oldValue { needsLayout = true } } }
+  var look: MarkerLook { didSet { if look != oldValue { needsLayout = true } } }
   static let messageMaxHeight: CGFloat = 240
   /// One semibold line on the card (who needs you is its header): the message in the body's medium weight.
   private static let messageFont = NSFont.systemFont(ofSize: 14, weight: .medium)
@@ -897,13 +759,13 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     return question.colour.map(AgentPageColour.ink) ?? look.background
   }
 
-  init(app: AppState, question: AgentPresence.Question, reply text: String, look: AgentLook,
+  init(app: AppState, question: AgentPresence.Question, reply text: String, look: MarkerLook,
        replied: @escaping (String) -> Void) {
     self.app = app
     self.question = question
     self.look = look
     self.replied = replied
-    glass = AgentGlass(app: app)
+    glass = MarkerGlass(app: app)
     reply = question.allowsReply ? NSTextField(string: text) : nil
     super.init(frame: .zero)
     wantsLayer = true

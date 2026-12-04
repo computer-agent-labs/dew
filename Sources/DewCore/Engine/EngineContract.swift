@@ -1372,6 +1372,27 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   case unknown
 }
 
+/// An extension's `chrome.debugger` session: the extension controlling a page (or a worker) through the DevTools
+/// protocol.
+public struct ExtensionDebuggerSession: Hashable, Sendable {
+  public let id: Int
+  public let extensionID: String
+  /// The extension's name, as its manifest gives it.
+  public let name: String
+  /// The page it's on; nil for a target that isn't a page of the app's (a worker, the extension's own background page).
+  public let browser: BrowserID?
+  /// The target's DevTools type ("page", "iframe", "worker", "service_worker", "background_page", "other").
+  public let targetKind: String
+
+  public init(id: Int, extensionID: String, name: String, browser: BrowserID?, targetKind: String) {
+    self.id = id
+    self.extensionID = extensionID
+    self.name = name
+    self.browser = browser
+    self.targetKind = targetKind
+  }
+}
+
 /// An extension asking for its side panel (Chrome's own side panel never shows when the engine delivers these).
 @MainActor public struct ExtensionSidePanelRequest {
   public enum Kind: Sendable, Equatable {
@@ -1470,6 +1491,20 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   var passwordSavingControllers: Set<String> { get }
   /// Called on main when `passwordSavingControllers` changed.
   var onPasswordSavingControllersChange: (@MainActor () -> Void)? { get set }
+
+  // MARK: Extensions controlling pages (`chrome.debugger`)
+
+  /// The engine reports extensions' `chrome.debugger` sessions (`onDebuggerAttach` / `onDebuggerDetach`); false: none is
+  /// reported.
+  var reportsDebuggerSessions: Bool { get }
+  /// A session attached, asked inside the engine's attach: answer at once. False refuses it (the extension's attach
+  /// fails). Unset: every session goes ahead.
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)? { get set }
+  /// A session told to `onDebuggerAttach` ended, whichever way it went.
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)? { get set }
+  /// Ends a session as the person's cancel: the extension hears `chrome.debugger.onDetach` ("canceled_by_user").
+  /// False when it's gone already.
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool
 
   // MARK: Side panels (`chrome.sidePanel`; the app shows them)
 

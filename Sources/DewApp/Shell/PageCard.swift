@@ -145,7 +145,7 @@ final class PageCard: NSView {
   private var agentCursor: (any PageOverlay)?
   /// What agents point out (`AgentPointOverlay`), under the pointer.
   private var agentPoint: (any PageOverlay)?
-  /// "Send to Agent"'s picking over the page view: under the slow and stuck pages' cards and the find
+  /// "Send to Agent"'s picking over the page view (`AgentPickOverlay`): under the slow and stuck pages' cards and the find
   /// bar, so their buttons still take clicks.
   private var agentPick: (any PageOverlay)?
   /// The page's suggestion lists (PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
@@ -153,6 +153,8 @@ final class PageCard: NSView {
   private var suggestionsTab: UUID?
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
   private var agentPage: (any PageOverlay)?
+  /// An extension controlling the page, where its card's edge has no room for its marker (`ExtensionPageMarkers`).
+  private var extensionMarkers: ExtensionPageMarkers?
   /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over everything drawn on the page, as the
   /// window's modal layer was, under the band (PaneContent's last overlay, `PageCardsLayer`). Not for a page shown
   /// elsewhere (a mini-window, full screen: its cards are there) or Dew's own pages.
@@ -264,6 +266,7 @@ final class PageCard: NSView {
     var hasAgentCursor: Bool { overlays.contains(.agentCursor) }
     var hasAgentPoint: Bool { overlays.contains(.agentPoint) }
     var hasAgentPage: Bool { overlays.contains(.agentPage) }
+    var hasExtensionMarker = false
     var titleBar: NSColor?
     weak var extensions: ExtensionsSystem?
     /// The hub's middle: a setup started there over a chat with words draws its own chat here for now
@@ -574,6 +577,7 @@ final class PageCard: NSView {
     p.hasSuggestions = passwords?.controller.suggestions[tab.id] != nil
       || passwords?.autofill?.controller.suggestions[tab.id] != nil
     p.overlays = AgentOverlays.kinds(tab).union(AppExtras.shell?.pageOverlays(app: app, tab: tab) ?? [])
+    p.hasExtensionMarker = ExtensionPageMarkers.shows(tab.id)
     return p
   }
 
@@ -730,6 +734,7 @@ final class PageCard: NSView {
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
       (prePaint, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion), (agentCursor, contentInClip, motion),
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
+      (extensionMarkers, inside, motion),
       (agentPick, contentInClip, motion),
     ]
     for case let (view?, frame, animation) in moving { LayerMotion.set(view, frame: frame, animation: animation) }
@@ -1025,6 +1030,7 @@ final class PageCard: NSView {
   /// inactive overlay views or `CardShadow`s.
   private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
     showAgentPage(tab, frame: frame)
+    showExtensionMarkers(tab)
     let topAnchor: NSView = agentPage ?? findClip ?? cover
     if page.hasAgentCursor {
       if agentCursor?.overlayTab !== tab {
@@ -1092,7 +1098,26 @@ final class PageCard: NSView {
     agentPage?.place(card: cardInRoot, band: bandHeight)
   }
 
-  /// The page's pick overlay (one per page), over the page view's frame: under the slow page, the trouble cover
+  /// The page's `ExtensionPageMarkers`, beside the agent's overlay: mounted only while an extension controls the page.
+  private func showExtensionMarkers(_ tab: BrowserTab) {
+    if !page.hasExtensionMarker {
+      // As the agent's overlay: kept for the same page so its markers fade out; torn down on a page switch.
+      if let view = extensionMarkers, view.tab !== tab {
+        view.removeFromSuperview()
+        extensionMarkers = nil
+      }
+    } else if extensionMarkers?.tab !== tab {
+      extensionMarkers?.removeFromSuperview()
+      let view = ExtensionPageMarkers(app: app, page: .tab(tab))
+      addSubview(view, positioned: .below, relativeTo: findClip ?? cover)
+      extensionMarkers = view
+    }
+    extensionMarkers?.frame = bounds
+    extensionMarkers?.topInset = bandHeight
+    extensionMarkers?.place(card: cardInRoot, band: bandHeight)
+  }
+
+  /// The page's `AgentPickOverlay` (one per page), over the page view's frame: under the slow page, the trouble cover
   /// and Dew Agent's overlays.
   private func showAgentPick(_ tab: BrowserTab, frame: CGRect) {
     guard page.hasAgentPick else {
@@ -1461,6 +1486,8 @@ final class PageCard: NSView {
       agentCursor = nil
       agentPage?.removeFromSuperview()
       agentPage = nil
+      extensionMarkers?.removeFromSuperview()
+      extensionMarkers = nil
       agentPoint?.removeFromSuperview()
       agentPoint = nil
       hideAgentPick()

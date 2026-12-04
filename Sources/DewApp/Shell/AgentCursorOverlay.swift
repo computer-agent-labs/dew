@@ -19,7 +19,7 @@ final class AgentCursorOverlay: NSView {
   struct Shown: Equatable {
     var cursor: AgentPresence.Cursor?
     var key: AgentCallerKey?
-    var look = AgentLook()
+    var look = MarkerLook()
   }
 
   init(app: AppState, tab: BrowserTab) {
@@ -43,7 +43,7 @@ final class AgentCursorOverlay: NSView {
       presence.marks[id] != nil && presence.pauses[id] == nil && presence.questions[id] == nil && presence.markersHidden == 0 ? c : nil
     }
     s.key = presence.marks[id]?.key
-    s.look = AgentLook(app.palette)
+    s.look = MarkerLook(app.palette)
     return s
   }
 

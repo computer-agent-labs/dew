@@ -1,0 +1,291 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index 87a6436..1a7e08b 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -655,6 +655,8 @@ source_set("libcef_static") {
+     "libcef/browser/devtools/devtools_protocol_manager.h",
+     "libcef/browser/devtools/devtools_window_runner.cc",
+     "libcef/browser/devtools/devtools_window_runner.h",
++    "libcef/browser/chrome/extensions/dew_extension_debugger.cc",
++    "libcef/browser/chrome/extensions/dew_extension_debugger.h",
+     "libcef/browser/download_item_impl.cc",
+     "libcef/browser/download_item_impl.h",
+     "libcef/browser/download_manager_delegate.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_debugger.cc b/cef/libcef/browser/chrome/extensions/dew_extension_debugger.cc
+new file mode 100644
+index 0000000..45e4408
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_debugger.cc
+@@ -0,0 +1,141 @@
++// Dew: extensions' chrome.debugger sessions told to the embedder (patch
++// 0075).
++//
++// Chrome shows a "started debugging this browser" infobar while an extension
++// has a chrome.debugger session, unless `silent-debugger-extension-api` is
++// set (Dew sets it: Chrome's infobar is Chrome's UI) or the extension is
++// installed by policy. With the app's handler registered, every session is
++// told to the app as it attaches and as it goes, so the app can show which
++// extension is on which page whatever the switch, and the app can end one as
++// Chrome's infobar Cancel does. The app may also refuse a session as it
++// attaches (an extension the person stopped): the attach fails as Chrome's
++// does for a target it can't attach to. Without a handler nothing changes.
++// UI thread only. The app looks these up with dlsym.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_debugger.h"
++
++#include <map>
++
++#include "base/no_destructor.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/web_contents.h"
++#include "url/gurl.h"
++
++namespace cef {
++
++namespace {
++
++// The app's handler. `attached` gets the session's id, the extension's id and
++// name, the CefBrowser id of the page the target is in (0: none, as for a
++// worker or an extension's own page), the target's DevTools type ("page",
++// "iframe", "worker", "service_worker", "background_page", "other"...) and
++// its URL; false refuses it. `detached` gets the id of a session that went.
++struct DewExtensionDebuggerHandler {
++  bool (*attached)(int id,
++                   const char* extension_id,
++                   const char* name,
++                   int browser_id,
++                   const char* kind,
++                   const char* url) = nullptr;
++  void (*detached)(int id) = nullptr;
++};
++
++DewExtensionDebuggerHandler g_handler;
++DewExtensionDebuggerDetacher g_detacher = nullptr;
++int g_next_id = 0;
++
++// The sessions the app was told of, both ways.
++std::map<const void*, int>& Ids() {
++  static base::NoDestructor<std::map<const void*, int>> ids;
++  return *ids;
++}
++
++std::map<int, const void*>& Hosts() {
++  static base::NoDestructor<std::map<int, const void*>> hosts;
++  return *hosts;
++}
++
++}  // namespace
++
++void DewSetExtensionDebuggerDetacher(DewExtensionDebuggerDetacher detacher) {
++  g_detacher = detacher;
++}
++
++bool DewExtensionDebuggerAttached(const void* host,
++                                  const std::string& extension_id,
++                                  const std::string& name,
++                                  content::DevToolsAgentHost* agent_host) {
++  if (!g_handler.attached || !agent_host) {
++    return true;
++  }
++  int browser_id = 0;
++  if (content::WebContents* contents = agent_host->GetWebContents()) {
++    if (auto browser = CefBrowserHostBase::GetBrowserForContents(contents)) {
++      browser_id = browser->GetIdentifier();
++    }
++  }
++  const int id = ++g_next_id;
++  const std::string kind = agent_host->GetType();
++  const std::string url = agent_host->GetURL().possibly_invalid_spec();
++  // Recorded first, so the session is known while the app answers (it refuses; it must not detach from here).
++  Ids()[host] = id;
++  Hosts()[id] = host;
++  if (g_handler.attached(id, extension_id.c_str(), name.c_str(), browser_id,
++                         kind.c_str(), url.c_str())) {
++    return true;
++  }
++  Ids().erase(host);
++  Hosts().erase(id);
++  return false;
++}
++
++void DewExtensionDebuggerDetached(const void* host) {
++  auto it = Ids().find(host);
++  if (it == Ids().end()) {
++    return;
++  }
++  const int id = it->second;
++  Ids().erase(it);
++  Hosts().erase(id);
++  if (g_handler.detached) {
++    g_handler.detached(id);
++  }
++}
++
++}  // namespace cef
++
++// Registers the app's handler; null `attached` stops telling it (sessions
++// already told still report their detach while `detached` is set).
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_debugger_set_handler(bool (*attached)(int id,
++                                                    const char* extension_id,
++                                                    const char* name,
++                                                    int browser_id,
++                                                    const char* kind,
++                                                    const char* url),
++                                   void (*detached)(int id)) {
++  cef::g_handler.attached = attached;
++  cef::g_handler.detached = detached;
++}
++
++// Ends session `id` as the person's cancel (onDetach "canceled_by_user").
++// False when it's gone already, or off the UI thread.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_debugger_detach(int id) {
++  if (!CEF_CURRENTLY_ON_UIT() || !cef::g_detacher) {
++    return false;
++  }
++  auto it = cef::Hosts().find(id);
++  if (it == cef::Hosts().end()) {
++    return false;
++  }
++  return cef::g_detacher(it->second);
++}
++
++// The app checks for this patch's version with dlsym.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_debugger_v1() {
++  return 1;
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_debugger.h b/cef/libcef/browser/chrome/extensions/dew_extension_debugger.h
+new file mode 100644
+index 0000000..8e50239
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_debugger.h
+@@ -0,0 +1,40 @@
++// Dew: extensions' chrome.debugger sessions told to the embedder (patch
++// 0075). See dew_extension_debugger.cc.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_DEBUGGER_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_DEBUGGER_H_
++#pragma once
++
++#include <string>
++
++namespace content {
++class DevToolsAgentHost;
++}  // namespace content
++
++namespace cef {
++
++// Detaches the session `host` as the person's cancel (Chrome's infobar
++// Cancel): the extension hears chrome.debugger.onDetach with
++// "canceled_by_user". False when `host` isn't attached any more.
++using DewExtensionDebuggerDetacher = bool (*)(const void* host);
++
++// debugger_api.cc gives its detacher once, at the first attach.
++void DewSetExtensionDebuggerDetacher(DewExtensionDebuggerDetacher detacher);
++
++// A session `host` (an ExtensionDevToolsClientHost) has just attached for
++// extension `extension_id` (`name`) to `agent_host`. Every extension is told,
++// whatever the silent switch or the extension's install location. False:
++// the app refused it (the person stopped that extension), and the caller
++// detaches at once and fails the attach. True with no handler registered.
++bool DewExtensionDebuggerAttached(const void* host,
++                                  const std::string& extension_id,
++                                  const std::string& name,
++                                  content::DevToolsAgentHost* agent_host);
++
++// The session `host` is gone, whichever way it went. Nothing for a session
++// the app never heard of (refused, or attached before its handler).
++void DewExtensionDebuggerDetached(const void* host);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_DEBUGGER_H_
+diff --git a/chrome/browser/extensions/api/debugger/debugger_api.cc b/chrome/browser/extensions/api/debugger/debugger_api.cc
+index 7d9cd37..fad0f90 100644
+--- a/chrome/browser/extensions/api/debugger/debugger_api.cc
++++ b/chrome/browser/extensions/api/debugger/debugger_api.cc
+@@ -30,6 +30,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/types/optional_util.h"
+ #include "base/values.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/extensions/extension_service.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/lifetime/termination_notification.h"
+@@ -91,6 +92,10 @@
+ #include "pdf/pdf_features.h"
+ #endif  // BUILDFLAG(ENABLE_PDF)
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_debugger.h"
++#endif
++
+ using content::DevToolsAgentHost;
+ using content::RenderProcessHost;
+ using content::RenderWidgetHost;
+@@ -615,6 +620,11 @@ class ExtensionDevToolsClientHost : public content::DevToolsAgentHostClient,
+   // Closes connection as terminated by the user.
+   void WarningUiDestroyed();
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0075): the app's Stop, as the infobar's Cancel.
++  static bool DewDetach(const void* host);
++#endif
++
+   // DevToolsAgentHostClient interface.
+   void AgentHostClosed(DevToolsAgentHost* agent_host) override;
+   void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+@@ -713,6 +723,19 @@ bool ExtensionDevToolsClientHost::Attach() {
+     return false;
+   }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0075): every session is told to the app, before the silent
++  // switch and the policy exemption below, so the app shows each one; the app
++  // may refuse it (an extension the person stopped).
++  cef::DewSetExtensionDebuggerDetacher(&ExtensionDevToolsClientHost::DewDetach);
++  if (!cef::DewExtensionDebuggerAttached(this, extension_->id(),
++                                         extension_->name(),
++                                         agent_host_.get())) {
++    agent_host_->DetachClient(this);
++    return false;
++  }
++#endif
++
+   // We allow policy-installed extensions to circumvent the normal
+   // infobar warning. See crbug.com/41302695.
+   const bool suppress_warning =
+@@ -782,6 +805,9 @@ void ExtensionDevToolsClientHost::CreateWarningInfobar() {
+ 
+ ExtensionDevToolsClientHost::~ExtensionDevToolsClientHost() {
+   GetAttachedClientHosts().erase(this);
++#if BUILDFLAG(ENABLE_CEF)
++  cef::DewExtensionDebuggerDetached(this);
++#endif
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+   if (infobars::IsInfoBarMigrated(
+@@ -873,6 +899,19 @@ void ExtensionDevToolsClientHost::WarningUiDestroyed() {
+   Close();
+ }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++// static
++bool ExtensionDevToolsClientHost::DewDetach(const void* host) {
++  for (ExtensionDevToolsClientHost* attached : GetAttachedClientHosts()) {
++    if (attached == host) {
++      attached->WarningUiDestroyed();
++      return true;
++    }
++  }
++  return false;
++}
++#endif
++
+ void ExtensionDevToolsClientHost::RespondDetachedToPendingRequests() {
+   for (const auto& it : pending_requests_) {
+     it.second->SendDetachedError();

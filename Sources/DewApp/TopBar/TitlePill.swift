@@ -1665,11 +1665,12 @@ final class TitlePill: NSView {
     if layer.mask === rowClipMask, let clip = rowClip, clip.contains(bounds) { layer.mask = nil }
   }
 
-  /// Where `AgentEdgeLabel.room` reads the title's gap: PaneCards' `agentLabelOnEdge` and the edge labels, only while
-  /// the page has an agent's mark or Dew Agent's notice (PaneCards.swift's gate).
+  /// Where `AgentEdgeLabel.room` and `ExtensionMarkerRoom` read the title's gap: PaneCards' `agentLabelOnEdge` and the
+  /// edge labels, only while the page has an agent's mark, Dew Agent's notice or an extension's marker (PaneCards.swift's
+  /// gate).
   private func agentLabelsShown() -> Bool {
     guard !miniWindow, let tab else { return false }
-    return AppExtras.topBar?.agentLabelShows(on: tab.id) == true
+    return AppExtras.topBar?.agentLabelShows(on: tab.id) == true || !ExtensionDebuggers.shared.marks(on: tab.id).isEmpty
   }
 
   /// The gap as last laid out, published now (a mark or notice just came).
@@ -1678,7 +1679,7 @@ final class TitlePill: NSView {
     let (tabID, gap) = found
     if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
     publishedGap = (tabID, gap)
-    AppExtras.topBar?.setTitleGap(gap, for: tabID)
+    PageMarkerSpace.shared.setTitleGap(gap, for: tabID)
   }
 
   /// The row between the left-hand controls and the title (window x), for an agent's marker label on the card's edge
@@ -1692,7 +1693,7 @@ final class TitlePill: NSView {
     let (tabID, gap) = found
     if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
     publishedGap = (tabID, gap)
-    DispatchQueue.main.async { MainActor.assumeIsolated { AppExtras.topBar?.setTitleGap(gap, for: tabID) } }
+    DispatchQueue.main.async { MainActor.assumeIsolated { PageMarkerSpace.shared.setTitleGap(gap, for: tabID) } }
   }
 
   /// The gap for a title at `titleX` in the pill, laid out from `s`; nil in a mini-window or out of a window.

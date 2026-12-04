@@ -1656,6 +1656,8 @@ void DewActivateApp(void) {
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
+  // Before any extension can attach chrome.debugger: every session is told from the start (patch 0075).
+  DewInstallExtensionDebuggerHandler(engine);
   // Start loading the open account's Chromium profile right after CefInitialize so its async IO overlaps with
   // AppDelegate and MainWindowController setup instead of waiting until the first tab is created.
   if (engine->_accountProfile) {

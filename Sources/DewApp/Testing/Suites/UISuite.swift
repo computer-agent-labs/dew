@@ -1486,6 +1486,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Agents' sessions, runs, threads and composer; dew cdp, extension frames and debugging extensions (Private/)
       s.addTests(at: "agents")
+      // An extension controlling a page: its marker and Stop (UIExtensionMarkerTests.swift)
+      addExtensionMarkerTests(s)
 
       // Drop-down lists in the page, a page's own tools (UIDewAgentPageTests.swift)
       addDewAgentPageTests(s)

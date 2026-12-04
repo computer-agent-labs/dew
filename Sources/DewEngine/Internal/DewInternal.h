@@ -910,6 +910,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Views windows that could be a dialog (self-tests) (DewExtensionPrompts.mm). Called once, right after CefInitialize.
 void DewInstallExtensionPromptHandler(DewEngineCore* engine);
 
+/// Registers Dew's handler for extensions' chrome.debugger sessions when the engine has patch 0075
+/// (DewExtensionDebuggers.mm). Called once, right after CefInitialize.
+void DewInstallExtensionDebuggerHandler(DewEngineCore* engine);
+
 /// A confirmation Chromium asks Dew instead of making its dialog (patch 0032, DewExtensionPrompts.mm): an install
 /// ("install", or "external", "repair", "other"), a re-enable with new permissions ("reenable"), an extension's
 /// permissions.request ("permissions") or a removal ("uninstall"), with what Chrome's dialog would say.

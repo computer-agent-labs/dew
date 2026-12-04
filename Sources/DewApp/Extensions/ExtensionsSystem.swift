@@ -435,6 +435,8 @@ final class ExtensionsSystem {
     model.reloadInstalled()
     // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
     if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
+    // Judged on Chrome's list only (before its first listing, and after a failed one, it's empty, not "none installed").
+    if model.isInstalledListCurrent { ExtensionDebuggers.shared.keep(installed: Set(model.installed.map(\.id))) }
     if !actionBuckets.isEmpty {
       actionBuckets = actionBuckets.filter { model.info($0.key) != nil }
     }

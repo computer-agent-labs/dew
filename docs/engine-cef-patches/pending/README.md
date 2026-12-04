@@ -20,7 +20,7 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: 0073 (below). `0026-COVERAGE.md` stays here too, which code links to.
+Waiting now: 0073 and 0075 (below). `0026-COVERAGE.md` stays here too, which code links to.
 
 - `0073-autoplay-site-policy.patch` (a site's Auto-Play setting works). Chromium reads no
   AUTOPLAY content setting on its own, so Dew's per-site Never and Silent only did nothing.
@@ -40,6 +40,22 @@ Waiting now: 0073 (below). `0026-COVERAGE.md` stays here too, which code links t
 
 On 2026-12-04: 0067 (Dew's own passkey store, export `dew_passkeys_v1`) moved to the top level, with the official 158
 engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `../README.md`.
+
+- `0075-extension-debugger-in-embedder.patch` (extensions controlling pages).
+  `cef/libcef/browser/chrome/extensions/dew_extension_debugger.{h,cc}` (new, in `cef/BUILD.gn`): every extension's
+  `chrome.debugger` session is told to the app as it attaches (id, extension id and name, the page's CefBrowser id, the
+  target's type; `dew_extension_debugger_set_handler`) and as it goes, whatever the silent switch or the extension's
+  install location; the app may refuse one as it attaches (an extension the person stopped: the attach fails as for a
+  target it can't attach to). `dew_extension_debugger_detach` ends a session as Chrome's infobar Cancel does
+  (`WarningUiDestroyed`: the extension hears `onDetach` "canceled_by_user"). `debugger_api.cc`: the reports from
+  `ExtensionDevToolsClientHost::Attach()` and its destructor, and its static detacher. Marker
+  `dew_extension_debugger_v1`. Without the exports nothing is reported and no marker shows. **Users get it once the
+  release engine carries 0075.** Built as an incremental 158 dev engine. The app side landed with `What's new: none`;
+  the PR that moves 0075 up with its engine carries its notes:
+  `What's new: Dew now shows when an extension takes control of a page, with Stop to end it` and
+  `Help: When an extension controls a page, its name shows at the top of the page with Stop; Resume it there or in Extensions`.
+  The app must not end a session from inside its answer to the attach (`dew_extension_debugger_detach` then would free
+  the session in the middle of `Attach()`): it refuses it instead, and the bridge refuses a detach asked meanwhile.
 
 Before that, on 2026-12-04: 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is off,
 export `dew_system_passkey_check_gate_v1`) moved to the top level, with the official 158

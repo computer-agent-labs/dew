@@ -5,13 +5,13 @@ import DewCore
 /// the app places its own the same way.
 
 enum AgentEdgeLabel {
-  /// The dense label's height: half of it over the frame's margin above the card (less where the margin is narrower).
-  static let height: CGFloat = 18
+  /// The dense label's height (`PageMarkerEdge`).
+  static let height: CGFloat = PageMarkerEdge.height
   /// The least frame above the card for the label to sit on its edge.
-  static let leastMargin: CGFloat = 4
+  static let leastMargin: CGFloat = PageMarkerEdge.leastMargin
 
-  /// The label's top (window y): centred on the card's top edge, or as high as the window lets it, still across the edge.
-  static func top(of card: CGRect) -> CGFloat { max(1, card.minY - height / 2) }
+  /// The label's top (window y) (`PageMarkerEdge`).
+  static func top(of card: CGRect) -> CGFloat { PageMarkerEdge.top(of: card) }
   /// The dot and Stop alone.
   static let compactWidth: CGFloat = 62
   /// Paused: the sign, Resume agent and Stop.

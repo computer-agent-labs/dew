@@ -81,15 +81,9 @@ final class AgentPresence {
   /// glow and label over it (`withMarkersHidden`).
   private(set) var markersHidden = 0
   /// The empty part of each page's title row, left of its title (window points, x): where its marker label goes, on the
-  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitlePill`). Stored outside `@Observable` and
-  /// signalled via `titleGapsRevision` only while an agent has marks or questions active, so window resizes never notify
-  /// Observation when no agent is present.
-  @ObservationIgnored private var storedTitleGaps: [UUID: ClosedRange<CGFloat>] = [:]
-  private var titleGapsRevision = 0
-  var titleGaps: [UUID: ClosedRange<CGFloat>] {
-    _ = titleGapsRevision
-    return storedTitleGaps
-  }
+  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitlePill`) into `PageMarkerSpace`, only while a
+  /// page has a marker to place by it.
+  var titleGaps: [UUID: ClosedRange<CGFloat>] { PageMarkerSpace.shared.titleGaps }
   /// Ticks the panel's "lately" filter (`listed`) when nothing else changes.
   private(set) var clock = Date()
 
@@ -268,12 +262,6 @@ final class AgentPresence {
     return try await body()
   }
 
-  func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID) {
-    guard storedTitleGaps[tabID] != gap else { return }
-    storedTitleGaps[tabID] = gap
-    if !marks.isEmpty || !questions.isEmpty { titleGapsRevision &+= 1 }
-  }
-
   // MARK: Stop
 
   /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
@@ -403,13 +391,3 @@ final class AgentPresence {
   }
 }
 
-extension AgentColour {
-  /// The light or dark value, as the drawing's appearance is.
-  var color: NSColor {
-    let light = rgb, dark = darkRGB
-    return NSColor(name: nil) { appearance in
-      let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-      return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
-    }
-  }
-}

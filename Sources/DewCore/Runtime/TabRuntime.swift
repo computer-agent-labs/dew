@@ -192,6 +192,9 @@ public final class TabRuntime {
   /// A browser was registered for a tab (made, adopted, or a spare taken). Set only while developer mode's Slow motion
   /// is (`DeveloperSlowMotion`): nil otherwise.
   public var onBrowserAttached: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
+  /// A browser was registered for a tab (made, adopted, or a spare taken), always: what the engine reported for a browser
+  /// before Dew had its page finds the page here (`ExtensionDebuggers`).
+  public var onBrowserRegistered: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
 
   /// The pages with a media session now (each window's player card lists them).
   public let mediaSessionPages = MediaSessionPages()
@@ -1100,6 +1103,7 @@ public final class TabRuntime {
     if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
     apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
     onBrowserAttached?(tab, handle)
+    onBrowserRegistered?(tab, handle)
   }
 
   // MARK: Profiles

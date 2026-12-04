@@ -104,6 +104,16 @@ public extension ExtensionsController {
     get { nil }
     set {}
   }
+  var reportsDebuggerSessions: Bool { false }
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)? {
+    get { nil }
+    set {}
+  }
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)? {
+    get { nil }
+    set {}
+  }
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool { false }
   func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
     (false, "unsupported")
   }

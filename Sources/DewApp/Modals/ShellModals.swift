@@ -593,6 +593,8 @@ final class Peek: NSView {
   // under its own does.
   private let popupDim = ShellModalLayer.Backdrop()
   private var popupDimObservation: StateObservation?
+  /// Extensions controlling the Peek's page (no tab has it: by its browser), on its card's top edge as on a page card.
+  private let extensionMarkers: ExtensionPageMarkers
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -603,6 +605,7 @@ final class Peek: NSView {
     self.sourceTabID = sourceTabID
     self.presenter = presenter
     buttons = PeekButtons(app: app)
+    extensionMarkers = ExtensionPageMarkers(app: app, page: .browser(handle), placement: .edge)
     groundColor = app.palette.background
     find = app.runtime.peekFind(for: handle)
     finding = find?.isFinding == true
@@ -688,6 +691,7 @@ final class Peek: NSView {
     }
     addSubview(popupDim, positioned: .below, relativeTo: buttons)
     ViewAnchors.tag(popupDim, "peek.popupDim")
+    addSubview(extensionMarkers, positioned: .below, relativeTo: popupDim)
     popupDimObservation = StateObservation(value: { [weak self] in self?.underPopup ?? false }, changed: { [weak self] _ in
       guard let self else { return }
       self.popupDim.isHidden = !self.underPopup
@@ -785,6 +789,8 @@ final class Peek: NSView {
       }
     }
     certificateWarning?.place(card, cornerRadius: cornerRadius)
+    extensionMarkers.frame = bounds
+    extensionMarkers.pageRect = card
     LayerMotion.set(popupDim, frame: card, animation: move)
     popupDim.layer?.cornerRadius = cornerRadius
     if inMiniWindow {
@@ -1247,6 +1253,9 @@ final class PopupStack: NSView {
   }
   private var shown = Shown()
   private var observation: StateObservation?
+  /// Extensions controlling the front pop-up's page (no tab has it: by its browser), on its card's top edge as on a page
+  /// card, left of the action bar.
+  private var extensionMarkers: ExtensionPageMarkers?
 
   init(app: AppState, presenter: ModalPresenter) {
     self.app = app
@@ -1358,6 +1367,8 @@ final class PopupStack: NSView {
     let barSize = bar.fittingSize
     let cardX = ((bounds.width - frontSize.width) / 2).rounded()
     bar.frame = CGRect(x: cardX + frontSize.width - barSize.width, y: top.rounded(), width: barSize.width, height: barSize.height)
+    placeExtensionMarkers(front: front, card: CGRect(x: cardX, y: (top + ActionBar.height + 8).rounded(), width: frontSize.width,
+                                                     height: frontSize.height))
     bar.show(
       done: { [weak self] in
         guard let self else { return }
@@ -1376,6 +1387,19 @@ final class PopupStack: NSView {
         self.app.runtime.adoptPopup(front, inSide: true, asChildOf: nil)
       },
       entrance: front.id)
+  }
+
+  /// The front pop-up's extension markers: over its card, under the action bar, made again for another pop-up.
+  private func placeExtensionMarkers(front: any BrowserHandle, card: CGRect) {
+    if let view = extensionMarkers, case .browser(let handle) = view.page, handle === front {} else {
+      extensionMarkers?.removeFromSuperview()
+      extensionMarkers = ExtensionPageMarkers(app: app, page: .browser(front), placement: .edge)
+    }
+    guard let view = extensionMarkers else { return }
+    addSubview(view, positioned: .below, relativeTo: bar)
+    view.frame = bounds
+    view.freeAbove = card.minX...min(card.maxX, bar.frame.minX)
+    view.pageRect = card
   }
 
   final class Card: NSView {
