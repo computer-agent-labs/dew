@@ -121,7 +121,7 @@ else
 	esac; \
 	mkdir -p $(DERIVED) && touch $(DERIVED)/.unit-changed-start; \
 	echo "$(UNIT_TEST) $$sel"; $(UNIT_TEST) $$sel; rc=$$?; \
-	python3 scripts/unit-tests-for-change.py --check-run $(DERIVED) $$sel || { [ $$rc -ne 0 ] || rc=1; }; \
+	python3 scripts/unit-tests-for-change.py --check-run $(DERIVED) $(XCODEBUILD_FLAGS) $$sel || { [ $$rc -ne 0 ] || rc=1; }; \
 	echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test UNIT_ALL=1)"; exit $$rc
 endif
 

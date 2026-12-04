@@ -1,0 +1,303 @@
+# Dew's public CI: `make lint`, a Debug build against the pinned stock CEF, and the unit tests, ad hoc signed.
+#
+# Fork code runs here, so the rules are strict:
+# - `pull_request` and pushes to main only, never `pull_request_target`; a read-only token and no secrets.
+# - GitHub-hosted runners only. No self-hosted runner ever serves this repository.
+# - Every job runs only in computer-agent-labs/dew, so a fork or a mirror never spends minutes on it.
+# - Every action is pinned to a full commit SHA, and XcodeGen, actionlint and zizmor by SHA-256. The stock CEF comes
+#   by version from CEF's own CDN over HTTPS (scripts/bootstrap-cef.sh), with no hash check.
+#
+# "Required checks" sums up the rest: it passes when every other job passed or was skipped by its path filter, so it
+# is the one status a ruleset would need to require. Add a job: list it in that job's `needs`.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its older run. On main one run goes at a time, to the end, and only the newest push
+# waits behind it: a push while one waits replaces it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Which jobs a PR needs, from the files it changes. A push to main runs everything.
+  changes:
+    name: Changes
+    if: github.repository == 'computer-agent-labs/dew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: filter
+        name: Match changed paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          app=false
+          workflows=false
+          if [ "$EVENT" != pull_request ]; then
+            app=true
+            workflows=true
+          else
+            # A pull_request run checks out GitHub's merge commit; its first parent is the base it merged onto.
+            while IFS= read -r path; do
+              case "$path" in
+                .github/workflows/ci.yml) app=true; workflows=true ;;
+                .github/workflows/* | .github/actions/* | .github/actionlint.yaml) workflows=true ;;
+                .github/*) ;;
+                # What neither the app nor its unit tests read. The unit tests do read docs/analytics.md (READERS in
+                # scripts/unit-tests-for-change.py).
+                docs/analytics.md) app=true ;;
+                docs/*) ;;
+                */*) app=true ;;
+                *.md | LICENSE) ;;
+                *) app=true ;;
+              esac
+            done < <(git diff --name-only HEAD^1 HEAD)
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
+          echo "app: $app, workflows: $workflows"
+
+  # Source-text rules (scripts/lint.py). Seconds on Linux, and it reads docs/ too, so every PR runs it.
+  lint:
+    name: Lint
+    if: github.repository == 'computer-agent-labs/dew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make lint
+
+  workflows:
+    name: Workflow lint
+    needs: changes
+    if: github.repository == 'computer-agent-labs/dew' && needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      ZIZMOR_WHEEL: zizmor-1.33.1-py3-none-manylinux_2_28_x86_64.whl
+      ZIZMOR_SHA256: 49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint and zizmor
+        run: |
+          cd "$RUNNER_TEMP"
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" actionlint
+          echo "zizmor @ https://files.pythonhosted.org/packages/py3/z/zizmor/$ZIZMOR_WHEEL --hash=sha256:$ZIZMOR_SHA256" \
+            > zizmor-requirements.txt
+          python3 -m venv zizmor-venv
+          zizmor-venv/bin/pip install --quiet --require-hashes --no-deps -r zizmor-requirements.txt
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/zizmor-venv/bin" >> "$GITHUB_PATH"
+      - name: actionlint
+        run: actionlint -color
+      # Offline: the job has no token to spare. Its online audits (impostor commits, known-vulnerable actions) are for
+      # whoever changes a pin to run locally with a token: `zizmor .github/workflows`.
+      - name: zizmor
+        run: zizmor --offline --format plain .github/workflows
+
+  # A Debug build of Dew against the pinned stock CEF, then the unit tests, ad hoc signed. GitHub's Xcode 27 image:
+  # Dew needs Xcode 27 (Xcode 26.6's Swift compiler crashes on DewCore).
+  macos:
+    name: Build and unit tests
+    needs: changes
+    if: github.repository == 'computer-agent-labs/dew' && needs.changes.outputs.app == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      XCODE_VERSION: "27.2"
+      XCODEGEN_VERSION: 2.46.0
+      XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+      # No index store: nothing here reads it, and it costs build time.
+      XCODEBUILD_FLAGS: COMPILER_INDEX_STORE_ENABLE=NO
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The selective unit run reads every commit of the PR (scripts/unit-tests-for-change.py); main runs them all.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      # Xcode 27.2 as /Applications/Xcode.app, selected for everything, as on a person's Mac. The image names its Xcodes
+      # Xcode_27.x.app, with Xcode.app a link to its default: Dew Agent's command sandbox reads only Xcode.app, and
+      # DEVELOPER_DIR alone leaves the processes the tests start on the default Xcode, half on one and half on another.
+      - name: Select Xcode
+        run: |
+          sudo rm /Applications/Xcode.app
+          sudo mv "/Applications/Xcode_${XCODE_VERSION}.app" /Applications/Xcode.app
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Pinned CEF version
+        id: cef
+        run: |
+          version="$(sed -n 's/^CEF_VERSION="\(.*\)"$/\1/p' scripts/bootstrap-cef.sh)"
+          [ -n "$version" ] || { echo "no CEF_VERSION line in scripts/bootstrap-cef.sh" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist=cef_binary_${version}_macosarm64" >> "$GITHUB_OUTPUT"
+      # The stock CEF and its libcef_dll_wrapper.a, by CEF version and bootstrap script. Only pushes to main save it;
+      # PRs read main's copy and never write one.
+      - name: Restore CEF
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ThirdParty/cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-xcode${{ env.XCODE_VERSION }}-${{ steps.cef.outputs.version }}-${{ hashFiles('scripts/bootstrap-cef.sh') }}
+      # CEF's stock build, always: a pin in Config/public-engine never switches CI to Dew's patched engine. Following that
+      # engine needs Config/public-engine in both cache keys and its dist's own Debug path below.
+      - name: Bootstrap CEF
+        env:
+          DEW_ENGINE: stock
+          CEF_DIST: ${{ steps.cef.outputs.dist }}
+        run: |
+          scripts/bootstrap-cef.sh
+          # The build links only the Release framework: drop the Debug one (about 450 MB) and the archive.
+          rm -rf "ThirdParty/cef/$CEF_DIST/Debug" ThirdParty/downloads
+      - name: Save CEF
+        if: github.event_name == 'push' && steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ThirdParty/cef
+          key: ${{ steps.cef-cache.outputs.cache-primary-key }}
+      # Xcode's DerivedData from the newest main run, so a PR's build and its tests' build are incremental. Only pushes
+      # to main save it, after a build from scratch, so it never carries an older run's leftovers; PRs restore it and
+      # never write one. Keyed on Xcode, CEF, how its wrapper is built (scripts/bootstrap-cef.sh: the reset below dates
+      # a rebuilt libcef_dll_wrapper.a as old as the cached one) and project.yml (which pins the packages exactly): a
+      # change to any of them builds from scratch.
+      - name: DerivedData key
+        id: dd
+        env:
+          CEF_VERSION: ${{ steps.cef.outputs.version }}
+          PROJECT_HASH: ${{ hashFiles('project.yml', 'scripts/bootstrap-cef.sh') }}
+        run: echo "prefix=deriveddata-${RUNNER_OS}-${RUNNER_ARCH}-xcode${XCODE_VERSION}-${CEF_VERSION}-${PROJECT_HASH}-" >> "$GITHUB_OUTPUT"
+      - name: Restore DerivedData
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/DerivedData
+          key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.dd.outputs.prefix }}
+      # Xcode rebuilds a file whose time changed since its last build, and a checkout dates every file now. So every
+      # tracked file and the CEF (a fresh download when its cache missed) get one time, the commit time of the cache's
+      # commit (build/DerivedData/dew-ci-commit), else of this one: the same on main and on the PRs that use its cache,
+      # and recent, as tests that date their fixtures expect. On a PR, what differs from the cache's commit gets now. A
+      # cache whose commit this checkout doesn't have is dropped.
+      - name: Reset file times
+        env:
+          TZ: UTC
+        run: |
+          stamp=build/DerivedData/dew-ci-commit
+          cached=""
+          if [ -f "$stamp" ]; then
+            cached="$(cat "$stamp")"
+            if ! [[ "$cached" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$cached^{commit}" 2>/dev/null; then
+              echo "the cache's commit isn't in this checkout: building from scratch"
+              rm -rf build/DerivedData
+              cached=""
+            fi
+          fi
+          time="$(git show -s --date=format-local:%Y%m%d%H%M.%S --format=%cd "${cached:-HEAD}")"
+          git ls-files -z | xargs -0 touch -h -t "$time"
+          find ThirdParty/cef -exec touch -h -t "$time" {} +
+          [ -n "$cached" ] || exit 0
+          n=0
+          while IFS= read -r -d '' path; do
+            if [ -e "$path" ]; then touch -h "$path"; n=$((n + 1)); fi
+          done < <(git diff --name-only -z --no-renames "$cached" HEAD)
+          echo "DerivedData from $cached: $n file(s) differ from it"
+      - name: Build
+        id: build
+        run: make build
+      # A PR runs the test classes its change can break (HACKING.md, "Unit tests"); main runs every one.
+      # Skipped here, run on a Mac (`make test`): what a hosted VM can't give them.
+      # - PumpBoundTests time CFRunLoop timers against the wall clock to tens of milliseconds; the VM's miss by 100 ms+.
+      # - The cutout test checks the glass's strips. The image has Reduce Transparency on, so the glass draws flat, as
+      #   it should, and has none.
+      # - The favicon ladder test shows the bundled icon where a site's own is expected, only on the VM (one 1x
+      #   screen); it passes on a Mac. Why isn't pinned down yet.
+      - name: Unit tests
+        env:
+          EVENT: ${{ github.event_name }}
+          XCODEBUILD_FLAGS: >-
+            COMPILER_INDEX_STORE_ENABLE=NO
+            -skip-testing:DewEngineTests/PumpBoundTests
+            -skip-testing:DewCoreTests/MaxGlassProductTests/testOpaqueCutoutSplitsIntoNonOverlappingStrips
+            -skip-testing:DewCoreTests/FaviconLoaderTests/testAFavoriteWithoutAnIconAsksItsSiteThenSetUpsIconThenGoogle
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            make test UNIT_BASE="$(git rev-parse HEAD^1)"
+          else
+            make test UNIT_ALL=1
+          fi
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results
+          path: build/DerivedData/Logs/Test/*.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
+      # Main's DerivedData for the next PRs, failed tests or not, once the build passed: without the logs and test
+      # results, and stamped with its commit.
+      - name: Trim DerivedData
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.build.outcome == 'success' }}
+        run: |
+          rm -rf build/DerivedData/Logs
+          git rev-parse HEAD > build/DerivedData/dew-ci-commit
+          du -sh build/DerivedData
+      - name: Save DerivedData
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/DerivedData
+          key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
+
+  # The rest summed up in one status. It fails when any job it needs failed or was cancelled, and passes when they
+  # passed or a path filter skipped them.
+  required:
+    name: Required checks
+    needs: [changes, lint, workflows, macos]
+    if: always() && github.repository == 'computer-agent-labs/dew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the needed jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {name: job["result"] for name, job in json.load(sys.stdin).items()
+                 if job["result"] not in ("success", "skipped")}
+          for name, result in bad.items():
+              print(f"{name}: {result}")
+          sys.exit(1 if bad else 0)
+          '

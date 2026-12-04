@@ -621,6 +621,16 @@ class RunCheckTests(unittest.TestCase):
                                          ["-only-testing:DewCoreTests/ATests"])
         self.assertIn("the run ran no test", problems)
 
+    def test_a_selected_class_the_run_skips_is_not_missing(self):
+        # -skip-testing (CI's XCODEBUILD_FLAGS) leaves a skipped class or test out of the results altogether.
+        flags = ["-skip-testing:DewEngineTests/PumpBoundTests", "-skip-testing:DewCoreTests/ATests/test1()",
+                 "-only-testing:DewCoreTests/ATests", "-only-testing:DewEngineTests/PumpBoundTests"]
+        self.assertEqual(selector.run_problems(self.results("ATests"), flags), [])
+
+    def test_a_run_whose_every_selected_class_is_skipped_ran_nothing_it_had_to(self):
+        flags = ["-skip-testing:DewEngineTests/PumpBoundTests", "-only-testing:DewEngineTests/PumpBoundTests"]
+        self.assertEqual(selector.run_problems({"testNodes": []}, flags), [])
+
     def test_no_tests_fails(self):
         self.assertIn("the run ran no test", selector.run_problems({"testNodes": []}, ["-only-testing:DewCoreTests/A"]))
 

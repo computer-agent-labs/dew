@@ -12,7 +12,8 @@
     scripts/unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…
                                                         after the run: fails when it ran no test, or when a selected
                                                         class didn't run every one of its tests (passed, failed and
-                                                        XCTSkip-skipped count as run; "Not Run" doesn't)
+                                                        XCTSkip-skipped count as run; "Not Run" doesn't). FLAGS are
+                                                        the run's: a class its -skip-testing: leaves out isn't owed
 
 The change is every file that differs between BASE and HEAD, plus the checkout's uncommitted edits and untracked files
 when HEAD is what the checkout has out (or no HEAD is given), since the build compiles the working tree. A rename counts
@@ -26,8 +27,8 @@ What the tests build and read (project.yml, and the #filePath lookups in Tests/D
   (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI or Helper into a
   test.
 - READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
-  Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help.
-  Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
+  Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help;
+  the sealed-fields test reads the server's and the mock backend's tables; one reads fixtures. Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
   repository path (#filePath as a path, a path built from `file:`, repositoryRoot) and holds no READERS or
   FIXTURE_READERS class makes every change outside the test files ALL (scripts/tests checks the repository has none).
 
@@ -110,6 +111,8 @@ READERS = [
     ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["EmojiSearchTests"]),
     ("server/", None, DEW_AGENT_CONTRACT),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
+    ("scripts/mock-dew/sync.mjs", None, ["LiveSyncEncryptedHistoryTests"]),
+    ("server/convex/live.ts", None, ["LiveSyncEncryptedHistoryTests"]),
 ]
 
 # Fixtures unit tests read are test support: a change to one runs everything. That is every file in a test
@@ -515,11 +518,14 @@ def failed_tests(results):
 
 
 def run_problems(results, flags):
-    """What's wrong with a selective run: no tests at all, or selected classes it never ran."""
+    """What's wrong with a selective run: no tests at all, or selected classes it never ran. A class the run's own
+    `-skip-testing:Bundle/Class` leaves out (CI's XCODEBUILD_FLAGS) isn't expected; a skipped test case
+    (`Bundle/Class/test`) is simply absent from the results, so its class still counts as run."""
     ran = ran_classes(results)
-    selected = [f.split(":", 1)[1] for f in flags if f.startswith("-only-testing:")]
+    skipped = {f.split(":", 1)[1] for f in flags if f.startswith("-skip-testing:") and f.count("/") == 1}
+    selected = [c for c in (f.split(":", 1)[1] for f in flags if f.startswith("-only-testing:")) if c not in skipped]
     problems = []
-    if not any(done for done, _ in ran.values()):
+    if selected and not any(done for done, _ in ran.values()):
         problems.append("the run ran no test")
     def counts(c):
         return ran.get(c) or ran.get(c.split("/")[-1]) or [0, 0]

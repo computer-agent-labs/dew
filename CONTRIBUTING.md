@@ -50,6 +50,12 @@ The maintainers use agents for most of their own work and don't add the model li
 
 Run your agent from the repository's root, so it reads [`AGENTS.md`](AGENTS.md).
 
+## What CI checks
+
+Every pull request runs `make lint`, a Debug build against the pinned stock CEF, and the unit tests the change can
+break, all on GitHub's own runners with no secrets (`.github/workflows/ci.yml`). A change only to docs skips the
+build. `Required checks` sums up the rest: it passes when every other check passed or wasn't needed.
+
 ## Sending a change
 
 1. Branch from `main`, and keep the branch to one change.

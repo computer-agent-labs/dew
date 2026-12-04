@@ -1,0 +1,6 @@
+# actionlint's runner label list predates GitHub's hosted Xcode 27 image (`runs-on: xcode-27`, arm64; see
+# github.com/actions/runner-images). This key is actionlint's only way to accept a label it doesn't know: the label is
+# GitHub-hosted. No self-hosted runner ever serves this repository.
+self-hosted-runner:
+  labels:
+    - xcode-27
