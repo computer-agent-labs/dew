@@ -1,0 +1,108 @@
+name: Bug report
+description: Something in Dew is broken, crashes, or is slower than it should be.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. One bug per issue, please. Ideas and feature requests go to Discussions, and security
+        problems to a private report (see SECURITY.md).
+
+        Rather not post in public? Use **Report a problem** in Dew: it goes to the Dew team only.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From a fresh start if you can. Say how often it happens.
+      placeholder: |
+        1. Open a page
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Dew version
+      description: Dew › About Dew. For a build from source, the commit you built (`git rev-parse --short HEAD`).
+      placeholder: "0.0.170"
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Channel
+      description: Settings › General › "Nightly updates" on means nightly.
+      options:
+        - Stable
+        - Nightly
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu › About This Mac.
+      placeholder: "macOS 27.2"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model
+      placeholder: "MacBook Pro 14-inch, M4 Pro"
+    validations:
+      required: true
+  - type: dropdown
+    id: chrome
+    attributes:
+      label: Does it happen in Chrome?
+      description: Try the same page and steps in Google Chrome. A bug that Chrome has too is usually Chromium's.
+      options:
+        - "No, only in Dew"
+        - "Yes, Chrome has it too"
+        - "Not tried, or it isn't about web pages"
+    validations:
+      required: true
+  - type: dropdown
+    id: extensions
+    attributes:
+      label: With extensions off
+      description: Turn your extensions off and try again.
+      options:
+        - "It still happens"
+        - "It goes away"
+        - "Not tried, or no extensions installed"
+    validations:
+      required: true
+  - type: dropdown
+    id: cef
+    attributes:
+      label: CEF (only for a build from source)
+      description: CEF is the Chromium engine Dew embeds. The stock CEF that make downloads lacks Dew's Chromium
+        patches, so some features are off or work differently (HACKING.md).
+      options:
+        - "Not built from source"
+        - "Stock CEF (what make downloads)"
+        - "CEF built with Dew's patches (scripts/build-codec-cef.sh)"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, crash reports and screenshots
+      description: |
+        A crash report from the Console app (Crash Reports, the newest "Dew" entry), or Dew's log from the time it
+        happened: `log show --last 10m --predicate 'subsystem == "com.dewbrowser.macos"'`. Screenshots or a short video
+        help too.
+
+        Leave out what is private: the addresses and titles of pages you don't want to share, your email address,
+        and anything that looks like a password, a token or a cookie. Logs can contain page addresses, so read them
+        before you paste.

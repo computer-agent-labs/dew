@@ -78,7 +78,7 @@ try: build
 	scripts/dev-app.sh --this-desktop $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
 endif
 
-# `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; CONTRIBUTING.md, "Unit
+# `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; HACKING.md, "Unit
 # tests"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
 # the base touched. The base is UNIT_BASE=<commit>, else the merge-base of HEAD with origin/main (main without an
 # origin). It runs everything when HEAD is on main or has the main branch out (an empty change never runs nothing),

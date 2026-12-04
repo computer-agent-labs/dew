@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which unit test classes a change can break: the selective unit run (CONTRIBUTING.md, "Unit tests").
+"""Which unit test classes a change can break: the selective unit run (HACKING.md, "Unit tests").
 
     scripts/unit-tests-for-change.py BASE [HEAD]        what to run, and why, file by file
     scripts/unit-tests-for-change.py --xcodebuild BASE [HEAD]
@@ -135,7 +135,7 @@ def reads_repo(text):
 # reads runs nothing (decide()).
 NOTHING_COMPILES = (
     "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
-    "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
+    "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/", ".github/",
 )
 NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", ".gitignore")
 
