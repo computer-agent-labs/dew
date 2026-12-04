@@ -3,8 +3,8 @@
 <plist version="1.0">
 <!-- The released app's (given the profile): Dew.entitlements plus what its Developer ID
      provisioning profile authorizes, which gives it the data-protection Keychain: its own group for sessions, auto mode's
-     seal and Hindsight's keys, and Dew's shared group for saved passwords and cards (shared with the iOS app and
-     synced through iCloud Keychain), and the group for iCloud Keychain's copy of encrypted sync's key (never the AutoFill extension's). Never for a build without that profile: macOS refuses to start
+     seal and Hindsight's keys, and Dew's shared group for saved passwords and cards (shared with the iOS app
+     and synced through iCloud Keychain), and the group for iCloud Keychain's copy of encrypted sync's key (never the AutoFill extension's). Never for a build without that profile: macOS refuses to start
      an app that claims these without one, so dev and test builds keep Dew.entitlements (and the mock Keychain). -->
 <dict>
 	<key>com.apple.security.cs.allow-jit</key><true/>
