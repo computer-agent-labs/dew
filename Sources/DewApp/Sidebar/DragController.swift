@@ -834,9 +834,9 @@ final class DragController {
     }
     // Any tile but the dragged page's own workspace.
     let source = app.sidebar.tabDrag?.workspace ?? app.currentWorkspace
-    // Not an archived one: the recent-workspace button's frame can outlive a workspace another Mac just archived.
+    // Only a tile that takes the drop (`TabDropResolver.tileTakesDrops`): not an archived one, nor Agents.
     if let (id, _) = frames.pageDropWorkspace(at: point), id != source?.id,
-       app.library.workspace(withID: id).map({ $0.archivedTimestamp == nil }) == true {
+       app.library.workspace(withID: id).map(TabDropResolver.tileTakesDrops) == true {
       return .workspace(id)
     }
     // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
@@ -922,7 +922,7 @@ final class DragController {
         switch session.hoveredTarget {
         case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
         case .workspace(let id):
-          if let ws = app.library.workspace(withID: id), ws.archivedTimestamp == nil {
+          if let ws = app.library.workspace(withID: id) {
             TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions)
           }
         case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)

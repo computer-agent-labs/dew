@@ -760,6 +760,12 @@ final class TabDragRulesTests: XCTestCase {
     effects.performUndo()
     XCTAssertEqual(order, ["a", "a1", "b"])
     XCTAssertEqual(parentOf("a1"), "a")
+    // Agents' tile takes no page.
+    let agents = library.ensureAgents()
+    XCTAssertFalse(TabDropResolver.tileTakesDrops(agents), "Agents' tile doesn't light under a dragged page")
+    XCTAssertEqual(TabDropResolver.dropOnWorkspace(agents, session: TabDragSession(draggingTab: a), actions: actions), .cancelled)
+    XCTAssertEqual(order, ["a", "a1", "b"], "nothing moved into Agents")
+    XCTAssertTrue(agents.tabs.isEmpty)
   }
 
   /// A drop on "+" makes an ordinary workspace named for the first page's site, not a quick workspace with a random

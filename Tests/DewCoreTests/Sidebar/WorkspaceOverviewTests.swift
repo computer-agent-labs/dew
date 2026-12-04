@@ -180,7 +180,8 @@ final class WorkspaceOverviewTests: XCTestCase {
     a.liveState.pendingDeletion = true
     XCTAssertEqual(verdict(a, work), .unavailable, "closed since the drag began")
 
-    library.ensureAgents()
+    let agents = library.ensureAgents()
+    XCTAssertEqual(verdict(tab("y"), agents), .notATarget, "Agents' card takes no page")
     XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: false), [home, work, quick],
                    "a page's Move to: regular workspaces with a card, plus Junk drawer, not Agents")
     XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: true), [incognito])

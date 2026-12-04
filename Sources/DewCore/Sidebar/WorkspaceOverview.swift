@@ -199,6 +199,8 @@ public enum WorkspaceOverview {
     case sameWorkspace
     /// Pages don't cross between incognito and normal workspaces (`BrowserActions.canMove`).
     case incognitoBoundary
+    /// Agents takes no page a person moves there (`Workspace.isMoveTarget`).
+    case notATarget
     /// The page can't be moved from here (closed meanwhile), or the workspace is gone (deleted, archived).
     case unavailable
   }
@@ -214,6 +216,7 @@ public enum WorkspaceOverview {
     guard canMove(tab), let source = tab.workspace, library.workspaces.contains(source),
           library.workspaces.contains(target), target.archivedTimestamp == nil else { return .unavailable }
     if source === target { return .sameWorkspace }
+    if !target.isMoveTarget { return .notATarget }
     if (tab.isPrivatePage || library.agentThreadSourceIsPrivate(tab)) != target.isPrivate { return .incognitoBoundary }
     // Junk drawer takes pages (those without a home yet).
     return .allowed

@@ -1108,6 +1108,8 @@ extension DewCommands {
     guard w.archivedAt == nil else { throw Failure("\(w.title) is archived: dew workspaces unarchive brings it back first") }
     // Pages don't cross between incognito and other workspaces (`BrowserActions.canMove`).
     guard t.isPrivate == w.isPrivate else { throw Failure("pages don't move between incognito and other workspaces") }
+    // Nor into Agents, whose pages come with its threads (`Workspace.isMoveTarget`).
+    guard w.isMoveTarget else { throw Failure("pages don't move into Agents") }
     app.moveTab(t.id, toWorkspace: w.id, stackUndo: false)
     guard app.tab(t.id)?.workspaceID == w.id else { throw Failure("Dew didn't move it") }
     return Output("moved to \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString])

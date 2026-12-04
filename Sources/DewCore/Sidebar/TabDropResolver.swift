@@ -376,10 +376,17 @@ public enum TabDropResolver {
     }
   }
 
+  /// A workspace's tile takes a drop (and lights under one): not an archived workspace (the recent-workspace button's
+  /// frame can outlive a workspace another Mac just archived), nor Agents (`Workspace.isMoveTarget`).
+  public static func tileTakesDrops(_ target: Workspace) -> Bool {
+    target.archivedTimestamp == nil && target.isMoveTarget
+  }
+
   /// Drop on another workspace's tile: move the roots (children travel), stacked undo. A folder dragged by its row goes
-  /// whole (`BrowserActions.moveFolder`); a divider goes nowhere.
+  /// whole (`BrowserActions.moveFolder`); a divider goes nowhere. Nothing on a tile that takes no drop (`tileTakesDrops`).
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
+    guard tileTakesDrops(target) else { return .cancelled }
     if let folder = session.draggedFolder {
       let source = folder.workspace
       guard actions.moveFolder(folder, to: target) else { return .cancelled }
