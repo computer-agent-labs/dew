@@ -2277,6 +2277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let ownProfile = options.userDataDirectory.map { $0.resolvingSymlinksInPath().standardizedFileURL != defaultProfile } ?? false
     let isTestCopy = !LaunchOptions.isProductionIdentity || (options.e2eSuite != nil && ownProfile)
     let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
+    permissions.gateDefaults = services.machineDefaults
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
     // The box, in the window in front: the agent's page may be behind another or in another workspace.

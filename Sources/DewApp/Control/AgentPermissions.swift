@@ -164,6 +164,16 @@ final class AgentPermissions {
   private(set) var fileQuestions: [AgentFileQuestion] = []
   /// What a command gets while the switch is off, and the quiet after a Not now.
   @ObservationIgnored private(set) var gate = AgentSwitchGate()
+  /// The Mac's settings, where the quiet after a Not now is kept across relaunches (`AgentSwitchGate.save(to:)`): read
+  /// once set.
+  @ObservationIgnored var gateDefaults: UserDefaults? {
+    didSet { if let gateDefaults { gate = AgentSwitchGate(defaults: gateDefaults) } }
+  }
+
+  private func changeGate(_ change: (inout AgentSwitchGate) -> Void) {
+    change(&gate)
+    if let gateDefaults { gate.save(to: gateDefaults) }
+  }
 
   init(store: AgentGrantStore, asks: Bool) {
     self.store = store
@@ -341,7 +351,7 @@ final class AgentPermissions {
   func answer(_ question: AgentSwitchQuestion, allow: Bool) {
     guard switchQuestion === question else { return }
     guard allow else {
-      gate.declined()
+      changeGate { $0.declined() }
       return settle(question, .denied)
     }
     turnOn()
@@ -351,14 +361,14 @@ final class AgentPermissions {
   /// Closed without an answer (a click beside it, signing out): as Not now.
   func dismissed(_ question: AgentSwitchQuestion) {
     guard switchQuestion === question else { return }
-    gate.declined()
+    changeGate { $0.declined() }
     settle(question, .closed)
   }
 
   /// The switch went on, from the question or from Settings: the question is settled as allowed, and a later Off asks
   /// again at once.
   func switchTurnedOn() {
-    gate.turnedOn()
+    changeGate { $0.turnedOn() }
     if let switchQuestion { settle(switchQuestion, .allowed) }
   }
 

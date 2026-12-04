@@ -84,12 +84,17 @@ extension UISuites {
       let started = Date()
       let quiet = await dewArgs(["tabs"])
       ctx.expectEqual(quiet.status, 4, "refused again during the quiet")
-      ctx.expect(quiet.stderr.contains("won't ask them again"), "saying for how long", quiet.stderr)
+      ctx.expect(quiet.stderr.contains("won't ask them again for 5 minutes"), "saying for how long: the first Not now's 5 minutes",
+                 quiet.stderr)
+      ctx.expect(quiet.stderr.contains("Settings › AI"), "and where the person can turn agents on", quiet.stderr)
+      // Kept in the Mac's settings, so a relaunch (an update) doesn't ask sooner.
+      ctx.expectEqual(AgentSwitchGate(defaults: app.machineDefaults), permissions.gate, "the quiet is saved")
       ctx.expect(Date().timeIntervalSince(started) < 3 && !permissions.hasOpenQuestion, "at once, without asking")
 
       // Turning the switch on and off again (here, Settings' way) ends the quiet: the next command asks again.
       app.setBoolPreference(.allowCommandLineControl, true)
       app.setBoolPreference(.allowCommandLineControl, false)
+      ctx.expectEqual(AgentSwitchGate(defaults: app.machineDefaults), AgentSwitchGate(), "and nothing of it stays saved")
 
       // 2. No answer within the wait: exit 8, and the question stays open for the next try.
       let unanswered = run("tabs")

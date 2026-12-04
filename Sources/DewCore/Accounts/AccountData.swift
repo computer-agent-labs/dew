@@ -665,13 +665,14 @@ public enum MachineSettings {
   public static let appIconKey = "appIcon"
 
   /// The sign-in, the device id, the first-launch intro, what's new, crash records and the crash note, a pending browser
-  /// import, the permission guide's relaunch note, the app icon, whether WebKit stores were made (`RoutingEngine`),
+  /// import, the permission guide's relaunch note, the app icon, whether WebKit stores were made (`RoutingEngine`), the
+  /// quiet after a Not now to turning on AI agents (`AgentSwitchGate`),
   /// analytics' own (`AnalyticsClient.Keys`), and the system's and Sparkle's. Every key read from the Mac's settings is
   /// one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
                               NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey,
-                              LegacyNames.t3GrantDeletedKey]
+                              LegacyNames.t3GrantDeletedKey, AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey]
     let prefixes = [DewAccount.defaultsPrefix, "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }

@@ -15,18 +15,18 @@ extension DewCommands {
     switch permissions.gate.decide(request.argv, isOn: isOn, asks: permissions.asks, signedOut: signedOut) {
     case .run: return nil
     case .refuse(.off): return refused(Self.switchIsOffMessage)
-    case .refuse(.notNow): return refused(Self.notNowMessage(minutes: permissions.gate.minutesLeft()))
+    case .refuse(.notNow): return refused(Self.notNowMessage(waiting: permissions.gate.timeLeftText()))
     // The sign-in card draws no questions (`RootView`); the setup after it does, so that asks.
     case .refuse(.signedOut): return refused("Dew is signed out: sign in in the app first", code: 5)
     case .ask: break
     }
     switch await permissions.askToTurnOn(for: caller, notice: { notice($0) }) {
     case .allowed: return isOn ? nil : refused(Self.switchIsOffMessage)
-    case .denied: return refused(Self.notNowMessage(minutes: permissions.gate.minutesLeft()))
+    case .denied: return refused(Self.notNowMessage(waiting: permissions.gate.timeLeftText()))
     case .closed:
       return refused("""
         the person closed Dew's question without answering, so AI agents stay off. Don't retry: ask them in your chat. \
-        Dew won't ask them again for \(permissions.gate.minutesLeft()) minutes
+        Dew won't ask them again for \(permissions.gate.timeLeftText()). \(Self.turnOnInSettings)
         """)
     case .unanswered:
       return refused("""
@@ -41,7 +41,13 @@ extension DewCommands {
     "AI agents and the dew command are off in Dew. Ask the person to turn on \(AgentSwitchText.place)"
   }
 
-  static func notNowMessage(minutes: Int) -> String {
-    "the person said Not now to letting AI agents use Dew. Don't retry: ask them in your chat. Dew won't ask them again for \(minutes) minutes"
+  /// Where the person turns agents on themselves, said while Dew keeps quiet after a Not now.
+  static var turnOnInSettings: String { "They can turn agents on in \(AgentSwitchText.place)" }
+
+  static func notNowMessage(waiting: String) -> String {
+    """
+    the person said Not now to letting AI agents use Dew. Don't retry: ask them in your chat. Dew won't ask them again \
+    for \(waiting). \(turnOnInSettings)
+    """
   }
 }

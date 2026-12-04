@@ -68,13 +68,66 @@ final class AgentSwitchGateTests: XCTestCase {
     XCTAssertEqual(AgentSwitchGate.quietPeriod, 300, "five minutes")
   }
 
-  func testTurningOnEndsTheQuiet() {
+  func testEveryNotNowAfterTheFirstIsQuietForADay() {
     var gate = AgentSwitchGate()
+    gate.declined(at: now)
+    let second = now.addingTimeInterval(AgentSwitchGate.quietPeriod)
+    XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: second), .ask, "five minutes on, Dew asks again")
+    gate.declined(at: second)
+    XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: second.addingTimeInterval(AgentSwitchGate.laterQuietPeriod - 1)),
+                   .refuse(.notNow), "the second Not now holds for a day")
+    let third = second.addingTimeInterval(AgentSwitchGate.laterQuietPeriod)
+    XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: third), .ask)
+    gate.declined(at: third)
+    XCTAssertEqual(gate.quietUntil, third.addingTimeInterval(AgentSwitchGate.laterQuietPeriod), "and every one after it")
+    XCTAssertEqual(AgentSwitchGate.laterQuietPeriod, 24 * 60 * 60)
+  }
+
+  func testAQuietSetWhileTheClockWasAheadEndsWhenItsPutRight() {
+    var gate = AgentSwitchGate()
+    gate.declined(at: now.addingTimeInterval(3 * 24 * 60 * 60))
+    gate.declined(at: now.addingTimeInterval(3 * 24 * 60 * 60))
+    // The clock, three days ahead when Not now was said, is put right: no "72 hours" of refusals.
+    XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: now), .ask)
+    XCTAssertEqual(gate.minutesLeft(at: now), 0)
+    // A small correction (a minute back) doesn't end it, and the refusal says what's left.
+    gate.declined(at: now.addingTimeInterval(60))
+    XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: now), .refuse(.notNow))
+    XCTAssertEqual(gate.timeLeftText(at: now), "25 hours", "a day from a minute ahead, rounded up")
+  }
+
+  func testTurningOnEndsTheQuietAndShortensTheNextOne() {
+    var gate = AgentSwitchGate()
+    gate.declined(at: now)
     gate.declined(at: now)
     gate.turnedOn()
     XCTAssertNil(gate.quietUntil)
-    // Turned off again later: the next command asks at once.
+    // Turned off again later: the next command asks at once, and its Not now is five minutes again.
     XCTAssertEqual(gate.decide(["tabs"], isOn: false, asks: true, now: now), .ask)
+    gate.declined(at: now)
+    XCTAssertEqual(gate.quietUntil, now.addingTimeInterval(AgentSwitchGate.quietPeriod))
+  }
+
+  func testTheQuietHoldsAcrossARelaunch() throws {
+    let suite = "AgentSwitchGateTests-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    XCTAssertEqual(AgentSwitchGate(defaults: defaults), AgentSwitchGate(), "nothing saved: asks at once")
+    var gate = AgentSwitchGate()
+    gate.declined(at: now)
+    gate.save(to: defaults)
+    var relaunched = AgentSwitchGate(defaults: defaults)
+    XCTAssertEqual(relaunched, gate)
+    XCTAssertEqual(relaunched.decide(["tabs"], isOn: false, asks: true, now: now.addingTimeInterval(60)), .refuse(.notNow))
+    // The step is kept too: the next Not now after a relaunch is the day-long one.
+    relaunched.declined(at: now.addingTimeInterval(AgentSwitchGate.quietPeriod))
+    relaunched.save(to: defaults)
+    XCTAssertEqual(AgentSwitchGate(defaults: defaults).quietUntil,
+                   now.addingTimeInterval(AgentSwitchGate.quietPeriod + AgentSwitchGate.laterQuietPeriod))
+    // Turned on: nothing left saved.
+    relaunched.turnedOn()
+    relaunched.save(to: defaults)
+    XCTAssertEqual(AgentSwitchGate(defaults: defaults), AgentSwitchGate())
   }
 
   func testMinutesLeftRoundUp() {
@@ -85,5 +138,11 @@ final class AgentSwitchGateTests: XCTestCase {
     XCTAssertEqual(gate.minutesLeft(at: now.addingTimeInterval(61)), 4)
     XCTAssertEqual(gate.minutesLeft(at: now.addingTimeInterval(299)), 1)
     XCTAssertEqual(gate.minutesLeft(at: now.addingTimeInterval(400)), 1, "never \"0 minutes\" in a refusal")
+    XCTAssertEqual(gate.timeLeftText(at: now), "5 minutes")
+    XCTAssertEqual(gate.timeLeftText(at: now.addingTimeInterval(299)), "1 minute")
+    gate.declined(at: now)
+    XCTAssertEqual(gate.timeLeftText(at: now), "24 hours", "a day's quiet is said in hours")
+    XCTAssertEqual(gate.timeLeftText(at: now.addingTimeInterval(AgentSwitchGate.laterQuietPeriod - 3600)), "1 hour")
+    XCTAssertEqual(gate.timeLeftText(at: now.addingTimeInterval(AgentSwitchGate.laterQuietPeriod - 3540)), "59 minutes")
   }
 }

@@ -73,7 +73,7 @@ final class AccountDataTests: XCTestCase {
   func testTheCommandLineControlsFilesStayInTheRoot() throws {
     try writeLegacyProfile()
     let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName,
-                   AnalyticsClient.queueFileName]
+                   AnalyticsClient.queueFileName] + AgentGrantStore.sealFileNames.sorted()
     for name in control { try write(name, "kept") }
     // Dew's own build's agent items (outside agents' presses, No project chats' folders) and the skill's copies and
     // backups: the Mac's in every build, so a build without them doesn't move them into an account.
@@ -601,6 +601,8 @@ final class AccountDataTests: XCTestCase {
       MachineSettings.appIconKey, NightlyUpdates.key, NightlyUpdates.chosenKey,
       // Whether WebKit stores were made (`RoutingEngine`, the engine's data calls reach WebKit when they were).
       RoutingEngine.storesUsedKey,
+      // The quiet after a Not now to turning on AI agents, and its step (`AgentSwitchGate`).
+      AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey,
       // Analytics' own (`AnalyticsClient`): this Mac's anonymous id, and what it already told.
       AnalyticsClient.Keys.anonymousID, AnalyticsClient.Keys.identifiedAs, AnalyticsClient.Keys.launched,
       AnalyticsClient.Keys.lastBuild, AnalyticsClient.Keys.lastActiveDay,
