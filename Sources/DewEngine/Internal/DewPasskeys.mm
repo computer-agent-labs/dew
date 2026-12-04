@@ -214,6 +214,13 @@ bool PasskeyDialogSupported() {
   return Exports().setHandler != nullptr && !getenv("DEW_ENGINE_NO_PASSKEY_DIALOG");
 }
 
+// Chromium patch 0069: Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is
+// off (no browser passkey entitlement). Nothing to turn on; the self-tests read it.
+bool SystemPasskeyCheckGateExported() {
+  static const bool exported = dew::EngineExport("system_passkey_check_gate_v1") != nullptr;
+  return exported;
+}
+
 void PreparePasskeyDialog() {
   if (!PasskeyDialogSupported()) {
     // The renderer helper's gate keeps every WebAuthn flow from Chromium's own UI.

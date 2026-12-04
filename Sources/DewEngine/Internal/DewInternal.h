@@ -181,6 +181,9 @@ bool SiteQuestionsSupported();
 void PreparePasskeyDialog();
 void InstallPasskeyDialogHandler();
 bool PasskeyDialogSupported();
+// Chromium patch 0069 (`dew_system_passkey_check_gate_v1`): without the browser passkey entitlement Chromium skips
+// macOS's synchronous `isDeviceConfiguredForPasskeys` question at each WebAuthn request (DewPasskeys.mm).
+bool SystemPasskeyCheckGateExported();
 // Chromium patch 0052 (`dew_extension_private_pages_v1`): extensions allowed in incognito see private pages through
 // Chrome's tabs and windows APIs. False without it: a popup on a private page gets a stand-in for it.
 bool ExtensionsSeePrivatePages();

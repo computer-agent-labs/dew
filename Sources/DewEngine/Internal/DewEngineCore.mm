@@ -4565,6 +4565,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"nativeSubframeBootstrap" : @(dew::NativeSubframeBootstrapExported()),
     @"nativeFormReset" : @(dew::NativeFormResetExported()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
+    @"systemPasskeyCheckGate" : @(dew::SystemPasskeyCheckGateExported()),
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),

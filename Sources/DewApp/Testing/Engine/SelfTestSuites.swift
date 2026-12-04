@@ -5,12 +5,57 @@ import AppKit
 import CoreBluetooth
 import DewCore
 import DewEngine
+import Security
 
 private final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
 
 private final class WidgetWindowsSeen { var windows: [ObjectIdentifier: NSWindow] = [:] }
 
 @MainActor private final class ModalsSeen { var modals: [String] = []; var timer: Timer? }
+
+/// Counts this process's calls to macOS's `+[ASAuthorizationWebBrowserPublicKeyCredentialManager
+/// isDeviceConfiguredForPasskeys]` (macOS 26.2+): a synchronous XPC round trip to AuthenticationServices' agent, made
+/// by Chromium on the thread that asks (its UI thread, Dew's main thread). Installed once, for the rest of the run; the
+/// real method still answers.
+private final class SystemPasskeyChecks: @unchecked Sendable {
+  static let shared = SystemPasskeyChecks()
+  private let lock = NSLock()
+  private var calls = 0
+  /// nil: not tried yet; false: this macOS has no such method (before 26.2), so nothing asks it.
+  private var installed: Bool?
+
+  var count: Int { lock.withLock { calls } }
+
+  func install() -> Bool {
+    lock.withLock {
+      if let installed { return installed }
+      let selector = NSSelectorFromString("isDeviceConfiguredForPasskeys")
+      if NSClassFromString("ASAuthorizationWebBrowserPublicKeyCredentialManager") == nil {
+        _ = dlopen("/System/Library/Frameworks/AuthenticationServices.framework/AuthenticationServices", RTLD_LAZY)
+      }
+      guard let cls = NSClassFromString("ASAuthorizationWebBrowserPublicKeyCredentialManager"),
+            let method = class_getClassMethod(cls, selector) else {
+        installed = false
+        return false
+      }
+      typealias Original = @convention(c) (AnyObject, Selector) -> Bool
+      let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+      let counted: @convention(block) (AnyObject) -> Bool = { [unowned self] receiver in
+        self.lock.withLock { self.calls += 1 }
+        return original(receiver, selector)
+      }
+      method_setImplementation(method, imp_implementationWithBlock(counted))
+      installed = true
+      return true
+    }
+  }
+
+  /// This app is signed with Apple's browser passkey entitlement, which turns on Chromium's system passkey sheet.
+  static var browserPasskeyEntitled: Bool {
+    guard let task = SecTaskCreateFromSelf(nil) else { return false }
+    return SecTaskCopyValueForEntitlement(task, "com.apple.developer.web-browser.public-key-credential" as CFString, nil) != nil
+  }
+}
 
 // Engine self-test suites. Each check records pass/fail/env-blocked with details; metrics go to the report.
 extension SelfTestRunner {
@@ -1103,7 +1148,11 @@ extension SelfTestRunner {
     let aborted = await evalWait(t.handle, "window.__passkey.conditional", equals: "\"rejected:AbortError\"", timeout: 3) ?? "nil"
     outcome("passkey-conditional-aborts", aborted == "\"rejected:AbortError\"", "after abort: \(aborted)")
 
-    // Modal sign-ins and a create: rejected at once, no dialog.
+    // Modal sign-ins and a create: rejected at once, no dialog. Counting macOS's passkey setup question meanwhile.
+    let systemChecks = SystemPasskeyChecks.shared
+    let systemChecksCounted = systemChecks.install()
+    let systemChecksBefore = systemChecks.count
+    var requestsToChromium = 0
     for kind in ["usb", "discoverable", "hybrid", "create"] {
       // A phone needs Bluetooth: before Chromium shows a step, macOS asks whether Dew may use it (its own alert, not
       // Chromium's), and a quit while that alert is up hangs. A copy macOS hasn't asked yet (each test run's newly signed
@@ -1131,10 +1180,28 @@ extension SelfTestRunner {
       let name = kind == "create" ? "passkey-create-rejects" : "passkey-modal-get-rejects-\(kind)"
       // The app's dialog: Chromium first looks for keys and phones, then hands the dialog over (the harness cancels it).
       let appAsked = harness.passkeyRequests - asked
+      requestsToChromium += appAsked
       outcome(name, settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < (appDialog ? 8000 : 1000) && dialogs.isEmpty
                 && (!appDialog || appAsked == 1),
               "\(key): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))\(appDialog ? "; the app was asked \(appAsked)×" : "")")
     }
+    // Without Apple's browser passkey entitlement Chromium has no system passkey sheet, so it needn't ask macOS whether
+    // it's set up for passkeys: a synchronous XPC call on the main thread at each request (macOS 26.2+, patch 0069).
+    let systemCheckCalls = systemChecks.count - systemChecksBefore
+    let systemCheckDetail = "isDeviceConfiguredForPasskeys asked \(systemCheckCalls)× over \(requestsToChromium) requests Chromium saw"
+    let systemCheckGate = DewEngineBootstrap.diagnostics(engine)["systemPasskeyCheckGate"] as? Bool == true
+    if !systemChecksCounted {
+      envBlocked("passkey-no-system-check", "macOS before 26.2: Chromium has no such question to ask")
+    } else if requestsToChromium == 0 {
+      envBlocked("passkey-no-system-check", "no request reached Chromium (no patch 0029 exports): \(systemCheckDetail)")
+    } else if SystemPasskeyChecks.browserPasskeyEntitled {
+      envBlocked("passkey-no-system-check", "signed with the browser passkey entitlement: the system sheet is on and Chromium asks: \(systemCheckDetail)")
+    } else if !systemCheckGate {
+      envBlocked("passkey-no-system-check", "engine without patch 0069: \(systemCheckDetail)")
+    } else {
+      outcome("passkey-no-system-check", systemCheckCalls == 0, systemCheckDetail)
+    }
+
     // Immediate sign-ins (Chromium 158's uiMode 'immediate', after a click: passwords only, a passkey, a uiMode that
     // turns into 'immediate'): rejected at once, no sign-in sheet.
     for kind in ["password", "passkey", "tamper"] {

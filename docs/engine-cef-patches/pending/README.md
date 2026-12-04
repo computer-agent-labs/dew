@@ -20,7 +20,24 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: none.
+Waiting now:
+
+- `0069-no-passkey-system-check-without-entitlement.patch` (new). On macOS 26.2 and later, Chromium asks macOS
+  `+[ASAuthorizationWebBrowserPublicKeyCredentialManager isDeviceConfiguredForPasskeys]` at every WebAuthn request
+  (`ChromeAuthenticatorRequestDelegate::ConfigureICloudKeychain`) and at each profile's pref registration, through
+  `IsICloudKeychainConfiguredForPasskeys()`. That's a synchronous XPC round trip to AuthenticationServices' agent on the
+  UI thread, Dew's main thread: it was most of a 0.30 s freeze in a report (two of three samples). The answer decides
+  which way a create starts with (`ShouldCreateInICloudKeychain`, with no saved choice and a site other than
+  google.com): the system passkey sheet (iCloud Keychain and other macOS passkey providers) when true, this Mac's own
+  authenticator (`kInternal`) when false. Chromium turns that sheet on only when the app has Apple's browser passkey
+  entitlement (`icloud_keychain::IsSupported()`), so without it false is the right answer, and the patch
+  gives it without asking; `is_uvpaa.cc` already checks `IsSupported()` first. With the entitlement, nothing changes.
+  On an engine without patch 0067 nothing you see changes either (no `kInternal` authenticator: a create falls to the
+  phone's QR code both ways); with 0067's Dew passkey store, a create on a Mac signed in to iCloud starts with Dew's
+  own save card instead of the phone's QR code. One file, `chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm` (0006 edits it
+  further down). Export `dew_system_passkey_check_gate_v1` (a marker; the app turns nothing on, so an engine without
+  it simply still asks). Self-test `prompts` `passkey-no-system-check` counts the calls in-process over the modal
+  requests (ENV on an engine without the export, before macOS 26.2, with no 0029, or when entitled).
 
 On 2026-12-03: 0032's update (Chrome makes no window for an install while Dew answers install prompts, export
 `dew_extension_prompts_v2`) and 0064 (extensions are told Dew's pages are normal windows) moved to the top level, with the official 158 engine that holds them (`4C4C447A-5555-3144-A19C-FC702B7DE0BD`); their

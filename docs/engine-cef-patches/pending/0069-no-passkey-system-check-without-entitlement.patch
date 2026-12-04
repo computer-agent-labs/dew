@@ -1,0 +1,34 @@
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
+index c80404c..2751fc6 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
+@@ -18,10 +18,29 @@
+ static bool g_override = false;
+ static bool g_override_value = false;
+ 
++// Dew (patch 0069): the embedder can see that the process skips the question
++// below when the system passkey sheet is off.
++extern "C" __attribute__((visibility("default"))) bool
++dew_system_passkey_check_gate_v1() {
++  return true;
++}
++
+ bool IsICloudKeychainConfiguredForPasskeys() {
+   if (g_override) {
+     return g_override_value;
+   }
++  // Dew (patch 0069): without the browser passkey entitlement
++  // (com.apple.developer.web-browser.public-key-credential) there is no
++  // iCloud Keychain discovery and no system passkey sheet. The answer decides
++  // whether a create starts with that sheet or with this Mac's own
++  // authenticator (`ShouldCreateInICloudKeychain`), so without the sheet
++  // false is the right answer, and macOS needn't be asked:
++  // `isDeviceConfiguredForPasskeys` (macOS 26.2+) is a synchronous XPC round
++  // trip to AuthenticationServices' agent on the UI thread, at every WebAuthn
++  // request and at each profile's pref registration.
++  if (!device::fido::icloud_keychain::IsSupported()) {
++    return false;
++  }
+   if (base::FeatureList::IsEnabled(
+           device::kWebAuthnICloudKeychainUseDeviceConfiguredForPasskeys)) {
+     if (@available(macOS 26.2, *)) {
