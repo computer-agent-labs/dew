@@ -106,8 +106,8 @@ class PumpTimer {
     Rearm(PumpClockMs());
   }
 
-  // The timer fires at the earlier deadline. Most turns leave both deadlines as they were: the timer, already set for
-  // that one, is left alone (the old bound re-armed only once per 33 ms).
+  // The timer fires at the earlier deadline, with its tolerance (PumpTimerToleranceMs). Most turns leave both deadlines
+  // as they were: the timer, already set for that one, is left alone (the old bound re-armed only once per 33 ms).
   void Rearm(double now_ms) {
     const double at = std::min(d_.chromium, d_.fallback);
     if (at == timer_at_) {
@@ -118,6 +118,8 @@ class PumpTimer {
       return;
     }
     timer_at_ = at;
+    // Before the fire date: the run loop arms the timer with the tolerance it has when its fire date is set.
+    CFRunLoopTimerSetTolerance(timer_, PumpTimerToleranceMs(d_, now_ms) / 1000.0);
     CFRunLoopTimerSetNextFireDate(timer_, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
   }
 

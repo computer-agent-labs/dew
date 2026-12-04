@@ -93,6 +93,17 @@ extension DewCommands {
   static let readOnlyCommands: Set<String> = ["version", "status", "windows", "tabs", "wait", "commands", "history", "text", "html",
                                               "elements", "screenshot", "snapshot"]
 
+  /// Commands that only read Dew's own state, synchronously (no page, no engine): they leave the message pump at rest, so
+  /// an agent or a rig polling `dew status` doesn't hold its 33 ms busy bound for 2 s (up to ~60 pump wakes a command).
+  /// `readOnlyCommands`' others (`wait`, `text`, `html`, `elements`, `screenshot`, `snapshot`) wait on pages: they keep it.
+  static let commandsThatLeaveThePumpAtRest: Set<String> = ["help", "version", "status", "windows", "tabs", "commands", "history"]
+
+  /// Whether a request marks pump activity (`notePumpActivity`): every command but those above, by name or alias.
+  static func marksPumpActivity(_ argv: [String]) -> Bool {
+    guard let first = argv.first?.lowercased() else { return false }  // the help text
+    return !commandsThatLeaveThePumpAtRest.contains(aliases[first] ?? first)
+  }
+
   /// What `dew`'s exit statuses mean, for agents (`dew mcp`'s errors, the skill). A command that exits with a new one says
   /// what it means here.
   static let exitStatuses: [Int32: String] = [

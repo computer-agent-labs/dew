@@ -5,7 +5,8 @@
 // - a shell motion starting or ending (+[DewBrowser setGhostMovesHeld:forWindow:]);
 // - a browser created (-[DewBrowser createWithURL:], Client::OnBeforePopup), a navigation started (load, back, forward,
 //   reload; Client::OnBeforeBrowse for a main frame) and a load starting or stopping (Client::OnLoadingStateChange);
-// - the app: a dew command and a link from another app (DewPumpNoteActivity in DewEngineApplication.h).
+// - the app: a dew command (except read-only commands like `dew status`) and a link from another app
+//   (DewPumpNoteActivity in DewEngineApplication.h).
 // The function is declared publicly in DewEngineApplication.h too, for the app.
 #pragma once
 

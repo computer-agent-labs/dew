@@ -165,8 +165,9 @@ final class DewCommands {
   @TaskLocal static var shell: Shell?
 
   func handle(_ request: DewRequest) async -> DewResponse {
-    // A dew command (`dew open --background`, never through `sendEvent:`): the message pump keeps its 33 ms bound.
-    notePumpActivity()
+    // A dew command (`dew open --background`, never through `sendEvent:`): the message pump keeps its 33 ms bound. Not
+    // for one that only reads Dew's state (`dew status`): polling it mustn't keep an idle Dew busy.
+    if Self.marksPumpActivity(request.argv) { notePumpActivity() }
     let shell = Shell(cwd: URL(fileURLWithPath: request.cwd, isDirectory: true), environment: request.environment ?? [:])
     return await Self.$shell.withValue(shell) { await handleInShell(request) }
   }

@@ -5,8 +5,10 @@
 // one source, timer, main-queue drain, Core Animation commit or event handler that ran that long, so nothing else could.
 // Checkpoints are the main run loop's entry, exit, the start of each pass (before timers) and waking; sleep starts at
 // before-waiting, seen last of every observer so the commit counts as busy. The main thread only stores a few atomics
-// per checkpoint. A watcher thread checks them every 100 ms while the main thread is awake and parks once it has slept
-// 100 ms. On a freeze it samples the main thread's stack (every 20 ms for the first second, then every 250 ms up to 30 s),
+// per checkpoint, and on waking arms a one-shot kernel timer for `threshold` later that going to sleep cancels. A watcher
+// thread parks on that timer whenever the main thread sleeps, so short wakes (Chromium's idle timers) never wake it: only
+// the main thread staying awake `threshold` does. Then it checks at most once a threshold until the main thread sleeps
+// again. On a freeze it samples the main thread's stack (every 20 ms for the first second, then every 250 ms up to 30 s),
 // and once the freeze ends writes one record: its length, what was running, what waited, the Mac's state. At most
 // `per_hour` records a rolling hour; freezes past that are counted, and the next record says how many.
 //
@@ -88,6 +90,10 @@ struct Clock {
   double Ms(uint64_t ticks) const { return (double)ticks * ns_per_tick / 1e6; }
 };
 
+// What Beats::Note asks of the main thread's one-shot freeze timer (DewMainFreeze.mm: a kqueue timer the parked watcher
+// waits on). Armed on waking for `threshold` later; cancelled on going to sleep.
+enum FreezeTimer : int { kFreezeTimerKeep = 0, kFreezeTimerArm, kFreezeTimerCancel };
+
 // What the main thread publishes. Every Note* call is the main thread's; the watcher reads.
 class Beats {
  public:
@@ -105,27 +111,29 @@ class Beats {
   uint64_t threshold() const { return threshold_; }
   const Clock& clock() const { return clock_; }
 
-  // A checkpoint at `now`. True when the watcher is parked and the caller must wake it.
-  bool Note(int cp, uint64_t now) {
+  // A checkpoint at `now`, and what to do with the freeze timer: arm it on waking (asleep, or the first checkpoint, to
+  // any other), cancel it on going to sleep. Done every time, whatever the watcher is doing: it parks without telling
+  // the main thread, and a timer armed on every wake is what keeps a parked watcher from missing a freeze.
+  FreezeTimer Note(int cp, uint64_t now) {
     const uint64_t prev = at_;
     // A gap the watcher saw main asleep in a nested run loop (a menu's, a modal's private mode) isn't a freeze: it is
     // left out of the counts too, as it is out of the records.
     if (prev && !asleep_ && now > prev && now - prev >= threshold_ && nested_seq.load(std::memory_order_acquire) != seq_) {
       PublishStall(prev, now);
     }
-    bool wake = false;
+    FreezeTimer timer = kFreezeTimerKeep;
     if (cp == kBeforeWaiting) {
       if (!asleep_) {
         asleep_ = true;
-        asleep_pub_.store(true, std::memory_order_relaxed);
+        asleep_pub_.store(true, std::memory_order_seq_cst);
+        timer = kFreezeTimerCancel;
       }
     } else {
       if (asleep_ || !prev) {
         asleep_ = false;
-        // Against the watcher's park (Watcher::Park): it sets `parked` then reads `asleep`; this stores `asleep` then
-        // reads `parked`. One of the two sees the other.
+        // Stored before the caller arms the timer: a watcher that reads `asleep` after the timer wakes it sees awake.
         asleep_pub_.store(false, std::memory_order_seq_cst);
-        wake = parked.load(std::memory_order_seq_cst) && parked.exchange(false);
+        timer = kFreezeTimerArm;
       }
     }
     at_ = now;
@@ -133,7 +141,7 @@ class Beats {
     at_pub_.store(now, std::memory_order_relaxed);
     cp_pub_.store(cp, std::memory_order_relaxed);
     seq_pub_.store(++seq_, std::memory_order_release);
-    return wake;
+    return timer;
   }
 
   // An input event reaching the main thread at `now`, made at `event_at` (the event's own timestamp, same clock).
@@ -200,7 +208,6 @@ class Beats {
   uint64_t longest_stall() const { return longest_.load(std::memory_order_relaxed); }
   uint64_t checkpoints() const { return seq_pub_.load(std::memory_order_relaxed); }
 
-  std::atomic<bool> parked{false};  // the watcher's, read by Note at waking
   // The watcher's: the checkpoint whose following gap it saw main asleep in a nested run loop. Stored while main sleeps
   // there, so it is in place before main comes back and Note ends the gap.
   std::atomic<uint64_t> nested_seq{0};
@@ -534,15 +541,16 @@ inline std::vector<std::string> RecordLines(const Record& r, const Clock& clock,
 }
 
 // The watcher: one Tick per wake of its thread, which returns how long to wait before the next (kPark: until the main
-// thread wakes it). What it needs from the app is passed in, so tests drive it with a fake clock.
+// thread's freeze timer fires, Beats::Note). What it needs from the app is passed in, so tests drive it with a fake
+// clock. Any wake may come early or for nothing (a timer that fired while it was already checking, a start): a Tick
+// reads the main thread afresh each time.
 class Watcher {
  public:
   static constexpr uint64_t kPark = UINT64_MAX;
 
   Beats* beats = nullptr;
   Budget budget;
-  uint64_t period = 0;       // between checks while the main thread sleeps, or in a handled gap (100 ms)
-  uint64_t park_after = 0;   // the main thread asleep this long: park (100 ms)
+  uint64_t period = 0;       // between checks in a handled gap or a nested run loop, and after a freeze (100 ms)
   uint64_t fast_gap = 0;     // between samples for the first `fast_for` (20 ms, 1 s)
   uint64_t fast_for = 0;
   uint64_t slow_gap = 0;     // after that (250 ms), up to `sample_for` (30 s)
@@ -558,7 +566,6 @@ class Watcher {
 
   void Configure(const Clock& clock) {
     period = clock.Ticks(100);
-    park_after = clock.Ticks(100);
     fast_gap = clock.Ticks(20);
     fast_for = clock.Ticks(1000);
     slow_gap = clock.Ticks(250);
@@ -588,7 +595,8 @@ class Watcher {
   uint64_t not_recorded_total() const { return not_recorded_total_; }
   uint64_t nested_waits() const { return nested_waits_; }
   bool sampling() const { return state_ == kSampling; }
-  // The next wait must be on time (a freeze's check, or sampling): the thread waits at a higher QoS, with less timer slack.
+  // The next wait must be on time (a freeze's check, parked on the freeze timer, or sampling): the thread waits at a
+  // higher QoS, with less timer slack.
   bool urgent() const { return urgent_ || state_ == kSampling; }
 
  private:
@@ -596,14 +604,10 @@ class Watcher {
 
   uint64_t Watching(uint64_t now) {
     const Beats::View v = beats->Read();
-    if (!v.seq) {
-      return period;
-    }
-    if (v.asleep) {
-      if (now > v.at && now - v.at >= park_after) {
-        return Park(v);
-      }
-      return period;
+    // Asleep (or no checkpoint yet): park at once. The main thread's next wake arms the freeze timer whatever the
+    // watcher read, so a wake between this read and the park still wakes it if it lasts `threshold`.
+    if (!v.seq || v.asleep) {
+      return Park();
     }
     if (v.seq == handled_seq_) {
       return period;
@@ -647,14 +651,9 @@ class Watcher {
     return Sampling(now);
   }
 
-  uint64_t Park(const Beats::View& v) {
-    beats->parked.store(true, std::memory_order_seq_cst);
-    const Beats::View w = beats->Read();
-    if (w.seq != v.seq || !w.asleep) {
-      beats->parked.store(false, std::memory_order_seq_cst);
-      return period;
-    }
+  uint64_t Park() {
     ++parks_;
+    urgent_ = true;  // the timer that ends it is a freeze's check
     return kPark;
   }
 

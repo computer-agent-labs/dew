@@ -1,5 +1,7 @@
 // The main-thread freeze recorder (Sources/DewEngine/Internal/DewMainFreeze.h), driven with a fake clock: the main
-// thread's checkpoints and input on one timeline, the watcher's ticks on the delays it asks for.
+// thread's checkpoints and input on one timeline, the watcher's ticks on the delays it asks for, and the main thread's
+// one-shot freeze timer (armed on waking, cancelled going to sleep) as the kernel runs it in DewMainFreeze.mm: it wakes
+// the watcher when it fires, parked or mid-wait.
 #import <XCTest/XCTest.h>
 
 #include <mach/mach_time.h>
@@ -68,6 +70,7 @@ class Sim {
   int samples_taken = 0;
   uint64_t now = 0;
   bool parked = false;
+  int timer_fires = 0;  // the freeze timer waking the watcher
 
   Sim() {
     beats.Configure(clock);
@@ -90,7 +93,20 @@ class Sim {
 
   void Main(double ms, std::function<void()> fn) { timeline_.push_back({T(ms), std::move(fn)}); }
   void Checkpoint(double ms, int cp) {
-    Main(ms, [this, ms, cp] { woke_ |= beats.Note(cp, T(ms)); });
+    Main(ms, [this, ms, cp] { Note(cp, T(ms)); });
+  }
+  // A checkpoint at `at`, and what DewMainFreeze.mm does with the freeze timer.
+  void Note(int cp, uint64_t at) {
+    switch (beats.Note(cp, at)) {
+      case kFreezeTimerArm:
+        timer_ = at + beats.threshold();
+        break;
+      case kFreezeTimerCancel:
+        timer_ = kNone;
+        break;
+      default:
+        break;
+    }
   }
   void Input(double ms, int kind, double made_ms) {
     Main(ms, [this, ms, kind, made_ms] { beats.NoteInput(kind, T(made_ms), T(ms)); });
@@ -103,31 +119,26 @@ class Sim {
   }
 
   void RunUntil(double ms) {
-    std::stable_sort(timeline_.begin(), timeline_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(timeline_.begin() + next_main_, timeline_.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
     const uint64_t end = T(ms);
     for (;;) {
-      if (parked) {
-        if (next_main_ >= timeline_.size() || timeline_[next_main_].first > end) {
-          break;
-        }
+      // The watcher's next wake: the end of its own wait (none while parked) or the freeze timer, the earlier.
+      const uint64_t wake = std::min(parked ? kNone : next_tick_, timer_);
+      // The main thread's events up to it first (going to sleep at the timer's time cancels it).
+      if (next_main_ < timeline_.size() && timeline_[next_main_].first <= std::min(wake, end)) {
         RunMain();
-        if (woke_) {
-          woke_ = false;
-          parked = false;
-          next_tick_ = now;
-        }
         continue;
       }
-      if (next_tick_ > end) {
-        while (next_main_ < timeline_.size() && timeline_[next_main_].first <= end) {
-          RunMain();
-        }
+      if (wake > end) {
         break;
       }
-      while (next_main_ < timeline_.size() && timeline_[next_main_].first <= next_tick_) {
-        RunMain();
+      now = std::max(now, wake);
+      if (wake == timer_) {
+        timer_ = kNone;  // one-shot
+        ++timer_fires;
       }
-      now = next_tick_;
+      parked = false;
       const uint64_t wait = watcher.Tick(now);
       if (wait == Watcher::kPark) {
         parked = true;
@@ -144,10 +155,11 @@ class Sim {
     ++next_main_;
   }
 
+  static constexpr uint64_t kNone = UINT64_MAX;
   std::vector<std::pair<uint64_t, std::function<void()>>> timeline_;
   size_t next_main_ = 0;
   uint64_t next_tick_ = 0;
-  bool woke_ = false;
+  uint64_t timer_ = kNone;  // when the freeze timer fires, if armed
 };
 
 }  // namespace
@@ -249,35 +261,73 @@ class Sim {
   XCTAssertTrue(Contains(RecordLines(last, sim.clock, FakeNames()), "not recorded since the last record"));
 }
 
-// Asleep for 100 ms, the watcher parks; the main thread's next wake wakes it (once), and it watches again.
+// The watcher parks as soon as the main thread sleeps; only the freeze timer (a wake that lasts 250 ms) wakes it, and
+// it parks again once the main thread sleeps after the freeze.
 - (void)testTheWatcherParksWhileTheMainThreadSleeps {
   Sim sim;
   sim.Busy(1000, 1010);
   sim.Busy(60000, 60400);  // a freeze right after a long sleep
   sim.RunUntil(61000);
-  XCTAssertEqual(sim.watcher.parks(), 2u, "parks during the idle gap before 60 s and again after the freeze ends");
-  XCTAssertLessThan(sim.watcher.ticks(), 40u, "checks briefly before parking, then the freeze's; none while parked");
+  XCTAssertEqual(sim.watcher.parks(), 2u, "parked from the start, and again after the freeze ends");
+  XCTAssertEqual(sim.timer_fires, 1, "the freeze's wake only");
+  XCTAssertLessThan(sim.watcher.ticks(), 30u, "the freeze's checks and samples; none while parked");
   XCTAssertEqual(sim.records.size(), 1u, "and the freeze after waking is still caught");
+  XCTAssertTrue(sim.parked);
 
-  // Short idle sleeps (< 100 ms) keep watching without parking; once idle for >= 100 ms, it parks cleanly.
-  Sim shortIdle;
-  shortIdle.Busy(1000, 1010);
-  shortIdle.Busy(1050, 1060);
-  shortIdle.RunUntil(1080);
-  XCTAssertEqual(shortIdle.watcher.parks(), 0u, "40 ms sleep does not park");
-  shortIdle.RunUntil(1500);
-  XCTAssertEqual(shortIdle.watcher.parks(), 1u, "idle past 100 ms parks");
-
+  // The timer: armed on waking, kept through the wake's passes, cancelled going to sleep.
   Beats b;
   b.Configure(Clock());
-  b.Note(kAfterWaiting, T(1));
-  b.Note(kBeforeWaiting, T(2));
-  b.parked.store(true);
-  XCTAssertTrue(b.Note(kAfterWaiting, T(3)), "waking wakes a parked watcher");
-  XCTAssertFalse(b.parked.load());
-  XCTAssertFalse(b.Note(kBeforeTimers, T(4)));
-  b.Note(kBeforeWaiting, T(5));
-  XCTAssertFalse(b.Note(kAfterWaiting, T(6)), "not parked: nothing to wake");
+  XCTAssertEqual(b.Note(kAfterWaiting, T(1)), kFreezeTimerArm, "the first checkpoint: awake");
+  XCTAssertEqual(b.Note(kBeforeTimers, T(2)), kFreezeTimerKeep);
+  XCTAssertEqual(b.Note(kBeforeWaiting, T(3)), kFreezeTimerCancel);
+  XCTAssertEqual(b.Note(kBeforeWaiting, T(4)), kFreezeTimerKeep, "already asleep");
+  XCTAssertEqual(b.Note(kAfterWaiting, T(300)), kFreezeTimerArm, "waking arms it again");
+  XCTAssertEqual(b.Note(kExit, T(301)), kFreezeTimerKeep);
+  XCTAssertEqual(b.Note(kEntry, T(302)), kFreezeTimerKeep, "a nested run loop's entry while awake");
+  XCTAssertEqual(b.Note(kBeforeWaiting, T(303)), kFreezeTimerCancel);
+}
+
+// Idle: Chromium's timers wake the main thread every 300 ms for a few ms. None of those wakes reaches the watcher (no
+// tick, no timer fire) in a minute of them; nor does one just under the threshold. A real hold among them is still
+// caught on time, sampled and recorded once, and the watcher parks again for the short wakes after it.
+- (void)testShortIdleWakesNeverWakeTheWatcher {
+  Sim sim;
+  sim.Busy(1000, 1004);
+  sim.RunUntil(1100);
+  XCTAssertTrue(sim.parked);
+  const uint64_t ticks = sim.watcher.ticks();
+  const uint64_t parks = sim.watcher.parks();
+  for (int i = 1; i <= 200; ++i) {  // 60 s
+    sim.Busy(1000 + i * 300, 1000 + i * 300 + 5);
+  }
+  const double near = 1000 + 202 * 300;
+  sim.Busy(near, near + 249);  // a wake 1 ms under the threshold
+  sim.RunUntil(near + 600);
+  XCTAssertEqual(sim.watcher.ticks() - ticks, 0u, "no watcher wake in a minute of short wakes");
+  XCTAssertEqual(sim.watcher.parks(), parks);
+  XCTAssertEqual(sim.timer_fires, 0);
+  XCTAssertEqual(sim.samples_taken, 0);
+  XCTAssertTrue(sim.records.empty());
+
+  const double hold = near + 1000;
+  sim.Busy(hold, hold + 400);
+  for (int i = 1; i <= 10; ++i) {
+    sim.Busy(hold + 400 + i * 300, hold + 400 + i * 300 + 5);
+  }
+  sim.RunUntil(hold + 1000);
+  XCTAssertEqual(sim.timer_fires, 1);
+  XCTAssertEqual(sim.records.size(), 1u);
+  if (!sim.records.empty()) {
+    const Record& r = sim.records[0];
+    XCTAssertEqual(r.length, T(hold + 400) - T(hold + 0.1));
+    XCTAssertEqual(r.detected, T(hold + 0.1) + T(250), "seen as it turned 250 ms long");
+    XCTAssertFalse(r.samples.empty());
+  }
+  XCTAssertEqual(sim.watcher.parks(), parks + 1, "parked again after it");
+  const uint64_t after = sim.watcher.ticks();
+  sim.RunUntil(hold + 4000);
+  XCTAssertEqual(sim.watcher.ticks(), after, "and the short wakes after it don't wake it either");
+  XCTAssertEqual(sim.timer_fires, 1);
 }
 
 // Asleep in a run loop whose mode the observers aren't in (a private one): no checkpoints, but not a freeze.
@@ -322,7 +372,7 @@ class Sim {
   seen.Checkpoint(1000, kAfterWaiting);
   seen.Checkpoint(1001, kBeforeTimers);
   seen.watcher.loop_waiting = [&seen] {
-    seen.beats.Note(kBeforeWaiting, seen.now);
+    seen.Note(kBeforeWaiting, seen.now);
     return true;
   };
   seen.RunUntil(3000);
@@ -337,7 +387,7 @@ class Sim {
     if (++looks < 4) {
       return false;
     }
-    sampling.beats.Note(kBeforeWaiting, sampling.now);
+    sampling.Note(kBeforeWaiting, sampling.now);
     return true;
   };
   sampling.RunUntil(3000);
@@ -355,7 +405,7 @@ class Sim {
     ++sim.samples_taken;
     *s = MakeSample(sim.stack);
     if (sim.samples_taken == 3) {
-      sim.beats.Note(kBeforeWaiting, sim.now);  // it ended while the third was taken
+      sim.Note(kBeforeWaiting, sim.now);  // it ended while the third was taken
     }
     return true;
   };

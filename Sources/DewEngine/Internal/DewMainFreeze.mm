@@ -2,9 +2,12 @@
 //
 // Main-thread cost: per run-loop checkpoint (entry, exit, each pass, waking: the pump heartbeat's observer; going to
 // sleep: one observer of its own, last of all) one clock read and a few relaxed atomic stores; per input event one clock
-// read and a few more. Nothing allocates, locks or logs there. The watcher thread wakes every 100 ms while the main
-// thread is awake and parks after it has slept 1 s; the main thread wakes it with one semaphore signal. Only during a
-// freeze does it suspend the main thread for a stack sample (a few microseconds each).
+// read and a few more; per wake two kevent calls (arm the one-shot freeze timer on waking, cancel it going to sleep).
+// Nothing allocates in user space, locks or logs there. The watcher thread blocks on the same kqueue with no timeout
+// whenever the main thread sleeps: a wake shorter than the threshold costs it nothing (no thread wake, no timer of its
+// own). Only a wake that lasts the threshold fires the timer; then the watcher checks at most once a threshold while
+// the main thread stays awake. Only during a freeze does it suspend the main thread for a stack sample (a few
+// microseconds each). DEW_NO_MAIN_FREEZE=1 leaves the recorder out (no observer, no timer, no thread), for an A/B.
 #import "DewInternal.h"
 #import "DewMainFreeze.h"
 #import "DewMainFreezeInput.h"
@@ -12,6 +15,8 @@
 #include <mach/mach_time.h>
 #include <os/lock.h>
 #include <pthread.h>
+#include <string.h>
+#include <sys/event.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -43,7 +48,13 @@ std::atomic<double> g_installed_at{0};  // CFAbsoluteTime: the counts are from t
 
 CFRunLoopRef g_main_loop = nullptr;
 CFRunLoopObserverRef g_sleep_observer = nullptr;
-dispatch_semaphore_t g_wake = nullptr;
+// The watcher waits here: the main thread's one-shot freeze timer (kFreezeTimerIdent) and explicit wakes (kWakeIdent:
+// start, a budget reset). One kqueue, so a timer that fires while the watcher is mid-check is taken by its next wait,
+// and one cancelled by the main thread going to sleep is gone with it (EV_DELETE drops a pending event too).
+int g_kq = -1;
+constexpr uintptr_t kFreezeTimerIdent = 1;
+constexpr uintptr_t kWakeIdent = 2;
+int64_t g_threshold_ns = 0;
 // Writes each finished record (symbol names, the log line, the handler): the watcher goes back to watching at once.
 dispatch_queue_t g_emit_queue = nullptr;
 pthread_t g_thread = nullptr;
@@ -55,6 +66,42 @@ void (^g_handler)(NSDictionary*) = nil;
 
 uint64_t NowTicks() {
   return mach_absolute_time();
+}
+
+// Main thread. Armed relative to now (after the checkpoint's clock read), so it never fires before the watcher's due
+// time; NOTE_CRITICAL: little coalescing, as a freeze's check must be on time, and it only fires on a real 250 ms wake.
+void ArmFreezeTimer() {
+  struct kevent ev;
+  EV_SET(&ev, kFreezeTimerIdent, EVFILT_TIMER, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_NSECONDS | NOTE_CRITICAL,
+         g_threshold_ns, nullptr);
+  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
+}
+
+// Main thread. ENOENT when it already fired and the watcher took it: nothing to cancel.
+void CancelFreezeTimer() {
+  struct kevent ev;
+  EV_SET(&ev, kFreezeTimerIdent, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
+}
+
+void WakeWatcher() {
+  if (g_kq < 0) {
+    return;
+  }
+  struct kevent ev;
+  EV_SET(&ev, kWakeIdent, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
+  kevent(g_kq, &ev, 1, nullptr, 0, nullptr);
+}
+
+// The watcher thread: until the freeze timer fires, a wake, or `wait_ns` (< 0: no timeout).
+void WaitForWatcher(int64_t wait_ns) {
+  struct kevent out[2];
+  if (wait_ns < 0) {
+    kevent(g_kq, nullptr, 0, out, 2, nullptr);
+    return;
+  }
+  const struct timespec timeout = {(time_t)(wait_ns / 1000000000), (long)(wait_ns % 1000000000)};
+  kevent(g_kq, nullptr, 0, out, 2, &timeout);
 }
 
 mainfreeze::Clock MakeClock() {
@@ -311,16 +358,17 @@ void* WatcherMain(void*) {
     g_parks.store(watcher.parks(), std::memory_order_relaxed);
     g_not_recorded.store(watcher.not_recorded_total(), std::memory_order_relaxed);
     g_nested_waits.store(watcher.nested_waits(), std::memory_order_relaxed);
-    // On time while a freeze is due or being sampled (utility QoS gets the most timer slack: on a loaded Mac a 20 ms
-    // wait ran 50 ms and more); utility otherwise.
+    // On time while a freeze is due, parked on its timer, or being sampled (utility QoS gets the most timer slack and
+    // the slowest wake: on a loaded Mac a 20 ms wait ran 50 ms and more); utility otherwise. A parked thread costs
+    // nothing at any QoS.
     if (watcher.urgent() != urgent) {
       urgent = watcher.urgent();
       pthread_set_qos_class_self_np(urgent ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_UTILITY, 0);
     }
     if (wait == Watcher::kPark) {
-      dispatch_semaphore_wait(g_wake, DISPATCH_TIME_FOREVER);
+      WaitForWatcher(-1);
     } else if (wait > 0) {
-      dispatch_semaphore_wait(g_wake, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((double)wait * g_clock.ns_per_tick)));
+      WaitForWatcher((int64_t)((double)wait * g_clock.ns_per_tick));
     }
   }
   return nullptr;
@@ -329,14 +377,27 @@ void* WatcherMain(void*) {
 }  // namespace
 
 void MainFreezeInstall(CFRunLoopRef main_loop) {
-  if (g_installed.exchange(true)) {
+  static bool tried = false;
+  if (tried) {
     return;
   }
+  tried = true;
+  const char* off = getenv("DEW_NO_MAIN_FREEZE");
+  if (off && strcmp(off, "1") == 0) {
+    return;  // the A/B: no observer, timer or thread; stats say installed: false
+  }
+  g_kq = kqueue();
+  if (g_kq < 0) {
+    return;
+  }
+  struct kevent wake;
+  EV_SET(&wake, kWakeIdent, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);
+  kevent(g_kq, &wake, 1, nullptr, 0, nullptr);
   g_installed_at.store(CFAbsoluteTimeGetCurrent());
   g_main_loop = main_loop;
   g_clock = MakeClock();
   g_beats.Configure(g_clock);
-  g_wake = dispatch_semaphore_create(0);
+  g_threshold_ns = (int64_t)(g_clock.Ms(g_beats.threshold()) * 1e6);
   g_emit_queue = dispatch_queue_create("DewEngine.MainFreeze.emit",
                                        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
   // When the process started, for the record's "up".
@@ -359,6 +420,7 @@ void MainFreezeInstall(CFRunLoopRef main_loop) {
                                                           MainFreezeCheckpoint(activity);
                                                         });
   CFRunLoopAddObserver(main_loop, g_sleep_observer, kCFRunLoopCommonModes);
+  g_installed.store(true);
 }
 
 void MainFreezeStart() {
@@ -373,20 +435,27 @@ void MainFreezeStart() {
     pthread_create(&g_thread, &attr, WatcherMain, nullptr);
     pthread_attr_destroy(&attr);
   }
-  dispatch_semaphore_signal(g_wake);
+  WakeWatcher();
 }
 
 void MainFreezeStop() {
-  g_running.store(false);  // the watcher parks at its next check
+  g_running.store(false);  // the watcher parks at its next wake (a freeze timer meanwhile wakes it to park again)
 }
 
 void MainFreezeCheckpoint(CFRunLoopActivity activity) {
   const int cp = CheckpointFor(activity);
-  if (cp == mainfreeze::kNoCheckpoint) {
+  if (cp == mainfreeze::kNoCheckpoint || !g_installed.load(std::memory_order_relaxed)) {
     return;
   }
-  if (g_beats.Note(cp, NowTicks())) {
-    dispatch_semaphore_signal(g_wake);
+  switch (g_beats.Note(cp, NowTicks())) {
+    case mainfreeze::kFreezeTimerArm:
+      ArmFreezeTimer();
+      break;
+    case mainfreeze::kFreezeTimerCancel:
+      CancelFreezeTimer();
+      break;
+    default:
+      break;
   }
 }
 
@@ -399,9 +468,7 @@ void MainFreezeSetHandler(void (^handler)(NSDictionary*)) {
 
 void MainFreezeResetBudgetForTesting() {
   g_reset_budget.store(true);
-  if (g_wake) {
-    dispatch_semaphore_signal(g_wake);
-  }
+  WakeWatcher();
 }
 
 NSDictionary* MainFreezeStats() {

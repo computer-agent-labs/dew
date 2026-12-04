@@ -634,4 +634,34 @@ constexpr double kLateMs = 25;
   XCTAssertEqualWithAccuracy(PumpTimerDelayMs(d, 100.0), 0.0, 1e-6);
 }
 
+// The timer's tolerance, so a long wait can share its wake with others: none under 50 ms (the busy bound, short
+// Chromium delays); 10% above, at most 8 ms for Chromium's deadline; a fallback's never reaching past Chromium's later
+// deadline. Set on the real timer with each new fire date.
+- (void)testTheTimersToleranceLetsOnlyLongWaitsCoalesce {
+  XCTAssertEqual(PumpTimerToleranceMs((double)kPumpBusyBoundMs, kPumpTimerFallback), 0);
+  XCTAssertEqual(PumpTimerToleranceMs(49.9, kPumpTimerChromium), 0);
+  XCTAssertEqual(PumpTimerToleranceMs(kPumpNoDeadline, kPumpTimerFallback), 0);
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceMs(50, kPumpTimerChromium), 5, 1e-9);
+  XCTAssertEqual(PumpTimerToleranceMs(1000, kPumpTimerChromium), 8);
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceMs(250, kPumpTimerFallback), 25, 1e-9);
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceMs(60000, kPumpTimerFallback), 6000, 1e-9);
+  PumpDeadlines d;
+  XCTAssertEqual(PumpTimerToleranceMs(d, 0), 0, "nothing armed");
+  d.fallback = 60000;
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceMs(d, 0), 6000, 1e-9, "the rest watchdog alone");
+  d.chromium = 60100;
+  XCTAssertEqualWithAccuracy(PumpTimerToleranceMs(d, 0), 100, 1e-9, "the fallback's stops at Chromium's later deadline");
+  d.chromium = 1000;
+  XCTAssertEqual(PumpTimerToleranceMs(d, 0), 8, "Chromium's deadline first");
+  XCTAssertEqual(PumpTimerToleranceMs(d, 2000), 0, "a passed deadline fires at once");
+
+  LoopPump p(kPumpIdleBound0022Ms);
+  p.Turn();  // at rest: the 60 s watchdog
+  XCTAssertEqualWithAccuracy(CFRunLoopTimerGetTolerance(p.cf), 6.0, 0.01);
+  p.timer.ScheduleChromium(PumpClockMs(), 1000);
+  XCTAssertEqualWithAccuracy(CFRunLoopTimerGetTolerance(p.cf), 0.008, 1e-6);
+  p.timer.ArmFallback(PumpClockMs(), 0, false, false);  // busy: 33 ms, on time
+  XCTAssertEqual(CFRunLoopTimerGetTolerance(p.cf), 0);
+}
+
 @end

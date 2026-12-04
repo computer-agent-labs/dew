@@ -122,6 +122,36 @@ inline double PumpTimerDelayMs(const PumpDeadlines& d, double now_ms) {
   return std::max(0.0, at - now_ms);
 }
 
+// The timer's tolerance (how late the run loop may fire it, so the wake can share one with others): none under 50 ms
+// (the busy bound, short Chromium delays, frame-paced work), else 10% of the delay, at most 8 ms for Chromium's own
+// deadline (a page's timer) and uncapped for the fallback (the rest watchdog: 6 s on its 60 s). Browser-UI thread only:
+// Chromium's own AlignWakeUps / TimerSlackMac stay off for page and GPU jitter (DewEngineCore.mm).
+enum PumpTimerKind : int { kPumpTimerChromium = 0, kPumpTimerFallback };
+constexpr double kPumpToleranceFloorMs = 50;
+constexpr double kPumpChromiumToleranceCapMs = 8;
+
+inline double PumpTimerToleranceMs(double delay_ms, PumpTimerKind kind) {
+  if (!(delay_ms >= kPumpToleranceFloorMs) || delay_ms == kPumpNoDeadline) {
+    return 0;
+  }
+  const double tenth = delay_ms * 0.1;
+  return kind == kPumpTimerChromium ? std::min(kPumpChromiumToleranceCapMs, tenth) : tenth;
+}
+
+// The tolerance for the timer as PumpTimerDelayMs sets it from `now_ms`: by whose deadline it fires for, and a
+// fallback's never reaching past Chromium's later deadline (Chromium's stays no later than its own tolerance).
+inline double PumpTimerToleranceMs(const PumpDeadlines& d, double now_ms) {
+  const double delay = PumpTimerDelayMs(d, now_ms);
+  if (delay == kPumpNoDeadline) {
+    return 0;
+  }
+  if (d.chromium <= d.fallback) {
+    return PumpTimerToleranceMs(delay, kPumpTimerChromium);
+  }
+  const double tolerance = PumpTimerToleranceMs(delay, kPumpTimerFallback);
+  return d.chromium == kPumpNoDeadline ? tolerance : std::min(tolerance, d.chromium - d.fallback);
+}
+
 // A watchdog (fallback) turn, by what it found (pumpStats `watchdogTurns`).
 enum PumpWatchdogTurn : int {
   kPumpWatchdogEmpty = 0,         // found nothing to do
