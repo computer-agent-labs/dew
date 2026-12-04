@@ -13,12 +13,12 @@ import CoreGraphics
 /// hidden too: the sidebar stays mounted and hiding moves it past the window's edge (`SidebarContainer`), so one move
 /// carries everything in it.
 ///
-/// The top bar strip (y = shift … shift + 48) is always laid out: hiding the top bar (auto-hide / focus mode) only
-/// fades out its URL row and lets the page start at the top margin. The left segment (stoplights, sidebar toggle,
-/// clean-up, Lazy Search) stays over a visible sidebar, which keeps starting below the strip; with the sidebar hidden
-/// too, the page hole masks it out, so nothing shows until the top-edge reveal.
+/// The top bar strip (y = shift … shift + `topBarHeight`) is always laid out: hiding the top bar (auto-hide / focus
+/// mode) only fades out its URL row and lets the page start at the top margin. The left segment (stoplights, sidebar
+/// toggle, clean-up, Lazy Search) stays over a visible sidebar, which keeps starting below the strip; with the sidebar
+/// hidden too, the page hole masks it out, so nothing shows until the top-edge reveal.
 ///
-/// Unified top bar: while
+/// Unified top bar (the URL row doesn't sit on the frame): while
 /// the top bar shows, each "card" is its page hole plus a toolbar band above it, starting at the top margin. The URL
 /// row sits on the main card's band, coloured like the page's top, so the bar and the page read as one piece.
 public struct ShellGeometry: Equatable, Sendable {

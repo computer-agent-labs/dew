@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// The top bar (TopBar/TopBarView.swift, in AppKit): 48 pt, its 30 pt row centred on the cards' band below the top
-/// margin. The left segment (stoplights, sidebar toggle, Ask Dew and Lazy Search) heads a docked sidebar on the frame, or sits on the
+/// The top bar (TopBar/TopBarView.swift, in AppKit): 46 pt, its 30 pt row on the cards' band 3 pt under the top margin
+/// and 5 pt above the page (`rowTop`). The left segment (stoplights, sidebar toggle, Ask Dew and Lazy Search) heads a docked sidebar on the frame, or sits on the
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
