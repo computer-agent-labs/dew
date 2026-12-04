@@ -1,9 +1,11 @@
 import AppKit
 import DewCore
+import Quartz
 
-/// A dialog's wrapping label (`WrappingLabel`) at `size(base)`, following Text size.
+/// A dialog's wrapping label (`WrappingLabel`) at `size(base)`, following Text size (the report sheet's and thread's, and
+/// their pictures' strip).
 @MainActor
-private func reportLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> WrappingLabel {
+func reportLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> WrappingLabel {
   let label = WrappingLabel(text, font: DewType.font(base, weight: weight), color: color)
   DewType.track(label, base, weight: weight)
   return label
@@ -52,6 +54,16 @@ final class ReportSheet: NSView {
   private var error: String?
   private var observation: StateObservation?
   private var monitor: Any?
+  /// The person's screenshots and recordings (`ReportMediaStrip`, under the text), and how much of them has gone while
+  /// Send uploads them.
+  private let media = ReportMediaDraft()
+  private var mediaStrip: ReportMediaStrip!
+  private var dropOutline: ReportDropOutline!
+  private var uploaded: Double?
+  /// The send while it uploads the pictures and recordings: Cancel then stops it, and no report is made.
+  private var sendTask: Task<Void, Never>?
+  /// Cancel (or esc) was pressed: a send under way stops while its pictures and recordings upload.
+  private var stopping = false
   var room: ReportSheetRoom? { didSet { if room != oldValue { dialog.maxHeight = room?.maxHeight; needsLayout = true } } }
 
   // The parts.
@@ -73,7 +85,9 @@ final class ReportSheet: NSView {
   private var length: Int { DewReportLimits.length(trimmed) }
   private var selection: (bytes: Int, count: Int) { isProblem ? bundle.selection(crash: crash, includeCrash: includeCrash) : (0, 0) }
   private var tooMuch: Bool { selection.bytes > DewReportLimits.attachments || selection.count > DewReportLimits.attachmentCount }
-  private var canSend: Bool { signedIn && !sending && !trimmed.isEmpty && length <= DewReportLimits.text && !bundle.capturingSlow && !tooMuch }
+  private var canSend: Bool {
+    signedIn && !sending && !trimmed.isEmpty && length <= DewReportLimits.text && !bundle.capturingSlow && !tooMuch && media.preparing == 0
+  }
 
   init(env: CommandEnvironment, app: AppState, request: ReportRequest) {
     self.env = env
@@ -96,12 +110,28 @@ final class ReportSheet: NSView {
                                                                               shortcutEnabled: false) { [weak env] in
       if let backend = env?.backend { backend.askToSignIn(for: nil) } else { env?.modals.present(.signIn) }
     })
-    cancel = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
+    cancel = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") {
+      [weak self, weak env] in
+      self?.stopping = true
       env?.modals.dismiss()
     })
     AccessibilityFixes.setIdentifier("report.tooMuch", on: tooMuchLabel)
     AccessibilityFixes.setIdentifier("report.error", on: errorLabel)
-    for view in [editor, sent, tooMuchLabel, errorLabel, signInNote, send!, signIn!, cancel!] as [NSView] { body.addSubview(view) }
+    mediaStrip = ReportMediaStrip(app: app, draft: media, addLink: true, id: "report.media")
+    media.changed = { [weak self] in
+      self?.mediaStrip.show()
+      self?.refresh(rows: false)
+    }
+    // A paste of pictures or files in the text adds them (words paste as words).
+    editor.pastePictures = { [weak self] pasteboard in
+      guard let self, ReportMediaDraft.accepts(pasteboard) else { return false }
+      self.media.add(pasteboard)
+      return true
+    }
+    for view in [editor, mediaStrip!, sent, tooMuchLabel, errorLabel, signInNote, send!, signIn!, cancel!] as [NSView] { body.addSubview(view) }
+    dropOutline = ReportDropOutline(host: self, app: app)
+    dropOutline.draft = media
+    editor.dropTarget = self
     sent.sheet = self
     load()
     observation = StateObservation(read: { [weak self] in
@@ -124,6 +154,8 @@ final class ReportSheet: NSView {
       _ = self.bundle.payloadFiles.count
       _ = self.bundle.crashFile
     }, changed: { [weak self] _ in self?.refresh() })
+    // What a failed send kept for Try again (or, opened another way meanwhile, still kept): its pictures and recordings.
+    media.adopt(ReportRetry.take(request.kind.rawValue, store: backend?.reports).media)
     refresh()
   }
 
@@ -145,7 +177,26 @@ final class ReportSheet: NSView {
   override func layout() {
     super.layout()
     dialog.frame = bounds
+    dropOutline.place(bounds)
   }
+
+  // MARK: A drop of pictures or movies anywhere on the sheet
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { dropOutline.entered(sender) }
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { dropOutline.updated(sender) }
+  override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropOutline.exited() }
+  // Pointer action: report-attach-drop
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { dropOutline.perform(sender, into: media) }
+  /// The drop outline, as a drag over the sheet shows it (E2E captures).
+  var dropOutlineShown: Bool {
+    get { dropOutline.shown }
+    set { dropOutline.shown = newValue }
+  }
+
+  // Quick Look on a chip's picture or recording (`ReportMediaDraft.show`).
+  override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { media.previewing }
+  override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { media.beginPreview(panel) }
+  override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { media.endPreview(panel) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -153,6 +204,11 @@ final class ReportSheet: NSView {
     monitor = nil
     guard let window else {
       Self.removePreview()
+      // Cancelled while the pictures and recordings upload: the send stops there, and no report is made. (Once they're
+      // up, the report goes, as one without them does.) Taken away by another modal, it goes on and says how it went;
+      // its copies go once it's done.
+      if stopping, (uploaded ?? 1) < 1 { sendTask?.cancel() }
+      if !sending { media.close() }
       return
     }
     // The text field has the keys: ⌘↩ sends, esc cancels.
@@ -163,6 +219,7 @@ final class ReportSheet: NSView {
         return nil
       }
       if event.matches(keyCapTokens: ["esc"]) {
+        self.stopping = true
         self.env.modals.dismiss()
         return nil
       }
@@ -238,8 +295,10 @@ final class ReportSheet: NSView {
     tooMuchLabel.isHidden = !tooMuch
     errorLabel.stringValue = error ?? ""
     errorLabel.isHidden = error == nil
-    // "Reading Dew's log…" while Send waits for it, "Sending…" while it goes (the button's title).
+    // "Reading Dew's log…" while Send waits for it, "Sending…" while it goes (the button's title, the same all the way, so
+    // nothing beside it moves). How much of the pictures and recordings has gone is the strip's bar (design rule K26).
     let title = waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send"
+    mediaStrip?.progress = sending ? uploaded.flatMap { $0 < 1 ? $0 : nil } : nil
     if send.accessibilityLabel() != title {
       let old = send!
       send = makeSend(title: title)
@@ -355,27 +414,53 @@ final class ReportSheet: NSView {
     let env = self.env
     let fromNote = request.fromCrashNote
     let modalID = env.modals.modalID
-    Task { [weak self] in
+    let media = self.media.items
+    uploaded = media.isEmpty ? nil : 0
+    self.media.locked = true
+    // Held until it's done: a send goes on when another modal takes the sheet away.
+    sendTask = Task { [self] in
+      defer {
+        sending = false
+        uploaded = nil
+        self.media.locked = false
+        if window == nil { self.media.close() } else { refresh(rows: false) }
+      }
       if waits {
         await bundle.waitForLog()
-        self?.waitingForLog = false
-        // Closed (or another modal opened) while waiting: nothing goes.
-        guard env.modals.modalID == modalID, let self else { self?.sending = false; self?.refresh(rows: false); return }
-        self.refresh(rows: false)
+        waitingForLog = false
+        // Cancelled while waiting: nothing goes.
+        guard !stopping else { return }
+        refresh(rows: false)
       }
-      guard let self else { return }
       let submission = DewReportSubmission(kind: self.request.kind, text: self.trimmed, app: self.details.app, mac: self.details.mac,
                                            attachments: self.isProblem ? bundle.attachments(crash: self.crash, includeCrash: self.includeCrash) : [])
       do {
-        let report = try await backend.reports.send(submission)
+        let report = try await backend.reports.send(submission, media: media) { [weak self] part in
+          // Whole percents only: the button's title changes with them.
+          guard let self, let shown = self.uploaded, (part * 100).rounded(.down) != (shown * 100).rounded(.down) else { return }
+          self.uploaded = part
+          self.refresh(rows: false)
+        }
+        self.media.clear()
         if fromNote { (env.context as? AppState)?.crashNoteReported() }
         // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
         if env.modals.modalID == modalID { env.modals.dismiss() }
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
+      } catch is CancellationError {
+        // Cancelled.
       } catch {
-        self.sending = false
-        self.error = DewAPIError.from(error).errorDescription
-        self.refresh(rows: false)
+        // Cancelled while an upload URL was asked for: that comes back as a transport error, not a CancellationError.
+        if stopping || Task.isCancelled { return }
+        let message = DewAPIError.from(error).errorDescription
+        // The sheet went meanwhile: what went wrong shows where the person is.
+        if window == nil {
+          // Try again opens it again, its words (`drafts`) and its pictures and recordings with it.
+          let request = self.request
+          ReportRetry.offer(env: env, title: "\(request.kind == .idea ? "Idea" : "Report") not sent", message: ReportRetry.words(error), key: request.kind.rawValue,
+                            media: self.media.handOver()) { env.modals.present(.report(request)) }
+        } else {
+          self.error = message
+        }
       }
     }
   }
@@ -434,7 +519,7 @@ final class ReportSheet: NSView {
 
     private func plan(_ s: ReportSheet, width: CGFloat, available: CGFloat) -> (editor: CGFloat, sent: CGFloat, total: CGFloat) {
       let fixed = parts(s).reduce(CGFloat(0)) { $0 + ($1 as! WrappingLabel).height(for: width, available: .greatestFiniteMagnitude) + 16 }
-        + PromptCard.ActionButton.height
+        + PromptCard.ActionButton.height + s.mediaStrip.height(for: width, available: .greatestFiniteMagnitude) + 16
       let rows = s.sent.rowsHeight(width: width)
       let sentMin = min(rows, SentScroll.least)
       let editor = min(130, max(80, available - fixed - 16 - sentMin - 16))
@@ -450,6 +535,9 @@ final class ReportSheet: NSView {
       var y: CGFloat = 0
       s.editor.frame = CGRect(x: 0, y: y, width: width, height: p.editor)
       y += p.editor + 16
+      let mh = s.mediaStrip.height(for: width, available: .greatestFiniteMagnitude)
+      s.mediaStrip.frame = CGRect(x: 0, y: y, width: width, height: mh)
+      y += mh + 16
       s.sent.frame = CGRect(x: 0, y: y, width: width, height: p.sent)
       y += p.sent + 16
       for label in parts(s) {
@@ -477,7 +565,16 @@ final class ReportSheet: NSView {
   /// within 500 of the limit (red past it).
   final class Editor: NSView, NSTextViewDelegate {
     private let scroll = NSScrollView()
-    private let textView = NSTextView()
+    private let textView = PictureTakingTextView()
+    /// A paste with pictures or files: true when the sheet took it (else it pastes as text).
+    var pastePictures: ((NSPasteboard) -> Bool)? {
+      get { textView.pastePictures }
+      set { textView.pastePictures = newValue }
+    }
+    var dropTarget: NSView? {
+      get { textView.dropTarget }
+      set { textView.dropTarget = newValue }
+    }
     private let placeholderLabel = Label(labelWithString: "")
     private let count = Label(labelWithString: "")
     /// `TextEditor`'s frame (`e2eFrame("report.text")`): the box less its 6 × 8 pt padding, whatever the text's length.
@@ -552,6 +649,36 @@ final class ReportSheet: NSView {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: bounds.width - 8 - cs.width + 2, y: bounds.height - 8 - cs.height, width: cs.width, height: cs.height)
     }
+  }
+
+  /// The report's text: a paste of pictures or files goes to the sheet (`pastePictures`), and a drag of them isn't taken
+  /// here (as a file's path would be) but handed to the sheet under it (`dropTarget`, `ReportDropOutline`).
+  final class PictureTakingTextView: NSTextView {
+    var pastePictures: ((NSPasteboard) -> Bool)?
+    weak var dropTarget: NSView?
+    private var forwarding = false
+
+    override func paste(_ sender: Any?) {
+      if pastePictures?(.general) == true { return }
+      super.paste(sender)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+      forwarding = dropTarget != nil && ReportMediaDraft.accepts(sender.draggingPasteboard)
+      return forwarding ? dropTarget!.draggingEntered(sender) : super.draggingEntered(sender)
+    }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+      forwarding ? dropTarget!.draggingUpdated(sender) : super.draggingUpdated(sender)
+    }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+      if forwarding { dropTarget?.draggingExited(sender) } else { super.draggingExited(sender) }
+    }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { forwarding ? true : super.prepareForDragOperation(sender) }
+    // Pointer action: report-attach-drop
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+      forwarding ? dropTarget!.performDragOperation(sender) : super.performDragOperation(sender)
+    }
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) { if !forwarding { super.concludeDragOperation(sender) } }
   }
 
   /// "Sent with it" (`ReportSentScroll`): as tall as its rows while the sheet fits its window; past that, the room that's
@@ -1477,6 +1604,12 @@ final class ReportThread: NSView {
 
   private var store: ReportsStore? { env.backend?.reports }
   private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
+  /// Pictures and recordings waiting to go with the answer (`ReportMediaStrip` over the field), and how much of them has
+  /// gone while they upload.
+  fileprivate let media = ReportMediaDraft()
+  fileprivate var mediaStrip: ReportMediaStrip!
+  private var dropOutline: ReportDropOutline!
+  fileprivate var uploaded: Double?
 
   init(env: CommandEnvironment, app: AppState, code: String, back: @escaping () -> Void) {
     self.env = env
@@ -1485,12 +1618,26 @@ final class ReportThread: NSView {
     self.back = back
     super.init(frame: .zero)
     content.owner = self
+    mediaStrip = ReportMediaStrip(app: app, draft: media, addLink: false, id: "report.thread.media")
+    media.changed = { [weak self] in
+      guard let self else { return }
+      self.mediaStrip.show()
+      self.content.updateSend()
+      self.content.relayout()
+    }
+    dropOutline = ReportDropOutline(host: self, app: app)
+    dropOutline.draft = media
+    // An answer that didn't go, opened again by its toast's Try again: its words and its pictures and recordings.
+    let retried = ReportRetry.take("thread.\(code)", store: env.backend?.reports)
+    media.adopt(retried.media)
+    if let answer = retried.answer { content.field.stringValue = answer }
     rebuild()
     let code = self.code
     reportObservation = StateObservation(value: { [weak self] in self?.store?.reports.first { $0.code == code } }, changed: { [weak self] _ in
       guard let self, self.thread == nil else { return }
       self.rebuild()
     })
+    error = Self.deleteFailed.removeValue(forKey: code)
     Task { [weak self] in await self?.load() }
   }
 
@@ -1503,6 +1650,27 @@ final class ReportThread: NSView {
   override func layout() {
     super.layout()
     dialog.frame = bounds
+    dropOutline.place(bounds)
+  }
+
+  // A drop of pictures or movies anywhere on the thread goes with the answer.
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { canAnswer ? dropOutline.entered(sender) : [] }
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { canAnswer ? dropOutline.updated(sender) : [] }
+  override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropOutline.exited() }
+  // Pointer action: report-attach-drop
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { canAnswer && dropOutline.perform(sender, into: media) }
+  override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { media.previewing }
+  override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { media.beginPreview(panel) }
+  override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { media.endPreview(panel) }
+
+  /// The answer field is there (the report has loaded).
+  private var canAnswer: Bool { report != nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window == nil else { return }
+    // Closed while the answer goes: it goes on and says how it went; its copies go once it's done.
+    if !sending { media.close() }
   }
 
   private func rebuild() {
@@ -1540,36 +1708,77 @@ final class ReportThread: NSView {
 
   fileprivate func sendReply() {
     let trimmed = content.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    // ⏎ in the field comes here too: the same limit as the Send button.
-    guard let store, !sending, !trimmed.isEmpty, DewReportLimits.length(trimmed) <= DewReportLimits.reply else { return }
+    let files = media.items
+    // ⏎ in the field comes here too: the same limit as the Send button. Pictures or recordings alone are an answer.
+    guard let store, !sending, media.preparing == 0, !trimmed.isEmpty || !files.isEmpty, DewReportLimits.length(trimmed) <= DewReportLimits.reply else {
+      return
+    }
     sending = true
+    uploaded = files.isEmpty ? nil : 0
+    media.locked = true
     error = nil
     rebuild()
-    Task { [weak self] in
-      guard let self else { return }
+    // Held until it's done: an answer goes on when the thread closes.
+    Task { [self] in
       do {
-        self.thread = try await store.reply(self.code, text: trimmed)
-        self.content.field.stringValue = ""
+        thread = try await store.reply(code, text: trimmed, media: files) { [weak self] part in
+          guard let self, let shown = self.uploaded, (part * 100).rounded(.down) != (shown * 100).rounded(.down) else { return }
+          self.uploaded = part
+          self.content.showProgress(part)
+        }
+        content.field.stringValue = ""
+        media.clear()
       } catch {
-        self.error = DewAPIError.from(error).errorDescription
+        let message = DewAPIError.from(error).errorDescription
+        self.error = message
+        // Closed meanwhile: what went wrong shows where the person is.
+        if window == nil {
+          let code = self.code, env = self.env
+          ReportRetry.offer(env: env, title: "Answer not sent", message: ReportRetry.words(error), key: "thread.\(code)", media: media.handOver(),
+                            answer: trimmed) {
+            env.modals.present(.reports(code: code))
+          }
+        }
       }
-      self.sending = false
-      self.rebuild()
+      sending = false
+      uploaded = nil
+      media.locked = false
+      if window == nil { media.close() } else { rebuild() }
     }
   }
 
+  /// The paperclip by Send: an Open panel for pictures and movies.
+  fileprivate func chooseMedia() { media.choose(in: window) }
+
+  /// A failed Delete's words, by report: the thread made again after the question shows them in its error line
+  /// (design rule K27).
+  private static var deleteFailed: [String: String] = [:]
+
+  /// Delete all files asks first (the shared dialog, destructive: design rule K8), in the thread's place. Delete takes
+  /// them, then the thread comes back without them (or with why it couldn't, design rule K27); Cancel brings it back as
+  /// it was.
   fileprivate func deleteAttachments() {
-    guard let store else { return }
-    Task { [weak self] in
-      guard let self else { return }
-      do {
-        let updated = try await store.deleteAttachments(self.code)
-        self.thread?.ticket = updated
-      } catch {
-        self.error = DewAPIError.from(error).errorDescription
-      }
-      self.rebuild()
-    }
+    guard let store, !sending else { return }
+    let env = self.env, code = self.code
+    // The answer being written waits while the question takes the thread's place: the thread made again (after Delete,
+    // Cancel, or opened later) takes it back, words and pictures (`ReportRetry.take`).
+    ReportRetry.park("thread.\(code)", media: media.handOver(), answer: content.field.stringValue)
+    let one = (report?.attachments.count ?? 0) <= 1
+    let back = { @MainActor in env.modals.present(.reports(code: code)) }
+    env.modals.present(.modalAlert(ModalContent(
+      title: one ? "Delete the file?" : "Delete all files?", icon: .symbol("trash.fill"),
+      text: "The Dew team won't see \(one ? "it" : "them") any more. This can't be undone.",
+      buttons: [
+        ModalButton(title: "Delete", style: .mildDanger) {
+          Task { @MainActor in
+            do { _ = try await store.deleteAttachments(code) } catch {
+              ReportThread.deleteFailed[code] = ReportRetry.words(error, otherwise: "The files couldn't be deleted. Try again.")
+            }
+            back()
+          }
+        },
+        ModalButton(title: "Cancel", style: .cancelAction) { back() },
+      ], destructive: true), large: false))
   }
 
   /// Why the last Show me pressed couldn't play, under its message's buttons.
@@ -1594,6 +1803,7 @@ final class ReportThread: NSView {
     private var parts: [NSView] = []
     let field = NSTextField()
     private var sendButton: PromptCard.ActionButton?
+    private var clipTip: ToolTip?
     private var backButton: PromptCard.ActionButton?
     private var doneButton: PromptCard.ActionButton?
     private var scroll: CappedScroll?
@@ -1611,6 +1821,7 @@ final class ReportThread: NSView {
       field.maximumNumberOfLines = 4
       field.delegate = self
       AccessibilityFixes.setIdentifier("report.thread.reply", on: field)
+      ViewAnchors.tag(field, "report.thread.reply")
     }
 
     @available(*, unavailable)
@@ -1624,27 +1835,55 @@ final class ReportThread: NSView {
       monitor = nil
       guard window != nil else { return }
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-        guard let self, event.window === self.window, event.matches(keyCapTokens: ["esc"]) else { return event }
-        self.owner?.done()
-        return nil
+        guard let self, event.window === self.window else { return event }
+        if event.matches(keyCapTokens: ["esc"]) {
+          self.owner?.done()
+          return nil
+        }
+        // ⌘V in the answer field with pictures or files on the clipboard adds them (words paste as words).
+        if event.matches(keyCapTokens: ["command", "v"]), self.field.currentEditor() != nil, let owner = self.owner,
+           ReportMediaDraft.accepts(.general) {
+          owner.media.add(.general)
+          return nil
+        }
+        return event
       }
     }
 
     var sending = false
 
-    /// Send at full strength only with something to send within the limit; at half otherwise.
+    /// Send at full strength only with something to send within the limit (words, or pictures and recordings ready);
+    /// at half otherwise.
     func updateSend() {
       let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      let off = sending || trimmed.isEmpty || DewReportLimits.length(trimmed) > DewReportLimits.reply
+      let media = owner?.media
+      let nothing = trimmed.isEmpty && (media?.items.isEmpty ?? true)
+      let off = sending || nothing || (media?.preparing ?? 0) > 0 || DewReportLimits.length(trimmed) > DewReportLimits.reply
       sendButton?.alphaValue = off ? 0.5 : 1
       sendButton?.isEnabled = !off
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-      updateSend()
-      // The field grows to four lines: the card and the layer lay out again.
+    /// How much of the pictures and recordings has gone while they upload: the strip's bar over the answer
+    /// (design rule K26); Send keeps "Sending…", so nothing beside it moves.
+    func showProgress(_ part: Double) {
+      owner?.mediaStrip.progress = part < 1 ? part : nil
+    }
+
+    private func makeSend(app: AppState, title: String, owner: ReportThread) -> PromptCard.ActionButton {
+      PromptCard.ActionButton(app: app, raised: true, spec: .init(title: title, role: .mainAction, testID: "report.thread.send",
+                                                                 shortcutEnabled: false) { [weak owner] in owner?.sendReply() })
+    }
+
+    /// The card and the layer lay out again (the field grew, a chip came or went).
+    func relayout() {
       var view: NSView? = self
       for _ in 0..<5 { view?.needsLayout = true; view = view?.superview }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+      updateSend()
+      // The field grows to four lines.
+      relayout()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -1672,7 +1911,8 @@ final class ReportThread: NSView {
         bubbles.stack.spacing = 10
         var rows: [NSView] = [Bubble(author: "You", text: report.text, date: report.created, mine: true)]
         for (index, message) in messages.enumerated() {
-          rows.append(Bubble(author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person))
+          rows.append(Bubble(author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person,
+                             files: message.files))
           // A Dew team reply's Show me (`ReportShow`): the buttons this version can do, a line for any it can't.
           if message.author == .dew, !message.show.isEmpty {
             let known = message.knownShow
@@ -1692,24 +1932,38 @@ final class ReportThread: NSView {
         bubbles.stack.rows = rows
         scroll = bubbles
         parts.append(bubbles)
+        // What was sent with the report: each picture and recording, then Dew's crash report; under them, Delete all files
+        // takes back every file, a reply's too (it asks first).
+        var lines = report.attachments.filter { $0.isMedia && !$0.reply }.map { AttachmentRow.words($0) }
         if let crash = report.attachments.first(where: { $0.kind == "crash" }) {
-          let row = AttachmentRow(text: "Crash report sent (\(ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)))") { [weak owner] in
-            owner?.deleteAttachments()
-          }
-          parts.append(row)
+          lines.append("Crash report sent (\(ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)))")
         }
+        for line in lines { parts.append(AttachmentRow(text: line)) }
+        // Not while an answer goes (its pictures are uploading).
+        if !lines.isEmpty, !sending {
+          parts.append(DeleteRow(title: report.attachments.count > 1 ? "Delete all files" : "Delete the file") { [weak owner] in owner?.deleteAttachments() })
+        }
+        // Over the answer: nothing (and no gap) until a picture or recording is added.
+        parts.append(owner.mediaStrip)
         field.placeholderString = report.status == .needsInfo ? "Answer the Dew team" : "Add to it"
         let answer = Answer(field: field)
-        let send = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: sending ? "Sending…" : "Send", role: .mainAction, testID: "report.thread.send",
-                                                                    shortcutEnabled: false) { [weak owner] in owner?.sendReply() })
+        let send = makeSend(app: app, title: sending ? "Sending…" : "Send", owner: owner)
+        owner.mediaStrip.progress = sending ? owner.uploaded.flatMap { $0 < 1 ? $0 : nil } : nil
         answer.send = send
+        let clip = BasicButton(symbol: "paperclip", pointSize: 15, color: .secondaryLabelColor)
+        clip.action = { [weak owner] in owner?.chooseMedia() }
+        clip.isEnabled = !sending
+        clip.setAccessibilityLabel("Add a screenshot or recording")
+        clip.setAccessibilityIdentifier("report.thread.media.add")
+        clipTip = ToolTip(on: clip, app: app, text: { "Add a screenshot or recording" })
+        answer.clip = clip
         sendButton = send
         parts.append(answer)
       } else {
         parts.append(reportLabel("Looking…", size: 13, color: .secondaryLabelColor))
       }
       if let error {
-        let label = reportLabel(error, size: 12, color: .mildDanger)
+        let label = reportLabel(error, size: 13, color: .alertRed)
         AccessibilityFixes.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
@@ -1729,8 +1983,10 @@ final class ReportThread: NSView {
       (view as? DialogContent)?.height(for: width, available: .greatestFiniteMagnitude) ?? view.fittingSize.height
     }
 
+    /// A part with nothing to show (the pictures' strip, empty) takes no room and no gap.
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-      parts.reduce(0) { $0 + h($1, width) } + 14 * CGFloat(max(0, parts.count - 1))
+      let heights = parts.map { h($0, width) }.filter { $0 > 0 }
+      return heights.reduce(0, +) + 14 * CGFloat(max(0, heights.count - 1))
     }
 
     override func layout() {
@@ -1739,7 +1995,7 @@ final class ReportThread: NSView {
       for part in parts {
         let height = h(part, bounds.width)
         part.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
-        y += height + 14
+        if height > 0 { y += height + 14 }
       }
     }
   }
@@ -1773,11 +2029,16 @@ final class ReportThread: NSView {
     private let head: NSTextField
     private let body: NSTextField
     private let mine: Bool
-    init(author: String, text: String, date: Date, mine: Bool) {
+    /// A reply's pictures and recordings, a line each under its words.
+    private var fileRows: [AttachmentRow] = []
+    init(author: String, text: String, date: Date, mine: Bool, files: [DewReport.Attachment] = []) {
       head = Label(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
+      // An answer that was pictures or recordings alone, once Delete files took them, says so (the server refuses one
+      // without either).
+      let filesGone = text.isEmpty && files.isEmpty
       // `Text(text).textSelection(.enabled)`.
-      let words = WrapLabel(wrappingLabelWithString: text)
-      words.selectsText = true
+      let words = WrapLabel(wrappingLabelWithString: filesGone ? "Files deleted" : text)
+      words.selectsText = !filesGone
       body = words
       self.mine = mine
       super.init(frame: .zero)
@@ -1787,24 +2048,40 @@ final class ReportThread: NSView {
       DewType.track(head, 10)
       head.textColor = .secondaryLabelColor
       DewType.track(body, 13)
+      if filesGone { body.textColor = Settings.secondaryText }
+      body.isHidden = text.isEmpty && !filesGone
       addSubview(head)
       addSubview(body)
+      fileRows = files.map { AttachmentRow(text: AttachmentRow.words($0)) }
+      fileRows.forEach(addSubview)
+    }
+
+    private var filesHeight: CGFloat { fileRows.isEmpty ? 0 : CGFloat(fileRows.count) * 16 + CGFloat(fileRows.count - 1) * 4 }
+    private func bodyHeight(_ width: CGFloat) -> CGFloat {
+      guard !body.isHidden else { return 0 }
+      body.preferredMaxLayoutWidth = width - 20
+      return ceil(body.intrinsicContentSize.height)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-      body.preferredMaxLayoutWidth = width - 20
-      return 10 + ceil(head.intrinsicContentSize.height) + 3 + ceil(body.intrinsicContentSize.height) + 10
+      let words = bodyHeight(width)
+      let files = filesHeight
+      return 10 + ceil(head.intrinsicContentSize.height) + 3 + words + (words > 0 && files > 0 ? 6 : 0) + files + 10
     }
     override func layout() {
       super.layout()
       layer?.backgroundColor = (mine ? NSColor.labelColor.opacity(0.05) : NSColor.controlAccentColor.opacity(0.10)).cgColor(in: effectiveAppearance)
       let hs = head.intrinsicContentSize
       head.frame = CGRect(x: 10 - 2, y: 10, width: min(hs.width, bounds.width - 16), height: hs.height)
-      body.preferredMaxLayoutWidth = bounds.width - 20
-      let bs = body.intrinsicContentSize
-      body.frame = CGRect(x: 10 - 2, y: 10 + hs.height + 3, width: bounds.width - 16, height: ceil(bs.height))
+      let words = bodyHeight(bounds.width)
+      body.frame = CGRect(x: 10 - 2, y: 10 + hs.height + 3, width: bounds.width - 16, height: words)
+      var y = 10 + hs.height + 3 + words + (words > 0 ? 6 : 0)
+      for row in fileRows {
+        row.frame = CGRect(x: 10, y: y, width: bounds.width - 20, height: 16)
+        y += 16 + 4
+      }
     }
   }
 
@@ -1871,20 +2148,46 @@ final class ReportThread: NSView {
     }
   }
 
-  /// "📎 Crash report sent (size)" and Delete it.
+  /// Delete all files (Delete the file, for one), on its own line under the files: a text action in a row (`.tabText`).
+  final class DeleteRow: NSView, DialogContent {
+    private let button: TabActionIconButton
+    init(title: String, action: @escaping () -> Void) {
+      button = TabActionIconButton(title: title)
+      super.init(frame: .zero)
+      button.action = action
+      button.setAccessibilityIdentifier("report.thread.deleteAttachments")
+      ViewAnchors.tag(button, "report.thread.deleteAttachments")
+      addSubview(button)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { button.fittingSize.height }
+    override func layout() {
+      super.layout()
+      // Its words start where the rows' do (6 pt in from its own edge).
+      let s = button.fittingSize
+      button.frame = CGRect(x: -6, y: 0, width: s.width, height: s.height)
+    }
+  }
+
+  /// "📎 Crash report sent (size)", "📎 Screen Recording.mov · 48 MB".
   final class AttachmentRow: NSView, DialogContent {
     private let clip = StillLayer()
     private let label: NSTextField
-    private let delete: LinkButton
-    init(text: String, delete: @escaping () -> Void) {
+    init(text: String) {
       label = Label(labelWithString: text)
-      self.delete = LinkButton("Delete it", identifier: "report.thread.deleteAttachments", action: delete)
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(clip)
       DewType.track(label, 12)
+      label.lineBreakMode = .byTruncatingMiddle
       addSubview(label)
-      addSubview(self.delete)
+    }
+
+    /// A picture's or recording's line: its name and size.
+    static func words(_ file: DewReport.Attachment) -> String {
+      "\(file.name) · \(ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file))"
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1914,9 +2217,8 @@ final class ReportThread: NSView {
         x = image.size.width + 8
       }
       let s = label.intrinsicContentSize
-      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-      let d = delete.intrinsicContentSize
-      delete.frame = CGRect(x: label.frame.maxX + 8 - 2, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
+      // The name gives way (cut in its middle) at the row's end.
+      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, max(0, bounds.width - (x - 2))), height: s.height)
     }
   }
 
@@ -1925,6 +2227,10 @@ final class ReportThread: NSView {
     private let field: NSTextField
     private let box = NSView()
     var send: PromptCard.ActionButton? { didSet { oldValue?.removeFromSuperview(); if let send { addSubview(send) } } }
+    /// The paperclip between the field and Send (pictures and recordings for the answer).
+    var clip: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let clip { addSubview(clip) } } }
+    private static let clipSide: CGFloat = 28
+    private var clipRoom: CGFloat { clip == nil ? 0 : Self.clipSide + 4 }
     init(field: NSTextField) {
       self.field = field
       super.init(frame: .zero)
@@ -1940,7 +2246,7 @@ final class ReportThread: NSView {
     override var isFlipped: Bool { true }
     private var sendWidth: CGFloat { send?.naturalWidth ?? 0 }
     private func fieldHeight(_ width: CGFloat) -> CGFloat {
-      let w = width - sendWidth - 8 - 16
+      let w = width - sendWidth - 8 - clipRoom - 16
       let size = field.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: w, height: 1000)) ?? CGSize(width: w, height: 17)
       return min(max(17, ceil(size.height)), 17 * 4)
     }
@@ -1949,9 +2255,11 @@ final class ReportThread: NSView {
       super.layout()
       box.layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
       let fh = fieldHeight(bounds.width)
-      let bw = bounds.width - sendWidth - 8
+      let bw = bounds.width - sendWidth - 8 - clipRoom
       box.frame = CGRect(x: 0, y: bounds.height - fh - 16, width: bw, height: fh + 16)
       field.frame = CGRect(x: 8, y: 8, width: bw - 16, height: fh)
+      let side = Self.clipSide, buttonHeight = PromptCard.ActionButton.height
+      clip?.frame = CGRect(x: bw + 4, y: bounds.height - buttonHeight + (buttonHeight - side) / 2, width: side, height: side)
       send?.frame = CGRect(x: bounds.width - sendWidth, y: bounds.height - PromptCard.ActionButton.height, width: sendWidth,
                            height: PromptCard.ActionButton.height)
     }
@@ -1976,5 +2284,91 @@ final class ReportThread: NSView {
       leading.frame = CGRect(x: 0, y: 0, width: lw, height: bounds.height)
       trailing.frame = CGRect(x: bounds.width - tw, y: 0, width: tw, height: bounds.height)
     }
+  }
+}
+
+/// A report or an answer that didn't go after its card was taken away: its failure toast ("Report not sent", what went
+/// wrong) with Try again (design rule K9's action), which opens it again with its words and its pictures and
+/// recordings. Their copies are kept (`ReportsStore.keepMedia`) until Try again takes them, the toast goes (dismissed,
+/// or timed out), or the account does (`ReportsStore.clear`); a launch removes any a quit left
+/// (`DewReportMediaPrep.clearLeft`).
+@MainActor
+enum ReportRetry {
+  private static var watching: [String: StateObservation] = [:]
+  /// Each key's toast's centre, to take it away (`take` by another way, `forgetAll`).
+  private static var toastCenters: [String: ToastCenter] = [:]
+  /// What Try again took, by key, for the card it opens to take in turn.
+  private static var reopening: [String: (media: [DewReportMedia], answer: String?)] = [:]
+  /// An answer's words while its toast shows.
+  private static var answers: [String: String] = [:]
+
+  static func offer(env: CommandEnvironment, title: String, message: String?, key: String, media: [DewReportMedia], answer: String? = nil,
+                    reopen: @escaping @MainActor () -> Void) {
+    guard let app = env.context as? AppState, let store = env.backend?.reports else {
+      for folder in Set(media.map { $0.file.deletingLastPathComponent() }) { DewReportMediaPrep.removeFolder(folder) }
+      return
+    }
+    store.keepMedia(media, for: key)
+    answers[key] = answer
+    let id = "report.retry.\(key)"
+    let toasts = app.activeApp.toasts
+    toasts.dismiss(id: id)
+    toastCenters[key] = toasts
+    toasts.post(Toast(id: id, title: title, text: message ?? "", icon: "exclamationmark.triangle.fill", iconColorRole: .failure,
+                      showsDismissButton: true, action: Toast.Action(title: "Try again") { [weak store] in
+      reopening[key] = (store?.takeKept(key) ?? [], answers.removeValue(forKey: key))
+      reopen()
+    }))
+    // Gone without Try again (its ✕, its time up): what it kept goes.
+    watching[id] = StateObservation(value: { toasts.toasts.contains { $0.id == id } }, changed: { [weak store] _ in
+      guard !toasts.toasts.contains(where: { $0.id == id }) else { return }
+      watching[id] = nil
+      toastCenters[key] = nil
+      store?.dropKept(key)
+      answers[key] = nil
+    })
+  }
+
+  /// What went wrong, in the person's words (design rule K27): the server's own when it answered, a lost connection's
+  /// fix, else `otherwise`, a short line (Try again is the step).
+  static func words(_ error: any Error, otherwise: String = "Dew couldn't send it this time.") -> String {
+    switch DewAPIError.from(error) {
+    case .http(_, let message?) where !message.isEmpty: message
+    case .transport: "Dew couldn't connect. Check your internet connection."
+    default: otherwise
+    }
+  }
+
+  /// The answer being written in a thread, parked while a question takes the thread's place (Delete all files): the
+  /// thread made again takes it back (`take`).
+  static func park(_ key: String, media: [DewReportMedia], answer: String) {
+    guard !media.isEmpty || !answer.isEmpty else { return }
+    reopening[key] = (media, answer.isEmpty ? nil : answer)
+  }
+
+  /// What Try again took (or a question parked) for the card opening under `key`; or, opened another way while its toast
+  /// shows, what's kept, and then the toast goes (its Try again would open it empty).
+  static func take(_ key: String, store: ReportsStore?) -> (media: [DewReportMedia], answer: String?) {
+    if let taken = reopening.removeValue(forKey: key) { return taken }
+    let kept = (media: store?.takeKept(key) ?? [], answer: answers.removeValue(forKey: key))
+    if !kept.media.isEmpty || kept.answer != nil { dismissToast(key) }
+    return kept
+  }
+
+  private static func dismissToast(_ key: String) {
+    let id = "report.retry.\(key)"
+    watching[id] = nil
+    toastCenters.removeValue(forKey: key)?.dismiss(id: id)
+  }
+
+  /// Signed out (or another account in): nothing of the last account's waits to be sent again: its toasts go, and with
+  /// them its words and copies (the store's go in `ReportsStore.clear`).
+  static func forgetAll() {
+    for key in Array(toastCenters.keys) { dismissToast(key) }
+    answers = [:]
+    for (media, _) in reopening.values {
+      for folder in Set(media.map { $0.file.deletingLastPathComponent() }) { DewReportMediaPrep.removeFolder(folder) }
+    }
+    reopening = [:]
   }
 }

@@ -1014,12 +1014,13 @@ enum CommandDialogs {
                             content: operation.option.map { SensitiveOptionView(app: app, option: $0) }, keyRowAlways: false,
                             identifier: "modal.dialog")
     case .modalAlert(let content, let large):
+      let iconColor: NSColor? = content.destructive ? .mildDanger : nil
       if large {
-        return WideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                              buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
+        return WideDialog(app: app, title: content.title, iconSpec: content.icon, iconColor: iconColor, iconFlipped: content.horizontalFlipIcon,
+                              text: content.text, buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
       }
-      return PromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                            buttons: buttons(content.buttons, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
+      return PromptCard(app: app, title: content.title, iconSpec: content.icon, iconColor: iconColor, iconFlipped: content.horizontalFlipIcon,
+                            text: content.text, buttons: buttons(content.buttons, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     // Backend stubs: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return MoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)

@@ -4,7 +4,9 @@
 import AppKit
 import DewCore
 import DewEngine
+import ImageIO
 import OSLog
+import UniformTypeIdentifiers
 
 /// Help's reports against the mock server: the crash note's Report it, the send sheet,
 /// what reaches the server, the notice when the Dew team answers, and Your reports with the thread. Screenshots of each.
@@ -801,6 +803,345 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("report.sentScroll.indicator", in: w) == nil, "and shows no scroll thumb")
       ctx.capture(w, "reports-idea-sheet-short-light")
     }
+
+    s.test("reports: the person's screenshots go with a report and an answer: chips with a thumbnail, name and size, ✕ takes one off, a pasted picture is Pasted picture; Send uploads the cleaned copies and shows how far; the thread lists them and Delete files takes them",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing
+      // otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "pictures@example.com", name: "Pictures")
+      let scheme = app.preferences.colorScheme
+      let uploader = backend.reports.fileUploader
+      let root = URL(fileURLWithPath: "/tmp/report-media-e2e-\(UUID().uuidString.prefix(8))", isDirectory: true)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      ctx.onCleanup {
+        app.colorScheme = scheme
+        backend.reports.fileUploader = uploader
+        backend.reports.drafts = [:]
+        env.modals.dismiss()
+        try? FileManager.default.removeItem(at: root)
+      }
+      app.colorScheme = .light
+
+      /// A screenshot-like PNG (a window on a desktop) with a location, as a phone's would have.
+      @MainActor func picture(_ name: String, width: Int, height: Int, hue: CGFloat) throws -> URL {
+        let url = root.appendingPathComponent(name)
+        let context = try ctx.unwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                               space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), "a context")
+        context.setFillColor(NSColor(hue: hue, saturation: 0.35, brightness: 0.9, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(x: width / 8, y: height / 8, width: width * 3 / 4, height: height * 3 / 4))
+        context.setFillColor(NSColor(hue: hue, saturation: 0.7, brightness: 0.7, alpha: 1).cgColor)
+        context.fill(CGRect(x: width / 8, y: height * 3 / 4, width: width * 3 / 4, height: height / 8))
+        let destination = try ctx.unwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil), "a PNG")
+        let gps: [CFString: Any] = [kCGImagePropertyGPSLatitude: 37.33, kCGImagePropertyGPSLatitudeRef: "N",
+                                    kCGImagePropertyGPSLongitude: 122.03, kCGImagePropertyGPSLongitudeRef: "W"]
+        CGImageDestinationAddImage(destination, try ctx.unwrap(context.makeImage(), "the image"), [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
+        _ = CGImageDestinationFinalize(destination)
+        return url
+      }
+      @MainActor func strips() -> [ReportMediaStrip] {
+        func all(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(all) }
+        func windows(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []).flatMap(windows) }
+        return windows(w).flatMap { all($0.contentView) }.compactMap { $0 as? ReportMediaStrip }
+      }
+      /// Light, then dark (`<name>-dark`), for design rule P1.
+      @MainActor func shownViews() -> [NSView] {
+        func all(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(all) }
+        func windows(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []).flatMap(windows) }
+        return windows(w).flatMap { all($0.contentView) }
+      }
+      @MainActor func identified(_ id: String) -> [NSView] { shownViews().filter { $0.accessibilityIdentifier() == id } }
+      /// Light, then dark (`<name>-dark`), for design rule P1: cropped to `around`'s views and 24 pt round them (the
+      /// part that changed), else the window.
+      @MainActor func captureBoth(_ name: String, around: @escaping @MainActor () -> [NSView] = { [] }) async {
+        for (scheme, suffix) in [(ColorSchemeSetting.light, ""), (ColorSchemeSetting.dark, "-dark")] {
+          app.colorScheme = scheme
+          if scheme == .dark { await ctx.sleep(0.6) }
+          let views = around().filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+          guard let window = views.first?.window else { ctx.capture(w, name + suffix); continue }
+          PixelScreen.grabbed(window, name + suffix)
+          guard let image = E2ECapture.windowImage(window) else { ctx.capture(w, name + suffix); continue }
+          let union = views.map { $0.convert($0.bounds, to: nil) }.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -24, dy: -24)
+          let scale = CGFloat(image.width) / window.frame.width
+          let pixels = CGRect(x: union.minX * scale, y: (window.frame.height - union.maxY) * scale, width: union.width * scale,
+                              height: union.height * scale).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+          if let cropped = image.cropping(to: pixels), let png = E2ECapture.pngData(cropped) {
+            _ = ctx.attach(png, name: E2EContext.slug(name + suffix) + ".png")
+          }
+        }
+        app.colorScheme = .light
+        await ctx.sleep(0.4)
+      }
+      /// The same with Reduce Transparency and Increase Contrast on (design rule P3), for this run alone.
+      @MainActor func captureAccessible(_ name: String, around: @escaping @MainActor () -> [NSView]) async {
+        MaxGlass.showDisplayOptionsForTests(increaseContrast: true, reduceTransparency: true)
+        await ctx.sleep(0.8)
+        await captureBoth(name, around: around)
+        MaxGlass.showMacDisplayOptionsForTests()
+        await ctx.sleep(0.5)
+      }
+      @MainActor func labels(_ view: NSView?) -> [String] {
+        guard let view else { return [] }
+        return ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
+      }
+      @MainActor func windowsLabels() -> [String] {
+        func windows(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []).flatMap(windows) }
+        return windows(w).flatMap { labels($0.contentView) }
+      }
+      @MainActor func click(_ id: String) throws {
+        let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
+        Task { await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w) }
+      }
+
+      backend.reports.drafts[.problem] = "The sidebar goes blank after I drag a page between workspaces. Screenshot attached."
+      env.modals.present(.report(ReportRequest(kind: .problem)))
+      try await ctx.waitUntil("the send sheet's Add link", timeout: 5) { E2EViewFrames.frame("report.media.add", in: w) != nil }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "reports-media-send-sheet-before")
+      let draft = try ctx.unwrap(strips().first?.draft, "the sheet's pictures")
+
+      // Two chosen files and a pasted picture.
+      let blank = try picture("Sidebar blank.png", width: 1440, height: 900, hue: 0.58)
+      let other = try picture("Workspaces.png", width: 1200, height: 800, hue: 0.08)
+      draft.add([.file(blank), .file(other)])
+      try await ctx.waitUntil("the two files ready", timeout: 10) { draft.items.count == 2 && draft.preparing == 0 }
+      let pasteboard = NSPasteboard(name: NSPasteboard.Name("dew-e2e-report-media-\(UUID().uuidString.prefix(6))"))
+      ctx.onCleanup { pasteboard.releaseGlobally() }
+      pasteboard.clearContents()
+      pasteboard.setData(try Data(contentsOf: try picture("clip.png", width: 640, height: 400, hue: 0.33)), forType: .png)
+      ctx.expect(ReportMediaDraft.accepts(pasteboard), "a picture on the clipboard is taken")
+      draft.add(pasteboard)
+      try await ctx.waitUntil("three chips", timeout: 10) { draft.items.count == 3 && draft.preparing == 0 }
+      ctx.expectEqual(draft.items.map(\.name), ["Sidebar blank.png", "Workspaces.png", "Pasted picture.png"], "names as they go")
+      ctx.expect(draft.items.allSatisfy { $0.thumbnail != nil && $0.file.path.hasPrefix(DewReportMediaPrep.root.path) },
+                 "each has a thumbnail, and a cleaned copy in Dew's own folder")
+      for item in draft.items {
+        let props = CGImageSourceCreateWithURL(item.file as CFURL, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any]
+        ctx.expect(props?[kCGImagePropertyGPSDictionary] == nil, "\(item.name) goes without its location")
+      }
+      try await ctx.waitUntil("their chips", timeout: 3) { E2EViewFrames.frame("report.media.chip.2", in: w) != nil }
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-send-sheet-after", around: { strips() })
+      await captureAccessible("reports-media-strip-rt-ic", around: { strips() })
+
+      // A drag over the sheet shows where it goes.
+      var sheetView: NSView? = strips().first
+      while let view = sheetView, !(view is ReportSheet) { sheetView = view.superview }
+      let sheet = try ctx.unwrap(sheetView as? ReportSheet, "the send sheet")
+      sheet.dropOutlineShown = true
+      await ctx.sleep(0.3)
+      await captureBoth("reports-media-drop")
+      sheet.dropOutlineShown = false
+
+      // A file that isn't a picture or movie is refused in red, by name.
+      let notes = root.appendingPathComponent("notes.txt")
+      try "steps".write(to: notes, atomically: true, encoding: .utf8)
+      draft.add([.file(notes)])
+      try await ctx.waitUntil("the refusal", timeout: 10) { draft.problem != nil && draft.preparing == 0 }
+      ctx.expectEqual(draft.problem, "notes.txt isn't a picture or a video. Add a screenshot or a screen recording instead.", "why it's refused, and what to add")
+      ctx.expectEqual(draft.items.count, 3, "nothing added")
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-refused", around: { strips() })
+
+      // One that can't be read: why, and what to do instead (design rule K27).
+      let broken = root.appendingPathComponent("Broken.png")
+      try Data("not a picture".utf8).write(to: broken)
+      draft.add([.file(broken)])
+      try await ctx.waitUntil("why it couldn't be read", timeout: 10) { draft.problem?.hasPrefix("Dew couldn't read") == true && draft.preparing == 0 }
+      ctx.expectEqual(draft.problem, "Dew couldn't read Broken.png. Open it in Preview or QuickTime, save a copy, and add that.", "what to do")
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-refused-unreadable", around: { strips() })
+
+      // One still being made ready (a dropped picture its app hasn't written yet): a chip of its own with a spinner and
+      // its name (design rule K26), where the picture's chip will be.
+      let (promised, written) = AsyncStream<URL?>.makeStream()
+      let dropFolder = root.appendingPathComponent("drop-\(UUID().uuidString.prefix(6))", isDirectory: true)
+      try FileManager.default.createDirectory(at: dropFolder, withIntermediateDirectories: true)
+      draft.add([.promised(DewAgentPicturePasteboard.PromisedDrop(folder: dropFolder, stream: promised))])
+      try await ctx.waitUntil("its waiting chip", timeout: 5) { E2EViewFrames.frame("report.media.waiting.0", in: w) != nil }
+      ctx.expectEqual(draft.pending.map(\.name), ["Dropped picture"], "named as what it is")
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-preparing", around: { strips() })
+      written.yield(try picture("Dropped.png", width: 900, height: 600, hue: 0.9))
+      written.finish()
+      try await ctx.waitUntil("its chip in its place", timeout: 10) { draft.preparing == 0 && draft.items.count == 4 }
+      ctx.expect(E2EViewFrames.frame("report.media.waiting.0", in: w) == nil, "the waiting chip gone")
+      draft.remove(draft.items[3].id)
+      // A turn apart (ids given in one turn from one place all stay, `ViewAnchors.tag`), then three chips again.
+      await ctx.sleep(0.3)
+      ctx.expect(E2EViewFrames.frame("report.media.chip.3", in: w) == nil, "three chips again")
+
+      // ✕ on the second takes it off.
+      let second = draft.items[1].id
+      draft.remove(second)
+      try await ctx.waitUntil("two chips", timeout: 3) { E2EViewFrames.frame("report.media.chip.2", in: w) == nil }
+      ctx.expectEqual(draft.items.map(\.name), ["Sidebar blank.png", "Pasted picture.png"], "the second is off")
+
+      // Send: the uploads go first, held halfway through the first to see how far Send has got.
+      let slow = HeldUploader(base: uploader)
+      backend.reports.fileUploader = slow
+      try click("report.send")
+      // Send reads Dew's log first (up to ReportBundle.logWait), then uploads.
+      try await ctx.waitUntil("an upload halfway", timeout: 25) { slow.waiting }
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-sending", around: { strips() + identified("report.send") })
+      // While it goes, the chips stay as they are: ✕, Add, a drop or a paste change nothing, and the copies stay.
+      ctx.expect(draft.locked, "the chips are locked while it sends")
+      draft.remove(draft.items[0].id)
+      draft.add([.file(blank)])
+      ctx.expectEqual(draft.items.count, 2, "✕ and Add change nothing while it sends")
+      ctx.expectEqual(draft.preparing, 0, "nothing is being added")
+      ctx.expect(draft.items.allSatisfy { FileManager.default.fileExists(atPath: $0.file.path) }, "their copies are still there")
+      slow.release()
+      try await ctx.waitUntil("the report reached the server", timeout: 25) {
+        (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.count == 1
+      }
+      let sent = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the sent report")
+      let code = try ctx.unwrap(sent["code"].string, "its code")
+      // The person's own, after Dew's files (ticked by default on a problem).
+      let files = (sent["attachments"].array ?? []).filter { ["picture", "recording"].contains($0["kind"].string ?? "") }
+      ctx.expectEqual(files.map { $0["name"].string ?? "" }, ["Sidebar blank.png", "Pasted picture.png"], "both went, in order")
+      ctx.expectEqual(files.map { $0["kind"].string ?? "" }, ["picture", "picture"], "as pictures")
+      ctx.expectEqual(files.map { $0["contentType"].string ?? "" }, ["image/png", "image/png"], "as PNG")
+      ctx.expect(files.allSatisfy { ($0["bytes"].int ?? 0) > 0 && ($0["sha256"].string?.count ?? 0) == 64 }, "with their bytes and hash")
+      try await ctx.waitUntil("the sheet closes", timeout: 5) { env.modals.modal == nil }
+
+      // The thread lists them; an answer can be a picture alone.
+      env.modals.present(.reports(code: code))
+      try await ctx.waitUntil("the thread's answer field", timeout: 5) { E2EViewFrames.frame("report.thread.reply", in: w) != nil }
+      await ctx.sleep(0.6)
+      await captureBoth("reports-media-thread", around: { identified("report.thread") })
+      let threadDraft = try ctx.unwrap(strips().first?.draft, "the thread's pictures")
+      threadDraft.add([.file(try picture("Still blank.png", width: 1280, height: 800, hue: 0.75))])
+      try await ctx.waitUntil("its chip", timeout: 10) { E2EViewFrames.frame("report.thread.media.chip.0", in: w) != nil }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "reports-media-reply-field")
+      await captureAccessible("reports-media-message-box-rt-ic", around: { strips() + identified("report.thread.reply") })
+      backend.reports.fileUploader = uploader
+      try click("report.thread.send")
+      try await ctx.waitUntil("the answer reached the server", timeout: 15) {
+        ((try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.first?["messages"].array?.count ?? 0) == 1
+      }
+      let answered = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the report")
+      let message = answered["messages"].array?.first
+      ctx.expectEqual(message?["text"].string, "", "a picture alone")
+      ctx.expectEqual(message?["files"].array?.map { $0["name"].string ?? "" }, ["Still blank.png"], "the answer's picture")
+      ctx.expectEqual(answered["attachments"].array?.last?["reply"].bool, true, "kept with the report, as an answer's")
+      try await ctx.waitUntil("the chip goes once it's sent", timeout: 5) { threadDraft.items.isEmpty }
+      await ctx.sleep(0.6)
+      await captureBoth("reports-media-thread-answered", around: { identified("report.thread") })
+
+      // Delete all files, on its own line under them, asks first (the shared dialog, destructive); Delete takes all three
+      // and the thread comes back without them.
+      try await ctx.waitUntil("Delete all files", timeout: 5) { E2EViewFrames.frame("report.thread.deleteAttachments", in: w) != nil }
+      await ctx.sleep(0.3)
+      await captureBoth("reports-delete-row", around: { shownViews().filter { $0 is ReportThread.DeleteRow || $0 is ReportThread.AttachmentRow } })
+      // An answer being written waits while the question is up: Cancel brings the thread back with its words and picture.
+      @MainActor func answerField() -> NSTextField? {
+        shownViews().lazy.compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "report.thread.reply" }
+      }
+      try ctx.unwrap(answerField(), "the answer field").stringValue = "Half an answer"
+      let writing = try ctx.unwrap(strips().first?.draft, "the answer's pictures")
+      writing.add([.file(try picture("Waiting.png", width: 640, height: 400, hue: 0.2))])
+      try await ctx.waitUntil("its chip", timeout: 10) { writing.items.count == 1 && writing.preparing == 0 }
+      try click("report.thread.deleteAttachments")
+      try await ctx.waitUntil("the question", timeout: 5) { E2EViewFrames.frame("modal.button.Cancel", in: w) != nil }
+      try click("modal.button.Cancel")
+      try await ctx.waitUntil("the thread again", timeout: 5) { answerField() != nil && strips().first?.draft.items.count == 1 }
+      ctx.expectEqual(answerField()?.stringValue, "Half an answer", "the words kept")
+      let parked = try ctx.unwrap(strips().first?.draft.items.first, "the picture kept")
+      ctx.expect(parked.name == "Waiting.png" && FileManager.default.fileExists(atPath: parked.file.path), "the picture kept, its copy too")
+      // The thread made again lays out first: then Delete all files is where the click goes.
+      await ctx.sleep(0.6)
+      try click("report.thread.deleteAttachments")
+      try await ctx.waitUntil("the question", timeout: 5) {
+        if case .modalAlert(let content, _)? = env.modals.modal { return content.title == "Delete all files?" && content.destructive }
+        return false
+      }
+      try await ctx.waitUntil("its Delete", timeout: 5) { E2EViewFrames.frame("modal.button.Delete", in: w) != nil }
+      await ctx.sleep(0.5)
+      await captureBoth("reports-delete-confirm", around: { identified("modal.dialog") })
+      try click("modal.button.Delete")
+      try await ctx.waitUntil("the files are gone", timeout: 10) {
+        ((try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.first?["attachments"].array?.count ?? -1) == 0
+      }
+      try await ctx.waitUntil("the thread again", timeout: 5) {
+        if case .reports(let shown)? = env.modals.modal { return shown == code }
+        return false
+      }
+      ctx.expect(backend.reports.reports.first?.attachments.isEmpty == true, "the app's copy has none")
+      // The answer that was a picture alone says its files went.
+      try await ctx.waitUntil("Files deleted in the thread", timeout: 5) { windowsLabels().contains("Files deleted") }
+      await ctx.sleep(0.4)
+      await captureBoth("reports-media-files-deleted", around: { identified("report.thread") })
+
+      // A report that doesn't go after its sheet was taken away (another modal over it): "Report not sent" with Try again,
+      // which opens the sheet again with its words and its picture; their copy is kept meanwhile.
+      env.modals.dismiss()
+      let failing = HeldUploader(base: uploader, fails: true)
+      backend.reports.fileUploader = failing
+      backend.reports.drafts[.problem] = "It went blank again after a drag."
+      env.modals.present(.report(ReportRequest(kind: .problem)))
+      try await ctx.waitUntil("the sheet", timeout: 5) { E2EViewFrames.frame("report.media.add", in: w) != nil }
+      let again = try ctx.unwrap(strips().first?.draft, "the sheet's pictures")
+      again.add([.file(try picture("Again.png", width: 800, height: 500, hue: 0.4))])
+      try await ctx.waitUntil("its chip", timeout: 10) { again.items.count == 1 && again.preparing == 0 }
+      try click("report.send")
+      try await ctx.waitUntil("its upload halfway", timeout: 25) { failing.waiting }
+      env.modals.present(.help)
+      failing.release()
+      let toasts = app.activeApp.toasts
+      try await ctx.waitUntil("Report not sent", timeout: 10) { toasts.toasts.contains { $0.id == "report.retry.problem" } }
+      let kept = backend.reports.keptMedia["problem"] ?? []
+      ctx.expect(kept.count == 1 && kept.allSatisfy { FileManager.default.fileExists(atPath: $0.file.path) }, "its picture's copy is kept")
+      ctx.expectEqual(toasts.toasts.first { $0.id == "report.retry.problem" }?.action?.title, "Try again", "the toast's action")
+      ctx.expectEqual(toasts.toasts.first { $0.id == "report.retry.problem" }?.text, "Dew couldn't connect. Check your internet connection.",
+                      "what went wrong, in words (K27)")
+      env.modals.dismiss()
+      await ctx.sleep(0.8)
+      await captureBoth("reports-not-sent-toast")
+      backend.reports.fileUploader = uploader
+      toasts.performAction(id: "report.retry.problem")
+      try await ctx.waitUntil("the sheet again, with its picture", timeout: 10) { strips().first?.draft.items.count == 1 }
+      ctx.expectEqual(strips().first?.draft.items.first?.name, "Again.png", "its picture")
+      ctx.expectEqual(backend.reports.drafts[.problem], "It went blank again after a drag.", "its words")
+      ctx.expect(backend.reports.keptMedia.isEmpty, "the sheet has the copies now")
+      // Closed without sending: the copies go with it.
+      let copies = strips().first?.draft.items.map(\.file) ?? []
+      env.modals.dismiss()
+      try await ctx.waitUntil("the copies gone", timeout: 5) { copies.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } }
+    }
+  }
+}
+
+/// Uploads that wait halfway until the test lets them go on (E2E: Send's "Sending… N%").
+private final class HeldUploader: DewReportFileUploading, @unchecked Sendable {
+  let base: any DewReportFileUploading
+  /// Let go, the upload fails (the network went) rather than going on.
+  let fails: Bool
+  private let lock = NSLock()
+  private var held = true
+  private var _waiting = false
+  var waiting: Bool { lock.withLock { _waiting } }
+
+  init(base: any DewReportFileUploading, fails: Bool = false) { self.base = base; self.fails = fails }
+
+  func release() { lock.withLock { held = false } }
+
+  func upload(_ file: URL, contentType: String, to url: URL, sent: @escaping @Sendable (Int64) -> Void) async throws -> String {
+    let bytes = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    sent(bytes / 2)
+    lock.withLock { _waiting = true }
+    while lock.withLock({ held }) { try await Task.sleep(for: .milliseconds(50)) }
+    if fails { throw URLError(.networkConnectionLost) }
+    return try await base.upload(file, contentType: contentType, to: url, sent: sent)
   }
 }
 

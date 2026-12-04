@@ -3,7 +3,8 @@ import DewCore
 
 /// `.buttonStyle(.tabAction)` (`TabActionButtonStyle(.icon, verticalPadding: 5)`): the glyph at 13 pt in primary at
 /// 60 %, the button at 85 % (all of it hovered), 5 pt above and below, an icon's width (`Metrics.leftIconWidth`), primary
-/// at 8 % behind it hovered in the tab actions' corner, easing over 0.1 s; the whole box takes the click.
+/// at 8 % behind it hovered in the tab actions' corner, easing over 0.1 s; the whole box takes the click. Made with
+/// words (`init(title:)`), it's `.tabText`: the words at 12 pt in the same colour, 6 pt in at the sides, the same hover.
 @MainActor
 final class TabActionIconButton: NSView {
   /// To VoiceOver as a button: enabled, its words its name, not elements of their own.
@@ -14,9 +15,12 @@ final class TabActionIconButton: NSView {
   /// No name set: AppKit's description of the symbol, in title case.
   override func accessibilityLabel() -> String? {
     if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+    if let words { return words.stringValue }
     return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription?.capitalized
   }
   private let symbol: String
+  /// `.tabText`'s words, in place of the glyph.
+  private let words: NSTextField?
   private let pointSize: CGFloat
   private let glyph = StillLayer()
   private let fill = StillLayer()
@@ -33,7 +37,31 @@ final class TabActionIconButton: NSView {
   init(symbol: String, pointSize: CGFloat = 13) {
     self.symbol = symbol
     self.pointSize = pointSize
+    words = nil
     super.init(frame: .zero)
+    setUp()
+  }
+
+  /// `.tabText`: a text action in a row (the design rules' button picker), its words its name.
+  init(title: String) {
+    symbol = ""
+    pointSize = 13
+    let label = Label(labelWithString: title)
+    DewType.track(label, 12)
+    // Words need more than an icon's 3:1 (design rule C10): primary at 80 %, at full opacity (70 % measured 4.2:1 on a
+    // light card's lavender glass; 80 % clears 4.5:1 there and in dark).
+    label.textColor = NSColor.labelColor.opacity(0.8)
+    words = label
+    super.init(frame: .zero)
+    setUp()
+    layer?.opacity = 1
+    addSubview(label)
+  }
+
+  /// At rest: an icon at 85 % (the style's), words at full (their ink is what's quiet).
+  private var restOpacity: CGFloat { words == nil ? 0.85 : 1 }
+
+  private func setUp() {
     wantsLayer = true
     fill.cornerRadius = Metrics.tabActionCornerRadius
     fill.cornerCurve = .continuous
@@ -57,13 +85,20 @@ final class TabActionIconButton: NSView {
   }
 
   override var fittingSize: NSSize {
-    NSSize(width: Metrics.leftIconWidth, height: ceil((rendered?.size.height ?? pointSize) + 10))
+    if let words {
+      let s = words.intrinsicContentSize
+      return NSSize(width: ceil(s.width) + 12 - 4, height: ceil(s.height) + 10)
+    }
+    return NSSize(width: Metrics.leftIconWidth, height: ceil((rendered?.size.height ?? pointSize) + 10))
   }
 
   override func layout() {
     super.layout()
     fill.frame = bounds
-    if let r = rendered {
+    if let words {
+      let s = words.intrinsicContentSize
+      words.frame = CGRect(x: 4, y: ((bounds.height - s.height) / 2).rounded(), width: bounds.width - 8 + 4, height: s.height)
+    } else if let r = rendered {
       glyph.contents = r.image
       glyph.contentsScale = r.scale
       glyph.frame = CGRect(x: (bounds.width - r.size.width) / 2, y: (bounds.height - r.size.height) / 2, width: r.size.width, height: r.size.height)
@@ -74,13 +109,13 @@ final class TabActionIconButton: NSView {
     let motion = changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     LayerMotion.replace(fill, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: effectiveAppearance),
                             animation: motion)
-    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : 0.85) * outerOpacity, animation: motion)
+    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: motion)
   }
 
   /// Fades the whole button to `opacity` (its hover's 85 % / 100 % on top of it).
   func fadeTo(_ opacity: CGFloat, animation: Animation?) {
-    outerOpacity = opacity / 0.85
-    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : 0.85) * outerOpacity, animation: animation)
+    outerOpacity = opacity / restOpacity
+    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: animation)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }

@@ -24,13 +24,16 @@ final class AccentProgressBar: NSView {
 
   var fraction: Double { didSet { if fraction != oldValue { needsLayout = true } } }
   var accent: NSColor { didSet { needsLayout = true } }
+  /// The drawn bar's thickness, when not `Self.thickness`: a known wait's 3 pt bar (design rule K26, the toast's).
+  private let ownThickness: CGFloat?
 
   private let track = StillLayer()
   private let fill = StillLayer()
 
-  init(fraction: Double, accent: NSColor) {
+  init(fraction: Double, accent: NSColor, thickness: CGFloat? = nil) {
     self.fraction = fraction
     self.accent = accent
+    ownThickness = thickness
     super.init(frame: .zero)
     wantsLayer = true
     for l in [track, fill] {
@@ -59,7 +62,7 @@ final class AccentProgressBar: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let t = min(Self.thickness, bounds.height)
+    let t = min(ownThickness ?? Self.thickness, bounds.height)
     let rect = CGRect(x: 0, y: ((bounds.height - t) / 2).rounded(), width: bounds.width, height: t)
     track.frame = rect
     track.cornerRadius = t / 2

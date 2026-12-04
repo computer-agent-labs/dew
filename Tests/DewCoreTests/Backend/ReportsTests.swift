@@ -24,6 +24,46 @@ final class ReportsTests: XCTestCase {
     return (ReportsStore(api: api, token: { token }, accountID: { account }, defaults: defaults), defaults)
   }
 
+  // MARK: Kept for Try again
+
+  /// A report or answer that didn't go keeps its pictures' copies on disk for Try again: handed over once, gone when its
+  /// toast goes (`dropKept`), when another keep takes its key, and when the account goes (`clear`).
+  func testKeptCopiesAreHandedOverOnceAndGoWithTheirToastOrTheAccount() throws {
+    let (store, _) = makeStore(FakeDewTransport())
+    var cleared = 0
+    store.onCleared = { cleared += 1 }
+    func copy(_ name: String) throws -> DewReportMedia {
+      let folder = DewReportMediaPrep.newFolder()
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let file = folder.appendingPathComponent(name)
+      try Data([1, 2, 3]).write(to: file)
+      return DewReportMedia(kind: .picture, name: name, contentType: "image/png", file: file, bytes: 3, sha256: String(repeating: "a", count: 64))
+    }
+    func exists(_ media: DewReportMedia) -> Bool { FileManager.default.fileExists(atPath: media.file.path) }
+
+    let taken = try copy("taken.png")
+    store.keepMedia([taken], for: "problem")
+    XCTAssertEqual(store.takeKept("problem").map(\.file), [taken.file], "handed over")
+    XCTAssertTrue(exists(taken), "with its copy, now the taker's")
+    XCTAssertTrue(store.takeKept("problem").isEmpty, "once")
+    DewReportMediaPrep.removeFolder(taken.file.deletingLastPathComponent())
+
+    let dropped = try copy("dropped.png")
+    store.keepMedia([dropped], for: "thread.DEW-0001")
+    store.dropKept("thread.DEW-0001")
+    XCTAssertFalse(exists(dropped), "its toast went: the copy goes")
+
+    let first = try copy("first.png"), second = try copy("second.png")
+    store.keepMedia([first], for: "idea")
+    store.keepMedia([second], for: "idea")
+    XCTAssertFalse(exists(first), "kept again under its key: the earlier copy goes")
+
+    store.clear()
+    XCTAssertFalse(exists(second), "signed out: what was kept goes")
+    XCTAssertTrue(store.keptMedia.isEmpty)
+    XCTAssertEqual(cleared, 1, "and the app's part is told")
+  }
+
   // MARK: Wire
 
   func testSendPostsExactlyWhatTheSheetShowed() async throws {

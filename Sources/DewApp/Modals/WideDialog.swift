@@ -417,15 +417,27 @@ final class LinkButton: NSButton {
   /// Makes its words again at the Text size now.
   private var rewords: () -> Void = {}
 
-  init(_ title: String, identifier: String? = nil, action: @escaping () -> Void) {
+  /// `symbol`: an SF Symbol before the words, in the link's colour (the report sheet's paperclip); none by default.
+  init(_ title: String, identifier: String? = nil, symbol: String? = nil, action: @escaping () -> Void) {
     run = action
     super.init(frame: .zero)
     self.title = title
     isBordered = false
     bezelStyle = .inline
     setButtonType(.momentaryChange)
+    if symbol != nil {
+      imagePosition = .imageLeading
+      imageHugsTitle = true
+      contentTintColor = .linkColor
+    }
+    // Its words, and its symbol at the icon size beside them (`DewType.icon`), so it stays on their middle
+    // (design rule S6).
     let words = { [weak self] in
       self?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: DewType.font(12)])
+      if let symbol {
+        self?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+          .withSymbolConfiguration(.init(pointSize: DewType.icon(11), weight: .regular))
+      }
       self?.invalidateIntrinsicContentSize()
     }
     words()

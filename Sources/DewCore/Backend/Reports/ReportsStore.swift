@@ -15,6 +15,9 @@ public final class ReportsStore {
   public private(set) var lastRefresh: Date?
   /// What the person was writing in the send sheet, kept until it's sent (closing the sheet, or signing in, keeps it).
   public var drafts: [DewReportKind: String] = [:]
+  /// The pictures and recordings of a report or an answer that didn't go after its card was taken away, by key, kept for
+  /// its toast's Try again: until it takes them (`takeKept`), the toast goes (`dropKept`), or the account does (`clear`).
+  @ObservationIgnored public private(set) var keptMedia: [String: [DewReportMedia]] = [:]
 
   /// A report changed for the person (the app posts a toast).
   @ObservationIgnored public var onNotice: ((DewReport) -> Void)?
@@ -26,6 +29,11 @@ public final class ReportsStore {
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var loop: Task<Void, Never>?
   @ObservationIgnored private var started = false
+  /// Sends a picture's or recording's file to its upload URL (a test's stands in).
+  @ObservationIgnored public var fileUploader: any DewReportFileUploading = URLSessionReportUploader()
+  /// Pictures and recordings uploaded for a send or reply that didn't go (an error, Try again): reused while their upload
+  /// lasts, so a second try doesn't send the files again.
+  @ObservationIgnored private var uploaded: [UUID: (ref: DewReportMediaRef, expiresAt: Double)] = [:]
 
   public static let refreshInterval: TimeInterval = 60 * 60
   /// The first look after launch waits this long, for the check-in and sign-in to settle.
@@ -74,8 +82,28 @@ public final class ReportsStore {
     onNotice = nil
   }
 
-  /// Signed out: nothing to show (the list is the account's).
+  /// Keeps `media`'s copies under `key` (in place of any kept there before, whose copies go).
+  public func keepMedia(_ media: [DewReportMedia], for key: String) {
+    dropKept(key)
+    if !media.isEmpty { keptMedia[key] = media }
+  }
+
+  /// What's kept under `key`, handed over with its copies (nothing kept any more).
+  public func takeKept(_ key: String) -> [DewReportMedia] { keptMedia.removeValue(forKey: key) ?? [] }
+
+  /// What's kept under `key` goes, with its copies.
+  public func dropKept(_ key: String) {
+    let folders = Set((keptMedia.removeValue(forKey: key) ?? []).map { $0.file.deletingLastPathComponent() })
+    for folder in folders { DewReportMediaPrep.removeFolder(folder) }
+  }
+
+  /// Signed out (`clear`): the app's own part of what was kept to send again goes too (`ReportRetry.forgetAll`).
+  @ObservationIgnored public var onCleared: (() -> Void)?
+
+  /// Signed out: nothing to show (the list is the account's), and nothing kept to send again.
   public func clear() {
+    for key in Array(keptMedia.keys) { dropKept(key) }
+    onCleared?()
     reports = []
     unread = 0
     if token() == nil {
@@ -94,10 +122,16 @@ public final class ReportsStore {
     lastRefresh = Date()
   }
 
-  /// Sends a report; the list has it at once.
-  public func send(_ submission: DewReportSubmission) async throws -> DewReport {
+  /// Sends a report, its pictures and recordings first (`progress`: how much of their bytes has gone, 0 to 1); the list
+  /// has it at once.
+  public func send(_ submission: DewReportSubmission, media: [DewReportMedia] = [],
+                   progress: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> DewReport {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to send a report.") }
-    let report = try await api.sendReport(submission, token: token)
+    let report = try await withMedia(media, token: token, progress: progress) { refs in
+      var submission = submission
+      submission.media = refs
+      return try await self.api.sendReport(submission, token: token)
+    }
     Analytics.capture(.reportSent(kind: submission.kind.rawValue))
     drafts[submission.kind] = nil
     noticed[report.key] = report.updatedAt
@@ -114,9 +148,14 @@ public final class ReportsStore {
     return thread
   }
 
-  public func reply(_ code: String, text: String) async throws -> DewAPIClient.ReportThread {
+  /// An answer in a report's thread, with pictures and recordings (sent first, as `send`'s).
+  public func reply(_ code: String, text: String, media: [DewReportMedia] = [],
+                    progress: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> DewAPIClient.ReportThread {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to answer.") }
-    let thread = try await api.replyToReport(ref(code), text: text, token: token)
+    let ref = ref(code)
+    let thread = try await withMedia(media, token: token, progress: progress) { refs in
+      try await self.api.replyToReport(ref, text: text, media: refs, token: token)
+    }
     update(thread.ticket)
     return thread
   }
@@ -126,6 +165,54 @@ public final class ReportsStore {
     let report = try await api.deleteReportAttachments(ref(code), token: token)
     update(report)
     return report
+  }
+
+  // MARK: Pictures and recordings
+
+  /// `media` uploaded (those uploaded for an earlier try reused), then `body` with their refs. The server answering that
+  /// an upload is gone (410: expired, or its file isn't the one declared) sends them all again, once.
+  private func withMedia<T>(_ media: [DewReportMedia], token: String, progress: @escaping @MainActor (Double) -> Void,
+                            _ body: ([DewReportMediaRef]) async throws -> T) async throws -> T {
+    if media.isEmpty { return try await body([]) }
+    for attempt in 0..<2 {
+      let refs = try await upload(media, token: token, progress: progress)
+      do {
+        let answer = try await body(refs)
+        for item in media { uploaded[item.id] = nil }
+        return answer
+      } catch DewAPIError.http(status: 410, _) where attempt == 0 {
+        for item in media { uploaded[item.id] = nil }
+      }
+    }
+    preconditionFailure("unreachable: the second try returns or throws")
+  }
+
+  /// Each file through an upload URL, one after another; what's been sent of all their bytes to `progress`.
+  private func upload(_ media: [DewReportMedia], token: String, progress: @escaping @MainActor (Double) -> Void) async throws -> [DewReportMediaRef] {
+    let total = Double(max(1, media.reduce(0) { $0 + $1.bytes }))
+    var done = 0
+    var refs: [DewReportMediaRef] = []
+    // Kept when it has more than 5 minutes left: a report names it soon after.
+    let soon = Date().timeIntervalSince1970 * 1000 + 5 * 60_000
+    for item in media {
+      try Task.checkCancellation()
+      if let kept = uploaded[item.id], kept.expiresAt > soon {
+        refs.append(kept.ref)
+      } else {
+        let grant = try await api.reportUpload(item, token: token)
+        guard let url = api.reportUploadURL(grant.url) else { throw DewAPIError.decoding("upload url") }
+        let before = done
+        let storageId = try await fileUploader.upload(item.file, contentType: item.contentType, to: url) { sent in
+          Task { @MainActor in progress(min(1, Double(before + Int(sent)) / total)) }
+        }
+        let ref = DewReportMediaRef(upload: grant.id, storageId: storageId)
+        uploaded[item.id] = (ref, grant.expiresAt)
+        refs.append(ref)
+      }
+      done += item.bytes
+      progress(min(1, Double(done) / total))
+    }
+    return refs
   }
 
   // MARK: Keeping the list

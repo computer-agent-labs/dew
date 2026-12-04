@@ -32,6 +32,21 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     public var kind: String
     public var name: String
     public var bytes: Int
+    /// Sent with one of the person's replies (`DewReportMessage.files`) rather than with the report.
+    public var reply: Bool
+
+    public init(kind: String, name: String, bytes: Int, reply: Bool = false) { self.kind = kind; self.name = name; self.bytes = bytes; self.reply = reply }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      kind = try c.decode(String.self, forKey: .kind)
+      name = try c.decode(String.self, forKey: .name)
+      bytes = try c.decode(Int.self, forKey: .bytes)
+      reply = try c.decodeIfPresent(Bool.self, forKey: .reply) ?? false
+    }
+
+    /// The person's own picture or recording (not one of Dew's files).
+    public var isMedia: Bool { kind == DewReportMediaKind.picture.rawValue || kind == DewReportMediaKind.recording.rawValue }
   }
 
   /// Its name, DEW-7K2M: `DEW-` and 4 random characters. A report from before codes that the server hasn't given one
@@ -189,13 +204,15 @@ public struct DewReportMessage: Codable, Equatable, Sendable, Identifiable {
   public var at: Double
   /// A Dew team reply's Show me buttons (`ReportShow`), as sent: `knownShow` has those this version can do.
   public var show: [DewReportShow]
+  /// The pictures and recordings a reply of the person's carried.
+  public var files: [DewReport.Attachment]
   public var id: String { "\(author.rawValue)-\(at)-\(text.hashValue)" }
-  public init(author: Author, text: String, at: Double, show: [DewReportShow] = []) {
-    self.author = author; self.text = text; self.at = at; self.show = show
+  public init(author: Author, text: String, at: Double, show: [DewReportShow] = [], files: [DewReport.Attachment] = []) {
+    self.author = author; self.text = text; self.at = at; self.show = show; self.files = files
   }
   public var date: Date { Date(timeIntervalSince1970: at / 1000) }
 
-  private enum CodingKeys: String, CodingKey { case author, text, at, show }
+  private enum CodingKeys: String, CodingKey { case author, text, at, show, files }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -204,6 +221,7 @@ public struct DewReportMessage: Codable, Equatable, Sendable, Identifiable {
     at = try c.decode(Double.self, forKey: .at)
     // A kind of button this version doesn't know is dropped, and anything malformed drops only the buttons.
     show = author == .person ? [] : ((try? c.decodeIfPresent(ReportShowList.self, forKey: .show))??.items ?? [])
+    files = try c.decodeIfPresent([DewReport.Attachment].self, forKey: .files) ?? []
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -212,6 +230,7 @@ public struct DewReportMessage: Codable, Equatable, Sendable, Identifiable {
     try c.encode(text, forKey: .text)
     try c.encode(at, forKey: .at)
     if !show.isEmpty { try c.encode(ReportShowList(show), forKey: .show) }
+    if !files.isEmpty { try c.encode(files, forKey: .files) }
   }
 }
 
@@ -223,10 +242,42 @@ public struct DewReportSubmission: Encodable, Equatable, Sendable {
   public var mac: DewReport.Mac
   /// What the person left ticked on the sheet, redacted.
   public var attachments: [DewReportAttachment]
+  /// The person's pictures and recordings, uploaded already (`ReportsStore.send` fills it from what the sheet holds).
+  public var media: [DewReportMediaRef]
 
-  public init(kind: DewReportKind, text: String, app: DewReport.App, mac: DewReport.Mac, attachments: [DewReportAttachment] = []) {
-    self.kind = kind; self.text = text; self.app = app; self.mac = mac; self.attachments = attachments
+  public init(kind: DewReportKind, text: String, app: DewReport.App, mac: DewReport.Mac, attachments: [DewReportAttachment] = [],
+              media: [DewReportMediaRef] = []) {
+    self.kind = kind; self.text = text; self.app = app; self.mac = mac; self.attachments = attachments; self.media = media
   }
+
+  enum CodingKeys: String, CodingKey { case kind, text, app, mac, attachments, media }
+
+  /// `media` only when there are some, so a report without goes as before.
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(kind, forKey: .kind)
+    try c.encode(text, forKey: .text)
+    try c.encode(app, forKey: .app)
+    try c.encode(mac, forKey: .mac)
+    try c.encode(attachments, forKey: .attachments)
+    if !media.isEmpty { try c.encode(media, forKey: .media) }
+  }
+}
+
+/// A picture or recording on the server: the upload `POST /v1/tickets/uploads` gave, and the storage id its upload URL
+/// answered.
+public struct DewReportMediaRef: Codable, Equatable, Sendable {
+  public var upload: String
+  public var storageId: String
+  public init(upload: String, storageId: String) { self.upload = upload; self.storageId = storageId }
+}
+
+/// Where one picture or recording goes (`POST /v1/tickets/uploads`).
+public struct DewReportUpload: Decodable, Equatable, Sendable {
+  public var id: String
+  public var url: String
+  /// Milliseconds since 1970: a report or reply must name it before then.
+  public var expiresAt: Double
 }
 
 /// Limits the server holds reports to (its `LIMITS`), checked here first.
@@ -274,10 +325,31 @@ extension DewAPIClient {
     try Self.decode(ReportThread.self, try await send(request("GET", "/v1/tickets/\(code)", token: token)))
   }
 
-  /// `POST /v1/tickets/<n>/messages {text}`.
-  public func replyToReport(_ code: String, text: String, token: String) async throws -> ReportThread {
-    struct Body: Encodable { let text: String }
-    return try Self.decode(ReportThread.self, try await send(json("POST", "/v1/tickets/\(code)/messages", token: token, body: Body(text: text))))
+  /// `POST /v1/tickets/<n>/messages {text, media?}` (`text` may be empty with `media`).
+  public func replyToReport(_ code: String, text: String, media: [DewReportMediaRef] = [], token: String) async throws -> ReportThread {
+    struct Body: Encodable {
+      let text: String
+      let media: [DewReportMediaRef]?
+    }
+    let body = Body(text: text, media: media.isEmpty ? nil : media)
+    return try Self.decode(ReportThread.self, try await send(json("POST", "/v1/tickets/\(code)/messages", token: token, body: body)))
+  }
+
+  private struct UploadAnswer: Decodable { let upload: DewReportUpload }
+
+  /// `POST /v1/tickets/uploads {name, contentType, bytes, sha256}`: where to send one picture or recording.
+  public func reportUpload(_ media: DewReportMedia, token: String) async throws -> DewReportUpload {
+    struct Body: Encodable { let name: String, contentType: String, bytes: Int, sha256: String }
+    let body = Body(name: media.name, contentType: media.contentType, bytes: media.bytes, sha256: media.sha256)
+    return try Self.decode(UploadAnswer.self, try await send(json("POST", "/v1/tickets/uploads", token: token, body: body))).upload
+  }
+
+  /// The upload URL the server gave, if it's one Dew sends a file to: https, or the API's own origin (the mock's).
+  public func reportUploadURL(_ text: String) -> URL? {
+    guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), url.host != nil else { return nil }
+    if scheme == "https" { return url }
+    let api = config.api("/")
+    return scheme == api.scheme?.lowercased() && url.host == api.host && url.port == api.port ? url : nil
   }
 
   /// `POST /v1/tickets/<n>/seen`: the person has seen what changed.

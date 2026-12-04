@@ -175,6 +175,8 @@ extension AppDelegate {
     backend.toast = { [weak app] title, subtitle, icon, negative in
       app?.activeApp.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
     }
+    // Signed out: a report or answer waiting for Try again goes with the account (its toast, words and copies).
+    backend.reports.onCleared = { ReportRetry.forgetAll() }
     // A report changed for the person (a status, the Dew team's answer): one toast per change (`ReportsStore`).
     backend.reports.onNotice = { [weak backend] report in
       backend?.toast?(ReportsStore.noticeTitle(report, currentBuild: AppVersion.build()), "Open it in Help › Your reports.", "tray.full.fill", false)

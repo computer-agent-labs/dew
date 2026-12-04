@@ -52,8 +52,12 @@ public struct ModalContent: Equatable {
   public var text: String?
   public var horizontalFlipIcon: Bool
   public var buttons: [ModalButton]
-  public init(title: String, icon: IconSpec? = nil, text: String?, horizontalFlipIcon: Bool = false, buttons: [ModalButton] = []) {
+  /// A destructive confirm: its icon in `mildDanger` (design rule K8), its main button `.mildDanger`.
+  public var destructive: Bool
+  public init(title: String, icon: IconSpec? = nil, text: String?, horizontalFlipIcon: Bool = false, buttons: [ModalButton] = [],
+              destructive: Bool = false) {
     self.title = title; self.icon = icon; self.text = text; self.horizontalFlipIcon = horizontalFlipIcon; self.buttons = buttons
+    self.destructive = destructive
   }
   public static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title }
 }
