@@ -437,7 +437,7 @@ final class PaletteTests: XCTestCase {
         let frame = over(tint, desktop)
         let hovered = over(palette.frameHighlight.rgba(for: appearance), frame)
         XCTAssertGreaterThanOrEqual(change(hovered, frame), solidStep,
-                                    "\(name) (\(theme.hex)), \(dark ? "dark" : "light") window, \(desktop.hex) desktop: the chip moves the frame by at least a solid step")
+                                    "\(name) (\(theme.hex)), \(dark ? "dark" : "light") window, \(desktop.hex) desktop: the chip moves the frame by at least the solid frame's step")
       }
     }
 
@@ -505,7 +505,7 @@ final class PaletteTests: XCTestCase {
   /// Page colour order: sampled top → theme colour → background for the page
   /// colour; the background never becomes the accent. The engine doesn't report the background as the sampled top: that
   /// would put it ahead of the theme colour and make it an accent candidate.
-  func testPageColourOrderMatchesTheOldApp() {
+  func testPageColourOrder() {
     let theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
     let colors = PageColors(sampledTop: nil, themeColor: theme, background: background)
     XCTAssertEqual(colors.pageColor(systemIsDark: false), .color(theme.roundedToHPLuv().highlighted(.low)), "theme colour before the background")

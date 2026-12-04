@@ -84,15 +84,23 @@ final class CommandRegistryTests: XCTestCase {
   ]
 
   func testDroppedCommandsDoNothing() {
-    for raw in ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"] {
-      let id = CommandID(raw)
-      XCTAssertNil(env.registry[id], raw)
-      XCTAssertFalse(env.paletteCommands().contains { $0.id == id }, raw)
-      let before = context.log
-      env.run(id, keyboardShortcut: true)
-      env.performMenuCommand(id, keyEvent: nil)
-      XCTAssertEqual(context.log, before, "\(raw) opened nothing")
-      XCTAssertNil(env.modals.modal, raw)
+    for (feature, ids, freedKeys) in Self.droppedCommands {
+      for raw in ids {
+        let id = CommandID(raw)
+        XCTAssertNil(env.registry[id], "\(feature): \(raw)")
+        XCTAssertNil(env.row(id), "\(feature): \(raw)")
+        XCTAssertFalse(env.paletteCommands().contains { $0.id == id }, "\(feature): \(raw)")
+        let before = context.log
+        env.run(id, keyboardShortcut: true)
+        env.performMenuCommand(id, keyEvent: nil)
+        XCTAssertEqual(context.log, before, "\(feature): \(raw) opened nothing")
+        XCTAssertNil(env.modals.modal, "\(feature): \(raw)")
+      }
+      for mapping in [DefaultShortcuts.modern, DefaultShortcuts.classicStyle] {
+        for key in freedKeys {
+          XCTAssertFalse(mapping.entries.contains { $0.shortcuts.contains(key) }, "\(feature): \(key) is free")
+        }
+      }
     }
   }
 

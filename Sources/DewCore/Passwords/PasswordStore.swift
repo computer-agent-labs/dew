@@ -72,25 +72,7 @@ public extension PasswordStore {
   func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {}
   func loginsWithOneTimeCodes() throws -> Set<String> { [] }
 
-  /// Sync passwords with iCloud: every login is saved again, which re-adds
-  /// it with the store's current synchronizable flag (turn sync on first), its one-time code too. Returns how many were
-  /// moved.
-  @discardableResult
-  func resaveAll() throws -> Int {
-    var moved = 0
-    let withCodes = (try? loginsWithOneTimeCodes()) ?? []
-    for credential in try credentials() {
-      guard let password = try password(host: credential.host, username: credential.username) else { continue }
-      try save(host: credential.host, username: credential.username, password: password, label: credential.label)
-      if withCodes.contains(credential.id), let seed = try? oneTimeCode(host: credential.host, username: credential.username) {
-        try saveOneTimeCode(seed, host: credential.host, username: credential.username)
-      }
-      moved += 1
-    }
-    return moved
-  }
-
-  /// Old `saveToKeychain` semantics with validation: host normalised, username / password required.
+  /// Saves a login, with validation: host normalised, username / password required.
   func upsert(host rawHost: String, username: String, password: String, label: String = "") throws {
     guard let host = SiteMatching.normalizedHost(rawHost) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }

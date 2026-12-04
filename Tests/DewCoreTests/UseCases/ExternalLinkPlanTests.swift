@@ -46,7 +46,7 @@ final class ExternalLinkPlanTests: XCTestCase {
   func testPreferredWorkspaceAndPreviewMode() {
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
     library.linkPreviewMode = .never
-    XCTAssertEqual(library.defaultPagePreference.popOutSetting, .off, "the switch follows")
+    XCTAssertEqual(library.defaultPagePreference.popOutSetting, .off, "the default row's pop-out setting follows")
     let p = plan("https://example.com")
     XCTAssertTrue(p.closePopOut, "never: main window")
     XCTAssertTrue(p.targetWorkspace === work)

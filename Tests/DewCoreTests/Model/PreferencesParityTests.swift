@@ -58,7 +58,7 @@ final class PreferencesParityTests: XCTestCase {
 
   // MARK: Storage: keys and defaults
 
-  func testDefaultsAreTheEarlierOnes() {
+  func testDefaultValues() {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(prefs.colorScheme, .magic)
     XCTAssertTrue(prefs.enableAnimations)
@@ -77,7 +77,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertTrue(prefs.pinnedSectionEnabled, "and the Locked section")
-    XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
+    XCTAssertFalse(prefs.allowThirdPartyCookies, "`allowThirdPartyCookies = false` by default")
     XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
@@ -92,7 +92,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
-    XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
+    XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
 
@@ -166,7 +166,7 @@ final class PreferencesParityTests: XCTestCase {
 
   /// Earlier builds stored them under their original names: most keep them, as they were stored; the renamed ones move
   /// ("prefer60FPS" inverted), and their old keys go.
-  func testValuesUnderOlderNamesStayOrMove() {
+  func testValuesUnderEarlierNamesStayOrMove() {
     defaults.set(false, forKey: "enableAnimations")
     defaults.set(false, forKey: "prefer60FPS")
     defaults.set("dark", forKey: "preferredColorScheme")
@@ -192,8 +192,8 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).colorScheme, .dark, "a value already under the new name wins")
   }
 
-  /// Dew Agent's model kept its older name too: it moves with the preferences, before the backend reads it.
-  func testDewAgentSettingsUnderOlderNamesMove() {
+  /// Dew Agent's model kept its original name too: it moves with the preferences, before the backend reads it.
+  func testDewAgentSettingsUnderEarlierNamesMove() {
     defaults.set("smart", forKey: "chatBotModel")
     _ = Preferences(defaults: defaults)
     let dewAgent = DewAgentSettings(defaults: defaults)
@@ -463,7 +463,7 @@ final class PreferencesParityTests: XCTestCase {
                    "the default (When plugged in) on battery: 60 FPS")
     prefs.setBool(.prefer60FPS, true)    // the switch off: Off
     XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: false), ["ThrottleMainFrameTo60Hz"],
-                   "Off (the older prefer 60 FPS), read at the next launch")
+                   "Off (prefer 60 FPS), read at the next launch")
     prefs.setBool(.prefer60FPS, false)   // "High refresh rate (120 FPS)" on
     XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: true), [], "read at the next launch")
   }

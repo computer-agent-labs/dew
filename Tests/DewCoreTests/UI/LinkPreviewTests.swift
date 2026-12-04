@@ -56,7 +56,7 @@ final class LinkPreviewTests: XCTestCase {
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
     let prefs = Preferences(defaults: UserDefaults(suiteName: "link-\(UUID())")!)
-    XCTAssertFalse(prefs.showLinksOnHover, "earlier default: off")
+    XCTAssertFalse(prefs.showLinksOnHover, "default: off")
     let actions = BrowserActions(library: library, preferences: prefs)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com")!, switchToTab: true))

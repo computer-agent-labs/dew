@@ -47,8 +47,8 @@ final class HighRefreshRateTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off, "turned off in an earlier build: Off stays")
   }
 
-  func testAnEarlierStoredChoiceIsKept() {
-    defaults.set(true, forKey: "prefer60FPS")  // an earlier stored choice: 60 FPS
+  func testAnEarlierBuildsStoredChoiceIsKept() {
+    defaults.set(true, forKey: "prefer60FPS")  // an earlier build's key: 60 FPS chosen
     Preferences.moveLegacyKeys(in: defaults)
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off)
   }
