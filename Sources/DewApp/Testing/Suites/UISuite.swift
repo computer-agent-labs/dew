@@ -18,7 +18,7 @@ final class UISuites: E2ESuiteProvider {
       s.summary = "Pages of a hidden app, in a launch without the flags that keep them running (scripts/run-e2e.sh)."
       addDewCoveredWindowTests(s)
     }, E2ESuite("mission-control", explicitOnly: true) { s in
-      s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
+      s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on a test Mac)."
       addMissionControlTests(s)
     }, persistWrite(), persistVerify()] + windowRelaunchSuites() + sidebarStuckRelaunchSuites()
   }
