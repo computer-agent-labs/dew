@@ -77,12 +77,12 @@ final class HistoryMemoryProbeTests: XCTestCase {
   }
 
   @MainActor
-  func testHistoryStructuresAtOwnerScale() async throws {
+  func testHistoryStructuresAtLargeProfileScale() async throws {
     let (db, url) = try makeDatabase()
     defer { try? FileManager.default.removeItem(at: url) }
     let store = HistoryStore(database: db)
     settle()
-    var line = "PROBE history at large-profile scale (\(Self.items) items, \(Self.visits) visits):"
+    var line = "PROBE history at a large profile's scale (\(Self.items) items, \(Self.visits) visits):"
     var last = footprintMB()
     func step(_ name: String) {
       settle()

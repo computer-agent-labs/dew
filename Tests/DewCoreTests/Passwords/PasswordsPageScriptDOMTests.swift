@@ -1008,7 +1008,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
     XCTAssertTrue(designB, "design B saves it")
     let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
-    XCTAssertFalse(native, "accepted miss 253; an engine wake as a microtask would save it")
+    XCTAssertFalse(native, "accepted miss (microtask removal); an engine wake as a microtask would save it")
   }
 
   /// See the test above: the accepted miss of a zero-delay page timer (and one already due) ahead of the wake.
@@ -1020,7 +1020,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
       XCTAssertTrue(designB, "design B saves it (\(removal))")
       let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
-      XCTAssertFalse(native, "accepted miss 254 (\(removal)); an engine wake as a microtask would save it")
+      XCTAssertFalse(native, "accepted miss (\(removal)); an engine wake as a microtask would save it")
     }
   }
 
