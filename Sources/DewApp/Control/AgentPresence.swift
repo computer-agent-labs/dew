@@ -148,6 +148,8 @@ final class AgentPresence {
   /// Called when the person answers a live agent question from Lazy Search (for Tips).
   @ObservationIgnored var onQuestionAnsweredFromSearch: (@MainActor () -> Void)?
   @ObservationIgnored private var clockTask: Task<Void, Never>?
+  /// What Dew's own build keeps here (`AgentSessionsState`).
+  @ObservationIgnored let extras = ExtrasBag()
 
   // MARK: Commands
 
