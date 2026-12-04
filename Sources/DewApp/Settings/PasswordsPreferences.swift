@@ -312,6 +312,8 @@ final class PasswordManager: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     lockView.unlock = { [weak self] in self?.unlock() }
+    lockView.touchID = { [weak system] in system?.authenticator.embeddedTouchID() }
+    lockView.touchIDUnlocked = { [weak self] in self?.unlockedByTouchID() }
     addSubview(lockView)
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
@@ -414,8 +416,9 @@ final class PasswordManager: NSView {
     })
     rebuildList()
     locked = !system.managerUnlock.isLive
+    // Opened locked: Touch ID waits in the lock, or (where it can't) the sheet asks at once.
+    if locked { lockView.promptsOnFirstShow = true } else { system.managerUnlock.touch() }
     showLocked()
-    if locked { DispatchQueue.main.async { [weak self] in self?.unlock() } } else { system.managerUnlock.touch() }
   }
 
   @available(*, unavailable)
@@ -454,16 +457,29 @@ final class PasswordManager: NSView {
     Task { @MainActor [weak self] in
       guard let self else { return }
       let ok = await self.system.unlockManager(reason: "access your saved passwords")
+      // The list first: the lock hidden before it stops waiting on the sheet, so no Touch ID wait starts in it.
+      if ok { self.didUnlock() }
       self.authenticating = false
       self.lockView.authenticating = false
-      if ok {
-        // Read the logins afresh: an earlier refused read (a locked keychain) is retried now, not after its delay.
-        self.system.controller.storeDidChange()
-        self.system.passkeysDidChange()
-        self.locked = false
-        self.showLocked()
-      }
     }
+  }
+
+  /// Touch ID in the lock recognised a finger: the shared unlock opens, as after the sheet.
+  private func unlockedByTouchID() {
+    guard locked, !authenticating else { return }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.system.managerUnlockedByTouchID()
+      if self.system.managerUnlocked { self.didUnlock() }
+    }
+  }
+
+  private func didUnlock() {
+    // Read the logins afresh: an earlier refused read (a locked keychain) is retried now, not after its delay.
+    system.controller.storeDidChange()
+    system.passkeysDidChange()
+    locked = false
+    showLocked()
   }
 
   private func showLocked() {
@@ -723,7 +739,10 @@ final class PasswordManager: NSView {
 }
 
 /// "Passwords are locked" (`lockView`): the key (30 pt, the background's colour) on the accent in a 48 pt square (r8),
-/// the words, and Unlock (the main action), 25 pt apart, centred on the background (r10).
+/// the words, and the way in, 25 pt apart, centred on the background (r10). The way in is Touch ID in the lock itself
+/// where the Mac can answer with it (`EmbeddedTouchID`: its glyph, 50 pt in the accent, waiting for a touch while the
+/// lock shows, no macOS sheet) with Use password under it; else Unlock (the main action), which asks with the system's
+/// sheet (Touch ID, Apple Watch or the account password).
 @MainActor
 final class PasswordsLock: NSView {
   private let app: AppState
@@ -734,12 +753,41 @@ final class PasswordsLock: NSView {
   private let text: NSTextField
   private let symbol: String
   private let symbolSize: CGFloat
+  /// Unlock: the sheet, where Touch ID can't answer in the lock.
   private var button: PromptCard.ActionButton?
+  /// Use password: the sheet, under the Touch ID glyph.
+  private var passwordButton: PromptCard.ActionButton?
   /// The theme's colours, read by `paletteObservation`, not in `layout()`.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
+  /// The system's sheet (Unlock, Use password); its owner sets `authenticating` while it shows.
   var unlock: (() -> Void)?
-  var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1; button?.isEnabled = !authenticating } }
+  /// A new Touch ID wait in the lock, or nil where Touch ID can't answer in it (`PasswordsAuthenticating.embeddedTouchID`).
+  var touchID: () -> (any EmbeddedTouchID)? = { nil }
+  /// A finger was recognised in the lock's glyph.
+  var touchIDUnlocked: (() -> Void)?
+  /// The words Touch ID is asked with (macOS keeps them; the glyph shows none).
+  var reason = "access your saved passwords"
+  /// The first time the lock shows, where Touch ID can't answer in it, it asks with the sheet at once (a list opened
+  /// locked); a lock that comes back on an open list waits for Unlock.
+  var promptsOnFirstShow = false
+  var authenticating = false {
+    didSet {
+      for b in [button, passwordButton] { b?.alphaValue = authenticating ? 0.5 : 1; b?.isEnabled = !authenticating }
+      guard authenticating != oldValue else { return }
+      if authenticating { stopTouchID() } else { armTouchID() }
+    }
+  }
+
+  /// Touch ID in the lock (the glyph and Use password), or Unlock alone.
+  private(set) var usesTouchID = false { didSet { if usesTouchID != oldValue { needsLayout = true } } }
+  /// The wait in progress, and its glyph (or, between waits, `restingGlyph`) in the lock.
+  private var session: (any EmbeddedTouchID)?
+  private let restingGlyph: TouchIDGlyph
+  private var shownGlyph: NSView?
+  /// Touch ID gave up while the lock showed (too many unknown fingers, locked out): the password until it shows anew.
+  private var passwordOnly = false
+  private let observers = LockObservers()
 
   /// The cards' lock says "Cards are locked" with a card (26 pt).
   init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked",
@@ -750,6 +798,11 @@ final class PasswordsLock: NSView {
     self.title = Label(labelWithString: title)
     self.text = WrapLabel(wrappingLabelWithString: text)
     colors = PaletteColors(app.palette)
+    let resting = NSImageView()
+    resting.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
+    resting.imageScaling = .scaleProportionallyUpOrDown
+    restingGlyph = TouchIDGlyph(content: resting)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(glass)
@@ -762,22 +815,136 @@ final class PasswordsLock: NSView {
     DewType.track(self.text, 13)
     self.text.alignment = .center
     addSubview(self.text)
-    let b = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
-      guard let self, !self.authenticating else { return }
-      self.unlock?()
-    })
+    let b = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Unlock", role: .mainAction, testID: "passwords.lock.unlock",
+                                                                         shortcutEnabled: false) { [weak self] in self?.askWithSheet() })
     addSubview(b)
     button = b
+    let p = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Use password", role: .cancelAction,
+                                                                         testID: "passwords.lock.usePassword", shortcutEnabled: false) { [weak self] in
+      self?.askWithSheet()
+    })
+    addSubview(p)
+    passwordButton = p
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.needsLayout = true
     }
+    showWayIn()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  private func askWithSheet() {
+    guard !authenticating else { return }
+    stopTouchID()
+    unlock?()
+  }
+
+  // MARK: Touch ID in the lock
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    observers.clear()
+    if newWindow == nil { stopTouchID(); passwordOnly = false }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard let window else { return }
+    // Back in front (Touch ID stops while Dew is in the background), or its window shown again: wait again. Its window
+    // put away: the wait ends.
+    let center = NotificationCenter.default
+    let watched: [(NSNotification.Name, AnyObject?)] = [(NSApplication.didBecomeActiveNotification, nil),
+                                                         (NSWindow.didBecomeKeyNotification, window),
+                                                         (NSWindow.didChangeOcclusionStateNotification, window)]
+    for (name, object) in watched {
+      observers.list.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          if self.window?.isVisible == true { self.armTouchID() } else { self.stopTouchID() }
+        }
+      })
+    }
+    armTouchID()
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    stopTouchID()
+    passwordOnly = false
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    armTouchID()
+  }
+
+  /// Starts a Touch ID wait while the lock shows, unless one is going, the sheet is up, or Touch ID gave up.
+  func armTouchID() {
+    guard session == nil, !authenticating, let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return }
+    let first = promptsOnFirstShow
+    promptsOnFirstShow = false
+    guard !passwordOnly, let session = touchID() else {
+      usesTouchID = false
+      showWayIn()
+      if first { askWithSheet() }
+      return
+    }
+    self.session = session
+    usesTouchID = true
+    showWayIn()
+    Task { @MainActor [weak self] in
+      let result = await session.evaluate(reason: self?.reason ?? "")
+      guard let self, self.session === session else { return }
+      self.session = nil
+      switch result {
+      case .unlocked:
+        self.showWayIn()
+        self.touchIDUnlocked?()
+      case .usePassword:
+        self.passwordOnly = true
+        self.usesTouchID = false
+        self.showWayIn()
+      case .stopped:
+        // Waits again when Dew is back in front or the lock shows again (not at once: a wait the system stops while
+        // Dew is in the background would stop again).
+        self.showWayIn()
+      }
+    }
+  }
+
+  private func stopTouchID() {
+    guard let session else { return }
+    self.session = nil
+    session.stop()
+    showWayIn()
+  }
+
+  /// The glyph (live while a wait is going, at rest between waits) with Use password, or Unlock alone.
+  private func showWayIn() {
+    let glyph: NSView? = usesTouchID ? (session?.view ?? restingGlyph) : nil
+    if glyph !== shownGlyph {
+      shownGlyph?.removeFromSuperview()
+      if let glyph { addSubview(glyph) }
+      shownGlyph = glyph
+    }
+    button?.isHidden = usesTouchID
+    passwordButton?.isHidden = !usesTouchID
+    needsLayout = true
+  }
+
+  /// The notification tokens, removed when replaced or when the lock goes.
+  private final class LockObservers {
+    var list: [NSObjectProtocol] = []
+    func clear() {
+      for o in list { NotificationCenter.default.removeObserver(o) }
+      list = []
+    }
+    deinit { for o in list { NotificationCenter.default.removeObserver(o) } }
+  }
 
   override func layout() {
     super.layout()
@@ -792,11 +959,13 @@ final class PasswordsLock: NSView {
     text.textColor = .secondaryLabelColor
     let ts = title.intrinsicContentSize
     let xs = text.sizeThatFits(NSSize(width: bounds.width - 40, height: .greatestFiniteMagnitude))
-    let bl = Label(labelWithString: "Unlock")
+    let bl = Label(labelWithString: usesTouchID ? "Use password" : "Unlock")
     DewType.track(bl, 13, weight: .semibold)
     let bw = bl.intrinsicContentSize.width - 4 + 30
     let buttonBox: CGFloat = 55
-    let total = 48 + 25 + ts.height + 7 + xs.height + 25 + buttonBox
+    // Touch ID: the glyph in the button's box, Use password 12 pt under it.
+    let wayIn = usesTouchID ? buttonBox + 12 + PromptCard.ActionButton.height : buttonBox
+    let total = 48 + 25 + ts.height + 7 + xs.height + 25 + wayIn
     var y = (bounds.height - total) / 2
     key.frame = CGRect(x: (bounds.width - 48) / 2, y: y, width: 48, height: 48)
     y += 48 + 25
@@ -804,8 +973,15 @@ final class PasswordsLock: NSView {
     y += ts.height + 7
     text.frame = CGRect(x: (bounds.width - xs.width) / 2, y: y, width: xs.width, height: xs.height)
     y += xs.height + 25
-    button?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + (buttonBox - PromptCard.ActionButton.height) / 2, width: bw,
-                           height: PromptCard.ActionButton.height)
+    if usesTouchID, let glyph = shownGlyph {
+      let s = TouchIDGlyph.size
+      glyph.frame = CGRect(x: (bounds.width - s) / 2, y: y + (buttonBox - s) / 2, width: s, height: s)
+      (glyph as? TouchIDGlyph)?.tint = colors.accent
+      passwordButton?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + buttonBox + 12, width: bw, height: PromptCard.ActionButton.height)
+    } else {
+      button?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + (buttonBox - PromptCard.ActionButton.height) / 2, width: bw,
+                             height: PromptCard.ActionButton.height)
+    }
   }
 }
 

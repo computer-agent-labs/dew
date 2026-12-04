@@ -1540,6 +1540,125 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // Settings › Passwords locked: Touch ID waits in the lock's own glyph (no macOS sheet); a recognised finger opens
+      // the list; a failed one (Touch ID gives up) leaves Unlock, the account password in the sheet. E2E has no sensor:
+      // the scripted authenticator stands in for the glyph and answers each wait (`ScriptedTouchIDAuthenticator`).
+      s.test("passwords: Settings › Passwords locked waits for Touch ID in the lock, no sheet; a failed touch leaves the password",
+             timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let touchID = ScriptedTouchIDAuthenticator()
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        let scheme = app.colorScheme
+        app.colorScheme = .light
+        try passwords.controller.store.save(host: "example.com", username: "e2e-touch-id", password: "e2e-pass-touch", label: "")
+        passwords.controller.storeDidChange()
+        // The lists share one unlock for the app's run: one an earlier test opened would still be open.
+        passwords.managerUnlock.lock()
+        ctx.onCleanup {
+          if E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" { system.env.modals.dismiss() }
+          passwords.authenticator = original
+          passwords.managerUnlock.lock()
+          app.colorScheme = scheme
+          try? passwords.controller.store.delete(host: "example.com", username: "e2e-touch-id")
+          passwords.controller.storeDidChange()
+        }
+        @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+
+        try await ctx.step("opened locked: the Touch ID glyph waits in the lock, with Use password; no sheet") {
+          system.env.autofillSection = .passwords
+          system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+          try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
+          _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph in the lock", timeout: 5)
+          try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.current?.isWaiting == true }
+          _ = try await ctx.visibleControl("passwords.lock.usePassword", in: w, "Use password")
+          ctx.expect(!shown("passwords.lock.unlock"), "no Unlock beside the glyph")
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
+          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
+          await ctx.sleep(0.8)
+          ctx.capture(w, "passwords-lock-touch-id")
+        }
+
+        try await ctx.step("a recognised finger opens the list, still no sheet") {
+          touchID.touch(recognised: true)
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expect(passwords.managerUnlocked, "the shared unlock is open")
+          ctx.expect(!shown("passwords.lock.touchID"), "the lock is gone")
+          ctx.expectEqual(touchID.started, 1, "one wait")
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
+        }
+
+        try await ctx.step("the lock comes back (5 idle minutes, sleep): Touch ID waits again, no sheet") {
+          passwords.managerUnlock.lock()
+          _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph again", timeout: 5)
+          try await ctx.waitUntil("a second Touch ID wait", timeout: 5) { touchID.started == 2 && touchID.current?.isWaiting == true }
+          ctx.expect(!shown("passwords.row"), "the list is hidden")
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
+        }
+
+        try await ctx.step("a failed touch: Touch ID gives up, Unlock (the password) is the way in, still locked") {
+          touchID.touch(recognised: false)
+          _ = try await ctx.visibleControl("passwords.lock.unlock", in: w, "Unlock", timeout: 5)
+          ctx.expect(!shown("passwords.lock.touchID") && !shown("passwords.lock.usePassword"), "no glyph after Touch ID gave up")
+          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet until Unlock", "\(touchID.sheetReasons)")
+          // Dew back in front doesn't bring the glyph back while the lock shows: Touch ID gave up.
+          NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+          await ctx.sleep(0.3)
+          ctx.expectEqual(touchID.started, 2, "no new wait while Touch ID has given up")
+          await ctx.sleep(0.5)
+          ctx.capture(w, "passwords-lock-touch-id-failed")
+        }
+
+        try await ctx.step("Unlock asks with the sheet (the account password): a cancel keeps the lock, a yes opens the list") {
+          touchID.passwordAnswer = false
+          let unlock = try await ctx.visibleControl("passwords.lock.unlock", in: w, "Unlock")
+          await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
+          try await ctx.waitUntil("the sheet asked", timeout: 5) { touchID.sheetReasons.count == 1 }
+          await ctx.sleep(0.3)
+          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "a cancelled sheet keeps the lock")
+          touchID.passwordAnswer = true
+          await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expectEqual(touchID.sheetReasons, ["access your saved passwords", "access your saved passwords"], "the sheet asked twice")
+          ctx.expect(passwords.managerUnlocked, "the shared unlock is open")
+        }
+
+        try await ctx.step("Use password while Touch ID waits: the wait ends and the sheet asks") {
+          passwords.managerUnlock.lock()
+          _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph", timeout: 5)
+          try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.started == 3 && touchID.current?.isWaiting == true }
+          let waiting = try ctx.unwrap(touchID.current, "the wait")
+          let use = try await ctx.visibleControl("passwords.lock.usePassword", in: w, "Use password")
+          await E2EInput.click(at: NSPoint(x: use.midX, y: use.midY), in: w)
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expect(!waiting.isWaiting, "the Touch ID wait ended")
+          ctx.expectEqual(touchID.sheetReasons.count, 3, "the sheet asked")
+        }
+
+        try await ctx.step("a Mac without Touch ID (or a closed lid): the sheet asks at once, as before") {
+          system.env.modals.dismiss()
+          try await ctx.waitUntil("Settings closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+          // Its list gone from the window (Settings slides away), so the row found next is the new Settings'.
+          try await ctx.waitUntil("the old list gone", timeout: 5) { !shown("passwords.row") }
+          touchID.available = false
+          passwords.managerUnlock.lock()
+          system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+          try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
+          try await ctx.waitUntil("the sheet asked on opening", timeout: 5) { touchID.sheetReasons.count == 4 }
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expectEqual(touchID.started, 3, "no Touch ID wait")
+        }
+      }
+
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 150,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

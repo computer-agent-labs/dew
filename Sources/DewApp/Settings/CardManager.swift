@@ -57,6 +57,9 @@ final class CardManager: NSView {
     wantsLayer = true
     newTip = ToolTip(on: newButton, app: app, text: { "New card" })
     lockView.unlock = { [weak self] in self?.unlock() }
+    lockView.reason = "access your saved cards"
+    lockView.touchID = { [weak system] in system?.passwords?.authenticator.embeddedTouchID() }
+    lockView.touchIDUnlocked = { [weak self] in self?.unlockedByTouchID() }
     addSubview(lockView)
     DewType.track(caption, 11)
     addSubview(caption)
@@ -116,8 +119,9 @@ final class CardManager: NSView {
     })
     rebuildList()
     locked = system.passwords?.managerUnlock.isLive != true
+    // Opened locked: Touch ID waits in the lock, or (where it can't) the sheet asks at once.
+    if locked { lockView.promptsOnFirstShow = true } else { system.passwords?.managerUnlock.touch() }
     showLocked()
-    if locked { DispatchQueue.main.async { [weak self] in self?.unlock() } } else { system.passwords?.managerUnlock.touch() }
   }
 
   @available(*, unavailable)
@@ -134,14 +138,27 @@ final class CardManager: NSView {
     Task { @MainActor [weak self] in
       guard let self else { return }
       let ok = await passwords.unlockManager(reason: "access your saved cards")
+      // The list first: the lock hidden before it stops waiting on the sheet, so no Touch ID wait starts in it.
+      if ok { self.didUnlock() }
       self.authenticating = false
       self.lockView.authenticating = false
-      if ok {
-        self.system.controller.storeDidChange()
-        self.locked = false
-        self.showLocked()
-      }
     }
+  }
+
+  /// Touch ID in the lock recognised a finger: the shared unlock opens, as after the sheet.
+  private func unlockedByTouchID() {
+    guard locked, !authenticating, let passwords = system.passwords else { return }
+    Task { @MainActor [weak self] in
+      await passwords.managerUnlockedByTouchID()
+      guard let self, passwords.managerUnlocked else { return }
+      self.didUnlock()
+    }
+  }
+
+  private func didUnlock() {
+    system.controller.storeDidChange()
+    locked = false
+    showLocked()
   }
 
   private func showLocked() {

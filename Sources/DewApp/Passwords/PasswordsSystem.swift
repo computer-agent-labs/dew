@@ -81,8 +81,9 @@ final class PasswordsSystem {
   var context: any CommandContext { commands.env.context }
 
   /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
-  /// Keychain is never touched) and no Touch ID prompt. With the released app's id, `--passwords-test-store` counts only
-  /// in a test run (`LaunchOptions.honoursTestRunSwitches`).
+  /// Keychain is never touched). With the released app's id, `--passwords-test-store` counts only in a test run
+  /// (`LaunchOptions.honoursTestRunSwitches`). Only E2E runs skip Touch ID (`AllowingAuthenticator`): a copy with another
+  /// bundle id (a try copy) asks as a release build does, as its passkeys do.
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
       || TestLaunch.isE2E() || LaunchOptions.atLaunch.passwordsTestStore
@@ -90,7 +91,7 @@ final class PasswordsSystem {
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
   init(commands: CommandSystem, store: any PasswordStore? = nil, passkeyStore: (any PasskeyStore)? = nil,
-       authenticator: any PasswordsAuthenticating = PasswordsSystem.usesTestStore ? AllowingAuthenticator() : LocalAuthenticator(),
+       authenticator: any PasswordsAuthenticating = TestLaunch.isE2E() ? AllowingAuthenticator() : LocalAuthenticator(),
        userDataDirectory: URL, account: PasswordAccountScope? = nil) {
     self.commands = commands
     self.authenticator = authenticator
@@ -302,9 +303,15 @@ final class PasswordsSystem {
   }
 
   /// Opens the saved passwords or cards list: at once while the shared unlock is live, else after Touch ID / the
-  /// Mac's password (`reason` names the list that asked). No toast on a cancel: the list shows its lock and Unlock.
+  /// Mac's password in the system's sheet (`reason` names the list that asked). No toast on a cancel: the list shows
+  /// its lock and Unlock.
   func unlockManager(reason: String) async -> Bool {
     await managerUnlock.unlock { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }
+  }
+
+  /// The lists' lock recognised a finger in its own Touch ID glyph (`EmbeddedTouchID`): opens them as a sheet's yes does.
+  func managerUnlockedByTouchID() async {
+    _ = await managerUnlock.unlock { true }
   }
 
   /// A failure's toast has no "Retry" (the prompt can simply be triggered again).
@@ -489,11 +496,19 @@ final class PasswordsSystem {
 /// Touch ID / device password before passwords are revealed or filled (`LAContext`).
 @MainActor
 protocol PasswordsAuthenticating {
+  /// The system's sheet: fills, copies, export, and the lists' lock where Touch ID can't answer in it.
   func authenticate(reason: String) async -> Bool
+  /// Touch ID in the Settings lists' lock itself, no sheet (`EmbeddedTouchID`): a new wait each call, or nil where Touch
+  /// ID can't answer (no sensor, a closed lid, no finger enrolled, locked out). Default nil: the lock asks with the sheet.
+  func embeddedTouchID() -> (any EmbeddedTouchID)?
+}
+
+extension PasswordsAuthenticating {
+  func embeddedTouchID() -> (any EmbeddedTouchID)? { nil }
 }
 
 /// `LAContext` `.deviceOwnerAuthentication` (Touch ID, Apple Watch or the account password). Macs that can't evaluate
-/// the policy proceed.
+/// the policy proceed. The lists' lock waits for Touch ID in its own glyph (`SystemEmbeddedTouchID`).
 struct LocalAuthenticator: PasswordsAuthenticating {
   func authenticate(reason: String) async -> Bool {
     let context = LAContext()
@@ -501,6 +516,8 @@ struct LocalAuthenticator: PasswordsAuthenticating {
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
     return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
   }
+
+  func embeddedTouchID() -> (any EmbeddedTouchID)? { SystemEmbeddedTouchID.make() }
 }
 
 /// Counts clicks, keys and scrolls in its window as activity in an open passwords or cards list
