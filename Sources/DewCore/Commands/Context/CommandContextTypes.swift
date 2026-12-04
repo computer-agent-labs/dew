@@ -121,6 +121,8 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var isQuick: Bool
   /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
   public var isAgents: Bool
+  /// Offered where a person picks a workspace to move pages to (`Workspace.isMoveTarget`).
+  public var isMoveTarget: Bool { !isAgents }
   /// The glyph its sidebar tile draws, if it is one of Dew's own (`SpecialWorkspaceGlyph.glyph(for:)`'s raw value):
   /// `iconSpec` shows it.
   public var glyph: String?

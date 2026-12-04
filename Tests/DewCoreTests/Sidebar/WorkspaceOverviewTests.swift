@@ -180,8 +180,9 @@ final class WorkspaceOverviewTests: XCTestCase {
     a.liveState.pendingDeletion = true
     XCTAssertEqual(verdict(a, work), .unavailable, "closed since the drag began")
 
+    library.ensureAgents()
     XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: false), [home, work, quick],
-                   "a page's Move to: regular workspaces with a card, plus Junk drawer")
+                   "a page's Move to: regular workspaces with a card, plus Junk drawer, not Agents")
     XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: true), [incognito])
     for target in WorkspaceOverview.moveTargets(in: library, incognito: false) where target !== home {
       XCTAssertEqual(verdict(tab("x"), target), .allowed, "what the menu offers, a drop allows")

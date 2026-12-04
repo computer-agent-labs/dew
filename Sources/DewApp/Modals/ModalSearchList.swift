@@ -1085,9 +1085,10 @@ enum ListModals {
       }
       env.context.selectedTabIDs = []
     }
-    // One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer.
+    // One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer. Not
+    // Agents (`Workspace.isMoveTarget`).
     let movesPractice = target.tabIDs.contains { PlaygroundPages.isPractice(env.context.tab($0)?.url) }
-    let workspaces = movesPractice ? [] : env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate }
+    let workspaces = movesPractice ? [] : env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate && $0.isMoveTarget }
     let options = workspaces.enumerated().map { index, workspace in
       ModalOption(title: workspace.title, icon: workspace.iconSpec, shortcutLabels: ["\(index + 1)"]) { move(workspace.id) }
     }

@@ -220,14 +220,15 @@ public enum WorkspaceOverview {
   }
 
   /// The workspaces a page's menu offers ("Move to"), for a normal or an incognito page, in the sidebar's order: the
-  /// ones with a card that `verdict` allows for such a page (its own is left out where the menu is built).
+  /// ones with a card that `verdict` allows for such a page, but Agents (`Workspace.isMoveTarget`); its own is left out
+  /// where the menu is built.
   public static func moveTargets(in library: BrowserLibrary, incognito: Bool) -> [Workspace] {
     moveTargets(among: workspaces(in: library), incognito: incognito)
   }
 
   /// `moveTargets(in:incognito:)` from the cards' workspaces already listed (`workspaces(in:)`).
   public static func moveTargets(among workspaces: [Workspace], incognito: Bool) -> [Workspace] {
-    workspaces.filter { $0.isPrivate == incognito }
+    workspaces.filter { $0.isPrivate == incognito && $0.isMoveTarget }
   }
 
   /// The pages a move of `tab` takes: itself and its open subpages in the same part of the list (`BrowserActions.moveTab`

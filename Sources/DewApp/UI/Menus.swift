@@ -105,9 +105,9 @@ enum TabRowMenu {
       case nil: break
       }
     })
-    // Not the tour's Playground, nor the Agents hub.
+    // Not the tour's Playground, nor Agents (`Workspace.isMoveTarget`).
     let elsewhere = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isPlayground && !$0.isAgents && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      $0 !== workspace && !$0.isPlayground && $0.isMoveTarget && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
     }
     let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
     let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
@@ -252,9 +252,10 @@ enum TabRowMenu {
       items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canMakeFavorite(tab)) { app.actions.makeFavorite(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Junk drawer takes pages too (pages without a
-    // home yet), not the tour's Playground; the tour's practice pages stay in the Playground.
+    // home yet), not the tour's Playground nor Agents (`Workspace.isMoveTarget`); the tour's practice pages stay in the
+    // Playground.
     let targets = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isPlayground && app.actions.canMove(tab, to: $0)
+      $0 !== workspace && !$0.isPlayground && $0.isMoveTarget && app.actions.canMove(tab, to: $0)
     }
     items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }

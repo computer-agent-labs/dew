@@ -384,6 +384,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isQuick: Bool { id == Workspace.quickWorkspaceId }
   /// The Agents workspace (the hub).
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
+  /// Offered where a person picks a workspace to move pages to (a page's Move to and Move to Folder, the Workspaces
+  /// sheet's Move to, Move page): not Agents, whose pages come with its threads. `BrowserActions.canMove` still lets
+  /// pages back in (Undo, a thread's pages).
+  public var isMoveTarget: Bool { !isAgents }
   /// The External links workspace an earlier build saved (`legacyExternalLinksID`): its pages go to Junk drawer at load.
   public var isLegacyExternalLinks: Bool { id == Workspace.legacyExternalLinksID }
   /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer and Agent hub.
