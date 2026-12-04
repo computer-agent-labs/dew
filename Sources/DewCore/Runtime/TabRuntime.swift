@@ -2633,8 +2633,9 @@ public final class TabRuntime {
   /// A pressure pass's first step: browsers holding idle engine memory that no page the person looked at needs, closed
   /// before any hidden page is freed. The Lazy Search spare (empty, or preloading a guess: made again when Lazy Search
   /// next asks) and pages loaded ahead and not shown since (`loadPageAfterClosing`: freed as when they stop being next,
-  /// loaded again when shown). How many went, and what the census says their own renderers held (a renderer a page
-  /// still uses isn't counted).
+  /// loaded again when shown). How many went, and what the census says their renderers held: a renderer counts once the
+  /// last browser using it has gone (two idle browsers sharing one count it when the second closes; one a kept page
+  /// still uses never counts).
   func reclaimIdleEngineMemory(census: ProcessCensus) async -> (count: Int, bytes: UInt64) {
     let spareHandle = spareBrowser?.handle
     let ahead = loadedAhead.subtracting(visibleTabIDs)
@@ -2645,24 +2646,30 @@ public final class TabRuntime {
     for set in pids.values { for pid in set { users[pid, default: 0] += 1 } }
     for pid in sparePIDs { users[pid, default: 0] += 1 }
     let renderers = census.renderers
-    func own(_ set: Set<Int32>) -> UInt64 { set.filter { users[$0] == 1 }.reduce(0) { $0 + (renderers[$1] ?? 0) } }
     var count = 0
     var bytes: UInt64 = 0
+    // A browser closed: its renderers lose a user, and one left with none is given back.
+    func closed(_ set: Set<Int32>) {
+      count += 1
+      for pid in set {
+        let left = (users[pid] ?? 1) - 1
+        users[pid] = left
+        if left == 0 { bytes += renderers[pid] ?? 0 }
+      }
+    }
     // Checked again after the awaits: a spare adopted stays, and a page shown, no longer ahead, or now kept as any hidden
     // page is (a favorite, being deleted, a keep reason: `SuspensionPolicy.pressureKeepReason`) stays.
     if let spareHandle, spareBrowser?.handle === spareHandle {
       discardSpareBrowser()
-      count += 1
-      bytes += own(sparePIDs)
+      closed(sparePIDs)
     }
     for id in ahead.sorted(by: { $0.uuidString < $1.uuidString }) {
       guard loadedAhead.contains(id), !visibleTabIDs.contains(id), let tab = findTab(id), browsers[id] != nil,
             !tab.isFavorite, !tab.liveState.pendingDeletion,
             SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { continue }
-      let held = own(pids.removeValue(forKey: id) ?? [])
+      let set = pids.removeValue(forKey: id) ?? []
       guard dropLoadedAhead(tab) else { continue }
-      count += 1
-      bytes += held
+      closed(set)
     }
     return (count, bytes)
   }

@@ -3586,7 +3586,7 @@ final class TabRuntimeTests: XCTestCase {
     runtime.preloadInSpareBrowser(url: URL(string: "https://guess.test/")!, for: ws.profileKind(forPage: UUID()),
                                   preferredSize: CGSize(width: 1200, height: 800))
     let spare = try XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
-    spare.simulatedRendererPIDs = [4]
+    spare.simulatedRendererPIDs = [2, 4]   // b's renderer too: given back once both have closed
 
     // 900 MB over an 850 MB budget: ~178 MB to free down to 85 %; the spare and b's 200 MB are enough.
     let idleOnly = await runtime.relieveMemoryPressure(.budget, census: census([1, 2, 3, 4]), budget: 850 << 20)
@@ -3608,13 +3608,17 @@ final class TabRuntimeTests: XCTestCase {
   /// A page loaded ahead that becomes a favorite while the pass waits on its renderers is kept as any favorite is.
   func testAPageLoadedAheadThatBecomesAFavoriteMidPassStays() async throws {
     let (_, b, left, ahead) = try await pageLoadedAheadAndPageLeft()
-    final class Hold { var reached = false; var waiting: CheckedContinuation<Void, Never>? }
+    final class Hold { var waiting: CheckedContinuation<Void, Never>? }
     let hold = Hold()
-    ahead.rendererProcessIDsGate = { hold.reached = true; await withCheckedContinuation { hold.waiting = $0 } }
+    let (asked, signal) = AsyncStream<Void>.makeStream()
+    ahead.rendererProcessIDsGate = {
+      await withCheckedContinuation { hold.waiting = $0; signal.yield() }
+    }
     // 800 MB over a 700 MB budget: ~205 MB to free.
     let pass = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 2, 3]), budget: 700 << 20) }
-    let reached = await pollUntil(timeout: 5) { hold.reached }
-    XCTAssertTrue(reached, "the pass asks b's renderers")
+    var askedIterator = asked.makeAsyncIterator()
+    _ = await askedIterator.next()   // the pass is waiting on b's renderers
+    XCTAssertNotNil(hold.waiting)
     XCTAssertTrue(actions.makeFavorite(b))
     XCTAssertTrue(b.isFavorite)
     ahead.rendererProcessIDsGate = nil
