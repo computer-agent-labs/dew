@@ -138,11 +138,15 @@ inline double PumpTimerToleranceMs(double delay_ms, PumpTimerKind kind) {
   return kind == kPumpTimerChromium ? std::min(kPumpChromiumToleranceCapMs, tenth) : tenth;
 }
 
-// The most tolerance the timer may have for these deadlines whatever its delay: a fallback that fires first must still
-// fire by Chromium's later deadline; otherwise no limit (kPumpNoDeadline).
+// The most tolerance the timer may have for these deadlines whatever its delay: 8 ms when it fires for Chromium's
+// deadline (first, or at the same time as the fallback's); a fallback that fires first must still fire by Chromium's
+// later deadline; no limit (kPumpNoDeadline) for the fallback alone.
 inline double PumpTimerToleranceCapMs(const PumpDeadlines& d) {
-  if (d.chromium == kPumpNoDeadline || d.chromium <= d.fallback) {
+  if (d.chromium == kPumpNoDeadline) {
     return kPumpNoDeadline;
+  }
+  if (d.chromium <= d.fallback) {
+    return kPumpChromiumToleranceCapMs;
   }
   return d.chromium - d.fallback;
 }

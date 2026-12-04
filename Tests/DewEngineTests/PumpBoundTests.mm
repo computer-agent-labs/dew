@@ -672,8 +672,10 @@ constexpr double kLateMs = 25;
   d.fallback = 60000;
   d.chromium = 60010;
   XCTAssertEqualWithAccuracy(PumpTimerToleranceCapMs(d), 10, 1e-9);
+  d.chromium = 60000;
+  XCTAssertEqual(PumpTimerToleranceCapMs(d), 8, "at the same time: Chromium's own 8 ms cap");
   d.chromium = 50000;
-  XCTAssertEqual(PumpTimerToleranceCapMs(d), kPumpNoDeadline, "Chromium's first: its own 8 ms cap");
+  XCTAssertEqual(PumpTimerToleranceCapMs(d), 8, "Chromium's first: its own 8 ms cap");
 
   LoopPump p(kPumpIdleBound0022Ms);
   p.Turn();  // at rest: the 60 s watchdog
@@ -689,6 +691,18 @@ constexpr double kLateMs = 25;
   const double tolerance = CFRunLoopTimerGetTolerance(p.cf);
   p.timer.ArmFallback(PumpClockMs(), 1e9, false, false);
   XCTAssertEqual(CFRunLoopTimerGetTolerance(p.cf), tolerance);
+
+  // Chromium's deadline at exactly the watchdog's: the same fire date, and Chromium's 8 ms cap at most.
+  LoopPump same(kPumpIdleBound0022Ms);
+  same.Turn();
+  XCTAssertEqualWithAccuracy(CFRunLoopTimerGetTolerance(same.cf), 6.0, 0.01);
+  const double at = same.timer.deadlines().fallback;
+  same.timer.ScheduleChromiumMs(0, at);  // asked at 0 for `at`: exactly the watchdog's deadline
+  XCTAssertEqual(same.timer.deadlines().chromium, at);
+  XCTAssertLessThanOrEqual(CFRunLoopTimerGetTolerance(same.cf), 0.008 + 1e-6, "tightened for Chromium's deadline");
+  const double kept = CFRunLoopTimerGetTolerance(same.cf);
+  same.timer.ArmFallback(PumpClockMs(), 1e9, false, false);
+  XCTAssertEqual(CFRunLoopTimerGetTolerance(same.cf), kept, "and left alone after");
 }
 
 @end
