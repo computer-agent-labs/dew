@@ -1,0 +1,67 @@
+# Puts the `sensitive` label on a PR that changes a path in .github/labeler.yml, and takes it off when the PR no longer
+# does. It labels and nothing else: no status, no required check.
+#
+# sensitive-label.yml's runs start it, for fork PRs too, and it runs from the default branch with a token that can
+# label. So it never checks out or runs the PR's code and takes nothing from the PR's run: it finds the PR by
+# its head and commit, through the API, and the labeler reads the default branch's
+# .github/labeler.yml and the PR's list of changed files through the API. No secrets.
+#
+# That trigger runs from the PR's merge commit, so a PR can remove or break it, and those PRs change .github/. So every
+# hour this also labels every open PR, from the default branch alone.
+name: Sensitive label apply
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] labels only: no checkout, no PR code, no secrets
+    workflows: ["Sensitive label"]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: sensitive-label-apply-${{ github.event.workflow_run.head_sha || 'hourly' }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Label
+    # Whatever the trigger's result: a cancelled one (a newer push replaced it) finds no PR at its commit below.
+    if: >-
+      github.repository == 'computer-agent-labs/dew' &&
+      (github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # the labeler's config, from the default branch
+      pull-requests: write # finding the PRs, adding and removing the label
+    steps:
+      # Hourly: every open PR. Otherwise the open PR from the run's head whose head is still the run's commit; a newer
+      # push has its own run.
+      - name: Find the PRs
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = schedule ]; then
+            found="$(gh api --paginate -X GET "repos/$REPO/pulls" -f state=open -f per_page=100 --jq '.[].number')"
+          else
+            found="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f per_page=100 -f head="$HEAD" \
+              --jq 'map(select(.head.sha == env.HEAD_SHA)) | first | .number // empty')"
+          fi
+          numbers="$(grep -E '^[0-9]+$' <<< "$found" || true)"
+          if [ -z "$numbers" ]; then
+            echo "No open PR to label."
+            exit 0
+          fi
+          echo "PRs: $(tr '\n' ' ' <<< "$numbers")"
+          { echo "numbers<<END"; echo "$numbers"; echo "END"; } >> "$GITHUB_OUTPUT"
+      - if: steps.pr.outputs.numbers != ''
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          pr-number: ${{ steps.pr.outputs.numbers }}
+          sync-labels: true

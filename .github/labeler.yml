@@ -1,0 +1,22 @@
+# Labels for actions/labeler (.github/workflows/sensitive-label-apply.yml), read from the default branch.
+#
+# `sensitive`: the PR changes what builds, signs, ships or runs Dew, what CI and the engine are made from, or the
+# instructions maintainers' coding agents load and follow. A maintainer reads these changes line by line before they
+# land.
+sensitive:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - scripts/**
+          - Config/**
+          - project.yml
+          - Makefile
+          - Helpers/**
+          - Sources/DewUpdates/**
+          - docs/engine-cef-patches/**
+          - Tests/E2E/tools/**
+          - AGENTS.md
+          - CLAUDE.md
+          - .claude/**
+          - .agents/**
+          - .codex/**

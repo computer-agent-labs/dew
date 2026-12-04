@@ -1,0 +1,23 @@
+# The `sensitive` label's trigger for a PR's pushes. It runs no code, holds no token and has no secrets: when it
+# finishes, sensitive-label-apply.yml (from the default branch) labels the PR.
+name: Sensitive label
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+# A newer push to the PR replaces a run still waiting.
+concurrency:
+  group: sensitive-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  trigger:
+    name: Trigger
+    if: github.repository == 'computer-agent-labs/dew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "sensitive-label-apply.yml labels this PR."
