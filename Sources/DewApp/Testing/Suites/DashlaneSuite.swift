@@ -111,7 +111,7 @@ final class DashlaneSuites: E2ESuiteProvider {
           let other = try await ctx.workspace(d, "DashlaneOther", tree: [("o", [])])
           let home = try await ctx.workspace(d, "DashlaneHome", tree: [("p", [])], urls: [try ctx.fixture("/passwords/login.html")])
           let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "workspace uuid")
-          // What the install prompt's main button does ("Only add to <workspace>").
+          // What the install prompt's main button does ("Only <workspace>").
           model.move(dashlane.id, to: .workspace(homeID), from: homeID)
           // What launch and every install run.
           extensions.activateDefaultsEverywhere()

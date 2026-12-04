@@ -489,20 +489,30 @@ final class ModalGlyphButton: NSView {
 
 // MARK: - Prompts
 
-/// `ExtensionInstallPromptView`: "Install <name>" — only add to this workspace, add to all, or cancel.
+/// `ExtensionInstallPromptView`: "Install <name>" — only this workspace, all workspaces, or cancel, in one row
+/// (design rule K3).
 @MainActor
 enum ExtensionInstallPrompt {
   static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec) -> NSView {
-    let workspace = system.workspaceLabel(system.currentWorkspaceID)
-    return PromptCard(app: app, title: "Install \(name)", iconSpec: icon, text: "This will install the extension from the Chrome Web Store.",
-                          buttons: [
-                            PromptCard.Button(title: workspace.map { "Only add to \($0)" } ?? "Add to this workspace", role: .mainAction) { [weak system] in
-                              guard let system else { return }
-                              system.answerInstall(system.currentWorkspaceID.map { .workspace($0) } ?? .global)
-                            },
-                            PromptCard.Button(title: "Add to all workspaces", role: .secondaryAction) { [weak system] in system?.answerInstall(.global) },
-                            PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
-                          ], keyRowAlways: false, identifier: "modal.dialog")
+    // "Only <workspace>" while the row fits with it; a long name falls back to "This workspace" so the three buttons
+    // never stack (the title already says "Install").
+    if let workspace = system.workspaceLabel(system.currentWorkspaceID) {
+      let named = card(app: app, system: system, name: name, icon: icon, only: "Only \(workspace)")
+      if named.buttonsFitRow { return named }
+    }
+    return card(app: app, system: system, name: name, icon: icon, only: "This workspace")
+  }
+
+  private static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec, only: String) -> PromptCard {
+    PromptCard(app: app, title: "Install \(name)", iconSpec: icon, text: "This will install the extension from the Chrome Web Store.",
+               buttons: [
+                 PromptCard.Button(title: only, role: .mainAction) { [weak system] in
+                   guard let system else { return }
+                   system.answerInstall(system.currentWorkspaceID.map { .workspace($0) } ?? .global)
+                 },
+                 PromptCard.Button(title: "All workspaces", role: .secondaryAction) { [weak system] in system?.answerInstall(.global) },
+                 PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
+               ], keyRowAlways: false, identifier: "modal.dialog")
   }
 }
 

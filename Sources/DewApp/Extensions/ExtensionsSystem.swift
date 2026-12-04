@@ -815,7 +815,7 @@ final class ExtensionsSystem {
                 ModalButton(title: "OK", style: .cancelAction) { [env] in env.modals.dismiss() }]), large: false))
   }
 
-  /// "Only add to <workspace>" / "Add to all workspaces" / "Cancel".
+  /// "Only <workspace>" (or "This workspace") / "All workspaces" / "Cancel".
   func answerInstall(_ scope: ExtensionScope?) {
     guard let request = pendingInstall else { return }
     // An outside agent's click or Return accepts nothing: the prompt stays up for the person (`OutsideAgentAccess`).

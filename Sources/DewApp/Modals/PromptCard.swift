@@ -668,6 +668,12 @@ final class PromptCard: NSView {
   /// Its width where nothing narrows it (`ModalCardWidth`'s widened width), nil for a card that fills its width.
   var naturalWidth: CGFloat? { fillsWidth ? nil : widenedWidth }
 
+  /// Its buttons sit in one row at its widened width (`ModalButtonRow`), not stacked (design rule K3). A caller with
+  /// words that may run long (a workspace's name) builds the card again with shorter ones when this is false.
+  var buttonsFitRow: Bool {
+    !fillsWidth && ModalButtonRow.rowWidth(buttons.map(\.naturalWidth)) <= widenedWidth - 40 + 0.5
+  }
+
   /// The card in `view`, itself or inside a wrapper (`fitAll(in:room:)`'s).
   static func first(in view: NSView) -> PromptCard? {
     if let card = view as? PromptCard { return card }

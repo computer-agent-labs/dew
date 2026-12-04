@@ -62,7 +62,7 @@ extension UISuites {
         DewEngineBootstrap.isolatedExtensionSyncState(engine).reports[profile.id.uuidString]?.joined(separator: " | ") ?? "none"
       }
 
-      /// "Add to Dew" on the extension's Web Store page in `row`'s page (a real click), then "Add to all workspaces".
+      /// "Add to Dew" on the extension's Web Store page in `row`'s page (a real click), then "All workspaces".
       @MainActor func install(from ws: String, row: String, tab: BrowserTab, _ label: String) async throws {
         await d.e2eSelectWorkspace(id: ws)
         try await ctx.waitUntil("\(label): its workspace is current", timeout: 5) { d.e2eCurrentWorkspaceID() == ws }
@@ -97,7 +97,7 @@ extension UISuites {
         }
         try await ctx.waitUntil("\(label): Dew's install prompt", timeout: 20) { prompted() }
         _ = ctx.capture(w, "extension-install-prompt-\(label)")
-        extensions.answerInstall(.global)  // "Add to all workspaces"
+        extensions.answerInstall(.global)  // "All workspaces"
         try await ctx.waitUntil("\(label): Dew lists it, active in all workspaces", timeout: 120, poll: 0.25) {
           extensions.model.info(id) != nil && extensions.model.scope(of: id, in: nil) == .global
         }
