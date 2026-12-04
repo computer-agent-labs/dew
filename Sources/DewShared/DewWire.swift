@@ -107,10 +107,10 @@ public enum DewWire {
   /// The defaults key of Settings › AI "Allow agents" (`Preferences.allowCommandLineControl`).
   public static let commandLineControlKey = "allowCommandLineControl"
 
-  /// Whether a Dew with this saved value takes commands: off in the real app until turned on; a copy with another
-  /// bundle id registers it on (`AppDelegate`).
-  public static func commandLineControlIsOn(stored: Bool?, bundleIdentifier: String?) -> Bool {
-    stored ?? (bundleIdentifier != productionBundleIdentifier)
+  /// Whether a Dew with this saved value in its default profile takes commands: off until turned on, whatever its bundle
+  /// id. Only a test run in a profile of its own registers it on (`LaunchOptions.letsAgentsInUnasked`).
+  public static func commandLineControlIsOn(stored: Bool?) -> Bool {
+    stored ?? false
   }
 
   public static func defaultProfile(bundleIdentifier: String?) -> URL {

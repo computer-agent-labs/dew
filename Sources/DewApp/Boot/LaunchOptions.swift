@@ -153,6 +153,23 @@ struct LaunchOptions: Sendable {
     !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.neverActivates
   }
 
+  /// Whether this launch's profile is a folder of its own (`--user-data-dir` elsewhere): neither this bundle id's default
+  /// one nor the released app's, nor inside either (`TestLaunch.isProfileOfItsOwn`).
+  var usesOwnProfile: Bool {
+    guard let userDataDirectory else { return false }
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let released = base.appendingPathComponent(Self.defaultDataFolderName(bundleIdentifier: Self.productionBundleIdentifier), isDirectory: true)
+    return TestLaunch.isProfileOfItsOwn(userDataDirectory, defaults: [LaunchOptions.parse([]).resolvedUserDataDirectory, released])
+  }
+
+  /// A test run that lets agents in without asking: Settings › AI "Allow agents" starts on and outside agents aren't
+  /// asked about sites (`AgentPermissions.asks`, which `--agent-permissions=ask` turns back on), so the suites' `dew`
+  /// runs and a dev copy go on unasked. Only in a build with the test harness (`TestLaunch.isCompiled`), in a
+  /// profile of its own, and only when the launch says so: an E2E suite or UI scenario, or `--agent-permissions=off`
+  /// (scripts/dev-app.sh). Never by the bundle id: a build of the source with another id asks as the released app does,
+  /// and a relaunch of someone's Dew on its default profile with test switches still asks.
+  var letsAgentsInUnasked: Bool { TestLaunch.letsAgentsIn(ownProfile: usesOwnProfile) }
+
   /// "Bring over your SigmaOS data?" (the question and Settings › Account's row) is offered: always in someone's own app;
   /// in a dev copy or test run only with `--sigmaos-offer`, since bringing it over copies the Mac's real SigmaOS
   /// workspaces, history and logins into the dev profile.

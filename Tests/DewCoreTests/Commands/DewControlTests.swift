@@ -419,11 +419,10 @@ final class DewControlTests: XCTestCase {
     XCTAssertFalse(DewWire.isDew(bundleIdentifier: nil))
   }
 
-  func testTheSwitchIsOffInTheRealAppUntilTurnedOn() {
-    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos"))
-    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true, bundleIdentifier: "com.dewbrowser.macos"))
-    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos.dev"), "registered on in dev copies")
-    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: false, bundleIdentifier: "com.dewbrowser.macos.dev"))
+  func testTheSwitchIsOffUntilTurnedOnWhateverTheBundleID() {
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil), "off with nothing saved, a copy with another id too")
+    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true))
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: false))
   }
 
   // MARK: Install

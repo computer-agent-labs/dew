@@ -220,8 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     do {
       let machineDefaults = Self.profileDefaults(options)
       let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
-      // Dev instances and test runs take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
-      if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
+      // Test runs that let agents in take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
+      if options.letsAgentsInUnasked { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
       LaunchMarks.mark("account.defaultsReady")
@@ -2271,12 +2271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     AppExtras.commandLineStart?.commandLineStarting(commands, services: services,
                                                     dataDirectory: { [weak self] in self?.options.dataDirectory },
                                                     dataRoot: options.resolvedUserDataDirectory)
-    // The real app always asks. Dev copies don't, nor do test runs in a profile of their own (the suites' `dew` runs),
-    // unless `--agent-permissions=ask`; a relaunch of the real app with test switches doesn't get out of asking.
-    let defaultProfile = LaunchOptions.parse([]).resolvedUserDataDirectory.resolvingSymlinksInPath().standardizedFileURL
-    let ownProfile = options.userDataDirectory.map { $0.resolvingSymlinksInPath().standardizedFileURL != defaultProfile } ?? false
-    let isTestCopy = !LaunchOptions.isProductionIdentity || (options.e2eSuite != nil && ownProfile)
-    let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
+    // Every Dew asks, whatever its bundle id. Only a test run set up to let agents in doesn't (`letsAgentsInUnasked`:
+    // the suites' `dew` runs, a dev copy), unless `--agent-permissions=ask`.
+    let permissions = AgentPermissions(store: store,
+                                       asks: !options.letsAgentsInUnasked || options.passthroughSwitches["agent-permissions"] == "ask")
     permissions.gateDefaults = services.machineDefaults
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
