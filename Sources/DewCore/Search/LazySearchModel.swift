@@ -962,7 +962,7 @@ public final class LazySearchModel {
         ctx.goToTab(page.id)
         if target.isFavorite, loads(option, in: page) { ctx.navigate(tabID: page.id, to: url) }
       } else {
-        open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
+        open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side, duplicate: duplicate)
       }
       finish()
 
@@ -979,7 +979,7 @@ public final class LazySearchModel {
         return ctx.showToast(ToastRequest(title: "Nothing copied", icon: "doc.on.clipboard", importance: .critical, sentiment: .negative))
       }
       let link = !copied.contains(where: \.isWhitespace) && (URL.isWebsite(copied) || URL.isLocalPath(copied))
-      open(String(copied.prefix(2000)), engine: snapshot.searchEngine, forceSearch: !link, here: here && !duplicate, side: side)
+      open(String(copied.prefix(2000)), engine: snapshot.searchEngine, forceSearch: !link, here: here && !duplicate, side: side, duplicate: duplicate)
       finish()
 
     case .setUpHindsight:
@@ -989,6 +989,8 @@ public final class LazySearchModel {
     case .historyVisit(let url):
       if opensInMiniWindow {
         ctx.openInMiniWindow(url)
+      } else if let newPage = shownNewPage(side: side, duplicate: duplicate) {
+        ctx.navigate(tabID: newPage, to: url, commandBarPreloadUpgrade: false)
       } else {
         ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
                                                         commandBarPreloadUpgrade: false))
@@ -1004,6 +1006,8 @@ public final class LazySearchModel {
         ctx.openInMiniWindow(url)
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: false)
+      } else if let newPage = shownNewPage(side: side, duplicate: duplicate) {
+        ctx.navigate(tabID: newPage, to: url, commandBarPreloadUpgrade: false)
       } else {
         ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
                                                         commandBarPreloadUpgrade: false))
@@ -1034,11 +1038,11 @@ public final class LazySearchModel {
       finish()
 
     case .goTo(let string):
-      open(string, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
+      open(string, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side, duplicate: duplicate)
       finish()
 
     case .search(let query):
-      open(query, engine: siteSearch?.engine ?? snapshot.searchEngine, forceSearch: true, here: here && !duplicate, side: side)
+      open(query, engine: siteSearch?.engine ?? snapshot.searchEngine, forceSearch: true, here: here && !duplicate, side: side, duplicate: duplicate)
       finish()
 
     case .command(let id):
@@ -1159,7 +1163,7 @@ public final class LazySearchModel {
     if tab.isPendingDeletion, !side, !here, !duplicate, mayOpenAddress, staysIn, ctx.reopenClosedTab(id) { return }
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
       guard let url = tab.url, mayOpenAddress else { return }
-      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
+      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side, duplicate: duplicate)
     } else if duplicate {
       if destinationWorkspaceID == snapshot.currentWorkspaceID {
         ctx.duplicateTabHere(id, inSide: side)
@@ -1216,9 +1220,23 @@ public final class LazySearchModel {
     return option.verb ?? option.action.verb
   }
 
-  /// Replace navigates the current main/split tab (the edited page when the bar
-  /// edits one), else a new tab (in the edited page's workspace).
-  private func open(_ string: String, engine: SearchEngine, forceSearch: Bool, here: Bool, side: Bool) {
+  /// The fresh New Page what the bar opens loads in, instead of a new page: the one shown in the bar's own pane (the
+  /// Side Page's for a Side bar, else Main's), wherever it is in its list (under the button, dragged down, in a folder,
+  /// pinned: its first address is its pinned one). Not for a copy (⌘⏎), a pick sent into the other pane (⇧), the bar
+  /// of a page being edited or of a mini-window, nor a page of another workspace than the one the bar opens into.
+  /// Before, the bar made a new page first under the button and the New Page went, so a New Page anywhere else (in a
+  /// folder, dragged down) lost its place.
+  private func shownNewPage(side: Bool, duplicate: Bool) -> UUID? {
+    guard !opensInMiniWindow, targetTabID == nil, !duplicate, side == (openedAs.modifiers?.contains(.side) == true) else { return nil }
+    let ctx = env.context
+    guard !side || ctx.sidePageShown, let id = side ? ctx.secondaryTabID : ctx.primaryTabID, let page = ctx.tab(id),
+          page.isFreshNewPage, !page.isPoppedOut, targetWorkspaceID.map({ page.workspaceID == $0 }) ?? true else { return nil }
+    return id
+  }
+
+  /// Replace navigates the current main/split tab (the edited page when the bar edits one), else the New Page shown
+  /// there (`shownNewPage`), else a new tab (in the edited page's workspace).
+  private func open(_ string: String, engine: SearchEngine, forceSearch: Bool, here: Bool, side: Bool, duplicate: Bool = false) {
     guard let url = SearchNavigation.url(for: string, engine: engine, forceSearch: forceSearch) else { return }
     let ctx = env.context
     if opensInMiniWindow { return ctx.openInMiniWindow(url) }
@@ -1231,6 +1249,10 @@ public final class LazySearchModel {
         let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
         ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: allowHTTPSUpgrade)
       }
+    } else if let newPage = shownNewPage(side: side, duplicate: duplicate) {
+      let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
+      ctx.navigate(tabID: newPage, to: url, commandBarPreloadUpgrade: allowHTTPSUpgrade)
     } else {
       let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")

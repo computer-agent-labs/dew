@@ -151,6 +151,110 @@ extension UISuites {
       ctx.capture(w, "folders-lazy-search-opens-below")
     }
 
+    // What a New Page's bar opens loads in that New Page, where it sits: one made by a folder's menu (New Page in
+    // Folder), one dragged down the list, one in a pinned folder (whose first address is its pinned one). Before, the
+    // bar made a new page first under the button and the New Page went, so the page left where the New Page was.
+    s.test("folders: an address entered on a New Page in Folder's bar, or on a New Page dragged down the list, in a pinned folder or in the Side Page, opens in that New Page where it sits",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let t = try await ctx.workspace(d, "Folder New Page", tree: [("a", []), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      @MainActor func shown() -> [String] {
+        FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first?.root.id.uuidString ?? "?") }
+      }
+      // The New Page shown, its bar up: an address entered (what Return does on its row). The page it opened.
+      @MainActor func enterAddress(_ name: String, side: Bool = false) async throws -> BrowserTab {
+        try await ctx.waitUntil("its bar open", timeout: 3) { commands.currentLazySearchModel != nil }
+        let url = try ctx.fixture("/tab", ["n": "\(name)-\(UUID().uuidString.prefix(8))"])
+        let model = try ctx.unwrap(commands.currentLazySearchModel, "the bar's model")
+        model.searchText = url.absoluteString
+        try await ctx.waitUntil("its address row first", timeout: 3) {
+          if case .goTo? = commands.currentLazySearchModel?.selectedOption?.action { return true } else { return false }
+        }
+        model.perform(try ctx.unwrap(model.selectedOption, "the address row"))
+        try await ctx.waitUntil("the address opens", timeout: 5) { workspace.tabs.contains { $0.url == url } }
+        let opened = try ctx.unwrap(workspace.tabs.first { $0.url == url }, "the page")
+        ctx.expect((side ? workspace.secondaryTab : workspace.primaryTab) === opened, "shown")
+        try await ctx.waitUntil("its row", timeout: 3) { d.e2eSidebarRowFrame(tabID: opened.id.uuidString) != nil }
+        return opened
+      }
+
+      // 1. Turn into Folder on the first page; the folder's menu: New Page in Folder. Its New Page shows in the folder.
+      guard case .folder(let folder)? = app.actions.group([pages[0]]) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      let menu = try ctx.unwrap(Self.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the folder's menu")
+      menu.performActionForItem(at: try ctx.unwrap(menu.items.firstIndex { $0.title == "New Page in Folder" }, "New Page in Folder"))
+      try await ctx.waitUntil("its New Page shown in the folder", timeout: 3) {
+        workspace.primaryTab.map { $0.isFreshNewPage && FolderLayout.folder(of: $0) === folder } == true
+      }
+      let inFolder = try ctx.unwrap(workspace.primaryTab, "the New Page")
+      try await ctx.waitUntil("its row in the folder", timeout: 3) { d.e2eSidebarRowFrame(tabID: inFolder.id.uuidString) != nil }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-in-folder-before-address")
+      let first = try await enterAddress("in-folder")
+      ctx.expect(first === inFolder, "loaded in the New Page itself")
+      ctx.expect(FolderLayout.folder(of: first) === folder, "in the folder")
+      ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, first.id], "after the folder's page, where its New Page was")
+      ctx.expectEqual(shown(), ["Work", t.order[1], t.order[2]], "nothing new outside the folder")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-in-folder-after-address")
+
+      // 2. A New Page dragged down the list, below b: what its bar opens stays there.
+      let dragged = try ctx.unwrap(app.actions.newPage(inSide: false, openCommandBar: false), "a New Page")
+      app.actions.moveTab(dragged, relativeTo: pages[1], isAbove: false)
+      ctx.expectEqual(shown(), ["Work", t.order[1], dragged.id.uuidString, t.order[2]], "the New Page below b")
+      app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: false)))
+      try await ctx.waitUntil("its row below b", timeout: 3) { d.e2eSidebarRowFrame(tabID: dragged.id.uuidString) != nil }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-dragged-down-before-address")
+      let second = try await enterAddress("dragged-down")
+      ctx.expect(second === dragged, "loaded in the New Page itself")
+      ctx.expectEqual(shown(), ["Work", t.order[1], second.id.uuidString, t.order[2]], "where the New Page was, below b")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-dragged-down-after-address")
+
+      // 3. A pinned folder's New Page: its first address is its pinned one, in the folder.
+      guard case .folder(let pinned)? = app.actions.group([pages[2]]) else { try ctx.fail("a second folder") }
+      pinned.name = "Kept"
+      app.actions.setPinned(true, for: pinned)
+      ctx.expect(pinned.isPinned, "pinned")
+      let fresh = try ctx.unwrap(app.actions.newPage(in: pinned), "its New Page")
+      ctx.expect(fresh.pinned, "pinned from the start")
+      let third = try await enterAddress("pinned")
+      ctx.expect(third === fresh, "loaded in the New Page itself")
+      ctx.expect(FolderLayout.folder(of: third) === pinned, "in the pinned folder")
+      ctx.expect(third.pinned, "still pinned")
+      ctx.expectEqual(third.pinnedURL, third.url, "its first address is its pinned one")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-pinned-folder-after-address")
+
+      // 4. New Side Page (⇧⌘T's action), an address entered on its bar: the Side pane goes from the New Page to the page,
+      // with no other Side page made.
+      let sideNew = try ctx.unwrap(app.actions.newPage(inSide: true), "a Side New Page")
+      try await ctx.waitUntil("the Side New Page shown", timeout: 3) { app.displayedSecondaryTab === sideNew }
+      let sidePages = workspace.secondaryTabs.count
+      let fourth = try await enterAddress("side", side: true)
+      ctx.expect(fourth === sideNew, "loaded in the Side New Page itself")
+      ctx.expectEqual(workspace.secondaryTabs.count, sidePages, "no other Side page")
+      let panel = app.rightPanel
+      try await ctx.waitUntil("the Side pane shows the page", timeout: 10) {
+        panel.showing && panel.sideViewType == .sideWebView && app.displayedSecondaryTab === fourth
+          && d.e2eBrowser(tabID: fourth.id.uuidString)?.view.window === w
+      }
+      let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: fourth.id.uuidString), "the Side page's browser")
+      try await ctx.waitUntil("the Side page loaded", timeout: 20) {
+        !sideBrowser.state.isLoading && sideBrowser.state.url?.path == "/tab"
+      }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-new-page-side-after-address")
+    }
+
     s.test("folders: a folder in a folder is a divider; a page dragged onto a closed divider or its peeking page goes under it; ⇧-click picks a range",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

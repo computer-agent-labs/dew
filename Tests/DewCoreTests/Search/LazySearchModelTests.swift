@@ -1247,6 +1247,68 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "createTab(http://example.com,side:true,last:true)")
   }
 
+  /// What the bar opens over a fresh New Page loads in that New Page, wherever it sits (`shownNewPage`): an address, a
+  /// search, a History row (a visit, or a page no longer open), from its own bar or the floating one, in Main or in the
+  /// Side Page for a Side bar. A copy, a pick sent into the other pane, the mini-window bar and a bar over a page with an
+  /// address still make a new page.
+  func testWhatTheBarOpensOverAFreshNewPageLoadsInIt() throws {
+    let visit = LazySearchOption(id: "visit", action: .historyVisit(url: URL(string: "https://visited.com")!), title: "v", icon: .symbol("clock"))
+    let item = LazySearchOption(id: "item", action: .historyItem(url: URL(string: "https://item.com")!, openTabID: nil, pendingDeletion: false),
+                                title: "i", icon: .symbol("clock"))
+    // Each pick on a fresh New Page of its own (one that loaded an address isn't one any more).
+    for createLastTab in [true, false] {
+      var page = try XCTUnwrap(context.newPage(inSide: false))
+      var model = makeModel(LazySearchRequest(createLastTab: createLastTab))
+      model.searchText = "example.com"
+      model.choose(at: 0)
+      XCTAssertEqual(lastAction, "navigate(\(page),http://example.com)", "own bar: \(createLastTab)")
+      page = try XCTUnwrap(context.newPage(inSide: false))
+      model = makeModel(LazySearchRequest(createLastTab: createLastTab))
+      model.searchText = "swift actors"
+      model.perform(try XCTUnwrap(searchRow(model)))
+      XCTAssertEqual(lastAction, "navigate(\(page),https://www.google.com/search?q=swift%20actors)")
+      page = try XCTUnwrap(context.newPage(inSide: false))
+      model = makeModel(LazySearchRequest(createLastTab: createLastTab))
+      model.perform(visit)
+      XCTAssertEqual(lastAction, "navigate(\(page),https://visited.com)")
+      page = try XCTUnwrap(context.newPage(inSide: false))
+      model = makeModel(LazySearchRequest(createLastTab: createLastTab))
+      model.perform(item)
+      XCTAssertEqual(lastAction, "navigate(\(page),https://item.com)")
+    }
+    // A copy (⌘⏎ on the row), and a pick sent into Side (⇧): new pages, as before.
+    _ = try XCTUnwrap(context.newPage(inSide: false))
+    var model = makeModel(LazySearchRequest(createLastTab: true))
+    model.perform(visit, secondaryAction: .duplicate)
+    XCTAssertEqual(lastAction, "createTab(https://visited.com,side:false,last:false)")
+    let page = try XCTUnwrap(context.newPage(inSide: false))
+    model = makeModel(LazySearchRequest(createLastTab: true))
+    model.searchText = "example.com"
+    env.keyboard.currentModifiers = [.shift]
+    model.choose(at: 0)
+    env.keyboard.currentModifiers = []
+    XCTAssertTrue(context.log.contains("createTab(http://example.com,side:true,last:true)"), "\(context.log.suffix(3))")
+    // The mini-window's bar opens there.
+    model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    model.searchText = "example.com"
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "openInMiniWindow(http://example.com)")
+    // A Side bar over a Side New Page: in it.
+    let side = try XCTUnwrap(context.newPage(inSide: true))
+    model = makeModel(LazySearchRequest(modifiers: .side, createLastTab: true))
+    model.searchText = "example.com"
+    model.choose(at: 0)
+    // (The Main New Page under it stays: Side's page is the same one, `BrowserActions.dropNewPageAfterSidePick`.)
+    XCTAssertTrue(context.log.contains("navigate(\(side),http://example.com)"), "\(context.log.suffix(3))")
+    // Over a page with an address: a new page.
+    context.primaryTabID = page
+    context.navigate(tabID: page, to: URL(string: "https://used.com")!)
+    model = makeModel(LazySearchRequest(createLastTab: true))
+    model.searchText = "example.com"
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(http://example.com,side:false,last:true)")
+  }
+
   /// ⌥⌘N's bar: an address opens in a mini-window as a link from another app;
   /// an open page shows in a mini-window, not copied and not gone to in the main window.
   func testQuickSearchOpensInAMiniWindow() {
