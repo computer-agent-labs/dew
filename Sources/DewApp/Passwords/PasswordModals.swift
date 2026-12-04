@@ -156,7 +156,7 @@ final class ImportPasswordsModal: SizedModal {
 
   private let app: AppState
   private let system: PasswordsSystem
-  private var source: Source = ImportPasswordsView.scenarioSource ?? .safari
+  private(set) var source: Source = ImportPasswordsView.scenarioSource ?? .safari
   private var errorMessage: String?
   private var host: ModalCardHost!
   private let content: Content

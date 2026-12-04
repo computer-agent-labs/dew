@@ -52,6 +52,9 @@ final class ExtensionsSystem {
   private(set) var iconFrames: [String: CGRect] = [:]
   /// Pending Web Store install shown in the Dew prompt.
   @ObservationIgnored private(set) var pendingInstall: (any ExtensionInstallRequest)?
+  /// A Web Store install held while Dew's "doesn't work in Dew yet" card shows (`presentNotWorkingYet`): Add anyway goes
+  /// on to the install prompt with it, anything else answers it no.
+  @ObservationIgnored private(set) var pendingNotWorkingYet: (any ExtensionInstallRequest)?
   /// An extension's own request (more permissions, removing itself) shown in Dew's prompt; others wait their turn.
   private(set) var pendingPrompt: (any ExtensionPromptRequest)?
   @ObservationIgnored private var queuedPrompts: [any ExtensionPromptRequest] = []
@@ -712,6 +715,19 @@ final class ExtensionsSystem {
     }
     pendingInstall?.respond(install: false)
     pendingInstall = nil
+    if let held = pendingNotWorkingYet {
+      pendingNotWorkingYet = nil
+      declineInstall(held)
+    }
+    if request.extensionID == Self.iCloudPasswordsID {
+      presentNotWorkingYet(request)
+      return
+    }
+    showInstallPrompt(request)
+  }
+
+  /// Dew's "Add to Dew" prompt for `request` (no prompt waiting: the caller answered it).
+  private func showInstallPrompt(_ request: any ExtensionInstallRequest) {
     let icon: IconSpec
     if let data = request.iconPNG {
       let url = iconDirectory.appendingPathComponent("pending-\(request.extensionID).png")
@@ -725,6 +741,54 @@ final class ExtensionsSystem {
     // install prompt go when this one replaces it) doesn't answer this request.
     env.modals.present(.installExtensionPrompt(extensionName: request.name, icon: icon, isTest: false))
     pendingInstall = request
+  }
+
+  // MARK: Extensions that don't work in Dew yet
+
+  /// Apple's iCloud Passwords (Chrome Web Store, by Apple Inc.). Its Mac helper answers only the browsers on Apple's list
+  /// (apple/password-manager-resources, `quirks/web-browser-extension-distribution-information.json`), and Dew isn't on
+  /// it yet, so it installs but never fills. Adding it shows Dew's card first (`presentNotWorkingYet`). Once a macOS
+  /// update ships the list with Dew on it, the switch-off: this id and `iCloudPasswordsTitle`, the check in
+  /// `presentInstallPrompt`, the card and its answers (`presentNotWorkingYet`, `answerNotWorkingYet`,
+  /// `pendingNotWorkingYet` and its branch in `modalDidChange`), the two iCloud Passwords E2E tests
+  /// (`UIExtensionInstallTests`), and Help's sentence on it in `help-passwords.md`. Already
+  /// installed copies (synced, from before) and Load unpacked aren't asked about.
+  static let iCloudPasswordsID = "pejdijmoenmkgeppbflobdenhhabjlaj"
+  static let iCloudPasswordsTitle = "iCloud Passwords doesn't work in Dew yet"
+
+  /// In place of the install prompt for iCloud Passwords: why it won't work, and what does. Import passwords opens the
+  /// import sheet (it opens on Safari & Passwords app) and answers the store no; Add anyway goes on to the usual prompt;
+  /// Cancel, Esc, a click outside or another modal answer no, as the prompt's Cancel does, so the store's button resets
+  /// (`modalDidChange`).
+  private func presentNotWorkingYet(_ request: any ExtensionInstallRequest) {
+    env.modals.present(.modalAlert(ModalContent(
+      title: Self.iCloudPasswordsTitle, icon: .symbol("key.fill"),
+      text: "Dew is being added to the browsers iCloud Passwords works with. Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.",
+      buttons: [ModalButton(title: "Import passwords", style: .mainAction) { [weak self] in self?.answerNotWorkingYet(.importPasswords) },
+                // Neutral, as Cancel (one filled main, design rules C2 and K3), without Esc's key: Esc stays Cancel's.
+                ModalButton(title: "Add anyway", style: .cancelAction, shortcutEnabled: false) { [weak self] in
+                  self?.answerNotWorkingYet(.addAnyway)
+                },
+                ModalButton(title: "Cancel", style: .cancelAction) { [weak self] in self?.answerNotWorkingYet(.cancel) }]), large: false))
+    pendingNotWorkingYet = request
+  }
+
+  enum NotWorkingYetAnswer { case importPasswords, addAnyway, cancel }
+
+  /// The card's buttons (`presentNotWorkingYet`).
+  func answerNotWorkingYet(_ answer: NotWorkingYetAnswer) {
+    guard let request = pendingNotWorkingYet else { return }
+    pendingNotWorkingYet = nil
+    switch answer {
+    case .addAnyway:
+      showInstallPrompt(request)
+    case .importPasswords:
+      declineInstall(request)
+      env.modals.present(.importView(.passwords))
+    case .cancel:
+      env.modals.dismiss()
+      declineInstall(request)
+    }
   }
 
   /// Dew installs no Chrome themes: said for a Web Store theme the engine declined and for a theme's
@@ -956,6 +1020,12 @@ extension ExtensionsSystem: ExtensionCommandHandling {
     // request never ended and its "Add to Dew" button hung until the next install.
     if case .installExtensionPrompt = oldValue, newValue != oldValue, let request = pendingInstall {
       pendingInstall = nil
+      declineInstall(request)
+    }
+    // The "doesn't work in Dew yet" card left without a button (another modal over it): no, as its Cancel.
+    if case .modalAlert(let content, _) = oldValue, content.title == Self.iCloudPasswordsTitle, newValue != oldValue,
+       let request = pendingNotWorkingYet {
+      pendingNotWorkingYet = nil
       declineInstall(request)
     }
     // The extension's request left unanswered (Esc, a click outside, another modal): no. One of Dew's own installs'

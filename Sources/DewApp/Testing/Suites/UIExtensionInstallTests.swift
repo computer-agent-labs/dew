@@ -48,6 +48,139 @@ extension UISuites {
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")
     }
 
+    s.test("extensions: adding iCloud Passwords shows Dew's card in place of the install prompt: Import passwords opens the import on the Passwords app, Add anyway goes on to the prompt, Cancel and Esc answer no",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      let deliver = try ctx.unwrap(extensions.controller.onInstallRequest, "the install prompt's hook")
+      ctx.onCleanup { env.modals.dismiss() }
+      @MainActor func card() -> ModalContent? { iCloudPasswordsCard(env) }
+      @MainActor func prompted(_ request: FakeExtensionInstallRequest) -> Bool {
+        if case .installExtensionPrompt(let name, _, _) = env.modals.modal { return name == request.name }
+        return false
+      }
+      @MainActor func iCloud() -> FakeExtensionInstallRequest {
+        FakeExtensionInstallRequest(name: "iCloud Passwords", id: ExtensionsSystem.iCloudPasswordsID)
+      }
+
+      try await ctx.step("the card, not the install prompt, with nothing answered yet") {
+        let request = iCloud()
+        deliver(request)
+        try await ctx.waitUntil("Dew's card", timeout: 3) { card() != nil }
+        let content = try ctx.unwrap(card(), "the card")
+        ctx.expectEqual(content.text, "Dew is being added to the browsers iCloud Passwords works with. Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.", "its text")
+        ctx.expectEqual(content.buttons.map(\.title), ["Import passwords", "Add anyway", "Cancel"], "its buttons")
+        ctx.expectEqual(content.buttons.map(\.style), [.mainAction, .cancelAction, .cancelAction], "one filled main, the others neutral")
+        ctx.expectEqual(content.buttons.map(\.shortcutEnabled), [true, false, true], "Esc is Cancel's")
+        ctx.expect(request.answers.isEmpty && extensions.pendingInstall == nil, "the store is still waiting, no install prompt")
+        // Cancel: no, once, as the install prompt's Cancel (the store's button resets).
+        let cancel = try ctx.unwrap(content.buttons.last, "Cancel")
+        env.modals.cancelling { cancel.action() }
+        try await ctx.waitUntil("the card went", timeout: 3) { card() == nil }
+        ctx.expectEqual(request.answers, [false], "Cancel: no, once")
+        ctx.expect(extensions.pendingNotWorkingYet == nil, "nothing left waiting")
+      }
+
+      try await ctx.step("Esc and another modal: no") {
+        for (how, close) in [("Esc", { @MainActor in env.modals.clickOut(keyboardShortcut: true) }),
+                             ("another modal", { @MainActor in env.modals.present(.extensionLauncher) })] {
+          let request = iCloud()
+          deliver(request)
+          try await ctx.waitUntil("\(how): the card", timeout: 3) { card() != nil }
+          close()
+          try await ctx.waitUntil("\(how): the card went", timeout: 3) { card() == nil }
+          ctx.expectEqual(request.answers, [false], "\(how): no, once")
+          ctx.expect(extensions.pendingNotWorkingYet == nil, "\(how): nothing left waiting")
+          env.modals.dismiss()
+        }
+      }
+
+      try await ctx.step("Add anyway: the usual install prompt, which answers it") {
+        let request = iCloud()
+        deliver(request)
+        try await ctx.waitUntil("the card", timeout: 3) { card() != nil }
+        let add = try ctx.unwrap(card()?.buttons.first { $0.title == "Add anyway" }, "Add anyway")
+        add.action()
+        try await ctx.waitUntil("the install prompt", timeout: 3) { prompted(request) }
+        ctx.expect(request.answers.isEmpty && extensions.pendingInstall === request, "the prompt waits for its answer")
+        extensions.answerInstall(nil)  // its Cancel
+        ctx.expectEqual(request.answers, [false], "the prompt's Cancel: no, once")
+      }
+
+      try await ctx.step("Import passwords: the store hears no, the import opens on Safari & Passwords app") {
+        let request = iCloud()
+        deliver(request)
+        try await ctx.waitUntil("the card", timeout: 3) { card() != nil }
+        let open = try ctx.unwrap(card()?.buttons.first, "Import passwords")
+        ctx.expectEqual(open.style, .mainAction, "the main action")
+        open.action()
+        try await ctx.waitUntil("the import sheet", timeout: 3) { env.modals.modal == .importView(.passwords) }
+        ctx.expectEqual(request.answers, [false], "the store: no, once")
+        try await ctx.waitUntil("the import sheet's view", timeout: 3) { w.contentView.flatMap { findImportSheet(in: $0) } != nil }
+        let sheet = try ctx.unwrap(w.contentView.flatMap { findImportSheet(in: $0) }, "the import sheet")
+        ctx.expectEqual(sheet.source, .safari, "on Safari & Passwords app")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "icloud-passwords-import")
+        env.modals.dismiss()
+      }
+
+      try await ctx.step("a second iCloud Passwords install while the card shows: the first is no, the second waits") {
+        let first = iCloud(), second = iCloud()
+        deliver(first)
+        try await ctx.waitUntil("the card", timeout: 3) { card() != nil }
+        deliver(second)
+        try await ctx.waitUntil("the first answered", timeout: 3) { !first.answers.isEmpty }
+        ctx.expectEqual(first.answers, [false], "the first: no")
+        ctx.expect(card() != nil && second.answers.isEmpty && extensions.pendingNotWorkingYet === second, "the second waits on the card")
+        extensions.answerNotWorkingYet(.cancel)
+        ctx.expectEqual(second.answers, [false], "the second's Cancel: no")
+      }
+    }
+
+    s.test("extensions: Add to Dew on iCloud Passwords in the Web Store shows Dew's card, light and dark, and Cancel leaves the store's button as it was",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      let previousAppearance = NSApp.appearance
+      ctx.onCleanup {
+        env.modals.dismiss()
+        NSApp.appearance = previousAppearance
+      }
+      @MainActor func installPrompt() -> Bool {
+        if case .installExtensionPrompt = env.modals.modal { return true }
+        return false
+      }
+      let page = try await ctx.workspace(d, "E2E iCloud", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: page.ws) }
+      let tab = try ctx.unwrap(UUID(uuidString: page["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.clickRow(d, w, page["a"])
+      try await ctx.waitUntil("the page's browser", timeout: 30) { app.runtime.browser(for: tab) != nil }
+      let br = try ctx.unwrap(app.runtime.browser(for: tab), "page browser")
+      NSApp.appearance = NSAppearance(named: .aqua)
+      try await clickWebStoreAdd(ctx, br, ExtensionsSystem.iCloudPasswordsID) { iCloudPasswordsCard(env) != nil || installPrompt() }
+      ctx.expect(!installPrompt(), "not the install prompt")
+      _ = try ctx.unwrap(iCloudPasswordsCard(env), "Dew's card (modal \(String(describing: env.modals.modal)))")
+      ctx.expect(extensions.pendingNotWorkingYet?.extensionID == ExtensionsSystem.iCloudPasswordsID, "the store's request waits on the card")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "icloud-passwords-card-light")
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      await ctx.sleep(0.5)
+      ctx.capture(w, "icloud-passwords-card-dark")
+      NSApp.appearance = NSAppearance(named: .aqua)
+      extensions.answerNotWorkingYet(.cancel)
+      ctx.expect(env.modals.modal == nil, "Cancel closes it")
+      // The store's request answered no: its button says Add again, nothing installed.
+      try await ctx.waitUntil("the store's button is back", timeout: 15, poll: 0.25) {
+        let label = try? await ctx.js(br, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^(Add to|Remove from) /.test(t)) || ''")
+        return label?.string == "Add to Dew"
+      }
+      ctx.expect(!extensions.model.installed.contains { $0.id == ExtensionsSystem.iCloudPasswordsID }, "not installed")
+    }
+
     s.test("extensions: a Web Store theme isn't installed: Dew says it's not supported, never shows the install prompt, and the store's button is back; Change Theme opens Settings › General",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -77,23 +210,7 @@ extension UISuites {
         try await ctx.clickRow(d, w, page["a"])
         try await ctx.waitUntil("the page's browser", timeout: 30) { app.runtime.browser(for: tab) != nil }
         let br = try ctx.unwrap(app.runtime.browser(for: tab), "page browser")
-        br.load(URL(string: "https://chromewebstore.google.com/detail/aghfnjkcakhmadgdomlmlhhaocbkloab")!)
-        let button = "[...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))"
-        var rejected = false
-        try await ctx.waitUntil("the store shows Add to Dew, with Dew's install hook", timeout: 60, poll: 0.25) {
-          // In Europe Google's consent page comes first (`rejectGoogleConsent`).
-          if !rejected, await ctx.rejectGoogleConsent(br) {
-            rejected = true
-            return false
-          }
-          return (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
-        }
-        await ctx.sleep(1)  // the store's own scripts wire the button after it shows
-        // The store's button can be there before its handler is: click again until Dew answers (at most 3 times).
-        for _ in 0..<3 where themeAlert() == nil {
-          _ = try? await ctx.js(br, "(() => { const b = \(button); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", userGesture: true)
-          _ = await ctx.poll(timeout: 8, interval: 0.1) { themeAlert() != nil || installPrompt() }
-        }
+        try await clickWebStoreAdd(ctx, br, "aghfnjkcakhmadgdomlmlhhaocbkloab") { themeAlert() != nil || installPrompt() }
         ctx.expect(!installPrompt(), "never the install prompt")
         let alert = try ctx.unwrap(themeAlert(), "Dew's theme alert (modal \(String(describing: env.modals.modal)))")
         ctx.expectEqual(alert.text, "Try Dew's own themes instead.", "its text")
@@ -200,14 +317,55 @@ func expectChangeThemeOpensAppearance(_ ctx: E2EContext, env: CommandEnvironment
 /// A Web Store install request the test answers for (what the engine hands over from the store's Add to Dew).
 @MainActor
 final class FakeExtensionInstallRequest: ExtensionInstallRequest {
-  let extensionID = "e2efake" + String(UUID().uuidString.prefix(8)).lowercased()
+  let extensionID: String
   let name: String
   var iconPNG: Data? { nil }
   var permissions: [String] { [] }
   let isDeclinedTheme: Bool
   private(set) var answers: [Bool] = []
 
-  init(name: String, declinedTheme: Bool = false) { self.name = name; self.isDeclinedTheme = declinedTheme }
+  init(name: String, declinedTheme: Bool = false, id: String? = nil) {
+    self.name = name; self.isDeclinedTheme = declinedTheme
+    extensionID = id ?? "e2efake" + String(UUID().uuidString.prefix(8)).lowercased()
+  }
 
   func respond(install: Bool) { answers.append(install) }
+}
+
+/// Dew's "doesn't work in Dew yet" card for iCloud Passwords, while it shows.
+@MainActor
+func iCloudPasswordsCard(_ env: CommandEnvironment) -> ModalContent? {
+  if case .modalAlert(let content, _) = env.modals.modal, content.title == ExtensionsSystem.iCloudPasswordsTitle { return content }
+  return nil
+}
+
+/// The password import sheet in `view`'s tree.
+@MainActor
+func findImportSheet(in view: NSView) -> ImportPasswordsModal? {
+  if let sheet = view as? ImportPasswordsModal { return sheet }
+  for sub in view.subviews { if let found = findImportSheet(in: sub) { return found } }
+  return nil
+}
+
+/// Opens the Web Store's page for extension `id` in `br` and presses its Add to Dew, until `answered` (Dew showed
+/// something for it). Google's consent page, in Europe, is turned down first.
+@MainActor
+func clickWebStoreAdd(_ ctx: E2EContext, _ br: any BrowserHandle, _ id: String, answered: @MainActor () -> Bool) async throws {
+  br.load(URL(string: "https://chromewebstore.google.com/detail/\(id)")!)
+  let button = "[...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))"
+  var rejected = false
+  try await ctx.waitUntil("the store shows Add to Dew, with Dew's install hook", timeout: 60, poll: 0.25) {
+    // In Europe Google's consent page comes first (`rejectGoogleConsent`).
+    if !rejected, await ctx.rejectGoogleConsent(br) {
+      rejected = true
+      return false
+    }
+    return (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
+  }
+  await ctx.sleep(1)  // the store's own scripts wire the button after it shows
+  // The store's button can be there before its handler is: click again until Dew answers (at most 3 times).
+  for _ in 0..<3 where !answered() {
+    _ = try? await ctx.js(br, "(() => { const b = \(button); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", userGesture: true)
+    _ = await ctx.poll(timeout: 8, interval: 0.1) { answered() }
+  }
 }
