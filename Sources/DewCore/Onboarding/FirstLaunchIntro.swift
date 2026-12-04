@@ -61,10 +61,10 @@ public enum FirstLaunchIntro {
   /// A dev copy or test run (`LaunchOptions.isDevOrTestLaunch`), or a launch kept behind the app in front
   /// (`AppActivation.suppressedAtLaunch`): no intro, the sign-in card's or the glass, and it isn't counted as played. It
   /// covers the screen and takes every click while it plays, whatever app is in front. `--intro` plays it anyway, as
-  /// `--intro-frames` captures do.
+  /// `--intro-frames` captures do in a build with the test harness (`TestLaunch.isCompiled`; there are none without it).
   public static func isHeldBack(devOrTest: Bool, background: Bool, arguments: [String]) -> Bool {
     guard devOrTest || background else { return false }
-    return !arguments.contains { $0 == "--intro" || $0.hasPrefix("--intro-frames=") }
+    return !arguments.contains { $0 == "--intro" || (TestLaunch.isCompiled && $0.hasPrefix("--intro-frames=")) }
   }
 }
 

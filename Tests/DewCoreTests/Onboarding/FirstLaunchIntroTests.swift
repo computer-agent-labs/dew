@@ -415,7 +415,8 @@ final class FirstLaunchIntroTests: XCTestCase {
                   "the dew tool's launch of someone's own app")
     XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: true, background: true, arguments: plain + ["--no-activate"]))
     XCTAssertFalse(FirstLaunchIntro.isHeldBack(devOrTest: true, background: true, arguments: plain + ["--intro"]), "asked for")
-    XCTAssertFalse(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain + ["--intro-frames=/tmp/shots"]))
+    XCTAssertEqual(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain + ["--intro-frames=/tmp/shots"]),
+                   !TestLaunch.isCompiled, "captures play it, only where they exist")
     XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain + ["--intro-reduce-motion"]))
   }
 

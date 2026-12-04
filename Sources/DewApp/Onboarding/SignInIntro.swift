@@ -923,10 +923,13 @@ final class SignInIntro: NSObject {
   private var intervals: [Double] = []
   private var longestFrame: (seconds: Double, clock: Double) = (0, 0)
   private var lastFrameAt: CFTimeInterval = 0
-  /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time.
+  /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time. Only in a build
+  /// with the test harness (`DEW_E2E`: Debug, ReleaseE2E), as the watch below.
   private let capture: SignInIntroCapture?
   private var captureStarted = false
-  /// A live run watched from outside (`--intro-watch=<dir>`, a developer switch: `SignInIntroWatch`).
+  /// A live run watched from outside (`--intro-watch=<dir>`, a test switch: `SignInIntroWatch`). Never in a shipped
+  /// Release build: it would take screen pictures with Dew's Screen Recording permission, or ask for a Keychain item
+  /// in Dew's name, for whoever launched it.
   private let watch: SignInIntroWatch?
   private(set) var isFinished = false
   private var desktopReturned = false
@@ -1666,6 +1669,7 @@ final class SignInIntro: NSObject {
   }
 }
 
+#if DEW_E2E
 /// Frame-stepped captures of the intro for checking it against the mock's renders (`--intro-frames=<dir>`, a developer
 /// switch; never with automation's switches, which turn the intro off): the clock set to each time of
 /// `--intro-frame-times` (ripple seconds, a list "6.5,8.3" for PNG stills, or "from:to:fps" for a JPEG sequence), the
@@ -1681,6 +1685,11 @@ final class SignInIntroCapture {
   let quits: Bool
   let desktop: NSImage?
   let resumeAt: Double?
+
+  /// The launch asks for captures (`main.swift` then shows no early window).
+  nonisolated static func isRequested(in arguments: [String]) -> Bool {
+    arguments.contains { $0.hasPrefix("--intro-frames=") }
+  }
 
   init?(arguments: [String]) {
     func value(_ name: String) -> String? {
@@ -1786,6 +1795,15 @@ final class SignInIntroCapture {
     CGImageDestinationFinalize(destination)
   }
 }
+#else
+/// A build without the test harness (shipped Release): no frame captures, and their switches aren't read.
+@MainActor
+final class SignInIntroCapture {
+  init?(arguments: [String]) { nil }
+  nonisolated static func isRequested(in arguments: [String]) -> Bool { false }
+  func run(_ intro: SignInIntro) {}
+}
+#endif
 
 /// The intro's keys while a macOS prompt's app is the active one (`SignInIntro.takeKeys`): a non-activating panel may be
 /// the key window under another app. It isn't one of Dew's keyboard-taking panels (`PanelKeyboard`: popovers, Quick
@@ -1808,6 +1826,7 @@ private final class IntroKeyPanel: NSPanel {
   override func keyUp(with event: NSEvent) {}
 }
 
+#if DEW_E2E
 /// A live run of the intro watched from outside, for the E2E suite `intro` (`--intro-watch=<dir>`, a developer switch,
 /// with `--intro` on a dev copy): the intro plays in real time as at any first launch, and the folder gets
 /// - `started.json` at the glass's first frame (this process's id, its windows' numbers),
@@ -1996,3 +2015,17 @@ final class SignInIntroWatch {
     CGImageDestinationFinalize(destination)
   }
 }
+#else
+/// A build without the test harness (shipped Release): no watched runs (no pictures, files or Keychain reads), and
+/// their switches aren't read.
+@MainActor
+final class SignInIntroWatch {
+  init?(arguments: [String]) { nil }
+  func frame(_ intro: SignInIntro, clock: Double) {}
+  func resumed(clock: Double) {}
+  func key() {}
+  func atRest(_ state: [String: Any]) {}
+  func event(_ text: String) {}
+  func finished(_ intro: SignInIntro, playedThrough: Bool, frames: Int) {}
+}
+#endif

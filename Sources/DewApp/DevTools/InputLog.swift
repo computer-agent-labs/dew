@@ -26,10 +26,11 @@ private func inputLogDemangle(_ mangled: UnsafePointer<CChar>, _ length: Int, _ 
 /// presented it shows (a lone "Got it!" card came up while a new folder's name was being typed; the `responder`
 /// line it caused stops five frames short of who presented it). `keyDown ⏎|⎋` too, with the focus, and `modal key
 /// <keys> pressed <button> on <card>` when a prompt card's monitor takes one. Off, nothing is swapped. Diagnostic only:
-/// remove once both causes are known (`git grep -n InputLog`).
+/// remove once both causes are known (`git grep -n InputLog`). Only in a build with the test harness (Debug,
+/// ReleaseE2E): a shipped Release build never starts it, `DEW_COUNTS` or not (its view counts are unchanged).
 @MainActor
 enum InputLog {
-  static var isOn: Bool { ViewCounts.isOn }
+  static var isOn: Bool { TestLaunch.isCompiled && ViewCounts.isOn }
   private static var started = false
   nonisolated(unsafe) private static var handle: FileHandle?
   nonisolated(unsafe) private static var lines = 0

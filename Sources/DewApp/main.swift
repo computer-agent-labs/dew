@@ -280,7 +280,7 @@ MainActor.assumeIsolated {
      !hasLaunchExternalHTTPURL,
      !TestLaunch.isAutomated(), !MainWindowController.launchFrameOld, !LaunchAfterShow.sameTurn,
      !arguments.contains("--intro"), !arguments.contains("--sign-in"), !arguments.contains("--onboarding"),
-     !arguments.contains(where: { $0.hasPrefix("--intro-frames=") }) {
+     !SignInIntroCapture.isRequested(in: arguments) {
     let earlyAccountDefaults = accountData.map(AccountDataWiring.accountDefaults) ?? earlyMachineDefaults
     let wantsFullScreen = earlyAccountDefaults.bool(forKey: MainWindowController.fullScreenKey)
     let hasSignedInProfile = earlyMachineDefaults.data(forKey: DewAccount.profileDefaultsKey) != nil
