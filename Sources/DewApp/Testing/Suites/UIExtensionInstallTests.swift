@@ -9,7 +9,7 @@ extension UISuites {
   func addExtensionInstallTests(_ s: E2ESuite) {
     s.test("extensions: the Web Store install prompt closed without an answer (Esc, a click outside, another modal) answers no",
            requires: [.shellDriver]) { ctx in
-      _ = try await ctx.shell()
+      let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
@@ -44,6 +44,21 @@ extension UISuites {
       try await ctx.waitUntil("the second prompt", timeout: 3) { prompted(second) }
       ctx.expectEqual(first.answers, [false], "the replaced one: no")
       ctx.expect(second.answers.isEmpty && extensions.pendingInstall === second, "the second waits for its answer")
+      // Its three buttons sit in one row, never stacked (design rule K3): they were stacked whenever "Only add to
+      // <workspace>" and "Add to all workspaces" with their key caps didn't fit the card's widest 460 pt.
+      let only = extensions.workspaceLabel(extensions.currentWorkspaceID).map { "Only \($0)" }
+      try await ctx.waitUntil("the second prompt's buttons", timeout: 3) {
+        E2EViewFrames.frame("promptModal.button.Cancel", in: w) != nil
+      }
+      await ctx.sleep(0.3)
+      let main = [only, "This workspace"].compactMap { $0 }.lazy
+        .compactMap { E2EViewFrames.frame("promptModal.button.\($0)", in: w) }.first
+      let row = [main, E2EViewFrames.frame("promptModal.button.All workspaces", in: w),
+                 E2EViewFrames.frame("promptModal.button.Cancel", in: w)]
+      ctx.expect(row.allSatisfy { $0 != nil }, "the main, All workspaces and Cancel buttons show", "\(row)")
+      let tops = row.compactMap { $0?.minY }
+      ctx.expect(tops.count == 3 && (tops.max()! - tops.min()!) <= 1, "the three buttons share one row", "\(row)")
+      ctx.capture(w, "extension-install-prompt")
       extensions.answerInstall(nil)  // its Cancel
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")
     }
