@@ -18,7 +18,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertTrue(g.showsTopBarLeftSegment)
     XCTAssertTrue(g.showsTopBarMainSegment)
     XCTAssertFalse(g.topBarOverlaysPage)
-    XCTAssertEqual(g.mainHole.minY, 48)
+    XCTAssertEqual(g.mainHole.minY, 46)
   }
 
   func testAlwaysShowTopBarOff_dockedSidebar_keepsStoplightsAndSidebarHeader() {
@@ -29,7 +29,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertTrue(g.showsTopBarLeftSegment, "stoplights, sidebar toggle, clean-up, search")
     XCTAssertEqual(g.topBarLeftSegmentWidth, layout.savedLeftPanelWidth)
     XCTAssertFalse(g.showsTopBarMainSegment, "URL row and its right-side buttons hidden")
-    XCTAssertEqual(g.sidebar.minY, 48, "the sidebar keeps its header row")
+    XCTAssertEqual(g.sidebar.minY, 46, "the sidebar keeps its header row")
     XCTAssertEqual(g.mainHole.minY, 8, "the page moves up to the top margin")
     XCTAssertEqual(g.mainContent.minY, 8)
   }
@@ -40,12 +40,12 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     var g = geometry(layout)
     XCTAssertTrue(g.showsTopBarLeftSegment)
     XCTAssertFalse(g.showsTopBarMainSegment)
-    XCTAssertEqual(g.sidebar.minY, 48)
+    XCTAssertEqual(g.sidebar.minY, 46)
 
     layout.autoHideTopBar = false
     g = geometry(layout)
     XCTAssertTrue(g.showsTopBarMainSegment)
-    XCTAssertEqual(g.mainHole.minY, 48)
+    XCTAssertEqual(g.mainHole.minY, 46)
   }
 
   func testTopEdgeReveal_URLRowOverlaysThePage_sidebarDoesNotMove() {
@@ -55,7 +55,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     let revealed = geometry(layout)
     XCTAssertTrue(revealed.showsTopBarMainSegment)
     XCTAssertTrue(revealed.topBarOverlaysPage)
-    XCTAssertEqual(revealed.mainHole.minY, 48, "the bar covers the page top…")
+    XCTAssertEqual(revealed.mainHole.minY, 46, "the bar covers the page top…")
     XCTAssertEqual(revealed.mainContent, hidden.mainContent, "…without resizing the page")
     XCTAssertEqual(revealed.sidebar, hidden.sidebar, "the sidebar stays put")
     XCTAssertEqual(revealed.topBarLeftSegmentWidth, hidden.topBarLeftSegmentWidth, "the header doesn't move")
@@ -90,7 +90,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertFalse(g.showsTopBarLeftSegment, "the panel's header, not the strip's")
     XCTAssertNil(g.topBarLeftSegmentWidth)
     XCTAssertFalse(g.showsTopBarMainSegment)
-    XCTAssertEqual(g.sidebar.minY, 48)
+    XCTAssertEqual(g.sidebar.minY, 46)
     XCTAssertEqual(g.mainCard, hidden.mainCard, "the page doesn't move")
     XCTAssertEqual(g.mainHole.minX, 8)
     XCTAssertEqual(g.mainContent.minX, 8)
@@ -118,7 +118,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertNil(g.topBarLeftSegmentWidth, "the left segment keeps its intrinsic width, so the URL row after it stays")
     XCTAssertTrue(g.sidebarPanelShown, "…and only its width: the panel has the controls (`TopBarView` hides the strip's)")
     XCTAssertEqual(g.mainCard, hidden.mainCard)
-    XCTAssertEqual(g.toolbarBand, 40)
+    XCTAssertEqual(g.toolbarBand, 38)
   }
 
   func testFocusMode_sameRules() {
@@ -135,7 +135,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertNotNil(g.sidebarPanel, "revealed floating sidebar: the panel, with its stoplights")
     XCTAssertFalse(g.showsTopBarLeftSegment)
     XCTAssertFalse(g.showsTopBarMainSegment)
-    XCTAssertEqual(g.sidebar.minY, 48)
+    XCTAssertEqual(g.sidebar.minY, 46)
     XCTAssertEqual(g.mainHole, CGRect(x: 8, y: 8, width: 1424, height: 884), "the page stays where it was")
   }
 }

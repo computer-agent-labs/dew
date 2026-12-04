@@ -925,8 +925,10 @@ final class TopBar: NSView {
   /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
   nonisolated static let sidePillReserve: CGFloat = 120
 
+  /// The row's top in the strip: 3 pt under the window's margin and 5 pt above the strip's end, the stoplights' centre
+  /// 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt).
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
-    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
+    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2 - Metrics.topBarRowLift
   }
 
   /// A control's appearance: its band's colour scheme (nil: the window's), set only when it changes (setting it lays

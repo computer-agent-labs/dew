@@ -17,9 +17,13 @@ public enum Metrics {
   public static let sidebarDefaultWidth: CGFloat = 315
 
   // MARK: Top bar
-  /// 10 top + 30 row + 8 bottom.
-  public static let topBarHeight: CGFloat = 48
+  /// Under the window's 8 pt margin: 3 pt, the 30 pt row, 5 pt (`TopBar.rowTop`), so the row's middle (and the
+  /// stoplights') is 26 pt down, as in macOS's unified toolbar. It was 48, the row 2 pt lower.
+  public static let topBarHeight: CGFloat = 46
   public static let topBarRowHeight: CGFloat = 30
+  /// The row sits this far above the middle of the strip under the margin: 2 pt higher than it was centred in a 48 pt
+  /// strip, the 5 pt under it (to the page's card and the sidebar's column) kept.
+  public static let topBarRowLift: CGFloat = 1
   public static let topBarButtonMaxWidth: CGFloat = 35
   public static let topBarButtonHeight: CGFloat = 28
   public static let topBarButtonCornerRadius: CGFloat = 5

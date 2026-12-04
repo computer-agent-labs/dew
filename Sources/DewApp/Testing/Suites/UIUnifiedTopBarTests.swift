@@ -9,6 +9,12 @@ import DewEngine
 /// page's top, so the bar and the page read as one piece — in every theme, not only Magic. Read from a window capture:
 /// the band above the title pill against the page's first rows and the frame beside the card, and the faint divider along
 /// the band's bottom.
+///
+/// Window coordinates (bottom-left origin), from the page's top: the band is the strip under the window's top margin
+/// (`bandHeight`); the row and its title pill leave the band's top 3 pt, read 1 to 3 pt down (`bandSampleY`, 2 tall).
+private let bandHeight = ShellGeometry.topBarHeight - Metrics.appMargin
+private let bandSampleY = bandHeight - 3
+
 extension UISuites {
   func addUnifiedTopBarTests(_ s: E2ESuite) {
     s.test("unified top bar: the URL row's band takes the page's top colour in every theme",
@@ -48,14 +54,14 @@ extension UISuites {
         await ctx.sleep(0.6)
         let image = try ctx.unwrap(ctx.capture(w, "band-\(scheme.rawValue)"), "window capture")
         let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
-        // Window coordinates (bottom-left origin). The band is the 40 pt above the page; the pill leaves its top 5 pt;
-        // above the band, the 8 pt top margin shows the frame. Wide strips: a capture can come out shifted sideways by a
+        // The band is the `bandHeight` above the page, read above the pill (`bandSampleY`); above the band, the 8 pt top
+        // margin shows the frame. Wide strips: a capture can come out shifted sideways by a
         // few points (seen after an appearance change), never vertically.
         let page = browser.view.convert(browser.view.bounds, to: nil)
         let x = page.minX + 24, width = page.width - 48
-        let band = E2ERegion(image, NSRect(x: x, y: page.maxY + 36.5, width: width, height: 2), windowHeight: height, scale: scale)
+        let band = E2ERegion(image, NSRect(x: x, y: page.maxY + bandSampleY, width: width, height: 2), windowHeight: height, scale: scale)
         let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: width, height: 8), windowHeight: height, scale: scale)
-        let frame = E2ERegion(image, NSRect(x: x, y: page.maxY + 42, width: width, height: 4), windowHeight: height, scale: scale)
+        let frame = E2ERegion(image, NSRect(x: x, y: page.maxY + bandHeight + 4, width: width, height: 4), windowHeight: height, scale: scale)
         guard let band, let top, let frame else { throw E2EFailure(description: "could not read the capture regions") }
         ctx.log("\(scheme.rawValue): band \(band.dominant), page top \(top.dominant), frame \(frame.dominant)")
         ctx.expect(top.dominant.close(to: E2ECapture.Pixel(hex: "#ff0000"), tolerance: 24), "\(scheme.rawValue): the page's top is its red band",
@@ -127,10 +133,10 @@ extension UISuites {
         let image = try ctx.unwrap(ctx.capture(w, "gradient-band-\(scheme.rawValue)"), "window capture")
         let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
         let page = browser.view.convert(browser.view.bounds, to: nil)
-        // Across the band: above the controls (the pill leaves the band's top 5 pt), clear of the card's rounded corners.
+        // Across the band: above the controls (`bandSampleY`), clear of the card's rounded corners.
         for f in [0.02, 0.25, 0.5, 0.75, 0.98] {
           let x = page.minX + (page.width - 4) * f
-          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + 36.5, width: 4, height: 2), windowHeight: height, scale: scale)
+          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + bandSampleY, width: 4, height: 2), windowHeight: height, scale: scale)
           let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
           guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
           ctx.log("\(scheme.rawValue) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
@@ -183,7 +189,7 @@ extension UISuites {
         let page = browser.view.convert(browser.view.bounds, to: nil)
         for f in [0.04, 0.5, 0.96] {
           let x = page.minX + (page.width - 4) * f
-          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + 36.5, width: 4, height: 2), windowHeight: height, scale: scale)
+          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + bandSampleY, width: 4, height: 2), windowHeight: height, scale: scale)
           let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
           guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
           ctx.log("\(label) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
@@ -334,7 +340,7 @@ extension UISuites {
         guard let image = ctx.capture(w, "fade-\(samples.count)") else { break }
         let scale = CGFloat(image.width) / w.frame.width
         let page = browser.view.convert(browser.view.bounds, to: nil)
-        if let r = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + 36.5, width: 40, height: 2), windowHeight: w.frame.height, scale: scale) {
+        if let r = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + bandSampleY, width: 40, height: 2), windowHeight: w.frame.height, scale: scale) {
           samples.append(r.mean)
         }
       }
@@ -347,7 +353,7 @@ extension UISuites {
       while !(last.map { $0.b > 0x55 } ?? false), Date() < settleEnd, let image = ctx.capture(w, "fade-settle") {
         let scale = CGFloat(image.width) / w.frame.width
         let page = browser.view.convert(browser.view.bounds, to: nil)
-        last = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + 36.5, width: 40, height: 2), windowHeight: w.frame.height,
+        last = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + bandSampleY, width: 40, height: 2), windowHeight: w.frame.height,
                          scale: scale)?.mean
         if let last { samples.append(last) }
         await ctx.sleep(0.05)

@@ -6,9 +6,10 @@ import DewCore
 
 /// The stoplights take macOS's own size, gap and place:
 /// 14 pt lights 9 pt apart on macOS 26 and later (12 pt, 8 pt on 15), centred on the top bar's row with the sidebar
-/// toggle; over a docked sidebar the close light's centre is 26 pt from the window's left edge, as in Safari; on the
-/// card's band (the sidebar hidden, its floating panel, the sidebar on the right) 23 pt to its edge; in a mini-window
-/// as far in as it is down. Each place is captured (`stoplights-<place>`).
+/// toggle, 26 pt down as in macOS's unified toolbar, the row 5 pt above the sidebar's column; over a docked sidebar the close light's
+/// centre is 26 pt from the window's left edge too; on the card's band (the sidebar hidden, its floating panel, the
+/// sidebar on the right) 23 pt to its edge; in a mini-window as far in as it is down. Each place is captured
+/// (`stoplights-<place>`).
 extension UISuites {
   func addStoplightsTests(_ s: E2ESuite) {
     s.test("stoplights: macOS's size and gap, and their place over a docked sidebar, on the card, in the floating panel, with the sidebar on the right and in a mini-window",
@@ -67,7 +68,10 @@ extension UISuites {
           if let left { ctx.expect(abs(close.minX - left) <= 0.5, "\(place): the close light is \(left) pt from the window's left edge", line) }
           // A mini-window's header: as far in as down (macOS's lights in every window style).
           else { ctx.expect(abs(close.midX - close.midY) <= 0.5, "\(place): the close light's centre is as far in as it is down", line) }
-          if let rowMidY { ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)") }
+          if let rowMidY {
+            ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)")
+            ctx.expect(abs(close.midY - Metrics.stoplightCenterInset) <= 0.5, "\(place): the close light's centre is \(Metrics.stoplightCenterInset) pt down, as in Safari", line)
+          }
         }
       }
       /// The sidebar toggle's middle, from the window's top (the row's), and that it starts past the lights.
@@ -91,6 +95,16 @@ extension UISuites {
       await settle("docked")
       check("docked", "topbar", in: w, left: TopBar.stoplightsInset,
             rowMidY: toggle("docked", after: TopBar.stoplightsInset + lightsWidth))
+      // Under the row, the sidebar's column starts where the strip ends, the row's 5 pt above it.
+      if let column = E2EViewFrames.frame("sidebar", in: w) {
+        let height = w.contentView?.bounds.height ?? w.frame.height
+        let gap = (height - column.maxY) - (Metrics.stoplightCenterInset + Metrics.topBarRowHeight / 2)
+        ctx.log(String(format: "docked: the sidebar's column %.1f pt down, %.1f pt under the row", height - column.maxY, gap))
+        ctx.expect(abs(height - column.maxY - ShellGeometry.topBarHeight) <= 0.5 && abs(gap - 5) <= 0.5,
+                   "docked: the sidebar's column starts \(ShellGeometry.topBarHeight) pt down, 5 pt under the row", String(format: "%.1f", gap))
+      } else {
+        ctx.expect(false, "docked: the sidebar's column is laid out")
+      }
 
       // The sidebar hidden: on the page's card band.
       layout.showLeftPanel = false

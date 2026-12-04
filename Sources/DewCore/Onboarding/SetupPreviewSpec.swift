@@ -131,7 +131,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let modal = Modal.lazySearch(LazySearchRequest())
     let width = min(ModalLayout.dimensions(for: modal).width ?? windowSize.width, windowSize.width)
     let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
-      + (ModalLayout.addsTopBarHeight(modal) ? ShellGeometry.topBarHeight : 0)
+      // The first-launch intro's picture is frozen (design rule P4): the 48 pt top bar it was drawn with.
+      + (ModalLayout.addsTopBarHeight(modal) ? 48 : 0)
     return CGRect(x: (windowSize.width - width) / 2, y: top, width: width, height: 0)
   }
 

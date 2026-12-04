@@ -58,7 +58,7 @@ public struct ShellGeometry: Equatable, Sendable {
     }
   }
 
-  public static let topBarHeight: CGFloat = 48
+  public static let topBarHeight: CGFloat = Metrics.topBarHeight
   public static let margin: CGFloat = 8
   public static let handleColumn: CGFloat = 8
   /// macOS 26+ window corner radius (the app reads the real one, `WindowCorners`).
