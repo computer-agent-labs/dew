@@ -92,6 +92,8 @@ final class PromptCard: NSView {
   /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
   /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
   private let keyRowAlways: Bool
+  /// Cancel on the row's leading edge (`ModalButtonRow.frames(cancelLeads:)`).
+  private let cancelLeads: Bool
   /// The gap above the text (18; `ContentModalCard.textTopPadding`).
   private let textTop: CGFloat
   private var titleCaps: [CALayer] = []
@@ -129,8 +131,10 @@ final class PromptCard: NSView {
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
-       textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
+       textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, cancelLeads: Bool = false,
+       identifier: String) {
     self.textTop = textTop
+    self.cancelLeads = cancelLeads
     self.app = app
     cardWidth = width
     widenedWidth = width
@@ -632,7 +636,7 @@ final class PromptCard: NSView {
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
     guard leading, !buttons.isEmpty else { return nil }
     let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role), x: 20,
-                                  inner: inner, y: y, height: ActionButton.height)
+                                  inner: inner, y: y, height: ActionButton.height, cancelLeads: cancelLeads)
     if frames == nil { for button in buttons { button.inRow = false } }
     return frames
   }

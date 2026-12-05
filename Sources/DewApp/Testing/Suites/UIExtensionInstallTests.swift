@@ -58,6 +58,9 @@ extension UISuites {
       ctx.expect(row.allSatisfy { $0 != nil }, "the main, All workspaces and Cancel buttons show", "\(row)")
       let tops = row.compactMap { $0?.minY }
       ctx.expect(tops.count == 3 && (tops.max()! - tops.min()!) <= 1, "the three buttons share one row", "\(row)")
+      // Cancel on the leading edge, the main action rightmost.
+      let xs = row.compactMap { $0?.minX }
+      ctx.expect(xs.count == 3 && xs[2] < xs[1] && xs[1] < xs[0], "Cancel | All workspaces | the main, left to right", "\(row)")
       ctx.capture(w, "extension-install-prompt")
       extensions.answerInstall(nil)  // its Cancel
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")

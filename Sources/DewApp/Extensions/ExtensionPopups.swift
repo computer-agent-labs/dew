@@ -512,7 +512,7 @@ enum ExtensionInstallPrompt {
                  },
                  PromptCard.Button(title: "All workspaces", role: .secondaryAction) { [weak system] in system?.answerInstall(.global) },
                  PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
-               ], keyRowAlways: false, identifier: "modal.dialog")
+               ], keyRowAlways: false, cancelLeads: true, identifier: "modal.dialog")
   }
 }
 

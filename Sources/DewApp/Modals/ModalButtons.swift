@@ -82,8 +82,11 @@ enum ModalButtonRow {
   static func rowWidth(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 8 }
 
   /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`; nil when the row doesn't fit
-  /// (the caller stacks them then).
-  static func frames(widths: [CGFloat], roles: [ActionButtonRole], x: CGFloat, inner: CGFloat, y: CGFloat, height: CGFloat) -> [CGRect]? {
+  /// (the caller stacks them then). `cancelLeads`: in a split row of three or more, Cancel takes the leading edge and
+  /// the other ways sit with the main action on the right (the extension install prompt: Cancel | All workspaces, Only
+  /// <workspace>), instead of the other ways on the left.
+  static func frames(widths: [CGFloat], roles: [ActionButtonRole], x: CGFloat, inner: CGFloat, y: CGFloat, height: CGFloat,
+                     cancelLeads: Bool = false) -> [CGRect]? {
     guard !widths.isEmpty, widths.count == roles.count, rowWidth(widths) <= inner + 0.5 else { return nil }
     let indices = Array(widths.indices)
     let cancels = indices.filter { isCancel(roles[$0]) }
@@ -91,8 +94,8 @@ enum ModalButtonRow {
     let primaries = indices.filter { isPrimary(roles[$0]) && roles[$0] != .mainAction } + indices.filter { roles[$0] == .mainAction }
     let others = indices.filter { !isCancel(roles[$0]) && !isPrimary(roles[$0]) }
     let split = widths.count >= 3 && !others.isEmpty && !primaries.isEmpty
-    let left = split ? others : []
-    let right = split ? cancels + primaries : cancels + others + primaries
+    let left = split ? (cancelLeads ? cancels : others) : []
+    let right = split ? (cancelLeads ? others + primaries : cancels + primaries) : cancels + others + primaries
     var frames = [CGRect](repeating: .zero, count: widths.count)
     var lx = x
     for i in left {
