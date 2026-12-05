@@ -127,19 +127,20 @@ final class SiteUserAgentTests: XCTestCase {
   /// a site, a private page's own row or the default row loads as Safari, and acts only in a frame whose user agent
   /// is Safari's shape (a frame that kept the engine's own keeps it).
   func testSafariHasNoUserAgentData() throws {
-    XCTAssertFalse(SafariUserAgentData.needed(in: library))
+    XCTAssertFalse(SafariUserAgentData.needed(in: library, engineHides: false))
     site("example.com", userAgent: "Edge")
-    XCTAssertFalse(SafariUserAgentData.needed(in: library), "not for other choices")
+    XCTAssertFalse(SafariUserAgentData.needed(in: library, engineHides: false), "not for other choices")
     site("apple.example", userAgent: "Safari")
-    XCTAssertTrue(SafariUserAgentData.needed(in: library))
+    XCTAssertTrue(SafariUserAgentData.needed(in: library, engineHides: false))
     let fresh = BrowserLibrary()
     fresh.defaultPagePreference.userAgent = "Safari"
-    XCTAssertTrue(SafariUserAgentData.needed(in: fresh), "the default row")
+    XCTAssertTrue(SafariUserAgentData.needed(in: fresh, engineHides: false), "the default row")
     let privateOnly = BrowserLibrary()
     let own = PagePreference(host: "a.example")
     own.userAgent = "Safari"
     privateOnly.addPrivatePagePreference(own)
-    XCTAssertTrue(SafariUserAgentData.needed(in: privateOnly), "a private page's own row")
+    XCTAssertTrue(SafariUserAgentData.needed(in: privateOnly, engineHides: false), "a private page's own row")
+    XCTAssertFalse(SafariUserAgentData.needed(in: library, engineHides: true), "an engine with patch 0076 hides it itself")
 
     // The script, in a frame with Chromium's navigator: gone under Safari's shape, kept under the engine's own.
     func run(userAgent: String) -> (data: Bool, interface: Bool) {

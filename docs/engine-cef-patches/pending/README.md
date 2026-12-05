@@ -76,12 +76,21 @@ engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `
     returned false there), so a cross-site frame takes its page's choice. A navigation that doesn't commit gives the
     page its site's override back (`DidFinishNavigation`); a page activation (back/forward cache, prerender) keeps its
     flag and gets its site's override string.
+  - **Prerenders.** A prerender's navigation takes its site's choice the same way when it can (`DidStartNavigation`,
+    `DewApplyPrerenderUserAgent`): a site with no entry loads as the embedder, one whose entry is the page's current
+    override loads with it. Any other prerender (a site with another choice than the page prerendering it) is
+    cancelled by `prerender_navigation_throttle.cc` (`DewPrerenderFitsSiteUserAgent`, at its start and each redirect),
+    so a page shown from a prerender always carries its site's user agent; opening it loads it normally.
+  - **Safari.** Where a frame's or worker's user agent comes without client hints (no brands: Dew's Safari choice),
+    Blink removes `navigator.userAgentData` and `NavigatorUAData` as its context is set up, before any script
+    (`NavigatorUA::DewHideWithoutBrands`, from `local_window_proxy.cc` and `worker_or_worklet_script_controller.cc`): in
+    the page, every frame (other sites' and blank ones included) and dedicated, shared and service workers, as real
+    Safari has neither. The app then installs no Safari page script (`SafariUserAgentData.needed`'s `engineHides`).
+    A DevTools user agent override without metadata hides it too.
   - **The app.** `TabRuntime.syncWorkerUserAgents` and `DewWorkerUserAgents.mm` send the tables before the first page
     and on every site settings change. With the page switch on (`CEFBrowserEngine.decidesSiteUserAgents`) the app sets
     no DevTools override and holds only redirect hops; `DEW_SITE_USER_AGENT_CDP=1` leaves the switch off and keeps the
     DevTools path, for comparisons. Without the exports nothing changes.
-  - **Gate before moving it up:** a prerendered page loaded under another flag than its site's (a page with another
-    choice prerendering it) activates with that flag; refuse such a prerender or its activation first.
 
   **Users get it once the release engine carries 0076.** Built as an incremental 158 dev engine. The app side landed
   with `What's new: none`; the PR that moves 0076 up with its engine carries its notes:

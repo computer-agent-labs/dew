@@ -246,6 +246,9 @@ extension UISuites {
           sites.store.didChange(nil)
         }
         let o = try ctx.unwrap(app.runtime.userAgent(for: url), "\(title)'s override")
+        if title == "Safari" {
+          ctx.expect(!PageScripts.safariUserAgentData, "Safari: no page script installed (the engine hides userAgentData)")
+        }
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "a page")
         defer { app.actions.removeTab(tab, canUndo: false) }
         try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
@@ -262,7 +265,8 @@ extension UISuites {
           if let m = o.metadata {
             ctx.expectEqual(brands(v["brands"]), m.brands, "\(label): userAgentData.brands")
           } else {
-            ctx.expectEqual(v["hasUserAgentData"].bool, what == "worker", "\(label): userAgentData only where scripts can't reach")
+            // Safari: the engine removes userAgentData itself, in the page, the cross-site frame and the worker.
+            ctx.expectEqual(v["hasUserAgentData"].bool, false, "\(label): no navigator.userAgentData")
           }
           if let platform, what != "worker" { ctx.expectEqual(v["navigatorPlatform"].string, platform, "\(label): navigator.platform") }
         }
@@ -334,6 +338,55 @@ extension UISuites {
       _ = try await ctx.waitForJS(browser, "location.search === '?n=nc-next' && window.__ua ? true : null", timeout: 20)
       let after = (await f.get("/__requests", ["path": "/ua-hints"]).array ?? []).filter { ($0["url"].string ?? "").contains("n=nc-page") }.count
       ctx.expectEqual(after, before, "the page being left wasn't reloaded by the user agent change")
+    }
+
+    // A prerender (speculation rules) of another page of the same Edge site loads with the site's user agent, so the
+    // page shown from it carries Edge's from its first request. Chromium's own prerender would load as Dew (a new frame
+    // tree with no override flag), and speculation-rules activations skip Chromium's flag check.
+    s.test("site user agent: engine path (patch 0076) gives a prerendered page its site's user agent from its first request",
+           timeout: 120, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      guard app.runtime.engine.decidesSiteUserAgents else {
+        try ctx.skip("needs an engine with Chromium patch 0076's page switch (dew_site_user_agent_navigations_v1)")
+      }
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      let page = try ctx.fixture("/ua-hints", ["n": "pr-page"])
+      let target = try ctx.fixture("/ua-hints", ["n": "pr-target"])
+      let row = PagePreference(host: try ctx.unwrap(page.host(), "fixture host"))
+      row.userAgent = "Edge"
+      sites.store.add(row)
+      sites.store.didChange(row)
+      defer {
+        sites.store.remove(row)
+        sites.store.didChange(nil)
+      }
+      let edge = try ctx.unwrap(app.runtime.userAgent(for: page), "Edge's override")
+      let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: page, switchToTab: true), "a page")
+      defer { app.actions.removeTab(tab, canUndo: false) }
+      try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+      _ = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+      _ = try await browser.evaluateJavaScript("""
+        (() => { const s = document.createElement('script'); s.type = 'speculationrules';
+          s.textContent = JSON.stringify({ prerender: [{ source: 'list', urls: ['\(target.absoluteString)'] }] });
+          document.head.append(s); return true; })()
+        """)
+      @MainActor func targetRequests() async -> [JSONValue] {
+        (await f.get("/__requests", ["path": "/ua-hints"]).array ?? []).filter { ($0["url"].string ?? "").contains("n=pr-target") }
+      }
+      let prerendered = await ctx.poll(timeout: 8, interval: 0.1) { await !targetRequests().isEmpty }
+      _ = try await browser.evaluateJavaScript("location.href = '\(target.absoluteString)'; true")
+      _ = try await ctx.waitForJS(browser, "location.search === '?n=pr-target' && window.__ua ? true : null", timeout: 20)
+      let activated = try await ctx.js(browser, "(performance.getEntriesByType('navigation')[0] || {}).activationStart > 0").bool ?? false
+      let first = await targetRequests().first
+      ctx.log("prerender: requested before opening \(prerendered), shown from it \(activated), first request \(first?.brief(400) ?? "none")")
+      ctx.expectEqual(first?["headers"]["ua"].string, edge.userAgent, "the target's first request: Edge's user agent")
+      ctx.expectEqual(first?["headers"]["chUA"].string,
+                      edge.metadata.map { m in m.brands.map { "\"\($0.brand)\";v=\"\($0.version)\"" }.joined(separator: ", ") },
+                      "the target's first request: Edge's brands")
+      ctx.expectEqual(try await ctx.js(browser, "navigator.userAgent").string, edge.userAgent, "the shown page: Edge's user agent")
     }
 
     // A measurement, not a check (its name starts "measure:", so `ui/site user agent*` leaves it out): how long a

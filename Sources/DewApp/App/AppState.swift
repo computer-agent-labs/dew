@@ -1156,7 +1156,7 @@ final class AppState {
   /// A site's or the default row's "User agent" changed: the Safari choice's script is installed while any site loads
   /// as Safari (`SafariUserAgentData`), so pages loaded from now on have no `navigator.userAgentData` there.
   func userAgentChoicesChanged() {
-    let safari = SafariUserAgentData.needed(in: library)
+    let safari = SafariUserAgentData.needed(in: library, engineHides: engine.supportsWorkerUserAgents)
     let mobile = engine.decidesSiteUserAgents && MobileNavigatorPlatform.needed(in: library)
     guard PageScripts.safariUserAgentData != safari || PageScripts.mobileNavigatorPlatform != mobile else { return }
     PageScripts.safariUserAgentData = safari
@@ -1470,8 +1470,8 @@ enum PageScripts {
   nonisolated(unsafe) static var notificationFilterNeeded = false
   /// An ad blocker is picked (`GmailPromoStandIn.applies`; set by `AppState.adBlockerChoiceChanged`).
   nonisolated(unsafe) static var gmailPromoStandIn = false
-  /// A site or the default row's "User agent" is Safari (`SafariUserAgentData.needed`; set by
-  /// `AppState.userAgentChoicesChanged`).
+  /// A site or the default row's "User agent" is Safari, on an engine without patch 0076 (`SafariUserAgentData.needed`;
+  /// set by `AppState.userAgentChoicesChanged`).
   nonisolated(unsafe) static var safariUserAgentData = false
   /// A site or the default row is Mobile on an engine that decides pages' user agents (`MobileNavigatorPlatform`).
   nonisolated(unsafe) static var mobileNavigatorPlatform = false

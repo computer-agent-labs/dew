@@ -1698,7 +1698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     // The Safari choice's script (no `navigator.userAgentData`), from the site settings now and on each change.
-    PageScripts.safariUserAgentData = SafariUserAgentData.needed(in: app.library)
+    PageScripts.safariUserAgentData = SafariUserAgentData.needed(in: app.library, engineHides: engine.supportsWorkerUserAgents)
     PageScripts.mobileNavigatorPlatform = engine.decidesSiteUserAgents && MobileNavigatorPlatform.needed(in: app.library)
     app.runtime.onUserAgentChoicesChanged = { [weak app] in app?.userAgentChoicesChanged() }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)

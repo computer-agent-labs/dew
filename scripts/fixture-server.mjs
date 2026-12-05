@@ -767,7 +767,7 @@ function handler(isAlt) {
     try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, 'bad url'); }
     hits.set(url.pathname, (hits.get(url.pathname) || 0) + 1);
     const lst = requestLog.get(url.pathname) || [];
-    lst.push({method: req.method, url: req.url, time: t0, alt: isAlt, headers: {ua: req.headers['user-agent'], chUA: req.headers['sec-ch-ua'], host: req.headers.host, referer: req.headers.referer, cookie: req.headers.cookie}});
+    lst.push({method: req.method, url: req.url, time: t0, alt: isAlt, headers: {ua: req.headers['user-agent'], chUA: req.headers['sec-ch-ua'], host: req.headers.host, referer: req.headers.referer, cookie: req.headers.cookie, purpose: req.headers['sec-purpose']}});
     if (lst.length > 50) lst.shift();
     requestLog.set(url.pathname, lst);
     res.on('finish', () => log(`${new Date(t0).toISOString()} ${isAlt ? 'alt ' : ''}${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`));
