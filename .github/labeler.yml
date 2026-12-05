@@ -11,7 +11,6 @@ sensitive:
           - Config/**
           - project.yml
           - Makefile
-          - Helpers/**
           - Sources/DewUpdates/**
           - docs/engine-cef-patches/**
           - Tests/E2E/tools/**
