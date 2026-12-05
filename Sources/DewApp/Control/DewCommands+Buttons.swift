@@ -8,7 +8,7 @@ import DewCore
 /// (`CommandIcons`: every button and row for it follows) or puts Dew's back: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
 /// A change is the person's: refused through `dew mcp` (`personOnlyVerbs`), except Dew Agent's after its card
-/// (`buttonsAllowedOnCard`).
+/// (`buttonsAllowedOnCard`, `DewAgentAppService`).
 extension DewCommands {
   /// Set while Dew Agent makes the change the person allowed on its card: the one `dew buttons` change `dew mcp` lets through.
   @TaskLocal static var buttonsAllowedOnCard = false

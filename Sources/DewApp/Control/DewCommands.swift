@@ -96,7 +96,7 @@ final class DewCommands {
   /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
   /// (`AgentPresence.Question.opensChat`), not the card with Done and Skip. Never from the socket.
   @TaskLocal static var opensChat: (@MainActor @Sendable (AppState?) -> Void)?
-  /// Set round a Dew Agent thread's commands: `open` without a workspace opens in its folder in Agents
+  /// Set round a Dew Agent thread's commands (`DewAgentAppCommands`): `open` without a workspace opens in its folder in Agents
   /// wherever the chat was started. Never from the socket.
   @TaskLocal static var threadPages: ThreadPages?
 
@@ -116,7 +116,7 @@ final class DewCommands {
     /// A job's worker's thread: every page it names, lists or gets by default
     /// is one of its own folder's (`ownThreadPages`), never the person's or another thread's.
     var ownThread: UUID? = nil
-    /// A Dew Agent chat's `navigate`, `back` or `forward`: only on a page of this thread's
+    /// A Dew Agent chat's `navigate`, `back` or `forward` (`DewAgentAppCommands.pageScope`): only on a page of this thread's
     /// folder, after any wait as before it (`refuseOtherThreadsPage`).
     var navigatesOnlyIn: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void

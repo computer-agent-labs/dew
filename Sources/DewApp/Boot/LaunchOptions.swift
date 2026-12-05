@@ -3,7 +3,8 @@ import DewCore
 
 /// Command-line options understood by Dew (owned by the host; add flags via the host).
 struct LaunchOptions: Sendable {
-  /// Use Chromium's mock keychain (dev/test; avoids blocking Keychain prompts).
+  /// Use Chromium's mock keychain (dev/test; avoids blocking Keychain prompts). A test-run switch: the released app's id
+  /// reads it only in a test run (`honoursTestRunSwitches`).
   var useMockKeychain = false
   /// Run Chromium's GPU thread in-process so window captures include web content (E2E only). It runs GPU code in the
   /// browser process, outside the GPU sandbox: never in a build without the harness (`TestLaunch.isCompiled`).
@@ -17,7 +18,7 @@ struct LaunchOptions: Sendable {
   /// Root directory for all app data (defaults to ~/Library/Application Support/Dew).
   var userDataDirectory: URL?
   /// `--account-data[=on|off]`: whether this launch divides the Mac's data by account (`AccountDataWiring`). Nil: on,
-  /// except in automated runs.
+  /// except in automated runs. A test-run switch, as `useMockKeychain`.
   var accountData: Bool?
   /// The open account's folder inside the root (`AccountDataWiring.open`, before the engine starts); nil while the
   /// Mac's data isn't divided by account.
@@ -50,7 +51,9 @@ struct LaunchOptions: Sendable {
   var unpackedExtensions: [URL] = []
   /// Start with an empty profile (deletes the user data directory first; only honoured with --user-data-dir).
   var resetState = false
-  /// Dew backend to use instead of api.dewbrowser.com (E2E mock: `--dew-api=http://127.0.0.1:8765/mock-api`).
+  /// Dew backend to use instead of api.dewbrowser.com (E2E mock: `--dew-api=http://127.0.0.1:8765/mock-api`). It also
+  /// keeps the session token, the history key and the seals' keys in files in the data root (`BackendWiring`), so it's a
+  /// test-run switch, as `useMockKeychain`.
   var dewAPIBase: URL?
   /// Keep a `--user-data-dir` profile's settings in the profile folder (`settings.plist`) instead of a suite in
   /// ~/Library/Preferences, so they go with the folder (`--settings-in-profile`, scripts/dev-app.sh).
@@ -62,8 +65,15 @@ struct LaunchOptions: Sendable {
   /// otherwise each start turns it off (`CommandSettingsStore.startSearchFromAnyApp`).
   var searchFromAnyApp = false
   /// Send usage analytics from a dev copy (`--analytics`, with `DEW_POSTHOG_KEY` naming a test project): otherwise only
-  /// someone's own published Dew sends (`AppDelegate.installAnalytics`, docs/analytics.md).
+  /// someone's own published Dew sends (`AppDelegate.installAnalytics`, docs/analytics.md). A test-run switch, as
+  /// `useMockKeychain`.
   var analytics = false
+  /// Passwords, passkeys and AutoFill in memory, with no Touch ID (`--passwords-test-store`, `PasswordsSystem.usesTestStore`).
+  /// A test-run switch, as `useMockKeychain`.
+  var passwordsTestStore = false
+  /// The test-run switches this launch gave and left out (`ReleaseSwitches.testRunOnly`): a copy with the released app's
+  /// bundle id outside a test run. Sorted, for the log (`main.swift`).
+  var ignoredTestRunSwitches: [String] = []
   /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium (a Release build only those on
   /// `ReleaseSwitches.chromiumAllowed`).
   var passthroughSwitches: [String: String?] = [:]
@@ -99,6 +109,7 @@ struct LaunchOptions: Sendable {
         case "sigmaos-offer": o.sigmaOSOffer = true
         case "search-from-any-app": o.searchFromAnyApp = true
         case "analytics": o.analytics = true
+        case "passwords-test-store": o.passwordsTestStore = true
         case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
         case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
         case "account-data": o.accountData = value.map { $0 != "off" } ?? true
@@ -127,8 +138,33 @@ struct LaunchOptions: Sendable {
       }
       i += 1
     }
+    o.gateTestRunSwitches(arguments)
     return o
   }
+
+  /// Whether this launch reads the test-run switches (`ReleaseSwitches.testRunOnly`): a copy with another bundle id, or a
+  /// test run with the released app's id (a build with the harness, on a profile of its own).
+  var honoursTestRunSwitches: Bool {
+    ReleaseSwitches.honoursTestRunSwitches(isProduction: Self.isProductionIdentity, harness: TestLaunch.isCompiled,
+                                           ownProfile: usesOwnProfile)
+  }
+
+  /// Someone's own Dew relaunched by another program with test-run switches reads none of them: its Keychain keeps the
+  /// session token, the history key, the seals' keys and Chromium's data key, and its data stays in the account's folder
+  /// and goes to no other server.
+  private mutating func gateTestRunSwitches(_ arguments: [String]) {
+    guard !honoursTestRunSwitches else { return }
+    ignoredTestRunSwitches = ReleaseSwitches.testRunSwitches(in: arguments)
+    dewAPIBase = nil
+    useMockKeychain = false
+    accountData = nil
+    analytics = false
+    passwordsTestStore = false
+  }
+
+  /// This process's own launch, as parsed: for what reads it before `AppDelegate` has its options
+  /// (`PasswordsSystem.usesTestStore`).
+  static let atLaunch = parse(CommandLine.arguments)
 
   /// Where this launch's data lives: the open account's folder, or the root where the Mac's data isn't divided by
   /// account. The root itself keeps what is the Mac's (the profile lock, the token file, `Accounts/`).
@@ -148,9 +184,13 @@ struct LaunchOptions: Sendable {
   static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == productionBundleIdentifier }
 
   /// A dev copy or a test run, not someone's own app: another bundle id, an E2E run or the engine harness, a mock
-  /// backend (`--dew-api`), or a dev instance that keeps itself in the background (`--no-activate`).
+  /// backend (`--dew-api`, read only where `honoursTestRunSwitches`), or a dev instance that keeps itself in the
+  /// background (`--no-activate`, background mode). With the released app's id that last counts only in a test run: it
+  /// mutes agents' asks (no Dock bounce or notification, `AgentPermissions.drawsAttention`) and needs-you notifications,
+  /// so someone's own Dew relaunched with `--no-activate` stays in the background but asks as loudly as ever.
   var isDevOrTestLaunch: Bool {
-    !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.neverActivates
+    !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil
+      || (AppActivation.neverActivates && honoursTestRunSwitches)
   }
 
   /// Whether this launch's profile is a folder of its own (`--user-data-dir` elsewhere): neither this bundle id's default
@@ -159,7 +199,7 @@ struct LaunchOptions: Sendable {
     guard let userDataDirectory else { return false }
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     let released = base.appendingPathComponent(Self.defaultDataFolderName(bundleIdentifier: Self.productionBundleIdentifier), isDirectory: true)
-    return TestLaunch.isProfileOfItsOwn(userDataDirectory, defaults: [LaunchOptions.parse([]).resolvedUserDataDirectory, released])
+    return TestLaunch.isProfileOfItsOwn(userDataDirectory, defaults: [LaunchOptions().resolvedUserDataDirectory, released])
   }
 
   /// A test run that lets agents in without asking: Settings › AI "Allow agents" starts on and outside agents aren't

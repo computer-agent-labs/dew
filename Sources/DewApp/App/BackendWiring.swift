@@ -24,7 +24,9 @@ extension AppDelegate {
 
   /// The Mac's session store, whoever it is for (the launch reads it to choose the account folder,
   /// `AccountDataWiring`). Automated runs, other servers and copies with another bundle id keep the token in a file in
-  /// the data root, never in the Keychain.
+  /// the data root, never in the Keychain. Another server (`--dew-api`) moves this store, the history key's and the seals'
+  /// out of the Keychain, so a copy with the released app's id reads it only in a test run
+  /// (`LaunchOptions.honoursTestRunSwitches`): someone's own Dew relaunched with it keeps all three in the Keychain.
   static func tokenStore(options: LaunchOptions) -> any DewTokenStore {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent(AccountDataFolders.tokenFileName))

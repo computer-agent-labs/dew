@@ -150,6 +150,11 @@ if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
 // The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
 TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
 var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
+// Test-run switches someone's own Dew doesn't read (another server, the mock keychain…), as `EngineWiring` logs the
+// Chromium switches a Release build ignores.
+if !launchOptions.ignoredTestRunSwitches.isEmpty {
+  NSLog("Dew: ignored outside a test run: --%@", launchOptions.ignoredTestRunSwitches.joined(separator: " --"))
+}
 // Opened from the disk image or App Translocation (`InstallerHandoff`): the copy in Applications opens instead, or Dew asks
 // or offers to move there, before anything below reads the engine's files or touches the data folder.
 MainActor.assumeIsolated { InstallerHandoff.checkBeforeStart(&launchOptions) }

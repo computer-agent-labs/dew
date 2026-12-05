@@ -145,8 +145,6 @@ public enum DevLaunch {
 
   /// `--no-activate` (scripts/dev-app.sh, an agent's dev instance): Dew never makes itself the active app. Any id.
   public static let noActivate = arguments.contains("--no-activate")
-  /// `--passwords-test-store`: the in-memory passwords store and no Touch ID. Any id.
-  public static let passwordsTestStore = arguments.contains("--passwords-test-store")
   /// `--ui-anchors=off`: no `.uiAnchor`s (Help's guides find nothing). Any id.
   public static let anchorsOff = arguments.contains("--ui-anchors=off")
 

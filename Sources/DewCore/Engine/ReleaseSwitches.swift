@@ -4,7 +4,8 @@ import Foundation
 /// the browser to other programs (a debugging port, pipe or address, extensions loaded from a folder) are for Debug
 /// builds; every other Chromium switch reaches Chromium only when it's on `chromiumAllowed` (or `chromiumAllowedValues`,
 /// with an allowed value). Dew's own switches are read from the arguments as before (`LaunchOptions`): this decides only
-/// what goes on to Chromium (`EngineWiring`).
+/// what goes on to Chromium (`EngineWiring`), except the few test-run switches a copy with the released app's bundle id
+/// reads only in a test run (`testRunOnly`).
 public enum ReleaseSwitches {
   /// Chromium switches a Release build passes on: those Dew's own launches give an optimized build (the E2E and perf
   /// runners' backgrounding switches, fake capture devices, muted audio). None of them opens the browser to another
@@ -37,6 +38,34 @@ public enum ReleaseSwitches {
   public static let developerTools: Set<String> = ["remote-debugging-port", "remote-debugging-pipe",
                                                    "remote-debugging-address", "remote-allow-origins", "load-extension",
                                                    "disable-extensions-except"]
+
+  /// Dew's own switches for test runs that, on someone's own Dew, would move a key out of the Keychain or send their data
+  /// somewhere else: another Dew server (`dew-api`, which also moves the session token, the history key, Hindsight's key
+  /// and the seals' keys into files in the data root), Chromium's mock keychain (`use-mock-keychain`: the key that encrypts cookies and
+  /// site data becomes a fixed one), the account's pages kept outside its folder (`account-data`), usage analytics with
+  /// the account's address sent to the project `DEW_POSTHOG_KEY` names (`analytics`), and passwords, passkeys and
+  /// AutoFill kept in memory with no Touch ID (`passwords-test-store`). A copy with the released app's bundle id reads
+  /// them only in a test run (`honoursTestRunSwitches`); `LaunchOptions` leaves them out otherwise and logs it.
+  public static let testRunOnly: Set<String> = ["dew-api", "use-mock-keychain", "account-data", "analytics",
+                                                "passwords-test-store"]
+
+  /// Whether a launch reads `testRunOnly`: a copy with another bundle id (a dev copy, the update gate's) always; one with
+  /// the released app's id (`isProduction`) only in a test run: a build with the test harness (`harness`,
+  /// `TestLaunch.isCompiled`) on a profile of its own (`ownProfile`, `TestLaunch.isProfileOfItsOwn`), as the E2E, UI
+  /// scenario, self-test and perf runners launch it. Released Dew has no harness, so it never does.
+  public static func honoursTestRunSwitches(isProduction: Bool, harness: Bool, ownProfile: Bool) -> Bool {
+    !isProduction || (harness && ownProfile)
+  }
+
+  /// The `testRunOnly` switches `arguments` give (`--name` or `--name=value`, before a `--` that ends the options),
+  /// sorted, for the log.
+  public static func testRunSwitches(in arguments: [String]) -> [String] {
+    let names = arguments.prefix { $0 != "--" }.compactMap { arg -> String? in
+      guard arg.hasPrefix("--") else { return nil }
+      return arg.dropFirst(2).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init)
+    }
+    return Set(names).intersection(testRunOnly).sorted()
+  }
 
   /// What the engine gets from a launch's arguments.
   public struct Engine: Equatable, Sendable {

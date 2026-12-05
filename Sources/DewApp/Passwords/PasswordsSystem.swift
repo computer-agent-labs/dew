@@ -81,10 +81,11 @@ final class PasswordsSystem {
   var context: any CommandContext { commands.env.context }
 
   /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
-  /// Keychain is never touched) and no Touch ID prompt.
+  /// Keychain is never touched) and no Touch ID prompt. With the released app's id, `--passwords-test-store` counts only
+  /// in a test run (`LaunchOptions.honoursTestRunSwitches`).
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
-      || TestLaunch.isE2E() || DevLaunch.passwordsTestStore
+      || TestLaunch.isE2E() || LaunchOptions.atLaunch.passwordsTestStore
   }
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
