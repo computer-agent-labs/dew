@@ -2,7 +2,7 @@ import Foundation
 
 /// Settings › Advanced "High refresh rate": when pages draw at the display's rate (120 FPS on a ProMotion display)
 /// instead of 60. "When plugged in" is the default for anyone who never chose (`Preferences.storedHighRefreshRate`); Off
-/// was the earlier default (`prefer60FPS`) and stays for anyone who turned the switch off. Scrolling runs at the
+/// was the earlier default and stays for anyone who turned the old switch off. Scrolling runs at the
 /// display's rate either way: only pages' own frames (rAF, style, layout, paint) are held to 60
 /// (`EnginePreferences.throttleTo60HzFeature`).
 ///

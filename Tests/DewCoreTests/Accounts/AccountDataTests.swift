@@ -92,7 +92,6 @@ final class AccountDataTests: XCTestCase {
     try write("newer-dew.json", "a newer Dew's")
     try write("hints.json", "from before accounts")
     try write("DewAgent/memory.md", "from before accounts, renamed at launch")
-    try write("Dew.lock", "")
     try write(LegacyNames.tokenFile, "an older build's sign-in")
     _ = try launch(nil)
     _ = try launch(nil)
@@ -106,7 +105,7 @@ final class AccountDataTests: XCTestCase {
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName),
                                            includingPropertiesForKeys: nil)
     XCTAssertEqual(aside.count, 1, "one Left over folder, for the older build's files only")
-    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: aside[0].path)), ["hints.json", "DewAgent", "Dew.lock"])
+    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: aside[0].path)), ["hints.json", "DewAgent"])
   }
 
   /// The newer-engine data guard's marker is the Mac's: neither the first division nor a later launch's sweep takes it,
@@ -568,7 +567,7 @@ final class AccountDataTests: XCTestCase {
                 "crashNote.pending", "permissionGuide.resume", "appIcon"] {
       XCTAssertNotNil(mac.object(forKey: key), key)
     }
-    XCTAssertEqual(Preferences(defaults: account).prefer60FPS, false, "120 FPS is read from the account's settings")
+    XCTAssertEqual(Preferences(defaults: account).highRefreshRate, .on, "120 FPS is read from the account's settings")
   }
 
   /// Already-divided root skips evaluating the lazy `machineSettings` closure (avoids reading the full macOS defaults

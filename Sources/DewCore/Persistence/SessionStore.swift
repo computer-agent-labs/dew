@@ -1013,7 +1013,6 @@ public final class SessionStore {
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
-    var legacyQuick: [Workspace] = []
     active.reserveCapacity(prepared.workspaces.count)
     // Every workspace's folders: a page's folder moved to another workspace by another Mac, before the page's own move
     // came, stays its folder (`FolderLayout.repair(_:elsewhere:)`).
@@ -1024,10 +1023,8 @@ public final class SessionStore {
         if let iconURL = r.iconURL { ws.iconURL = iconURL }
         if r.isPrivate { ws.isPrivate = true }
         if let profileID = r.profileID { ws.profileID = profileID }
-        // Only an incognito workspace closes when emptied; SigmaOS imports' and earlier builds' quick workspaces load as
-        // ordinary ones, written back so the next save stores false.
+        // Only an incognito workspace closes when emptied.
         if r.autoClosing && r.isPrivate { ws.closesWhenEmpty = true }
-        if r.autoClosing && !r.isPrivate { legacyQuick.append(ws) }
         if let archivedAt = r.archivedAt { ws.archivedTimestamp = archivedAt }
         if r.showBadge { ws.showBadge = true }
         if !r.pinnedExtensionIds.isEmpty { ws.pinnedExtensionIds = r.pinnedExtensionIds }
@@ -1156,7 +1153,6 @@ public final class SessionStore {
     library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs)
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
-    settleLegacyQuickWorkspaces(legacyQuick, in: library)
     library.legacyExternalLinksPrivateID = mergeLegacyExternalLinks(in: library) ?? prepared.legacyExternalLinksPrivateID
     return library
   }
@@ -1239,30 +1235,6 @@ public final class SessionStore {
     // The app state rows go with the next save (`AppStateKey.legacyExternalLinksPrivateId` among them), current or not.
     library.changeLog.touchCurrentWorkspace()
     return ws.id
-  }
-
-  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its
-  /// pages, folders, profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding
-  /// nothing but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
-  /// showed it opens as a new window does (`BrowserWindows`). Recorded, so the rows are saved that way.
-  static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
-    guard !legacy.isEmpty else {
-      if library.promotedLegacyQuickWorkspaces != 0 { library.promotedLegacyQuickWorkspaces = 0 }
-      return
-    }
-    let prefs = library.pagePreferences + [library.defaultPagePreference]
-    library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
-    for ws in legacy {
-      ws.touch()
-      let named = library.linkRules.contains { $0.workspaceID == ws.id }
-        || prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
-      guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), ws.folders.isEmpty, !named else { continue }
-      library.removeFromWorkspaces(ws)
-      library.promotedLegacyQuickWorkspaces -= 1
-      if library.currentWorkspace === ws {
-        library.currentWorkspace = library.workspaces.first { !$0.isSpecial } ?? library.workspaces.first(where: \.isQuick)
-      }
-    }
   }
 
   /// True when every raw row id in `rawIDs` is already canonical, unique, and present in `kept`, so `tidy` would perform

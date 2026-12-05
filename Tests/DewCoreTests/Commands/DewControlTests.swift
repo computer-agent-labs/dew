@@ -182,7 +182,6 @@ final class DewControlTests: XCTestCase {
       XCTAssertEqual(context.highRefreshRate, row.mode, row.said)
     }
     XCTAssertTrue(context.log.contains("setHighRefreshRate(pluggedIn)"), "the row's path, not the switch's preference")
-    XCTAssertNil(context.boolPreferences[.prefer60FPS], "never the old switch")
     XCTAssertThrowsError(try DewSettings.set("high-refresh-rate", to: "sometimes", env: env))
     XCTAssertNil(env.modals.modal, "followed at once: no restart")
     // An engine that can't follow it live asks to restart, as the row does.

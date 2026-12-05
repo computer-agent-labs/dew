@@ -70,19 +70,19 @@ public struct AccountDataFolders: Sendable {
   /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`, `AgentNoProject.folderName`), by name:
   /// a build without them still leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json", "Agent Chats"]
-  /// What a build from before accounts had their own (published until 2026-11-02) writes in the root: its database (as
-  /// Dew.sqlite, Dew.sqlite since), website data, icons and settings files. Written after the root was divided
+  /// What a build from before accounts had their own (published until 2026-11-02) writes in the root: its database,
+  /// website data, icons and settings files. Written after the root was divided
   /// (that build opened again), it's no account's: put aside in `Left over/`. Nothing else is: an item a newer Dew keeps
   /// in the root, one this build doesn't know, stays where it is (`DataFormat`'s rule). `LegacyNames.migrate` runs first,
   /// so an old name it renames is listed by its new one too (`DewAgent/` is `DewAgent/` by then, `LegacyNames.agentFiles`). The old session token's
   /// file (`LegacyNames.tokenFile`, left beside `dew-account.token` when both are there) isn't listed: it's an older
   /// build's sign-in, and that build reads it in the root.
   public static let preAccountItems: Set<String> = {
-    let databases = ["Dew.sqlite", databaseFileName].flatMap { [$0, $0 + "-wal", $0 + "-shm", $0 + "-journal"] }
+    let databases = [databaseFileName, databaseFileName + "-wal", databaseFileName + "-shm", databaseFileName + "-journal"]
     return Set(databases + [websiteDataDirectoryName, "Favicons", "WorkspaceIcons", "ExtensionIcons", "Backups", "Sessions",
                             "DiagnosticReports", "Diagnostics", "onboarding.json", "commands.json", "extensions.json",
                             "passwords.json", "hints.json", "suggestions.json", "legacy-cookie-import.json",
-                            "browser-import-report.json", "dew-agent-reads.json", "UnpackedExtensions", "Dew.lock"]
+                            "browser-import-report.json", "dew-agent-reads.json", "UnpackedExtensions"]
                + LegacyNames.agentFiles.keys + LegacyNames.agentFiles.values)
   }()
   /// The session token's file (`FileDewTokenStore`), for automated runs, other servers and copies with another bundle id.

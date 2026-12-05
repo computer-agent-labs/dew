@@ -331,7 +331,7 @@ final class AppState {
     rightPanel.temporaryWidthDropped = { [weak self] in self?.sideCardFitDropped() }
     // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
-    // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    // (`DewAgentChatPanel`'s hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
     rightPanel.onAssistantEntry = { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
@@ -639,7 +639,7 @@ final class AppState {
       let primaryChanged = self.displayedPrimaryTab !== primary
       if primaryChanged || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
       // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
-      // panel's does when it closes.
+      // panel's does when it closes (`DewAgentChatController.quotesReading`).
       let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
       let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
         .subtracting(keptThreads)
@@ -1200,10 +1200,6 @@ final class AppState {
     case .playProtectedVideoWithWebKit:
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
       runtime.webKitRouting.settingChanged()
-    case .prefer60FPS:
-      // The old switch's key moves "High refresh rate" to Always or Off (`dew settings` sets the choice itself
-      // through `setHighRefreshRate`).
-      HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
     case .shareUsageStats:
       // Turned off here: what waited goes, with one last event that says so (docs/analytics.md).
       Analytics.client?.switchChanged()

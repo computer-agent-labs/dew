@@ -444,17 +444,6 @@ final class AppServices {
     let interrupted = library.interruptedAtLoad
     library.interruptedAtLoad = []
     AppExtras.core?.libraryLoaded(self, interrupted: interrupted, later: later)
-    if library.promotedLegacyQuickWorkspaces > 0 {
-      let count = library.promotedLegacyQuickWorkspaces
-      library.promotedLegacyQuickWorkspaces = 0
-      // Once the first window is up to show it.
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .seconds(1))
-        self?.actions.effects?.present(toast: ActionToast(
-          title: count == 1 ? "Your quick workspace is a workspace now" : "Your \(count) quick workspaces are workspaces now",
-          subtitle: ShortcutSentences.quickIntroduced(keys: self?.windows.active?.glyphs(.goToQuick)), icon: "bolt.fill"))
-      }
-    }
     PinnedSection.isEnabled = preferences.pinnedSectionEnabled
     preferences.onClassicSidebarChange = { [weak self] in self?.pinnedSectionSwitched() }
     let alreadyNormalized = normalizedPinnedSectionEnabled == PinnedSection.isEnabled

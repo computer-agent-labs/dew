@@ -63,11 +63,6 @@ public final class SyncService {
     /// Auto-sync's two switches (`AutoSyncOptions`).
     public static let syncsWorkspaces = "syncWorkspaces"
     public static let syncsCookies = "syncCookies"
-    /// Where earlier builds kept them, under their original name: a bitmask (with a Private Browsing bit, never used).
-    /// Moved at launch (`moveLegacyKeys`).
-    static let legacyAutoSync = "autoSync"
-    /// Snapshot sync's explainer ("Sync your session") was accepted, under either of its two names: gone with it.
-    static let explainerKeys = ["promptSyncAgreed", "syncExplainerAccepted"]
     /// The account auto-sync was turned on for (its `GET /users` id): data an account takes over keeps auto-sync only for
     /// it (`accountSeen`).
     public static let autoSyncAccount = "sync.autoSyncAccount"
@@ -77,9 +72,6 @@ public final class SyncService {
     /// This Mac seals the account's history end to end. Off for everyone until
     /// approval on another Mac lands.
     public static let encryptedHistory = "sync.encryptedHistory"
-    /// What snapshot sync kept, removed at launch.
-    static let snapshotKeys = ["sync.lastUploadTime"]
-    static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]
   }
 
   public var status: Status { live?.isSyncing == true ? .syncing : .idle }
@@ -125,7 +117,6 @@ public final class SyncService {
     config = backend.config
     self.defaults = defaults
     self.modals = modals
-    Self.moveLegacyKeys(in: defaults)
     autoSync = Self.storedAutoSync(in: defaults)
     lastSync = (defaults.object(forKey: Keys.lastSync) as? Double).map(Date.init(timeIntervalSince1970:))
   }
@@ -158,23 +149,6 @@ public final class SyncService {
   public static func store(_ options: AutoSyncOptions, in defaults: UserDefaults) {
     defaults.set(options.contains(.session), forKey: Keys.syncsWorkspaces)
     defaults.set(options.contains(.cookies), forKey: Keys.syncsCookies)
-  }
-
-  /// Earlier builds' values, under their original names, move to the current ones (once: the old keys go), and what
-  /// snapshot sync kept goes.
-  static func moveLegacyKeys(in defaults: UserDefaults) {
-    let sentinel = "sync.legacyKeysMoved.v1"
-    if defaults.bool(forKey: sentinel), defaults.object(forKey: Keys.legacyAutoSync) == nil { return }
-    if let bits = defaults.object(forKey: Keys.legacyAutoSync) as? Int {
-      if defaults.object(forKey: Keys.syncsWorkspaces) == nil { store(AutoSyncOptions(rawValue: bits).intersection([.session, .cookies]), in: defaults) }
-      defaults.removeObject(forKey: Keys.legacyAutoSync)
-    }
-    for key in Keys.explainerKeys { defaults.removeObject(forKey: key) }
-    for key in Keys.snapshotKeys { defaults.removeObject(forKey: key) }
-    for key in defaults.dictionaryRepresentation().keys where Keys.snapshotPrefixes.contains(where: key.hasPrefix) {
-      defaults.removeObject(forKey: key)
-    }
-    defaults.set(true, forKey: sentinel)
   }
 
   // MARK: Preferences

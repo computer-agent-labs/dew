@@ -614,7 +614,7 @@ public enum LiveSyncRecords {
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):
   /// never synced.
-  nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
+  nonisolated static let perMacSwitches: Set<AppPreference> = [.enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
