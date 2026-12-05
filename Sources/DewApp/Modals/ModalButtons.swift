@@ -85,41 +85,45 @@ enum ModalButtonRow {
   private static func isCancel(_ role: ActionButtonRole) -> Bool { [.cancelAction, .surpriseDanger].contains(role) }
 
   /// The buttons' order left to right, as indices: the cancels, then the other ways, then the primaries (main last).
-  private static func order(_ roles: [ActionButtonRole]) -> (cancels: [Int], actions: [Int]) {
+  /// `cancels`: which buttons are Cancel (the one Esc answers), where a quiet way wears Cancel's look without being
+  /// one (the passkey card's Other Ways goes with the actions); nil: every cancel-styled button.
+  private static func order(_ roles: [ActionButtonRole], _ cancels: [Bool]?) -> (cancels: [Int], actions: [Int]) {
     let indices = Array(roles.indices)
+    let lead = indices.filter { i in cancels.map { i < $0.count && $0[i] } ?? isCancel(roles[i]) }
     // The main action last, so it's rightmost beside a danger (Cancel as the main, Save anyway).
     let primaries = indices.filter { isPrimary(roles[$0]) && roles[$0] != .mainAction } + indices.filter { roles[$0] == .mainAction }
-    let others = indices.filter { !isCancel(roles[$0]) && !isPrimary(roles[$0]) }
-    return (indices.filter { isCancel(roles[$0]) }, others + primaries)
+    let others = indices.filter { !lead.contains($0) && !isPrimary(roles[$0]) }
+    return (lead, others + primaries.filter { !lead.contains($0) })
   }
 
   /// The gaps a row of these roles takes.
-  private static func gaps(_ roles: [ActionButtonRole]) -> CGFloat {
-    let (cancels, actions) = order(roles)
+  private static func gaps(_ roles: [ActionButtonRole], _ cancels: [Bool]?) -> CGFloat {
+    let (cancels, actions) = order(roles, cancels)
     let within = CGFloat(max(0, cancels.count - 1) + max(0, actions.count - 1)) * actionGap
     return within + (cancels.isEmpty || actions.isEmpty ? 0 : cancelGap)
   }
 
   /// The width a row of buttons this wide needs, at one width (the widest's).
-  static func rowWidth(_ widths: [CGFloat], roles: [ActionButtonRole]) -> CGFloat {
+  static func rowWidth(_ widths: [CGFloat], roles: [ActionButtonRole], cancels: [Bool]? = nil) -> CGFloat {
     guard widths.count == roles.count else { return widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * actionGap }
-    return (widths.max() ?? 0) * CGFloat(widths.count) + gaps(roles)
+    return (widths.max() ?? 0) * CGFloat(widths.count) + gaps(roles, cancels)
   }
 
   /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`, against its right edge; nil
   /// when the row doesn't fit even at each button's own width (the caller stacks them then).
-  static func frames(widths: [CGFloat], roles: [ActionButtonRole], x: CGFloat, inner: CGFloat, y: CGFloat, height: CGFloat) -> [CGRect]? {
+  static func frames(widths: [CGFloat], roles: [ActionButtonRole], cancels: [Bool]? = nil, x: CGFloat, inner: CGFloat, y: CGFloat,
+                     height: CGFloat) -> [CGRect]? {
     guard !widths.isEmpty, widths.count == roles.count else { return nil }
     let one = widths.max() ?? 0
     let shown: [CGFloat]
-    if rowWidth(widths, roles: roles) <= inner + 0.5 {
+    if rowWidth(widths, roles: roles, cancels: cancels) <= inner + 0.5 {
       shown = widths.map { _ in one }
-    } else if widths.reduce(0, +) + gaps(roles) <= inner + 0.5 {
+    } else if widths.reduce(0, +) + gaps(roles, cancels) <= inner + 0.5 {
       shown = widths
     } else {
       return nil
     }
-    let (cancels, actions) = order(roles)
+    let (lead, actions) = order(roles, cancels)
     var frames = [CGRect](repeating: .zero, count: widths.count)
     var rx = x + inner
     for i in actions.reversed() {
@@ -128,7 +132,7 @@ enum ModalButtonRow {
       rx -= actionGap
     }
     if !actions.isEmpty { rx += actionGap - cancelGap }
-    for i in cancels.reversed() {
+    for i in lead.reversed() {
       rx -= shown[i]
       frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
       rx -= actionGap

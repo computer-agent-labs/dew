@@ -293,6 +293,7 @@ final class WideDialog: NSView {
       y += 20
       // One row against the right edge (`ModalButtonRow`).
       if let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
+                                              cancels: specs.prefix(buttons.count).map(\.isCancel),
                                                               x: x, inner: inner, y: y, height: PromptCard.ActionButton.height) {
         for (button, frame) in zip(buttons, frames) { button.frame = frame }
         return

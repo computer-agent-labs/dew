@@ -58,6 +58,12 @@ final class PromptCard: NSView {
       return DewMenuItem.splitList(answer: moreAnswer ?? title, action: { answer() }, more: more)
     }
 
+    /// Cancel itself, the one Esc answers, leading a modal's row (`ModalButtonRow`): not a quiet way in Cancel's look.
+    var isCancel: Bool {
+      guard role == .cancelAction || role == .surpriseDanger else { return false }
+      return keys.isEmpty ? shortcutEnabled && role == .cancelAction : keys.contains("esc")
+    }
+
     /// `ContentModalButton.triggerShortcuts`.
     var triggerKeys: [String] {
       guard shortcutEnabled, isEnabled else { return [] }
@@ -239,7 +245,8 @@ final class PromptCard: NSView {
     }
     // A skinny card widens to hold its buttons' row (`ModalButtonRow`).
     if !fillsWidth, self.buttons.count >= 2 {
-      let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role))
+      let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
+                                        cancels: specs.prefix(self.buttons.count).map(\.isCancel))
       cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
@@ -631,7 +638,8 @@ final class PromptCard: NSView {
   /// its width, or a row that doesn't fit; the buttons then go back to centring their titles).
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
     guard leading, !buttons.isEmpty else { return nil }
-    let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role), x: 20,
+    let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
+                                       cancels: specs.prefix(buttons.count).map(\.isCancel), x: 20,
                                   inner: inner, y: y, height: ActionButton.height)
     if frames == nil { for button in buttons { button.inRow = false } }
     return frames
@@ -671,7 +679,8 @@ final class PromptCard: NSView {
   /// Its buttons sit in one row at its widened width (`ModalButtonRow`), not stacked (design rule K3). A caller with
   /// words that may run long (a workspace's name) builds the card again with shorter ones when this is false.
   var buttonsFitRow: Bool {
-    !fillsWidth && ModalButtonRow.rowWidth(buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role))
+    !fillsWidth && ModalButtonRow.rowWidth(buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
+                                           cancels: specs.prefix(buttons.count).map(\.isCancel))
       <= widenedWidth - 40 + 0.5
   }
 
