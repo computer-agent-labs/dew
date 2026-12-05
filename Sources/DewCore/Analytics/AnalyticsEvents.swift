@@ -21,6 +21,14 @@ public extension AnalyticsEvent {
     AnalyticsEvent("app_updated", ["from_build": .string(fromBuild), "to_build": .string(toBuild)], sentInPrivate: true)
   }
 
+  /// An update check found newer builds that all skip this one (their floor is above it) and no in-between release
+  /// to update through: this Mac can't update until one is
+  /// listed. `floor`: the lowest build those releases update from. Once a day at most, as checks run hourly.
+  static func updateNoWayUp(fromBuild: String, floor: Int) -> AnalyticsEvent {
+    AnalyticsEvent("update_no_way_up", ["from_build": .string(fromBuild), "floor": .int(floor)], sentInPrivate: true,
+                   oncePerDay: "update_no_way_up")
+  }
+
   /// Settings › General › "Share usage stats" was turned off: the last event, so the team sees which accounts are off.
   static let analyticsTurnedOff = AnalyticsEvent("analytics_turned_off", sentInPrivate: true)
 
@@ -260,6 +268,8 @@ public extension AnalyticsEvent {
     .init(name: "active_day", when: "the first time Dew is in front each day",
           carries: "the \"who\" snapshot: counts of workspaces, pages, pinned pages, folders, favorites, extensions, tweaks, profiles and shortcuts you changed; default browser or not; search engine; theme; shortcut style; high refresh rate; link previews; and whether sync, agents, AI, Hindsight, animations, hints, page previews, suggestions and nightly updates are on"),
     .init(name: "app_updated", when: "the first launch on another build", carries: "the build before and the build now"),
+    .init(name: "update_no_way_up", when: "an update check finds newer builds but none this build can update to",
+          carries: "this build and the oldest build the newer ones update from"),
     .init(name: "analytics_turned_off", when: "\"Share usage stats\" is turned off", carries: "nothing; it is the last event"),
     .init(name: "signed_in", when: "a sign-in finishes", carries: "email, Apple or Google"),
     .init(name: "signed_out", when: "you log out", carries: "nothing"),

@@ -36,7 +36,7 @@ public enum AnalyticsDisclosure {
     ]),
     Group(symbol: "arrow.clockwise", title: "Launches and updates", detail: "which version",
           sentence: "When Dew starts or updates, with Dew's version and the Mac's.", events: [
-      "app_launched", "app_updated",
+      "app_launched", "app_updated", "update_no_way_up",
     ]),
     Group(symbol: "slider.horizontal.3", title: "Settings", detail: "on or off",
           sentence: "Which switches are on, and how many pages, folders and workspaces you have.", events: [

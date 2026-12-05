@@ -81,6 +81,8 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   /// Nightly updates was switched while the feed was being read: read the newly chosen feed once that read ends.
   private var rereadFeed = false
   private var nightlyObserver: (any NSObjectProtocol)?
+  /// The floor a "no way up" was last noted for this launch (`didFinishLoading`), so hourly checks note it once.
+  private var noWayUpNoted: Int?
 
   func start() {
     // Stored before Sparkle's first check of the launch (on for a new install).
@@ -490,6 +492,18 @@ extension SparkleAppUpdater: SPUUpdaterDelegate {
     FlightJournal.shared.note(.updateDownloaded, note: item.displayVersionString)
     ready(item, install: immediateInstallHandler)
     return true
+  }
+
+  /// A feed whose newer releases all skip this build (their floor is above it) with no in-between release listed:
+  /// Sparkle finds nothing and Dew would look up to date. Noted for reports and counted, so a broken chain is seen.
+  func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+    guard let build = AppVersion.build(info: Bundle.main.infoDictionary),
+          let floor = AppcastFeed.floorInTheWay(items: appcast.items.map { ($0.versionString, $0.minimumUpdateVersion) },
+                                                hostBuild: build), floor != noWayUpNoted else { return }
+    noWayUpNoted = floor
+    Self.log.error("no way up from build \(build): the feed's newer releases need build \(floor) or later first")
+    FlightJournal.shared.note(.updateFailed, note: "No update this build can take: newer ones need build \(floor)")
+    Analytics.capture(.updateNoWayUp(fromBuild: String(build), floor: floor))
   }
 
   func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {

@@ -319,6 +319,33 @@ final class UpdatesTests: XCTestCase {
     XCTAssertNil(newest(feed(items), appleSilicon: false))
   }
 
+  // MARK: A release's floor (updating through an in-between release)
+
+  private func floored(build: Int, floor: Int) -> String {
+    item(build: build, extra: "\n      <sparkle:minimumUpdateVersion>\(floor)</sparkle:minimumUpdateVersion>")
+  }
+
+  func testABuildBelowAReleasesFloorTakesTheInBetweenRelease() {
+    // 30 needs 20 or later; 25 is the in-between release, with its own floor of 15.
+    let data = feed([floored(build: 30, floor: 20), floored(build: 25, floor: 15), item(build: 14)].joined(separator: "\n"))
+    XCTAssertEqual(newest(data, hostBuild: 10)?.build, 14, "below every floor: only the release with none")
+    XCTAssertEqual(newest(data, hostBuild: 15)?.build, 25, "at a floor counts")
+    XCTAssertEqual(newest(data, hostBuild: 19)?.build, 25)
+    XCTAssertEqual(newest(data, hostBuild: 20)?.build, 30)
+    XCTAssertEqual(newest(data, hostBuild: nil)?.build, 14, "no build to compare: a floor isn't passed, as Sparkle compares a build of 0")
+    XCTAssertEqual(newest(feed(item(build: 12, extra: "<sparkle:minimumUpdateVersion> </sparkle:minimumUpdateVersion>")),
+                          hostBuild: 10)?.build, 12, "an empty floor is none")
+  }
+
+  func testNoWayUpOnlyWhenEveryNewerReleaseSkipsThisBuild() {
+    let chain: [(build: String, floor: String?)] = [("30", "20"), ("25", nil)]
+    XCTAssertNil(AppcastFeed.floorInTheWay(items: chain, hostBuild: 10), "the in-between release is a way up")
+    XCTAssertEqual(AppcastFeed.floorInTheWay(items: [("30", "20"), ("28", "22")], hostBuild: 10), 20)
+    XCTAssertNil(AppcastFeed.floorInTheWay(items: [("30", "20")], hostBuild: 20), "at the floor")
+    XCTAssertNil(AppcastFeed.floorInTheWay(items: [("30", "20"), ("9", nil)], hostBuild: 30), "nothing newer: up to date")
+    XCTAssertNil(AppcastFeed.floorInTheWay(items: [], hostBuild: 10))
+  }
+
   func testReadsTheVersionFromAnOlderStyleEnclosure() {
     let old = #"<item><enclosure url="https://u/a.zip" sparkle:version="9" length="1"/></item>"#
     XCTAssertEqual(newest(feed(old)), .init(build: 9, version: "9"))
