@@ -389,10 +389,10 @@ final class SettingsRowText: NSView {
 
   init(title: String, subtitle: String?) {
     super.init(frame: .zero)
-    self.title.font = Settings.titleFont
+    DewType.track(self.title, 13)
     self.title.stringValue = title
     addSubview(self.title)
-    self.subtitle.font = Settings.subtitleFont
+    DewType.track(self.subtitle, 12)
     self.subtitle.isSelectable = false
     self.subtitle.stringValue = subtitle ?? ""
     self.subtitle.isHidden = (subtitle ?? "").isEmpty
@@ -509,6 +509,9 @@ final class SettingsChoiceTile: NSView {
     // Medium, a step under a page's semibold labels: the card's name, not a heading (few text styles).
     titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium))
     detailLabel = SetupText.line(detail, font: Settings.subtitleFont, color: Settings.secondaryText)
+    // At the chosen text size, live (the name's line grows with it: `nameLine`).
+    DewType.track(titleLabel, 13, weight: .medium)
+    DewType.track(detailLabel, 12)
     check = SettingsChoiceCheck(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -530,11 +533,14 @@ final class SettingsChoiceTile: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// 9 + the picture + 2 + (5 + 18) + 2 + the detail's line + 9.
+  /// 9 + the picture + 2 + (5 + the name's line) + 2 + the detail's line + 9.
   var height: CGFloat {
     let pad = ThemePickerRow.tilePadding
-    return pad + pictureHeight + 2 + 5 + 18 + 2 + ceil(SetupText.size(detailLabel).height) + pad
+    return pad + pictureHeight + 2 + 5 + nameLine + 2 + ceil(SetupText.size(detailLabel).height) + pad
   }
+
+  /// The name's line: 18 pt, or the name's own height at a bigger text size (17 pt words are about 21 tall).
+  private var nameLine: CGFloat { max(18, ceil(SetupText.size(titleLabel).height)) }
 
   override func layout() {
     super.layout()
@@ -544,13 +550,13 @@ final class SettingsChoiceTile: NSView {
     let pad = ThemePickerRow.tilePadding
     let inner = max(0, bounds.width - 2 * pad)
     picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
-    // The name's line: 18 pt, 5 pt under the picture's 2 pt gap; the name and the check centred in it.
-    let line = CGRect(x: pad, y: pad + pictureHeight + 2 + 5, width: inner, height: 18)
+    // The name's line (`nameLine`), 5 pt under the picture's 2 pt gap; the name and the check centred in it.
+    let line = CGRect(x: pad, y: pad + pictureHeight + 2 + 5, width: inner, height: nameLine)
     titleLabel.textColor = .labelColor
     let ts = SetupText.size(titleLabel)
     SetupText.place(titleLabel, x: line.minX, y: line.minY + (line.height - ts.height) / 2,
                         width: min(ts.width, inner - (on ? 16 : 0)))
-    check.frame = CGRect(x: line.maxX - 16, y: line.minY + 1, width: 16, height: 16)
+    check.frame = CGRect(x: line.maxX - 16, y: line.midY - 8, width: 16, height: 16)
     // The check takes the palette's colours in its own layout, which an unchanged frame or unhiding doesn't rerun: a
     // new accent or a fresh pick (both lay the tile out) draws it in the current ones.
     check.needsLayout = true

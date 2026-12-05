@@ -1087,7 +1087,7 @@ final class SettingsRowView: NSView {
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitleSize(textWidth).height) }
     // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
-    if control is NSPopUpButton { h = max(h, controlSize.height) }
+    if control is NSPopUpButton || control is SettingsSlider { h = max(h, controlSize.height) }
     return max(40, h + 20)
   }
 

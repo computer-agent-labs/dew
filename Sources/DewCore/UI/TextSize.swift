@@ -75,6 +75,10 @@ public enum DewType {
   public static func apply(_ size: TextSize) {
     guard size.scale != scale else { return }
     scale = size.scale
+    // In one frame, nothing animating (the cards' layers would ease to their new heights).
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
     var gone: [ObjectIdentifier] = []
     for (key, entry) in tracked {
       guard let control = entry.control else { gone.append(key); continue }

@@ -786,8 +786,9 @@ final class PreferencesView: NSView {
       key.accent = accent
       addSubview(key)
       layer?.addSublayer(glyph)
-      // Only the words grow with Text size: the list's rows keep 36 on 40 (it doesn't scroll, and 17 pt fits a row).
-      DewType.track(name, 13)
+      // Stays 13 pt at every Text size, as the list's fixed rows (36 on 40, no scrolling): its 132 pt of room holds
+      // "Passwords & AutoFill" at 13 and cuts it short at any bigger size.
+      name.font = .systemFont(ofSize: 13)
       name.stringValue = category.name
       name.lineBreakMode = .byTruncatingTail
       // The row's name, no text of its own (the row is the button).

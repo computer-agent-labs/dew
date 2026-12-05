@@ -150,11 +150,11 @@ final class SettingsPanelSheet: NSView {
     glassClip.addSubview(glass)
     addSubview(glassClip)
     self.title.stringValue = title
-    self.title.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(self.title, 15, weight: .semibold)
     self.title.setAccessibilityRole(.staticText)
     addSubview(self.title)
     self.subtitle.stringValue = subtitle ?? ""
-    self.subtitle.font = .systemFont(ofSize: 12)
+    DewType.track(self.subtitle, 12)
     self.subtitle.isSelectable = false
     self.subtitle.isHidden = subtitle == nil
     addSubview(self.subtitle)
