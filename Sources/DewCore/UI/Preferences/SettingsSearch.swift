@@ -111,6 +111,7 @@ public enum SettingsSearch {
                                keywords: "preload prerender lazy search command bar faster speed"),
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
+    "per-page-profiles": Extra(group: "Experimental", keywords: "page profile account sign in cookies separate"),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
     "ai": Extra(keywords: "dew agent \(LegacyNames.agentName.lowercased()) artificial intelligence"),
