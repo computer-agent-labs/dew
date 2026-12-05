@@ -190,7 +190,7 @@ public enum SettingsSearch {
     // A sheet of the sites and each one's settings (zoom, permissions).
     SettingsSearchEntry(anchor: "preferences.find.site-settings", label: "Site settings", tab: .websiteSettings(.settings), group: "Each website",
                         subtitle: "Zoom, permissions and more.",
-                        keywords: "permissions zoom location camera microphone notifications each website per site"),
+                        keywords: "permissions zoom location camera microphone notifications each website per site user agent load page as safari chrome edge mobile"),
     SettingsSearchEntry(anchor: "preferences.find.website-data", label: "Website data", tab: .websiteSettings(.settings), group: "Each website",
                         subtitle: "Cookies and storage kept on this Mac.", keywords: "cookies storage clear cache",
                         opens: .websiteSettings(.manageWebsiteData)),

@@ -911,7 +911,7 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
-  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on, with its UA client hints
+  /// Site "User agent": the user agent sent by this page and seen by its scripts from now on, with its UA client hints
   /// (nil = the engine's own). `completion` runs once it applies (load after it so the request carries it).
   func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void)
 
@@ -1569,10 +1569,13 @@ public struct UserScript: Sendable, Hashable {
   /// under the login and the address / card scripts). `source` is then the script's own code alone; `fullSource` is
   /// both, as one script.
   public var prelude: Prelude?
+  /// Also runs in a blank, srcdoc or blob frame (a fresh iframe), matched by the origin it inherits from the page that
+  /// made it; else only in http(s) frames. A frame with an opaque origin (data:, sandboxed) gets nothing.
+  public var matchAboutBlank: Bool
   public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = [],
-              prelude: Prelude? = nil) {
+              prelude: Prelude? = nil, matchAboutBlank: Bool = false) {
     self.name = name; self.source = source; self.injectionTime = injectionTime; self.allFrames = allFrames; self.matches = matches
-    self.prelude = prelude
+    self.prelude = prelude; self.matchAboutBlank = matchAboutBlank
   }
 
   /// The prelude, then the script: what a frame runs for this script when no other script brought the prelude.
@@ -1711,10 +1714,10 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// A page's DevTools can be kept in a window of its own (`BrowserHandle.keepDevToolsInOwnWindow`; the pending update
   /// of Chromium patch 0057): a sign-in pop-up's page is inspected only with it.
   var keepsDevToolsInOwnWindow: Bool { get }
-  /// Service and shared workers start with their site's "Load page as" setting's user agent and client hints (pending Chromium
+  /// Service and shared workers start with their site's "User agent" setting's user agent and client hints (pending Chromium
   /// patch 0076, export `dew_worker_user_agents_v1`): false without it, and they start with the engine's own.
   var supportsWorkerUserAgents: Bool { get }
-  /// Pages' navigations take their site's "Load page as" in the engine too (pending Chromium patch 0076, export
+  /// Pages' navigations take their site's "User agent" in the engine too (pending Chromium patch 0076, export
   /// `dew_site_user_agent_navigations_v1`, on with the worker table): the page's per-page override from its first
   /// request, out-of-process frames included, so the app sets no DevTools override and holds no navigation for it.
   var decidesSiteUserAgents: Bool { get }

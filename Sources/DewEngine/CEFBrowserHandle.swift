@@ -482,6 +482,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void) {
     var body: [String: Any] = ["userAgent": override?.userAgent ?? ""]
     if let metadata = override?.metadata { body["userAgentMetadata"] = metadata.cdpParameter }
+    if let platform = override?.platform { body["platform"] = platform }
     let params = (try? JSONSerialization.data(withJSONObject: body)).flatMap { String(data: $0, encoding: .utf8) }
     core.executeDevToolsMethod("Emulation.setUserAgentOverride", paramsJSON: params) { _, _ in
       MainActor.assumeIsolated { completion() }

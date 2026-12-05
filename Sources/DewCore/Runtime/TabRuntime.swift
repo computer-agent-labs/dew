@@ -167,6 +167,9 @@ public final class TabRuntime {
   /// tells no host), or its browser made a page's (`adoptPopup`, a sign-in Peek moved into its page). Called as its entry
   /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
   public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
+  /// The site settings changed (`sitePreferenceDidChange`), before their pages reload: the app updates what depends on
+  /// the "User agent" choices (the Safari choice's page script).
+  public var onUserAgentChoicesChanged: (@MainActor () -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID, URL?) -> Void)?
   /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
@@ -855,10 +858,10 @@ public final class TabRuntime {
       tab.liveState.loadState = .loading(0)
       applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
       if pageEngine == .webkit {
-        // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
+        // A WebKit page's user agent is Safari's shape, whatever "User agent" says; the sign-in carry-over first.
         webKitRouting.willLoad(handle, in: tab, url: url)
       } else if let userAgent = customUA {
-        // "Load page as": the first request already carries the site's user agent.
+        // "User agent": the first request already carries the site's user agent.
         setAppliedUserAgent(userAgent, of: handle)
         applyUserAgentOverride(userAgent, to: handle) { [weak handle] in handle?.load(url) }
       } else {
@@ -2658,13 +2661,14 @@ public final class TabRuntime {
   /// host in that profile.
   public private(set) lazy var siteZoomsFromSettings = SiteZoomsFromSettings(defaults: preferences.store)
 
-  /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
+  /// A site preference changed (nil host = the default row): re-apply zoom and "User agent" to the open pages it
   /// covers; a page whose user agent changes is reloaded with it. The content settings an edit on a private
   /// page wrote (`privateContentSettings`) go to every open private page's profile (`applyPrivateContentSettings`).
   public func sitePreferenceDidChange(host: String?, privateContentSettings: [ContentSettingWrite] = []) {
     let target = PagePreference.normalizedHost(host)
     applyPrivateContentSettings(host: target, writes: privateContentSettings)
     syncWorkerUserAgents()
+    onUserAgentChoicesChanged?()
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
@@ -2810,7 +2814,7 @@ public final class TabRuntime {
     }
   }
 
-  // MARK: "Load page as" (site user agent)
+  // MARK: "User agent" (site user agent)
 
   /// Per browser, a tab's page, a pop-up's or a Peek's: the user agent override in force (nil = the engine's own) and
   /// its latest main-frame navigation decision (`userAgentPolicy`: a held one goes on only while it's current). Held
@@ -2857,7 +2861,7 @@ public final class TabRuntime {
     return browser.profile.isIncognito
   }
 
-  /// The site's "Load page as" user agent and client hints (the default row's when the site has none; nil = Dew).
+  /// The site's "User agent" setting: its user agent and client hints (the default row's when the site has none; nil = Dew).
   /// Chrome / Edge carry the real full version of the engine's Chromium major (`SiteUserAgentVersions`).
   public func userAgent(for url: URL?, isPrivate: Bool = false) -> UserAgentOverride? {
     let title = library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent
@@ -2870,7 +2874,7 @@ public final class TabRuntime {
   /// The worker tables last given to the engine (on disk, off the record); nil before the first.
   private var sentWorkerUserAgents: (WorkerUserAgentTable, WorkerUserAgentTable)?
 
-  /// "Load page as" for service and shared workers (pending Chromium patch 0076): the engine gets every site's user
+  /// "User agent" for service and shared workers (pending Chromium patch 0076): the engine gets every site's user
   /// agent, the default row's for the rest, and again on a change. Private pages read their own rows first.
   func syncWorkerUserAgents() {
     guard engine.supportsWorkerUserAgents else { return }
@@ -4557,12 +4561,12 @@ public final class TabRuntime {
         return .handledByApp
       }
     }
-    // A WebKit page's user agent is Safari's shape: "Load page as" doesn't change it.
-    // `seen`: the navigation as the page or the person sent it (a "Load page as" replay carries the held one's flags).
+    // A WebKit page's user agent is Safari's shape: "User agent" doesn't change it.
+    // `seen`: the navigation as the page or the person sent it (a "User agent" replay carries the held one's flags).
     let (policy, seen): (NavigationPolicy, NavigationRequest) =
       browser.pageEngine == .webkit ? (.allow, request) : userAgentPolicy(browser, request)
     if policy == .allow { signInPageNavigated(browser, seen) }
-    // Allowed, or cancelled only to load it again with the site's "Load page as" (no user gesture then).
+    // Allowed, or cancelled only to load it again with the site's "User agent" (no user gesture then).
     if seen.userGesture, !seen.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
       source.liveState.miniWindowClickedURL = seen.url
     }

@@ -1153,6 +1153,17 @@ final class AppState {
   /// The ad blocker picked (`ExtensionDefaults`' "dew", "off" or an extension's id), whenever the extension settings
   /// change after launch: Gmail pages loaded from now on get Dew's answer to its promo request, or no longer do
   /// (`GmailPromoStandIn`; at launch the flag is set before the first list goes to the engine).
+  /// A site's or the default row's "User agent" changed: the Safari choice's script is installed while any site loads
+  /// as Safari (`SafariUserAgentData`), so pages loaded from now on have no `navigator.userAgentData` there.
+  func userAgentChoicesChanged() {
+    let safari = SafariUserAgentData.needed(in: library)
+    let mobile = engine.decidesSiteUserAgents && MobileNavigatorPlatform.needed(in: library)
+    guard PageScripts.safariUserAgentData != safari || PageScripts.mobileNavigatorPlatform != mobile else { return }
+    PageScripts.safariUserAgentData = safari
+    PageScripts.mobileNavigatorPlatform = mobile
+    if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+  }
+
   func adBlockerChoiceChanged(_ choice: String) {
     let applies = GmailPromoStandIn.applies(adBlocker: choice)
     guard PageScripts.gmailPromoStandIn != applies else { return }
@@ -1459,6 +1470,11 @@ enum PageScripts {
   nonisolated(unsafe) static var notificationFilterNeeded = false
   /// An ad blocker is picked (`GmailPromoStandIn.applies`; set by `AppState.adBlockerChoiceChanged`).
   nonisolated(unsafe) static var gmailPromoStandIn = false
+  /// A site or the default row's "User agent" is Safari (`SafariUserAgentData.needed`; set by
+  /// `AppState.userAgentChoicesChanged`).
+  nonisolated(unsafe) static var safariUserAgentData = false
+  /// A site or the default row is Mobile on an engine that decides pages' user agents (`MobileNavigatorPlatform`).
+  nonisolated(unsafe) static var mobileNavigatorPlatform = false
 
   /// Effective hardware AV1 decode flag used for `all`: conservative (`false`) on an uncached first launch so
   /// restored YouTube tabs on software-AV1 Macs never miss the script; `AppServices` refreshes once the probe finishes.
@@ -1470,6 +1486,8 @@ enum PageScripts {
     return (notificationFilterNeeded ? [WebNotificationFilter.userScript] : []) +
       [BrokenLinkRepair.userScript] +
       (gmailPromoStandIn ? [GmailPromoStandIn.userScript] : []) +
+      (safariUserAgentData ? [SafariUserAgentData.userScript] : []) +
+      (mobileNavigatorPlatform ? [MobileNavigatorPlatform.userScript] : []) +
       (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo, hardwareDecodesAV1: effectiveHardwareDecodesAV1)
        ? [YouTubeVideoCodec.userScript] : [])
   }

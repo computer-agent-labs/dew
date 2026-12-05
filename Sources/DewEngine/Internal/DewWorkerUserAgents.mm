@@ -1,6 +1,6 @@
 // Service and shared workers' user agent per site (pending Chromium patch 0076).
 //
-// "Load page as" gives a site's pages another browser's user agent and client hints through the page's DevTools session;
+// "User agent" gives a site's pages another browser's user agent and client hints through the page's DevTools session;
 // Chromium starts service and shared workers with the engine's own. The patch's export takes the same values per site,
 // and a worker starts with its site's. Without the export nothing changes.
 

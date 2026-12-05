@@ -20,6 +20,9 @@ final class SettingsSearchTests: XCTestCase {
       ("cookies", "Third-party cookies"),
       ("ÄNIMATIONS", "Animations"),
       ("profiles", "Profiles"),
+      // The site setting's name, and another name people search for it by.
+      ("user agent", "Site settings"),
+      ("load page as", "Site settings"),
       ("xyz", nil),
       ("   ", nil),
     ]

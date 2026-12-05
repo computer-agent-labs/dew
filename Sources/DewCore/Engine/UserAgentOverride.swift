@@ -1,14 +1,17 @@
 import Foundation
 
-/// Site "Load page as": the user agent a page sends and its scripts see, and with it the UA client hints
+/// Site "User agent": the user agent a page sends and its scripts see, and with it the UA client hints
 /// (`Sec-CH-UA*` headers, `navigator.userAgentData`). No metadata = no client hints, as for Safari's shapes.
 public struct UserAgentOverride: Equatable, Sendable {
   public var userAgent: String
   public var metadata: UserAgentMetadata?
+  /// `navigator.platform` (nil = the engine's own, "MacIntel" on a Mac, which Chrome, Edge and Safari on a Mac report too).
+  public var platform: String?
 
-  public init(userAgent: String, metadata: UserAgentMetadata? = nil) {
+  public init(userAgent: String, metadata: UserAgentMetadata? = nil, platform: String? = nil) {
     self.userAgent = userAgent
     self.metadata = metadata
+    self.platform = platform
   }
 }
 
@@ -101,7 +104,7 @@ public struct UserAgentHost: Equatable, Sendable {
   }()
 }
 
-/// The user agents service and shared workers start with (pending Chromium patch 0076): their site's "Load page as",
+/// The user agents service and shared workers start with (pending Chromium patch 0076): their site's "User agent",
 /// as their pages have it. Hosts as `PagePreference.normalizedHost` gives them; `everySite` for the others (the
 /// default row's).
 public struct WorkerUserAgentTable: Equatable, Sendable {

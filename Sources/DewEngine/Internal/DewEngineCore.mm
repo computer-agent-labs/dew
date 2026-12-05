@@ -3278,7 +3278,7 @@ static BOOL UserScriptsEqual(NSArray<DewUserScript*>* a, NSArray<DewUserScript*>
   for (NSUInteger i = 0; i < a.count; ++i) {
     DewUserScript* x = a[i];
     DewUserScript* y = b[i];
-    if (x.atDocumentStart != y.atDocumentStart || x.allFrames != y.allFrames ||
+    if (x.atDocumentStart != y.atDocumentStart || x.allFrames != y.allFrames || x.matchAboutBlank != y.matchAboutBlank ||
         ![(x.name ?: @"") isEqualToString:(y.name ?: @"")] ||
         ![(x.source ?: @"") isEqualToString:(y.source ?: @"")] ||
         ![(x.preludeName ?: @"") isEqualToString:(y.preludeName ?: @"")] ||
@@ -3405,6 +3405,7 @@ static NSString* const kWebStoreLabelScript =
     d->SetString("source", dew::ToStd(s.source));
     d->SetBool("start", s.atDocumentStart);
     d->SetBool("allFrames", s.allFrames);
+    d->SetBool("matchAboutBlank", s.matchAboutBlank);
     if (s.preludeName.length > 0 && s.preludeSource) {
       d->SetString("prelude", dew::ToStd(s.preludeName));
       NSString* sent = preludesSent[s.preludeName];

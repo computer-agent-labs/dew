@@ -177,7 +177,7 @@ public extension PagePreference.Permission {
   }
 }
 
-/// "Load page as" presets (nil = Dew, the engine's own user agent).
+/// "User agent" presets (nil = Dew, the engine's own user agent).
 public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
 
@@ -190,8 +190,16 @@ public enum SiteUserAgent {
     return Int(engineVersion[range].dropFirst("Chromium ".count).dropLast())
   }
 
+  /// Mobile is Chrome on an Android phone: this model and Android version in its client hints (the user agent string
+  /// itself is Chrome's reduced "Linux; Android 10; K", as on every Android phone). A current Google phone on a current
+  /// Android, so sites send their ordinary mobile pages, not ones for an old or unusual device.
+  public static let mobileModel = "Pixel 9"
+  public static let mobileAndroidVersion = "16.0.0"
+  /// `navigator.platform` of Chrome on an Android phone, as Chrome reports it there with its reduced user agent.
+  public static let mobilePlatform = "Linux armv81"
+
   /// The presets' user-agent strings with this build's versions: Safari's from the installed Safari (fallback 17.2),
-  /// Chrome / Edge at this Chromium's major version.
+  /// Chrome / Edge / Mobile (Chrome on Android) at this Chromium's major version.
   public static func value(for title: String?, chromeMajorVersion: Int = fallbackChromeMajorVersion,
                            safariVersion: String = installedSafariVersion) -> String? {
     switch title {
@@ -202,7 +210,7 @@ public enum SiteUserAgent {
     case "Chrome":
       return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Safari/537.36"
     case "Mobile":
-      return "Mozilla/5.0 (iPhone; CPU iPhone OS 16_1_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Mobile/15E148 Safari/604.1"
+      return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Mobile Safari/537.36"
     default:
       return nil
     }
@@ -214,11 +222,11 @@ public enum SiteUserAgent {
     return String(engineVersion[range].dropFirst("Chromium ".count))
   }
 
-  /// The UA client hints a real Chrome / Edge on this Mac sends at this Chromium version; nil for the others, which send
-  /// none. Full versions are the latest real builds of the engine's major (`SiteUserAgentVersions`): Chrome's for
-  /// "Chromium", "Google Chrome" and the full version, as Chrome reports one build for both; Edge's own for "Microsoft
-  /// Edge" and the full version beside the engine's Chromium build for "Chromium", as Edge does. A major the table
-  /// lacks reports the engine's build.
+  /// The UA client hints a real Chrome / Edge on this Mac, or Chrome on an Android phone (Mobile), sends at this Chromium
+  /// version; nil for Safari, which sends none. Full versions are the latest real builds of the engine's major
+  /// (`SiteUserAgentVersions`): Chrome's (for Mac, or for Android) for "Chromium", "Google Chrome" and the full version,
+  /// as Chrome reports one build for both; Edge's own for "Microsoft Edge" and the full version beside the engine's
+  /// Chromium build for "Chromium", as Edge does. A major the table lacks reports the engine's build.
   public static func metadata(for title: String?, chromiumFullVersion: String,
                               host: UserAgentHost = .current) -> UserAgentMetadata? {
     let major = Int(chromiumFullVersion.split(separator: ".").first ?? "") ?? fallbackChromeMajorVersion
@@ -228,6 +236,10 @@ public enum SiteUserAgent {
       brand = "Google Chrome"
       chromium = SiteUserAgentVersions.chromeMac(major: major) ?? chromiumFullVersion
       product = chromium
+    case "Mobile":
+      brand = "Google Chrome"
+      chromium = SiteUserAgentVersions.chromeAndroid(major: major) ?? chromiumFullVersion
+      product = chromium
     case "Edge":
       brand = "Microsoft Edge"
       chromium = chromiumFullVersion
@@ -235,10 +247,18 @@ public enum SiteUserAgent {
     default:
       return nil
     }
+    let brands = UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: "\(major)", fullVersions: false)
+    let fullVersionList = UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: chromium, brandVersion: product,
+                                                           fullVersions: true)
+    if title == "Mobile" {
+      // Chrome on an Android phone: mobile, Android's version and the phone's model; no architecture or bitness (Chrome
+      // reports neither on a phone).
+      return UserAgentMetadata(brands: brands, fullVersionList: fullVersionList, fullVersion: product, platform: "Android",
+                               platformVersion: mobileAndroidVersion, architecture: "", model: mobileModel, mobile: true, bitness: "",
+                               wow64: false, formFactors: ["Mobile"])
+    }
     return UserAgentMetadata(
-      brands: UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: "\(major)", fullVersions: false),
-      fullVersionList: UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: chromium, brandVersion: product,
-                                                        fullVersions: true),
+      brands: brands, fullVersionList: fullVersionList,
       fullVersion: product, platform: "macOS", platformVersion: host.macOSVersion, architecture: host.architecture,
       model: "", mobile: false, bitness: "64", wow64: false, formFactors: ["Desktop"])
   }
@@ -250,7 +270,8 @@ public enum SiteUserAgent {
     let major = chromeMajorVersion(in: engineVersion) ?? fallbackChromeMajorVersion
     guard let agent = value(for: title, chromeMajorVersion: major, safariVersion: safariVersion) else { return nil }
     let full = chromiumFullVersion(in: engineVersion) ?? "\(major).0.0.0"
-    return UserAgentOverride(userAgent: agent, metadata: metadata(for: title, chromiumFullVersion: full, host: host))
+    return UserAgentOverride(userAgent: agent, metadata: metadata(for: title, chromiumFullVersion: full, host: host),
+                             platform: title == "Mobile" ? mobilePlatform : nil)
   }
 
   public static let installedSafariVersion: String =

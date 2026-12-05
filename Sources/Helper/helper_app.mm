@@ -829,6 +829,8 @@ struct UserScript {
   std::string source;
   bool start = false;
   bool all_frames = false;
+  // Also blank and srcdoc frames, matched by the origin they inherit (`UserScript.matchAboutBlank`).
+  bool match_about_blank = false;
   std::vector<ParsedMatchPattern> matches;
   // A prelude shared by name with other scripts (`UserScript.Prelude` in DewCore): evaluated once per context, on its
   // own, before the first document-start script naming it (see OnContextCreated). `source` is the script without it.
@@ -976,6 +978,7 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
     s.source = d->GetString("source");
     s.start = d->GetBool("start");
     s.all_frames = d->GetBool("allFrames");
+    s.match_about_blank = d->GetBool("matchAboutBlank");
     if (CefRefPtr<CefListValue> m = d->GetList("matches")) {
       s.matches.reserve(m->GetSize());
       for (size_t j = 0; j < m->GetSize(); ++j) {
@@ -1088,6 +1091,17 @@ bool FieldScriptApplies(const UserScript& s,
                         bool is_http_or_https,
                         const std::string& sec_origin,
                         bool is_main) {
+  // A script that asks for blank, srcdoc and blob frames (a fresh iframe, a blob: document) runs there by the http(s)
+  // origin the frame inherits; an opaque one (sandboxed) has none and gets nothing.
+  if (s.match_about_blank && (IsAboutBlankOrSrcdocURL(url) || url.rfind("blob:", 0) == 0)) {
+    if (sec_origin.empty()) {
+      return false;
+    }
+    const std::string inherited_url = sec_origin + "/";
+    const ParsedURLParts inherited = ParseURLView(inherited_url);
+    const bool inherited_http = inherited.valid && (inherited.scheme == "http" || inherited.scheme == "https");
+    return inherited_http && ScriptApplies(s, inherited, inherited_http, is_main);
+  }
   if (s.prelude != kFieldsPrelude) {
     return ScriptApplies(s, parsed, is_http_or_https, is_main);
   }

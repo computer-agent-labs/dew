@@ -125,6 +125,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
       u.atDocumentStart = s.injectionTime == .documentStart
       u.allFrames = s.allFrames
       u.matches = s.matches
+      u.matchAboutBlank = s.matchAboutBlank
       u.preludeName = s.prelude?.name
       u.preludeSource = s.prelude?.source
       return u

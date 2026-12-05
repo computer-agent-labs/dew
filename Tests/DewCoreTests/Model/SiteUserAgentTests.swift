@@ -1,7 +1,8 @@
+import JavaScriptCore
 import XCTest
 @testable import DewCore
 
-/// Websites › "Load page as" (set per main-frame navigation): the site's user agent
+/// Websites › "User agent" (set per main-frame navigation): the site's user agent
 /// reaches the page before its request, follows the site preference, and a change reloads the page.
 @MainActor
 final class SiteUserAgentTests: XCTestCase {
@@ -40,7 +41,9 @@ final class SiteUserAgentTests: XCTestCase {
                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36")
     XCTAssertTrue(SiteUserAgent.value(for: "Edge", chromeMajorVersion: 154)!.hasSuffix("Edg/154.0.0.0"))
     XCTAssertTrue(SiteUserAgent.value(for: "Safari", safariVersion: "26.0")!.contains("Version/26.0 Safari/605.1.15"))
-    XCTAssertTrue(SiteUserAgent.value(for: "Mobile", safariVersion: "26.0")!.contains("iPhone"))
+    XCTAssertEqual(SiteUserAgent.value(for: "Mobile", chromeMajorVersion: 154),
+                   "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36",
+                   "Chrome's reduced Android user agent")
     XCTAssertEqual(SiteUserAgent.titles.compactMap { SiteUserAgent.value(for: $0) }.count, 4)
   }
 
@@ -79,10 +82,24 @@ final class SiteUserAgentTests: XCTestCase {
       XCTAssertEqual(cdp["platform"] as? String, "macOS", title)
       XCTAssertNotNil(try? JSONSerialization.data(withJSONObject: ["userAgentMetadata": cdp]), "CDP params encode")
     }
-    for title in ["Safari", "Mobile"] {
-      let o = try XCTUnwrap(SiteUserAgent.override(for: title, engineVersion: engine, host: host), title)
-      XCTAssertNil(o.metadata, "\(title): no client hints, as Safari sends none")
+    // Mobile: Chrome on an Android phone, whatever this Mac is.
+    let mobile = try XCTUnwrap(SiteUserAgent.override(for: "Mobile", engineVersion: engine, host: host)?.metadata)
+    XCTAssertEqual(mobile.brands, [B("Chromium", "158"), B("Not.A/Brand", "24"), B("Google Chrome", "158")])
+    let android = try XCTUnwrap(SiteUserAgentVersions.chromeAndroid(major: 158))
+    XCTAssertEqual(mobile.fullVersionList.last, B("Google Chrome", android), "Chrome for Android's own build of the major")
+    XCTAssertEqual(mobile.fullVersion, android)
+    XCTAssertTrue(mobile.mobile)
+    XCTAssertEqual([mobile.platform, mobile.platformVersion, mobile.model, mobile.architecture, mobile.bitness],
+                   ["Android", SiteUserAgent.mobileAndroidVersion, SiteUserAgent.mobileModel, "", ""],
+                   "Android's version and the phone's model; no architecture or bitness, as Chrome on a phone")
+    XCTAssertEqual(mobile.formFactors, ["Mobile"])
+    XCTAssertEqual(SiteUserAgent.override(for: "Mobile", engineVersion: engine, host: host)?.platform, "Linux armv81",
+                   "navigator.platform: Chrome on Android's")
+    for title in ["Chrome", "Edge", "Safari"] {
+      XCTAssertNil(SiteUserAgent.override(for: title, engineVersion: engine, host: host)?.platform, "\(title): the Mac's own")
     }
+    let safari = try XCTUnwrap(SiteUserAgent.override(for: "Safari", engineVersion: engine, host: host))
+    XCTAssertNil(safari.metadata, "Safari: no client hints, as Safari sends none")
     XCTAssertNil(SiteUserAgent.override(for: nil, engineVersion: engine), "Dew = the engine's own")
     // A major the table lacks reports the engine's own build, for Chrome and Edge alike; never another major's.
     let older = "Chromium 157.0.8103.14 (CEF 157.0.2+gabcdef0+chromium-157.0.8103.14)"
@@ -104,6 +121,47 @@ final class SiteUserAgentTests: XCTestCase {
     }
     XCTAssertNil(SiteUserAgentVersions.of(158, "159.0.8154.59"), "another major's build is refused")
     XCTAssertNil(SiteUserAgentVersions.edgeMac(major: 1), "a major the table lacks")
+  }
+
+  /// Safari: real Safari has no `navigator.userAgentData`. The page script that removes it is installed only while
+  /// a site, a private page's own row or the default row loads as Safari, and acts only in a frame whose user agent
+  /// is Safari's shape (a frame that kept the engine's own keeps it).
+  func testSafariHasNoUserAgentData() throws {
+    XCTAssertFalse(SafariUserAgentData.needed(in: library))
+    site("example.com", userAgent: "Edge")
+    XCTAssertFalse(SafariUserAgentData.needed(in: library), "not for other choices")
+    site("apple.example", userAgent: "Safari")
+    XCTAssertTrue(SafariUserAgentData.needed(in: library))
+    let fresh = BrowserLibrary()
+    fresh.defaultPagePreference.userAgent = "Safari"
+    XCTAssertTrue(SafariUserAgentData.needed(in: fresh), "the default row")
+    let privateOnly = BrowserLibrary()
+    let own = PagePreference(host: "a.example")
+    own.userAgent = "Safari"
+    privateOnly.addPrivatePagePreference(own)
+    XCTAssertTrue(SafariUserAgentData.needed(in: privateOnly), "a private page's own row")
+
+    // The script, in a frame with Chromium's navigator: gone under Safari's shape, kept under the engine's own.
+    func run(userAgent: String) -> (data: Bool, interface: Bool) {
+      let js = JSContext()!
+      js.evaluateScript("""
+        globalThis.NavigatorUAData = function() {};
+        function Navigator() {}
+        Object.defineProperty(Navigator.prototype, 'userAgentData', { get() { return { brands: [] }; }, configurable: true });
+        globalThis.navigator = new Navigator();
+        Object.defineProperty(navigator, 'userAgent', { value: \(String(reflecting: userAgent)) });
+        """)
+      js.evaluateScript(SafariUserAgentData.source)
+      return (js.evaluateScript("navigator.userAgentData !== undefined && 'userAgentData' in navigator").toBool(),
+              js.evaluateScript("typeof NavigatorUAData !== 'undefined'").toBool())
+    }
+    let safariUA = try XCTUnwrap(SiteUserAgent.value(for: "Safari", safariVersion: "26.0"))
+    XCTAssertFalse(run(userAgent: safariUA).data, "Safari's shape: no navigator.userAgentData")
+    XCTAssertFalse(run(userAgent: safariUA).interface, "nor NavigatorUAData")
+    for other in ["Chrome", "Edge", "Mobile"] {
+      let ua = try XCTUnwrap(SiteUserAgent.value(for: other))
+      XCTAssertTrue(run(userAgent: ua).data, "\(other): kept")
+    }
   }
 
   /// Chromium's brand list against what released Chrome sent (120: `"Not_A Brand";v="8", "Chromium";v="120",

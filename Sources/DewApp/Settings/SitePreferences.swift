@@ -559,7 +559,7 @@ final class SitePreferenceStoreObserver: SitePreferenceStore {
 }
 
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
-/// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
+/// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("User agent"), each under an 11 pt semibold
 /// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
 /// page tweaks follow, each with its switch, and "Hide something"; with `showsWebsiteData`, Website data's clear for the
 /// page's site (asking first when it's broader than the page's host).
@@ -928,7 +928,7 @@ final class SitePreferencesView: NSView {
     }
     section("Compatibility")
     let agents: [String?] = [nil] + SiteUserAgent.titles.map { $0 as String? }
-    row("Load page as", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "Load page as") { [editor] in
+    row("User agent", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "User agent") { [editor] in
       editor.setUserAgent(agents[$0])
     }, width: 120)
     shownGrants = []
@@ -988,7 +988,7 @@ final class SitePreferencesView: NSView {
       guard let popup = control as? LazyPopUp else { continue }
       switch popup.accessibilityLabel() {
       case "Zoom": popup.show(selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
-      case "Load page as": popup.show(selected: agents.firstIndex(of: editor.userAgent) ?? 0)
+      case "User agent": popup.show(selected: agents.firstIndex(of: editor.userAgent) ?? 0)
       case "Third-party cookies": popup.show(selected: editor.thirdPartyCookiesAllowed ? 1 : 0)
       default:
         if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {
