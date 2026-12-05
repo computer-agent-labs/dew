@@ -4,9 +4,8 @@
 
 
 # Rule 12 (the right panel opens and closes outside an animated transaction): the same hazard as ⌘→'s lost closes on
-# macOS 26, kept on purpose where it lost nothing there (measured on the macOS 26 VM, 2026-11-28): an agent's chat
-# opened in the panel, and an extension's side panel and its docked popup showing and hiding.
+# macOS 26, kept on purpose where it lost nothing there (measured on the macOS 26 VM, 2026-11-28): an extension's side
+# panel and its docked popup showing and hiding.
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) {
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { previous.rightPanel.hideExtensionSidePanel() }
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { active.rightPanel.showExtensionSidePanel(id) }
-DewApp/DewAgent/Chat/DewAgentChatController+Agent.swift: withAppAnimation(.fastSnap) {

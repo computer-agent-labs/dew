@@ -94,7 +94,8 @@ tests' floors), so a wrong root can't pass by reading nothing.
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
 fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
 One entry per finding: list a repeated line once per copy. Rules 15 and 16 can't be listed there: their own lists
-here are the only way out.
+here are the only way out. Findings in Private/'s own files go in Private/scripts/lint-known.txt, read the same way
+when the checkout has it.
 
 Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
 Tests: python3 -m unittest discover -s scripts/tests
@@ -109,6 +110,7 @@ import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWN = "scripts/lint-known.txt"
+PRIVATE_KNOWN = "Private/scripts/lint-known.txt"
 
 # Swift's `.whitespaces`: tabs and the Unicode space separators, not newlines or carriage returns.
 WHITESPACES = "\t" + "".join(c for c in map(chr, range(0x3000 + 1)) if unicodedata.category(c) == "Zs")
@@ -816,10 +818,15 @@ def motion(rel, lines):
 
 
 def load_known(root):
-    """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
-    comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
+    """Counter of (path, code line) from scripts/lint-known.txt and, when the checkout has it,
+    Private/scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a comment. Each entry covers one
+    finding: a second identical line in the same file needs its own entry."""
+    return read_known(os.path.join(root, KNOWN)) + read_known(os.path.join(root, PRIVATE_KNOWN))
+
+
+def read_known(path):
+    """One known list's entries, as load_known counts them; none when the file isn't there."""
     known = collections.Counter()
-    path = os.path.join(root, KNOWN)
     if not os.path.exists(path):
         return known
     for raw in read_lines(path):
@@ -970,14 +977,20 @@ def main(argv=None):
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
     for rel, line, code, why in new:
         print(f"{os.path.normpath("Sources/" + rel)}:{line}: {why}\n    {code[:120]}")
+    private_known = read_known(os.path.join(args.root, PRIVATE_KNOWN))
+
+    def where(rel, code):
+        return PRIVATE_KNOWN if (rel, code.strip()) in private_known else KNOWN
+
     for rel, line, code, _ in old:
-        print(f"known (in {KNOWN}, not counted): {os.path.normpath("Sources/" + rel)}:{line}: {code[:120]}")
+        print(f"known (in {where(rel, code)}, not counted): {os.path.normpath("Sources/" + rel)}:{line}: {code[:120]}")
     for rel, code, spare, listed in unused:
         if spare < listed:
-            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
+            print(f"note: {where(rel, code)} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
                   f"{listed - spare}: take {spare} off")
         else:
-            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
+            print(f"note: {where(rel, code)} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off "
+                  "the list")
     problems += drm_routes(args.root)
     problems += brand_font_tracked(args.root)
     problems += private_names(args.root)
