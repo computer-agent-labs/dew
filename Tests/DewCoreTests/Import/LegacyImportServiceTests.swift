@@ -270,13 +270,21 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [notInstalled, darkReader])
     XCTAssertEqual(model.sigmaOSArrivals, 2)
 
+    // Pinned everywhere in SigmaOS but on only in a workspace the import doesn't place (Workspaces unticked, or its Shared
+    // with me): no place turns it on, so it stays as it landed, on everywhere, never on nowhere.
+    let unplaced = "mlomiejdfkolichcflejclcbmpeaniij"
+    model.takeSigmaOSPlaces(LegacyExtensionPlaces(globalPinned: [unplaced]), awaiting: [unplaced])
+    install(unplaced)
+    XCTAssertEqual(model.scope(of: unplaced, in: elsewhere), .global)
+    XCTAssertEqual(model.sigmaOSArrivals, 3)
+
     // Declined (its prompt answered no): installed later by hand, an ordinary install, on everywhere, no SigmaOS place.
     model.cancelExpectedInstall(declined)
     controller.installed.append(ExtensionInfo(id: declined, name: "AdGuard", version: "1", description: "", isEnabled: true, iconPNG: nil,
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
     model.reloadInstalled()
     XCTAssertEqual(model.scope(of: declined, in: work), .global)
-    XCTAssertEqual(model.sigmaOSArrivals, 2)
+    XCTAssertEqual(model.sigmaOSArrivals, 3)
   }
 
   /// Imported again (an earlier import, from before its places were kept): the workspaces it made then are found by

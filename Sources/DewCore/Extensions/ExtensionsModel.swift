@@ -825,12 +825,15 @@ public final class ExtensionsModel {
   @ObservationIgnored public private(set) var sigmaOSArrivals = 0
 
   /// An awaited extension came in (`reloadInstalled`, after its landing scope): it lands where SigmaOS had it. On
-  /// everywhere there, it stays on everywhere; otherwise it's on only where SigmaOS's places put it, not everywhere as an
-  /// import's other extensions land (unless it's the default password manager or ad blocker, on everywhere).
+  /// everywhere there, it stays on everywhere; on in workspaces the import placed, it's on only there, not everywhere as
+  /// an import's other extensions land (unless it's the default password manager or ad blocker, on everywhere). On only
+  /// in a workspace the import doesn't place (Workspaces unticked, SigmaOS's Shared with me), it stays as it landed, as
+  /// the other browsers' do: on everywhere.
   private func placeArrivedSigmaOS(_ id: String) {
     let places = awaitedSigmaOSPlaces.filtered([id])
     awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
-    if !places.globalActive.contains(id), !isDefault(id), !pendingDefaults.values.contains(id), settings.globalActiveIDs.contains(id) {
+    if !places.globalActive.contains(id), places.workspaces.contains(where: { $0.active.contains(id) }), !isDefault(id),
+       !pendingDefaults.values.contains(id), settings.globalActiveIDs.contains(id) {
       settings.globalActiveIDs.removeAll { $0 == id }
       settings.globalPinnedIDs.removeAll { $0 == id }
       settings.pinStamps["*/\(id)"] = nil
