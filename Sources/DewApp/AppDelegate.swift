@@ -1570,6 +1570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if summary.browser.family == .sigmaOS, summary.succeeded.contains(.session) {
         app.runtime.sitePreferenceDidChange(host: nil)
         app.enginePreferences.applyDefaultContentSettings()
+        app.runtime.savedSiteSettings.refresh()
       }
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
@@ -1631,8 +1632,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let siteStore = LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
       // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
       app?.runtime.sitePreferenceDidChange(host: preference?.host)
-      // The default row is every site's default in the engine.
-      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
+      // The default row is every site's default in the engine; a site's Location and Notifications go to every profile
+      // (the edit itself wrote the shared profile and the page's).
+      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() } else { app?.runtime.savedSiteSettings.refresh() }
     }
     // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
     let privateSiteStore = PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in

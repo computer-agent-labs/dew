@@ -118,6 +118,10 @@ public final class TabRuntime {
   public let actions: BrowserActions
   public let preferences: Preferences
   public let history: HistoryStore?
+  /// Saved site rows' Location, Notifications and Auto-Play in every persistent profile a page loads in.
+  public private(set) lazy var savedSiteSettings = SavedSiteContentSettings(engine: engine, defaults: preferences.store) { [unowned self] in
+    self.library.pagePreferencesArray
+  }
   public weak var host: (any TabRuntimeHost)?
   /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
   /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
@@ -769,6 +773,8 @@ public final class TabRuntime {
                                  initialSize: preferredBrowserSize?(tab) ?? .zero)
       handle = engine.createBrowser(config)
     }
+    // A persistent profile's first page this run: its saved rows' Location, Notifications and Auto-Play are checked first.
+    savedSiteSettings.profileWillLoad(handle.profile)
     // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
     if handle.profile.isIncognito {
       for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
@@ -872,6 +878,8 @@ public final class TabRuntime {
     guard !quitting, spareBrowser == nil else { return }
     let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, deferCreationUntilLoad: false,
                                initialSize: preferredSize, emptySpare: true)
+    // The page it becomes loads in this profile: its saved rows first, as for any page.
+    savedSiteSettings.profileWillLoad(profile)
     let handle = engine.createBrowser(config)
     handle.delegate = delegateProxy
     spareBrowser = SpareBrowser(profile: profile, handle: handle)

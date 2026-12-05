@@ -122,6 +122,7 @@ enum LegacyImportFlow {
           // The imported default site settings, as after an edit in Preferences › Websites › Default.
           app.runtime.sitePreferenceDidChange(host: nil)
           app.enginePreferences.applyDefaultContentSettings()
+          app.runtime.savedSiteSettings.refresh()
           await historyDidChange(app)
         }
         // Cookies after the workspaces: a separate-cookies workspace's store goes to that workspace's profile.

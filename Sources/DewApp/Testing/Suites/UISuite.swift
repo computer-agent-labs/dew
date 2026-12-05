@@ -1751,6 +1751,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+      addSavedSiteSettingsTests(s)
       // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
       addFedCMTests(s)
 

@@ -425,6 +425,7 @@ final class AppServices {
     guard !didApplyInitialEnginePreferences else { return }
     didApplyInitialEnginePreferences = true
     enginePreferences.applyAll()
+    runtime.savedSiteSettings.profileWillLoad(.shared)
   }
 
   /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).

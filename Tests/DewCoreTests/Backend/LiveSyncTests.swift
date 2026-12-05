@@ -321,6 +321,28 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertEqual(LiveSyncRecords.all(sources)[key]?["workspace"], .string(quick.id.uuidString))
   }
 
+  /// Another Mac's switches and notification setting are named in the summary: the app re-applies what Chromium holds
+  /// (third-party cookies, sign-in prompts, the notifications default) without a relaunch.
+  func testAnotherMacsSwitchesAndNotificationSettingAreNamedInTheSummary() throws {
+    let library = BrowserLibrary()
+    let preferences = Preferences(defaults: UserDefaults(suiteName: "live-switches-\(UUID())")!)
+    preferences.allowThirdPartyCookies = false
+    preferences.allowSignInPrompts = true
+    preferences.notificationSetting = .all
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: library, preferences: preferences))
+    let key = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
+    let (_, summary) = applier.apply(LiveApplyPlan(upserts: [key: [
+      AppPreference.allowThirdPartyCookies.rawValue: .bool(true),
+      AppPreference.allowSignInPrompts.rawValue: .bool(true),
+      "notifications": .string(WebNotificationSetting.none.rawValue),
+    ]]))
+    XCTAssertTrue(preferences.allowThirdPartyCookies)
+    XCTAssertEqual(summary.changedSwitches, [.allowThirdPartyCookies], "only what changed")
+    XCTAssertTrue(summary.notificationSettingChanged)
+    let (_, again) = applier.apply(LiveApplyPlan(upserts: [key: ["notifications": .string(WebNotificationSetting.none.rawValue)]]))
+    XCTAssertFalse(again.notificationSettingChanged, "the same value again changes nothing")
+  }
+
   func testRecordsNamingTheLegacyWorkspaceCannotChangeJunkDrawerPagesOrFolders() throws {
     let library = BrowserLibrary()
     let quick = library.ensureQuick()

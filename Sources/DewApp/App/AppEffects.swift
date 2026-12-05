@@ -628,6 +628,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// A deleted profile's cookies and site data (`BrowserActions.deleteProfile`, after its pages moved out).
   func deleteProfileData(_ profile: ProfileKind) {
+    app.runtime.savedSiteSettings.profileDeleted(profile)
     let engine = app.engine
     Task { @MainActor in await engine.deleteProfileData(profile) }
   }

@@ -111,8 +111,10 @@ public final class MockBrowserEngine: BrowserEngine {
     if contentSetting(kind, origin: origin, profile: profile) != value { setContentSetting(kind, origin: origin, value: value, profile: profile) }
   }
 
+  /// As Chromium reads it: the site's own value, else the default (`setDefaultContentSetting`).
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
-    profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"] ?? .default
+    if let own = profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"], own != .default { return own }
+    return defaultContentSettings[kind] ?? .default
   }
   /// One-time grants (`simulateAllowOnce`), per profile: an Allow `contentSetting` reads, ended by any write there.
   private var allowedOnce: [ProfileKind: Set<String>] = [:]

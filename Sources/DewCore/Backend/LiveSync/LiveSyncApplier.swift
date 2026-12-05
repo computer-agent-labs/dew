@@ -10,6 +10,11 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   /// Existing workspaces whose Chromium profile changed.
   public var changedWorkspaceProfiles: Set<UUID> = []
   public var sitesChanged = false
+  /// Switches another Mac changed (`LiveSyncRecords.syncedSwitches`): their side effects run here too (an engine
+  /// setting goes to Chromium, `AppState.syncedPreferenceDidChange`).
+  public var changedSwitches: Set<AppPreference> = []
+  /// "Notifications from webpages" changed: Chromium's notifications default follows ("None" blocks).
+  public var notificationSettingChanged = false
   /// History visits came in or went (the history index reloads).
   public var historyChanged = false
   /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): Quick, when another Mac
@@ -767,12 +772,16 @@ public struct LiveSyncApplier {
         if let v = f["colorScheme"]?.string.flatMap(ColorSchemeSetting.init(rawValue:)), v != p.colorScheme { p.colorScheme = v }
         if let v = f["notifications"]?.string.flatMap(WebNotificationSetting.init(rawValue:)), v != p.notificationSetting {
           p.notificationSetting = v
+          summary.notificationSettingChanged = true
         }
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }
         for key in LiveSyncRecords.syncedSwitches {
-          if let v = f[key.rawValue]?.bool, v != p.syncedBool(key) { p.setSyncedBool(key, v) }
+          if let v = f[key.rawValue]?.bool, v != p.syncedBool(key) {
+            p.setSyncedBool(key, v)
+            summary.changedSwitches.insert(key)
+          }
         }
         summary.changed += 1
       }
