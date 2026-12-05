@@ -2560,17 +2560,44 @@ public final class TabRuntime {
   /// 100 %, the site keeps the zoom Chromium remembers for it (⌘+ / ⌘−, per site on this Mac). The page's zoom level is
   /// still the last site's then (it's read again only once the page has loaded), so a zoom that's asked for is set
   /// whatever it says: compared with it, the last site's ⌘+ set the next site to 100 %.
+  ///
+  /// A level set here is recorded for the host (`siteZoomsFromSettings`, regular pages only: a private page's levels
+  /// end with it), so a site whose setting went back to 100 % while none of its pages was open is put back to 100 % on
+  /// its next visit, instead of opening at the level Chromium remembers Dew set. A person's own zoom is left alone.
   func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, arriving: Bool = false) {
     let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
     let factor = own ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
+    // Private pages aren't kept (`SiteZoomsFromSettings`): their levels end with them.
+    let host = isPrivate ? nil : url?.host()
     if arriving {
+      // A level Dew set before is taken back once the page reports it (`takeBackSettingsZoom`): here the page's level
+      // is still the last site's, and a page not yet created takes its site's level when it first loads.
       if own == nil, abs(level) <= 0.0001 { return }
       browser.setZoomLevel(level)
+      siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
     } else if abs(browser.state.zoomLevel - level) > 0.0001 {
       browser.setZoomLevel(level)
+      siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
     }
   }
+
+  /// The page reports its zoom (Chromium gives it its site's level as it loads): a level Dew set there from settings
+  /// whose setting has gone back to 100 % is put back to 100 %. Only that exact level: anything else on the page (a
+  /// person's zoom, the last site's level before the new one is read) is left alone.
+  private func takeBackSettingsZoom(_ tab: BrowserTab, state: BrowserState) {
+    guard !isPrivate(tab), let browser = browsers[tab.id], let host = state.url?.host() ?? tab.url?.host(),
+          let recorded = siteZoomsFromSettings.level(for: host, profile: browser.profile),
+          abs(state.zoomLevel - recorded) <= 0.0001,
+          library.pagePreference(for: tab.url, isPrivate: false)?.zoomFactor == nil,
+          abs((library.defaultPagePreference.zoomFactor ?? 1) - 1) <= 0.0001 else { return }
+    _ = siteZoomsFromSettings.takeBack(host: host, profile: browser.profile)
+    browser.setZoomLevel(0)
+  }
+
+  /// The levels Dew set from Website settings, by profile and host (`SiteZoomsFromSettings`); a person's zoom drops its
+  /// host in that profile.
+  public private(set) lazy var siteZoomsFromSettings = SiteZoomsFromSettings(defaults: preferences.store)
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
   /// covers; a page whose user agent changes is reloaded with it. The content settings an edit on a private
@@ -3200,6 +3227,7 @@ public final class TabRuntime {
       updateToolbar(of: tab, state: state)
     }
     if changed.contains(.zoom) {
+      takeBackSettingsZoom(tab, state: state)
       if live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
       if live.pageWidthFitFactor != state.pageWidthFitFactor { live.pageWidthFitFactor = state.pageWidthFitFactor }
     }

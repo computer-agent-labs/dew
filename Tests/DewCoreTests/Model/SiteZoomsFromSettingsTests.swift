@@ -1,0 +1,94 @@
+import XCTest
+@testable import DewCore
+
+/// A site's zoom set from Website settings comes off when the setting goes back to 100 % while none of its pages is
+/// open (Chromium remembers a zoom per host); a person's own zoom stays.
+@MainActor
+final class SiteZoomsFromSettingsTests: XCTestCase {
+  private var engine: MockBrowserEngine!
+  private var library: BrowserLibrary!
+  private var ws: Workspace!
+  private var actions: BrowserActions!
+  private var runtime: TabRuntime!
+  private var defaults: UserDefaults!
+  private let level150 = Foundation.log(1.5) / Foundation.log(1.2)
+
+  override func setUp() async throws {
+    engine = MockBrowserEngine(loadDuration: .zero)
+    library = BrowserLibrary()
+    ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    defaults = UserDefaults(suiteName: "zoom-\(UUID())")!
+    let prefs = Preferences(defaults: defaults)
+    actions = BrowserActions(library: library, preferences: prefs)
+    runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)
+  }
+
+  private func open(_ url: String) throws -> MockBrowserHandle {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    return try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+  }
+
+  func testAResetSitesZoomComesOffOnItsNextVisitAndAPersonsZoomStays() throws {
+    let row = PagePreference(host: "example.com")
+    row.zoomFactor = 1.5
+    library.addPagePreference(row)
+    let page = try open("https://www.example.com/a")
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
+    XCTAssertEqual(try XCTUnwrap(runtime.siteZoomsFromSettings.level(for: "www.example.com", profile: .shared)), level150, accuracy: 0.0001,
+                   "recorded for the exact host Chromium keeps it under")
+    XCTAssertEqual(SiteZoomsFromSettings(defaults: defaults).level(for: "WWW.example.com", profile: .shared) ?? 0, level150, accuracy: 0.0001,
+                   "saved, for after a relaunch")
+
+    // Reset while the page is on another site, then back: Chromium gives the page the level it remembers for the host
+    // as it loads (the mock's setZoomLevel stands in for that report).
+    library.removePagePreference(row)
+    page.load(URL(string: "https://other.org/")!)
+    page.setZoomLevel(0)
+    page.load(URL(string: "https://www.example.com/b")!)
+    page.setZoomLevel(level150)
+    XCTAssertEqual(page.state.zoomLevel, 0, accuracy: 0.0001, "the level Dew set is taken back")
+    XCTAssertNil(runtime.siteZoomsFromSettings.level(for: "www.example.com", profile: .shared), "once")
+    page.setZoomLevel(level150)
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001, "a later level there isn't Dew's to take back")
+
+    // Another level than the one Dew set (the last site's, before the new one is read; a person's): left alone.
+    runtime.siteZoomsFromSettings.record(level150, host: "news.example.org", profile: .shared)
+    page.load(URL(string: "https://news.example.org/")!)
+    page.setZoomLevel(1)
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+    XCTAssertNotNil(runtime.siteZoomsFromSettings.level(for: "news.example.org", profile: .shared), "kept until the page shows Dew's level")
+    // The person zoomed it themselves (⌘+ drops the host): Dew's level is never taken back after that.
+    runtime.siteZoomsFromSettings.drop(host: "news.example.org", profile: .shared)
+    page.setZoomLevel(level150)
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001, "a site the person zoomed keeps its level")
+  }
+
+  /// Chromium keeps a zoom per profile: one profile's take-back or ⌘+ leaves another's record; private pages aren't
+  /// kept; the record is bounded and saved only when it changes.
+  func testTheRecordIsPerProfileBoundedAndSavedOnlyOnChange() {
+    let zooms = SiteZoomsFromSettings(defaults: defaults)
+    let work = ProfileKind.isolated(id: "work")
+    zooms.record(level150, host: "example.com", profile: .shared)
+    zooms.record(1, host: "example.com", profile: work)
+    zooms.record(1, host: "example.com", profile: .incognito(id: "tab"))
+    XCTAssertNil(zooms.level(for: "example.com", profile: .incognito(id: "tab")), "a private page's level isn't kept")
+    XCTAssertTrue(zooms.takeBack(host: "example.com", profile: .shared))
+    XCTAssertEqual(zooms.level(for: "example.com", profile: work), 1, "another profile's entry stays")
+    zooms.drop(host: "example.com", profile: .shared)
+    XCTAssertEqual(zooms.level(for: "example.com", profile: work), 1, "a ⌘+ in one profile leaves the other's")
+
+    for i in 0...SiteZoomsFromSettings.limit { zooms.record(level150, host: "site\(i).test", profile: .shared) }
+    XCTAssertNil(zooms.level(for: "example.com", profile: work), "the oldest go past the limit")
+    XCTAssertNil(zooms.level(for: "site0.test", profile: .shared))
+    XCTAssertEqual(zooms.level(for: "site\(SiteZoomsFromSettings.limit).test", profile: .shared), level150)
+    XCTAssertEqual((defaults.array(forKey: SiteZoomsFromSettings.defaultsKey) ?? []).count, SiteZoomsFromSettings.limit)
+
+    defaults.set("unchanged", forKey: SiteZoomsFromSettings.defaultsKey)
+    zooms.record(level150, host: "site\(SiteZoomsFromSettings.limit).test", profile: .shared)
+    zooms.drop(host: "never-recorded.test", profile: .shared)
+    XCTAssertEqual(defaults.string(forKey: SiteZoomsFromSettings.defaultsKey), "unchanged", "nothing changed: nothing written")
+  }
+}

@@ -1753,6 +1753,7 @@ final class UISuites: E2ESuiteProvider {
       addPreferencesTests(s)
       addSavedSiteSettingsTests(s)
       addSiteSettingsDefaultRowTests(s)
+      addSiteZoomResetTests(s)
       // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
       addFedCMTests(s)
 
