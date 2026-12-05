@@ -254,6 +254,7 @@ public final class TabRuntime {
   private var cookieNudgePopups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:] {
     didSet {
+      if popupParents.keys.contains(where: { popupHandles[$0] == nil }) { popupParents = popupParents.filter { popupHandles[$0.key] != nil } }
       guard let onPopupGone else { return }
       // A pop-up or Peek that's no longer one, however it went (a Peek's handle moving to its browser's id stays one).
       for (id, handle) in oldValue where popupHandles[id] == nil && !popupHandles.values.contains(where: { $0 === handle }) {
@@ -261,6 +262,12 @@ public final class TabRuntime {
       }
     }
   }
+  /// The pop-up or Peek that opened a pop-up or Peek (`popups` has only the page under them all): what agents' site checks
+  /// go through, every page between the page and the one acted in (`AgentPopup.openedVia`).
+  private var popupParents: [BrowserID: BrowserID] = [:]
+  /// Pages asked to open another (`willOpen`, every kind): a step that started none needn't look for a pop-up after it
+  /// (`DewCommands.notingOpenedPopups`).
+  public private(set) var windowOpens = 0
   /// Extensions' popup windows shown as popups (`unparented`): their cards take the size they ask for.
   private var unparentedPopups: Set<BrowserID> = [] {
     didSet {
@@ -1646,6 +1653,52 @@ public final class TabRuntime {
   // MARK: Popups (modal)
 
   public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[registeredID(of: popup)].flatMap(findTab) }
+
+  /// A page's pop-up or Peek as agents reach it (`dew tabs`, `--tab popup-<id>`): a page of its own over its opener.
+  @MainActor public struct AgentPopup {
+    /// Its browser's id when listed (`BrowserHandle.id`): what its ref and markers go by, as an extension's
+    /// (`ExtensionDebuggers`).
+    public let id: BrowserID
+    public let handle: any BrowserHandle
+    public let isPeek: Bool
+    public let opener: BrowserTab
+    /// The pop-ups and Peeks between `opener` and this one that opened it, outermost first (a Peek's page's pop-up: the
+    /// Peek): each acts for the next, so agents' site checks go through every one.
+    public let openedVia: [any BrowserHandle]
+
+    init(handle: any BrowserHandle, isPeek: Bool, opener: BrowserTab, openedVia: [any BrowserHandle] = []) {
+      id = handle.id; self.handle = handle; self.isPeek = isPeek; self.opener = opener; self.openedVia = openedVia
+    }
+  }
+
+  /// The pop-ups and Peeks between a pop-up's page and it (`AgentPopup.openedVia`), by its registered id: its parent
+  /// (`popupParents`, else the Peek it shows over), that one's, up to the page.
+  private func openedVia(_ key: BrowserID) -> [any BrowserHandle] {
+    var chain: [any BrowserHandle] = []
+    var seen: Set<BrowserID> = [key]
+    var at = key
+    while let parent = popupParents[at] ?? peekPopups[at].map(\.peek), seen.insert(parent).inserted, let handle = popupHandles[parent] {
+      chain.insert(handle, at: 0)
+      at = parent
+    }
+    return chain
+  }
+
+  /// The pop-ups and Peeks over `tab` an agent may reach: its Peeks, then its pop-ups (a Peek's own among them), each in
+  /// the order Chromium made them. Never an extension's own window shown as one (`unparentedPopups`): an extension's pages
+  /// aren't an agent's.
+  public func agentPopups(of tab: BrowserTab) -> [AgentPopup] {
+    popups.filter { $0.value == tab.id && !unparentedPopups.contains($0.key) }
+      .compactMap { id, _ in popupHandles[id].map { AgentPopup(handle: $0, isPeek: peeks.contains(id), opener: tab, openedVia: openedVia(id)) } }
+      .sorted { ($0.isPeek ? 0 : 1, $0.id.rawValue) < ($1.isPeek ? 0 : 1, $1.id.rawValue) }
+  }
+
+  /// The pop-up or Peek whose browser is `id` (its id now, or the one it was registered under), as `agentPopups` lists it.
+  public func agentPopup(_ id: BrowserID) -> AgentPopup? {
+    guard let key = popupHandles[id] != nil ? id : popupHandles.first(where: { $0.value.id == id })?.key,
+          let handle = popupHandles[key], !unparentedPopups.contains(key), let opener = popups[key].flatMap(findTab) else { return nil }
+    return AgentPopup(handle: handle, isPeek: peeks.contains(key), opener: opener, openedVia: openedVia(key))
+  }
 
   /// The size an extension's popup window asked for (`chrome.windows.create` / `update`), nil for other popups: its card
   /// takes it. Observable (the source page's `TabLiveState.popupContentSizes`).
@@ -3640,6 +3693,7 @@ public final class TabRuntime {
       spareBrowser?.preloadTainted = true
       return .block
     }
+    windowOpens &+= 1
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
@@ -3732,6 +3786,7 @@ public final class TabRuntime {
       // in, its page reloaded, or, signed in on another site, its page goes there.
       followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
+      if self.tab(for: browser) == nil, popups[registeredID(of: browser)] != nil { popupParents[child.id] = registeredID(of: browser) }
       openingPeeks.insert(registeredID(of: child))
       // ⌘⌥-click (a favorite's or a pinned page's own Peeks come as `.newForegroundTab`).
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
@@ -3743,6 +3798,8 @@ public final class TabRuntime {
       popups[child.id] = source.id
       cookieNudgePopups[child.id] = source.id
       popupHandles[child.id] = child
+      // Opened by a pop-up or Peek (not the page itself): kept, for the chain agents' checks go through.
+      if self.tab(for: browser) == nil, popups[registeredID(of: browser)] != nil { popupParents[child.id] = registeredID(of: browser) }
       if let width = features.width, width > 0 { source.liveState.popupRequestedWidths[child.id] = CGFloat(width) }
       child.delegate = delegateProxy
       // A Peek's page's pop-up (or one of its pop-ups' own) shows above that Peek; the page keeps its link to the Peek.

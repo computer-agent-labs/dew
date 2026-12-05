@@ -220,6 +220,14 @@ final class PageMarkerSpace {
   private(set) var agentEdgeEnds: [UUID: CGFloat] = [:]
   /// Where an agent's parts at the page's top left end (x in the page's overlay), by page.
   private(set) var agentPageEnds: [UUID: CGFloat] = [:]
+  /// Where an agent's marker on a Peek or pop-up ends, by its browser (`AgentPopupMarker`): x in the view over the card
+  /// that both markers share (they're the same size, over the same card), on the card's edge or at its top left.
+  private(set) var popupAgentEnds: [BrowserID: PopupAgentEnd] = [:]
+
+  struct PopupAgentEnd: Equatable {
+    var x: CGFloat
+    var onEdge: Bool
+  }
 
   func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID) {
     if titleGaps[tabID] != gap { titleGaps[tabID] = gap }
@@ -231,5 +239,9 @@ final class PageMarkerSpace {
 
   func setAgentPageEnd(_ x: CGFloat?, for tabID: UUID) {
     if agentPageEnds[tabID] != x { agentPageEnds[tabID] = x }
+  }
+
+  func setPopupAgentEnd(_ end: PopupAgentEnd?, for browser: BrowserID) {
+    if popupAgentEnds[browser] != end { popupAgentEnds[browser] = end }
   }
 }

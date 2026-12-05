@@ -1495,6 +1495,7 @@ final class UISuites: E2ESuiteProvider {
       // The agent's pointer, and the person taking a page over (UIAgentCursorTests.swift), and what agents point out
       // (UIAgentPointTests.swift)
       addAgentCursorTests(s)
+      addAgentPopupTests(s)
       addAgentPointTests(s)
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)

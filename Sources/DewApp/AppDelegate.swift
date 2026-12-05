@@ -1770,7 +1770,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ExtensionDebuggers.shared.connect(app.engine.extensions) { [weak app] browser in app?.runtime.tab(forBrowser: browser)?.id }
     // A page Chrome made (an extension's `chrome.tabs.create`) reaches Dew once Chrome's window is known, after the
     // extension may already have attached to it: its session finds the page then.
-    app.runtime.onBrowserRegistered = { tab, handle in ExtensionDebuggers.shared.browserRegistered(handle.id, tab: tab.id) }
+    app.runtime.onBrowserRegistered = { tab, handle in
+      ExtensionDebuggers.shared.browserRegistered(handle.id, tab: tab.id)
+      AgentPresence.shared.browserRegistered(handle.id, tab: tab.id)
+    }
     extensions.personOpenedExtension = { [weak pages = app.services.extensionPagesAfterTour] id in pages?.personOpened(id) ?? false }
     // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
     // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.

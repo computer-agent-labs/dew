@@ -403,6 +403,8 @@ final class ExtensionPageMarkers: NSView {
     var titleGap: ClosedRange<CGFloat>?
     var agentEdgeEnd: CGFloat?
     var agentPageEnd: CGFloat?
+    /// A pop-up's or Peek's agent marker (`AgentPopupMarker`): where it ends, on the edge or at the top left.
+    var popupAgent: PageMarkerSpace.PopupAgentEnd?
     var look = MarkerLook()
   }
 
@@ -453,6 +455,7 @@ final class ExtensionPageMarkers: NSView {
       }
       s.agentPageEnd = space.agentPageEnds[tab.id]
     }
+    if case .browser(let handle) = page { s.popupAgent = PageMarkerSpace.shared.popupAgentEnds[handle.id] }
     s.look = MarkerLook(app.palette)
     return s
   }
@@ -484,7 +487,8 @@ final class ExtensionPageMarkers: NSView {
       edge = nil
     case .edge:
       edge = ExtensionMarkerRoom.place(shown.marks, card: pageRect, band: pageRect.minY,
-                                       titleGap: freeAbove ?? (pageRect.minX...pageRect.maxX), agentEnd: nil)
+                                       titleGap: freeAbove ?? (pageRect.minX...pageRect.maxX),
+                                       agentEnd: shown.popupAgent.flatMap { $0.onEdge ? $0.x : nil })
       dense = edge != nil
     }
     var kept: [String: ExtensionMarkerLabel] = [:]
@@ -521,7 +525,7 @@ final class ExtensionPageMarkers: NSView {
     // 10 pt in from the page's left (after an agent's marker there), 10 below its top, 8 apart; a name that doesn't fit
     // goes.
     let area = placement == .edge ? pageRect : CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
-    var x = area.minX + (shown.agentPageEnd.map { $0 + 8 } ?? 10)
+    var x = shown.popupAgent.flatMap { $0.onEdge ? nil : $0.x + 8 } ?? area.minX + (shown.agentPageEnd.map { $0 + 8 } ?? 10)
     let y = area.minY + 10
     for mark in shown.marks {
       guard let view = labels["page.\(mark.extensionID)"] else { continue }

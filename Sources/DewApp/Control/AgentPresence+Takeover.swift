@@ -120,6 +120,8 @@ extension AgentPresence {
       endWaits(on: tabID, .handedBack)
       // Its marker goes as after any command, unless one is running.
       if let mark = marks[tabID], mark.running == 0 { removeMarkLater(tabID) }
+      // Its pop-ups' markers, held while it was paused.
+      for (browser, opener) in popupOpeners where opener == tabID && popupMarks[browser]?.running == 0 { removePopupMarkLater(browser) }
     }
   }
 

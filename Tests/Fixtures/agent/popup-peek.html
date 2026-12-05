@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Delivery terms</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;padding:24px} button{font-size:15px;padding:6px 12px}</style>
+<h1>Delivery terms</h1>
+<p id="terms">Orders ship in two days.</p>
+<p><button id="signin">Pay with Example ID</button></p>
+<script>
+// The other site of the fixture server: a pop-up a page in a Peek opens acts for that page too.
+document.getElementById('signin').addEventListener('click', () => {
+  const u = new URL('/agent/popup-signin.html', location.href);
+  u.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  window.open(u.href, '_blank', 'width=420,height=520');
+});
+</script>

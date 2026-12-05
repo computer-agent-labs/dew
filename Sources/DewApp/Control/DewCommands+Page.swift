@@ -25,7 +25,7 @@ extension DewCommands {
 
   func javaScript(_ args: DewArguments) async throws -> Output {
     guard let script = args.rest(from: 0), !script.isEmpty else { throw Failure("usage: dew js <script>  (or: echo 'script' | dew js -)", code: 2) }
-    let page = try tab(args[option: "tab"])
+    let page = try tab(args[option: "tab"], popups: true)
     try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     // A script can change the page as much as a click: it waits for a page the person has, as input does.
@@ -33,7 +33,8 @@ extension DewCommands {
     // They may have taken it to another site meanwhile.
     if waited != nil { try await requireAgentAccess(to: page) }
     let browser = try await browser(page)
-    return Self.noting(waited: waited, try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
+    let before = popupsBefore(page)
+    let output = Self.noting(waited: waited, try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
       let result: Any?
       do {
         result = try await evaluate(browser, script)
@@ -46,6 +47,9 @@ extension DewCommands {
       default: return Output(Self.json(result!), data: result!)
       }
     })
+    // A script's result is its own data (not an object of Dew's): an opened pop-up is said in the text only.
+    let noted = await notingOpenedPopups(Output(output.text, data: [:]), on: page, before: before)
+    return noted.text == output.text ? output : Output(noted.text, data: output.data)
   }
 
   /// What can be clicked or typed into (on screen, or everywhere with `all`), with the refs `dew snapshot` gives them:
@@ -109,7 +113,7 @@ extension DewCommands {
   }
 
   func elements(_ args: DewArguments) async throws -> Output {
-    let page = try tab(args[option: "tab"])
+    let page = try tab(args[option: "tab"], popups: true)
     if var warning = try readErrorCard(page) {
       if var data = warning.data as? [String: Any] { data["elements"] = [Any](); warning.data = data }
       return warning
@@ -156,7 +160,7 @@ extension DewCommands {
   /// page being captured is treated as visible, with or without a window, so it stays on while the page is being
   /// driven (`awakeFor`). `setVisible` doesn't do it (tried, 2026-10-31): a page with no window stays hidden.
   func wake(_ summary: TabSummary, _ browser: any BrowserHandle) async throws {
-    if awakePages[summary.id] != nil { stayAwake(summary) }
+    if awakePages[Self.awakeKey(summary)] != nil { stayAwake(summary) }
     guard try await evaluate(browser, "document.hidden") as? Bool == true else { return }
     _ = try await browser.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": true])
     stayAwake(summary)
@@ -169,14 +173,18 @@ extension DewCommands {
     }
   }
 
+  /// A page's key in `awakePages`: its id, or a pop-up's ref (it has a browser of its own to wake).
+  static func awakeKey(_ summary: TabSummary) -> String { summary.popup?.ref ?? summary.id.uuidString }
+
   /// (Re)starts the time until `wake` is undone. By the page's id: nothing here should keep a closed page's browser.
   private func stayAwake(_ summary: TabSummary) {
-    awakePages[summary.id]?.cancel()
-    awakePages[summary.id] = Task { @MainActor [weak self] in
+    let key = Self.awakeKey(summary)
+    awakePages[key]?.cancel()
+    awakePages[key] = Task { @MainActor [weak self] in
       try? await Task.sleep(for: Self.awakeFor)
       guard !Task.isCancelled, let self else { return }
-      awakePages[summary.id] = nil
-      guard let tab = try? browserTab(summary), let browser = try? app.runtime.browser(for: tab) else { return }
+      awakePages[key] = nil
+      guard let browser = liveBrowser(summary) else { return }
       _ = try? await browser.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": false])
     }
   }
@@ -457,16 +465,18 @@ extension DewCommands {
   /// refused never starts one; whatever fails after that ends it. First, a page the person has taken over is waited for
   /// (`waitForPerson`), and while the input runs the page is watched for their use (`acting`).
   func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
-    let page = try tab(args[option: "tab"])
+    let page = try tab(args[option: "tab"], popups: true)
     try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)
     // The person may have taken the page to another site meanwhile.
     if waited != nil { try await requireAgentAccess(to: page) }
     let browser = try await browser(page)
-    return Self.noting(waited: waited, try await acting(on: page, browser) {
+    let before = popupsBefore(page)
+    let output = Self.noting(waited: waited, try await acting(on: page, browser) {
       try await sendInput(args, page, browser, send)
     })
+    return await notingOpenedPopups(output, on: page, before: before)
   }
 
   private func sendInput(_ args: DewArguments, _ page: TabSummary, _ browser: any BrowserHandle,
@@ -997,7 +1007,7 @@ extension DewCommands {
   }
 
   func scroll(_ args: DewArguments) async throws -> Output {
-    let page = try tab(args[option: "tab"])
+    let page = try tab(args[option: "tab"], popups: true)
     try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)

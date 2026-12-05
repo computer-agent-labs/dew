@@ -561,8 +561,9 @@ final class AgentMarkerLabel: NSView {
 
   private var fontSize: CGFloat { dense ? 11 : 11.5 }
 
+  /// `anchor`: its page in anchors when that isn't `tabID`'s (a pop-up's or Peek's, `popup-<id>`: `AgentPopupMarker`).
   init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: MarkerLook,
-       dense: Bool = false) {
+       dense: Bool = false, anchor: String? = nil) {
     self.app = app
     self.tabID = tabID
     self.mark = mark
@@ -595,14 +596,15 @@ final class AgentMarkerLabel: NSView {
     }
     stop.action = { [weak self] in if let self { AgentPresence.shared.stop(self.mark.key) } }
     stop.setAccessibilityIdentifier("agent.marker.stop")
-    ViewAnchors.tag(stop, "agent.marker.stop.\(tabID.uuidString)")
+    let anchor = anchor ?? tabID.uuidString
+    ViewAnchors.tag(stop, "agent.marker.stop.\(anchor)")
     resume.action = { [weak self] in if let self { AgentPresence.shared.resumePage(self.tabID) } }
     resume.setAccessibilityIdentifier("agent.marker.resume")
-    ViewAnchors.tag(resume, "agent.marker.resume.\(tabID.uuidString)")
+    ViewAnchors.tag(resume, "agent.marker.resume.\(anchor)")
     addSubview(stop)
     addSubview(resume)
     setAccessibilityIdentifier("agent.marker")
-    ViewAnchors.tag(self, "agent.marker.\(tabID.uuidString)")
+    ViewAnchors.tag(self, "agent.marker.\(anchor)")
     name.stringValue = mark.label
     resume.label.textColor = colour
   }

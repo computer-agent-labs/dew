@@ -74,6 +74,13 @@ final class AgentPresence {
   }
 
   var marks: [UUID: PageMark] = [:]
+  /// Pop-ups and Peeks an agent is acting on (`--tab popup-<id>`), by their browser, as `marks` has pages: no tab has
+  /// them. Their marker is on the pop-up's card (`AgentPopupMarker`); a pop-up kept as a page takes its mark there
+  /// (`browserRegistered`).
+  var popupMarks: [BrowserID: PageMark] = [:]
+  /// Each marked pop-up's opener: the person taking that page over pauses the agent there too (`waitForPerson` goes by
+  /// it), and the pop-up's marker says so.
+  @ObservationIgnored var popupOpeners: [BrowserID: UUID] = [:]
   private(set) var agents: [AgentCallerKey: Agent] = [:]
   private(set) var stopped: Set<AgentCallerKey> = []
   private(set) var questions: [UUID: Question] = [:]
@@ -214,8 +221,21 @@ final class AgentPresence {
     marks[tabID] = mark
   }
 
+  /// The command acts in this pop-up or Peek: its marker shows on the pop-up's card until the command ends (and `linger`
+  /// after).
+  func touched(popup browser: BrowserID, opener: UUID?, by key: AgentCallerKey, label: String, colour: AgentColour?) {
+    if let opener { popupOpeners[browser] = opener }
+    var mark = popupMarks[browser] ?? PageMark(key: key, label: label, colour: colour, running: 0)
+    mark.key = key
+    mark.label = label
+    mark.colour = colour
+    mark.running += 1
+    popupMarks[browser] = mark
+  }
+
   /// A command ended: its pages' markers go `linger` later unless another command takes them up.
-  func finished(_ key: AgentCallerKey, id: UUID, pages: [UUID]) {
+  func finished(_ key: AgentCallerKey, id: UUID, pages: [UUID], popups: [BrowserID] = []) {
+    for browser in popups { released(popup: browser) }
     stoppers[key]?[id] = nil
     if var agent = agents[key] {
       agent.running = max(0, agent.running - 1)
@@ -233,6 +253,41 @@ final class AgentPresence {
     mark.running = max(0, mark.running - 1)
     marks[tabID] = mark
     guard mark.running == 0 else { return }
+    removeMarkLater(tabID)
+  }
+
+  /// `released` for a pop-up's marker.
+  func released(popup browser: BrowserID) {
+    guard var mark = popupMarks[browser] else { return }
+    mark.running = max(0, mark.running - 1)
+    popupMarks[browser] = mark
+    guard mark.running == 0 else { return }
+    removePopupMarkLater(browser)
+  }
+
+  /// The pop-up's marker goes `linger` from now, unless a command takes it up meanwhile or its page is paused (the
+  /// marker says so, with Resume agent: `handedBack` starts this again).
+  func removePopupMarkLater(_ browser: BrowserID) {
+    popupMarks[browser]?.until = Date().addingTimeInterval(Self.linger)
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(Self.linger))
+      guard let self, let mark = self.popupMarks[browser], mark.running == 0, let due = mark.until, due <= Date(),
+            self.popupOpeners[browser].flatMap({ self.pauses[$0] }) == nil else { return }
+      self.popupMarks[browser] = nil
+      self.popupOpeners[browser] = nil
+    }
+  }
+
+  /// A pop-up or Peek became page `tabID` (Keep as page, Pop out, Send to side: the same browser): its marker goes with
+  /// it, as an extension's does (`ExtensionDebuggers.browserRegistered`).
+  /// A command still running there keeps counting down the pop-up's mark (`caller.touchedPopups`), which is gone: the
+  /// page takes it as lingering, never with that count, so nothing is left running on it.
+  func browserRegistered(_ browser: BrowserID, tab tabID: UUID) {
+    popupOpeners[browser] = nil
+    guard var mark = popupMarks.removeValue(forKey: browser) else { return }
+    guard marks[tabID] == nil else { return }
+    mark.running = 0
+    marks[tabID] = mark
     removeMarkLater(tabID)
   }
 
@@ -258,7 +313,7 @@ final class AgentPresence {
   func withMarkersHidden<T>(_ body: () async throws -> T) async rethrows -> T {
     markersHidden += 1
     defer { markersHidden -= 1 }
-    if !marks.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+    if !marks.isEmpty || !popupMarks.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
     return try await body()
   }
 
@@ -278,6 +333,7 @@ final class AgentPresence {
     for k in keys { for stop in (stoppers[k] ?? [:]).values { stop() } }
     for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
     for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil; cursors[tabID] = nil }
+    for (browser, mark) in popupMarks where keys.contains(mark.key) { popupMarks[browser] = nil; popupOpeners[browser] = nil }
     changePointings { $0.ended(keys) }
     UIPointPlayer.shared.clear(keys)
     stopTakeovers(of: keys, .stopped)

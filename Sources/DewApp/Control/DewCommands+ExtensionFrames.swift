@@ -36,6 +36,8 @@ extension DewCommands {
   @MainActor final class PageSites: Sendable {
     nonisolated init() {}
     var sites: [UUID: String?] = [:]
+    /// The same for pop-ups and Peeks (`--tab popup-<id>`), by their browser: no tab has them.
+    var popupSites: [BrowserID: String?] = [:]
     /// Extensions whose frame the person allowed in this request, when Dew asked (`askForExtension`): an "Allow once" is
     /// for this command, and nothing else records it.
     var extensions: Set<String> = []
@@ -44,13 +46,20 @@ extension DewCommands {
 
   /// Notes the site a page was allowed on, for its later checks.
   func notePageSite(_ summary: TabSummary, _ site: String?) {
+    if let popup = summary.popup {
+      Self.pageSites?.popupSites[popup.browser] = .some(site)
+      return
+    }
     Self.pageSites?.sites[summary.id] = .some(site)
   }
 
-  /// The site the page in `browser` was allowed on in this request, if it was checked (`notePageSite`).
+  /// The site the page in `browser` was allowed on in this request, if it was checked (`notePageSite`): a page's, or a
+  /// pop-up's or Peek's by its browser.
   func allowedPageSite(_ browser: any BrowserHandle) -> String?? {
-    guard let sites = Self.pageSites, let tab = (try? app)?.runtime.tab(for: browser) else { return nil }
-    return sites.sites[tab.id]
+    guard let sites = Self.pageSites, let app = try? app else { return nil }
+    if let tab = app.runtime.tab(for: browser) { return sites.sites[tab.id] }
+    guard let popup = app.runtime.agentPopup(browser.id) else { return nil }
+    return sites.popupSites[popup.id]
   }
 
   /// The page in `browser`, checked by a command that asked about its site: what `ExtensionFrames.page` says of it now.

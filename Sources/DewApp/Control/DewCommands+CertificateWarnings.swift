@@ -105,7 +105,10 @@ extension DewCommands {
 extension DewCommands {
   /// The card `summary`'s page shows, if any.
   func errorCard(on summary: TabSummary) -> AgentErrorCard? {
-    guard let app = try? app, let tab = app.library.tab(withID: summary.id) else { return nil }
+    guard let app = try? app else { return nil }
+    // A pop-up's own (`--tab popup-<id>`), never its opener's.
+    if let popup = summary.popup { return app.runtime.agentPopup(popup.browser).flatMap { app.runtime.errorCard(shownBy: $0.handle) } }
+    guard let tab = app.library.tab(withID: summary.id) else { return nil }
     return app.runtime.errorCard(on: tab)
   }
 

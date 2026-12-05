@@ -14,8 +14,21 @@ extension DewCommands {
   /// while the person is asked (a redirect, another command's `navigate`): its site is read again after, and asked
   /// about again when it changed, so the command never runs on a site nobody allowed. Returns the site allowed (nil
   /// when nothing was asked).
+  /// A pop-up or Peek (`--tab popup-<id>`) needs its opener's site too: it acts for its opener (`window.opener`,
+  /// `postMessage`), so a page nobody allowed isn't reached through its pop-up. Then its own, by its address now.
   @discardableResult
   func requireAgentAccess(to summary: TabSummary, for kind: AgentGrant.Kind = .control) async throws -> String? {
+    if let popup = summary.popup {
+      try await requireAgentAccess(to: summary.opener, for: kind)
+      // The opener's check noted its site under the page: the pop-up's own is what its input and scripts are held to.
+      // Then every pop-up or Peek between them (a Peek's page's pop-up acts for the Peek's site too).
+      if isAsking {
+        for id in popup.via {
+          guard let between = (try? app)?.runtime.agentPopup(id)?.handle else { continue }
+          try await requireAgentAccess(toSite: await popupSite(between), for: kind)
+        }
+      }
+    }
     // Not asking (dev copies, test runs): only a password manager's own pages ask, by the page's address alone. The
     // page's site now is what its input and scripts are held to (`notePageSite`).
     try refusePageForOutsideAgent(pageSiteNow(summary))
@@ -46,7 +59,7 @@ extension DewCommands {
   /// The site a page shows now (`AgentSite.site`). A blank page a site opened (`window.open()`, `about:srcdoc`) shares
   /// that site's origin and can reach its opener, so it's asked about as that site.
   func currentSite(of summary: TabSummary) async -> String? {
-    let browser = (try? browserTab(summary)).flatMap { tab in (try? app)?.runtime.browser(for: tab) }
+    let browser = liveBrowser(summary)
     let url = browser?.state.url ?? summary.url
     if let site = AgentSite.site(of: url) { return site }
     // With its dialog open a page answers nothing; the command won't start then anyway (`answering`).
@@ -82,8 +95,15 @@ extension DewCommands {
 
   /// A page's site by its address now (no probe of a blank page's origin).
   func pageSiteNow(_ summary: TabSummary) -> String? {
-    let browser = (try? browserTab(summary)).flatMap { tab in (try? app)?.runtime.browser(for: tab) }
-    return AgentSite.site(of: browser?.state.url ?? summary.url)
+    AgentSite.site(of: liveBrowser(summary)?.state.url ?? summary.url)
+  }
+
+  /// The browser showing `summary` now, without loading it: a pop-up's own (`--tab popup-<id>`), else the page's. Nil for
+  /// a pop-up that closed: nothing is asked about it, and the command fails at `browser(_:)`.
+  func liveBrowser(_ summary: TabSummary) -> (any BrowserHandle)? {
+    guard let app = try? app else { return nil }
+    if let popup = summary.popup { return app.runtime.agentPopup(popup.browser)?.handle }
+    return (try? browserTab(summary)).flatMap { app.runtime.browser(for: $0) }
   }
 
   /// A file on this Mac or extension management, for an outside agent: refused before anything is asked or an old answer

@@ -252,7 +252,8 @@ final class DewCommands {
   }
 
   /// Pages kept awake for input, and what will let them sleep (`wake`).
-  var awakePages: [UUID: Task<Void, Never>] = [:]
+  /// By page id, or a pop-up's ref (`TabSummary.Popup.ref`).
+  var awakePages: [String: Task<Void, Never>] = [:]
 
   /// The refs given so far, in every page (`DewRefBook`): one count for the app, so a ref from one page is stale in any
   /// other. And each page's last `dew snapshot` for `--diff`, by the page's id.
@@ -264,6 +265,10 @@ final class DewCommands {
   /// Per agent and per run (each Dew Agent chat is a run of its own, `AgentIdentity.dewAgent(chat:)`): one chat's look doesn't
   /// move another's baseline.
   static func snapshotKey(_ page: UUID) -> String { page.uuidString + "|" + (caller?.key ?? "") + "|" + (caller?.run ?? "") }
+  /// A pop-up's (`--tab popup-<id>`) apart from its opener's, still starting with the opener's id (closed pages' go).
+  static func snapshotKey(_ page: TabSummary) -> String {
+    snapshotKey(page.id) + (page.popup.map { "|" + $0.ref } ?? "")
+  }
   /// Pages whose engine didn't answer for their frames in time: until when `snapshot` doesn't ask it again, for which
   /// document (a navigation asks again).
   var engineFramesQuietUntil: [UUID: (until: Date, document: String)] = [:]
@@ -462,10 +467,60 @@ final class DewCommands {
   /// In an agent session, "active", "main", "side" and numbers are the session's pages. An agent's command that changes
   /// one of the person's pages gets its copy in the agent's chat in Agents instead (`ownCopy`; `at`: the address it
   /// loads there, `navigate --tab`). The page gets the agent marker (`touchPage`).
-  func tab(_ ref: String?, at address: URL? = nil) throws -> TabSummary {
-    let summary = try ownCopy(of: resolveTab(ref), at: address)
+  /// `popup-<id>` names a pop-up or Peek over a page (`dew tabs` lists them under it): only for a command that says it
+  /// works in one (`popups`), which then reaches its browser (`browser(_:)`); it's the opener's otherwise for its thread,
+  /// session and the person taking over.
+  func tab(_ ref: String?, at address: URL? = nil, popups: Bool = false) throws -> TabSummary {
+    let summary = try ownCopy(of: resolvePage(ref, popups: popups), at: address)
     try touchPage(summary)
     return summary
+  }
+
+  /// `resolveTab`, and `popup-<id>` refs.
+  private func resolvePage(_ ref: String?, popups: Bool) throws -> TabSummary {
+    guard let ref, let id = TabSummary.Popup.browser(inRef: ref) else { return try resolveTab(ref) }
+    let app = try app
+    guard let popup = app.runtime.agentPopup(id) else {
+      // Kept as a page (Keep as page, Pop out, Send to side): the same browser is a page's now, and its ref goes there.
+      if let tab = app.runtime.tab(forBrowser: id) {
+        let page = try resolveTab(tab.id.uuidString)
+        Self.notice?("\(ref) is a page now (\(Self.shortID(page.id))): it was kept as a page")
+        return page
+      }
+      let opener = PopupOpeners.shared.opener(of: id).flatMap { app.tab($0) }
+      throw Failure("\(ref) is closed" + (opener.map { "; its page is \(Self.shortID($0.id))" } ?? "") + " (dew tabs lists the pages and their pop-ups)")
+    }
+    // The opener as this caller may name it: a session's, a thread's or a worker's own page, never another's.
+    let opener = try resolveTab(popup.opener.id.uuidString)
+    // Only once it's this caller's to name: a closed one's answer names its page.
+    PopupOpeners.shared.note(id, opener: popup.opener.id)
+    let named = "\(ref) is a \(popup.isPeek ? "Peek" : "pop-up") over page \(Self.shortID(opener.id))"
+    guard popups else {
+      throw Failure("\(named), not a page of the sidebar: this command works on pages (snapshot, text, click, type and the other page "
+                    + "commands work in it)", code: 2)
+    }
+    if HiddenFromAgents.hides(popup.handle.state.url) {
+      throw Failure(HiddenFromAgents.refusal("dew can't read or act in that \(popup.isPeek ? "Peek" : "pop-up")"), code: HiddenFromAgents.code)
+    }
+    var page = opener
+    page.popup = TabSummary.Popup(browser: popup.id, isPeek: popup.isPeek, openerURL: opener.url, openerTitle: opener.title,
+                                  via: popup.openedVia.map(\.id))
+    page.url = popup.handle.state.url
+    page.title = popup.handle.state.title
+    page.overriddenTitle = nil
+    page.isFreshNewPage = false
+    return page
+  }
+
+  /// Each pop-up's opener as `dew` last named it: a pop-up that closed is answered with its page.
+  @MainActor final class PopupOpeners {
+    static let shared = PopupOpeners()
+    private var openers: [BrowserID: UUID] = [:]
+    func note(_ popup: BrowserID, opener: UUID) {
+      if openers.count > 200 { openers = [:] }
+      openers[popup] = opener
+    }
+    func opener(of popup: BrowserID) -> UUID? { openers[popup] }
   }
 
   private func resolveTab(_ ref: String?) throws -> TabSummary {
@@ -525,6 +580,16 @@ final class DewCommands {
     let app = try app
     let tab = try browserTab(summary)
     try requireNotHidden(tab)
+    if let popup = summary.popup {
+      // A pop-up's own browser: it's always loaded while it shows.
+      guard let handle = app.runtime.agentPopup(popup.browser)?.handle else { throw Failure("\(popup.ref) is closed; its page is \(Self.shortID(summary.id))") }
+      // Where it is now (a site question may have waited): never one of Dew's hidden pages.
+      if HiddenFromAgents.hides(handle.state.url) {
+        throw Failure(HiddenFromAgents.refusal("dew can't read or act in that \(popup.kind)"), code: HiddenFromAgents.code)
+      }
+      if !underErrorCard { try refuseUnderErrorCard(handle) }
+      return handle
+    }
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
     if !wasLoaded {
       _ = try await waitForLoad(summary, timeout: 30)
@@ -588,13 +653,15 @@ final class DewCommands {
   }
 
   func navigationMark(_ summary: TabSummary) throws -> NavigationMark {
-    NavigationMark(url: try app.runtime.browser(for: browserTab(summary))?.state.url)
+    if summary.popup != nil { return NavigationMark(url: liveBrowser(summary)?.state.url) }
+    return NavigationMark(url: try app.runtime.browser(for: browserTab(summary))?.state.url)
   }
 
   /// Waits until the page is done loading (or `timeout`), loading it first if it isn't. With `mark`, until the navigation
   /// after it is done. One that doesn't begin within 3 s (a same-page link, a download, no response) leaves the page as it
   /// is, and the wait ends there.
   func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil) async throws -> TabSummary {
+    if let popup = summary.popup { return try await waitForPopupLoad(summary, popup, timeout: timeout, since: mark) }
     let app = try app
     let tab = try browserTab(summary)
     try requireNotHidden(tab)
@@ -620,6 +687,30 @@ final class DewCommands {
     // A limit under those 3 s: nothing began, so nothing is loading.
     if !began { return app.tab(summary.id) ?? summary }
     throw Failure("the page was still loading after \(timeout.formatted()) s", code: 6)
+  }
+
+  /// `waitForLoad` for a pop-up or Peek (`--tab popup-<id>`): its own browser, always loaded while it shows. One that
+  /// closes meanwhile (a sign-in done) ends the wait with its page.
+  private func waitForPopupLoad(_ summary: TabSummary, _ popup: TabSummary.Popup, timeout: TimeInterval,
+                                since mark: NavigationMark?) async throws -> TabSummary {
+    let app = try app
+    let refreshed = { [self] () throws -> TabSummary in
+      guard app.runtime.agentPopup(popup.browser) != nil else { return summary.opener }
+      return try tab(popup.ref, popups: true)
+    }
+    if mark == nil { try? await Task.sleep(for: .milliseconds(150)) }
+    var began = mark == nil
+    let started = Date()
+    while Date().timeIntervalSince(started) < timeout {
+      try Task.checkCancellation()
+      guard let state = app.runtime.agentPopup(popup.browser)?.handle.state else { return summary.opener }
+      if let mark, !began { began = state.isLoading || state.url != mark.url }
+      if began, !state.isLoading, state.url != nil { return try refreshed() }
+      if !began, Date().timeIntervalSince(started) > 3 { return try refreshed() }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    if !began { return try refreshed() }
+    throw Failure("the \(popup.kind) was still loading after \(timeout.formatted()) s", code: 6)
   }
 
   /// Page input's `--wait`: asked for before the input is sent, so a bad `--timeout` stops it and the wait knows the page
@@ -656,6 +747,7 @@ final class DewCommands {
       usage: dew [--json] <command> [arguments]       (dew <command> --help for one command)
 
       Pages are "active" (default), "main", "side", a number from `dew tabs`, or an id (its first 4 characters will do).
+      A pop-up or Peek over a page is popup-<id> (`dew tabs` lists them under their page), for the page commands.
       Workspaces are a number from `dew workspaces`, a title, or an id. Every command takes --max-chars n and --offset n
       for part of its output.
       \(AppExtras.commandLine?.helpLine.map { $0 + "\n" } ?? "")
@@ -698,7 +790,7 @@ extension DewCommands {
     Command(name: "wait", usage: "wait [--tab <page>] [--settled] [--timeout s]",
             summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that. --settled: until it's quiet too (no requests, the DOM still, a frame drawn; 10 s by default).") { dew, args in
       if args.has("settled") { return try await dew.waitSettled(args) }
-      let page = try await dew.waitForLoad(dew.tab(args[option: "tab"]), timeout: dew.timeout(args))
+      let page = try await dew.waitForLoad(dew.tab(args[option: "tab"], popups: true), timeout: dew.timeout(args))
       let loaded = Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
       return dew.notingErrorCard(page, loaded) ?? loaded
     },
@@ -1061,7 +1153,7 @@ extension DewCommands {
         guard let t = app.tab(page.id) else { continue }
         let (row, entry) = tabRow(t, number: i + 1, app: app)
         rows.append(row)
-        data.append(entry)
+        data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
       }
       return rows.isEmpty ? Output("no pages", data: data) : Output(Self.table(rows), data: data)
     }
@@ -1074,11 +1166,21 @@ extension DewCommands {
       for (i, t) in try listedTabs(in: w.id).enumerated() {
         let (row, entry) = tabRow(t, number: numbered ? i + 1 : nil, app: app)
         rows.append(row)
-        data.append(entry)
+        data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
       }
     }
     if rows.isEmpty { return Output("no pages", data: data) }
     return Output(Self.table(rows), data: data)
+  }
+
+  /// A page's `dew tabs` entry with its pop-ups and Peeks (`popups` in its data), their rows added under its own.
+  private func withPopupRows(_ entry: [String: Any], over t: TabSummary, rows: inout [[String]], app: AppState) -> [String: Any] {
+    let popups = popupRows(over: t, app: app)
+    guard !popups.isEmpty else { return entry }
+    rows.append(contentsOf: popups.map(\.row))
+    var entry = entry
+    entry["popups"] = popups.map(\.data)
+    return entry
   }
 
   func tabInfo(_ args: DewArguments) throws -> Output {
@@ -1209,24 +1311,37 @@ extension DewCommands {
       // An agent naming one of the person's pages: a page of its own at the address, in its chat in Agents (`ownCopy`). A
       // javascript: address runs in a copy of the page that's there.
       let script = url.scheme?.lowercased() == "javascript"
-      summary = try tab(args[option: "tab"], at: script ? nil : url)
+      summary = try tab(args[option: "tab"], at: script ? nil : url, popups: true)
+      // A pop-up's own browser loads it as given (not through the page's navigation, which maps Dew's own pages and
+      // checks threads): a web address, about: or a javascript: one only.
+      if summary.popup != nil, !["http", "https", "about", "javascript"].contains(url.scheme?.lowercased() ?? "") {
+        throw Failure("a \(summary.popup?.kind ?? "pop-up") goes only to web addresses: \(url.absoluteString) isn't one", code: 2)
+      }
       waited = try await waitForPerson(summary)
-      // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere).
+      // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere). As
+      // on a page, nothing else about a navigation is asked: what reads or acts on the page it lands on asks then.
       if script { try await requireAgentAccess(to: summary) }
       mark = try navigationMark(summary)
-      if DewCaller.current?.copied?.opensAtItsAddress != true { app.navigate(tabID: summary.id, to: url) }
+      if summary.popup != nil {
+        // Its own browser: a pop-up has no page of the sidebar to load it in.
+        try await browser(summary).load(url)
+      } else if DewCaller.current?.copied?.opensAtItsAddress != true {
+        app.navigate(tabID: summary.id, to: url)
+      }
     }
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
     return Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
-                                                             Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString])))
+                                                             Output("\(summary.popup?.ref ?? Self.shortID(summary.id)) → \(url.absoluteString)",
+                                                                    data: ["id": summary.popup?.ref ?? summary.id.uuidString, "url": url.absoluteString])))
   }
 
   func history(_ args: DewArguments, forward: Bool) async throws -> Output {
     let began = Date()
     try requireBrowser()
     let app = try app
-    var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    var t = try tab(args[option: "tab"] ?? args.positionals.first, popups: true)
     let waited = try await waitForPerson(t)
+    if t.popup != nil { return try await popupHistory(args, t, forward: forward, waited: waited, began: began) }
     let state = try await browser(t, underErrorCard: true).state
     // Under Dew's error card, Back is the card's Go Back (`TabRuntime.canGoBack`/`goBack`): the engine's history, the page
     // an engine switch left, or, for a page opened from another, closing it for its opener.
@@ -1251,10 +1366,12 @@ extension DewCommands {
   func reload(_ args: DewArguments) async throws -> Output {
     let began = Date()
     try requireBrowser()
-    var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    var t = try tab(args[option: "tab"] ?? args.positionals.first, popups: true)
     let waited = try await waitForPerson(t)
     let mark = try navigationMark(t)
-    if let card = errorCard(on: t), !card.isCertificate, !card.leaving {
+    if t.popup != nil {
+      try await browser(t, underErrorCard: true).reload(ignoringCache: args.has("hard"))
+    } else if let card = errorCard(on: t), !card.isCertificate, !card.leaving {
       // Dew's error card: its Try Again (`TabRuntime.tryAgain`). On WebKit that loads the address that failed, not the
       // page left under the card, which a reload would.
       try app.runtime.tryAgain(browserTab(t))
@@ -1269,11 +1386,23 @@ extension DewCommands {
     try requireBrowser()
     let app = try app
     let refs = args.positionals.isEmpty ? [args[option: "tab"] ?? "active"] : args.positionals
-    // Resolved before any closes: numbers mean the list as it was.
-    let asked = try refs.map { try tab($0) }
+    var waited: TimeInterval?
+    // Resolved before any closes: numbers mean the list as it was. A pop-up or Peek closes as its card's ✕ does.
+    let resolved = try refs.map { try tab($0, popups: true) }
+    let popups = resolved.filter { $0.popup != nil }
+    let asked = resolved.filter { $0.popup == nil }
+    if !popups.isEmpty {
+      for popup in popups {
+        if let w = try await waitForPerson(popup) { waited = (waited ?? 0) + w }
+        closePopup(popup)
+      }
+      if asked.isEmpty {
+        return Self.noting(waited: waited, Output("closed \(popups.map { $0.popup?.ref ?? "" }.joined(separator: ", "))",
+                                                  data: ["ids": popups.map { $0.popup?.ref ?? "" }]))
+      }
+    }
     // None closes under the person's hands: all wait for the pages they have, until none is theirs (one may become theirs
     // while another is waited for). One closed meanwhile is left out.
-    var waited: TimeInterval?
     while let paused = asked.first(where: { presence.isPaused($0.id) }) {
       do {
         if let w = try await waitForPerson(paused) { waited = (waited ?? 0) + w }
@@ -1292,6 +1421,30 @@ extension DewCommands {
     return Self.noting(waited: waited, Output("done with \(targets.count) page\(targets.count == 1 ? "" : "s")"
                                                 + (gone.isEmpty ? "" : " (\(gone.count) closed while the person had it)"),
                                               data: ["ids": targets.map(\.id.uuidString)]))
+  }
+
+  /// `back` and `forward` in a pop-up or Peek: its own browser's history.
+  private func popupHistory(_ args: DewArguments, _ page: TabSummary, forward: Bool, waited: TimeInterval?, began: Date) async throws -> Output {
+    var t = page
+    let browser = try await browser(t, underErrorCard: true)
+    guard forward ? browser.state.canGoForward : browser.state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
+    let mark = try navigationMark(t)
+    if forward { browser.goForward() } else { browser.goBack() }
+    if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
+    let ref = page.popup?.ref ?? ""
+    return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": ref])))
+  }
+
+  /// Closes a pop-up or Peek as its card's ✕ does (`AppState.handlePopup`), wherever its card shows.
+  func closePopup(_ page: TabSummary) {
+    guard let app = try? app, let id = page.popup?.browser, let popup = app.runtime.agentPopup(id) else { return }
+    if popup.isPeek {
+      _ = app.effects.withdrawPopup(popup.handle)
+      app.runtime.closePeek(popup.handle)
+    } else {
+      app.runtime.closePopup(popup.handle)
+      _ = app.effects.withdrawPopup(popup.handle)
+    }
   }
 
   // MARK: Commands

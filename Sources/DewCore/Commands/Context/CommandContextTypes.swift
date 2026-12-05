@@ -56,6 +56,46 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var isPrivate: Bool
   /// The private workspace the page is in or was closed from (a closed private page opens again only there).
   public var privateWorkspaceID: UUID?
+  /// Set when it names a pop-up or Peek over the page (`--tab popup-<id>`, `dew tabs`): the page (`id`, its thread and
+  /// session) is the pop-up's opener; `url` and `title` are the pop-up's own.
+  public var popup: Popup?
+
+  /// A pop-up or Peek over a page, by its browser (`TabRuntime.AgentPopup`).
+  public struct Popup: Hashable, Sendable {
+    public var browser: BrowserID
+    public var isPeek: Bool
+    /// The opener's own address and title, which `url` and `title` stand in for.
+    public var openerURL: URL?
+    public var openerTitle: String
+    /// The pop-ups and Peeks between the opener and this one (`TabRuntime.AgentPopup.openedVia`), outermost first.
+    public var via: [BrowserID]
+
+    public init(browser: BrowserID, isPeek: Bool, openerURL: URL?, openerTitle: String, via: [BrowserID] = []) {
+      self.browser = browser; self.isPeek = isPeek; self.openerURL = openerURL; self.openerTitle = openerTitle; self.via = via
+    }
+
+    /// Its name in `dew` (`--tab popup-4417`): its browser's id, as the markers have it (`popup-<id>` anchors).
+    public var ref: String { "popup-\(browser.rawValue)" }
+    /// "pop-up" or "Peek", in what `dew` says.
+    public var kind: String { isPeek ? "Peek" : "pop-up" }
+
+    /// The browser id a `popup-<id>` ref names; nil for any other ref.
+    public static func browser(inRef ref: String) -> BrowserID? {
+      let lower = ref.lowercased()
+      guard lower.hasPrefix("popup-"), let raw = Int(lower.dropFirst("popup-".count)) else { return nil }
+      return BrowserID(raw)
+    }
+  }
+
+  /// The opener page itself, when this names a pop-up over it.
+  public var opener: TabSummary {
+    guard let popup else { return self }
+    var page = self
+    page.popup = nil
+    page.url = popup.openerURL
+    page.title = popup.openerTitle
+    return page
+  }
 
   public init(
     id: UUID = UUID(), workspaceID: UUID? = nil, title: String = "", overriddenTitle: String? = nil, url: URL? = nil,

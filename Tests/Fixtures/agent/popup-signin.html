@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Sign in with Example ID</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;padding:20px} input{display:block;margin:8px 0;width:280px;font-size:15px;padding:6px} button{margin:6px 6px 0 0;font-size:15px;padding:6px 12px}</style>
+<h2>Example ID</h2>
+<label for="email">Email</label><input id="email" type="email" autocomplete="username">
+<button id="next">Next</button><button id="done">Done</button>
+<p id="step">Email</p>
+<script>
+document.getElementById('next').addEventListener('click', () => { document.getElementById('step').textContent = 'Next pressed'; });
+document.getElementById('done').addEventListener('click', () => {
+  if (window.opener) window.opener.postMessage({signedIn: document.getElementById('email').value}, '*');
+  window.close();
+});
+</script>

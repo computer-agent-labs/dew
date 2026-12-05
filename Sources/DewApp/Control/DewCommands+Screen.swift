@@ -15,7 +15,7 @@ extension DewCommands {
     var scale = 1.0
     if args.has("page") || args[option: "tab"] != nil {
       if args.has("cursor"), args.has("full") { throw Failure("--cursor draws on what's in view, not with --full", code: 2) }
-      let summary = try tab(args[option: "tab"])
+      let summary = try tab(args[option: "tab"], popups: true)
       // An error card's picture is the card's (`pageImage`): nothing of the site's to ask for.
       if errorCard(on: summary) == nil { try await requireAgentAccess(to: summary) }
       image = try await pageImage(summary, full: args.has("full"))

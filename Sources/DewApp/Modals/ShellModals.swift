@@ -595,6 +595,8 @@ final class Peek: NSView {
   private var popupDimObservation: StateObservation?
   /// Extensions controlling the Peek's page (no tab has it: by its browser), on its card's top edge as on a page card.
   private let extensionMarkers: ExtensionPageMarkers
+  /// An agent acting in the Peek's page (`--tab popup-<id>`), on its card's top edge as on a page card.
+  private let agentMarker: AgentPopupMarker
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -606,6 +608,7 @@ final class Peek: NSView {
     self.presenter = presenter
     buttons = PeekButtons(app: app)
     extensionMarkers = ExtensionPageMarkers(app: app, page: .browser(handle), placement: .edge)
+    agentMarker = AgentPopupMarker(app: app, handle: handle)
     groundColor = app.palette.background
     find = app.runtime.peekFind(for: handle)
     finding = find?.isFinding == true
@@ -692,6 +695,7 @@ final class Peek: NSView {
     addSubview(popupDim, positioned: .below, relativeTo: buttons)
     ViewAnchors.tag(popupDim, "peek.popupDim")
     addSubview(extensionMarkers, positioned: .below, relativeTo: popupDim)
+    addSubview(agentMarker, positioned: .below, relativeTo: popupDim)
     popupDimObservation = StateObservation(value: { [weak self] in self?.underPopup ?? false }, changed: { [weak self] _ in
       guard let self else { return }
       self.popupDim.isHidden = !self.underPopup
@@ -791,6 +795,8 @@ final class Peek: NSView {
     certificateWarning?.place(card, cornerRadius: cornerRadius)
     extensionMarkers.frame = bounds
     extensionMarkers.pageRect = card
+    agentMarker.frame = bounds
+    agentMarker.pageRect = card
     LayerMotion.set(popupDim, frame: card, animation: move)
     popupDim.layer?.cornerRadius = cornerRadius
     if inMiniWindow {
@@ -1256,6 +1262,8 @@ final class PopupStack: NSView {
   /// Extensions controlling the front pop-up's page (no tab has it: by its browser), on its card's top edge as on a page
   /// card, left of the action bar.
   private var extensionMarkers: ExtensionPageMarkers?
+  /// An agent acting in the front pop-up (`--tab popup-<id>`), on its card's top edge left of the action bar.
+  private var agentMarker: AgentPopupMarker?
 
   init(app: AppState, presenter: ModalPresenter) {
     self.app = app
@@ -1369,6 +1377,7 @@ final class PopupStack: NSView {
     bar.frame = CGRect(x: cardX + frontSize.width - barSize.width, y: top.rounded(), width: barSize.width, height: barSize.height)
     placeExtensionMarkers(front: front, card: CGRect(x: cardX, y: (top + ActionBar.height + 8).rounded(), width: frontSize.width,
                                                      height: frontSize.height))
+    placeAgentMarker(front: front, card: CGRect(x: cardX, y: (top + ActionBar.height + 8).rounded(), width: frontSize.width, height: frontSize.height))
     bar.show(
       done: { [weak self] in
         guard let self else { return }
@@ -1399,6 +1408,20 @@ final class PopupStack: NSView {
     addSubview(view, positioned: .below, relativeTo: bar)
     view.frame = bounds
     view.freeAbove = card.minX...min(card.maxX, bar.frame.minX)
+    view.pageRect = card
+  }
+
+  /// The front pop-up's agent marker: over its card, under the action bar, made again for another pop-up.
+  private func placeAgentMarker(front: any BrowserHandle, card: CGRect) {
+    if agentMarker?.handle !== front {
+      agentMarker?.removeFromSuperview()
+      agentMarker = AgentPopupMarker(app: app, handle: front)
+    }
+    guard let view = agentMarker else { return }
+    // Over the front card (added again just below the bar each layout), still under the bar.
+    addSubview(view, positioned: .below, relativeTo: bar)
+    view.frame = bounds
+    view.freeAbove = card.minX...min(card.maxX, bar.frame.minX - 6)
     view.pageRect = card
   }
 
