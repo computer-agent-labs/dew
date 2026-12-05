@@ -429,4 +429,35 @@ feature default, and touches neither os_crypt, the cookie store's code nor profi
   default, which Chromium never writes). Marker export `dew_system_passkey_check_gate_v1`; an engine without it
   simply still asks. Release engines have it from `4C4C44D1` on.
 
+0067 joined the 158 release engine (2026-12-04): engine
+`4C4C4469-5555-3144-A127-9ED743D7FD24` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default, and touches neither os_crypt, the cookie store's code nor profile storage: the engine stores nothing,
+and the app keeps the keys.
+
+- `0067-dew-passkey-authenticator.patch` (Dew's own passkey store, `docs/passkeys-dew-store.md`).
+  `device/fido/mac/dew_passkeys.{h,mm}` (new, in `device/fido/BUILD.gn`'s Mac sources): Dew's authenticator, of
+  the Mac's platform type (`kTouchID`), made by `FidoDiscoveryFactory::MaybeCreatePlatformDiscovery` in place of
+  Chrome's profile one while the app's handler is registered; its `list`, `make` and `get` go to the app as JSON
+  (`dew_passkeys_set_handler`, `_answer`). `chrome_web_authentication_delegate.cc`: the UVPAA override answers
+  the app's. `chrome_webauthn_credentials_delegate.cc`: a conditional request's passkeys go to the app
+  (`dew_passkeys_set_conditional_handler`, `_conditional_select`, `_conditional_other`), never to Chrome's dropdown.
+  `dew_webauthn_dialog.{h,cc}` (0029's): those exports, the `chromeProfileCreatePasskey` step and its action 11, a
+  passkey row's `source` and `userId`, a create's `user`. `chrome_authenticator_request_delegate.cc` (0029's):
+  `ConfigureDiscoveries` names the asking page (browser id, main frame) for the next discovery, so each call carries
+  it, and with the store on a create isn't steered to iCloud Keychain. `public_key_credential.cc` and
+  `authentication_credentials_container.cc` (0049's gate): `DEW_ENGINE_PASSKEY_STORE` lets passkey autofill through
+  and keeps a conditional create refused (`conditionalCreate` false), as Dew makes no passkey without its card.
+  Marker `dew_passkeys_v1`. Applies after 0029 and 0049. Without the exports the app keeps no passkeys and nothing
+  changes. With them the app registers its store before `CefInitialize` (`DewPasskeys.mm`, unless
+  `DEW_ENGINE_NO_PASSKEY_STORE` is set), so users get Dew's own passkeys with the first update on this engine. Release
+  engines have it from `4C4C4469` on.
+
+A rebuild with no code change (2026-12-04): engine
+`4C4C44A3-5555-3144-A1A3-E9469B413D1B` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, with every patch here applied in name order. It compiles to the same code as
+`4C4C4469` (its framework differs only in its UUID and signature,
+and every library is the same). It changes no feature default, and touches neither os_crypt, the cookie store's code nor
+profile storage.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

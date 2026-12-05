@@ -20,26 +20,12 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now:
+Waiting now: nothing. Only `0026-COVERAGE.md` stays here, which code links to.
 
-- `0067-dew-passkey-authenticator.patch` (Dew's own passkey store, `docs/passkeys-dew-store.md`).
-  `device/fido/mac/dew_passkeys.{h,mm}` (new, in `device/fido/BUILD.gn`'s Mac sources): Dew's authenticator, of
-  the Mac's platform type (`kTouchID`), made by `FidoDiscoveryFactory::MaybeCreatePlatformDiscovery` in place of
-  Chrome's profile one while the app's handler is registered; its `list`, `make` and `get` go to the app as JSON
-  (`dew_passkeys_set_handler`, `_answer`). `chrome_web_authentication_delegate.cc`: the UVPAA override answers
-  the app's. `chrome_webauthn_credentials_delegate.cc`: a conditional request's passkeys go to the app
-  (`dew_passkeys_set_conditional_handler`, `_conditional_select`, `_conditional_other`), never to Chrome's dropdown.
-  `dew_webauthn_dialog.{h,cc}` (0029's): those exports, the `chromeProfileCreatePasskey` step and its action 11, a
-  passkey row's `source` and `userId`, a create's `user`. `chrome_authenticator_request_delegate.cc` (0029's):
-  `ConfigureDiscoveries` names the asking page (browser id, main frame) for the next discovery, so each call carries it. `public_key_credential.cc` and `authentication_credentials_container.cc` (0049's gate):
-  `DEW_ENGINE_PASSKEY_STORE` lets passkey autofill through and keeps a conditional create refused (`conditionalCreate`
-  false), as Dew makes no passkey without its card. Marker `dew_passkeys_v1`. Applies after 0029 and 0049. Without the exports the app keeps
-  no passkeys and nothing changes. **Users get it once the release engine carries 0067; every test Mac's engine moves
-  with it.** Built as incremental 158 dev engines (2–4 minutes each).
+On 2026-12-04: 0067 (Dew's own passkey store, export `dew_passkeys_v1`) moved to the top level, with the official 158
+engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `../README.md`.
 
-On 2026-11-30: 0051 (form signal v4), 0053 (screen sharing picks a page, a window or a screen), 0055 (FedCM in
-
-On 2026-12-04: 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is off,
+Before that, on 2026-12-04: 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is off,
 export `dew_system_passkey_check_gate_v1`) moved to the top level, with the official 158
 engine that holds it (`4C4C44D1-5555-3144-A1F6-8EB919739F48`); its story is in `../README.md`.
 

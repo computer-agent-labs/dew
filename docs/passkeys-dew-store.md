@@ -6,8 +6,8 @@ own passkeys (system passkeys).
 
 ## How it works
 
-**Where Dew answers: in the engine.** Chromium patch `0067-dew-passkey-authenticator` (in `pending/` until a release
-engine carries it) adds Dew's authenticator where Chromium builds the Mac's platform authenticators
+**Where Dew answers: in the engine.** Chromium patch `0067-dew-passkey-authenticator` (in release engines from
+`4C4C4469` on) adds Dew's authenticator where Chromium builds the Mac's platform authenticators
 (`FidoDiscoveryFactory::MaybeCreatePlatformDiscovery`), in place of Chrome's profile (Touch ID) authenticator, which
 Dew never had (it needs Chrome's keychain group). Dew's authenticator reports the same type (`kTouchID`), so the dialog
 controller's "this Mac" paths all apply: the account list, the create step, passkey autofill. Its three calls go to the
