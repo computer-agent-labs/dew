@@ -68,9 +68,10 @@ final class ModalKeyFace: NSView {
   }
 }
 
-/// Where a modal's action buttons sit: one row against the right edge, never a stack (design rule K3). Cancel leads, then, a
-/// `cancelGap` apart, the actions coupled `actionGap` apart: the other ways, then the primaries, the main last, so the
-/// main is rightmost (Cancel | All workspaces  Only <workspace>). Each button keeps its own width. A skinny card widens
+/// Where a modal's action buttons sit: one row, never a stack (design rule K3). Cancel on the left edge, in line with the title and
+/// text; the actions against the right edge, coupled `actionGap` apart: the other ways, then the primaries, the main
+/// last, so the main is rightmost (Cancel ......... All workspaces  Only <workspace>). At least `cancelGap` between them.
+/// A row with no action (Cancel alone) sits against the right edge. Each button keeps its own width. A skinny card widens
 /// (up to `widestCard`) to hold its row.
 enum ModalButtonRow {
   /// The widest a skinny card grows to hold its row, or its title on one line.
@@ -107,7 +108,7 @@ enum ModalButtonRow {
     return widths.reduce(0, +) + gaps(roles, cancels)
   }
 
-  /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`, against its right edge; nil
+  /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`; nil
   /// when the row doesn't fit (the caller stacks them then).
   static func frames(widths: [CGFloat], roles: [ActionButtonRole], cancels: [Bool]? = nil, x: CGFloat, inner: CGFloat, y: CGFloat,
                      height: CGFloat) -> [CGRect]? {
@@ -122,11 +123,18 @@ enum ModalButtonRow {
       frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
       rx -= actionGap
     }
-    if !actions.isEmpty { rx += actionGap - cancelGap }
-    for i in lead.reversed() {
-      rx -= shown[i]
-      frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
-      rx -= actionGap
+    if actions.isEmpty {
+      for i in lead.reversed() {
+        rx -= shown[i]
+        frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
+        rx -= actionGap
+      }
+    } else {
+      var lx = x
+      for i in lead {
+        frames[i] = CGRect(x: lx, y: y, width: shown[i], height: height)
+        lx += shown[i] + actionGap
+      }
     }
     return frames
   }
