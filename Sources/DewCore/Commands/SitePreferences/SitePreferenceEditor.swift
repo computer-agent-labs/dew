@@ -130,8 +130,20 @@ public enum SitePermissionKind: String, CaseIterable, Sendable {
     }
   }
 
-  /// Options offered in the picker.
+  /// Options offered in a site's picker.
   public var options: [PagePreference.Permission] { self == .autoPlay ? [.always, .deny, .denyWithSound] : [.always, .ask, .deny] }
+
+  /// Options offered in the default row's picker: camera and microphone can't be allowed for every site (Chrome has no
+  /// "allow" default for them; the engine turns one into Ask), so the default row offers Ask and Never only.
+  public var defaultRowOptions: [PagePreference.Permission] { asksAtMostByDefault ? [.ask, .deny] : options }
+
+  /// Camera and microphone: the default row's "Allow" acts as "Ask me first".
+  public var asksAtMostByDefault: Bool { self == .camera || self == .microphone }
+
+  /// The default row's value as it acts: a stored "Allow" for camera or microphone (an older build offered it) is Ask.
+  public func defaultRowValue(_ value: PagePreference.Permission?) -> PagePreference.Permission? {
+    asksAtMostByDefault && value == .always ? .ask : value
+  }
 
   public var contentSetting: ContentSettingKind {
     switch self {
@@ -227,18 +239,25 @@ public enum SitePreferenceRules {
   }
 
   /// Every field inherits or equals the reference (the default row for sites, the base
-  /// defaults for the default row). A site row's "Open in mini-window" isn't counted: nothing shows or reads it (a
-  /// SigmaOS import or an older build may have left one).
+  /// defaults for the default row). The default row is compared, and read as a site's reference, as it shows and
+  /// acts: its camera / microphone "Allow" as Ask, and without `openInWorkspace` (Waypoints' "Other links open in") and
+  /// `popOutSetting` (the link preview mode's mirror), which are Pages & Links settings kept on that row, not website
+  /// settings. A site row's "Open in mini-window" isn't counted either: nothing shows or reads it (a SigmaOS import or an
+  /// older build may have left one).
   @MainActor
   public static func matchesDefault(_ preference: PagePreference, defaultPreference: PagePreference) -> Bool {
-    let reference = preference.isDefault ? PagePreference.makeBaseDefault() : defaultPreference
+    let isDefault = preference.isDefault
+    let reference = isDefault ? PagePreference.makeBaseDefault() : defaultPreference
     func same<T: Equatable>(_ value: T?, _ ref: T?) -> Bool { value == nil || value == ref }
-    return SitePermissionKind.allCases.allSatisfy { same(permission($0, of: preference), permission($0, of: reference)) }
+    func value(_ kind: SitePermissionKind) -> PagePreference.Permission? {
+      isDefault ? kind.defaultRowValue(permission(kind, of: preference)) : permission(kind, of: preference)
+    }
+    // A site inheriting the default row's camera / microphone "Allow" gets the Ask it acts as.
+    return SitePermissionKind.allCases.allSatisfy { same(value($0), $0.defaultRowValue(permission($0, of: reference))) }
       && same(preference.adBlockSetting, reference.adBlockSetting)
       && same(preference.zoomFactor, reference.zoomFactor)
       && (preference.userAgent == nil || preference.userAgent == reference.userAgent)
-      && (!preference.isDefault || same(preference.popOutSetting, reference.popOutSetting))
-      && same(preference.openInWorkspace, reference.openInWorkspace)
+      && (isDefault || same(preference.openInWorkspace, reference.openInWorkspace))
   }
 
   /// The origins a site row's content settings go to: its host with and without "www." (`PagePreference.normalizedHost`)
@@ -324,11 +343,21 @@ public final class SitePreferenceEditor {
 
   public func permission(_ kind: SitePermissionKind) -> PagePreference.Permission {
     _ = revision
+    if isDefaultRow { return kind.defaultRowValue(rowPermission(kind)) ?? .ask }
     return answeredPermission(kind) ?? rowPermission(kind)
   }
 
+  /// What this row's picker offers (`SitePermissionKind.defaultRowOptions` on the default row).
+  public func options(_ kind: SitePermissionKind) -> [PagePreference.Permission] {
+    isDefaultRow ? kind.defaultRowOptions : kind.options
+  }
+
   private func rowPermission(_ kind: SitePermissionKind) -> PagePreference.Permission {
-    SitePreferenceRules.permission(kind, of: preference) ?? SitePreferenceRules.permission(kind, of: defaultPreference)
+    // What a site inherits from the default row is what that row acts as (its camera / microphone "Allow" is Ask). A site
+    // with no row of its own edits the default row's object until its first change (`init`): read as the default too.
+    let own = SitePreferenceRules.permission(kind, of: preference)
+    return (preference.isDefault ? kind.defaultRowValue(own) : own)
+      ?? kind.defaultRowValue(SitePreferenceRules.permission(kind, of: defaultPreference))
       ?? SitePreferenceRules.permission(kind, of: .makeBaseDefault()) ?? .ask
   }
 
@@ -451,12 +480,20 @@ public final class SitePreferenceEditor {
     let reference = isDefaultRow ? PagePreference.makeBaseDefault() : defaultPreference
     let target = host.map { store.row(forEditing: preference, host: $0) } ?? preference
     preference = target
-    for kind in SitePermissionKind.allCases { SitePreferenceRules.setPermission(kind, SitePreferenceRules.permission(kind, of: reference), on: target) }
+    for kind in SitePermissionKind.allCases {
+      // A site takes the default as it acts: a camera / microphone "Allow" an older build stored there is the Ask it
+      // acts as, never a real Allow for the site (the default row's own Reset goes to the base defaults).
+      let value = SitePreferenceRules.permission(kind, of: reference)
+      SitePreferenceRules.setPermission(kind, isDefaultRow ? value : kind.defaultRowValue(value), on: target)
+    }
     target.adBlockSetting = reference.adBlockSetting
     target.zoomFactor = reference.zoomFactor
     target.userAgent = reference.userAgent
-    target.popOutSetting = reference.popOutSetting
-    target.openInWorkspace = reference.openInWorkspace
+    // The default row keeps where links from other apps open and the link preview mode's mirror (Pages & Links').
+    if !isDefaultRow {
+      target.popOutSetting = reference.popOutSetting
+      target.openInWorkspace = reference.openInWorkspace
+    }
     finishEdit(setting: Set(ContentSettingKind.allCases))  // prompts' camera / microphone answers too
     if thirdPartyCookiesAllowed { setThirdPartyCookiesAllowed(false) }  // the site's own allow (Chromium's, not the row's)
   }

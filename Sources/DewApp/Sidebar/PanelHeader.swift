@@ -105,8 +105,8 @@ final class PanelHeader: NSView {
     }
     chrome.setAlwaysShowTopBar = { [weak app] on in
       guard let app else { return }
-      app.preferences.enableAutoHideTopBar = !on
-      app.layout.autoHideTopBar = !on
+      // Every window follows (`preferenceDidChange`), not just this one.
+      app.setBoolPreference(.enableAutoHideTopbar, !on)
     }
     sidebarToggle.action = { [weak app] in
       guard let app else { return }

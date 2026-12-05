@@ -921,7 +921,7 @@ final class SitePreferencesView: NSView {
     }, width: 80)
     section("Permissions")
     for kind in SitePermissionKind.allCases {
-      let options = kind.options
+      let options = editor.options(kind)
       row(kind.rawValue, control: popup(options.map(\.text), selected: options.firstIndex(of: editor.permission(kind)) ?? 0, label: kind.rawValue) { [editor] in
         editor.setPermission(kind, options[$0])
       }, width: 120)
@@ -992,7 +992,7 @@ final class SitePreferencesView: NSView {
       case "Third-party cookies": popup.show(selected: editor.thirdPartyCookiesAllowed ? 1 : 0)
       default:
         if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {
-          popup.show(selected: kind.options.firstIndex(of: editor.permission(kind)) ?? 0)
+          popup.show(selected: editor.options(kind).firstIndex(of: editor.permission(kind)) ?? 0)
         }
       }
     }

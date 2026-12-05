@@ -1905,8 +1905,8 @@ final class TitlePill: NSView {
       .menu("Preferences", [
         .button("Always show top bar", checked: !app.preferences.enableAutoHideTopBar) { [weak app] in
           guard let app else { return }
-          app.preferences.enableAutoHideTopBar.toggle()
-          app.layout.autoHideTopBar = app.preferences.enableAutoHideTopBar
+          // Every window follows (`preferenceDidChange`), not just this one.
+          app.setBoolPreference(.enableAutoHideTopbar, !app.preferences.enableAutoHideTopBar)
         },
         .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
       ]),
