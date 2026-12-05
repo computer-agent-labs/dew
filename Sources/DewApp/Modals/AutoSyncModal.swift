@@ -61,7 +61,7 @@ final class AutoSyncModal: NSView {
       PromptCard.Button(title: "Cancel", role: .cancelAction) { env.modals.dismiss() },
     ]
     let new = WideDialog(app: app, title: "Auto-sync preferences", iconSpec: .symbol("arrow.clockwise.icloud.fill"),
-                             text: "Dew syncs these as soon as they change:", buttons: buttons, content: grid, identifier: "modal.autoSync")
+                             text: "Dew keeps these in sync on every Mac:", buttons: buttons, content: grid, identifier: "modal.autoSync")
     dialog?.removeFromSuperview()
     addSubview(new)
     dialog = new
