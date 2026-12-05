@@ -105,10 +105,10 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(problem(.add(.command(lock), in: .sidebarBottom, after: nil), on: full)?.message,
                    "The bottom of the sidebar is full: it takes 3 of your own buttons.")
     // A bar's built-in moves into them; theirs stay in their row.
-    let moved = try apply(.move(.builtIn(.lazySearch), in: .sidebarBottom, after: .builtIn(.agentHub)))
-    XCTAssertFalse(moved.layout.sidebar.contains(.builtIn(.lazySearch)))
+    let moved = try apply(.move(.builtIn(.dewAgent), in: .sidebarBottom, after: .builtIn(.agentHub)))
+    XCTAssertFalse(moved.layout.sidebar.contains(.builtIn(.dewAgent)))
     XCTAssertEqual(moved.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
-                                                .builtIn(.agentHub), .builtIn(.lazySearch), .builtIn(.create)])
+                                                .builtIn(.agentHub), .builtIn(.dewAgent), .builtIn(.create)])
     // The recent workspace hides, comes back and moves along its row, as Dew's workspaces do.
     let recentHidden = try apply(.hide(.builtIn(.recentWorkspace)))
     XCTAssertFalse(recentHidden.layout.contains(.recentWorkspace))
@@ -442,7 +442,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(entries.first { $0.item == .builtIn(.downloads) }?.state, .whenNeeded)
     XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Pin page", place: .titleBar, state: .shown))
     XCTAssertEqual(entries.last, .init(item: .builtIn(.splitScreen), title: "Side page", place: nil, state: .hidden))
-    XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Ask Dew", "Lazy Search"])
+    XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Ask Dew"])
     layout.setIcon(.symbol("lock.fill"), for: lock)
     XCTAssertEqual(layout.entries(title: title, showsNow: { _ in true }).first { $0.item == .command(lock) }?.icon, .symbol("lock.fill"))
   }

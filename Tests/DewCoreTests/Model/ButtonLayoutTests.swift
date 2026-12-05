@@ -27,8 +27,8 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(prefs.buttonLayout, .standard)
     XCTAssertEqual(prefs.buttonLayout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .builtIn(.splitScreen)],
                    "the fixed cluster's order")
-    XCTAssertEqual(prefs.buttonLayout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)],
-                   "Ask Dew just left of Lazy Search")
+    XCTAssertEqual(prefs.buttonLayout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent)],
+                   "the sidebar button, then Ask Dew")
     XCTAssertEqual(prefs.buttonLayout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
     XCTAssertEqual(prefs.buttonLayout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
                                                       .builtIn(.agentHub), .builtIn(.create)],
@@ -51,7 +51,7 @@ final class ButtonLayoutTests: XCTestCase {
     // (focus mode, the one before it by default, is removed). Dew Agent stays where the person had it.
     let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:pinMainPage", LegacyNames.agentID], "titleBar": ["copyLink"], "removed": ["focusMode"]])
     XCTAssertEqual(layout?.topBar, [.builtIn(.downloads), .builtIn(.splitScreen), .command(lock), .builtIn(.dewAgent)])
-    XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
+    XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle)])
     XCTAssertEqual(layout?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
     XCTAssertFalse(layout?.contains(.focusMode) ?? true, "a removed one stays removed")
     // From before the sidebar's other rows were places: theirs, as main draws them.
@@ -61,23 +61,23 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testTheSidebarsRowsGoUpAndComeBackAsTheyWere() {
     var layout = ButtonLayout.standard
-    XCTAssertNil(layout.place(.builtIn(.lazySearch), in: .sidebarBottom, before: .builtIn(.create)))
+    XCTAssertNil(layout.place(.builtIn(.dewAgent), in: .sidebarBottom, before: .builtIn(.create)))
     XCTAssertTrue(layout.add(lock, to: .sidebarActions))
     layout.set(.addFavorites, hidden: true)
     layout.remove(.builtIn(.clear), from: .sidebarActions)
     let stored = layout.storage
-    XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", "recentWorkspace", "junkDrawer", "agentHub", "lazySearch", "create"])
+    XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", "recentWorkspace", "junkDrawer", "agentHub", LegacyNames.agentID, "create"])
     XCTAssertEqual(stored["sidebarActions"], ["tidy", "command:pinMainPage"])
     XCTAssertEqual(ButtonLayout(storage: stored), layout)
-    // An older build (no such places, no such built-ins): the rows are a newer build's lists, Lazy Search stays out of the
+    // An older build (no such places, no such built-ins): the rows are a newer build's lists, Ask Dew stays out of the
     // sidebar's top row, and the names in `removed` are kept, so the layout goes back up as it came.
     var older = stored
     older["sidebarBottom"] = nil
     older["sidebarActions"] = nil
-    older["laterRow"] = ["allWorkspaces", "lazySearch"]
+    older["laterRow"] = ["allWorkspaces", LegacyNames.agentID]
     let read = ButtonLayout(storage: older)!
-    XCTAssertFalse(read.sidebar.contains(.builtIn(.lazySearch)), "kept in the newer build's list")
-    XCTAssertEqual(read.storage["laterRow"], ["allWorkspaces", "lazySearch"])
+    XCTAssertFalse(read.sidebar.contains(.builtIn(.dewAgent)), "kept in the newer build's list")
+    XCTAssertEqual(read.storage["laterRow"], ["allWorkspaces", LegacyNames.agentID])
     XCTAssertTrue(read.hides(.addFavorites))
   }
 
@@ -217,7 +217,7 @@ final class ButtonLayoutTests: XCTestCase {
     let newer = ["focusMode", LegacyNames.agentID, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:pinMainPage"]
     let storage: [String: [String]] = ["topBar": newer,
                                        "titleBar": ["backForward", "reload", "copyLink", "widget:e", "widget:f", "widget:g", "widget:h"],
-                                       "sidebar": ["sidebarToggle", "lazySearch"], "removed": []]
+                                       "sidebar": ["sidebarToggle"], "removed": []]
     var layout = ButtonLayout(storage: storage)!
     XCTAssertEqual(layout.storage, storage, "written back exactly as it came")
     XCTAssertEqual(layout.ownCount(.topBar), 1, "only Lock page counts")
@@ -238,28 +238,32 @@ final class ButtonLayoutTests: XCTestCase {
   // MARK: The sidebar's row
 
   func testAResetLayoutsSidebarRowIsMainsRow() {
-    // Main's row: the sidebar button, then Ask Dew, then Lazy Search. No clean-up, no Command Line.
-    let row: [ButtonLayout.Item] = [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)]
+    // Main's row: the sidebar button, then Ask Dew. No clean-up, no Command Line, no Lazy Search.
+    let row: [ButtonLayout.Item] = [.builtIn(.sidebarToggle), .builtIn(.dewAgent)]
     XCTAssertEqual(ButtonLayout.standard.sidebar, row)
     var layout = ButtonLayout.standard
     layout.add(lock, to: .sidebar)
-    XCTAssertNil(layout.place(.builtIn(.lazySearch), in: .topBar, from: .sidebar))
+    XCTAssertNil(layout.place(.builtIn(.dewAgent), in: .topBar, from: .sidebar))
     layout = .standard
     XCTAssertEqual(layout.sidebar, row, "Reset to default gives main's row")
     XCTAssertEqual(ButtonLayout(storage: ["topBar": [], "titleBar": []])?.sidebar, row,
                    "a layout stored before the row was a place gets main's row")
     XCTAssertEqual(ButtonLayout(storage: ["topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen"], "titleBar": []])?.sidebar,
-                   [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "one that has Dew Agent in the top bar keeps it there")
+                   [.builtIn(.sidebarToggle)], "one that has Dew Agent in the top bar keeps it there")
   }
 
   func testTheCleanUpAndCommandLineNeverComeBack() {
     // A dev build kept them in the row: dropped as read, wherever they are, and never put back. So are the
-    // person's own buttons for Reminders, which Dew doesn't have.
+    // person's own buttons for Reminders, which Dew doesn't have, and Lazy Search's button (gone 2026-12-05: New Page
+    // opens it), in the row or hidden.
     let stored = ButtonLayout(storage: ["topBar": ["focusMode", "commandLine", "command:toggleTodos"],
                                         "titleBar": ["backForward", "reload", "copyLink", "command:createTodoMain", "command:createTodoSide"],
                                         "sidebar": ["sidebarToggle", "cleanUp", "commandLine", "lazySearch"],
-                                        "removed": ["cleanUp", LegacyNames.agentID]])!
-    XCTAssertEqual(stored.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
+                                        "removed": ["cleanUp", "lazySearch", LegacyNames.agentID]])!
+    XCTAssertEqual(stored.sidebar, [.builtIn(.sidebarToggle)])
+    XCTAssertFalse(stored.storage.values.joined().contains("lazySearch"), "Lazy Search's button: out of the row and of removed")
+    XCTAssertFalse(ButtonLayout.Place.allCases.contains { stored.items($0).contains(.unknown("lazySearch")) },
+                   "not kept as a newer build's token")
     XCTAssertEqual(stored.topBar.first, .builtIn(.focusMode))
     XCTAssertFalse(stored.storage.values.joined().contains("cleanUp"))
     XCTAssertFalse(stored.storage.values.joined().contains("commandLine"))
@@ -487,8 +491,8 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   /// A right sidebar hidden in split screen: the right-hand buttons and the sidebar's row fold as one row into one "…"
-  /// just before Lazy Search, in one order (the person's own and moved built-ins, then the side page's button, focus mode,
-  /// Ask Dew), never Lazy Search, and only as much as the side page's pill needs. Swept a point at a time over a side
+  /// at its end, in one order (the person's own and moved built-ins, then the side page's button, focus mode,
+  /// Ask Dew, the last to go), and only as much as the side page's pill needs. Swept a point at a time over a side
   /// card's room: a wider room never folds more, what shows at one room still shows at every wider one, and short of the
   /// room even folded it all folds (never back to whole). Widths as the bar lays them out: a button 35 pt, 5 pt apart
   /// (the right-hand groups 8), 10 pt between the groups and before the toggle; the pill's parts 52 pt (back and the
@@ -496,10 +500,10 @@ final class ButtonLayoutTests: XCTestCase {
   func testTheSidebarsRowAndTheRightHandButtonsFoldAsOneRowInOneOrder() throws {
     let own = ButtonLayout.Item.command(.reloadPage)
     let cluster: [ButtonLayout.Item] = [.builtIn(.focusMode), .builtIn(.downloads), .space(0), own, .builtIn(.splitScreen)]
-    let row: [ButtonLayout.Item] = [.builtIn(.dewAgent), .builtIn(.lazySearch)]
+    let row: [ButtonLayout.Item] = [.builtIn(.dewAgent)]
     XCTAssertEqual(SidebarRowFold.foldOrder([cluster, row]),
                    [own, .builtIn(.downloads), .builtIn(.splitScreen), .builtIn(.focusMode), .builtIn(.dewAgent)],
-                   "own and moved first, the last-placed first; then side page, focus mode, Dew Agent; never Lazy Search")
+                   "own and moved first, the last-placed first; then side page, focus mode, Dew Agent")
     func measure(_ shown: [[ButtonLayout.Item]], _ overflow: Bool) -> CGFloat {
       let c = shown[0].reduce(CGFloat(0)) { $0 + ($1.isSpace ? 24 : 35) } + CGFloat(max(0, shown[0].count - 1)) * 8
       let buttons = shown[1].count + (overflow ? 1 : 0)
@@ -515,8 +519,6 @@ final class ButtonLayoutTests: XCTestCase {
         let count = SidebarRowFold.folded(room: room, need: need, widths: widths)
         let split = SidebarRowFold.split([cluster, row], folding: count)
         let shown = Set(split.shown.joined())
-        XCTAssertTrue(shown.contains(.builtIn(.lazySearch)), "Lazy Search never folds (room \(room))")
-        XCTAssertFalse(split.folded.contains(.builtIn(.lazySearch)))
         if count < widths.count - 1 { XCTAssertGreaterThanOrEqual(room - widths[count], need, "folds no fewer than fit") }
         for fewer in 0..<count { XCTAssertLessThan(room - widths[fewer], need, "folds no more than it must (room \(room))") }
         if let last {
@@ -548,7 +550,6 @@ final class ButtonLayoutTests: XCTestCase {
       let project = try XCTUnwrap(split.project)
       let shown = Set(split.shown.joined())
       if project < .folded { XCTAssertTrue(split.folded.isEmpty, "the project goes first (room \(room))") }
-      XCTAssertTrue(shown.contains(.builtIn(.lazySearch)))
       if let lastStep {
         XCTAssertLessThanOrEqual(count, lastStep.count, "a wider room never folds more (room \(room))")
         XCTAssertLessThanOrEqual(project, lastStep.project, "the project never folds further in a wider room (room \(room))")

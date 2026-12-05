@@ -145,7 +145,6 @@ extension ButtonLayout.BuiltIn {
     case "back", "forward", "backforward", "backandforwardbuttons": return .backForward
     case "link": return .copyLink
     case "sidebarbutton", "sidebartoggle": return .sidebarToggle
-    case "search": return .lazySearch
     case "allworkspacesbutton", "workspaces": return .allWorkspaces
     case "quick", "quickworkspace", "junk": return .junkDrawer
     case "agents", "agentsworkspace", "agentshub", "hub": return .agentHub

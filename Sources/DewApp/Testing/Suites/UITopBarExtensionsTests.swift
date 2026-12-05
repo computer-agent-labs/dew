@@ -59,12 +59,12 @@ extension UISuites {
         }
       }
 
-      // Ask Dew just left of Lazy Search (Dew's own buttons).
-      if let dewAgent = UIAnchors.visibleFrame("topbar.dewAgent", in: w), let search = UIAnchors.visibleFrame("topbar.lazySearch", in: w) {
-        ctx.expect(dewAgent.maxX <= search.minX + 0.5 && abs(dewAgent.midY - search.midY) < 2, "Ask Dew just left of Lazy Search",
-                   "\(dewAgent) / \(search)")
+      // Ask Dew after the sidebar button, on its row (Dew's own buttons).
+      if let dewAgent = UIAnchors.visibleFrame("topbar.dewAgent", in: w), let toggle = UIAnchors.visibleFrame("topbar.sidebarToggle", in: w) {
+        ctx.expect(dewAgent.minX >= toggle.maxX - 0.5 && abs(dewAgent.midY - toggle.midY) < 2, "Ask Dew after the sidebar button",
+                   "\(dewAgent) / \(toggle)")
       } else {
-        ctx.log("Ask Dew or Lazy Search not drawn (Ask Dew off here?)")
+        ctx.log("Ask Dew or the sidebar button not drawn (Ask Dew off here?)")
       }
 
       // Three pinned: each its icon, the first nearest Copy link, all between the title and Copy link.

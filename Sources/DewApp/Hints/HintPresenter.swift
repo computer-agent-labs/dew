@@ -627,13 +627,12 @@ final class HintPresenter {
     let inSidebar = frame.maxX <= page.minX + 4
     // Top-bar and bottom-bar buttons take a card under (or over) them, its tip dead on the button; sidebar rows and
     // actions (Tidy and Clear too) a card to their right, past the sidebar's edge, so it never covers the sidebar's rows.
-    let verticalAnchor = id == .dewAgentButton || id == .lazySearchButton || id == .allWorkspacesButton || id == .quickButton
+    let verticalAnchor = id == .dewAgentButton || id == .allWorkspacesButton || id == .quickButton
       || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton || id == .recentWorkspaceButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Every card beside the sidebar stands the same clean gap past its edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
-    // Lazy Search's in the sidebar: a tight left inset keeps the card over the page, clear of the sidebar's labels and Clear.
-    let verticalTipInset: CGFloat = id == .lazySearchButton && inSidebar ? m.cornerFlat + m.tipHalfWidth : m.tipInset
+    let verticalTipInset: CGFloat = m.tipInset
     switch HintLook.connector(tour: content.isTour) {
     case .pointer:
       var placement = HintCardLayout.beside(body: body, anchor: frame, bounds: bounds, prefers: preferredSide, tip: true,
@@ -693,11 +692,11 @@ final class HintPresenter {
     guard let visible = HintAnchors.visibleFrame(id, in: window), let height = window.contentView?.bounds.height else { return nil }
     let workspaceRow = rowIsOn(in: window)
     let usual: CGFloat = switch id {
-    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton: RowSize.pill
+    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .newPageButton: RowSize.pill
     case .workspaceRow: workspaceRow ? WorkspaceGridPlan.slotHeight : Metrics.workspaceTilePitch
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
     case .practiceDoneButton: RowSize.iconSlot
-    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
+    case .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
     case .dewAgentSetupPrompt: 27
     // (Dew Agent's New chat, in its panel's header.)
     case .dewAgentNewChat: 20
@@ -727,12 +726,12 @@ final class HintPresenter {
   private static func cornerRadius(of id: HintAnchorID, frame: CGRect) -> CGFloat {
     switch id {
     case .dewAgentButton: frame.height < Metrics.topBarButtonHeight - 1 ? Metrics.dewAgentKeyCornerRadius : Metrics.topBarButtonCornerRadius
-    case .lazySearchButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
+    case .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
     case .tidyBroom, .clearButton: 7
     case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile:
       Metrics.tabRowCornerRadius
     case .sidebarParts, .nowPlayingCard: 12
-    case .sidebarPinned, .sidebarPages, .sidebarSide: 10
+    case .sidebarPinned, .sidebarPages, .sidebarSide, .newPageButton: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .recentWorkspaceButton: 10
     case .dewAgentSetupPrompt: 13.5

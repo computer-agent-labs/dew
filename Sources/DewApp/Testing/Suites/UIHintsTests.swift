@@ -1486,20 +1486,35 @@ extension UISuites {
       ctx.expect(!LiveSyncRecords.all(LiveSyncSources(library: app.library)).keys.contains { $0.id == pageTwo.id.uuidString },
                  "practice pages are never included in live sync")
       let first = try ctx.unwrap(hints.tourCard, "the Lazy Search card")
-      ctx.expectEqual(first.title, "Lazy Search", "moves to Lazy Search after Sidebar")
-      ctx.expectEqual(first.anchor, .lazySearchButton, "points at the Lazy Search button")
+      ctx.expectEqual(first.step, .lazySearch, "moves to Lazy Search after Sidebar")
+      ctx.expectEqual(first.title, "New Page", "taught from New Page")
+      ctx.expectEqual(first.anchor, .newPageButton, "points at the sidebar's New Page row")
+      // The ring goes round the New Page row people see: what's on top at its centre is that row (it rang a swipe
+      // preview's copy laid out behind the list, round the Clear line above it).
+      try await ctx.waitUntil("the New Page ring has a frame", timeout: 3) { HintAnchors.visibleFrame(.newPageButton, in: w) != nil }
+      let ring = try ctx.unwrap(HintAnchors.visibleFrame(.newPageButton, in: w), "the New Page ring's frame")
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      let hit = content.hitTest(content.superview?.convert(NSPoint(x: ring.midX, y: ring.midY), from: nil) ?? .zero)
+      let chain = sequence(first: hit, next: { $0?.superview }).prefix(8).compactMap { $0.map { String(describing: type(of: $0)) } }
+      ctx.log("New Page ring \(ring), on top at its centre: \(chain.joined(separator: " < "))")
+      // Help's guides point at the same row.
+      ctx.expectEqual(UIAnchors.visibleFrame("sidebar.newPage", in: w), ring, "Help's New Page anchor is that row too")
+      ctx.expect(sequence(first: hit, next: { $0?.superview }).contains { $0 is CreatePageRow },
+                 "the ring's centre is on the New Page row", chain.joined(separator: " < "))
       ctx.expectEqual([first.stepIndex, first.stepCount], [sidebarParts + 1, totalDots], "step \(sidebarParts + 1) of \(totalDots)")
       ctx.expect(HintText.spoken(first.bodyParts).contains("Confused? Ask Dew."), "Lazy Search card names Ask Dew")
-      // Verify live Modern ↔ Classic shortcut updates on the visible tour card.
+      // Verify live Modern ↔ Classic shortcut updates on the visible tour card: New Page's ⌘T, then Lazy Search's own
+      // key over any page where it has one (Modern's Space; Classic's ⌘J only where the page doesn't keep it).
       let wasMappingMode = env.shortcuts.mappingMode
       ctx.onCleanup { env.setMappingMode(wasMappingMode) }
       env.setMappingMode(.classic)
-      try await wait(ctx, hints, "Classic mode updates Lazy Search card key to ⌘T") {
-        hints.tourCard?.keys == ["command", "t"]
+      try await wait(ctx, hints, "Classic mode updates the card's keys to ⌘T, then Lazy Search's own if any") {
+        let own = env.shortcuts.keycaps(for: .lazySearch)
+        return hints.tourCard?.keys == ["command", "t"] + (own == ["command", "t"] ? [] : own)
       }
       env.setMappingMode(.modern)
-      try await wait(ctx, hints, "Modern mode updates Lazy Search card key to Space") {
-        hints.tourCard?.keys == ["space"]
+      try await wait(ctx, hints, "Modern mode updates the card's keys to ⌘T, then Space") {
+        hints.tourCard?.keys == ["command", "t", "space"]
       }
       env.setMappingMode(wasMappingMode)
       try await wait(ctx, hints, "the card is on screen, in its panel") { onCard(w, "tour.card.skip") != nil }
@@ -1509,8 +1524,8 @@ extension UISuites {
       ctx.expect(NSApp.keyWindow === w || !NSApp.isActive, "the card took no key window")
       ctx.capture(w, "tips tour step 1 window")
 
-      try await ctx.step("step 1: Lazy Search finds Page two and advances straight to Done") {
-        let button = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.lazySearch", in: w), "the Lazy Search button")
+      try await ctx.step("step 1: Lazy Search, from a New Page, finds Page two and advances straight to Done") {
+        let button = try ctx.unwrap(E2EViewFrames.visibleFrame("sidebar.newPage", in: w), "the New Page row")
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
         try await ctx.waitUntil("the card steps aside and Lazy Search says the step", timeout: 3) {
@@ -1724,11 +1739,11 @@ extension UISuites {
       try await ctx.step("a sheet on the window is a modal: the card steps aside, and is said to VoiceOver once") {
         try await wait(ctx, hints, "the first card is on screen") { onCard(w, "tour.card.skip") != nil }
         if HintChecks.enabled {
-          _ = await ctx.poll(timeout: 2) { HintPresenter.announced.last?.hasPrefix("Lazy Search.") == true }
+          _ = await ctx.poll(timeout: 2) { HintPresenter.announced.last?.hasPrefix("New Page.") == true }
         }
         let said = HintPresenter.announced.count
         if HintChecks.enabled {
-          ctx.expect(HintPresenter.announced.last?.hasPrefix("Lazy Search.") == true, "VoiceOver was told the step",
+          ctx.expect(HintPresenter.announced.last?.hasPrefix("New Page.") == true, "VoiceOver was told the step",
                      HintPresenter.announced.last ?? "nothing")
         }
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
@@ -3126,7 +3141,11 @@ extension UISuites {
           @MainActor func said(_ name: String) -> String { shown.first { $0.0 == name }?.said ?? "" }
           switch (mode, website) {
           case (.classic, _):
-            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Classic: Lazy Search's ⌘T (new page)")
+            // New Page's ⌘T, then Lazy Search's own key over a page when one works there (not ⌘T again).
+            let lazyKeys = keys("tour \(TourStep.lazySearch.rawValue)") ?? []
+            let ownKey = env.shortcuts.keycaps(for: .lazySearch)
+            ctx.expectEqual(Array(lazyKeys.prefix(2)), ["command", "t"], "Classic: New Page's ⌘T first")
+            ctx.expectEqual(Array(lazyKeys.dropFirst(2)), ownKey == ["command", "t"] ? [] : ownKey, "Classic: then Lazy Search's own key, if any")
             ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Classic: Two things at once names a key that works over a page")
           case (.modern, true):
             ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), [], "Modern, Always the website: ⇧→ stays the page's, so no key")
@@ -3135,6 +3154,11 @@ extension UISuites {
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
             ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
             ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
+            // New Page's ⌘T, then Lazy Search's own key over a page that pages don't keep (⌘J), not Space.
+            let quick = env.shortcuts.keycaps(for: .lazySearch)
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"] + (quick == ["command", "t"] ? [] : quick),
+                            "Lazy Search's step: Space stays the page's, so New Page's ⌘T and Lazy Search's key that works over a page")
+            ctx.expect(quick != ["space"], "Always the website: Lazy Search's key named is never Space", quick.joined(separator: " "))
             ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
             ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")
             ctx.expectEqual(keys("\(HintID.askDew)"), [], "the Ask Dew tip: A stays the page's")
@@ -3144,6 +3168,7 @@ extension UISuites {
             ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), ["shift", "arrow.right"], "Modern: ⇧→")
             ctx.expect(said("tour \(TourStep.split.rawValue)").contains("Press shift arrow.right"), "VoiceOver says the key", said("tour \(TourStep.split.rawValue)"))
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), ["a"], "Modern: A")
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t", "space"], "Modern: New Page's ⌘T, then Space over any page")
             ctx.expectEqual(keys("\(HintID.focus)"), ["f"], "Modern: F")
             ctx.expectEqual(keys("\(HintID.markDone)"), ["d"], "Modern: Mark done's D")
             ctx.expectEqual(compact(.cheatSheet), ["c"], "Modern: the cheat sheet's C")

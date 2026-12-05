@@ -441,7 +441,7 @@ enum UIScenarios {
       case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
            .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
            .tourfinale, .tourfinaledark:
-        // The Tips cards over the demo data (`HintScenarios`): the hint card beside Lazy Search's button and beside the
+        // The Tips cards over the demo data (`HintScenarios`): the hint card beside the New Page row and beside the
         // active page's row, a long one, one in the narrowest window, one going home, one clicked; the tour's three steps
         // and its last card. Light, and `…dark`. `hintentrance` and `tourdraw` record the motion as frames.
         await HintScenarios.perform(rawValue, app: app, window: window)

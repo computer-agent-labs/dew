@@ -232,6 +232,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
       guard workspace !== oldValue else { return }
       observeState()
       readState()
+      tagForTips()
     }
   }
   private var shownWorkspace: Workspace? { workspace ?? app.currentWorkspace }
@@ -261,6 +262,17 @@ final class CreatePageRow: NSView, HoversUnderModal {
     }
     observeState()
     readState()
+    tagForTips()
+  }
+
+  /// Tips, the tour's Lazy Search step and Help's guides point at the main list's New Page (not New Side Page's), and
+  /// never at a swipe's neighbour preview's (`workspace` set): those sit laid out behind the list, and the tour's ring went
+  /// round one, a row above the New Page in sight. Nor while it hides for a fresh New Page (Classic sidebar): there's
+  /// nothing to ring, and the tour's card shows without one.
+  private func tagForTips() {
+    let tagged = section != .side && workspace == nil && !isHiddenForFreshPage
+    HintAnchors.tag(self, .newPageButton, when: tagged)
+    ViewAnchors.anchor(self, "sidebar.newPage", when: tagged)
   }
 
   private let observeLater = ObserveLater()
@@ -320,6 +332,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     if section != self.section {
       self.section = section
       observeState()
+      tagForTips()
     }
     readState()
     needsLayout = true
@@ -360,6 +373,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
                     accent: app.palette.accent, accentAlt: app.palette.accentAlt)
     guard now != shown else { return }
     shown = now
+    tagForTips()
     if now.dragging, hovering { hovering = false }
     needsLayout = true
   }

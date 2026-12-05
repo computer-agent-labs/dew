@@ -305,7 +305,7 @@ enum PreviewShadow {
 // MARK: - The window
 
 /// The app window at its real size, as `spec` says: the title bar's row (the app's own stoplights, the sidebar toggle,
-/// clean-up, Lazy Search), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the favorites (two rows
+/// clean-up), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the favorites (two rows
 /// of three, `FavoriteGrid`; an empty place a carved well, or a "+" waiting for a pick), the workspace's title and pages
 /// (folders among them, on their carved cards), the page card (its top bar and the site's picture, or Dew's new page,
 /// nothing on it), then what a step marks on it: Lazy Search over the window, a glass toast ("Imported from Arc"), the
@@ -712,7 +712,7 @@ final class PreviewWindow: NSView {
     ((t.dark ? spec.accentDark : nil) ?? spec.accent)?.nsColor ?? t.selected
   }
 
-  /// The app's own stoplights, the sidebar toggle, clean-up and Lazy Search (with the workspace row, no clean-up: it's the
+  /// The app's own stoplights, the sidebar toggle and clean-up (with the workspace row, no clean-up: it's the
   /// line's Clear, `WorkspaceActionsRow`).
   private func titleBar(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
@@ -731,7 +731,7 @@ final class PreviewWindow: NSView {
       d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
     }
     var tools: [(name: String, size: CGFloat, x: CGFloat)] = [(right ? "sidebar.right" : "sidebar.left", 16, lightsFrame.maxX + 17),
-                                                              ("tornado", 15, 237), ("magnifyingglass", 16, 275)]
+                                                              ("tornado", 15, 237)]
     if row { tools.remove(at: 1) }
     for (k, tool) in tools.enumerated() {
       // `.signInReveal` on the Group: each icon comes in on its own.

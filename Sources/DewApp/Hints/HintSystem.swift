@@ -1240,7 +1240,7 @@ final class HintSystem {
   private func footerCardModel(token: Int, hint: HintID, icon: String, title: String, text: String, keys: [String],
                                windowNumber: Int) -> HintCardModel {
     HintCardModel(token: token, hint: hint, icon: icon, title: title, body: HintText.withoutKeys(text),
-                  bodyParts: HintText.parts(text, keys: keys), keys: keys, anchor: .lazySearchButton,
+                  bodyParts: HintText.parts(text, keys: keys), keys: keys, anchor: .newPageButton,
                   windowNumber: windowNumber, mastered: false)
   }
 
@@ -1354,7 +1354,7 @@ final class HintSystem {
           let wording = words(definition.copy, command: definition.command) else { return nil }
     return HintCardModel(token: -1, hint: id, icon: definition.copy.icon, title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
-                         keys: wording.keys, anchor: definition.anchor ?? .lazySearchButton, windowNumber: 0, mastered: false)
+                         keys: wording.keys, anchor: definition.anchor ?? .newPageButton, windowNumber: 0, mastered: false)
   }
 
   /// VoiceOver reads a compact hint once when it shows: its title, then its words with the keys spelled out. (A card
@@ -1723,14 +1723,20 @@ final class HintSystem {
     }
   }
 
-  /// Show me on Lazy Search: bound to the run serial, step, window, and exact Lazy Search modal it opened; checks
-  /// cancellation and modal ownership after each suspension and before any edit, highlight, dismiss, or navigation.
+  /// Show me on Lazy Search: a New Page, as its button opens one (Lazy Search over it), then "page two" typed and picked.
+  /// Bound to the run serial, step, window, and exact Lazy Search modal it opened; checks cancellation and modal
+  /// ownership after each suspension and before any edit, highlight, dismiss, or navigation.
   private func showLazySearch(finding page: BrowserTab) {
     guard let services, let app = tour?.app, let env = services.commandSystem?.env, env.modals.modal == nil else { return }
     cancelSearchDemo()
     let serial = tourRunSerial
     let actions = services.actions
-    env.presentLazySearch()
+    // (New Page reuses a blank one already open: only one it made is its to discard.)
+    let blankBefore = Set((page.workspace?.tabs ?? []).filter(\.isFreshNewPage).map(\.id))
+    let made = actions.hints.automated { app.actions.newPage(inSide: false, in: page.workspace) }
+      .flatMap { blankBefore.contains($0.id) ? nil : $0 }
+    // (A New Page that didn't bring its bar: Lazy Search on its own, as before.)
+    if !(env.modals.modal?.isLazySearch ?? false) { env.presentLazySearch() }
     let ownedModalID = env.modals.modalID
     searchDemoTask = Task { @MainActor [weak self] in
       let stillHere: @MainActor () -> Bool = { [weak self] in
@@ -1741,8 +1747,10 @@ final class HintSystem {
       let ownsModal: @MainActor () -> Bool = {
         env.modals.modal != nil && env.modals.modalID == ownedModalID
       }
-      let dismissOwned: @MainActor () -> Void = {
+      // (Stopped short: the New Page it opened goes too if still blank, as a click out takes it.)
+      let dismissOwned: @MainActor () -> Void = { [weak made] in
         if ownsModal() { env.modals.dismiss() }
+        if let made { actions.discardNewPage(made) }
       }
       let openPlainly: @MainActor () -> Void = { [weak self] in
         guard let self, stillHere() else { return }
@@ -2725,9 +2733,12 @@ final class HintSystem {
         keys2 = env?.shortcuts.keycaps(for: shownCommand(back)) ?? []
       }
     } else if let cmd2 = copy.command2 {
-      keys2 = env?.shortcuts.keycaps(for: shownCommand(cmd2)) ?? []
+      // A key named on its own (Lazy Search's over a page, after New Page's): its own command's, never the one it stands
+      // for elsewhere (`shownCommand` gives Lazy Search New Page's ⌘T in Classic), and not when it's the first key again.
+      keys2 = env?.shortcuts.keycaps(for: copy.bodyWithoutKey2 != nil ? cmd2 : shownCommand(cmd2)) ?? []
     }
-    var hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
+    let hasKey2 = !keys2.isEmpty && keys2 != keys
+    var hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || copy.bodyWithoutKey2 != nil || !keys2.isEmpty)
     // (Done's own key, that is: the sidebar's, while the card asks for it back, is always safe to name.)
     if copy.command == .doneMainPage, let shownApp,
        let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
@@ -2736,7 +2747,7 @@ final class HintSystem {
     // Show me took them there: its button is Hop back wherever they are; its words say where it took them, Junk
     // drawer, only while they're still there.
     let demo = away && hopDemo && copy.bodyDemo != nil
-    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick)
+    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick, hasKey2: hasKey2)
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
     }

@@ -380,14 +380,14 @@ public enum HintCatalogue {
     // MARK: Skip/rush-safe progressive tips & tour backups
     // Lazy Search backup: switching pages by pointer repeatedly when the user did not perform Lazy Search in the tour.
     HintDefinition(
-      id: .findPage, priority: 4, style: .card, anchor: .lazySearchButton, on: [.switchByPointer],
+      id: .findPage, priority: 4, style: .card, anchor: .newPageButton, on: [.switchByPointer],
       trigger: .all([.count(.switchByPointer, atLeast: 5, within: .seconds(180)), .stat(.pagesInWorkspace, atLeast: 6), .flag(.regularWorkspace)]),
       mastery: [.foundPageInLazySearch], command: .lazySearch, byUse: 20 * 60,
       netNeeds: .all([.stat(.pagesInWorkspace, atLeast: 2), .flag(.regularWorkspace)]),
       repeatsStep: .lazySearch,
       copy: HintCopy(icon: "magnifyingglass", title: "Find any open page",
-                     body: "Jump straight to any open page instead of scrolling the sidebar. Press {keys}.",
-                     bodyWithoutKey: "Jump straight to any open page instead of scrolling the sidebar. Click Lazy Search.")),
+                     body: "Skip scrolling the sidebar. Press {keys} to open Lazy Search, type part of the page’s name, and pick it.",
+                     bodyWithoutKey: "Skip scrolling the sidebar. Click New Page to open Lazy Search, type part of the page’s name, and pick it.")),
     // Mark Done basics: pages piling up when the user did not perform Done in the tour (reveals the row's ✓ button).
     HintDefinition(
       id: .markDone, priority: 3, style: .card, anchor: .activePageRow, on: [.pageOpened],
@@ -617,11 +617,18 @@ public struct TourCopy: Sendable, Equatable {
   /// `{keys2}`: a second command's keycaps (the next workspace beside the previous one).
   public var command2: CommandID?
   public var anchor: HintAnchorID?
+  /// The body when the command has a key and `command2` has none of its own (Lazy Search's: its key over a page).
+  /// Nil: `body` needs both keys.
+  public var bodyWithoutKey2: String?
 
-  /// `away`: the step's second half (`bodyAway`); `demo`: Show me is doing it (`bodyDemo`).
-  public func text(hasKey: Bool, hasControl: Bool = true, away: Bool = false, demo: Bool = false) -> String {
+  /// `away`: the step's second half (`bodyAway`); `demo`: Show me is doing it (`bodyDemo`). `hasKey2`: `command2` has
+  /// a key of its own to name (`bodyWithoutKey2`).
+  public func text(hasKey: Bool, hasControl: Bool = true, away: Bool = false, demo: Bool = false, hasKey2: Bool = true) -> String {
     if away, demo, let bodyDemo { return bodyDemo }
     if away, let bodyAway { return hasKey ? bodyAway : bodyAwayWithoutKey ?? bodyAway }
+    // (Lazy Search's step names New Page's row beside its key: with the row hidden, the words that name no control.)
+    if !hasControl, bodyWithoutKey2 != nil, let bodyWithoutControl { return bodyWithoutControl }
+    if hasKey, !hasKey2, let bodyWithoutKey2 { return bodyWithoutKey2 }
     if hasKey || !body.contains("{keys}") { return body }
     return hasControl ? bodyWithoutKey : bodyWithoutControl ?? bodyWithoutKey
   }
@@ -640,12 +647,12 @@ public enum TourScript {
   public static let bodyLimit = 150
 
   /// The steps whose controls are in the sidebar: the sidebar's parts, Done, Workspaces (both halves: Quick below and
-  /// the way back), and the workspace row and Two things at once. Lazy Search's 🔍 moves to the top bar with the sidebar
-  /// closed; Dew Agent's steps and the last card point at nothing in it.
+  /// the way back), the workspace row and Two things at once, and Lazy Search (its New Page button). Dew Agent's steps
+  /// and the last card point at nothing in it.
   public static func needsSidebar(_ step: TourStep) -> Bool {
     switch step {
-    case .sidebar, .done, .workspaceRow, .workspaces, .split: true
-    case .lazySearch, .askDew, .dewAgentSetup, .finale: false
+    case .sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split: true
+    case .askDew, .dewAgentSetup, .finale: false
     }
   }
 
@@ -701,13 +708,17 @@ public enum TourScript {
       return TourCopy(subtitle: "", title: "A place for everything", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .sidebarParts)
     case .lazySearch:
-      let what = "Jump to any page, site, or command."
+      // Taught from the New Page button, the way most people open Lazy Search (decided 2026-12-05: the Lazy Search
+      // button went, almost nobody clicked it), then its key over any page (`command2`), where it has one of its own.
+      let what = "for Lazy Search, type “page two”, and pick it."
       let helpTail = dewAgentReady ? " Confused? Ask Dew." : " Confused? Open Dew Help."
-      return TourCopy(subtitle: "", title: "Lazy Search",
-                      body: "\(what) Press {keys}, type “page two”, and pick it.\(helpTail)",
-                      bodyWithoutKey: "\(what) Click Lazy Search, type “page two”, and pick it.\(helpTail)",
-                      bodyWithoutControl: "\(what) Open Lazy Search, type “page two”, and pick it.\(helpTail)",
-                      inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
+      return TourCopy(subtitle: "", title: "New Page",
+                      body: "Click New Page or press {keys} \(what) {keys2} opens Lazy Search on top of your page.\(helpTail)",
+                      bodyWithoutKey: "Click New Page \(what)\(helpTail)",
+                      bodyWithoutControl: "Open a New Page \(what)\(helpTail)",
+                      inLazySearch: "Type “page two” and pick it", command: .newPage, command2: .lazySearch,
+                      anchor: .newPageButton,
+                      bodyWithoutKey2: "Click New Page or press {keys} \(what)\(helpTail)")
     case .done:
       let what = "When you finish a page, mark it as done to take it off your list."
       // ✓ hidden from page rows (`ButtonLayout.BuiltIn.pageDone`): the card rings the practice row, whose menu still has

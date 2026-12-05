@@ -32,6 +32,8 @@ extension UISuites {
         w.setFrame(frame, display: true)
       }
       app.preferences.buttonLayout = .dewAgentInTopBar
+      // One button in the sidebar's row, as Lazy Search's own made it: an empty row widens into a drop area while customizing.
+      app.preferences.buttonLayout.add(.lazySearch, to: .sidebar)
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func center(_ id: String, _ what: String) async throws -> NSPoint {
         let f = try await ctx.visibleControl(id, in: w, what)
@@ -103,7 +105,7 @@ extension UISuites {
       }
       ctx.expect(!app.buttonEditing.isOverHiddenSection, "let go, the section isn't lit")
       try await click("buttonEditor.hidden.dewAgent", "Ask Dew's card")
-      // Put back in its default place: the sidebar's row, before Lazy Search.
+      // Put back in its default place: the sidebar's row, after the sidebar button.
       try await ctx.waitUntil("a click on its card put Ask Dew back in its own place", timeout: 3) {
         layout().topBar == topAtRest.filter { $0 != .builtIn(.dewAgent) } && layout().place(of: .dewAgent) == .sidebar
           && shown("topbar.dewAgent") && shown("buttonEditor.hidden.empty")
@@ -487,7 +489,8 @@ extension UISuites {
     }
 
     // The sidebar's top row, a third place: main's row by default (the
-    // sidebar button and Lazy Search), customized where it is, in every state of the sidebar.
+    // sidebar button and Ask Dew), customized where it is, in every state of the sidebar. Where Lazy Search's button was
+    // (it went on 2026-12-05), one of the person's own stands at the row's end, Ask Dew in the top bar.
     s.test("your buttons: the sidebar's row is a third place: main's row by default, moves, a space, reset, narrow, hidden and floating sidebars",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -502,9 +505,14 @@ extension UISuites {
         app.updatePalette()
         sidebarLayout.restore(app.layout)
       }
-      app.preferences.buttonLayout = .dewAgentInTopBar
+      app.preferences.buttonLayout = .standard
       app.layout.leftPanelFloatingEnabled = false
       app.layout.leftPanelWidth = 260
+      // One of the person's own at the row's end, a plain button as Lazy Search's was; Ask Dew in the top bar.
+      let own = CommandID.copyLinkMainPage
+      let ownItem = ButtonLayout.Item.command(own), ownID = "topbar.own.\(own.rawValue)"
+      var ownInRow = ButtonLayout.dewAgentInTopBar
+      ownInRow.add(own, to: .sidebar)
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
       let layout = { app.preferences.buttonLayout }
@@ -586,27 +594,34 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
-      // By default the row is main's, exactly: the sidebar button, then Lazy Search at the end. No clean-up, no ⌘.
+      // By default the row is main's, exactly: the sidebar button, then Ask Dew at the end. No clean-up, no ⌘, no
+      // Lazy Search.
       try await ctx.waitUntil("main's row", timeout: 3) {
-        shown("topbar.sidebarToggle") && shown("topbar.lazySearch") && !shown("topbar.overflow.sidebar")
+        shown("topbar.sidebarToggle") && shown("topbar.dewAgent") && !shown("topbar.overflow.sidebar")
       }
-      ctx.expectEqual(layout().sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "the row's buttons")
+      ctx.expectEqual(layout().sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent)], "the row's buttons")
       ctx.expect(!shown("topbar.cleanUp") && !shown("topbar.commandLine"), "no clean-up or Command Line in the row")
-      let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), search = try await frame("topbar.lazySearch", "Lazy Search")
-      ctx.expect(search.minX > toggle.maxX + 40, "Lazy Search at the row's end", "\(toggle.maxX) → \(search.minX)")
+      let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), dewAgent = try await frame("topbar.dewAgent", "Ask Dew")
+      ctx.expect(dewAgent.minX > toggle.maxX + 20, "Ask Dew at the row's end", "\(toggle.maxX) → \(dewAgent.minX)")
 
-      // Hidden, the page's pill follows Lazy Search on the band, its back button first (the Summarize button off for now),
-      // never alone mid-bar where the hidden sidebar would end.
+      // From here the row's last is one of the person's own, a plain button (Ask Dew in the top bar).
+      app.preferences.buttonLayout = ownInRow
+      try await ctx.waitUntil("the person's own at the row's end", timeout: 3) {
+        shown(ownID) && layout().sidebar == [.builtIn(.sidebarToggle), ownItem]
+      }
+
+      // Hidden, the page's pill follows the row's last button on the band, its back button first (the Summarize button
+      // off for now), never alone mid-bar where the hidden sidebar would end.
       let browser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "tab id"))
       try await ctx.loadFixture(browser, "/nav/b.html")
       try await ctx.waitUntil("the page has back", timeout: 5) { shown("topbar.back") }
       app.layout.showLeftPanel = false
-      try await ctx.waitUntil("the row on the band", timeout: 3) { app.layout.leftPanelWidth == 0 && shown("topbar.lazySearch") }
+      try await ctx.waitUntil("the row on the band", timeout: 3) { app.layout.leftPanelWidth == 0 && shown(ownID) }
       await ctx.sleep(0.5)
-      let bandSearch = try await frame("topbar.lazySearch", "Lazy Search on the band")
+      let bandOwn = try await frame(ownID, "the row's last on the band")
       let bandPill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the page's pill")
       let bandBack = try await frame("topbar.back", "back on the band")
-      ctx.expect((0..<20).contains(bandPill.minX - bandSearch.maxX), "the page's pill follows Lazy Search on the band", "\(bandSearch.maxX) → \(bandPill.minX)")
+      ctx.expect((0..<20).contains(bandPill.minX - bandOwn.maxX), "the page's pill follows the row on the band", "\(bandOwn.maxX) → \(bandPill.minX)")
       ctx.expect(bandBack.minX - bandPill.minX < 4, "back leads the pill", "pill \(bandPill.minX), back \(bandBack.minX)")
       ctx.expect(!shown("topbar.summarize"), "no Summarize button (off for now)")
       ctx.capture(w, "buttons-sidebar-band-default")
@@ -616,38 +631,38 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar back", timeout: 3) { app.layout.leftPanelWidth > 0 && E2EViewFrames.frame("sidebar", in: w) != nil }
       await ctx.sleep(0.5)
 
-      // Customizing: nothing moves; a − on Lazy Search, none on the sidebar button.
+      // Customizing: nothing moves; a − on the person's own, none on the sidebar button.
       await ctx.sleep(0.3)
       let rest = YourButtonsLayout.controls(in: w)
       env.run(.editButtons)
       try await ctx.waitUntil("the row is editable", timeout: 3) {
-        app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") && shown("buttonEditor.panel")
+        app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.\(ownItem.id)") && shown("buttonEditor.panel")
       }
       await ctx.sleep(0.4)
       YourButtonsLayout.expectSame(rest, in: w, ctx, "the docked sidebar's row and the bars")
       ctx.expect(!shown("buttonEditor.remove.sidebar.sidebarToggle"), "the sidebar button has no −")
       await captureBoth("buttons-sidebar-customize")
 
-      // Split screen's button into the row, before Lazy Search; a space between them; then Lazy Search to the top bar.
-      try await drag(.builtIn(.splitScreen), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, "the side page's button")
-      try await ctx.waitUntil("in the row, before Lazy Search", timeout: 3) {
-        layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen), .builtIn(.lazySearch)]
+      // Split screen's button into the row, before the person's own; a space between them; then theirs to the top bar.
+      try await drag(.builtIn(.splitScreen), from: .topBar, before: ownItem, in: .sidebar, "the side page's button")
+      try await ctx.waitUntil("in the row, before the person's own", timeout: 3) {
+        layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen), ownItem]
           && shown("buttonEditor.remove.sidebar.splitScreen") && !layout().topBar.contains(.builtIn(.splitScreen))
       }
-      try await dragSpace(before: .builtIn(.lazySearch), in: .sidebar)
+      try await dragSpace(before: ownItem, in: .sidebar)
       try await ctx.waitUntil("a space between them, drawn", timeout: 3) {
         layout().sidebar.contains { $0.isSpace } && !E2EViewFrames.ids(prefix: "buttonEditor.remove.sidebar.space", in: w).isEmpty
       }
       await captureBoth("buttons-sidebar-space")
-      try await drag(.builtIn(.lazySearch), from: .sidebar, before: .builtIn(.focusMode), in: .topBar, "Lazy Search")
-      try await ctx.waitUntil("Lazy Search leads the top bar", timeout: 3) {
-        layout().topBar.first == .builtIn(.lazySearch) && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen)]
+      try await drag(ownItem, from: .sidebar, before: .builtIn(.focusMode), in: .topBar, "the person's own")
+      try await ctx.waitUntil("the person's own leads the top bar", timeout: 3) {
+        layout().topBar.first == ownItem && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen)]
       }
-      // Reset: Dew's own row, Ask Dew before Lazy Search (its default place).
+      // Reset: Dew's own row, Ask Dew back in it (its default place).
       let reset = try await frame("buttonEditor.reset", "Reset to default")
       await E2EInput.click(at: NSPoint(x: reset.midX, y: reset.midY), in: w)
       try await ctx.waitUntil("Dew's own row after Reset", timeout: 3) {
-        layout().isStandard && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)] && shown("topbar.lazySearch")
+        layout().isStandard && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.dewAgent)] && shown("topbar.dewAgent")
       }
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
@@ -661,7 +676,7 @@ extension UISuites {
       let overflow = try await frame("topbar.overflow.sidebar", "the row's \"…\"")
       let sidebarEdge = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar").maxX
       ctx.expect(overflow.maxX <= sidebarEdge, "the row's \"…\" is on the sidebar", "\(overflow.maxX) of \(sidebarEdge)")
-      ctx.expect(shown("topbar.lazySearch") && !shown("topbar.own.\(CommandID.copyLinkMainPage.rawValue)"), "Lazy Search stays, the last-placed folded")
+      ctx.expect(shown("topbar.dewAgent") && !shown("topbar.own.\(CommandID.copyLinkMainPage.rawValue)"), "Ask Dew stays, the last-placed folded")
       await captureBoth("buttons-sidebar-narrow")
       let narrowRest = YourButtonsLayout.controls(in: w)
       env.run(.editButtons)
@@ -680,7 +695,7 @@ extension UISuites {
       // The narrowest sidebar (180 pt): no "…"; what has no room hides, Ask Dew (its glyph) stays, on the sidebar.
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the narrowest sidebar's row without its \"…\"", timeout: 3) {
-        !shown("topbar.overflow.sidebar") && !shown("topbar.lazySearch") && shown("topbar.dewAgent")
+        !shown("topbar.overflow.sidebar") && shown("topbar.dewAgent")
       }
       await ctx.sleep(0.5)
       let narrowest = try await frame("topbar.dewAgent", "Ask Dew at the narrowest")
@@ -698,9 +713,9 @@ extension UISuites {
       ctx.expect(bandTitle.width >= ButtonFit.titleMinimum - 1, "the page's title keeps its room beside the band's row", "\(bandTitle.width) pt")
       ctx.capture(w, "buttons-sidebar-band")
 
-      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once. Dew's buttons
-      // again, so the band's row is Lazy Search alone and the page's pill starts under the panel's row.
-      app.preferences.buttonLayout = .dewAgentInTopBar
+      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once. The person's own
+      // again, so the band's row is it alone and the page's pill starts under the panel's row.
+      app.preferences.buttonLayout = ownInRow
       app.layout.leftPanelFloatingEnabled = true
       app.layout.leftPanelWidth = 300
       app.layout.showLeftPanel = true
@@ -708,19 +723,19 @@ extension UISuites {
       await ctx.sleep(0.6)
       let floatingRest = YourButtonsLayout.controls(in: w)
       env.run(.editButtons)
-      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.\(ownItem.id)") }
       await ctx.sleep(0.4)
-      let copies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
+      let copies = E2EViewFrames.frames("buttonEditor.remove.sidebar.\(ownItem.id)", in: w)
       if copies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(copies.count) times: \(copies)") }
       YourButtonsLayout.expectSame(floatingRest, in: w, ctx, "the floating panel's row and the bars")
       // The page's pill starts under the panel (after the band's buttons): a drop on the panel's row goes to the row.
-      let panelSearch = try ctx.unwrap(app.buttonEditing.itemFrames(.sidebar)[.builtIn(.lazySearch)], "Lazy Search in the panel's row")
-      let panelPoint = CGPoint(x: panelSearch.minX + 3, y: panelSearch.midY)
+      let panelOwn = try ctx.unwrap(app.buttonEditing.itemFrames(.sidebar)[ownItem], "the person's own in the panel's row")
+      let panelPoint = CGPoint(x: panelOwn.minX + 3, y: panelOwn.midY)
       ctx.expect(app.buttonEditing.barFrames[.titleBar]?.insetBy(dx: -8, dy: -10).contains(panelPoint) == true,
                  "the title bar's drop area runs under the panel's row there", "\(String(describing: app.buttonEditing.barFrames[.titleBar]))")
       let panelDrop = app.buttonEditing.target(at: panelPoint,
                                                for: .init(item: .builtIn(.focusMode), source: .topBar, location: .zero))
-      ctx.expect(panelDrop == .bar(.sidebar, before: .builtIn(.lazySearch)), "a drop on the panel's row lands in it, not in the title bar under it",
+      ctx.expect(panelDrop == .bar(.sidebar, before: ownItem), "a drop on the panel's row lands in it, not in the title bar under it",
                  "\(panelDrop)")
       await captureBoth("buttons-sidebar-floating-customize")
       app.buttonEditing.done()
@@ -734,14 +749,14 @@ extension UISuites {
       }
       await ctx.sleep(0.8)
       env.run(.editButtons)
-      try await ctx.waitUntil("the band's row is editable", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+      try await ctx.waitUntil("the band's row is editable", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.\(ownItem.id)") }
       await ctx.sleep(0.3)
-      let hiddenCopies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
+      let hiddenCopies = E2EViewFrames.frames("buttonEditor.remove.sidebar.\(ownItem.id)", in: w)
       if hiddenCopies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(hiddenCopies.count) times: \(hiddenCopies)") }
-      try await drag(.builtIn(.dewAgent), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, drawn: "topbar.lazySearch", "Dew Agent")
-      try await ctx.waitUntil("Dew Agent in the band's row, before Lazy Search", timeout: 3) {
+      try await drag(.builtIn(.dewAgent), from: .topBar, before: ownItem, in: .sidebar, drawn: ownID, "Dew Agent")
+      try await ctx.waitUntil("Dew Agent in the band's row, before the person's own", timeout: 3) {
         let row = layout().sidebar
-        guard let a = row.firstIndex(of: .builtIn(.dewAgent)), let l = row.firstIndex(of: .builtIn(.lazySearch)) else { return false }
+        guard let a = row.firstIndex(of: .builtIn(.dewAgent)), let l = row.firstIndex(of: ownItem) else { return false }
         return a < l && !layout().topBar.contains(.builtIn(.dewAgent))
       }
     }
@@ -847,18 +862,22 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
+      // One of the person's own at the row's end (where Lazy Search's button was), Ask Dew in the top bar.
+      let ownItem = ButtonLayout.Item.command(.copyLinkMainPage)
+      var ownInRow = ButtonLayout.dewAgentInTopBar
+      ownInRow.add(.copyLinkMainPage, to: .sidebar)
       var misses = 0
       for round in 0..<10 {
-        app.preferences.buttonLayout = .dewAgentInTopBar
+        app.preferences.buttonLayout = ownInRow
         await ctx.sleep(0.5)
         env.run(.editButtons)
-        try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+        try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.\(ownItem.id)") }
         await ctx.sleep(0.3)
-        try await drag(.builtIn(.splitScreen), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, "the side page's button")
+        try await drag(.builtIn(.splitScreen), from: .topBar, before: ownItem, in: .sidebar, "the side page's button")
         try await ctx.waitUntil("split in row", timeout: 3) { layout().sidebar.contains(.builtIn(.splitScreen)) }
         try await dragSpace(before: .builtIn(.dewAgent), in: .topBar)
         try await ctx.waitUntil("top space", timeout: 3) { layout().topBar.contains { $0.isSpace } }
-        try await dragSpace(before: .builtIn(.lazySearch), in: .sidebar)
+        try await dragSpace(before: ownItem, in: .sidebar)
         try await ctx.waitUntil("row space in layout", timeout: 3) { layout().sidebar.contains { $0.isSpace } }
         var drawnOK = false
         for _ in 0..<30 {
@@ -1292,13 +1311,14 @@ extension UISuites {
       // Where a fold happens, found in 10 pt steps from the window's least width (where it is depends on the bar's
       // controls): the sweep goes 1 pt at a time across it.
       var boundary: CGFloat?
-      var last = await settled(at: 700)
-      for width in stride(from: CGFloat(710), through: 1000, by: 10) {
+      // (From 600: the sidebar's row lost Lazy Search's button, so the first fold comes about its width narrower.)
+      var last = await settled(at: 600)
+      for width in stride(from: CGFloat(610), through: 1000, by: 10) {
         let now = await settled(at: width)
         if now != last { boundary = width; break }
         last = now
       }
-      let around = try ctx.unwrap(boundary, "a fold between 700 and 1000 pt")
+      let around = try ctx.unwrap(boundary, "a fold between 600 and 1000 pt")
       var states = Set<String>()
       for width in stride(from: around - 20, through: around + 10, by: 1) {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
@@ -2423,7 +2443,7 @@ private final class Seen { var bad: [String] = [] }
 }
 
 extension ButtonLayout {
-  /// Dew's own buttons with Ask Dew in the top bar's cluster, just left of Lazy Search, not in the sidebar's row:
+  /// Dew's own buttons with Ask Dew in the top bar's cluster, just left of Downloads, not in the sidebar's row:
   /// these tests move and hide it there.
   static var dewAgentInTopBar: ButtonLayout {
     var layout = ButtonLayout.standard

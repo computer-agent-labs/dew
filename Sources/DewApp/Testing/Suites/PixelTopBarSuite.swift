@@ -223,7 +223,7 @@ enum PixelTopBar {
       await shoot(ctx, sc, "bar", "rest")
       // Each button's frame and the drawn layers in it, to the thousandth (the glyphs sat a device pixel off the
       // reference capture at 2x, not at 1x).
-      for id in ["topbar.sidebarToggle", "topbar.dewAgent", "topbar.lazySearch", "topbar.focusMode", "topbar.splitScreen"] {
+      for id in ["topbar.sidebarToggle", "topbar.dewAgent", "topbar.focusMode", "topbar.splitScreen"] {
         ctx.log("bar layout \(Int(sc.w.backingScaleFactor))x \(PixelLayers.frameLine(id, in: sc.w))")
         if let r = E2EViewFrames.frame(id, in: sc.w) {
           for line in PixelLayers.layers(in: sc.w, rect: r) { ctx.log("bar layout   \(id) \(line)") }
@@ -231,8 +231,6 @@ enum PixelTopBar {
       }
       try await hover(ctx, sc, "topbar.sidebarToggle")
       await shoot(ctx, sc, "sidebar-toggle", "hover")
-      try await hover(ctx, sc, "topbar.lazySearch")
-      await shoot(ctx, sc, "lazy-search", "hover")
       // The close light: its centre `stoplightCenterInset` in and down (a fixed point: no frame is read for the
       // stoplights).
       await E2EInput.hover(to: NSPoint(x: Metrics.stoplightCenterInset, y: sc.w.frame.height - Metrics.stoplightCenterInset), in: sc.w)
@@ -476,7 +474,7 @@ enum PixelTopBar {
         NSApp.windows.first { $0.isVisible && $0.alphaValue > 0.95 && String(describing: type(of: $0)).contains("ToolTip") }
       }
       let titleID = "topbar.title.\(sc.tab.id.uuidString)"
-      let targets: [(String, String)] = [("topbar.sidebarToggle", "sidebar-toggle"), ("topbar.lazySearch", "lazy-search"),
+      let targets: [(String, String)] = [("topbar.sidebarToggle", "sidebar-toggle"),
                                          (E2EViewFrames.frame(titleID, in: sc.w) != nil ? titleID : "topbar.titleBar", "title"),
                                          ("topbar.button.link", "copy-link"), ("topbar.focusMode", "focus-mode"),
                                          ("topbar.dewAgent", "dewAgent"), ("topbar.splitScreen", "side-page")]

@@ -70,7 +70,6 @@ public struct ButtonLayout: Hashable, Sendable {
     case copyLink
     /// Shows and hides the sidebar, at the sidebar row's left (never moved or hidden: the sidebar could be lost).
     case sidebarToggle
-    case lazySearch
     /// The sidebar's bottom row: All workspaces (its left corner), the recent workspace (the way back to the last one,
     /// `AppState.recentWorkspace`, disabled while there's none), Dew's own workspaces (in `Workspace.specialRank`'s order) and New
     /// (its right corner, the create menu).
@@ -81,13 +80,12 @@ public struct ButtonLayout: Hashable, Sendable {
     /// ✓ (Mark as done; ⌘W and a middle click still close).
     case pageMenu, pagePin, pageDone
 
-    /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button, Ask Dew and Lazy
-    /// Search (Dew Agent just left of Lazy Search).
+    /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button and Ask Dew.
     public var defaultPlace: Place {
       switch self {
       case .focusMode, .downloads, .splitScreen: return .topBar
       case .backForward, .reload, .copyLink: return .titleBar
-      case .sidebarToggle, .dewAgent, .lazySearch: return .sidebar
+      case .sidebarToggle, .dewAgent: return .sidebar
       case .allWorkspaces, .junkDrawer, .agentHub, .recentWorkspace, .create: return .sidebarBottom
       case .tidy, .clear: return .sidebarActions
       case .pageMenu, .pagePin, .pageDone: return .pageRow
@@ -140,7 +138,6 @@ public struct ButtonLayout: Hashable, Sendable {
       case .reload: return "Reload"
       case .copyLink: return "Copy link"
       case .sidebarToggle: return "Sidebar"
-      case .lazySearch: return "Lazy Search"
       case .allWorkspaces: return "All workspaces"
       case .junkDrawer: return Workspace.quickTitle
       case .agentHub: return Workspace.agentsTitle
@@ -165,7 +162,6 @@ public struct ButtonLayout: Hashable, Sendable {
       case .reload: return .symbol("arrow.clockwise")
       case .copyLink: return .symbol("link")
       case .sidebarToggle: return .symbol("sidebar.left")
-      case .lazySearch: return .symbol("magnifyingglass")
       case .allWorkspaces: return .symbol("square.grid.2x2")
       case .junkDrawer: return .symbol("tray")
       case .agentHub: return .symbol("bubble.left.and.bubble.right")
@@ -190,7 +186,6 @@ public struct ButtonLayout: Hashable, Sendable {
       case .reload: return .reloadPage
       case .copyLink: return .copyLinkMainPage
       case .sidebarToggle: return .toggleLeftPanel
-      case .lazySearch: return .lazySearch
       case .allWorkspaces, .junkDrawer, .agentHub, .recentWorkspace: return .showAllWorkspaces
       case .create: return .createWorkspace
       case .tidy: return .tidyWorkspace
@@ -354,10 +349,10 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 
   /// Built-ins this place doesn't have (an earlier dev build put the clean-up and the Command Line in the sidebar's
-  /// row; Clear is on the workspace's row now and ⌘ in Lazy Search), and the person's own buttons for commands
-  /// that are gone (Snooze, Reminders): dropped as a layout is read, never kept as a newer build's
-  /// token or put back.
-  static let retiredTokens: Set<String> = ["cleanUp", "commandLine", "command:snoozeMainPage", "command:snoozeSidePage",
+  /// row; Clear is on the workspace's row now and ⌘ in Lazy Search; Lazy Search's own button went on 2026-12-05, as
+  /// almost nobody clicked it: New Page opens it), and the person's own buttons for commands that are gone (Snooze,
+  /// Reminders): dropped as a layout is read, never kept as a newer build's token or put back.
+  static let retiredTokens: Set<String> = ["cleanUp", "commandLine", "lazySearch", "command:snoozeMainPage", "command:snoozeSidePage",
                                            "command:toggleSnoozedTabs", "command:createTodoMain", "command:createTodoSide",
                                            "command:toggleTodos"]
 
@@ -407,8 +402,8 @@ public struct ButtonLayout: Hashable, Sendable {
   public static let maxIcons = 64
   public static let maxIconLineBytes = 200
 
-  /// The default buttons: focus mode, downloads, side page; back / forward, reload, copy link; the sidebar button, Ask
-  /// Dew Agent and Lazy Search.
+  /// The default buttons: focus mode, downloads, side page; back / forward, reload, copy link; the sidebar button and
+  /// Ask Dew Agent.
   public static let standard = ButtonLayout(topBar: defaults(.topBar), titleBar: defaults(.titleBar), sidebar: defaults(.sidebar),
                                             sidebarBottom: defaults(.sidebarBottom), sidebarActions: defaults(.sidebarActions),
                                             pageRow: defaults(.pageRow), removed: [])
@@ -750,9 +745,9 @@ public enum ButtonFit {
 
 /// A right sidebar hidden in split screen puts its buttons at the end of the side card's row, after the right-hand ones
 /// and before its toggle, where the side page's title may have little room left. The two groups fold as one row into
-/// one "…", just before Lazy Search. A local page's project button in the side page's pill goes first: to its icon,
+/// one "…", at its end. A local page's project button in the side page's pill goes first: to its icon,
 /// then into the "…"; then the person's own buttons and the built-ins moved there (the last-placed first), then the side
-/// page's button, then focus mode, then Ask Dew. Lazy Search and the toggle never fold. Decided from what fits, as
+/// page's button, then focus mode, then Ask Dew. The toggle never folds. Decided from what fits, as
 /// the row is laid out: the fewest folded that leave the side page's pill what it needs (its own parts and its title's
 /// words, at most `titleWords`, never less than its least room); if none does, all of them. A wider row never folds
 /// more, so the folded buttons don't change back and forth as the width moves.
@@ -766,11 +761,11 @@ public enum SidebarRowFold {
 
   /// The order the row's buttons fold in (`sections` in bar order: the right-hand buttons', then the sidebar's row's):
   /// the person's own, the spaces' neighbours and the built-ins moved there first, the last-placed first; then the side
-  /// page's button, focus mode and Ask Dew. Lazy Search isn't in it (the toggle isn't in the sections).
+  /// page's button, focus mode and Ask Dew. The toggle isn't in it (nor in the sections).
   public static func foldOrder(_ sections: [[ButtonLayout.Item]]) -> [ButtonLayout.Item] {
     let items = sections.joined().filter { item in
       switch item {
-      case .builtIn(.lazySearch), .builtIn(.sidebarToggle), .space, .unknown: return false
+      case .builtIn(.sidebarToggle), .space, .unknown: return false
       default: return true
       }
     }

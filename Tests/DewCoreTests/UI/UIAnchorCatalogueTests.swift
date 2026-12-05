@@ -132,7 +132,6 @@ final class UIAnchorCatalogueTests: XCTestCase {
   func testABuiltInsGuideAnchorFollowsItsButton() {
     XCTAssertEqual(ButtonLayout.BuiltIn.dewAgent.anchorID, "topbar.dewAgent")
     XCTAssertEqual(ButtonLayout.BuiltIn.splitScreen.anchorID, "topbar.splitScreen")
-    XCTAssertEqual(ButtonLayout.BuiltIn.lazySearch.anchorID, "topbar.lazySearch")
     XCTAssertNil(ButtonLayout.BuiltIn.downloads.anchorID, "guides don't point at it")
     for b in ButtonLayout.BuiltIn.allCases {
       if let id = b.anchorID { XCTAssertNotNil(UIAnchors.describe(id), "\(b.rawValue): \(id) is described") }

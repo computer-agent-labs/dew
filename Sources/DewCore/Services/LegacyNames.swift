@@ -92,8 +92,9 @@ public enum LegacyNames {
 
   /// The key of Dew Agent's thread in a notification (`AgentNotifications.dewAgentChatKey`).
   public static let agentNotificationKey = "dewAgentChat"
-  /// Guide anchors under an older name, as a saved Help guide or an agent may name them (`UIAnchors.renamed`).
-  public static let agentAnchors: [String: String] = [:]
+  /// Guide anchors under an older name, as a saved Help guide or an agent may name them (`UIAnchors.renamed`). Lazy
+  /// Search's button went (2026-12-05): New Page, which opens it, stands for it.
+  public static let agentAnchors = ["topbar.lazySearch": "sidebar.newPage"]
 
   /// Its column and table in the Mac's database (`AppDatabase`), and the iOS app's model column.
   public static let agentReportColumn = "dewAgentReport"

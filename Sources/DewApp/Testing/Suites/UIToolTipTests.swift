@@ -82,10 +82,12 @@ extension UISuites {
                  "centred under the button", "\(layout) screen \(visible)")
 
       // Along a row of buttons the next tooltip shows at once (as macOS's do), with no wait in between.
-      let search = try await ctx.visibleControl("topbar.lazySearch", in: w, "Lazy Search button")
+      let toggle = try await ctx.visibleControl("topbar.sidebarToggle", in: w, "sidebar button")
+      let appState = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let toggleTitle = TopBar.sidebarToggleTitle(appState)
       let moved = CACurrentMediaTime()
-      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
-      try await ctx.waitUntil("the next button's tooltip shows", timeout: 3) { shown()?.rows.first?.title == "Lazy Search" }
+      await E2EInput.hover(to: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+      try await ctx.waitUntil("the next button's tooltip shows", timeout: 3) { shown()?.rows.first?.title == toggleTitle }
       let swap = (CACurrentMediaTime() - moved) * 1000
       ctx.log("next tooltip after \(Int(swap)) ms")
       ctx.expect(swap < 250, "the next button's tooltip shows at once", "\(Int(swap)) ms")

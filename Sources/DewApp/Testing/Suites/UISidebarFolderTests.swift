@@ -1461,10 +1461,11 @@ extension UISuites {
       try await hoverFolder()
       try await ctx.waitUntil("the peek, from the ✓ back onto the name", timeout: 3) { app.sidebar.peekItemID == folder.id }
       // Straight to a top bar button, the peek still closing: its tooltip shows once the peek has gone.
-      let search = try await ctx.visibleControl("topbar.lazySearch", in: w, "Lazy Search button")
-      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
+      let toggle = try await ctx.visibleControl("topbar.sidebarToggle", in: w, "the sidebar button")
+      let toggleTip = TopBar.sidebarToggleTitle(app)
+      await E2EInput.hover(to: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
       try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
-      try await ctx.waitUntil("the button's tooltip shows after the peek", timeout: 2) { tooltip()?.rows.first?.title == "Lazy Search" }
+      try await ctx.waitUntil("the button's tooltip shows after the peek", timeout: 2) { tooltip()?.rows.first?.title == toggleTip }
       // Back on the row after that, it peeks again: the pointer had left it.
       await ctx.sleep(0.2)
       try await hoverFolder()

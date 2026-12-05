@@ -153,6 +153,14 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     return point.replacingOccurrences(of: "{front}", with: front)
   }
 
+  /// The anchor the checks read for `point`: its name now (`UIAnchors.renamed`: a guide written before a rename still
+  /// plays), `{front}` as some page.
+  @MainActor
+  static func checked(_ point: String) -> String {
+    let point = UIAnchors.current(point).id
+    return anchor(point, front: "00000000-0000-0000-0000-000000000000") ?? point
+  }
+
   /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalogue`, every
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
@@ -173,7 +181,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       // word like "the" or "button" more or less ("The Lazy Search field"), or another name it goes by: "Lock" for a
       // page's lock, a command's title for its row in Settings › Shortcuts. A guide whose every step boxes the same
       // control may have its name: no box is ever on another ("Find on page" over Find).
-      let anchors = steps.map { Self.anchor($0.point, front: "00000000-0000-0000-0000-000000000000") ?? $0.point }
+      let anchors = steps.map { Self.checked($0.point) }
       for (i, anchor) in anchors.enumerated() where Set(anchors).count > 1 {
         let names = UIAnchors.names(anchor, commandTitle: commandTitle, workspaceName: workspaceName)
         guard let name = names.first(where: { Self.namesControl(title, $0) }) else { continue }
@@ -198,7 +206,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
-      let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
+      let anchor = Self.checked(step.point)
       if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
       if writtenByDewAgent, let why = Self.personsOwn(anchor) { problems.append("\(n) points at \(step.point): \(why)") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
@@ -219,7 +227,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
         for problem in condition.problems(commands: commands, settings: settings) { problems.append("\(n): \(problem)") }
         if writtenByDewAgent {
           if case .settingChanged(let key) = condition, let why = Self.personsOwn("settings.\(key)") { problems.append("\(n) waits for \(key): \(why)") }
-          if case .shown(let shown) = condition, let why = Self.personsOwn(Self.anchor(shown, front: "00000000-0000-0000-0000-000000000000") ?? shown) {
+          if case .shown(let shown) = condition, let why = Self.personsOwn(Self.checked(shown)) {
             problems.append("\(n) waits for \(shown): \(why)")
           }
         }
@@ -315,7 +323,7 @@ public enum GuideCondition: Equatable, Sendable {
   func problems(commands: Set<String>, settings: Set<String>) -> [String] {
     switch self {
     case .shown(let anchor):
-      let id = Guide.anchor(anchor, front: "00000000-0000-0000-0000-000000000000") ?? anchor
+      let id = Guide.checked(anchor)
       return UIAnchors.describe(id) == nil ? ["until shown(\(anchor)), which isn't in UIAnchors.catalogue"] : []
     case .settingChanged(let key):
       return settings.contains(key) ? [] : ["until setting.changed(\(key)), which isn't a setting"]

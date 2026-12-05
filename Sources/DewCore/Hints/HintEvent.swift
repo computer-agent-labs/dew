@@ -211,7 +211,11 @@ public enum HintFlag: String, Codable, Sendable {
 /// A control a hint points at. The app reports which are on screen (`HintContext.visibleAnchors`): a hint never
 /// brings its control into view, it waits for it.
 public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
-  case lazySearchButton, workspaceRow, tidyBroom, activePageRow, playgroundPageRow, dewAgentButton
+  case workspaceRow, tidyBroom, activePageRow, playgroundPageRow, dewAgentButton
+  /// The New Page row in the sidebar's page list (not the Side section's): a click opens a New Page with Lazy Search
+  /// over it. The tour's Lazy Search step and the Lazy Search tips point at it (decided 2026-12-05: the Lazy Search
+  /// button went, almost nobody clicked it).
+  case newPageButton
   /// A loose page belonging to the site with ≥3 pages (`folder` tip).
   case folderTarget
   /// "Clear", beside the broom.

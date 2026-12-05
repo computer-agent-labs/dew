@@ -235,12 +235,11 @@ extension UISuites {
     // The title-bar strip (the window's top 32 pt) was the window server's to drag, over every top-bar button: a click
     // with a normal click's small wobble ran the button and moved the window a few points with the pointer
     // (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Real input: posted events never reach the window server.
-    s.test("title bar drag: a click with a small wobble on a top-bar button (back, Lazy Search, the sidebar's) runs it and leaves the window where it is; the empty strip still drags and zooms it",
+    s.test("title bar drag: a click with a small wobble on a top-bar button (back, the sidebar's) runs it and leaves the window where it is; the empty strip still drags and zooms it",
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let ids = try await ctx.workspace(d, "Title bar drag", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
       try await ctx.clickRow(d, w, ids["t"])
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
@@ -278,9 +277,6 @@ extension UISuites {
         w.setFrame(start, display: true)
       }
 
-      try await press("topbar.lazySearch", "Lazy Search") { commands.e2eIsCommandBarOpen }
-      await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
       try await press("topbar.sidebarToggle", "the sidebar button") { app.layout.showLeftPanel != sidebar }
       app.layout.toggleLeftPanel(focusMode: app.focus.focusMode)
       try await ctx.waitUntil("the sidebar is back", timeout: 3) { app.layout.showLeftPanel == sidebar }
@@ -348,9 +344,10 @@ extension UISuites {
     }
 
     // The top bar's buttons act on the click that brings their window forward (back and forward don't: the test above).
-    // When that click only brought the window forward, the tour's Lazy Search step, with Dew behind, never opened Lazy
-    // Search. Posted clicks with another window key, so it runs behind as well as in front.
-    s.test("title bar first click: with another window key, one click on Lazy Search or the pill's Copy link runs it; one on the workspace breadcrumb does nothing in the main window",
+    // When that click only brought the window forward, the tour's Lazy Search step (then on its own button), with Dew
+    // behind, never opened Lazy Search. Posted clicks with another window key, so it runs behind as well as in front.
+    // (The sidebar's New Page row, where the step points now: `UIFirstClickTests`.)
+    s.test("title bar first click: with another window key, one click on the sidebar button or the pill's Copy link runs it; one on the workspace breadcrumb does nothing in the main window",
            requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -377,10 +374,11 @@ extension UISuites {
       }
       @MainActor func middle(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
 
-      let search = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.lazySearch", in: w), "Lazy Search")
-      try await firstClick("Lazy Search", at: middle(search)) { commands.e2eIsCommandBarOpen }
-      E2ECommandDriver.system?.env.modals.dismiss()
-      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
+      let toggle = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.sidebarToggle", in: w), "the sidebar button")
+      try await firstClick("the sidebar button", at: middle(toggle)) { app.layout.showLeftPanel != sidebar }
+      app.layout.toggleLeftPanel(focusMode: app.focus.focusMode)
+      try await ctx.waitUntil("the sidebar is back", timeout: 3) { app.layout.showLeftPanel == sidebar }
+      await ctx.sleep(0.6)
 
       let link = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.button.link", in: w), "the pill's Copy link")
       try await firstClick("the pill's Copy link", at: middle(link)) { app.toasts.toasts.contains { $0.title == "Copied link" } }

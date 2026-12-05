@@ -4,14 +4,13 @@ import DewCore
 /// The floating sidebar panel's header (TopBar/TopBarView.swift's `TopBarLeftSegment(floating: true)`, in AppKit): the
 /// stoplights and the sidebar toggle exactly where the top bar has them on the band under the panel (23 pt from the
 /// window's edge, 15 in full screen without the stoplights), 10 pt apart (the stoplights 5 more), and the sidebar's row
-/// ("Your buttons": Ask Dew and Lazy Search by default) at the panel's end, 8 pt in, folding into its "…" when short of
+/// ("Your buttons": Ask Dew by default) at the panel's end, 8 pt in, folding into its "…" when short of
 /// room; on the window's drag surface, whose hover keeps the panel open. Customized here while the panel shows.
 @MainActor
 final class PanelHeader: NSView {
   private let app: AppState
   private let lights: TrafficLights
   private let sidebarToggle = TopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
-  private let lazySearch = TopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
   /// Ask Dew at home in the row (`TopBarDewAgentButton`, its default place).
   private let dewAgent: TopBarButton
   private let chrome = TopBarChromeNSView()
@@ -38,7 +37,7 @@ final class PanelHeader: NSView {
   /// sidebar that has never floated has it out from launch with no frame (nothing clips the toggle), its row at the
   /// docked column's top: over the first favorite tile, which showed "Hide left panel" beside the tile's card.
   ///
-  /// Out, its sidebar toggle and Lazy Search report no E2E frames either, so the ids find the top bar's own buttons
+  /// Out, its sidebar toggle and Ask Dew report no E2E frames either, so the ids find the top bar's own buttons
   /// over the docked sidebar. It stays drawn at opacity 0, laid out for the panel's width when it last showed, and with
   /// its frames reported E2E found its Lazy Search instead (`ui/sidebar bottom`: 307 pt at every sidebar width).
   var isHiddenWhenOut = false {
@@ -47,11 +46,10 @@ final class PanelHeader: NSView {
       guard isHiddenWhenOut != oldValue else { return }
       row.editable = panelShown && !isHiddenWhenOut
       needsLayout = true
-      for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch"), (dewAgent, "topbar.dewAgent")] {
+      for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (dewAgent, "topbar.dewAgent")] {
         if isHiddenWhenOut { ViewAnchors.untag(button) } else { ViewAnchors.tag(button, id) }
       }
-      // (Its Lazy Search, Ask Dew and sidebar button are ones Tips can point at only while it shows, as their E2E frames.)
-      HintAnchors.tag(lazySearch, .lazySearchButton, when: !isHiddenWhenOut)
+      // (Its Ask Dew and sidebar button are ones Tips can point at only while it shows, as their E2E frames.)
       tagDewAgent()
       HintAnchors.tag(sidebarToggle, .sidebarToggle, when: !isHiddenWhenOut)
       // Its tooltips' gate reads this plain property: going out takes a shown one away.
@@ -78,14 +76,13 @@ final class PanelHeader: NSView {
     self.app = app
     lights = TrafficLights(app: app)
     dewAgent = DewAgentButton.make(app: app, raised: true)
-    row = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent, .lazySearch: lazySearch])
+    row = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent])
     row.editable = false
     super.init(frame: .zero)
     wantsLayer = true
     for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
     row.barProbe = rowProbe
     row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
-    HintAnchors.tag(lazySearch, .lazySearchButton)
     HintAnchors.tag(sidebarToggle, .sidebarToggle)
     // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
     row.onChange = { [weak self] motion in
@@ -117,17 +114,12 @@ final class PanelHeader: NSView {
         app.actions.hints.signal(.sidebarHidden)
       }
     }
-    lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
     // Pointer action: sidebar-toggle-menu
     sidebarToggle.contextMenu = { [weak app] in app.map { TopBar.sidebarPositionMenu($0) } }
     toolTips = [
       ToolTip(on: sidebarToggle, app: app) { [weak app] in
         guard let app else { return [] }
         return [DewToolTip(TopBar.sidebarToggleTitle(app), shortcut: app.keycaps(.toggleLeftPanel))]
-      },
-      ToolTip(on: lazySearch, app: app) { [weak app] in
-        guard let app else { return [] }
-        return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
       },
       DewAgentButton.toolTip(on: dewAgent, app: app),
     ]

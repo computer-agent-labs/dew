@@ -432,7 +432,7 @@ enum HintScenarios {
   }
 
   /// Real clicks, posted to the window server as the pointer's (`hintrealclick.txt`): one on "Got it!", which the card
-  /// must answer, and one in the panel's clear room over Lazy Search's button, which must reach the button under it.
+  /// must answer, and one in the panel's clear room over the sidebar's New Page row, which must reach the row under it.
   /// Needs the shown desktop, Dew in front and Accessibility permission. Without the permission macOS drops posted
   /// clicks, and the file says so; the two are then done the nearest way left: each press goes to the window the
   /// window server itself names as the one a click lands on at that point, through that window's own event path.
@@ -494,8 +494,8 @@ enum HintScenarios {
     hints.showForScenario(card: nil)
     await wait(600)
 
-    // 2. In the panel's clear room, over the bottom of Lazy Search's button. The room is widened for this (in use it
-    // stops short of the button), so the press has to pass through the panel to reach the button.
+    // 2. In the panel's clear room, over the bottom of the sidebar's New Page row. The room is widened for this (in use
+    // it stops short of the row), so the press has to pass through the panel to reach the row.
     HintPresenter.extraRoom = 12
     let forwarded = Reports()
     HintPanel.onForward = { forwarded.lines.append("\($0.rawValue)") }
@@ -503,19 +503,19 @@ enum HintScenarios {
     hints.showForScenario(card: hints.cardModel(.overview, token: token, window: window.windowNumber))
     await wait(1300)
     if let panel = NSApp.windows.first(where: { $0 is HintPanel && $0.isVisible }),
-       let frame = HintAnchors.visibleFrame(.lazySearchButton, in: window) {
+       let frame = HintAnchors.visibleFrame(.newPageButton, in: window) {
       let spot = window.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.minY + 2))
       let modals = app.commandSystem?.env.modals
-      lines.append("2. Lazy Search's button, 2 pt up from its bottom edge, at \(spot): inside the panel's frame: \(panel.frame.contains(spot)); "
+      lines.append("2. the New Page row, 2 pt up from its bottom edge, at \(spot): inside the panel's frame: \(panel.frame.contains(spot)); "
         + "the window a click lands on there: \(under(spot)); Lazy Search open before: \(modals?.modal != nil)")
       await click(spot)
       await wait(900)
-      lines.append("   a real click there opened Lazy Search (it went through the panel to the button): \(modals?.modal != nil); "
+      lines.append("   a real click there opened a New Page with Lazy Search (it went through the panel to the row): \(modals?.modal != nil); "
         + "presses the panel handed on: \(forwarded.lines.count); the card not answered by it: \(hints.card != nil)")
       modals?.dismiss()
       await wait(400)
     } else {
-      lines.append("2. no panel or no button")
+      lines.append("2. no panel or no New Page row")
     }
     HintPresenter.extraRoom = 0
     HintPanel.onForward = nil

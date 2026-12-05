@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The top bar (TopBar/TopBarView.swift, in AppKit): 46 pt, its 30 pt row on the cards' band 3 pt under the top margin
-/// and 5 pt above the page (`rowTop`). The left segment (stoplights, sidebar toggle, Ask Dew and Lazy Search) heads a docked sidebar on the frame, or sits on the
+/// and 5 pt above the page (`rowTop`). The left segment (stoplights, sidebar toggle and Ask Dew) heads a docked sidebar on the frame, or sits on the
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
@@ -13,7 +13,6 @@ final class TopBar: NSView {
   private let app: AppState
   private let lights: TrafficLights
   private let sidebarToggle: TopBarButton
-  private let lazySearch: TopBarButton
   private let focusMode: TopBarButton
   private let dewAgent: TopBarButton
   /// Ask Dew in the sidebar's row (`TopBarDewAgentButton`, its default place): the same button as the top
@@ -24,7 +23,7 @@ final class TopBar: NSView {
   private let downloads: TopBarButton
   /// "Your buttons": the right-hand buttons in the person's order with their own among them (`TopBarRightButtons`), the
   /// four built-ins above drawn at home there; and the sidebar's row after the toggle (`TopBarLeftSegment.row`), Ask Dew
-  /// and Lazy Search at home there.
+  /// at home there.
   private let rightCluster: ButtonCluster
   private let sidebarRow: ButtonCluster
   /// The left segment's buttons, the toggle and the row (`topbar.sidebarRow`): where drops land in the sidebar's row.
@@ -56,7 +55,7 @@ final class TopBar: NSView {
   /// window wherever the segments don't (a hidden top bar, a Peek, above a floating sidebar's panel), behind them,
   /// never over a card. No right-click menu.
   private let marginChrome = TopBarChromeNSView()
-  /// The left segment (its chrome, the stoplights, the sidebar toggle, Lazy Search) and the page's row with the right-hand
+  /// The left segment (its chrome, the stoplights, the sidebar toggle) and the page's row with the right-hand
   /// buttons, each one layer that comes and goes as a whole (TopBarView's transitions).
   private let leftSegment = TopBarSegment()
   private let mainSegment = TopBarSegment()
@@ -91,14 +90,13 @@ final class TopBar: NSView {
   /// On the main card's band (the sidebar hidden, the floating panel): as far in as the split-screen glyph's ink is from
   /// the window's right edge.
   static let cardStoplightsInset: CGFloat = 23
-  /// `toolTips`' first ones, the left segment's: the sidebar toggle's, Lazy Search's and its Ask Dew's.
-  private static let leftTipCount = 3
+  /// `toolTips`' first ones, the left segment's: the sidebar toggle's and its Ask Dew's.
+  private static let leftTipCount = 2
 
   init(app: AppState) {
     self.app = app
     lights = TrafficLights(app: app)
     sidebarToggle = TopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
-    lazySearch = TopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
     focusMode = TopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
     dewAgent = DewAgentButton.make(app: app)
     sidebarDewAgent = DewAgentButton.make(app: app, raised: true)
@@ -108,7 +106,7 @@ final class TopBar: NSView {
     mainPill = TitlePill(app: app, side: false)
     rightCluster = ButtonCluster(place: .topBar, app: app, home: [.focusMode: focusMode, .dewAgent: dewAgent, .downloads: downloads,
                                                                       .splitScreen: splitScreen])
-    sidebarRow = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: sidebarDewAgent, .lazySearch: lazySearch])
+    sidebarRow = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: sidebarDewAgent])
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(marginChrome)
@@ -127,9 +125,7 @@ final class TopBar: NSView {
     ViewAnchors.tag(sidebarProbe, "topbar.sidebarRow")
     // TopBarRightButtons' `.e2eFrame("topbar.buttons")`: the right-hand cluster, exactly as wide as what it draws.
     ViewAnchors.tag(rightCluster, "topbar.buttons")
-    // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
-    // `.dewAgentButton`, `.focusModeButton`).
-    HintAnchors.tag(lazySearch, .lazySearchButton)
+    // Tips point at Dew Agent's and Focus mode's buttons (`.dewAgentButton`, `.focusModeButton`).
     // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
     HintAnchors.tag(sidebarToggle, .sidebarToggle)
     // Ask Dew's: the one in its place, the sidebar's row's only while it's live (`tagDewAgent`).
@@ -178,7 +174,6 @@ final class TopBar: NSView {
         app.actions.hints.signal(.sidebarHidden)
       }
     }
-    lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
     focusMode.action = { [weak app] in
       guard let app else { return }
       let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
@@ -225,10 +220,6 @@ final class TopBar: NSView {
         guard let app else { return [] }
         return [DewToolTip(Self.sidebarToggleTitle(app), shortcut: app.keycaps(.toggleLeftPanel))]
       },
-      ToolTip(on: lazySearch, app: app) { [weak app] in
-        guard let app else { return [] }
-        return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
-      },
       ToolTip(on: focusMode, app: app) { [weak app] in
         guard let app else { return [] }
         let on = app.focus.focusMode
@@ -246,7 +237,7 @@ final class TopBar: NSView {
         return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))]
       },
     ]
-    // The left segment's three (the toggle, Lazy Search and its Ask Dew) first.
+    // The left segment's two (the toggle and its Ask Dew) first.
     toolTips.insert(DewAgentButton.toolTip(on: sidebarDewAgent, app: app), at: Self.leftTipCount - 1)
     // The left segment's under the floating panel or leaving: the panel's header has its own.
     for tip in toolTips.prefix(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.sidebarButtonsLive ?? false } }
@@ -538,12 +529,12 @@ final class TopBar: NSView {
     guard let motion else { return change() }
     sidebarFadeToken &+= 1
     let token = sidebarFadeToken
-    for button in [sidebarToggle, lazySearch] { button.changeMotion = motion }
+    sidebarToggle.changeMotion = motion
     sidebarRow.changeMotion = motion
     change()
     DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
       guard let self, self.sidebarFadeToken == token else { return }
-      for button in [self.sidebarToggle, self.lazySearch] { button.changeMotion = nil }
+      self.sidebarToggle.changeMotion = nil
       self.sidebarRow.changeMotion = nil
     }
   }
@@ -819,11 +810,11 @@ final class TopBar: NSView {
   }
 
   /// Between the sidebar toggle and the sidebar's row over a sidebar (`HStack(spacing: 10)`): one gap after the toggle,
-  /// the row's spacer inside the row's own stack, so Ask Dew and Lazy Search fit whole in a `wholeRowWidth` sidebar.
+  /// the row's spacer inside the row's own stack, so its buttons fit whole in a `wholeRowWidth` sidebar.
   static let leftRowGap: CGFloat = 10
-  /// The narrowest sidebar whose row keeps Ask Dew and Lazy Search whole (about 75 pt after the toggle), and folds what
+  /// The narrowest sidebar whose row keeps its buttons whole (about 75 pt after the toggle), and folds what
   /// has no room into a "…". Narrower (down to the narrowest sidebar, 180 pt), what has no room hides, with no "…":
-  /// Ask Dew keeps its glyph, Lazy Search hides.
+  /// Ask Dew keeps its glyph.
   static let wholeRowWidth: CGFloat = 210
 
   /// The left segment's buttons after the stoplights (TopBarLeftSegment's `buttons`, here and the floating panel's
@@ -1051,8 +1042,7 @@ final class TopBar: NSView {
       let segmentInk = sidebarVisible ? nil : mainInk
       sidebarToggle.ink = segmentInk
       sidebarRow.ink = segmentInk
-      lazySearch.ink = segmentInk
-      for view in [lights, sidebarToggle, sidebarRow, lazySearch, sidebarDewAgent] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      for view in [lights, sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: segmentInk,
                            appearance: (sidebarVisible ? nil : mainLook) ?? effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
@@ -1095,9 +1085,9 @@ final class TopBar: NSView {
       sidebarToggle.isHidden = false
       // Back from the side card's band (the sidebar shown again): their ink fades over on the shell's curve as they slide.
       fadesSidebarButtons(layoutMotion) {
-        for button in [sidebarToggle, lazySearch] { button.ink = nil }
+        sidebarToggle.ink = nil
         sidebarRow.ink = nil
-        for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, nil) }
+        for view in [sidebarToggle, sidebarRow] as [NSView] { Self.look(view, nil) }
       }
       sidebarRow.layoutMotion = layoutMotion
       _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
@@ -1162,16 +1152,16 @@ final class TopBar: NSView {
       // Onto the band beside the page (the sidebar hidden): their ink fades over on the shell's curve as they slide there,
       // as the right-hand buttons' does; at once, they switched colour on the first frame (a recording).
       fadesSidebarButtons(layoutMotion) {
-        for button in [sidebarToggle, lazySearch] { button.ink = rightInk }
+        sidebarToggle.ink = rightInk
         sidebarRow.ink = rightInk
-        for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, rightLook) }
+        for view in [sidebarToggle, sidebarRow] as [NSView] { Self.look(view, rightLook) }
       }
       sidebarRow.layoutMotion = layoutMotion
       // Held under a panel docking in place they keep their place and take no room: the page's row gets the docked
       // layout's on the change's curve, not at the landing.
       if showsMain, !heldUnderPanel {
         let split = sideRowSplit(geometry, end: end)
-        sidebarRow.overflowBefore = split == nil ? nil : .builtIn(.lazySearch)
+        sidebarRow.overflowBefore = nil
         sidePill?.projectFold = split?.project
         sidebarRow.overflowProject = split?.project == .folded ? sidePill?.tab : nil
         sidebarRow.openProject = { [weak self] anchor in self?.sidePill?.openProjectCard(from: anchor) }

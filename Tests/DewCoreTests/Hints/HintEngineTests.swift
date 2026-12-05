@@ -1375,7 +1375,8 @@ final class HintEngineTests: XCTestCase {
                                              awayInQuick: awayInQuick, quickInOtherWindow: quickElsewhere,
                                              otherLocalWorkspace: quickElsewhere)
                   XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
-                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "", copy.bodyDemo ?? ""] {
+                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "", copy.bodyDemo ?? "",
+                               copy.bodyWithoutKey2 ?? ""] {
                     XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
                   }
                 }
@@ -1388,6 +1389,19 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Ask Dew any time."))
     XCTAssertTrue(TourScript.copy(.lazySearch, cohort: .fresh).body.contains("Confused? Ask Dew."))
     XCTAssertTrue(TourScript.copy(.lazySearch, cohort: .fresh, dewAgent: false).body.contains("Confused? Open Dew Help."))
+    // Lazy Search is taught from New Page (its button, its key), then its own key over any page; with no key of its own
+    // (or New Page's again), that second sentence goes.
+    let newPageStep = TourScript.copy(.lazySearch, cohort: .fresh)
+    XCTAssertEqual(newPageStep.anchor, .newPageButton)
+    XCTAssertEqual(newPageStep.command, .newPage)
+    XCTAssertEqual(newPageStep.command2, .lazySearch)
+    XCTAssertTrue(newPageStep.text(hasKey: true).contains("{keys}") && newPageStep.text(hasKey: true).contains("{keys2}"))
+    let noKey2 = newPageStep.text(hasKey: true, hasKey2: false)
+    XCTAssertTrue(noKey2.contains("{keys}") && !noKey2.contains("{keys2}"), noKey2)
+    XCTAssertTrue(noKey2.hasSuffix("Confused? Ask Dew."), noKey2)
+    XCTAssertFalse(newPageStep.text(hasKey: false, hasKey2: false).contains("{keys"), "no key at all: the button only")
+    XCTAssertEqual(newPageStep.text(hasKey: true, hasControl: false), newPageStep.bodyWithoutControl,
+                   "New Page's row hidden: no click on it, whatever the keys")
     for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
@@ -1406,9 +1420,10 @@ final class HintEngineTests: XCTestCase {
       XCTAssertNil(part.command, "nothing to press: Next")
     }
     // A step in the sidebar with the sidebar closed: its title stays, the card rings the top bar's sidebar button and asks
-    // for it back by the person's key or the button, within the limits. Lazy Search's 🔍 and Dew Agent's steps never ask.
-    for step: TourStep in [.sidebar, .done, .workspaces] { XCTAssertTrue(TourScript.needsSidebar(step), "\(step) asks") }
-    for step: TourStep in [.lazySearch, .askDew, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
+    // for it back by the person's key or the button, within the limits. Lazy Search's (its New Page button) asks too;
+    // Dew Agent's steps never ask.
+    for step: TourStep in [.sidebar, .lazySearch, .done, .workspaces] { XCTAssertTrue(TourScript.needsSidebar(step), "\(step) asks") }
+    for step: TourStep in [.askDew, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
     let doneCopy = TourScript.copy(.done, cohort: .fresh)
     let sidebarAsk = TourScript.openSidebar(doneCopy)
     XCTAssertEqual(sidebarAsk.title, doneCopy.title)

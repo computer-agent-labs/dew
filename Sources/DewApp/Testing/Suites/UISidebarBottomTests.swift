@@ -17,7 +17,7 @@ extension UISuites {
 
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
     // (`E2EVirtualPointer`).
-    s.test("sidebar bottom: no footer; over the sidebar the top bar ends in Lazy Search alone, whose Commands row opens every command; ⌘K opens the Command Line on the cheat sheet and feedback",
+    s.test("sidebar bottom: no footer; over the sidebar the top bar has no ⌘ or clean-up, and New Page's Lazy Search has a Commands row that opens every command; ⌘K opens the Command Line on the cheat sheet and feedback",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -29,15 +29,13 @@ extension UISuites {
       ctx.onCleanup { sidebarLayout.restore(app.layout) }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      try await ctx.waitUntil("Lazy Search is on screen over the wider sidebar", timeout: 3) {
-        frame("sidebar").map { abs($0.width - Metrics.sidebarDefaultWidth) < 0.5 } == true && frame("topbar.lazySearch") != nil
+      try await ctx.waitUntil("the top bar's row is on screen over the wider sidebar", timeout: 3) {
+        frame("sidebar").map { abs($0.width - Metrics.sidebarDefaultWidth) < 0.5 } == true && frame("topbar.sidebarToggle") != nil
       }
-      let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "sidebar toggle"), search = try ctx.unwrap(frame("topbar.lazySearch"), "Lazy Search")
+      let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "sidebar toggle")
       let sidebar = try ctx.unwrap(frame("sidebar"), "sidebar")
-      ctx.log("toggle \(toggle) Lazy Search \(search) sidebar \(sidebar)")
-      ctx.expect(abs(search.maxX - (sidebar.maxX - Metrics.appMargin)) < 0.5, "Lazy Search at the segment's end", "ends at \(search.maxX)")
-      ctx.expect(abs(toggle.midY - search.midY) < 1, "one row")
-      ctx.expect(search.minY > sidebar.maxY - 60, "in the top bar, over the sidebar")
+      ctx.log("toggle \(toggle) sidebar \(sidebar)")
+      ctx.expect(toggle.minY > sidebar.maxY - 60, "in the top bar, over the sidebar")
       ctx.expect(frame("topbar.commandLine") == nil && frame("topbar.cleanUp") == nil, "no ⌘ and no clean-up in the top bar")
       ctx.expect(frame("sidebarFooter.sync") == nil && frame("sidebarFooter.commandLine") == nil, "no footer buttons")
 
@@ -49,9 +47,10 @@ extension UISuites {
         }
         try await ctx.waitUntil("\(what) closes", timeout: 3) { !c.e2eIsCommandBarOpen }
       }
-      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
-      await E2EInput.click(at: NSPoint(x: search.midX, y: search.midY), in: w)
-      try await ctx.waitUntil("Lazy Search opens", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
+      let newPage = try await ctx.visibleControl("sidebar.newPage", in: w, "the New Page row")
+      await E2EInput.hover(to: NSPoint(x: newPage.midX, y: newPage.midY), in: w)
+      await E2EInput.click(at: NSPoint(x: newPage.midX, y: newPage.midY), in: w)
+      try await ctx.waitUntil("a New Page, Lazy Search over it", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
       ctx.onCleanup { E2ECommandDriver.system?.env.modals.dismiss() }
       ctx.expect(c.e2eCommandBarResults().contains { $0.id == "Start|commands" && $0.title == "Commands" }, "Lazy Search offers every command",
                  "\(c.e2eCommandBarResults().map(\.title))")
@@ -65,7 +64,7 @@ extension UISuites {
       try await close("the Command Line")
     }
 
-    // Dragged narrower than the narrowest sidebar the top bar's row never spills onto the page's: Lazy Search hides.
+    // Dragged narrower than the narrowest sidebar the top bar's row never spills onto the page's.
     s.test("sidebar bottom: the top bar's row over the sidebar keeps its buttons whole and never spills past the sidebar",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -73,7 +72,7 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Widths", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
       let sidebarLayout = E2ESidebarLayout(app.layout)
-      // Dew's own buttons: the row is the sidebar button, Ask Dew and Lazy Search.
+      // Dew's own buttons: the row is the sidebar button and Ask Dew.
       let buttons = app.preferences.buttonLayout
       app.preferences.buttonLayout = .standard
       ctx.onCleanup {
@@ -84,21 +83,20 @@ extension UISuites {
       for width in [TopBar.wholeRowWidth, 240, Metrics.sidebarDefaultWidth] {
         app.layout.leftPanelWidth = width
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) {
-          frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true && frame("topbar.lazySearch") != nil
+          frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true && frame("topbar.dewAgent") != nil
         }
         await ctx.sleep(0.2)
-        let search = try ctx.unwrap(frame("topbar.lazySearch"), "Lazy Search")
-        ctx.expect(search.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
-                   "Lazy Search ends at \(search.maxX)")
-        ctx.expect(abs(search.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: Lazy Search not squeezed", "\(search.width) pt")
-        // The sidebar button and Ask Dew (by Lazy Search) whole too: Ask Dew its words on its key at the
-        // usual width, its glyph on it where they don't fit (the narrowest sidebar), never squeezed between.
+        // The sidebar button and Ask Dew, the row's last, whole: Ask Dew its words on its key wherever they fit (with
+        // Lazy Search's button gone, from 240 pt), its glyph on it where they don't (the narrowest sidebar), never
+        // squeezed between.
         let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "the sidebar button")
         ctx.expect(abs(toggle.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: the sidebar button not squeezed", "\(toggle.width) pt")
         let dewAgent = try ctx.unwrap(frame("topbar.dewAgent"), "\(Int(width)) pt: Ask Dew in the row")
-        let words = width >= Metrics.sidebarDefaultWidth
-        ctx.expect((words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= Metrics.topBarButtonMaxWidth) && dewAgent.maxX <= search.minX + 0.5,
-                   "\(Int(width)) pt: Ask Dew whole (\(words ? "its words" : "its glyph") on its key), before Lazy Search", "\(dewAgent)")
+        ctx.expect(dewAgent.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
+                   "Ask Dew ends at \(dewAgent.maxX)")
+        let words = width > TopBar.wholeRowWidth
+        ctx.expect(words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= Metrics.topBarButtonMaxWidth,
+                   "\(Int(width)) pt: Ask Dew whole (\(words ? "its words" : "its glyph") on its key)", "\(dewAgent)")
       }
     }
 

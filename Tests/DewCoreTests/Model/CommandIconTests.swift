@@ -44,7 +44,7 @@ final class CommandIconTests: XCTestCase {
     // A drawn symbol (the custom-symbol design's), a newer build's kind, a symbol no macOS has, and a line with no id.
     let lines = ["pinMainPage custom:4f1c0b2e", "renameMainPage shape:triangle", "reloadPage symbol:no.such.symbol.here", "stray"]
     let storage: [String: [String]] = ["topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen"], "titleBar": ["backForward", "reload", "copyLink"],
-                                       "sidebar": ["sidebarToggle", "lazySearch"], "removed": [], "icons": lines]
+                                       "sidebar": ["sidebarToggle"], "removed": [], "icons": lines]
     let layout = try XCTUnwrap(ButtonLayout(storage: storage))
     XCTAssertEqual(layout.storage["icons"], lines.sorted(), "written back as it came")
     XCTAssertEqual(layout.icons[lock], .custom("4f1c0b2e"))

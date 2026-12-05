@@ -8,7 +8,7 @@ import DewCore
 /// tagged where the person sees them, in a real window, and every setting's row carries `settings.<key>`.
 extension UISuites {
   func addAnchorsTests(_ s: E2ESuite) {
-    s.test("anchors: the guides' controls are on screen where they're tagged: New workspace, the page's row, Lazy Search's field, the Profile row, Settings rows and Shortcuts",
+    s.test("anchors: the guides' controls are on screen where they're tagged: New workspace, New Page, the page's row, Lazy Search's field, the Profile row, Settings rows and Shortcuts",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -32,7 +32,7 @@ extension UISuites {
       // A page that isn't there has no row.
       ctx.expect(UIAnchors.frame("tabRow.row.\(UUID().uuidString)", in: w) == nil, "no frame for a page that isn't there")
       try await onScreen("sidebar.workspaceTitle", "the workspace's name")
-      try await onScreen("topbar.lazySearch", "Lazy Search's button")
+      try await onScreen("sidebar.newPage", "New Page")
       try await onScreen("topbar.splitScreen", "Side page's button")
 
       // Lazy Search's field.

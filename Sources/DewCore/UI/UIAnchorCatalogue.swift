@@ -30,7 +30,6 @@ extension UIAnchors {
   /// Dew's own controls, by where they are.
   public static let shellAnchors: [Entry] = [
     // Top bar
-    Entry("topbar.lazySearch", "Lazy Search, in the top bar or where the person moved it: search your pages, history and the web, and run any of Dew's commands."),
     Entry("topbar.dewAgent", "Dew Agent, in the top bar or where the person moved it: ask Dew's assistant, about the page or about Dew."),
     Entry("topbar.splitScreen", "Side page, in the top bar or where the person moved it: opens a second page beside this one."),
     Entry("topbar.sidebarToggle", "Shows or hides the sidebar."),
@@ -40,6 +39,7 @@ extension UIAnchors {
     // Sidebar
     Entry("sidebar", "The sidebar: the workspace's pages, folders and favorites."),
     Entry("sidebar.workspaceTitle", "The workspace's name at the top of the sidebar."),
+    Entry("sidebar.newPage", "New Page, above the workspace's pages: opens a New Page with Lazy Search over it, to type an address, a search, a page's name or a command."),
     Entry("sidebar.newWorkspace", "New workspace: the sidebar's bottom-corner +, then New Workspace (\(Preferences.classicSidebarTitle()) on: the + under the workspaces)."),
     Entry("sidebar.allWorkspaces", "All workspaces: every workspace on one screen, to switch, search or arrange them."),
     Entry("sidebar.workspaceActions", "The row with Tidy and Clear, under the pinned pages."),

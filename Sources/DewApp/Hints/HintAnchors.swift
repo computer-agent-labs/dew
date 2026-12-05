@@ -50,9 +50,9 @@ enum HintAnchors {
   }
 
   /// The controls that are in the sidebar (`Sidebar/`): the page rows, the workspaces, the sidebar's parts and its
-  /// buttons. (Lazy Search's 🔍 is in the top bar's left part, which the floating sidebar's panel carries when out.)
+  /// buttons.
   static let inSidebar: Set<HintAnchorID> = [
-    .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
+    .newPageButton, .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
     .clearButton, .allWorkspacesButton, .quickButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
     .recentWorkspaceButton, .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
   ]
@@ -102,7 +102,7 @@ enum HintAnchors {
     case .practiceDoneButton, .homeWorkspaceTile:
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
-    case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
+    case .newPageButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .recentWorkspaceButton,
          .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
          .dewAgentSetupPlan,
@@ -113,7 +113,7 @@ enum HintAnchors {
     // workspaces' columns laid out beside it, out of sight but inside the window (their favorites' box was ringed over the
     // page).
     let column: NSRect? = switch id {
-    case .sidebarPinned, .sidebarPages, .sidebarSide: visibleFrame(.sidebarParts, in: window)
+    case .sidebarPinned, .sidebarPages, .sidebarSide, .newPageButton: visibleFrame(.sidebarParts, in: window)
     default: nil
     }
     for entry in (views[key] ?? []).reversed() {

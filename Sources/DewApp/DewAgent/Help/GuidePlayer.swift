@@ -284,7 +284,8 @@ final class GuidePlayer {
 
   private func draw(_ step: Guide.Step) {
     guard let app else { return }
-    let id = Guide.anchor(step.point, front: app.mainPaneTab?.id.uuidString)
+    // (An anchor renamed since the guide was written: its new name, `UIAnchors.renamed`.)
+    let id = Guide.anchor(UIAnchors.current(step.point).id, front: app.mainPaneTab?.id.uuidString)
     if let id {
       // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on.
       let hidden = DewUIPointer.hiddenChrome(id, layout: app.layout)
@@ -334,7 +335,7 @@ final class GuidePlayer {
 
   /// The anchor (`{front}` filled in) on screen, in the guide's window or one of its own (`DewUIPointer.locate`).
   private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
-    guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString),
+    guard let app, let main = app.window, let id = Guide.anchor(UIAnchors.current(anchor).id, front: app.mainPaneTab?.id.uuidString),
           let found = DewUIPointer.locate(id, main: main) else { return nil }
     return (id, found.window, found.screen)
   }
