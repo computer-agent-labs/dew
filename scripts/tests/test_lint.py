@@ -597,6 +597,18 @@ class LintTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as elsewhere:
             self.assertEqual(lint.brand_font_tracked(elsewhere), [], "not a checkout: nothing to read")
 
+    def test_the_helper_and_app_language_samples_must_match(self):
+        q = '"' * 3
+        self.write(lint.LANG_SAMPLE_SWIFT,
+                   f"public struct PageLanguageSample {{\n  public static let script = {q}\n  (function(){{\n    return 1;\n"
+                   f"  }})()\n  {q}\n}}\n")
+        helper = 'const char kLangSampleScript[] = R"JS((function(){{\n  return {};\n}})())JS";\n'
+        self.write(lint.LANG_SAMPLE_HELPER, helper.format(1))
+        self.assertEqual(lint.lang_sample_scripts(self.root), [])
+        self.write(lint.LANG_SAMPLE_HELPER, helper.format(2))
+        self.assertIn("differs", lint.lang_sample_scripts(self.root)[0])
+        self.assertEqual(lint.lang_sample_scripts(lint.REPO), [], "this checkout's helper and app agree")
+
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)
         self.assertEqual(problems, [], (files, marks))

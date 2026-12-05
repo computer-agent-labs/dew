@@ -46,7 +46,7 @@
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
-#define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+#define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, ok, json]: CDP-free PageLanguageSample for the translator's offer
 #define DEW_MSG_INSTALL_FIELD_SCRIPT "dew.installFieldScript"  // browser → main frame [query, name, preludeName, preludeSource, source]; frame → browser [query]: install field script via helper so native rebind handles stay helper-owned
 #define DEW_MSG_PASSWORD_STREAM "dew.pwStream"      // browser → main frame [query]; frame → browser [query, ok(bool), streamToken]: probe renderer-owned stream nonce for unreported-form Dew Agent fills
 #define DEW_MSG_PASSWORD_DISPATCH "dew.pwDispatch"  // browser → target frame [query, payloadJSON, token, frameOrigin, pageOrigin, docNonce, deadlineNs]; frame → browser [query, ok(bool), resultJSON]: private exact-frame password dispatch (no window.postMessage relay)

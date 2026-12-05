@@ -354,17 +354,17 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
 
-  func sampleLanguageText() async -> String? {
+  func sampleLanguage() async -> PageLanguageSample? {
     let sampled: String? = await withCheckedContinuation { c in
       core.sampleLanguageText { text in c.resume(returning: text) }
     }
-    if let sampled { return sampled }
+    if let sampled { return PageLanguageSample.decode(sampled) }
     // Fall back to CDP Runtime.evaluate only when renderer IPC eval could not run (e.g. site JS disabled).
     guard !core.isClosed, !state.isDiscarded else { return nil }
-    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+    guard let json = try? await evaluateJavaScript(PageLanguageSample.script),
           let data = json.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
-    return decoded
+    return PageLanguageSample.decode(decoded)
   }
 
   func installPasswordScript(_ script: UserScript) async {

@@ -919,9 +919,10 @@ public struct PageCapabilities: Sendable, Equatable {
   func evaluateJavaScript(_ script: String) async throws -> String?
   /// Same, optionally with transient user activation (required by e.g. requestPictureInPicture, fullscreen, clipboard).
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String?
-  /// Reads up to 4000 characters of visible page text for Translator language detection without attaching a DevTools
-  /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
-  func sampleLanguageText() async -> String?
+  /// Reads what the page says about its language (`PageLanguageSample`: visible prose by block, its declared language,
+  /// its "don't translate") for the translator's offer, without attaching a DevTools session / V8 Inspector. Default
+  /// implementation falls back to `evaluateJavaScript(PageLanguageSample.script)`.
+  func sampleLanguage() async -> PageLanguageSample?
   /// Installs a field script (with its optional prelude) in the main frame so native reset callbacks stay helper-owned.
   /// Default implementation falls back to `evaluateJavaScript(script.fullSource + "\n0")`.
   func installPasswordScript(_ script: UserScript) async
@@ -1081,11 +1082,11 @@ public struct PasskeySuggestion: Equatable, Sendable {
 }
 
 public extension BrowserHandle {
-  func sampleLanguageText() async -> String? {
-    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+  func sampleLanguage() async -> PageLanguageSample? {
+    guard let json = try? await evaluateJavaScript(PageLanguageSample.script),
           let data = json.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
-    return decoded
+    return PageLanguageSample.decode(decoded)
   }
 
   func installPasswordScript(_ script: UserScript) async {

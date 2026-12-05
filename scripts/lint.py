@@ -84,6 +84,9 @@
    Sources/ or Tests/ names a type or top-level function declared only in Private/ (scripts/check-public-private.py). A
    checkout without the optional Private/ folder passes. Members of private extensions are left to
    `make build PUBLIC=1`.
+19. The renderer helper's page-language sample is the app's: `kLangSampleScript` (Sources/Helper/helper_app.mm) is
+   `PageLanguageSample.script` (Sources/DewCore/Engine/PageLanguageSample.swift) character for character, so the
+   translator reads the same sample whether the helper or the DevTools fallback runs it.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -928,6 +931,32 @@ def private_names(root):
             for rel, line, name, where in check.findings(root)]
 
 
+LANG_SAMPLE_HELPER = "Sources/Helper/helper_app.mm"
+LANG_SAMPLE_SWIFT = "Sources/DewCore/Engine/PageLanguageSample.swift"
+
+
+def lang_sample_scripts(root):
+    """Rule 19: the helper's `kLangSampleScript` is `PageLanguageSample.script` (a Swift multi-line string, indented
+    two spaces)."""
+    try:
+        with open(os.path.join(root, LANG_SAMPLE_HELPER), encoding="utf-8") as f:
+            helper = f.read()
+        with open(os.path.join(root, LANG_SAMPLE_SWIFT), encoding="utf-8") as f:
+            swift = f.read()
+    except FileNotFoundError:
+        return []
+    h = re.search(r'kLangSampleScript\[\] = R"JS\((.*?)\)JS";', helper, re.S)
+    w = re.search(r'public static let script = """\n(.*?)\n  """', swift, re.S)
+    if not h or not w:
+        return [f"rule 19: kLangSampleScript ({LANG_SAMPLE_HELPER}) or PageLanguageSample.script ({LANG_SAMPLE_SWIFT}) "
+                "is gone: update lint.py with them"]
+    script = "\n".join(line[2:] if line.startswith("  ") else line for line in w.group(1).split("\n"))
+    if h.group(1) != script:
+        return [f"rule 19: kLangSampleScript ({LANG_SAMPLE_HELPER}) differs from PageLanguageSample.script "
+                f"({LANG_SAMPLE_SWIFT}): copy the Swift one into the helper"]
+    return []
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -952,6 +981,7 @@ def main(argv=None):
     problems += drm_routes(args.root)
     problems += brand_font_tracked(args.root)
     problems += private_names(args.root)
+    problems += lang_sample_scripts(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

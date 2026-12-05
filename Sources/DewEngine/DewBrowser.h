@@ -328,8 +328,8 @@ NS_SWIFT_UI_ACTOR
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
-/// Reads up to 4000 characters of visible text from the main frame directly via renderer IPC (no DevTools session /
-/// V8 Inspector attach) for Translator page-language detection. Completion receives nil if the browser/frame is unavailable.
+/// Reads the main frame's `PageLanguageSample` (its JSON) directly via renderer IPC (no DevTools session / V8 Inspector
+/// attach) for the translator's offer. Completion receives nil if the browser/frame is unavailable.
 - (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable text))completion;
 /// Installs a field script (with its optional prelude) in the main frame via renderer IPC so the helper retains
 /// native-owned rebind callback handles and honors "Run without Dew".
