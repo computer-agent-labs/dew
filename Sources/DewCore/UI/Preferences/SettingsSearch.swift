@@ -191,6 +191,8 @@ public enum SettingsSearch {
                         opens: .websiteSettings(.manageWebsiteData)),
     SettingsSearchEntry(anchor: "preferences.find.password-manager", label: "Password manager", tab: .passwordManager,
                         keywords: "1password bitwarden keychain autofill"),
+    SettingsSearchEntry(anchor: "preferences.find.fill-cards-addresses", label: "Fill cards and addresses with Dew", tab: .passwordManager,
+                        keywords: "autofill credit card payment address shipping 1password bitwarden"),
     SettingsSearchEntry(anchor: "preferences.find.sign-in", label: "Sign in to Dew", tab: .account,
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),

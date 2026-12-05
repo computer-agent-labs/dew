@@ -271,6 +271,7 @@ public final class Preferences {
   }
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
+  public var fillCardsAndAddresses: Bool { didSet { defaults.set(fillCardsAndAddresses, forKey: Keys.fillCardsAndAddresses) } }
   /// Settings › General "Share usage stats" (default on): Dew tells PostHog which features are used
   /// (`AnalyticsClient`, docs/analytics.md). Off: nothing is queued or sent.
   public var shareUsageStats: Bool { didSet { defaults.set(shareUsageStats, forKey: Keys.shareUsageStats) } }
@@ -346,6 +347,7 @@ public final class Preferences {
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     continueAgentsAfterRestarts = defaults.object(forKey: Keys.continueAgentsAfterRestarts) as? Bool ?? true
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
+    fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
@@ -396,6 +398,7 @@ public final class Preferences {
     case .allowCommandLineControl: return allowCommandLineControl
     case .continueAgentsAfterRestarts: return continueAgentsAfterRestarts
     case .suggestions: return suggestions
+    case .fillCardsAndAddresses: return fillCardsAndAddresses
     case .shareUsageStats: return shareUsageStats
     case .developerMode: return developerMode
     }
@@ -429,6 +432,7 @@ public final class Preferences {
     case .allowCommandLineControl: allowCommandLineControl = value
     case .continueAgentsAfterRestarts: continueAgentsAfterRestarts = value
     case .suggestions: suggestions = value
+    case .fillCardsAndAddresses: fillCardsAndAddresses = value
     case .shareUsageStats: shareUsageStats = value
     case .developerMode: developerMode = value
     }
@@ -502,6 +506,7 @@ public final class Preferences {
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let continueAgentsAfterRestarts = "continueAgentsAfterRestarts"
     public static let suggestions = "suggestions"
+    public static let fillCardsAndAddresses = "fillCardsAndAddresses"
     public static let shareUsageStats = "shareUsageStats"
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"

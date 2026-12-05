@@ -1209,6 +1209,8 @@ final class AppState {
     case .developerMode:
       // The tools start or stop (the menu bar and command bar read the switch themselves).
       services.developer.settingChanged()
+    case .fillCardsAndAddresses:
+      passwords?.autofill?.setEnabled(preferences.fillCardsAndAddresses)
     }
   }
 

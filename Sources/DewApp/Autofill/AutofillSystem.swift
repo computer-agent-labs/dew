@@ -105,6 +105,20 @@ final class AutofillSystem {
     return false
   }
 
+  /// Settings › Passwords & AutoFill "Fill cards and addresses with Dew": off, no card or address is offered or asked to
+  /// be saved; a list showing goes, and so do the saves waiting for an answer, with their prompt (the controller drops
+  /// them unanswered, so closing the prompt declines nothing). The script stays in pages, so turning it on works on
+  /// pages already open.
+  func setEnabled(_ on: Bool) {
+    guard controller.isActive != on else { return }
+    controller.isActive = on
+    guard !on, let env else { return }
+    switch env.modals.modal {
+    case .some(.saveAddress), .some(.saveCardDetails): env.modals.dismiss()
+    default: break
+    }
+  }
+
   func tabDidClose(_ tabID: UUID) {
     controller.tabDidClose(tabID)
     lastPersonTab[tabID] = nil

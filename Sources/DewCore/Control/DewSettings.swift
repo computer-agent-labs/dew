@@ -566,6 +566,7 @@ public enum DewSettings {
     "preferences.find.hindsight-skips": "Hindsight keeps what the person read: the person's",
     // Passwords and the account.
     "preferences.find.password-manager": "passwords are the person's",
+    "preferences.find.fill-cards-addresses": "cards and addresses are the person's, as passwords are",
     "preferences.find.sign-in": "the account is the person's",
     "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",

@@ -179,7 +179,51 @@ final class AutofillSuites: E2ESuiteProvider {
             passwords.userScripts.contains { $0.name == PasswordsPageScript.scriptName }
           }
         }
+
+        try await ctx.step("Fill cards and addresses with Dew off: no list; on again: the list") {
+          let context = system.env.context
+          ctx.onCleanup { context.setBoolPreference(.fillCardsAndAddresses, true) }
+          context.setBoolPreference(.fillCardsAndAddresses, false)
+          ctx.expect(!autofill.controller.isActive, "Dew's card and address fill is off")
+          ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "the list showing goes")
+          ctx.expect(passwords.isBuiltInDefault && passwords.userScripts.contains { $0.name == PasswordsPageScript.scriptName },
+                     "logins stay Dew's")
+          _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.value = ''; n.blur(); return true; })()")
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
+          await ctx.sleep(0.8)
+          ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no list while off")
+          context.setBoolPreference(.fillCardsAndAddresses, true)
+          _ = try await ctx.js(browser, "(function(){ document.getElementById('name').blur(); return true; })()")
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
+          try await ctx.waitUntil("the saved address offered again", timeout: 5) { autofill.controller.suggestions[tab]?.visible == true }
+        }
         for address in autofill.controller.allAddresses() { autofill.delete(address) }
+      }
+
+      // Before / after stills of Settings › Passwords & AutoFill, light, at 2x on the host's Retina screen when the run asks
+      // for it (`DEW_E2E_PIXEL_2X=1`). Dew in front and the window key: a switch's "on" track shows its accent only there.
+      s.test("settings: Passwords & AutoFill (still, light)", timeout: 60, requires: [.shellDriver, .captures, .foreground]) { ctx in
+        let (_, w) = try await ctx.shell()
+        try await PixelScreen.moveToTwoX(w, ctx)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        if let extensions = app.commandSystem?.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        let scheme = app.colorScheme
+        ctx.onCleanup {
+          while env.modals.modal != nil { env.modals.dismiss() }
+          app.colorScheme = scheme
+        }
+        app.colorScheme = .light
+        app.setBoolPreference(.fillCardsAndAddresses, true)
+        env.autofillSection = .passwords
+        env.modals.present(.accountPreferences(.passwordManager))
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the window is key", timeout: 5) { w.isKeyWindow && NSApp.isActive }
+        await ctx.sleep(1.5)
+        ctx.capture(w, "passwords-autofill-settings")
       }
 
       s.test("addresses: real ↓ ⏎ presses pick the address (app in front)", timeout: 60, requires: web.union([.foreground])) { ctx in

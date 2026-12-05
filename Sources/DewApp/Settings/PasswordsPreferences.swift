@@ -71,7 +71,16 @@ final class PasswordsPage: NSView {
         self?.rebuildGroup()
       }
     }
-    let view = SettingsGroupView(app: app, group: Settings.Group(title: nil, footer: nil, rows: [row])) { [weak self] in self?.rebuildGroup() }
+    var rows = [row]
+    // Cards and addresses are Dew's whichever password manager fills logins; this turns them off (an extension that
+    // fills them too would otherwise show its own menu beside Dew's).
+    if system?.autofill != nil {
+      rows.append(Settings.Row(title: "Fill cards and addresses with Dew",
+                               control: .toggle(id: "autofill.fillCardsAndAddresses", disabled: false, disabledValue: false,
+                                                get: { [app] in app.preferences.fillCardsAndAddresses },
+                                                set: { [app] in app.setBoolPreference(.fillCardsAndAddresses, $0) })))
+    }
+    let view = SettingsGroupView(app: app, group: Settings.Group(title: nil, footer: nil, rows: rows)) { [weak self] in self?.rebuildGroup() }
     addSubview(view)
     group = view
     needsLayout = true

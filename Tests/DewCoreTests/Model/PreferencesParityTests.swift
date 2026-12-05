@@ -82,6 +82,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
+    XCTAssertTrue(prefs.fillCardsAndAddresses, "Dew fills cards and addresses until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
@@ -134,6 +135,7 @@ final class PreferencesParityTests: XCTestCase {
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,
+      .fillCardsAndAddresses: K.fillCardsAndAddresses,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.

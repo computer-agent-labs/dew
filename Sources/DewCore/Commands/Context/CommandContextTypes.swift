@@ -390,6 +390,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case shareUsageStats
   /// Settings › Advanced "Developer mode" (`DeveloperMode`): the Developer menu and command-bar section. Per Mac.
   case developerMode
+  /// Settings › Passwords & AutoFill "Fill cards and addresses with Dew" (`AutofillController.isActive`): off, Dew offers
+  /// no card or address and asks to save none; logins are the password manager's either way. On by default.
+  case fillCardsAndAddresses
 }
 
 /// Web notification preference.
