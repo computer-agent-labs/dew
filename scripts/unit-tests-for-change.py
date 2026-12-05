@@ -27,8 +27,9 @@ What the tests build and read (project.yml, and the #filePath lookups in Tests/D
   (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI or Helper into a
   test.
 - READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
-  Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help;
-  the sealed-fields test reads the server's and the mock backend's tables; one reads fixtures. Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
+  Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help; the sealed-fields test reads the
+  mock backend's table. Private/scripts/unit_test_paths.py adds the private repository's own (docs/public-repo.md),
+  when the checkout has it. Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
   repository path (#filePath as a path, a path built from `file:`, repositoryRoot) and holds no READERS or
   FIXTURE_READERS class makes every change outside the test files ALL (scripts/tests checks the repository has none).
 
@@ -40,7 +41,7 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
   the source scans;
 - a test file: the classes it declares (not its file name), plus the test files that name what it declares;
 - Sources/DewEngine: all of DewEngineTests (and the source scans for .swift);
-- a file a test reads: its readers; the app, docs, E2E, the server, the iOS app and scripts: nothing more.
+- a file a test reads: its readers; the app, docs, E2E, the iOS app and scripts: nothing more.
 
 It runs everything (ALL) when it can't tell:
 - the base (or head) can't be resolved, the diff or the class discovery fails, or --xcodebuild is asked for a HEAD
@@ -57,8 +58,7 @@ It runs everything (ALL) when it can't tell:
   whose top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
 - a selected class no test declares (a reader renamed);
 - any path no rule knows.
-Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the server, the
-iOS app) select
+Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
 Selective is the default for `make test` wherever a base is known (--default-base); it never counts as unit-green.
@@ -67,8 +67,10 @@ shared or risky.
 """
 
 import glob
+import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -97,22 +99,19 @@ BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
 BUILD_SUFFIXES = (".xcconfig", ".xctestplan", ".xcscheme")
 
 # Test support by name (Fixtures.swift, SyncTestSupport.swift, FakeDewTransport.swift, LegacyStoreFixture.swift, …).
-# A FooTests.swift is a test file whatever its name says.
+# A FooTests.swift is a test file whatever its name says (a FooFixtureTests: no other test names it).
 TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*)\.swift$")
 
 # Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
 # it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
 SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "SettingsSearchSourceTests"]
-DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
 HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
     ("Sources/", ".swift", SOURCE_SCANS),
     ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
     ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["EmojiSearchTests"]),
-    ("server/", None, DEW_AGENT_CONTRACT),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
     ("scripts/mock-dew/sync.mjs", None, ["LiveSyncEncryptedHistoryTests"]),
-    ("server/convex/live.ts", None, ["LiveSyncEncryptedHistoryTests"]),
 ]
 
 # Fixtures unit tests read are test support: a change to one runs everything. That is every file in a test
@@ -137,10 +136,26 @@ def reads_repo(text):
 # repository-level doc (a top-level *.md, such as the instructions for coding agents) needs no entry: any .md no reader
 # reads runs nothing (decide()).
 NOTHING_COMPILES = (
-    "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
+    "docs/", "artifacts/", "Tests/E2E/", "Tests/Fixtures/", "scripts/",
     "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/", ".github/",
 )
 NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", ".gitignore")
+
+
+def private_paths(path=Path(__file__).resolve().parent.parent / "Private/scripts/unit_test_paths.py"):
+    """The private repository's own paths (docs/public-repo.md): its READERS rows and the folders no unit test compiles,
+    from Private/scripts/unit_test_paths.py. A checkout without it has none of those paths."""
+    if not path.is_file():
+        return [], ()
+    spec = importlib.util.spec_from_file_location("unit_test_paths", path)
+    paths = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paths)
+    return list(paths.READERS), tuple(paths.NOTHING_COMPILES)
+
+
+_readers, _nothing = private_paths()
+READERS += _readers
+NOTHING_COMPILES += _nothing
 
 # The iOS app is not built by the Mac tests, except these two files compiled into DewCore (project.yml).
 IOS_IN_DEWCORE = ("Sources/DewCore/Passwords/PublicSuffixList.swift",
