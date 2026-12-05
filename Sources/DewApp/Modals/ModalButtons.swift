@@ -68,17 +68,17 @@ final class ModalKeyFace: NSView {
   }
 }
 
-/// Where a modal's action buttons sit: one row, never a stack (design rule K3). Cancel on the left edge, in line with the title and
-/// text; the actions against the right edge, coupled `actionGap` apart: the other ways, then the primaries, the main
-/// last, so the main is rightmost (Cancel ......... All workspaces  Only <workspace>). At least `cancelGap` between them.
-/// A row with no action (Cancel alone) sits against the right edge. Each button keeps its own width. A skinny card widens
+/// Where a modal's action buttons sit: one row, never a stack (design rule K3). The actions against the right edge, coupled
+/// `actionGap` apart: the other ways, then the primaries, the main last, so the main is rightmost. With one action,
+/// Cancel sits just before it, `cancelGap` away (Not now  Always allow); with two or more, Cancel takes the left edge,
+/// in line with the title and text (Cancel ......... All workspaces  Only <workspace>). Each button keeps its own width. A skinny card widens
 /// (up to `widestCard`) to hold its row.
 enum ModalButtonRow {
   /// The widest a skinny card grows to hold its row, or its title on one line.
   static let widestCard: CGFloat = 460
   /// Between two actions (coupled), and between Cancel and the actions.
   static let actionGap: CGFloat = 6
-  static let cancelGap: CGFloat = 20
+  static let cancelGap: CGFloat = 16
 
   private static func isPrimary(_ role: ActionButtonRole) -> Bool { [.mainAction, .mildDanger, .touchIdAction].contains(role) }
   private static func isCancel(_ role: ActionButtonRole) -> Bool { [.cancelAction, .surpriseDanger].contains(role) }
@@ -123,7 +123,8 @@ enum ModalButtonRow {
       frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
       rx -= actionGap
     }
-    if actions.isEmpty {
+    if actions.count < 2 {
+      if !actions.isEmpty { rx += actionGap - cancelGap }
       for i in lead.reversed() {
         rx -= shown[i]
         frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
