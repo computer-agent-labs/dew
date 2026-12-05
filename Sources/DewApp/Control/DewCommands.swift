@@ -1286,6 +1286,8 @@ extension DewCommands {
     let url = try url(from: text)
     if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     var summary: TabSummary
+    // What was over the page before (a javascript: address can open a pop-up, said after as a click's is).
+    var before: PopupsBefore?
     var mark = NavigationMark(url: nil)
     var waited: TimeInterval?
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
@@ -1321,6 +1323,7 @@ extension DewCommands {
       // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere). As
       // on a page, nothing else about a navigation is asked: what reads or acts on the page it lands on asks then.
       if script { try await requireAgentAccess(to: summary) }
+      before = popupsBefore(summary)
       mark = try navigationMark(summary)
       if summary.popup != nil {
         // Its own browser: a pop-up has no page of the sidebar to load it in.
@@ -1330,9 +1333,11 @@ extension DewCommands {
       }
     }
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
-    return Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
-                                                             Output("\(summary.popup?.ref ?? Self.shortID(summary.id)) → \(url.absoluteString)",
-                                                                    data: ["id": summary.popup?.ref ?? summary.id.uuidString, "url": url.absoluteString])))
+    let output = Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
+                                                                   Output("\(summary.popup?.ref ?? Self.shortID(summary.id)) → \(url.absoluteString)",
+                                                                          data: ["id": summary.popup?.ref ?? summary.id.uuidString, "url": url.absoluteString])))
+    guard let before else { return output }
+    return await notingOpenedPopups(output, on: summary, before: before)
   }
 
   func history(_ args: DewArguments, forward: Bool) async throws -> Output {

@@ -3698,8 +3698,9 @@ public final class TabRuntime {
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
     // A page a Dew Agent step's page opens to a site the step wasn't allowed (`DewExtras.agentWatchesNavigation`).
-    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url, let source = tab(for: browser),
-       !extras.agentAllowsNavigation(source.id, opener: nil, to: url) { return .block }
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url,
+       let source = tab(for: browser)?.id ?? popups[registeredID(of: browser)],
+       !extras.agentAllowsNavigation(source, opener: nil, to: url) { return .block }
     let id = registeredID(of: browser)
     authorizationOpens.remove(id)
     if userGesture { clickedOpens.insert(id) } else { clickedOpens.remove(id) }
@@ -4360,6 +4361,12 @@ public final class TabRuntime {
     // allowed, and a frame can't be redirected to one (`DewExtras.agentWatchesNavigation`).
     if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, let tab = tab(for: browser),
        !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
+      return .cancel
+    }
+    // A pop-up's or Peek's own navigations, every one (a sign-in window that opens blank and goes on): judged as its
+    // opener's page, which a step in it, or the step that opened it, watches (`DewAgentCommandHandling.guardedPage`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, tab(for: browser) == nil,
+       let opener = popups[registeredID(of: browser)], !extras.agentAllowsNavigation(opener, opener: nil, to: request.url) {
       return .cancel
     }
     guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
