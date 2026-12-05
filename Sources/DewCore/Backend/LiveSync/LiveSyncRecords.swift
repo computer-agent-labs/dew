@@ -650,7 +650,7 @@ public enum LiveSyncRecords {
 
   // MARK: Values
 
-  /// A page's address as a record has it (a New Page's is `dew://newpage`; never SigmaOS's `sigma://`); nil for one another Mac can't open.
+  /// A page's address as a record has it (a New Page's is `dew://newpage`); nil for one another Mac can't open.
   static func urlString(_ tab: BrowserTab) -> String? {
     guard let url = tab.url else { return BrowserTab.newPageURLPrefix }
     return urlString(url)

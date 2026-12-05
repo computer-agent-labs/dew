@@ -1545,8 +1545,6 @@ public final class TabRuntime {
 
   public func navigate(_ tab: BrowserTab, to url: URL, startsHidden: Bool? = nil) {
     defer { commandBarSubmissions.removeValue(forKey: tab.id) }
-    // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
-    let url = BrowserTab.internalURL(url) ?? url
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     // A javascript: address runs in the page that's there (a bookmarklet, `dew navigate javascript:…`, AppleScript's
     // set URL): it isn't where the page goes, and no navigation commits to correct it, so the page keeps its address.
@@ -4509,10 +4507,10 @@ public final class TabRuntime {
     certificatePassNavigates(browser, request)
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
-    // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
-    // Page opens Dew's in this page (as `dew://newpage`).
+    // Dew's own pages (`dew://`) are drawn natively: never loaded. A link to a New Page opens Dew's in this page.
     if BrowserTab.isInternal(request.url) {
-      if BrowserTab.isNewPageAddress(request.url.absoluteString), let tab = tab(for: browser), let url = BrowserTab.internalURL(request.url) {
+      if BrowserTab.isNewPageAddress(request.url.absoluteString), let tab = tab(for: browser) {
+        let url = request.url
         DispatchQueue.main.async { [weak self] in self?.navigate(tab, to: url) }
       }
       return .cancel

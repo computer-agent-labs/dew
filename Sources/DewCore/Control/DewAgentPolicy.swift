@@ -124,7 +124,7 @@ public enum OutsideAgentAccess {
   /// doesn't open, read, act on or click in them.
   public static func isExtensionsPage(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return false }
-    let dews = ["dew", "sigma"].contains(scheme)
+    let dews = scheme == BrowserTab.internalScheme
     return (dews || scheme == "chrome") && host == "extensions" || dews && host == "unpacked-extensions"
   }
 

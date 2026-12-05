@@ -26,6 +26,11 @@ final class LegacyTabMappingTests: XCTestCase {
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "sigma://newpage", hasReportData: true))
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: nil, hasReportData: false))
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "https://dew.example/newpage", hasReportData: false))
+    XCTAssertEqual(LegacyTabMapping.sigmaOSPage("SIGMA://newpage?id=1"), .newPage)
+    XCTAssertEqual(LegacyTabMapping.sigmaOSPage("sigma://settings"), .unknown)
+    XCTAssertEqual(LegacyTabMapping.sigmaOSPage("sigmaos://open"), .notSigmaOS, "SigmaOS's link scheme isn't a page")
+    XCTAssertEqual(LegacyTabMapping.sigmaOSPage("sigmaos-history://restore?url=x"), .notSigmaOS)
+    XCTAssertEqual(LegacyTabMapping.sigmaOSPage("https://example.com/sigma://newpage"), .notSigmaOS)
 
     XCTAssertEqual(LegacyTabMapping.list(isShared: true, displayInSideView: true), .shared)
     XCTAssertEqual(LegacyTabMapping.list(isShared: false, displayInSideView: true), .side)

@@ -117,7 +117,7 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   /// It may go into a mini-window (`DewPage.canPopOut`), or it's in one and may come back.
   public var canToggleMiniWindow: Bool { isPoppedOut || DewPage.canPopOut(url) }
 
-  /// `dew://newpage…` (or SigmaOS's `sigma://newpage…`).
+  /// `dew://newpage…`.
   public var isNewPage: Bool { url.map { BrowserTab.isNewPageAddress($0.absoluteString) } ?? false }
 
   /// "New Page" for new pages, custom title, decoded search terms for engine searches, page title.

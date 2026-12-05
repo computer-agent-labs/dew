@@ -651,7 +651,7 @@ final class TabRuntimeTests: XCTestCase {
   /// page, so none keeps that address and loads it later.
   func testAPageCantOpenDewsOwnPages() async {
     let source = openTab("https://a.com")
-    for url in ["dew://extensions", "dew://extensions/?id=x", "sigma://extensions", "dew://newpage"] {
+    for url in ["dew://extensions", "dew://extensions/?id=x", "dew://newpage"] {
       mock(source).simulateWindowOpen(url: URL(string: url)!, disposition: .newForegroundTab)
     }
     await nextTurn()

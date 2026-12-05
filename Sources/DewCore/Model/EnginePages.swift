@@ -10,7 +10,7 @@ public enum EnginePages {
   public nonisolated static let hosts: Set<String> = ["extensions"]
   public nonisolated static let engineScheme = "chrome"
 
-  /// `dew://extensions…` (or SigmaOS's `sigma://extensions…`).
+  /// `dew://extensions…`.
   public nonisolated static func isEnginePage(_ url: URL?) -> Bool {
     guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return false }
     return hosts.contains(host)

@@ -237,6 +237,7 @@ final class LegacyStoreReaderTests: XCTestCase {
     let snapshot = try read(fixture)
     let tabs = snapshot.workspaces[0].tabs
     XCTAssertEqual(tabs.map(\.id), [legacyTestUUID(2), legacyTestUUID(3)])
+    XCTAssertEqual(tabs[1].url, "dew://newpage", "a kept New Page is Dew's, without SigmaOS's query")
     XCTAssertNil(tabs[0].parentID, "children of a skipped page are orphaned to the root")
     XCTAssertNil(snapshot.workspaces[0].primaryTabID)
     XCTAssertEqual(snapshot.stats.skippedFreshNewPages, 1)

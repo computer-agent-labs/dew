@@ -148,11 +148,14 @@ final class AgentPermissionTests: XCTestCase {
     // Extension management and Extensions from folders are the person's, like Settings: opened, read and clicked by no
     // outside agent. Other engine pages and Dew's own keep their rules.
     for url in ["dew://extensions", "dew://extensions/?id=abc", "chrome://extensions/", "chrome://extensions/shortcuts",
-                "sigma://extensions", "dew://unpacked-extensions"] {
+                "dew://unpacked-extensions"] {
       let page = try XCTUnwrap(URL(string: url))
       XCTAssertTrue(OutsideAgentAccess.isExtensionsPage(page), url)
       XCTAssertNotNil(OutsideAgentAccess.pageRefusal(AgentSite.site(of: page)), url)
     }
+    // Another app's address doesn't open extension management.
+    XCTAssertFalse(OutsideAgentAccess.isExtensionsPage(URL(string: "other://extensions")))
+    XCTAssertFalse(OutsideAgentAccess.isExtensionsPage(URL(string: "other://unpacked-extensions")))
     // An extension's own pages (its options page, popup) aren't extension management: they go by the person's answer.
     for url in ["https://chromewebstore.google.com/category/extensions", "https://extensions.example.com/", "dew://newpage",
                 "chrome://history", "devtools://devtools/bundled/inspector.html",

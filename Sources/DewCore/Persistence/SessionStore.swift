@@ -875,7 +875,7 @@ public final class SessionStore {
             title: tr.title, overriddenTitle: tr.overriddenTitle,
             overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
-            pinned: tr.pinned, pinnedURL: BrowserTab.internalURL(tr.pinnedURL.flatMap(URL.init(string:))),
+            pinned: tr.pinned, pinnedURL: tr.pinnedURL.flatMap(URL.init(string:)),
             collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
             profileID: tr.profileId.flatMap(UUID.init(uuidString:)),
             lastAccessed: tr.lastAccessed,
@@ -938,7 +938,7 @@ public final class SessionStore {
             title: r.title, overriddenTitle: r.overriddenTitle,
             overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
             faviconURL: r.faviconURL.flatMap(URL.init(string:)), lastAccessed: r.lastAccessed,
-            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: BrowserTab.internalURL(r.pinnedURL.flatMap(URL.init(string:))),
+            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: r.pinnedURL.flatMap(URL.init(string:)),
             dewAgentReport: r.dewAgentReport,
             sortKey: r.sortKey, origin: origin))
         }

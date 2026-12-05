@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.options = options
     self.accountData = accountData
     self.precreatedWindow = precreatedWindow
-    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
+    self.pendingURLs = options.launchURLs
   }
 
   init(makeEngine: @escaping @MainActor (@escaping @MainActor () -> Void) -> any BrowserEngine, options: LaunchOptions,
@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.options = options
     self.accountData = accountData
     self.earlyWindowSavedFrame = earlyWindowSavedFrame
-    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
+    self.pendingURLs = options.launchURLs
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -2480,8 +2480,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.mark("link.received")  // the release preflight's cold link (launch 4) checks the app got it
     // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
     notePumpActivity()
-    // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
-    let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window
     if let gate = restoredTabGate {
       gate.resumeNow(fromInput: true)

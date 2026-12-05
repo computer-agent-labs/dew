@@ -68,6 +68,39 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(library.allTabs.count, 3)
   }
 
+  /// SigmaOS's own pages come over as the import maps them: a kept New Page as Dew's `dew://newpage` (its query goes),
+  /// any other `sigma://` page not at all (its subpage moves up). An unused quick workspace left with only a New Page
+  /// goes, as one with none does.
+  func testSigmaOSPagesComeAsDewsNewPageOrNotAtAll() throws {
+    let report = UUID(), settings = UUID(), child = UUID(), web = UUID()
+    let mapping = LegacyTabMapping.map([
+      LegacyRawTab(pk: 1, id: report, url: "sigma://newpage?id=1", title: "", hasReportData: true),
+      LegacyRawTab(pk: 2, id: settings, url: "sigma://settings", title: "Settings"),
+      LegacyRawTab(pk: 3, id: child, url: "https://child.example/", title: "Child", parentPK: 2),
+      LegacyRawTab(pk: 4, id: web, url: "https://a.com/", title: "A", pinned: true, pinnedURL: "sigma://extensions"),
+    ])
+    XCTAssertEqual(mapping.skippedUnresolvable, 1)
+    let quick = LegacyTabMapping.map([LegacyRawTab(pk: 5, id: UUID(), url: "sigma://newpage?id=2", title: "", hasReportData: true)])
+    func workspace(_ title: String, autoClosing: Bool, tabs: [LegacyTab]) -> LegacyWorkspace {
+      LegacyWorkspace(id: UUID(), title: title, icon: nil, iconURL: nil, isPrivate: false, separateCookies: false, autoClosing: autoClosing,
+                      isArchived: false, archivedTimestamp: nil, showBadge: false, pinnedExtensionIDs: [], activeExtensionIDs: [],
+                      primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false, tabs: tabs)
+    }
+    let s = LegacySnapshot(sourceStoreUUID: "STORE-SIGMA", userID: nil, currentWorkspaceID: nil,
+                           workspaces: [workspace("Work", autoClosing: false, tabs: mapping.tabs), workspace("+", autoClosing: true, tabs: quick.tabs)],
+                           history: [], tags: [], pagePreferences: [], globalPinnedExtensionIDs: [], globalActiveExtensionIDs: [],
+                           stats: LegacyImportStats(), warnings: [])
+    let library = BrowserLibrary()
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(s)
+    XCTAssertEqual(summary.workspaces, 1, "the unused quick workspace with only a New Page goes")
+    let ws = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
+    XCTAssertEqual(ws.tabs.map(\.url?.absoluteString), ["dew://newpage", "https://child.example/", "https://a.com/"])
+    XCTAssertNil(ws.tabs[1].parent, "its SigmaOS parent didn't come, so it moves up")
+    XCTAssertTrue(ws.tabs[2].pinned)
+    XCTAssertNil(ws.tabs[2].pinnedURL, "a locked address that's another SigmaOS page is dropped")
+    XCTAssertFalse(library.workspaces.contains { $0.title == "+" })
+  }
+
   /// Setup's rows tick SigmaOS's parts apart: history alone brings no workspace, page or site setting, and leaves the
   /// store unmarked, so the workspaces still come with a later import; the counts before match what the merge brings.
   func testPartsBringOnlyWhatIsTickedAndOnlyAllOfItMarksTheStore() throws {

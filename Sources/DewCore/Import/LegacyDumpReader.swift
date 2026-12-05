@@ -62,12 +62,18 @@ public enum LegacyDumpReader {
   }
 
   /// A URL string with a scheme and no surrounding whitespace, `http` or `https` (a page Dew opens), or `sigma`
-  /// (SigmaOS's own pages, for `LegacyTabMapping` to map) when `dewPages`. A session from a server is never trusted
+  /// (SigmaOS's own pages, for `LegacyTabMapping` to map) when `sigmaOSPages`. A session from a server is never trusted
   /// with `javascript:`, `file:`, `data:` or any other scheme, whoever made it.
-  static func url(_ value: Any?, dewPages: Bool = false) -> String? {
+  static func url(_ value: Any?, sigmaOSPages: Bool = false) -> String? {
     guard let string = value as? String, !string.isEmpty, string.trimmingCharacters(in: .whitespacesAndNewlines) == string,
           let scheme = URL(string: string)?.scheme?.lowercased() else { return nil }
-    return scheme == "http" || scheme == "https" || (dewPages && scheme == "sigma") ? string : nil
+    return scheme == "http" || scheme == "https" || (sigmaOSPages && scheme == "sigma") ? string : nil
+  }
+
+  /// A mapped page's address Dew opens: `http`/`https`, or Dew's New Page (`LegacyTabMapping` maps SigmaOS's
+  /// `sigma://newpage` to it).
+  static func opensInDew(_ string: String) -> Bool {
+    url(string) != nil || string == BrowserTab.newPageURLPrefix
   }
 
   /// The ids in a SigmaOS extension blob (base64 of a JSON `[String]`), Web Store ids only.
@@ -149,7 +155,7 @@ public enum LegacyDumpReader {
         pkByID[id] = pk
         rawTabs[id] = LegacyRawTab(
           // `sigmaos-history:` wrappers are kept for `LegacyTabMapping` to unwrap; what it unwraps is checked below.
-          pk: pk, id: id, url: (tab["url"] as? String).flatMap { URL(string: $0)?.scheme?.lowercased() == "sigmaos-history" ? $0 : url($0, dewPages: true) },
+          pk: pk, id: id, url: (tab["url"] as? String).flatMap { URL(string: $0)?.scheme?.lowercased() == "sigmaos-history" ? $0 : url($0, sigmaOSPages: true) },
           title: tab["title"] as? String ?? "",
           overriddenTitle: tab["overriddenTitle"] as? String, faviconURL: url(tab["favicon"]),
           displayInSideView: tab["displayInSideView"] as? Bool ?? false,
@@ -219,7 +225,7 @@ public enum LegacyDumpReader {
         var mapping = LegacyTabMapping.map(list)
         // A page whose address isn't one Dew opens (dropped above, or unwrapped from a `sigmaos-history:` link) doesn't
         // come; a page under it moves up.
-        let dropped = Set(mapping.tabs.filter { $0.url.flatMap { LegacyDumpReader.url($0, dewPages: true) } == nil }.map(\.id))
+        let dropped = Set(mapping.tabs.filter { !($0.url.map(LegacyDumpReader.opensInDew) ?? false) }.map(\.id))
         if !dropped.isEmpty {
           mapping.tabs = mapping.tabs.filter { !dropped.contains($0.id) }.map { tab in
             var tab = tab
