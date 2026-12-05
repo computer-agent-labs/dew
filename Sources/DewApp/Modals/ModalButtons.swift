@@ -68,45 +68,70 @@ final class ModalKeyFace: NSView {
   }
 }
 
-/// Where a modal's action buttons sit: one row against the right edge, never a stack, 8 pt apart, cancels then the
-/// rest then the primaries, the main last, so the main is rightmost. With three or more, the extra choices go to the
-/// left edge. A skinny card widens (up to `widestCard`) to hold its row.
+/// Where a modal's action buttons sit: one row against the right edge, never a stack (design rule K3). Cancel leads, then, a
+/// `cancelGap` apart, the actions coupled `actionGap` apart: the other ways, then the primaries, the main last, so the
+/// main is rightmost (Cancel | All workspaces  Only <workspace>). The buttons take one width, the widest's; a row that
+/// doesn't fit at one width keeps each button's own. A skinny card widens (up to `widestRowCard`) to hold its row.
 enum ModalButtonRow {
-  /// The widest a skinny card grows to hold its row, or its title on one line.
+  /// The widest a skinny card grows to hold its title on one line.
   static let widestCard: CGFloat = 460
+  /// The widest a skinny card grows to hold its row of buttons at one width.
+  static let widestRowCard: CGFloat = 540
+  /// Between two actions (coupled), and between Cancel and the actions.
+  static let actionGap: CGFloat = 6
+  static let cancelGap: CGFloat = 20
 
   private static func isPrimary(_ role: ActionButtonRole) -> Bool { [.mainAction, .mildDanger, .touchIdAction].contains(role) }
   private static func isCancel(_ role: ActionButtonRole) -> Bool { [.cancelAction, .surpriseDanger].contains(role) }
 
-  /// The width a row of buttons this wide needs (8 pt apart).
-  static func rowWidth(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 8 }
-
-  /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`; nil when the row doesn't fit
-  /// (the caller stacks them then). `cancelLeads`: in a split row of three or more, Cancel takes the leading edge and
-  /// the other ways sit with the main action on the right (the extension install prompt: Cancel | All workspaces, Only
-  /// <workspace>), instead of the other ways on the left.
-  static func frames(widths: [CGFloat], roles: [ActionButtonRole], x: CGFloat, inner: CGFloat, y: CGFloat, height: CGFloat,
-                     cancelLeads: Bool = false) -> [CGRect]? {
-    guard !widths.isEmpty, widths.count == roles.count, rowWidth(widths) <= inner + 0.5 else { return nil }
-    let indices = Array(widths.indices)
-    let cancels = indices.filter { isCancel(roles[$0]) }
+  /// The buttons' order left to right, as indices: the cancels, then the other ways, then the primaries (main last).
+  private static func order(_ roles: [ActionButtonRole]) -> (cancels: [Int], actions: [Int]) {
+    let indices = Array(roles.indices)
     // The main action last, so it's rightmost beside a danger (Cancel as the main, Save anyway).
     let primaries = indices.filter { isPrimary(roles[$0]) && roles[$0] != .mainAction } + indices.filter { roles[$0] == .mainAction }
     let others = indices.filter { !isCancel(roles[$0]) && !isPrimary(roles[$0]) }
-    let split = widths.count >= 3 && !others.isEmpty && !primaries.isEmpty
-    let left = split ? (cancelLeads ? cancels : others) : []
-    let right = split ? (cancelLeads ? others + primaries : cancels + primaries) : cancels + others + primaries
-    var frames = [CGRect](repeating: .zero, count: widths.count)
-    var lx = x
-    for i in left {
-      frames[i] = CGRect(x: lx, y: y, width: widths[i], height: height)
-      lx += widths[i] + 8
+    return (indices.filter { isCancel(roles[$0]) }, others + primaries)
+  }
+
+  /// The gaps a row of these roles takes.
+  private static func gaps(_ roles: [ActionButtonRole]) -> CGFloat {
+    let (cancels, actions) = order(roles)
+    let within = CGFloat(max(0, cancels.count - 1) + max(0, actions.count - 1)) * actionGap
+    return within + (cancels.isEmpty || actions.isEmpty ? 0 : cancelGap)
+  }
+
+  /// The width a row of buttons this wide needs, at one width (the widest's).
+  static func rowWidth(_ widths: [CGFloat], roles: [ActionButtonRole]) -> CGFloat {
+    guard widths.count == roles.count else { return widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * actionGap }
+    return (widths.max() ?? 0) * CGFloat(widths.count) + gaps(roles)
+  }
+
+  /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`, against its right edge; nil
+  /// when the row doesn't fit even at each button's own width (the caller stacks them then).
+  static func frames(widths: [CGFloat], roles: [ActionButtonRole], x: CGFloat, inner: CGFloat, y: CGFloat, height: CGFloat) -> [CGRect]? {
+    guard !widths.isEmpty, widths.count == roles.count else { return nil }
+    let one = widths.max() ?? 0
+    let shown: [CGFloat]
+    if rowWidth(widths, roles: roles) <= inner + 0.5 {
+      shown = widths.map { _ in one }
+    } else if widths.reduce(0, +) + gaps(roles) <= inner + 0.5 {
+      shown = widths
+    } else {
+      return nil
     }
+    let (cancels, actions) = order(roles)
+    var frames = [CGRect](repeating: .zero, count: widths.count)
     var rx = x + inner
-    for i in right.reversed() {
-      rx -= widths[i]
-      frames[i] = CGRect(x: rx, y: y, width: widths[i], height: height)
-      rx -= 8
+    for i in actions.reversed() {
+      rx -= shown[i]
+      frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
+      rx -= actionGap
+    }
+    if !actions.isEmpty { rx += actionGap - cancelGap }
+    for i in cancels.reversed() {
+      rx -= shown[i]
+      frames[i] = CGRect(x: rx, y: y, width: shown[i], height: height)
+      rx -= actionGap
     }
     return frames
   }

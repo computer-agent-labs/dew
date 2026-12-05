@@ -92,8 +92,6 @@ final class PromptCard: NSView {
   /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
   /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
   private let keyRowAlways: Bool
-  /// Cancel on the row's leading edge (`ModalButtonRow.frames(cancelLeads:)`).
-  private let cancelLeads: Bool
   /// The gap above the text (18; `ContentModalCard.textTopPadding`).
   private let textTop: CGFloat
   private var titleCaps: [CALayer] = []
@@ -131,10 +129,8 @@ final class PromptCard: NSView {
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
-       textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, cancelLeads: Bool = false,
-       identifier: String) {
+       textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
-    self.cancelLeads = cancelLeads
     self.app = app
     cardWidth = width
     widenedWidth = width
@@ -243,8 +239,8 @@ final class PromptCard: NSView {
     }
     // A skinny card widens to hold its buttons' row (`ModalButtonRow`).
     if !fillsWidth, self.buttons.count >= 2 {
-      let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth))
-      cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, row + 40))
+      let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role))
+      cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
@@ -636,7 +632,7 @@ final class PromptCard: NSView {
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
     guard leading, !buttons.isEmpty else { return nil }
     let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role), x: 20,
-                                  inner: inner, y: y, height: ActionButton.height, cancelLeads: cancelLeads)
+                                  inner: inner, y: y, height: ActionButton.height)
     if frames == nil { for button in buttons { button.inRow = false } }
     return frames
   }
@@ -675,7 +671,8 @@ final class PromptCard: NSView {
   /// Its buttons sit in one row at its widened width (`ModalButtonRow`), not stacked (design rule K3). A caller with
   /// words that may run long (a workspace's name) builds the card again with shorter ones when this is false.
   var buttonsFitRow: Bool {
-    !fillsWidth && ModalButtonRow.rowWidth(buttons.map(\.naturalWidth)) <= widenedWidth - 40 + 0.5
+    !fillsWidth && ModalButtonRow.rowWidth(buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role))
+      <= widenedWidth - 40 + 0.5
   }
 
   /// The card in `view`, itself or inside a wrapper (`fitAll(in:room:)`'s).
@@ -1012,13 +1009,16 @@ final class PromptCard: NSView {
       caps.alphaValue = partsOpacity
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
+      // In a row at its own width, packed from 15 pt in; wider (a row at one width, `ModalButtonRow`), centred as a
+      // full-width button: the title in the middle, its key caps against the right.
+      let packed = inRow && bounds.width <= ceil(idealWidth) + 1
       var glyphWidth: CGFloat = 0
       if let symbol = spec.symbol, let g = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: hovering ? c.hoveredInk : c.ink,
                                                              appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
         g.apply(to: glyph)
         glyphWidth = g.size.width + 5
-        let x = inRow ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
+        let x = packed ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       } else if let spec = spec.icon,
                 let g = IconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
@@ -1028,11 +1028,11 @@ final class PromptCard: NSView {
         g.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
-        let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
+        let box = CGRect(x: packed ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
         glyph.frame = g.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       let capsWidth = layoutCaps(ink: c.ink)
-      if inRow {
+      if packed {
         let x = spec.icon != nil && glyphWidth > 0 ? 15 + 20 - 2 : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : 15 - 2
         label.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
         return
