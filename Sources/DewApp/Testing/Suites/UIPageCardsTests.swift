@@ -459,9 +459,9 @@ extension UISuites {
         }
         let card = try ctx.unwrap(last, "its card")
         let paneFrame = container.convert(container.bounds, to: nil)
-        // Up to 460 pt for its title (`ModalButtonRow.widestCard`), 540 for its row of buttons at one width (`widestRowCard`).
-        ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= ModalButtonRow.widestRowCard + 1,
-                   "widened past its own width, up to 540", "\(card.width)")
+        // Up to 460 pt (`ModalButtonRow.widestCard`).
+        ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= 461, "widened past its own width, up to 460",
+                   "\(card.width)")
         // Its title on one line, unless it needs more than the 460 pt card (this host does: wrapped in the widest card).
         let title = try ctx.unwrap(UIAnchors.frame("contentModal.title", in: w), "its title")
         ctx.expect(title.height < 40 || card.width >= 459, "its title on one line, or the card at its widest", "\(title.height) in \(card.width)")

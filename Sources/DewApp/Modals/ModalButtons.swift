@@ -70,13 +70,11 @@ final class ModalKeyFace: NSView {
 
 /// Where a modal's action buttons sit: one row against the right edge, never a stack (design rule K3). Cancel leads, then, a
 /// `cancelGap` apart, the actions coupled `actionGap` apart: the other ways, then the primaries, the main last, so the
-/// main is rightmost (Cancel | All workspaces  Only <workspace>). The buttons take one width, the widest's; a row that
-/// doesn't fit at one width keeps each button's own. A skinny card widens (up to `widestRowCard`) to hold its row.
+/// main is rightmost (Cancel | All workspaces  Only <workspace>). Each button keeps its own width. A skinny card widens
+/// (up to `widestCard`) to hold its row.
 enum ModalButtonRow {
-  /// The widest a skinny card grows to hold its title on one line.
+  /// The widest a skinny card grows to hold its row, or its title on one line.
   static let widestCard: CGFloat = 460
-  /// The widest a skinny card grows to hold its row of buttons at one width.
-  static let widestRowCard: CGFloat = 540
   /// Between two actions (coupled), and between Cancel and the actions.
   static let actionGap: CGFloat = 6
   static let cancelGap: CGFloat = 20
@@ -103,26 +101,19 @@ enum ModalButtonRow {
     return within + (cancels.isEmpty || actions.isEmpty ? 0 : cancelGap)
   }
 
-  /// The width a row of buttons this wide needs, at one width (the widest's).
+  /// The width a row of buttons this wide needs.
   static func rowWidth(_ widths: [CGFloat], roles: [ActionButtonRole], cancels: [Bool]? = nil) -> CGFloat {
     guard widths.count == roles.count else { return widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * actionGap }
-    return (widths.max() ?? 0) * CGFloat(widths.count) + gaps(roles, cancels)
+    return widths.reduce(0, +) + gaps(roles, cancels)
   }
 
   /// Each button's frame, in the buttons' own order, for a row in `x ..< x + inner` at `y`, against its right edge; nil
-  /// when the row doesn't fit even at each button's own width (the caller stacks them then).
+  /// when the row doesn't fit (the caller stacks them then).
   static func frames(widths: [CGFloat], roles: [ActionButtonRole], cancels: [Bool]? = nil, x: CGFloat, inner: CGFloat, y: CGFloat,
                      height: CGFloat) -> [CGRect]? {
     guard !widths.isEmpty, widths.count == roles.count else { return nil }
-    let one = widths.max() ?? 0
-    let shown: [CGFloat]
-    if rowWidth(widths, roles: roles, cancels: cancels) <= inner + 0.5 {
-      shown = widths.map { _ in one }
-    } else if widths.reduce(0, +) + gaps(roles, cancels) <= inner + 0.5 {
-      shown = widths
-    } else {
-      return nil
-    }
+    guard rowWidth(widths, roles: roles, cancels: cancels) <= inner + 0.5 else { return nil }
+    let shown = widths
     let (lead, actions) = order(roles, cancels)
     var frames = [CGRect](repeating: .zero, count: widths.count)
     var rx = x + inner

@@ -247,7 +247,7 @@ final class PromptCard: NSView {
     if !fillsWidth, self.buttons.count >= 2 {
       let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
                                         cancels: specs.prefix(self.buttons.count).map(\.isCancel))
-      cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
+      cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
@@ -1018,16 +1018,13 @@ final class PromptCard: NSView {
       caps.alphaValue = partsOpacity
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
-      // In a row at its own width, packed from 15 pt in; wider (a row at one width, `ModalButtonRow`), centred as a
-      // full-width button: the title in the middle, its key caps against the right.
-      let packed = inRow && bounds.width <= ceil(idealWidth) + 1
       var glyphWidth: CGFloat = 0
       if let symbol = spec.symbol, let g = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: hovering ? c.hoveredInk : c.ink,
                                                              appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
         g.apply(to: glyph)
         glyphWidth = g.size.width + 5
-        let x = packed ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
+        let x = inRow ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       } else if let spec = spec.icon,
                 let g = IconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
@@ -1037,11 +1034,11 @@ final class PromptCard: NSView {
         g.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
-        let box = CGRect(x: packed ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
+        let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
         glyph.frame = g.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       let capsWidth = layoutCaps(ink: c.ink)
-      if packed {
+      if inRow {
         let x = spec.icon != nil && glyphWidth > 0 ? 15 + 20 - 2 : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : 15 - 2
         label.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
         return
