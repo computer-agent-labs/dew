@@ -62,10 +62,10 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(try row("title", of: child, in: db), "Secret B".databaseValue)
     XCTAssertEqual(try row("overriddenTitle", of: child, in: db), "Named".databaseValue)
     XCTAssertEqual(try row("parentId", of: child, in: db), first.id.uuidString.databaseValue)
-    for column in ["faviconURL", "lockedURL", "lastAccessed", "dewAgentReport"] {
+    for column in ["faviconURL", "pinnedURL", "lastAccessed", "dewAgentReport"] {
       XCTAssertEqual(try row(column, of: child, in: db), .null, column)
     }
-    XCTAssertEqual(try row("locked", of: child, in: db), false.databaseValue)
+    XCTAssertEqual(try row("pinned", of: child, in: db), false.databaseValue)
     XCTAssertEqual(try row("createdAt", of: child, in: db), SessionStore.undated.databaseValue, "no times")
     let incognitoID = incognito.id.uuidString
     let badge = try await db.writer.read { try Bool.fetchOne($0, sql: "SELECT showBadge FROM workspace WHERE id = ?", arguments: [incognitoID]) }

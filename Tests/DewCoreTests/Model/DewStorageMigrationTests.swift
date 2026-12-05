@@ -469,7 +469,7 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(first.favorites(in: .shared).map(\.title), ["Linear"], "first launch")
     try SessionStore.deleteRowsLeftOut(by: first, in: database)
     XCTAssertEqual(try SessionStore.loadLibrary(from: database).favorites(in: .shared).map(\.title), ["Linear"], "second launch")
-    XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [id.uuidString])
+    XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM \(FavoriteRecord.databaseTableName)") }, [id.uuidString])
   }
 
   /// A rule row whose id is lowercase (as a server's uuid column prints it): kept, under the id saving writes, and a
@@ -515,7 +515,7 @@ final class ItemRowEdgeTests: XCTestCase {
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db, rows: dirtyRows)
     XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }, [lowerRule.uuidString],
                    "prefetched dirty rules still trigger canonicalization and deletion")
-    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [lowerFavorite.uuidString],
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM \(FavoriteRecord.databaseTableName)") }, [lowerFavorite.uuidString],
                    "prefetched dirty applets still trigger canonicalization and deletion")
 
     // On the next launch all rows are clean. Prove the clean fast path skips opening a SQLite write transaction by

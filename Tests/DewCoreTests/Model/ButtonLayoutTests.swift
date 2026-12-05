@@ -67,7 +67,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.remove(.builtIn(.clear), from: .sidebarActions)
     let stored = layout.storage
     XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", "recentWorkspace", "junkDrawer", "agentHub", "lazySearch", "create"])
-    XCTAssertEqual(stored["sidebarActions"], ["tidy", "command:lockMainPage"])
+    XCTAssertEqual(stored["sidebarActions"], ["tidy", "command:pinMainPage"])
     XCTAssertEqual(ButtonLayout(storage: stored), layout)
     // An older build (no such places, no such built-ins): the rows are a newer build's lists, Lazy Search stays out of the
     // sidebar's top row, and the names in `removed` are kept, so the layout goes back up as it came.

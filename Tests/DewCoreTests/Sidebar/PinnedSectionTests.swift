@@ -945,6 +945,6 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertTrue(SessionStore.record(for: f, in: ws).pinned)
     let restored = SessionStore.folders([SessionStore.record(for: f, in: ws)], dividers: [:])
     XCTAssertEqual(restored.first?.isPinned, true)
-    XCTAssertEqual(LiveSyncRecords.folderRecord(f, in: library)?["locked"]?.bool, true)
+    XCTAssertEqual(LiveSyncRecords.folderRecord(f, in: library)?["pinned"]?.bool, true)
   }
 }
