@@ -13,10 +13,10 @@ index 5beda34..e8c18e7 100644
      "display_cutout/display_cutout_host_impl.h",
 diff --git a/content/browser/dew_worker_user_agent.cc b/content/browser/dew_worker_user_agent.cc
 new file mode 100644
-index 0000000..9eac407
+index 0000000..ca1cc5f
 --- /dev/null
 +++ b/content/browser/dew_worker_user_agent.cc
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,264 @@
 +#include "content/browser/dew_worker_user_agent.h"
 +
 +#include <atomic>
@@ -194,6 +194,16 @@ index 0000000..9eac407
 +  }
 +}
 +
++bool DewSiteUserAgentForPreloading(BrowserContext* context,
++                                   const GURL& url,
++                                   std::optional<DewWorkerUserAgent>* entry) {
++  if (!g_dew_site_user_agent_navigations.load() || !entry) {
++    return false;
++  }
++  *entry = GetDewWorkerUserAgent(context, url);
++  return true;
++}
++
 +bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request) {
 +  if (!g_dew_site_user_agent_navigations.load() || !request) {
 +    return true;
@@ -273,10 +283,10 @@ index 0000000..9eac407
 +}
 diff --git a/content/browser/dew_worker_user_agent.h b/content/browser/dew_worker_user_agent.h
 new file mode 100644
-index 0000000..7a80d6d
+index 0000000..6d5dde1
 --- /dev/null
 +++ b/content/browser/dew_worker_user_agent.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,75 @@
 +#ifndef CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 +#define CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 +
@@ -331,6 +341,15 @@ index 0000000..7a80d6d
 +void DewApplyPrerenderUserAgent(WebContentsImpl* contents,
 +                                NavigationRequest* request);
 +
++// Whether the app turned the site table on for pages
++// (dew_site_user_agent_navigations_v1). If so, |entry| gets |url|'s site entry
++// in |context|'s kind of profile (nullopt: none, the embedder's own): for
++// requests made ahead of a page's navigation (a speculation-rules prefetch, a
++// prerender's prefetch), which take the same user agent it will.
++bool DewSiteUserAgentForPreloading(BrowserContext* context,
++                                   const GURL& url,
++                                   std::optional<DewWorkerUserAgent>* entry);
++
 +// Whether a prerender's navigation (its start or a redirect hop) loads with its
 +// site's user agent; true while the app hasn't turned the table on for pages.
 +bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request);
@@ -343,6 +362,133 @@ index 0000000..7a80d6d
 +}  // namespace content
 +
 +#endif  // CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
+diff --git a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
+index f2a39ad..392e9da 100644
+--- a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
++++ b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
+@@ -7,6 +7,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "components/variations/net/variations_http_headers.h"
+ #include "content/browser/devtools/devtools_agent_host_impl.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
+ #include "content/browser/devtools/network_service_devtools_observer.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
+@@ -24,6 +25,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/common/content_features.h"
++#include "net/http/structured_headers.h"
+ #include "services/network/public/cpp/client_hints.h"
+ #include "services/network/public/cpp/http_request_headers_update_params.h"
+ #include "third_party/blink/public/common/client_hints/client_hints.h"
+@@ -273,6 +275,87 @@ void MaybeApplyOverrideForWebContentsUserAgentHeader(
+                             ua_override.ua_string_override);
+ }
+ 
++// Dew (patch 0076): with the page switch on, the request URL's site entry
++// decides a prefetch's User-Agent and UA client hints, as the navigation it
++// stands in for gets them (a prerender's first request, a speculation-rules
++// prefetch). The UA client hints already chosen for this request (the origin's
++// own opt-ins) take the entry's values; an entry without brands (Safari's
++// shape) sends none. No entry: the embedder's, as set before this.
++void DewApplySiteUserAgentToPrefetch(net::HttpRequestHeaders& request_headers,
++                                     const GURL& request_url,
++                                     const PrefetchRequest& prefetch_request) {
++  std::optional<DewWorkerUserAgent> dew;
++  if (!DewSiteUserAgentForPreloading(prefetch_request.browser_context(),
++                                     request_url, &dew) ||
++      !dew) {
++    return;
++  }
++  request_headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
++                            dew->user_agent);
++  const blink::UserAgentMetadata& m = dew->metadata;
++  const bool no_hints = m.brand_version_list.empty();
++  auto text = [](const std::string& value) {
++    return net::structured_headers::SerializeItem(
++               net::structured_headers::ItemView(
++                   net::structured_headers::ItemView::string, value))
++        .value_or(std::string());
++  };
++  auto boolean = [](bool value) {
++    return net::structured_headers::SerializeItem(
++               net::structured_headers::ItemView(value))
++        .value_or(std::string());
++  };
++  using Type = network::mojom::WebClientHintsType;
++  for (const auto& [type, name] : network::GetClientHintToNameMap()) {
++    std::string value;
++    switch (type) {
++      case Type::kUA:
++        value = m.SerializeBrandMajorVersionList();
++        break;
++      case Type::kUAMobile:
++        value = boolean(m.mobile);
++        break;
++      case Type::kUAFullVersion:
++        value = text(m.full_version);
++        break;
++      case Type::kUAArch:
++        value = text(m.architecture);
++        break;
++      case Type::kUAPlatform:
++        value = text(m.platform);
++        break;
++      case Type::kUAPlatformVersion:
++        value = text(m.platform_version);
++        break;
++      case Type::kUAModel:
++        value = text(m.model);
++        break;
++      case Type::kUABitness:
++        value = text(m.bitness);
++        break;
++      case Type::kUAWoW64:
++        value = boolean(m.wow64);
++        break;
++      case Type::kUAFullVersionList:
++        value = m.SerializeBrandFullVersionList();
++        break;
++      case Type::kUAFormFactors:
++        value = m.SerializeFormFactors();
++        break;
++      default:
++        continue;  // Not a user agent client hint.
++    }
++    if (!request_headers.HasHeader(name)) {
++      continue;
++    }
++    if (no_hints) {
++      request_headers.RemoveHeader(name);
++    } else {
++      request_headers.SetHeader(name, value);
++    }
++  }
++}
++
+ // ------------------------------------------------------------------------
+ // [2] Client Hints:
+ // [4] DevTools overrides (Client Hints):
+@@ -501,6 +584,8 @@ network::HttpRequestHeadersUpdateParams PrepareInitialHeadersForPrefetchPhase2(
+   // override of non-UA Client Hints.
+   AddClientHintsHeaders(headers_update_params.modified_headers,
+                         request_url_origin, prefetch_request);
++  DewApplySiteUserAgentToPrefetch(headers_update_params.modified_headers,
++                                  request_url, prefetch_request);
+ 
+   // ------------------------------------------------------------------------
+   // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
+@@ -579,6 +664,9 @@ network::HttpRequestHeadersUpdateParams PrepareRedirectHeadersForPrefetch(
+     AddClientHintsHeaders(headers_update_params.modified_headers,
+                           request_url_origin, prefetch_request);
+   }
++  // Dew (patch 0076): a redirect hop takes its own site's entry.
++  DewApplySiteUserAgentToPrefetch(headers_update_params.modified_headers,
++                                  request_url, prefetch_request);
+ 
+   // ------------------------------------------------------------------------
+   // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
 diff --git a/content/browser/preloading/prerender/prerender_navigation_throttle.cc b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
 index 562995a..ed7a0a5 100644
 --- a/content/browser/preloading/prerender/prerender_navigation_throttle.cc

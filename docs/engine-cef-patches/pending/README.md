@@ -80,7 +80,14 @@ engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `
     `DewApplyPrerenderUserAgent`): a site with no entry loads as the embedder, one whose entry is the page's current
     override loads with it. Any other prerender (a site with another choice than the page prerendering it) is
     cancelled by `prerender_navigation_throttle.cc` (`DewPrerenderFitsSiteUserAgent`, at its start and each redirect),
-    so a page shown from a prerender always carries its site's user agent; opening it loads it normally.
+    so a page shown from a prerender always carries its site's user agent; opening it loads it normally. The
+    prerender cancel branch has no end-to-end row yet; add one before 0076 moves up (needs an https same-site fixture
+    Dew trusts in E2E).
+  - **Prefetches.** A request made ahead of a navigation (a plain speculation-rules prefetch, and the prefetch Chromium
+    starts a prerender with) takes the request URL's site entry as well (`prefetch_resource_request_utils.cc`,
+    `DewApplySiteUserAgentToPrefetch`, on the first request and each redirect hop): its User-Agent, and the UA client
+    hints already chosen for the request take the entry's values, none for Safari's shape. No entry: the embedder's.
+    Chromium's own handling (`kPreloadingRespectUserAgentOverride`, off by default) sends the embedder's user agent.
   - **Safari.** Where a frame's or worker's user agent comes without client hints (no brands: Dew's Safari choice),
     Blink removes `navigator.userAgentData` and `NavigatorUAData` as its context is set up, before any script
     (`NavigatorUA::DewHideWithoutBrands`, from `local_window_proxy.cc` and `worker_or_worklet_script_controller.cc`): in
