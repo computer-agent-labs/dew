@@ -1711,6 +1711,16 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// A page's DevTools can be kept in a window of its own (`BrowserHandle.keepDevToolsInOwnWindow`; the pending update
   /// of Chromium patch 0057): a sign-in pop-up's page is inspected only with it.
   var keepsDevToolsInOwnWindow: Bool { get }
+  /// Service and shared workers start with their site's "Load page as" setting's user agent and client hints (pending Chromium
+  /// patch 0076, export `dew_worker_user_agents_v1`): false without it, and they start with the engine's own.
+  var supportsWorkerUserAgents: Bool { get }
+  /// Pages' navigations take their site's "Load page as" in the engine too (pending Chromium patch 0076, export
+  /// `dew_site_user_agent_navigations_v1`, on with the worker table): the page's per-page override from its first
+  /// request, out-of-process frames included, so the app sets no DevTools override and holds no navigation for it.
+  var decidesSiteUserAgents: Bool { get }
+  /// The user agents service and shared workers start with, per site: in profiles on disk, or off the record (private
+  /// pages). Replaces the last table; a worker that runs keeps the one it started with. Nothing without the patch.
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool)
   /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
   var supportsThirdPartyCookiesPerSite: Bool { get }
   /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.

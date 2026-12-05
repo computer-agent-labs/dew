@@ -588,6 +588,16 @@ NS_SWIFT_UI_ACTOR
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
+/// Service and shared workers' user agent per site (pending Chromium patch 0076): the table as JSON
+/// (`WorkerUserAgentTable.json`), for profiles on disk or off the record. Without the export it's NO and nothing changes.
+@interface DewEngineCore (WorkerUserAgents)
+@property(class, nonatomic, readonly) BOOL workerUserAgentsSupported;
+/// Pending Chromium patch 0076 too: the same table decides pages' main-frame navigations (`dew_site_user_agent_navigations_v1`).
+@property(class, nonatomic, readonly) BOOL siteUserAgentNavigationsSupported;
++ (void)setSiteUserAgentNavigations:(BOOL)on;
++ (BOOL)setWorkerUserAgentsJSON:(NSString*)json offTheRecord:(BOOL)offTheRecord NS_SWIFT_NAME(setWorkerUserAgentsJSON(_:offTheRecord:));
+@end
+
 /// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054). Third-party cookies stay
 /// blocked by default. Without the patch's exports, `supportsThirdPartyCookiesPerSite` is NO, setters
 /// return NO and readers return nothing.

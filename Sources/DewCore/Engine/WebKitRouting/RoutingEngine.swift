@@ -152,6 +152,12 @@ public final class RoutingEngine: BrowserEngine {
 
   // Third-party cookies per site live in Chromium only (patch 0054); WebKit-routed sites keep WebKit's own rules.
   public var supportsThirdPartyCookiesPerSite: Bool { primary.supportsThirdPartyCookiesPerSite }
+  // Workers' user agents are Chromium's (patch 0076); a WebKit page's are Safari's shape anyway.
+  public var supportsWorkerUserAgents: Bool { primary.supportsWorkerUserAgents }
+  public var decidesSiteUserAgents: Bool { primary.decidesSiteUserAgents }
+  public func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    primary.setWorkerUserAgents(table, offTheRecord: offTheRecord)
+  }
   // FedCM is Chromium's (WebKit-routed sites have none).
   public var supportsSignInPrompts: Bool { primary.supportsSignInPrompts }
   public var keepsDevToolsInOwnWindow: Bool { primary.keepsDevToolsInOwnWindow }

@@ -20,7 +20,7 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: 0073 and 0075 (below). `0026-COVERAGE.md` stays here too, which code links to.
+Waiting now: 0073, 0075 and 0076 (below). `0026-COVERAGE.md` stays here too, which code links to.
 
 - `0073-autoplay-site-policy.patch` (a site's Auto-Play setting works). Chromium reads no
   AUTOPLAY content setting on its own, so Dew's per-site Never and Silent only did nothing.
@@ -56,6 +56,37 @@ engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `
   `Help: When an extension controls a page, its name shows at the top of the page with Stop; Resume it there or in Extensions`.
   The app must not end a session from inside its answer to the attach (`dew_extension_debugger_detach` then would free
   the session in the middle of `Attach()`): it refuses it instead, and the bridge refuses a detach asked meanwhile.
+- `0076-site-user-agent-pages-and-workers.patch` (the engine applies a site's "User agent" setting to its pages and
+  workers). New `content/browser/dew_worker_user_agent.{h,cc}`: a per-site table, one for profiles
+  on disk and one off the record, set by `dew_worker_user_agents_v1(off_the_record, json)` (hosts without "www.", a
+  default for every other site; CDP's `UserAgentMetadata` per entry, none = blank client hints as for a custom user
+  agent).
+  - **Workers.** Chromium starts service and shared workers with the embedder's own user agent
+    (`service_worker_version.cc` `StartWorkerInternal`, `shared_worker_host.cc` `Start`), and a page's DevTools session
+    doesn't reach them. A service worker (by its scope) and a shared worker (by its script) start with their site's
+    user agent and metadata, and their script's request carries the user agent
+    (`service_worker_loader_helpers.cc` `CreateRequestForServiceWorkerScript`, `worker_script_fetcher.cc`
+    `AddAdditionalRequestHeaders`). A worker that runs keeps what it started with.
+  - **Pages.** Once the app turns it on (`dew_site_user_agent_navigations_v1`), `web_contents_impl.cc`
+    `DidStartNavigation` runs `DewApplySiteUserAgent` for a primary main-frame navigation: it looks the site up in the
+    same table and makes it the page's per-page override (`WebContents::SetUserAgentOverride`, with
+    `override_in_new_tabs`) and the navigation's `SetIsOverridingUserAgent`. Client hints follow the override's
+    metadata (`client_hints.cc`), and an entry with no brands sends none. `render_frame_impl.cc`
+    `ShouldUseUserAgentOverride`: a frame whose page is in another process uses its own document's flag (Chromium
+    returned false there), so a cross-site frame takes its page's choice. A navigation that doesn't commit gives the
+    page its site's override back (`DidFinishNavigation`); a page activation (back/forward cache, prerender) keeps its
+    flag and gets its site's override string.
+  - **The app.** `TabRuntime.syncWorkerUserAgents` and `DewWorkerUserAgents.mm` send the tables before the first page
+    and on every site settings change. With the page switch on (`CEFBrowserEngine.decidesSiteUserAgents`) the app sets
+    no DevTools override and holds only redirect hops; `DEW_SITE_USER_AGENT_CDP=1` leaves the switch off and keeps the
+    DevTools path, for comparisons. Without the exports nothing changes.
+  - **Gate before moving it up:** a prerendered page loaded under another flag than its site's (a page with another
+    choice prerendering it) activates with that flag; refuse such a prerender or its activation first.
+
+  **Users get it once the release engine carries 0076.** Built as an incremental 158 dev engine. The app side landed
+  with `What's new: none`; the PR that moves 0076 up with its engine carries its notes:
+  `What's new: Sites set to another browser in User agent now see it in their background workers and in frames from other sites too`
+  and `Help: User agent in a site's settings applies to the whole site: its pages, frames from other sites inside them, and its background workers`.
 
 Before that, on 2026-12-04: 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is off,
 export `dew_system_passkey_check_gate_v1`) moved to the top level, with the official 158

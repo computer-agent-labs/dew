@@ -100,3 +100,29 @@ public struct UserAgentHost: Equatable, Sendable {
     return UserAgentHost(macOSVersion: "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)", architecture: isArm ? "arm" : "x86")
   }()
 }
+
+/// The user agents service and shared workers start with (pending Chromium patch 0076): their site's "Load page as",
+/// as their pages have it. Hosts as `PagePreference.normalizedHost` gives them; `everySite` for the others (the
+/// default row's).
+public struct WorkerUserAgentTable: Equatable, Sendable {
+  public var everySite: UserAgentOverride?
+  public var hosts: [String: UserAgentOverride]
+
+  public init(everySite: UserAgentOverride? = nil, hosts: [String: UserAgentOverride] = [:]) {
+    self.everySite = everySite
+    self.hosts = hosts
+  }
+
+  /// The export's JSON: `{"default": ENTRY|null, "hosts": {"example.com": ENTRY}}`, ENTRY `{"userAgent", "metadata"}`
+  /// (CDP's `UserAgentMetadata`; none: no client hints).
+  public var json: String {
+    func entry(_ o: UserAgentOverride) -> [String: Any] {
+      var e: [String: Any] = ["userAgent": o.userAgent]
+      if let metadata = o.metadata { e["metadata"] = metadata.cdpParameter }
+      return e
+    }
+    let object: [String: Any] = ["default": everySite.map(entry) ?? NSNull(), "hosts": hosts.mapValues(entry)]
+    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    return String(data: data, encoding: .utf8) ?? "{}"
+  }
+}

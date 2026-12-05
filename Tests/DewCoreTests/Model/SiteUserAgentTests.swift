@@ -177,6 +177,118 @@ final class SiteUserAgentTests: XCTestCase {
     XCTAssertEqual(page.userAgentOverride, SiteUserAgent.value(for: "Edge"))
   }
 
+  /// Service and shared workers (patch 0076): the engine gets each site's user agent with its client hints, the
+  /// default row's for the rest, private pages' own rows first, before the first page and again on a change only.
+  func testWorkersGetTheSitesUserAgents() throws {
+    engine.supportsWorkerUserAgents = true
+    site("teams.microsoft.com", userAgent: "Edge")
+    site("www.example.org", userAgent: "Safari")
+    library.defaultPagePreference.userAgent = "Chrome"
+    _ = try open("https://teams.microsoft.com")
+    let first = engine.workerUserAgentTables
+    XCTAssertEqual(first.map(\.offTheRecord), [false, true], "both kinds of profile, before the first page")
+    let onDisk = try XCTUnwrap(first.first?.table)
+    XCTAssertEqual(onDisk.hosts["teams.microsoft.com"], SiteUserAgent.override(for: "Edge", engineVersion: engine.versionDescription))
+    XCTAssertEqual(onDisk.hosts["example.org"]?.userAgent, SiteUserAgent.value(for: "Safari"), "hosts without www.")
+    XCTAssertNil(onDisk.hosts["example.org"]?.metadata, "Safari's shape: no client hints")
+    XCTAssertEqual(onDisk.everySite?.metadata?.brands.last?.brand, "Google Chrome", "the default row's for the rest")
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(onDisk.json.utf8)) as? [String: Any])
+    let edge = try XCTUnwrap((json["hosts"] as? [String: Any])?["teams.microsoft.com"] as? [String: Any])
+    XCTAssertEqual((edge["metadata"] as? [String: Any])?["platform"] as? String, "macOS")
+    XCTAssertNil(((json["hosts"] as? [String: Any])?["example.org"] as? [String: Any])?["metadata"])
+
+    _ = try open("https://example.com")
+    runtime.sitePreferenceDidChange(host: nil)
+    XCTAssertEqual(engine.workerUserAgentTables.count, 2, "nothing new to send")
+
+    let own = PagePreference(host: "teams.microsoft.com")
+    own.userAgent = "Mobile"
+    library.addPrivatePagePreference(own)
+    runtime.sitePreferenceDidChange(host: "teams.microsoft.com")
+    XCTAssertEqual(engine.workerUserAgentTables.count, 3, "only the private table changed")
+    let last = try XCTUnwrap(engine.workerUserAgentTables.last)
+    XCTAssertTrue(last.offTheRecord)
+    XCTAssertEqual(last.table.hosts["teams.microsoft.com"]?.userAgent, SiteUserAgent.value(for: "Mobile"), "a private row first")
+  }
+
+  /// A redirect hop to a site with another user agent (a short link to Teams, Teams to its sign-in) is loaded again
+  /// with that site's; a POST's redirect only changes it for what follows.
+  func testRedirectsTakeTheirSitesUserAgent() throws {
+    site("teams.microsoft.com", userAgent: "Edge")
+    let page = try open("https://example.com")
+    page.simulateNavigation(to: URL(string: "https://teams.microsoft.com/v2")!)
+    XCTAssertEqual(page.userAgentOverride, SiteUserAgent.value(for: "Edge"), "a short link's redirect into a preset site")
+    XCTAssertEqual(page.loadedURLs.last?.absoluteString, "https://teams.microsoft.com/v2")
+    page.simulateNavigation(to: URL(string: "https://login.example.com/sign-in")!)
+    XCTAssertNil(page.userAgentOverride, "out of it again: the engine's own")
+    page.load(URL(string: "https://example.com/next")!)   // a new chain (that one held its two site switches)
+    page.simulateNavigation(to: URL(string: "https://teams.microsoft.com/post")!, method: "POST", hasBody: true)
+    XCTAssertEqual(page.userAgentOverride, SiteUserAgent.value(for: "Edge"), "a POST's redirect isn't sent again, but follows")
+  }
+
+  /// A desktop site set to Mobile and its own m. site (no setting) that sends desktop user agents back: held redirect
+  /// hops are capped per chain, so the pair settles (the chain keeps Mobile) in a bounded number of loads.
+  func testARedirectPairBetweenTwoSitesSettles() throws {
+    site("example.com", userAgent: "Mobile")
+    let page = try open("https://example.com/")
+    let mobile = SiteUserAgent.value(for: "Mobile")
+    var steps = 0
+    // The two servers: example.com sends Mobile to m.example.com; m.example.com sends anything else back.
+    while steps < 20 {
+      let host = page.state.url?.host() ?? ""
+      if host == "m.example.com" {
+        guard page.userAgentOverride != mobile else { break }
+        page.simulateNavigation(to: URL(string: "https://www.example.com/")!)
+      } else if page.userAgentOverride == mobile {
+        page.simulateNavigation(to: URL(string: "https://m.example.com/")!)
+      } else {
+        XCTFail("example.com without Mobile")
+        break
+      }
+      steps += 1
+    }
+    XCTAssertEqual(page.state.url?.host(), "m.example.com", "settled on the mobile site")
+    XCTAssertEqual(page.userAgentOverride, mobile, "with Mobile kept for the rest of the chain")
+    XCTAssertEqual(steps, 5, "four held site switches, then the chain keeps Mobile: a few hops, not forever")
+    XCTAssertEqual(page.loadedURLs.count, 6)
+  }
+
+  /// Pop-ups and Peeks aren't pages of their own, and take their site's user agent all the same.
+  func testPopupsTakeTheirSitesUserAgent() async throws {
+    site("m.example.org", userAgent: "Mobile")
+    let page = try open("https://example.com")
+    let before = Set(engine.browsers.keys)
+    page.simulateWindowOpen(url: URL(string: "https://m.example.org/login")!, disposition: .newPopup)
+    await Task.yield()
+    await Task.yield()
+    let child = try XCTUnwrap(engine.browsers.first { !before.contains($0.key) }?.value, "the pop-up")
+    XCTAssertEqual(child.userAgentOverride, SiteUserAgent.value(for: "Mobile"))
+    XCTAssertEqual(child.loadedURLs.last?.absoluteString, "https://m.example.org/login", "its first page loads with it")
+  }
+
+  /// An engine that decides pages' user agents itself (patch 0076): the app sets no DevTools override and holds no
+  /// navigation for it (the engine takes the site's as the navigation starts), but still loads a redirect hop to another
+  /// user agent again, as a navigation of its own, and keeps the engine's table current.
+  func testAnEngineThatDecidesUserAgentsGetsNoOverrideOrHold() throws {
+    engine.decidesSiteUserAgents = true
+    engine.supportsWorkerUserAgents = true
+    site("teams.microsoft.com", userAgent: "Edge")
+    let page = try open("https://teams.microsoft.com/v2")
+    XCTAssertNil(page.userAgentOverrideValue, "no DevTools override: the engine has it")
+    XCTAssertEqual(page.loadedURLs.map(\.absoluteString), ["https://teams.microsoft.com/v2"])
+    XCTAssertEqual(engine.workerUserAgentTables.first?.table.hosts["teams.microsoft.com"]?.userAgent,
+                   SiteUserAgent.value(for: "Edge"), "the engine's table names the site")
+    page.load(URL(string: "https://example.com/")!)
+    page.goBack()
+    XCTAssertEqual(page.state.url?.host(), "teams.microsoft.com", "Back goes straight there, not held")
+    XCTAssertNil(page.userAgentOverrideValue)
+    let before = page.loadedURLs.count
+    page.simulateNavigation(to: URL(string: "https://login.example.com/")!)   // a redirect out of the preset site
+    XCTAssertEqual(page.loadedURLs.count, before + 1, "loaded again as its own navigation")
+    XCTAssertEqual(page.state.url?.host(), "login.example.com")
+    XCTAssertNil(page.userAgentOverrideValue, "still no DevTools override")
+  }
+
   func testChangingTheSiteUserAgentReloadsItsPages() throws {
     let page = try open("https://www.github.com/dewbrowser")
     let preference = PagePreference(host: "github.com")

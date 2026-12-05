@@ -325,6 +325,20 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   var supportsThirdPartyCookiesPerSite: Bool { core.supportsThirdPartyCookiesPerSite }
 
+  var supportsWorkerUserAgents: Bool { DewEngineCore.workerUserAgentsSupported }
+
+  /// Patch 0076's page switch, on with its worker table; `DEW_SITE_USER_AGENT_CDP=1` keeps the DevTools path (a measured comparison).
+  var decidesSiteUserAgents: Bool {
+    DewEngineCore.workerUserAgentsSupported && DewEngineCore.siteUserAgentNavigationsSupported
+      && ProcessInfo.processInfo.environment["DEW_SITE_USER_AGENT_CDP"] != "1"
+  }
+
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    DewEngineCore.setWorkerUserAgentsJSON(table.json, offTheRecord: offTheRecord)
+    // The table decides pages' navigations too once it's there (patch 0076).
+    if decidesSiteUserAgents { DewEngineCore.setSiteUserAgentNavigations(true) }
+  }
+
   var supportsSignInPrompts: Bool { core.fedcmEnabled }
 
   var keepsDevToolsInOwnWindow: Bool { DewEngineCore.devToolsInOwnWindowSupported }

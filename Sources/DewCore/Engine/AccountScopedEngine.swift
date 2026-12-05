@@ -137,6 +137,11 @@ public final class AccountScopedEngine: BrowserEngine {
   }
 
   public var supportsThirdPartyCookiesPerSite: Bool { wrapped.supportsThirdPartyCookiesPerSite }
+  public var supportsWorkerUserAgents: Bool { wrapped.supportsWorkerUserAgents }
+  public var decidesSiteUserAgents: Bool { wrapped.decidesSiteUserAgents }
+  public func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    wrapped.setWorkerUserAgents(table, offTheRecord: offTheRecord)
+  }
   public var supportsSignInPrompts: Bool { wrapped.supportsSignInPrompts }
   public var keepsDevToolsInOwnWindow: Bool { wrapped.keepsDevToolsInOwnWindow }
 

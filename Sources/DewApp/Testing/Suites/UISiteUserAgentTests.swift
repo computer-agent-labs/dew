@@ -120,6 +120,166 @@ extension UISuites {
       ctx.expect(own?.contains("Edg/") == false, "Dew: not Edge's user agent", own ?? "nil")
     }
 
+    // Patch 0076: the engine gives a page its site's user agent itself (the per-page override), so it reaches what the
+    // DevTools path can't: a cross-site frame in its own process. For Chrome and Edge: the page, its dedicated worker and
+    // a cross-site frame (requests and navigator); a blank pop-up is logged (not covered). Service and shared
+    // workers have their own spec.
+    s.test("site load as: engine path (patch 0076) reaches cross-site frames for Chrome and Edge",
+           timeout: 180, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      guard app.runtime.engine.decidesSiteUserAgents else {
+        try ctx.skip("needs an engine with Chromium patch 0076's page switch (dew_site_user_agent_navigations_v1)")
+      }
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      func quoted(_ s: String) -> String { "\"\(s)\"" }
+      func header(_ brands: [UserAgentMetadata.Brand]) -> String {
+        brands.map { "\(quoted($0.brand));v=\(quoted($0.version))" }.joined(separator: ", ")
+      }
+      func brands(_ v: JSONValue) -> [UserAgentMetadata.Brand] {
+        (v.array ?? []).map { UserAgentMetadata.Brand($0["brand"].string ?? "?", $0["version"].string ?? "?") }
+      }
+      let popupProbe = """
+        (() => { const w = window.open('', 'ua-blank-engine', 'width=400,height=300');
+          window.__popup = w ? { userAgent: w.navigator.userAgent, platform: w.navigator.platform,
+                                 hasUserAgentData: 'userAgentData' in w.navigator } : { none: true };
+          if (w) w.close(); return true; })()
+        """
+      for title in ["Chrome", "Edge"] {
+        let url = try ctx.fixture("/ua-hints", ["as": "engine-\(title)", "x": "1"])
+        let preference = PagePreference(host: try ctx.unwrap(url.host(), "fixture host"))
+        preference.userAgent = title
+        sites.store.add(preference)
+        sites.store.didChange(preference)
+        defer {
+          sites.store.remove(preference)
+          sites.store.didChange(nil)
+        }
+        let o = try ctx.unwrap(app.runtime.userAgent(for: url), "\(title)'s override")
+        let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "a page")
+        defer { app.actions.removeTab(tab, canUndo: false) }
+        try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+        let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+        let r = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+        _ = try await browser.evaluateJavaScript(popupProbe, userGesture: true)
+        let popup = try await ctx.waitForJS(browser, "window.__popup || null", timeout: 10)
+        ctx.log("engine path \(title): xframe \(r["xframe"].brief(900)); popup \(popup.brief())")
+        for (what, v) in [("page", r["main"]), ("worker", r["worker"]), ("cross-site frame", r["xframe"])] {
+          let label = "\(title) \(what)"
+          ctx.expect(v["error"] == .null, "\(label): read without an error", v["error"].brief())
+          ctx.expectEqual(v["userAgent"].string, o.userAgent, "\(label): navigator.userAgent")
+          let m = try ctx.unwrap(o.metadata, "\(title)'s client hints")
+          ctx.expectEqual(brands(v["brands"]), m.brands, "\(label): userAgentData.brands")
+        }
+        // The cross-site frame's own request: the page's user agent and hints, from its first request.
+        let nav = r["xframe"]["navigation"]
+        ctx.expectEqual(nav["user-agent"].string, o.userAgent, "\(title) cross-site frame request: User-Agent")
+        ctx.expectEqual(nav["sec-ch-ua"].string, o.metadata.map { header($0.brands) }, "\(title) cross-site frame request: Sec-CH-UA")
+        // A blank pop-up (a window.open() with no address) runs as Dew until it navigates (not covered): logged only.
+      }
+    }
+
+    // Patch 0076 changes the page's override as a navigation starts: one that doesn't commit (here a 204 from an Edge
+    // site) gives the page back its own site's (a Chrome page stays Chrome), and the change never reloads the page
+    // being left (the server sees no new request for it).
+    s.test("site load as: engine path (patch 0076) keeps the page's own user agent when a navigation doesn't commit, and reloads nothing",
+           timeout: 120, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      guard app.runtime.engine.decidesSiteUserAgents else {
+        try ctx.skip("needs an engine with Chromium patch 0076's page switch (dew_site_user_agent_navigations_v1)")
+      }
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      @MainActor func on(_ host: String, _ path: String, _ query: [String: String] = [:]) throws -> URL {
+        var c = try ctx.unwrap(URLComponents(url: try ctx.fixture(path, query), resolvingAgainstBaseURL: false), "url")
+        c.host = host
+        return try ctx.unwrap(c.url, "url on \(host)")
+      }
+      let chromeHost = try ctx.unwrap(try ctx.fixture("/ua-hints").host(), "fixture host")
+      let page = try on(chromeHost, "/ua-hints", ["n": "nc-page"])
+      let noCommit = try on("localhost", "/status/204")
+      let next = try on("localhost", "/ua-hints", ["n": "nc-next"])
+      let rows = [(chromeHost, "Chrome"), ("localhost", "Edge")].map { host, title -> PagePreference in
+        let row = PagePreference(host: host)
+        row.userAgent = title
+        sites.store.add(row)
+        return row
+      }
+      sites.store.didChange(nil)
+      defer {
+        for row in rows { sites.store.remove(row) }
+        sites.store.didChange(nil)
+      }
+      let chrome = try ctx.unwrap(app.runtime.userAgent(for: page), "Chrome's override")
+      let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: page, switchToTab: true), "a page")
+      defer { app.actions.removeTab(tab, canUndo: false) }
+      try await ctx.waitUntil("the Chrome page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+      _ = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+
+      // A navigation to the Edge site that doesn't commit (204): the page stays Chrome.
+      _ = try await browser.evaluateJavaScript("location.href = '\(noCommit.absoluteString)'; true")
+      try await ctx.waitUntil("the 204 came back", timeout: 10) {
+        await f.hits("/status/204") > 0 && !browser.state.isLoading
+      }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(try await ctx.js(browser, "navigator.userAgent").string, chrome.userAgent,
+                      "after a navigation that didn't commit: the page's own user agent")
+      ctx.expectEqual(try await ctx.js(browser, "navigator.userAgentData.brands.some((b) => b.brand === 'Google Chrome')").bool, true,
+                      "and its own client hints")
+
+      // Leaving for the Edge site: no new request for the page being left.
+      let before = (await f.get("/__requests", ["path": "/ua-hints"]).array ?? []).filter { ($0["url"].string ?? "").contains("n=nc-page") }.count
+      _ = try await browser.evaluateJavaScript("location.href = '\(next.absoluteString)'; true")
+      _ = try await ctx.waitForJS(browser, "location.search === '?n=nc-next' && window.__ua ? true : null", timeout: 20)
+      let after = (await f.get("/__requests", ["path": "/ua-hints"]).array ?? []).filter { ($0["url"].string ?? "").contains("n=nc-page") }.count
+      ctx.expectEqual(after, before, "the page being left wasn't reloaded by the user agent change")
+    }
+
+    // A measurement, not a check (its name starts "measure:", so `ui/site load as*` leaves it out): how long a
+    // navigation into an Edge site takes, in a page that alternates between it and an unset site. Run once as is and
+    // once with `DEW_SITE_USER_AGENT_CDP=1` (the DevTools path's hold) on the same engine and host.
+    s.test("measure: site load as navigation into a preset site", timeout: 240, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      @MainActor func on(_ host: String, _ n: String) throws -> URL {
+        var c = try ctx.unwrap(URLComponents(url: try ctx.fixture("/tab", ["n": n]), resolvingAgainstBaseURL: false), "url")
+        c.host = host
+        return try ctx.unwrap(c.url, "url on \(host)")
+      }
+      let edgeHost = try ctx.unwrap(try ctx.fixture("/tab").host(), "fixture host")
+      let preference = PagePreference(host: edgeHost)
+      preference.userAgent = "Edge"
+      sites.store.add(preference)
+      sites.store.didChange(preference)
+      defer {
+        sites.store.remove(preference)
+        sites.store.didChange(nil)
+      }
+      let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: try on("localhost", "start"), switchToTab: true), "a page")
+      defer { app.actions.removeTab(tab, canUndo: false) }
+      try await ctx.waitUntil("the first page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+      var times: [Double] = []
+      for i in 0..<12 {
+        for (host, record) in [("localhost", false), (edgeHost, true)] {
+          let url = try on(host, "m\(i)")
+          let t0 = Date()
+          browser.load(url)
+          try await ctx.waitUntil("at \(url.host() ?? "")", timeout: 15) {
+            browser.state.url == url && !browser.state.isLoading && browser.state.mainContentLoadedAt != nil
+          }
+          if record, i >= 2 { times.append(Date().timeIntervalSince(t0) * 1000) }   // two warm-up rounds
+        }
+      }
+      let sorted = times.sorted()
+      let median = sorted[sorted.count / 2], p90 = sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
+      let mode = app.runtime.engine.decidesSiteUserAgents ? "engine (0076)" : "DevTools hold"
+      ctx.log("measure: \(mode): into the Edge site, \(times.count) runs, median \(Int(median)) ms, p90 \(Int(p90)) ms, all \(times.map { Int($0) })")
+    }
+
     // In one page: an unset site, then an Edge site, then the unset site again. Every request of each site (the
     // fixture server's log: the first one too, before a Critical-CH retry) carries that site's user agent and hints:
     // Edge's going in, Dew's own coming back.
@@ -236,6 +396,154 @@ extension UISuites {
       let log = await f.get("/__requests", ["path": "/ua-hints"]).array ?? []
       if let last = log.last(where: { ($0["url"].string ?? "").contains("n=bk-second") }) {
         ctx.expectEqual(last["headers"]["ua"].string, ownUA, "the page Back went to was requested with Dew's own user agent")
+      }
+    }
+
+    // Redirects and pop-ups: a redirect into an Edge site (a short link) and out of it (its sign-in on another site),
+    // and a pop-up the page opens to it, each carry their site's user agent and hints from the first request.
+    s.test("site load as: redirects into and out of an Edge site and a pop-up to it take the site's user agent from the first request",
+           timeout: 120, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      @MainActor func on(_ host: String, _ path: String, _ query: [String: String]) throws -> URL {
+        var c = try ctx.unwrap(URLComponents(url: try ctx.fixture(path, query), resolvingAgainstBaseURL: false), "url")
+        c.host = host
+        return try ctx.unwrap(c.url, "url on \(host)")
+      }
+      let edgeHost = try ctx.unwrap(try ctx.fixture("/ua-hints").host(), "fixture host")
+      let start = try on("localhost", "/ua-hints", ["n": "rp-start"])
+      let edgeTarget = try on(edgeHost, "/ua-hints", ["n": "rp-in"])
+      let shortLink = try on("localhost", "/redirect", ["to": edgeTarget.absoluteString])
+      let outTarget = try on("localhost", "/ua-hints", ["n": "rp-out"])
+      let signIn = try on(edgeHost, "/redirect", ["to": outTarget.absoluteString])
+      let popupURL = try on(edgeHost, "/ua-hints", ["n": "rp-popup"])
+      let preference = PagePreference(host: edgeHost)
+      preference.userAgent = "Edge"
+      sites.store.add(preference)
+      defer { sites.store.remove(preference) }
+      let expected = try ctx.unwrap(app.runtime.userAgent(for: edgeTarget), "Edge's override")
+      let edgeCH = expected.metadata?.brands.map { "\"\($0.brand)\";v=\"\($0.version)\"" }.joined(separator: ", ")
+
+      let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: start, switchToTab: true), "a page")
+      defer { app.actions.removeTab(tab, canUndo: false) }
+      try await ctx.waitUntil("the unset page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+      @MainActor func arrive(_ n: String) async throws -> JSONValue {
+        try await ctx.waitForJS(browser, "location.search === '?n=\(n)' && window.__ua ? window.__ua : null", timeout: 20)
+      }
+      let first = try await arrive("rp-start")
+      let ownUA = try ctx.unwrap(first["main"]["navigation"]["user-agent"].string, "Dew's own user agent")
+      let ownCH = try ctx.unwrap(first["main"]["navigation"]["sec-ch-ua"].string, "Dew's own Sec-CH-UA")
+
+      _ = try await browser.evaluateJavaScript("location.href = '\(shortLink.absoluteString)'; true")
+      _ = try await arrive("rp-in")
+      _ = try await browser.evaluateJavaScript("location.href = '\(signIn.absoluteString)'; true")
+      _ = try await arrive("rp-out")
+      // A pop-up window (with a window's features), from a click.
+      _ = try await browser.evaluateJavaScript(
+        "window.__popup = window.open('\(popupURL.absoluteString)', 'ua-popup', 'width=520,height=640'); true", userGesture: true)
+      try await ctx.waitUntil("the pop-up's page was requested", timeout: 15) {
+        ((await f.get("/__requests", ["path": "/ua-hints"]).array) ?? []).contains { ($0["url"].string ?? "").contains("n=rp-popup") }
+      }
+      _ = try? await browser.evaluateJavaScript("window.__popup && window.__popup.close(); true")
+
+      let log = await f.get("/__requests", ["path": "/ua-hints"]).array ?? []
+      func requests(_ n: String) -> [JSONValue] { log.filter { ($0["url"].string ?? "").contains("n=\(n)") } }
+      let rows: [(n: String, what: String, ua: String, ch: String?)] = [
+        ("rp-in", "redirected into the Edge site", expected.userAgent, edgeCH),
+        ("rp-out", "redirected out of it", ownUA, ownCH),
+        ("rp-popup", "the pop-up to the Edge site", expected.userAgent, edgeCH),
+      ]
+      for (n, what, ua, ch) in rows {
+        let seen = requests(n)
+        ctx.expect(!seen.isEmpty, "\(what): the server saw it")
+        for (i, r) in seen.enumerated() {
+          ctx.expectEqual(r["headers"]["ua"].string, ua, "\(what), request \(i + 1): User-Agent")
+          ctx.expectEqual(r["headers"]["chUA"].string, ch, "\(what), request \(i + 1): Sec-CH-UA")
+        }
+      }
+    }
+
+    // Service and shared workers start in the browser with the engine's own user agent; pending Chromium patch 0076
+    // gives them their site's (`TabRuntime.syncWorkerUserAgents`), their script's request included.
+    s.test("site load as: service and shared workers get the site's user agent and client hints (patch 0076; Dew unchanged)",
+           timeout: 120, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      guard app.runtime.engine.supportsWorkerUserAgents else {
+        try ctx.skip("needs an engine with Chromium patch 0076 (dew_worker_user_agents_v1)")
+      }
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      func brands(_ v: JSONValue) -> [UserAgentMetadata.Brand] {
+        (v.array ?? []).map { UserAgentMetadata.Brand($0["brand"].string ?? "?", $0["version"].string ?? "?") }
+      }
+      @MainActor func load(_ title: String?) async throws -> (result: JSONValue, expected: UserAgentOverride?) {
+        let url = try ctx.fixture("/ua-hints/workers", ["as": title ?? "dew"])
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        var row: PagePreference?
+        if let title {
+          let preference = PagePreference(host: host)
+          preference.userAgent = title
+          sites.store.add(preference)
+          sites.store.didChange(preference)   // as Settings does: the engine's worker table follows
+          row = preference
+        }
+        defer {
+          if let row {
+            sites.store.remove(row)
+            sites.store.didChange(nil)
+          }
+        }
+        let expected = app.runtime.userAgent(for: url)
+        let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "a page")
+        defer { app.actions.removeTab(tab, canUndo: false) }
+        try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+        let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+        let result = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+        ctx.log("workers \(title ?? "Dew"): \(result.brief(1600))")
+        return (result, expected)
+      }
+
+      for title in ["Chrome", "Edge"] {
+        let (result, expected) = try await load(title)
+        let o = try ctx.unwrap(expected, "\(title): the site's override")
+        let m = try ctx.unwrap(o.metadata, "\(title): its client hints")
+        for context in ["service", "shared"] {
+          let r = result[context]
+          let what = "\(title) \(context) worker"
+          ctx.expect(r["error"] == .null, "\(what): read without an error", r["error"].brief())
+          ctx.expectEqual(r["userAgent"].string, o.userAgent, "\(what): navigator.userAgent")
+          ctx.expectEqual(brands(r["brands"]), m.brands, "\(what): userAgentData.brands")
+          ctx.expectEqual(r["platform"].string, "macOS", "\(what): userAgentData.platform")
+          ctx.expectEqual(r["mobile"].bool, false, "\(what): userAgentData.mobile")
+          let high = r["high"]
+          ctx.expectEqual(brands(high["fullVersionList"]), m.fullVersionList, "\(what): fullVersionList")
+          ctx.expectEqual(high["platformVersion"].string, m.platformVersion, "\(what): platformVersion")
+          ctx.expectEqual(high["architecture"].string, m.architecture, "\(what): architecture")
+          ctx.expectEqual(high["bitness"].string, "64", "\(what): bitness")
+          // Its fetch: the user agent and, as in Chrome, no client hints (Chromium adds them to frames' requests only).
+          let h = r["fetchHeaders"]
+          ctx.expectEqual(h["user-agent"].string, o.userAgent, "\(what) fetch: User-Agent")
+          let hints = (h.object ?? [:]).keys.filter { $0.hasPrefix("sec-ch-ua") }.sorted()
+          ctx.expect(hints.isEmpty, "\(what) fetch: no client hints, as Chrome's workers send none", "\(hints)")
+          ctx.expectEqual(r["scriptHeaders"]["user-agent"].string, o.userAgent, "\(what): its script's request User-Agent")
+          // The browser makes that request and adds no client hints to it: none of Dew's own go out beside Edge's UA.
+          let scriptHints = (r["scriptHeaders"].object ?? [:]).keys.filter { $0.hasPrefix("sec-ch-ua") }.sorted()
+          ctx.expect(scriptHints.isEmpty, "\(what): its script's request carries no client hints", "\(scriptHints)")
+        }
+      }
+
+      let (dew, none) = try await load(nil)
+      ctx.expect(none == nil, "Dew: no override")
+      for context in ["service", "shared"] {
+        let r = dew[context]
+        let shown = brands(r["brands"]).map(\.brand)
+        ctx.expect(r["error"] == .null, "Dew \(context) worker: read without an error", r["error"].brief())
+        ctx.expect(shown.contains("Chromium") && !shown.contains("Google Chrome") && !shown.contains("Microsoft Edge"),
+                   "Dew \(context) worker: its own brands", "\(shown)")
+        ctx.expectEqual(r["scriptHeaders"]["user-agent"].string, r["userAgent"].string, "Dew \(context) worker: script and worker agree")
       }
     }
   }

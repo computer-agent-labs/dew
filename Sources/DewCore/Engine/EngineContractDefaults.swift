@@ -72,6 +72,9 @@ public extension BrowserEngine {
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   var supportsThirdPartyCookiesPerSite: Bool { false }
+  var supportsWorkerUserAgents: Bool { false }
+  var decidesSiteUserAgents: Bool { false }
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {}
   var supportsSignInPrompts: Bool { false }
   var keepsDevToolsInOwnWindow: Bool { false }
   @discardableResult

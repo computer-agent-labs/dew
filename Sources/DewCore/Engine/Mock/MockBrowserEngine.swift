@@ -14,6 +14,14 @@ public final class MockBrowserEngine: BrowserEngine {
   public let mockExtensions = MockExtensionsController()
   public var extensions: any ExtensionsController { mockExtensions }
   public var versionDescription: String { "Mock engine" }
+  /// Patch 0076's export (off by default) and every worker table given, oldest first, with whether it's off the record.
+  public var supportsWorkerUserAgents = false
+  /// Patch 0076's page switch (off by default): the engine decides pages' user agents, the app sets no override.
+  public var decidesSiteUserAgents = false
+  public private(set) var workerUserAgentTables: [(table: WorkerUserAgentTable, offTheRecord: Bool)] = []
+  public func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    workerUserAgentTables.append((table, offTheRecord))
+  }
   /// Total simulated load time (0 = synchronous commit; tests use 0).
   public var loadDuration: Duration
   /// Loads commit and then wait for the test (`simulateMainContent()`), instead of running on `loadDuration`'s clock.
