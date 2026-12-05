@@ -47,7 +47,7 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
       recentlyClosedTabs: context.recentlyClosedTabs, primaryTabID: context.primaryTabID, secondaryTabID: context.secondaryTabID,
       history: history,
       currentWorkspaceTopHits: context.currentWorkspaceID.map { context.workspaceTopHits($0) } ?? [],
-      commands: env.paletteCommands().map { .init(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings) }, extensions: context.activeExtensions,
+      commands: env.commandBarCommands().map { .init(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings) }, extensions: context.activeExtensions,
       searchEngine: env.settings.settings.preferredSearchEngine,
       walkthroughOnPagesStep: context.chrome.walkthroughOnPagesStep, now: env.now())
   }
