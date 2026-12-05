@@ -1,0 +1,169 @@
+--- a/chrome/browser/content_settings/sound_content_setting_observer.cc
++++ b/chrome/browser/content_settings/sound_content_setting_observer.cc
+@@ -69,6 +69,40 @@
+                        ->GetOutermostMainFrame()
+                        ->GetLastCommittedURL();
+ 
++  // Dew (patch 0073): the top-level site's AUTOPLAY setting (exception or
++  // default) becomes a page autoplay flag: BLOCK nothing autoplays, ASK only
++  // muted media autoplays, both until the person interacts with the page.
++  // Every frame gets it, an out-of-process one too (its own Page). It goes
++  // with the origin the frame commits, an opaque one's precursor (a sandboxed
++  // frame, a CSP-sandboxed page: GetOriginToCommit() makes a new nonce each
++  // call), which the renderer matches (render_frame_impl.cc).
++  if (url.SchemeIsHTTPOrHTTPS()) {
++    const ContentSetting autoplay = host_content_settings_map_->GetContentSetting(
++        url, url, ContentSettingsType::AUTOPLAY);
++    const int32_t autoplay_flags =
++        autoplay == CONTENT_SETTING_BLOCK
++            ? blink::mojom::kAutoplayFlagDewBlock
++            : (autoplay == CONTENT_SETTING_ASK
++                   ? blink::mojom::kAutoplayFlagDewMutedOnly
++                   : blink::mojom::kAutoplayFlagNone);
++    if (autoplay_flags != blink::mojom::kAutoplayFlagNone) {
++      mojo::AssociatedRemote<blink::mojom::AutoplayConfigurationClient>
++          autoplay_client;
++      navigation_handle->GetRenderFrameHost()
++          ->GetRemoteAssociatedInterfaces()
++          ->GetInterface(&autoplay_client);
++      const url::Origin commit_origin =
++          navigation_handle->GetOriginToCommit().value_or(
++              url::Origin::Create(navigation_handle->GetURL()));
++      const url::SchemeHostPort& commit_tuple =
++          commit_origin.GetTupleOrPrecursorTupleIfOpaque();
++      autoplay_client->AddAutoplayFlags(
++          commit_tuple.IsValid() ? url::Origin::Create(commit_tuple.GetURL())
++                                 : commit_origin,
++          autoplay_flags);
++    }
++  }
++
+   content_settings::SettingInfo setting_info;
+   ContentSetting setting = host_content_settings_map_->GetContentSetting(
+       url, url, ContentSettingsType::SOUND, &setting_info);
+--- a/components/content_settings/core/browser/content_settings_registry.cc
++++ b/components/content_settings/core/browser/content_settings_registry.cc
+@@ -253,9 +253,12 @@
+            ContentSettingsInfo::INHERIT_IN_INCOGNITO,
+            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_ORIGINS_ONLY);
+ 
++  // Dew (patch 0073): ASK is the site's "Silent only" (muted autoplay only),
++  // read by SoundContentSettingObserver with BLOCK.
+   Register(ContentSettingsType::AUTOPLAY, "autoplay", CONTENT_SETTING_ALLOW,
+            WebsiteSettingsInfo::UNSYNCABLE, /*allowlisted_primary_schemes=*/{},
+-           /*valid_settings=*/{CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK},
++           /*valid_settings=*/
++           {CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK, CONTENT_SETTING_ASK},
+            WebsiteSettingsInfo::TOP_ORIGIN_ONLY_SCOPE,
+            WebsiteSettingsRegistry::DESKTOP |
+                WebsiteSettingsRegistry::PLATFORM_ANDROID,
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -5449,7 +5449,14 @@
+ 
+   // Set the correct autoplay flags on the Page and wipe the cached origin so
+   // this will not be used incorrectly.
+-  if (url::Origin(frame_->GetSecurityOrigin()) == autoplay_flags_.first) {
++  // Dew (patch 0073): an opaque origin (a sandboxed frame, a CSP-sandboxed
++  // page) also takes flags sent for its precursor: the browser can't name the
++  // opaque origin's nonce before the commit.
++  const url::Origin committed_origin(frame_->GetSecurityOrigin());
++  if (committed_origin == autoplay_flags_.first ||
++      (committed_origin.opaque() && !autoplay_flags_.first.opaque() &&
++       committed_origin.GetTupleOrPrecursorTupleIfOpaque() ==
++           autoplay_flags_.first.GetTupleOrPrecursorTupleIfOpaque())) {
+     GetWebView()->AddAutoplayFlags(autoplay_flags_.second);
+     autoplay_flags_.first = url::Origin();
+   }
+--- a/third_party/blink/public/mojom/autoplay/autoplay.mojom
++++ b/third_party/blink/public/mojom/autoplay/autoplay.mojom
+@@ -18,6 +18,15 @@
+ // user has added an exception for it.
+ const int32 kAutoplayFlagUserException       = 0x00004;
+ 
++// Dew (patch 0073): the site's Auto-Play setting is "Silent only": muted media
++// may autoplay; media with sound waits until the person interacts with the
++// page.
++const int32 kAutoplayFlagDewMutedOnly        = 0x10000;
++
++// Dew (patch 0073): the site's Auto-Play setting is "Never": nothing autoplays,
++// muted media included, until the person interacts with the page.
++const int32 kAutoplayFlagDewBlock            = 0x20000;
++
+ interface AutoplayConfigurationClient {
+   // The browser tells the renderer that an origin has specific autoplay flags.
+   AddAutoplayFlags(url.mojom.Origin origin, int32 flags);
+--- a/third_party/blink/renderer/core/html/media/autoplay_policy.cc
++++ b/third_party/blink/renderer/core/html/media/autoplay_policy.cc
+@@ -47,6 +47,16 @@
+ const char kErrorAutoplayFuncMobile[] =
+     "play() can only be initiated by a user gesture.";
+ 
++// Dew (patch 0073): the page's flags for the site's Auto-Play setting
++// (kAutoplayFlagDewMutedOnly / kAutoplayFlagDewBlock, 0 for Allow).
++int32_t DewSiteAutoplayFlags(const Document& document) {
++  if (!document.GetPage())
++    return 0;
++  return document.GetPage()->AutoplayFlags() &
++         (mojom::blink::kAutoplayFlagDewMutedOnly |
++          mojom::blink::kAutoplayFlagDewBlock);
++}
++
+ // Return true if and only if the document settings specifies media playback
+ // requires user gesture on the element.
+ bool ComputeLockPendingUserGestureRequired(const Document& document) {
+@@ -70,6 +80,13 @@
+ // static
+ AutoplayPolicy::Type AutoplayPolicy::GetAutoplayPolicyForDocument(
+     const Document& document) {
++  // Dew (patch 0073): a site set to "Silent only" or "Never" has Chrome's own
++  // policy (muted video autoplays, sound waits for the person's interaction
++  // with the page), whatever --autoplay-policy says. "Never" also turns muted
++  // autoplay off (DocumentShouldAutoplayMutedVideos).
++  if (DewSiteAutoplayFlags(document))
++    return Type::kDocumentUserActivationRequired;
++
+   // Dew (patch 0042): keep Dew's no-gesture autoplay on visible foreground tabs
+   // (and tabs the user already viewed, so background music/video continuation
+   // and player-card play keep working) while blocking never-visible background
+@@ -123,7 +140,11 @@
+   if (DocumentIsCapturingUserMedia(document))
+     return true;
+ 
+-  if (DocumentHasUserExceptionFlag(document)) {
++  // Dew (patch 0073): the site's own setting outranks Chrome's exceptions and
++  // media engagement.
++  const bool dew_site_policy = DewSiteAutoplayFlags(document) != 0;
++
++  if (!dew_site_policy && DocumentHasUserExceptionFlag(document)) {
+     return true;
+   }
+ 
+@@ -141,7 +162,8 @@
+       return true;
+     }
+ 
+-    if (RuntimeEnabledFeatures::
++    if (!dew_site_policy &&
++        RuntimeEnabledFeatures::
+             MediaEngagementBypassAutoplayPoliciesEnabled() &&
+         frame->IsOutermostMainFrame() &&
+         DocumentHasHighMediaEngagement(document)) {
+@@ -182,6 +204,8 @@
+ // static
+ bool AutoplayPolicy::DocumentShouldAutoplayMutedVideos(
+     const Document& document) {
++  if (DewSiteAutoplayFlags(document) & mojom::blink::kAutoplayFlagDewBlock)
++    return false;
+   return GetAutoplayPolicyForDocument(document) !=
+          AutoplayPolicy::Type::kNoUserGestureRequired;
+ }
+@@ -507,3 +531,8 @@
+ dew_block_hidden_autoplay_v1(void) {
+   return 1;
+ }
++
++extern "C" __attribute__((visibility("default"))) int
++dew_autoplay_site_policy_v1(void) {
++  return 1;
++}

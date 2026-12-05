@@ -1,0 +1,53 @@
+<!doctype html>
+<html data-fixture="media.autoplay">
+<head>
+<meta charset="utf-8">
+<title>Autoplay</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>video{background:#000;display:inline-block;margin:8px 8px 8px 0}</style>
+</head>
+<body>
+<h1>Autoplay per site</h1>
+<p>A muted video that autoplays, one with sound that autoplays, and one with sound that the page starts with
+<code>play()</code> without a click. Play starts the ones with sound (a click on the page). Below, the same two
+videos in a cross-site frame and in a sandboxed cross-site frame (each in a process of its own).</p>
+<video id="muted" width="160" height="90" muted playsinline autoplay loop src="/media/test-vp9.webm"></video>
+<video id="sound" width="160" height="90" playsinline autoplay loop src="/media/test-vp9.webm"></video>
+<video id="called" width="160" height="90" playsinline loop src="/media/test-vp9.webm"></video>
+<div id="frames"></div>
+<div class="row"><button id="play">Play</button></div>
+<div id="log"></div>
+<script>
+(function () {
+  const v = (id) => document.getElementById(id);
+  for (const id of ['muted', 'sound', 'called']) {
+    v(id).volume = 0.05;
+    v(id).addEventListener('playing', () => F.report(id + 'Playing', true));
+  }
+  // Playing now: not paused and its time moved.
+  window.__playing = (id) => !v(id).paused && v(id).currentTime > 0;
+  // The frames' reports: window.__frames[name] = {muted, sound} (playing or not).
+  window.__frames = {};
+  addEventListener('message', (e) => { if (e.data && e.data.autoplayFrame) window.__frames[e.data.autoplayFrame] = e.data; });
+  window.__frame = (name, key) => !!(window.__frames[name] && window.__frames[name][key]);
+  const cross = (F.config.altOrigin || location.origin).replace('127.0.0.1', 'localhost');
+  for (const [name, sandbox] of [['cross', null], ['sandboxed', 'allow-scripts']]) {
+    const f = document.createElement('iframe');
+    f.width = 200; f.height = 60;
+    if (sandbox) f.setAttribute('sandbox', sandbox);
+    f.src = cross + '/media/autoplay-frame.html?name=' + name;
+    document.getElementById('frames').appendChild(f);
+  }
+  v('called').play().then(() => F.report('calledPlay', 'ok'), (e) => F.report('calledPlay', e.name));
+  v('play').onclick = function () {
+    for (const id of ['sound', 'called']) {
+      v(id).play().then(() => F.report(id + 'Click', 'ok'), (e) => F.report(id + 'Click', e.name));
+    }
+  };
+  F.ready();
+})();
+</script>
+</body>
+</html>

@@ -229,6 +229,9 @@ bool EngineIsShuttingDown();
 // Chromium patch 0042 (docs/engine-cef-patches/0042-block-hidden-autoplay.patch): blocks hidden background
 // tabs from autoplaying media/AudioContext while leaving visible foreground autoplay untouched.
 bool BlockHiddenAutoplayExported();
+// Chromium patch 0073 (docs/engine-cef-patches/0073-autoplay-site-policy.patch): the AUTOPLAY content setting
+// works: BLOCK nothing autoplays, ASK only muted media ("Silent only"), until the person interacts with the page.
+bool AutoplaySitePolicyExported();
 // Chromium patch 0057 (docs/engine-cef-patches/0057-devtools-dock-in-page.patch): DevTools may dock in the
 // inspected page's own window, as in Chrome (its ⋮ Dock side menu shows). Turned on once after CefInitialize; false with
 // an engine without it (DevTools keeps its own window) or `DEW_ENGINE_NO_DEVTOOLS_DOCK`.

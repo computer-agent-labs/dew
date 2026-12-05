@@ -20,7 +20,23 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: nothing. Only `0026-COVERAGE.md` stays here, which code links to.
+Waiting now: 0073 (below). `0026-COVERAGE.md` stays here too, which code links to.
+
+- `0073-autoplay-site-policy.patch` (a site's Auto-Play setting works). Chromium reads no
+  AUTOPLAY content setting on its own, so Dew's per-site Never and Silent only did nothing.
+  `sound_content_setting_observer.cc` `ReadyToCommitNavigation`: the top-level http(s) site's AUTOPLAY (exception or
+  default) goes to every frame as a page autoplay flag (`AddAutoplayFlags`; `render_frame_impl.cc` lets an opaque
+  origin, a sandboxed frame's, take flags sent for its precursor): BLOCK → `kAutoplayFlagDewBlock`, ASK →
+  `kAutoplayFlagDewMutedOnly` (`autoplay.mojom`). `autoplay_policy.cc`: either flag gives the page Chrome's own
+  document-user-activation-required policy (muted video autoplays, sound waits for a click or key in the page), without
+  Chrome's user-exception and media-engagement bypasses; DewBlock also turns muted autoplay off.
+  `content_settings_registry.cc`: AUTOPLAY keeps ASK, Dew's value for "Silent only". Marker
+  `dew_autoplay_site_policy_v1`. Without it the app writes BLOCK for Silent only (nothing autoplay-related changes).
+  **Users get it once the release engine carries 0073.** The engine train's PR that moves 0073 up lands after the app change
+  that re-sends saved site rows to the engine, so Silent only rows saved as BLOCK before reach it as ASK. Built as an
+  incremental 158 dev engine. The app side landed with `What's new: none`; the PR that moves 0073 up with its engine carries its notes:
+  `What's new: Auto-Play's Silent only and Never settings now work: Silent only lets videos play muted and waits for your click to play sound`
+  and `Help: In a site's settings, Auto-Play Silent only lets videos autoplay muted and holds sound until you click or type in the page; Never holds all autoplay until then`.
 
 On 2026-12-04: 0067 (Dew's own passkey store, export `dew_passkeys_v1`) moved to the top level, with the official 158
 engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `../README.md`.

@@ -2470,6 +2470,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return dew::DevToolsOwnWindowSupported();
 }
 
++ (BOOL)autoplaySitePolicySupported {
+  return dew::AutoplaySitePolicyExported();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
@@ -4575,6 +4579,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"autoplaySitePolicy" : @(dew::AutoplaySitePolicyExported()),
     @"devToolsDock" : @(dew::DevToolsDockEnabled()),
     @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),

@@ -93,8 +93,17 @@ final class SitePreferenceEditorTests: XCTestCase {
   func testMappings() {
     XCTAssertEqual(SitePermissionKind.autoPlay.options, [.always, .deny, .denyWithSound], "autoplay offers silent only, not ask")
     XCTAssertEqual(SitePermissionKind.camera.options, [.always, .ask, .deny])
-    XCTAssertEqual(PagePreference.Permission.denyWithSound.contentSettingValue, .block)
     let editor = SitePreferenceEditor(host: "a.com", store: store, engine: engine)
+    // Auto-Play reaches the engine as AUTOPLAY: Never BLOCK, Silent only ASK (muted autoplay only, Chromium patch 0073),
+    // for a site and for the default row (the engine's default).
+    editor.setPermission(.autoPlay, .denyWithSound)
+    XCTAssertEqual(engine.contentSettings["autoplay|https://a.com"], .ask, "Silent only")
+    editor.setPermission(.autoPlay, .deny)
+    XCTAssertEqual(engine.contentSettings["autoplay|https://a.com"], .block, "Never")
+    let silentDefault = PagePreference.makeBaseDefault()
+    silentDefault.autoPlay = .denyWithSound
+    XCTAssertTrue(EnginePreferences.defaultContentSettings(silentDefault, notifications: .all)
+      .contains { $0.0 == .autoplay && $0.1 == .ask }, "the default row's Silent only is the engine default")
     editor.setOpenIn(.workspace(workspaceId: "W"))
     XCTAssertEqual(editor.openIn, .workspace(workspaceId: "W"))
     XCTAssertNil(engine.contentSettings["ads|https://a.com"], "unchanged settings aren't rewritten")

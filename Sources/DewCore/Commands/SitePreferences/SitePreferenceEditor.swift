@@ -154,12 +154,13 @@ public extension PagePreference.Permission {
     }
   }
 
-  /// Chrome content-setting value (Chrome has no "silent only" autoplay: it blocks).
+  /// Chrome content-setting value. Auto-Play's "Silent only" is ASK, which Chromium patch 0073 reads as muted autoplay
+  /// only (an engine without it gets BLOCK, `CEFBrowserEngine.coreContentSetting`).
   var contentSettingValue: ContentSettingValue {
     switch self {
     case .always: return .allow
-    case .deny, .denyWithSound: return .block
-    case .ask: return .ask
+    case .deny: return .block
+    case .ask, .denyWithSound: return .ask
     }
   }
 }

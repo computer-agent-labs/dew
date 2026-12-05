@@ -962,6 +962,84 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(try await ctx.js(br.handle, "window.__detachedAudio.paused"), .bool(true), "detached audio paused")
       }
 
+      // A site's Auto-Play setting (Chromium patch 0073), written as the app maps it (`Permission.contentSettingValue`,
+      // `CEFBrowserEngine.coreContentSetting`). Allow: everything plays. Silent only: the muted video plays; the one with
+      // sound and a `play()` without a click wait until a click in the page. Never: nothing plays until then, muted
+      // included. The same holds in a cross-site frame and a sandboxed one (each in its own process, an opaque origin for
+      // the sandboxed one), and for the Default settings row (the engine's default, no site exception). A setting reaches
+      // the page at its next load.
+      s.test("media: Auto-Play per site — Allow plays all — Silent only plays muted video until a click — Never waits for a click (patch 0073)",
+             requires: web) { ctx in
+        guard DewEngineCore.autoplaySitePolicySupported else {
+          try ctx.envBlocked("engine without Chromium patch 0073 (no dew_autoplay_site_policy_v1): Chromium doesn't read AUTOPLAY")
+        }
+        let site = try ctx.fixture("/")
+        let autoplay = SitePermissionKind.autoPlay.contentSetting
+        defer {
+          ctx.engine.setContentSetting(autoplay, origin: site, value: .default, profile: .shared)
+          ctx.engine.setDefaultContentSetting(autoplay, value: PagePreference.Permission.always.contentSettingValue)
+        }
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        @MainActor func load(_ label: String) async throws {
+          br.handle.load(try ctx.fixture("/media/autoplay.html", ["setting": label]))
+          try await ctx.waitForJS(br.handle, "window.__ready === true && new URLSearchParams(location.search).get('setting') === '\(label)'",
+                                  timeout: 10)
+        }
+        @MainActor func load(_ permission: PagePreference.Permission) async throws {
+          ctx.engine.setContentSetting(autoplay, origin: site, value: permission.contentSettingValue, profile: .shared)
+          try await load("\(permission)")
+        }
+        @MainActor func paused(_ id: String) async throws -> Bool {
+          try await ctx.js(br.handle, "document.getElementById('\(id)').paused") == .bool(true)
+        }
+        @MainActor func framePlays(_ name: String, _ video: String) async throws -> Bool {
+          try await ctx.js(br.handle, "__frame('\(name)', '\(video)')") == .bool(true)
+        }
+        @MainActor func clickPlay() async throws {
+          _ = try await ctx.js(br.handle, "document.getElementById('play').click(), true", userGesture: true)
+        }
+        let framesReport = "!!(window.__frames.cross && window.__frames.sandboxed)"
+
+        try await load(.always)
+        try await ctx.waitForJS(br.handle, "__playing('muted') && __playing('sound') && __playing('called') && window.__result.calledPlay === 'ok'",
+                                timeout: 10)
+        try await ctx.waitForJS(br.handle, "['cross', 'sandboxed'].every((f) => __frame(f, 'muted') && __frame(f, 'sound'))", timeout: 10)
+
+        try await load(.denyWithSound)
+        try await ctx.waitForJS(br.handle, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError' && \(framesReport)",
+                                timeout: 10)
+        try await ctx.waitForJS(br.handle, "__frame('cross', 'muted') && __frame('sandboxed', 'muted')", timeout: 10)
+        await ctx.sleep(1.5)
+        ctx.expect(try await paused("sound"), "Silent only: the video with sound waits")
+        ctx.expect(try await paused("called"), "Silent only: play() with sound and no click is refused")
+        for frame in ["cross", "sandboxed"] {
+          ctx.expect(try await !framePlays(frame, "sound"), "Silent only: the video with sound waits in the \(frame) frame")
+        }
+        try await clickPlay()
+        try await ctx.waitForJS(br.handle, "__playing('sound') && __playing('called')", timeout: 10)
+        ctx.expect(try await !paused("muted"), "Silent only: the muted video plays on")
+
+        try await load(.deny)
+        try await ctx.waitForJS(br.handle, "window.__result.calledPlay === 'NotAllowedError' && \(framesReport)", timeout: 10)
+        await ctx.sleep(1.5)
+        ctx.expect(try await paused("muted"), "Never: the muted video waits too")
+        ctx.expect(try await paused("sound"), "Never: the video with sound waits")
+        for frame in ["cross", "sandboxed"] {
+          ctx.expect(try await !framePlays(frame, "muted"), "Never: the muted video waits in the \(frame) frame")
+          ctx.expect(try await !framePlays(frame, "sound"), "Never: the video with sound waits in the \(frame) frame")
+        }
+        try await clickPlay()
+        try await ctx.waitForJS(br.handle, "__playing('sound') && __playing('called')", timeout: 10)
+
+        // The Default settings row's Silent only, with no exception for the site.
+        ctx.engine.setContentSetting(autoplay, origin: site, value: .default, profile: .shared)
+        ctx.engine.setDefaultContentSetting(autoplay, value: PagePreference.Permission.denyWithSound.contentSettingValue)
+        try await load("default-silent-only")
+        try await ctx.waitForJS(br.handle, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
+        await ctx.sleep(1.5)
+        ctx.expect(try await paused("sound"), "Default Silent only: the video with sound waits")
+      }
+
       // MARK: Downloads
       s.test("downloads: attachment, PDF, download attribute, blob — no dialog, delegate destination", requires: web) { ctx in
         let ep = try ctx.unwrap(ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe, "engine probe installed")

@@ -315,7 +315,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     case .default: v = .default
     case .allow: v = .allow
     case .block: v = .block
-    case .ask: v = .ask
+    // Auto-Play's "Silent only" (patch 0073); an engine without it keeps no ASK for autoplay, so it blocks, as before.
+    case .ask: v = kind == .autoplay && !DewEngineCore.autoplaySitePolicySupported ? .block : .ask
     }
     return (setting, v)
   }

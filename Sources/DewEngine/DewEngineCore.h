@@ -355,6 +355,10 @@ NS_SWIFT_UI_ACTOR
 /// A page can keep its DevTools in a window of its own, never docked (`DewBrowser.setDevToolsInOwnWindow:`; the pending
 /// update of Chromium patch 0057). NO without it: a sign-in pop-up's page has no DevTools.
 @property(class, nonatomic, readonly) BOOL devToolsInOwnWindowSupported;
+/// A site's Auto-Play setting reaches its pages (Chromium patch 0073): AUTOPLAY BLOCK lets nothing autoplay, ASK only
+/// muted media ("Silent only"), until the person interacts with the page. NO without it: Chromium never reads AUTOPLAY,
+/// so every site autoplays, and ASK isn't a value it keeps for it.
+@property(class, nonatomic, readonly) BOOL autoplaySitePolicySupported;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.

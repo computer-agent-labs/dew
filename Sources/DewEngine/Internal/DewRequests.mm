@@ -159,6 +159,14 @@ bool SetDevToolsOwnWindow(int browserId, bool ownWindow) {
   return fn && browserId > 0 && fn(browserId, ownWindow ? 1 : 0) == 1;
 }
 
+bool AutoplaySitePolicyExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "autoplay_site_policy_v1") != nullptr;
+  }();
+  return exported;
+}
+
 bool BlockHiddenAutoplayExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
