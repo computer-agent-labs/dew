@@ -30,6 +30,7 @@ import {createSyncRoutes} from './sync.mjs';
 import {createGoogleRoutes, newGoogleState} from './google.mjs';
 import {createReportsRoutes} from './reports.mjs';
 import {createRatesRoutes} from './rates.mjs';
+import {createAppRoutes} from './app.mjs';
 
 /// The areas Dew's own build adds (Private/scripts/mock-dew/areas.mjs: its `create…Routes(ctx)` functions, in the order
 /// they answer). A checkout without it has none.
@@ -92,7 +93,8 @@ export function createDewMock(helpers) {
     },
   };
 
-  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), ...optionalAreas.map((create) => create(ctx)), createLegacyRoutes(ctx),
+  // The minimum build first: with `refuse` it turns other areas' routes away.
+  const areas = [createAppRoutes(ctx), createAccountRoutes(ctx), createSyncRoutes(ctx), ...optionalAreas.map((create) => create(ctx)),
                  createGoogleRoutes(ctx), createReportsRoutes(ctx), createRatesRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
@@ -137,7 +139,7 @@ export function createDewMock(helpers) {
     const entry = {method: req.method, path, time: Date.now(), headers: {
       authorization: req.headers.authorization || null, contentType: req.headers['content-type'] || null,
       accept: req.headers.accept || null, ifNoneMatch: req.headers['if-none-match'] || null,
-      userAgent: req.headers['user-agent'] || null,
+      userAgent: req.headers['user-agent'] || null, dewClient: req.headers['x-dew-client'] || null,
     }, bodyExcerpt: body ? body.toString('utf8', 0, Math.min(body.length, 2000)) : null, bodyLength: body ? body.length : 0};
     const list = requests.get(path) || [];
     list.push(entry);

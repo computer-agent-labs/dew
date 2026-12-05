@@ -81,6 +81,9 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   /// The server's 429 `daily_limit`: the day's AI budget is spent (Free's daily ceiling with billing on). Asked again before
   /// `retryAfter` (seconds, the server's `Retry-After`) it says the same.
   case dailyLimit(retryAfter: TimeInterval?, message: String?)
+  /// The server's 426 `app_update_required`: this build is below the oldest it answers (`minBuild`, server
+  /// `lib/minBuild.ts`). The app asks to update (`MinimumBuildGate`); the feature that sent it says the server's words.
+  case appUpdateRequired(minBuild: Int?, message: String?)
 
   public var errorDescription: String? {
     switch self {
@@ -99,6 +102,8 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     case .planRequired(let info): return dewBillingWords?.describe(self) ?? info.message ?? "This model is on a paid plan."
     case .dailyLimit(_, let message?) where !message.isEmpty: return message
     case .dailyLimit: return "You've used a lot of AI today. It'll be back tomorrow."
+    case .appUpdateRequired(_, let message?) where !message.isEmpty: return message
+    case .appUpdateRequired: return "This version of Dew is too old. Update Dew to keep using it."
     }
   }
 
@@ -115,8 +120,8 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   }
 
   /// A non-2xx answer: `.aiHistory` for the server's `ai_history`, `.aiBusy` for its `ai_busy` (with its `Retry-After`),
-  /// `.outOfCredits` for a 402 `out_of_credits`, `.dailyLimit` for a 429 `daily_limit`, else `.http` with the server's
-  /// message.
+  /// `.outOfCredits` for a 402 `out_of_credits`, `.dailyLimit` for a 429 `daily_limit`, `.appUpdateRequired` for a 426
+  /// `app_update_required`, else `.http` with the server's message.
   static func response(status: Int, data: Data, retryAfter: String? = nil) -> DewAPIError {
     let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]
     let code = error?["code"] as? String
@@ -132,6 +137,9 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
                                            message: error?["message"] as? String))
     }
     if status == 429, code == "daily_limit" { return .dailyLimit(retryAfter: after, message: serverMessage(data)) }
+    if status == 426, code == "app_update_required" {
+      return .appUpdateRequired(minBuild: (error?["minBuild"] as? NSNumber)?.intValue, message: serverMessage(data))
+    }
     return .http(status: status, message: serverMessage(data))
   }
 

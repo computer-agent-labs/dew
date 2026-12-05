@@ -790,6 +790,8 @@ public final class DewAccount {
       return "That code isn't right, or it has expired. Check the email or ask for a new one."
     case .http(_, let message?) where !message.isEmpty:
       return message
+    case .appUpdateRequired:
+      return error.errorDescription ?? "This version of Dew is too old. Update Dew to keep using it."
     case .http, .decoding, .notSignedIn, .aiOff, .aiHistory, .aiBusy, .outOfCredits, .planRequired, .dailyLimit:
       return "Something went wrong signing in. Please try again."
     }

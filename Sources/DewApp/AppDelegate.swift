@@ -1899,9 +1899,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The What's new history this build carries (published builds only).
   private(set) lazy var whatsNewHistory: WhatsNewHistory? = AppUpdater.runsTestSuite() ? nil : WhatsNewHistory.load()
 
-  /// What's new for a newly installed build, then automatic updates (published builds only; `Updates/`).
+  /// "Update Dew to keep using it" when the server's minimum build is above this one (`MinimumBuildGate`): made in every
+  /// launch (an E2E run drives it), asking the server only from a published build.
+  private(set) var minimumBuild: MinimumBuildGate?
+
+  private func startMinimumBuild() {
+    guard minimumBuild == nil else { return }
+    let check = MinimumBuildCheck(fetch: { [weak self] in
+      guard let api = await MainActor.run(body: { self?.appState?.backend?.api }) else { throw DewAPIError.notSignedIn }
+      return try await api.minimumBuild()
+    })
+    let gate = MinimumBuildGate(check: check, currentBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
+    gate.client = { [weak self] in self?.appState?.backend?.api }
+    gate.readyVersion = { [weak self] in self?.updater?.readyVersion }
+    gate.canInstall = { MinimumBuildGate.canInstallHere() }
+    gate.checkForUpdates = { [weak self] in self?.appState?.checkForUpdates() }
+    gate.restart = { [weak self] in self?.updater?.restartToUpdate() }
+    minimumBuild = gate
+    gate.start()
+  }
+
+  /// What's new for a newly installed build, the minimum build's check, then automatic updates (published builds only;
+  /// `Updates/`).
   private func startUpdates(app: AppState) {
     presentWhatsNewIfNeeded(app: app)
+    startMinimumBuild()
     if let reason = AppUpdater.disabledReason() {
       AppUpdater.log.notice("updates off: \(reason, privacy: .public)")
       return
@@ -1917,7 +1939,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func attachUpdater(to app: AppState) {
     guard let updater else { return }
     let ready = updater.cardVersion
-    updater.onUpdateReady = { [weak app] version in app?.readyUpdateVersion = version }
+    updater.onUpdateReady = { [weak app, weak self] version in
+      app?.readyUpdateVersion = version
+      self?.minimumBuild?.evaluate()
+    }
     // Check for updates' answers are in the card, in the active window's sidebar, brought into sight: by this account's
     // services (an account switch lets the last ones go).
     updateCardReveal?.stop()
@@ -1936,6 +1961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let profile = options.resolvedUserDataDirectory
     updater.onUpdateLost = { [weak app, weak self] in
       app?.readyUpdateVersion = nil
+      self?.minimumBuild?.evaluate()
       if self?.isTerminating != true {
         machineDefaults.removeObject(forKey: HintSystem.restartedByUpdaterKey)
         DewWire.clearUpdating(profile: profile)
