@@ -1747,7 +1747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Gmail's promo stand-in from the same settings, so an early browser (a restored Gmail page, a Gmail link that
     // opened Dew) has it from its first document; `installExtensionsSystem` sets it again from the loaded model.
     PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: settings?.defaultAdBlocker ?? ExtensionDefaults.builtIn)
-    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript, AutofillPageScript.userScript] : [])
+    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + [AutofillPageScript.userScript]
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).

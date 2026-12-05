@@ -30,7 +30,7 @@ final class AutofillSystem {
   init(passwords: PasswordsSystem, store: (any AutofillStore)? = nil, account: PasswordAccountScope? = nil) {
     self.passwords = passwords
     let store = store ?? (PasswordsSystem.usesTestStore ? InMemoryAutofillStore() : KeychainAutofillStore(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared), account: account))
-    controller = AutofillController(store: store, isActive: passwords.isBuiltInDefault)
+    controller = AutofillController(store: store)
     // E2E fixtures and dev copies serve http on a loopback address; the shipped app asks for https.
     controller.treatsLoopbackAsSecure = PasswordsSystem.usesTestStore
     // Each payload goes privately to the exact registered frame via renderer IPC (verifying committed security origin
@@ -65,7 +65,6 @@ final class AutofillSystem {
 
   func handleScriptMessage(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
     guard name == AutofillPageScript.messageName else { return false }
-    controller.isActive = passwords?.isBuiltInDefault ?? false
     return controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
   }
 
@@ -109,12 +108,6 @@ final class AutofillSystem {
   func tabDidClose(_ tabID: UUID) {
     controller.tabDidClose(tabID)
     lastPersonTab[tabID] = nil
-  }
-
-  /// The default password manager changed: an extension's brings its own autofill.
-  func setActive(_ active: Bool) {
-    controller.isActive = active
-    if !active { for tabID in controller.suggestions.keys { controller.hide(tabID: tabID) } }
   }
 
   // MARK: Rows

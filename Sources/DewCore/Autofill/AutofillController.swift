@@ -8,8 +8,7 @@ import Observation
 /// authenticates (Touch ID / password) every time, then calls `fill(tabID:card:)`.
 ///
 /// Rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine), the passwords' own:
-/// - nothing happens unless Dew is the default password manager (`isActive`; an extension password manager brings its
-///   own autofill);
+/// - nothing happens while `isActive` is off (cards and addresses stay Dew's whichever password manager fills logins);
 /// - address suggestions / fills only for http(s) frames of the same site as the tab's main frame; a fill targets the
 ///   exact frame origin and token that reported the field and needs the person's own action: a click on a row, or ↓ then
 ///   ⏎ from their keyboard (`handleKey`, called by the app for real key presses only; the page's messages can't pick a

@@ -163,17 +163,21 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("Settings closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
         }
 
-        try await ctx.step("an extension password manager turns address autofill off") {
+        try await ctx.step("another password manager takes the logins; addresses stay Dew's") {
           let extensions = try ctx.unwrap(system.extensions, "extensions")
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.off)
-          try await ctx.waitUntil("address autofill off", timeout: 5) { !autofill.controller.isActive }
-          ctx.expect(!passwords.userScripts.contains { $0.name == AutofillPageScript.scriptName }, "the address script isn't registered")
+          try await ctx.waitUntil("Dew's login script goes", timeout: 5) {
+            !passwords.userScripts.contains { $0.name == PasswordsPageScript.scriptName }
+          }
+          ctx.expect(autofill.controller.isActive, "address autofill stays on")
+          ctx.expect(passwords.userScripts.contains { $0.name == AutofillPageScript.scriptName }, "the address script stays registered")
           _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.value = ''; n.blur(); return true; })()")
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")
-          await ctx.sleep(0.8)
-          ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no suggestions")
+          try await ctx.waitUntil("the saved address offered", timeout: 5) { autofill.controller.suggestions[tab]?.visible == true }
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-          try await ctx.waitUntil("back on", timeout: 5) { autofill.controller.isActive }
+          try await ctx.waitUntil("Dew's login script back", timeout: 5) {
+            passwords.userScripts.contains { $0.name == PasswordsPageScript.scriptName }
+          }
         }
         for address in autofill.controller.allAddresses() { autofill.delete(address) }
       }
