@@ -22,3 +22,9 @@ You're welcome to say your fork is based on Dew and link back to this repository
 
 For anything else, such as using the name or icon in a product, a domain name or merchandise, ask us first through
 [Discussions](https://github.com/computer-agent-labs/dew/discussions).
+
+## Other companies' marks
+
+Dew shows some other products' names and logos to name them: browsers you can import from, password managers, ad
+blockers, coding agents and AI providers, and the sites in its setup previews. Those marks belong to their owners, who
+don't endorse Dew, and this repository's licence grants no rights in them.
