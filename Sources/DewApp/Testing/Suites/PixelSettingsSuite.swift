@@ -65,6 +65,28 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      // Appearance's Text size at each stop, light and dark: the slider on its card at the page's top, and Settings' own
+      // text at that size (General too, the longest rows). Set as the slider does (`CommandContext.textSize`), put back
+      // after.
+      s.test("settings: text size at each stop in light and dark", timeout: 420, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let saved = px.app.textSize
+        ctx.onCleanup { px.app.textSize = saved }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          for size in TextSize.allCases {
+            px.app.textSize = size
+            guard await px.open(.appearance, waitFor: "preferences.slider.textSize") else { continue }
+            await px.shot("text-size/appearance-\(size.rawValue)/\(look.name)")
+            if size == .default || size == .largest,
+               await px.open(.general, waitFor: "preferences.general.list") {
+              await px.shot("text-size/general-\(size.rawValue)/\(look.name)")
+            }
+          }
+        }
+      }
+
       // Every page in full (its top, then a screen at a time to its end, for the pictures to be joined), signed in, with a
       // tweak (so Tweaks shows). Only when named.
       s.test("settings: every page in full, light and dark",
