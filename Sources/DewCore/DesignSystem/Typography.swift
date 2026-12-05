@@ -4,8 +4,8 @@ import Foundation
 
 /// Bundled fonts. Dew's display type (onboarding, sign-in, "welcome home", report and tip titles) is the brand font,
 /// The brand font (variable `wght` 100–900), when the build has it; everything else is the system font (SF Pro).
-/// The brand font is licensed and not in the public repository: official builds add `Resources/Fonts/BrandDisplay.ttf` at build
-/// time, and a build without it draws its display type in the system font at the same weight. Press Start 2P (SIL Open
+/// The brand font is licensed and not in the public repository: Dew's own builds bundle it from `Private/`, and a build without
+/// it draws its display type in the system font at the same weight. Press Start 2P (SIL Open
 /// Font License, `Licenses/manual.json`) is the pixel font of the mascot's pet name on the Welcome member card, and
 /// always bundled.
 public enum DewFont {

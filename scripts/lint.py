@@ -77,9 +77,9 @@
 16. Every animation length goes through `Motion` (`AnimationPolicy`, a `Motion` helper) or says why it plays as designed
    (`// motion: <why>` on its line or the one above), and the first-launch intro's files take nothing from `Motion`. Was
    the two source scans of MotionCoverageTests (its intro-timing test stays there).
-17. No brand font in the repository. The brand font is licensed and stays out of it: `git ls-files` lists no
-   font file (.ttf, .otf, .ttc, .woff, .woff2) whose name has "branddisplay" (hyphens aside) in it, in any case, outside site/. Official
-   builds add it at build time.
+17. No brand font outside Private/. The brand font is licensed and stays out of the repository's own files:
+   `git ls-files` lists no font file (.ttf, .otf, .ttc, .woff, .woff2) whose name has "branddisplay" (hyphens aside) in it, in any case,
+   outside Private/ (which Dew's own builds bundle it from) and site/.
 18. Files outside Private/ name nothing that only Private/ declares (docs/public-repo.md): no Swift file under
    Sources/ or Tests/ names a type or top-level function declared only in Private/ (scripts/check-public-private.py). A
    checkout without the optional Private/ folder passes. Members of private extensions are left to
@@ -911,15 +911,15 @@ def drm_routes(root):
 
 
 def brand_font_tracked(root):
-    """Rule 17: no tracked file is the brand font (in any form: .ttf, .woff2 and so on)."""
+    """Rule 17: no tracked file outside Private/ is the brand font (in any form: .ttf, .woff2 and so on)."""
     proc = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True)
     if proc.returncode != 0:
         return []
     tracked = [name.decode("utf-8", "replace") for name in proc.stdout.split(b"\0") if name]
     fonts = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
-    # site/ (dewbrowser.com's source) isn't published with the app, so its web font is allowed there.
-    return [f"{name} is the licensed brand font: never commit it (rule 17; official builds add it at build time)"
-            for name in tracked if not name.startswith("site/")
+    # Private/ never goes public, and site/ (dewbrowser.com's source) isn't published with the app.
+    return [f"{name} is the licensed brand font: keep it under Private/ (rule 17)"
+            for name in tracked if not name.startswith(("Private/", "site/"))
             and "branddisplay" in os.path.basename(name).lower().replace("-", "") and name.lower().endswith(fonts)]
 def private_names(root):
     """Rule 18: public files name nothing only Private/ declares."""
@@ -964,7 +964,7 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion, no brand font in the repository).")
+                                                 "every animation length through Motion, no brand font outside Private/).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

@@ -73,8 +73,8 @@ When you change anything people see (components, screens, copy, motion), match w
 existing components rather than adding new ones: the shared values and styles are in `Sources/DewCore/DesignSystem`,
 the shared views in `Sources/DewApp/UI`. Keep the words short and plain.
 
-Public builds draw Dew's display type (setup, sign-in, tip and report titles) in the system font. Official builds add
-Dew's licensed brand font, which isn't in this repository.
+Public builds draw Dew's display type (setup, sign-in, tip and report titles) in the system font. Dew's own builds use
+its licensed brand font, which isn't in this repository.
 
 ## Licence
 
