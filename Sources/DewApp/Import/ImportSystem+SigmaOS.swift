@@ -110,6 +110,7 @@ extension ImportSystem {
         await Task.yield()
         do {
           let s = try LegacyImportService(library: library, database: database).apply(snapshot, force: true, parts: parts)
+          commands.extensions?.takeSigmaOSPlaces(s.extensions)
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
             summary.tabs = s.tabs
@@ -262,6 +263,7 @@ extension ImportSystem {
       } else if !merged.isEmpty {
         do {
           let s = try LegacyImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
+          commands.extensions?.takeSigmaOSPlaces(s.extensions)
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
             summary.tabs = s.tabs

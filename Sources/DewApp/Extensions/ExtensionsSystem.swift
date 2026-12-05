@@ -253,6 +253,12 @@ final class ExtensionsSystem {
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
+  /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`); Chrome's enable state follows.
+  func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces) {
+    guard !places.isEmpty, model.takeSigmaOSPlaces(places) else { return }
+    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+  }
+
   /// The default password manager / ad blocker runs in every workspace; Chrome's enable state follows.
   func activateDefaultsEverywhere() {
     guard !model.activateDefaultsEverywhere().isEmpty else { return }

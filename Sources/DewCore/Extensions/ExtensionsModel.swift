@@ -795,6 +795,50 @@ public final class ExtensionsModel {
     }
   }
 
+  /// A SigmaOS import's extension places (`LegacyImportService.Summary.extensions`), added to this Mac's: the workspaces
+  /// the import made get SigmaOS's, and nothing here is turned off, unpinned or moved.
+  /// - Only extensions installed here, as every list here holds (`reloadInstalled` drops the others); before Chrome's
+  ///   first listing, any (that listing drops the ones not installed). The import installs none: one installed later
+  ///   comes in as any new install does, without SigmaOS's places.
+  /// - On: on in each imported workspace SigmaOS had it on in (everywhere: every imported workspace). One on everywhere
+  ///   here is on there already; one off here, or on only in some of this Mac's workspaces, stays so in those.
+  /// - Pinned: each pin SigmaOS showed (pinned everywhere, or in that workspace, and on there) is made as Dew's Pin makes
+  ///   one (`setPinned`), after the pins already here: in the imported workspace, or, for one on everywhere here,
+  ///   everywhere (Dew pins those in every workspace at once: the one change this Mac's own workspaces can see, a pin
+  ///   added). One pinned there already stays where it is.
+  /// Returns whether anything changed.
+  @discardableResult
+  public func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces) -> Bool {
+    let listed = isInstalledListCurrent
+    func here(_ id: String) -> Bool { !listed || info(id) != nil }
+    let before = settings
+    for place in places.workspaces {
+      for id in places.globalActive + place.active where here(id) && !settings.globalActiveIDs.contains(id)
+        && settings.workspaceActiveIDs[key(place.id)]?.contains(id) != true {
+        settings.workspaceActiveIDs[key(place.id), default: []].append(id)
+      }
+    }
+    func pin(_ id: String, in workspace: UUID?) {
+      guard here(id), isActive(id, in: workspace), !isPinned(id, in: workspace) else { return }
+      stampPin(id, in: workspace)
+      if settings.globalActiveIDs.contains(id) {
+        settings.globalPinnedIDs.append(id)
+      } else if let workspace {
+        settings.workspacePinnedIDs[key(workspace), default: []].append(id)
+      }
+    }
+    // Pinned where SigmaOS showed it pinned: on there, and pinned everywhere or in that workspace.
+    for id in places.globalPinned where places.globalActive.contains(id) { pin(id, in: nil) }
+    for place in places.workspaces {
+      for id in places.globalPinned + place.pinned where places.globalActive.contains(id) || place.active.contains(id) {
+        pin(id, in: place.id)
+      }
+    }
+    guard settings != before else { return false }
+    save()
+    return true
+  }
+
   private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
     pendingScopes[id] = scope
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }

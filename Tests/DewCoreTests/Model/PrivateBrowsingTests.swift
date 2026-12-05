@@ -143,8 +143,8 @@ final class PrivateBrowsingTests: XCTestCase {
     try db.writer.write { db in
       for (id, title, isPrivate, sortKey) in [(home, "Home", false, 0.0), (secret, "Private", true, 1.0)] {
         try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate,
-                            autoClosing: false, archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil,
-                            primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
+                            autoClosing: false, archivedAt: nil, showBadge: false, primaryTabId: nil, secondaryTabId: nil,
+                            createdAt: Date()).insert(db)
       }
       for (id, workspace, url) in [(homeTab, home, "https://home.example"), (secretTab, secret, "https://secret.example")] {
         try TabRecord(id: id.uuidString, workspaceId: workspace.uuidString, sortKey: 0, parentId: nil, url: url, title: nil,

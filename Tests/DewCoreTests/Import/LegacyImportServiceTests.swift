@@ -50,7 +50,8 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(summary.pagePreferences, 1)
     let ws = try XCTUnwrap(library.workspaces.first)
     XCTAssertEqual(ws.title, "Work")
-    XCTAssertEqual(ws.pinnedExtensionIds.count, 3, "pins capped at 3")
+    XCTAssertEqual(summary.extensions.workspaces.first { $0.id == ws.id }?.pinned, ["a", "b", "c", "d"],
+                   "every pin, none cut (the top bar's puzzle holds a fourth)")
     XCTAssertEqual(ws.persistentProfile, .isolated(id: ws.id.uuidString))
     XCTAssertEqual(ws.tabs.map(\.title), ["A", "A1", "S"])
     XCTAssertEqual(ws.tabs[1].parent?.title, "A")
@@ -163,6 +164,80 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(imported.primaryTab?.id, shared.primaryTabID)
     XCTAssertEqual(imported.secondaryTab?.id, shared.secondaryTabID)
     XCTAssertNil(library.workspace(withID: shared.id))
+  }
+
+  // MARK: Extension places
+
+  private let onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa", ubol = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+  private let grammar = "mock.unpacked.example", notInstalled = "kbfnbcaeplbcioakkpcpgfkobkghlhen"
+  private typealias Places = (on: [String], pinned: [String])
+
+  /// A SigmaOS store (`LegacyStoreFixture`) with extension places on its UserData (`everywhere`) and workspaces: Work,
+  /// Plain (none of its own) and an incognito Shared with me with a page (imported under a new id), read as the import
+  /// reads it.
+  private func storeWithExtensionPlaces(everywhere: Places, work: Places, shared: Places = ([], [])) throws -> LegacySnapshot {
+    let fixture = try LegacyStoreFixture()
+    try fixture.addUser(pk: 1, userID: UUID(), currentWorkspace: 10, extra: [
+      "ZACTIVEEXTENSIONSDATA": .json(everywhere.on), "ZPINNEDEXTENSIONSDATA": .json(everywhere.pinned),
+    ])
+    try fixture.addWorkspace(pk: 10, id: legacyTestUUID(10), title: "Work", user: 1, order: 1, extra: [
+      "ZACTIVEEXTENSIONSDATA": .json(work.on), "ZPINNEDEXTENSIONSDATA": .json(work.pinned),
+    ])
+    try fixture.addWorkspace(pk: 11, id: legacyTestUUID(11), title: "Plain", user: 1, order: 2)
+    try fixture.addWorkspace(pk: 12, id: LegacyWorkspace.sharedWithMeID, title: "Shared with me", user: 1, order: 3, extra: [
+      "ZISPRIVATE": 1, "ZACTIVEEXTENSIONSDATA": .json(shared.on), "ZPINNEDEXTENSIONSDATA": .json(shared.pinned),
+    ])
+    try fixture.addTab(pk: 100, id: legacyTestUUID(100), workspace: 12, order: 1, url: "https://shared.example/")
+    return try LegacyStoreReader(storeURL: fixture.storeURL).read()
+  }
+
+  /// SigmaOS's pins show on the workspaces the import made, under the ids they have here (the incognito Shared with me's
+  /// new one too). One SigmaOS had on and pinned everywhere, on everywhere here, is pinned everywhere; one off here comes
+  /// on only in the imported workspace SigmaOS had it on in; one not installed here goes nowhere.
+  func testSigmaOSExtensionPinsShowOnTheImportedWorkspaces() throws {
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
+    model.move(ubol, to: .disabled, from: nil)
+    let library = BrowserLibrary()
+    let source = try storeWithExtensionPlaces(everywhere: ([onePassword], [onePassword]), work: ([grammar], [grammar]),
+                                              shared: ([ubol, notInstalled], [ubol, notInstalled]))
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
+    XCTAssertTrue(model.takeSigmaOSPlaces(summary.extensions))
+
+    let work = legacyTestUUID(10), plain = legacyTestUUID(11), elsewhere = UUID()
+    let shared = try XCTUnwrap(library.workspaces.first(where: \.isPrivate)).id
+    XCTAssertNotEqual(shared, LegacyWorkspace.sharedWithMeID)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [onePassword, grammar])
+    XCTAssertEqual(model.pinnedExtensions(in: shared).map(\.id), [onePassword, ubol])
+    XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [onePassword])
+    XCTAssertEqual(model.pinnedExtensions(in: elsewhere).map(\.id), [onePassword])
+    XCTAssertEqual(model.settings.workspacePinnedIDs, [work.uuidString: [grammar], shared.uuidString: [ubol]])
+    XCTAssertEqual(model.settings.workspaceActiveIDs, [work.uuidString: [grammar], shared.uuidString: [ubol]], "nothing for Grammarly")
+    XCTAssertFalse(model.isActive(ubol, in: elsewhere), "off here stays off outside the imported workspace")
+    XCTAssertFalse(model.takeSigmaOSPlaces(summary.extensions), "taken again: nothing changes")
+  }
+
+  /// The pins already here stay, in their order, and SigmaOS's come after them; nothing is unpinned or moved. One on only
+  /// in a workspace here that SigmaOS had on everywhere stays so there and comes on in every imported workspace; one on
+  /// everywhere here that SigmaOS pinned in a workspace is pinned everywhere, as Dew's Pin does.
+  func testSigmaOSExtensionPinsAddToThePinsAlreadyHere() throws {
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
+    let home = UUID()
+    model.setPinned(ubol, in: home, pinned: true)
+    model.move(grammar, to: .workspace(home), from: home)
+    model.setPinned(grammar, in: home, pinned: true)
+    let library = BrowserLibrary()
+    let source = try storeWithExtensionPlaces(everywhere: ([grammar], []), work: ([onePassword, ubol], [onePassword]))
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
+    XCTAssertTrue(model.takeSigmaOSPlaces(summary.extensions))
+
+    let work = legacyTestUUID(10), plain = legacyTestUUID(11)
+    XCTAssertEqual(model.pinnedExtensions(in: home).map(\.id), [ubol, grammar, onePassword])
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword], "uBlock Origin Lite stays pinned")
+    XCTAssertEqual([model.scope(of: grammar, in: home), model.scope(of: grammar, in: work), model.scope(of: grammar, in: plain)],
+                   [.workspace(home), .workspace(work), .workspace(plain)])
+    XCTAssertFalse(model.isActive(grammar, in: UUID()), "not turned on everywhere")
+    XCTAssertTrue(model.isPinned(grammar, in: home))
+    XCTAssertFalse(model.isPinned(grammar, in: work))
   }
 
   /// The same history brought again under another marker (the cloud session after the local store, a store without its

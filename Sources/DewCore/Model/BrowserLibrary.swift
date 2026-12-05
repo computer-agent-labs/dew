@@ -33,9 +33,6 @@ public final class BrowserLibrary {
       changeLog.touch(defaultPagePreference)
     }
   }
-  public var globalPinnedExtensionIds: [String] = [] {
-    didSet { if oldValue != globalPinnedExtensionIds { changeLog.touchSetting(SettingKey.globalPinnedExtensionIds) } }
-  }
 
   /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
   /// them by id (`Workspace.profileID`), in `sortKey` order.

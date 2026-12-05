@@ -118,6 +118,7 @@ enum LegacyImportFlow {
         let s = try LegacyImportService(library: app.library, database: app.database).apply(snapshot)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
         if !s.alreadyImported {
+          app.extensions?.takeSigmaOSPlaces(s.extensions)
           // The imported default site settings, as after an edit in Preferences › Websites › Default.
           app.runtime.sitePreferenceDidChange(host: nil)
           app.enginePreferences.applyDefaultContentSettings()

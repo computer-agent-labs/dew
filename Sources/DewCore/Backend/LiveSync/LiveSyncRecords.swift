@@ -80,6 +80,8 @@ public enum LiveSyncRecords {
     // Shelves: a page's address, every row's title (shelves' and folders' names too) and whether it's the person's own,
     // its icon, and what it was imported from.
     bookmark: ["title", "url", "icon", "keepsTitle", "source", "sourceId"],
+    // `pinnedExtensions` (here and in `settings`): pins as earlier builds sent them, still sealed while they do;
+    // no build reads them (an extension's pins go in its `webext` record).
     workspace: ["title", "icon", "iconUrl", "pinnedExtensions"],
     folder: ["name", "icon"],
     divider: ["name", "icon"],
@@ -392,7 +394,6 @@ public enum LiveSyncRecords {
       "autoClosing": .bool(false),
       "archived": archived ? .number(seconds(ws.archivedTimestamp) ?? 1) : .null,
       "order": .number(ws.sortKey),
-      "pinnedExtensions": .array(webStoreExtensionIDs(ws.pinnedExtensionIds).map(LiveValue.string)),
     ]
   }
 
@@ -556,8 +557,7 @@ public enum LiveSyncRecords {
   nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff, SettingKey.retiredAgentThreads])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
-    ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue),
-     "pinnedExtensions": .array(webStoreExtensionIDs(library.globalPinnedExtensionIds).map(LiveValue.string))]
+    ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue)]
   }
 
   /// Preferences, except this Mac's own (`perMacSwitches`, where downloads go, and the apps pages open without asking:
@@ -667,14 +667,6 @@ public enum LiveSyncRecords {
   static func isRemoteImageURL(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else { return false }
     return urlString(url) != nil
-  }
-
-  /// A Chrome Web Store extension's id (32 letters a–p): another's (an unpacked one's) means nothing on another Mac.
-  nonisolated static func webStoreExtensionIDs(_ ids: [String]) -> [String] {
-    var seen = Set<String>()
-    return ids.filter { id in
-      id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") } && seen.insert(id).inserted
-    }
   }
 
   nonisolated static func seconds(_ date: Date?) -> Double? {

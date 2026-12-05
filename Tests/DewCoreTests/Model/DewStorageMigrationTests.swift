@@ -121,7 +121,6 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(h.primaryTabs.map(\.id), [homeA, homeB, homeB1, sharedPage], "the shared page is a Main page")
     XCTAssertEqual(h.primaryTab?.id, homeB)
     XCTAssertEqual(h.tabs[2].parent?.id, homeB)
-    XCTAssertEqual(h.pinnedExtensionIds, ["ext.a"])
     XCTAssertEqual(library.currentWorkspace?.id, work)
 
     // Folders and dividers from the workspace's JSON.
@@ -168,7 +167,13 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(library.linkRules[4].workspaceID, work, "the Work profile's site goes to its workspace")
     XCTAssertEqual(library.profile(withID: workProfile)?.sites, [])
     XCTAssertEqual(library.linkPreviewMode, .withoutRule)
-    XCTAssertEqual(library.globalPinnedExtensionIds, ["ext.g"])
+    // Earlier builds' pins, read by no build now: moved and left where they are (Dew's pins are in `ExtensionSettings`).
+    let kept = try database.writer.read { db in
+      (try String.fetchOne(db, sql: "SELECT pinnedExtensionIds FROM workspace WHERE id = ?", arguments: [home.uuidString]),
+       try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = ?", arguments: [SettingKey.globalPinnedExtensionIds]))
+    }
+    XCTAssertEqual(kept.0, #"["ext.a"]"#)
+    XCTAssertEqual(kept.1, #"["ext.g"]"#)
 
     // Site settings by host, by name; one row per host (the first stored wins).
     let d = library.defaultPagePreference

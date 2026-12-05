@@ -42,6 +42,9 @@ public struct LegacyImportService {
     public var pagePreferences = 0
     public var skippedExisting = 0
     public var alreadyImported = false
+    /// Where SigmaOS had its extensions on and pinned, for this Mac's extensions to take
+    /// (`ExtensionsModel.takeSigmaOSPlaces`): with the workspaces, under the ids this import gave them.
+    public var extensions = LegacyExtensionPlaces()
 
     /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 signed-in site." `logins`: the count
     /// of signed-in sites (the cookie import), nil when there were none to bring. Saved passwords are a separate step
@@ -117,6 +120,8 @@ public struct LegacyImportService {
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
     var sharedWithMeWentTo = Workspace.quickWorkspaceId
+    // The workspaces this import made, with their extension places (Junk drawer and ones already here keep their own).
+    var extensionPlaces: [LegacyExtensionPlaces.Workspace] = []
     for lw in parts.contains(.workspaces) ? snapshot.workspaces : [] {
       // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
       // incognito one (it can't go there) comes in as an ordinary incognito workspace, below.
@@ -151,8 +156,7 @@ public struct LegacyImportService {
       if !lw.isPrivate && lw.separateCookies { ws.profileID = ws.id }
       ws.closesWhenEmpty = lw.autoClosing && lw.isPrivate
       ws.showBadge = lw.showBadge
-      ws.pinnedExtensionIds = Array(lw.pinnedExtensionIDs.prefix(3))
-      ws.activeExtensionIds = lw.activeExtensionIDs
+      extensionPlaces.append(.init(id: ws.id, active: lw.activeExtensionIDs, pinned: lw.pinnedExtensionIDs))
       if lw.isArchived {
         library.addToArchivedWorkspaces(ws)
         ws.archivedTimestamp = lw.archivedTimestamp ?? Date()
@@ -168,6 +172,10 @@ public struct LegacyImportService {
       summary.sidePages += pages.all.filter(\.displayInSideView).count
       ws.primaryTab = lw.primaryTabID.flatMap { pages.byID[$0] }
       ws.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }
+    }
+    if parts.contains(.workspaces) {
+      summary.extensions = LegacyExtensionPlaces(globalActive: snapshot.globalActiveExtensionIDs,
+                                                 globalPinned: snapshot.globalPinnedExtensionIDs, workspaces: extensionPlaces)
     }
     // SigmaOS left on Shared with me: where its pages went.
     if parts.contains(.workspaces), let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
@@ -282,5 +290,39 @@ public struct LegacyImportService {
     if let v = lp.zoomFactor { p.zoomFactor = v }
     if let v = lp.userAgent { p.userAgent = v }
     if let v = PagePreference.OpenInWorkspace(stringValue: lp.openIn) { p.openInWorkspace = v }
+  }
+}
+
+/// Where SigmaOS had its extensions on and pinned (its `UserData`'s and each workspace's active and pinned lists), as an
+/// import brings them: every workspace the import made, under the id it has in Dew. SigmaOS kept the ids Chrome gives
+/// (a Web Store extension's, the same in Dew; an unpacked one's from its key or its folder). SigmaOS's rule, as Dew's:
+/// one on everywhere is pinned in the everywhere list, else in the workspace's; one pinned everywhere showed pinned in
+/// every workspace it was on in.
+public struct LegacyExtensionPlaces: Equatable, Sendable {
+  public struct Workspace: Equatable, Sendable {
+    public var id: UUID
+    public var active: [String]
+    public var pinned: [String]
+
+    public init(id: UUID, active: [String], pinned: [String]) {
+      self.id = id
+      self.active = active
+      self.pinned = pinned
+    }
+  }
+
+  public var globalActive: [String]
+  public var globalPinned: [String]
+  public var workspaces: [Workspace]
+
+  public init(globalActive: [String] = [], globalPinned: [String] = [], workspaces: [Workspace] = []) {
+    self.globalActive = globalActive
+    self.globalPinned = globalPinned
+    self.workspaces = workspaces
+  }
+
+  /// No extension in it (workspaces without any).
+  public var isEmpty: Bool {
+    globalActive.isEmpty && globalPinned.isEmpty && workspaces.allSatisfy { $0.active.isEmpty && $0.pinned.isEmpty }
   }
 }

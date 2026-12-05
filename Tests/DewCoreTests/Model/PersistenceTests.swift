@@ -181,8 +181,7 @@ final class SessionStoreTests: XCTestCase {
     let report = #"["a report in a form this build can't read"]"#
     try await db.writer.write { db in
       try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", icon: "🧳", iconURL: nil, isPrivate: false, autoClosing: false,
-                          archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil, primaryTabId: nil,
-                          secondaryTabId: nil, createdAt: Date()).insert(db)
+                          archivedAt: nil, showBadge: false, primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
       try TabRecord(id: page.uuidString, workspaceId: ws.uuidString, sortKey: 0, parentId: nil, url: "https://a.com/", title: "A",
                     overriddenTitle: nil, faviconURL: nil, displayInSideView: false, pinned: false, pinnedURL: nil, collapseChildren: false,
                     lastAccessed: nil, createdAt: Date(), dewAgentReport: report, folderId: nil).insert(db)

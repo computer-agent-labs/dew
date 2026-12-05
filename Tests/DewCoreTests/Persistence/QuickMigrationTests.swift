@@ -21,8 +21,8 @@ final class QuickMigrationTests: XCTestCase {
       func workspace(_ id: UUID, _ title: String, sortKey: Double, private isPrivate: Bool = false, autoClosing: Bool,
                      archived: Date? = nil, primary: UUID? = nil) throws {
         try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: "🧳", iconURL: nil, isPrivate: isPrivate,
-                            autoClosing: autoClosing, archivedAt: archived, showBadge: false, pinnedExtensionIds: nil,
-                            activeExtensionIds: nil, primaryTabId: primary?.uuidString, secondaryTabId: nil, createdAt: Date()).insert(db)
+                            autoClosing: autoClosing, archivedAt: archived, showBadge: false, primaryTabId: primary?.uuidString,
+                            secondaryTabId: nil, createdAt: Date()).insert(db)
       }
       func tab(_ id: UUID, in workspace: UUID, _ url: String, sortKey: Double, parent: UUID? = nil, side: Bool = false,
                pinned: Bool = false, folder: UUID? = nil) throws {

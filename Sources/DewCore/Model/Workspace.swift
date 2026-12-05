@@ -71,8 +71,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var closesWhenEmpty: Bool = false { didSet { if oldValue != closesWhenEmpty { touch() } } }
   public var archivedTimestamp: Date? { didSet { if oldValue != archivedTimestamp { touch() } } }
   public var showBadge: Bool = false { didSet { if oldValue != showBadge { touch() } } }
-  public var pinnedExtensionIds: [String] = [] { didSet { if oldValue != pinnedExtensionIds { touch() } } }
-  public var activeExtensionIds: [String] = [] { didSet { if oldValue != activeExtensionIds { touch() } } }
   public var createdAt: Date
 
   /// Current main-pane page.

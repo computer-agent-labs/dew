@@ -1,8 +1,8 @@
 import Foundation
 
-/// Dew's overlay on Chrome's installed extensions (`activeExtensionIds` / `pinnedExtensionIds` + the default password
-/// manager / ad blocker). Chrome's profile stays the source of truth for what is installed; this decides where each
-/// extension is active and pinned.
+/// Dew's overlay on Chrome's installed extensions: where each is active and pinned, and the default password manager and
+/// ad blocker. Chrome's profile stays the source of truth for what is installed; this decides where
+/// each extension is active and pinned. A SigmaOS import adds its places here (`ExtensionsModel.takeSigmaOSPlaces`).
 public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// "Active everywhere".
   public var globalActiveIDs: [String] = []

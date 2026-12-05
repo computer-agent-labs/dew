@@ -436,8 +436,6 @@ public final class SessionStore {
     case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
     case SettingKey.linkPreviewMode: DewStorageMigration.encode(library.linkPreviewMode.rawValue)
     case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
-    case SettingKey.globalPinnedExtensionIds:
-      library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     case SettingKey.retiredAgentThreads:
       library.retiredAgentThreads.isEmpty ? nil
         : DewStorageMigration.encode(RetiredAgentThreadsSetting(
@@ -594,7 +592,6 @@ public final class SessionStore {
                            isPrivate: incognito, autoClosing: ws.closesWhenEmpty,
                            archivedAt: incognito ? ws.archivedTimestamp.map { _ in undated } : ws.archivedTimestamp,
                            showBadge: incognito ? false : ws.showBadge,
-                           pinnedExtensionIds: encode(ws.pinnedExtensionIds), activeExtensionIds: encode(ws.activeExtensionIds),
                            primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
                            createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
   }
@@ -648,11 +645,6 @@ public final class SessionStore {
     p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: r.openIn)
     p.engine = r.engine.flatMap(PageEngine.init(rawValue:))
     return p
-  }
-
-  static func encode(_ ids: [String]) -> String? {
-    guard !ids.isEmpty, let data = try? JSONEncoder().encode(ids) else { return nil }
-    return String(decoding: data, as: UTF8.self)
   }
 
   nonisolated static func decode(_ s: String?) -> [String] {
@@ -787,8 +779,6 @@ public final class SessionStore {
       var autoClosing: Bool
       var archivedAt: Date?
       var showBadge: Bool
-      var pinnedExtensionIds: [String]
-      var activeExtensionIds: [String]
       var sortKey: Double
       var primaryTabRawID: String?
       var secondaryTabRawID: String?
@@ -823,7 +813,6 @@ public final class SessionStore {
     var defaultProfileID: UUID?
     var currentWorkspaceID: UUID?
     var legacyExternalLinksPrivateID: UUID?
-    var globalPinnedExtensionIds: [String]
     var linkPreviewMode: LinkPreviewMode?
     var tweaksOff: Bool
     var savedFolderKeys: [UUID: Double]
@@ -913,8 +902,6 @@ public final class SessionStore {
           id: id, title: r.title, icon: r.icon, iconURL: r.iconURL.flatMap(URL.init(string:)),
           isPrivate: r.isPrivate, profileID: r.profileId.flatMap(UUID.init(uuidString:)),
           autoClosing: r.autoClosing, archivedAt: r.archivedAt, showBadge: r.showBadge,
-          pinnedExtensionIds: decodeJSON([String].self, from: r.pinnedExtensionIds) ?? [],
-          activeExtensionIds: decodeJSON([String].self, from: r.activeExtensionIds) ?? [],
           sortKey: r.sortKey, primaryTabRawID: r.primaryTabId, secondaryTabRawID: r.secondaryTabId,
           createdAt: r.createdAt, tabs: preparedTabs, hasParentLinks: hasParentLinks, folders: preparedFolders))
       }
@@ -967,7 +954,6 @@ public final class SessionStore {
       self.defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
       self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
       self.legacyExternalLinksPrivateID = state[AppStateKey.legacyExternalLinksPrivateId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
-      self.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
       self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
       self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
       self.savedFolderKeys = savedKeys
@@ -1027,8 +1013,6 @@ public final class SessionStore {
         if r.autoClosing && r.isPrivate { ws.closesWhenEmpty = true }
         if let archivedAt = r.archivedAt { ws.archivedTimestamp = archivedAt }
         if r.showBadge { ws.showBadge = true }
-        if !r.pinnedExtensionIds.isEmpty { ws.pinnedExtensionIds = r.pinnedExtensionIds }
-        if !r.activeExtensionIds.isEmpty { ws.activeExtensionIds = r.activeExtensionIds }
         ws.sortKey = r.sortKey
 
         let needsByID = r.hasParentLinks || r.primaryTabRawID != nil || r.secondaryTabRawID != nil
@@ -1112,7 +1096,6 @@ public final class SessionStore {
     }
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
-      library.globalPinnedExtensionIds = prepared.globalPinnedExtensionIds
       if !prepared.favorites.isEmpty {
         let owners = Set(library.profiles.map(\.id))
         var sets: [FavoriteScope: [BrowserTab]] = [:]
@@ -1207,8 +1190,6 @@ public final class SessionStore {
     ws.profileID = old.profileID
     ws.closesWhenEmpty = old.closesWhenEmpty
     ws.showBadge = old.showBadge
-    ws.pinnedExtensionIds = old.pinnedExtensionIds
-    ws.activeExtensionIds = old.activeExtensionIds
     ws.createdAt = old.createdAt
     let shown = (old.primaryTab, old.secondaryTab)
     old.primaryTab = nil
