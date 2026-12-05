@@ -1668,8 +1668,11 @@ extension DewAccountSuites {
           scan.blocked = true
           return SigmaOSImportScanner.Result(scan: scan, dataDirectory: data)
         }
-        scan.sigmaOS = SigmaOSImportCounts(snapshot)
-        scan.counts = SigmaOSImportCounts(snapshot).kinds
+        // No extension folders in its container: none to add (the row stays, at 0).
+        var counts = SigmaOSImportCounts(snapshot)
+        counts.extensions = 0
+        scan.sigmaOS = counts
+        scan.counts = counts.kinds
         return SigmaOSImportScanner.Result(scan: scan, snapshot: snapshot, dataDirectory: data)
       }
       // The pictures, light and dark: at 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`,
@@ -1711,7 +1714,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("back at the pick", timeout: 3) { setup.model.importStage == .pick }
       await setup.showWhatComesOver()
       ctx.expect(asked.isEmpty && flow.sigmaOS == nil, "nothing of SigmaOS read before Bring it over")
-      let rows = ["workspaces", "pinned", "splits", "tags", "passwords", "history"]
+      let rows = ["workspaces", "pinned", "splits", "tags", "passwords", "history", "extensions"]
       ctx.expectEqual(setup.importRows.map(\.id), rows, "its rows before the count: Side Pages too, so none moves once read")
       ctx.expect(setup.importRows.allSatisfy { $0.count == nil }, "no counts before the read")
       ctx.expectEqual(flow.upcomingPrompts, [.browserData, .touchID], "the folder first, then Touch ID for the passwords")

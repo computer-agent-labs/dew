@@ -120,7 +120,7 @@ public struct LegacyImportService {
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
     var sharedWithMeWentTo = Workspace.quickWorkspaceId
-    // The workspaces this import made, with their extension places (Junk drawer and ones already here keep their own).
+    // The workspaces this import made, with their extension places (`extensionPlaces` adds the ones already here).
     var extensionPlaces: [LegacyExtensionPlaces.Workspace] = []
     for lw in parts.contains(.workspaces) ? snapshot.workspaces : [] {
       // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
@@ -173,10 +173,7 @@ public struct LegacyImportService {
       ws.primaryTab = lw.primaryTabID.flatMap { pages.byID[$0] }
       ws.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }
     }
-    if parts.contains(.workspaces) {
-      summary.extensions = LegacyExtensionPlaces(globalActive: snapshot.globalActiveExtensionIDs,
-                                                 globalPinned: snapshot.globalPinnedExtensionIDs, workspaces: extensionPlaces)
-    }
+    summary.extensions = Self.extensionPlaces(snapshot, made: extensionPlaces, in: library)
     // SigmaOS left on Shared with me: where its pages went.
     if parts.contains(.workspaces), let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
        let current = library.workspaces.first(where: { $0.id == currentID }),
@@ -262,6 +259,20 @@ public struct LegacyImportService {
     return summary
   }
 
+  /// SigmaOS's extension places (`Summary.extensions`): `made`, the workspaces this import made, then each one an
+  /// earlier import made that's still here under its SigmaOS id (archived too). Not SigmaOS's Shared with me: its pages
+  /// went to Junk drawer, or, incognito, to a workspace with a new id each time.
+  public static func extensionPlaces(_ snapshot: LegacySnapshot, made: [LegacyExtensionPlaces.Workspace] = [],
+                                     in library: BrowserLibrary) -> LegacyExtensionPlaces {
+    var workspaces = made
+    let madeIDs = Set(made.map(\.id))
+    for lw in snapshot.workspaces where !lw.isSharedWithMe && !madeIDs.contains(lw.id) && library.workspace(withID: lw.id) != nil {
+      workspaces.append(.init(id: lw.id, active: lw.activeExtensionIDs, pinned: lw.pinnedExtensionIDs, made: false))
+    }
+    return LegacyExtensionPlaces(globalActive: snapshot.globalActiveExtensionIDs, globalPinned: snapshot.globalPinnedExtensionIDs,
+                                 workspaces: workspaces)
+  }
+
   /// SigmaOS's tags and tagged pages for `BrowserLibrary.shelveTags`.
   nonisolated static func tagShelfSource(tags: [LegacyTag], history: [LegacyHistoryItem]) -> TagShelves.Source {
     let known = Set(tags.map(\.id))
@@ -294,20 +305,24 @@ public struct LegacyImportService {
 }
 
 /// Where SigmaOS had its extensions on and pinned (its `UserData`'s and each workspace's active and pinned lists), as an
-/// import brings them: every workspace the import made, under the id it has in Dew. SigmaOS kept the ids Chrome gives
-/// (a Web Store extension's, the same in Dew; an unpacked one's from its key or its folder). SigmaOS's rule, as Dew's:
-/// one on everywhere is pinned in the everywhere list, else in the workspace's; one pinned everywhere showed pinned in
-/// every workspace it was on in.
+/// import brings them (`LegacyImportService.extensionPlaces`): each workspace under the id it has in Dew, the ones this
+/// import made and the ones an earlier import made (`made` false). SigmaOS kept the ids Chrome gives (a Web Store
+/// extension's, the same in Dew; an unpacked one's from its key or its folder). SigmaOS's rule, as Dew's: one on
+/// everywhere is pinned in the everywhere list, else in the workspace's; one pinned everywhere showed pinned in every
+/// workspace it was on in.
 public struct LegacyExtensionPlaces: Equatable, Sendable {
   public struct Workspace: Equatable, Sendable {
     public var id: UUID
     public var active: [String]
     public var pinned: [String]
+    /// Made by this import; false for one an earlier import made, found again by its id.
+    public var made: Bool
 
-    public init(id: UUID, active: [String], pinned: [String]) {
+    public init(id: UUID, active: [String], pinned: [String], made: Bool = true) {
       self.id = id
       self.active = active
       self.pinned = pinned
+      self.made = made
     }
   }
 
@@ -324,5 +339,39 @@ public struct LegacyExtensionPlaces: Equatable, Sendable {
   /// No extension in it (workspaces without any).
   public var isEmpty: Bool {
     globalActive.isEmpty && globalPinned.isEmpty && workspaces.allSatisfy { $0.active.isEmpty && $0.pinned.isEmpty }
+  }
+
+  /// Every extension it names.
+  public var ids: Set<String> {
+    Set(globalActive + globalPinned + workspaces.flatMap { $0.active + $0.pinned })
+  }
+
+  /// Only the workspaces this import made (the global lists with them).
+  public var madeNow: LegacyExtensionPlaces {
+    LegacyExtensionPlaces(globalActive: globalActive, globalPinned: globalPinned, workspaces: workspaces.filter(\.made))
+  }
+
+  /// Only what names `ids` (`keep`), or all but it.
+  public func filtered(_ ids: Set<String>, keep: Bool = true) -> LegacyExtensionPlaces {
+    func pick(_ list: [String]) -> [String] { list.filter { ids.contains($0) == keep } }
+    return LegacyExtensionPlaces(globalActive: pick(globalActive), globalPinned: pick(globalPinned), workspaces: workspaces.map {
+      Workspace(id: $0.id, active: pick($0.active), pinned: pick($0.pinned), made: $0.made)
+    })
+  }
+
+  /// `other`'s added: its lists after these, a workspace in both once.
+  public func merging(_ other: LegacyExtensionPlaces) -> LegacyExtensionPlaces {
+    func add(_ a: [String], _ b: [String]) -> [String] { a + b.filter { !a.contains($0) } }
+    var result = LegacyExtensionPlaces(globalActive: add(globalActive, other.globalActive), globalPinned: add(globalPinned, other.globalPinned),
+                                       workspaces: workspaces)
+    for place in other.workspaces {
+      if let i = result.workspaces.firstIndex(where: { $0.id == place.id }) {
+        result.workspaces[i].active = add(result.workspaces[i].active, place.active)
+        result.workspaces[i].pinned = add(result.workspaces[i].pinned, place.pinned)
+      } else {
+        result.workspaces.append(place)
+      }
+    }
+    return result
   }
 }

@@ -103,6 +103,8 @@ extension ImportSystem {
       for type in [ImportDataType.session, .bookmarks, .history] { counts[type] = flow.kind(of: type)?.count }
       let parts = LegacyImportService.Parts.forImport(ticked: types, counts: counts)
       let merged = order.filter { [.session, .bookmarks, .history].contains($0) }
+      // SigmaOS's extension places (`LegacyImportService.extensionPlaces`): with the workspaces it makes now.
+      var places = LegacyExtensionPlaces()
       if cancel.isCancelled {
         for type in merged { summary.failures[type] = .cancelled }
       } else if let first = merged.first {
@@ -110,7 +112,7 @@ extension ImportSystem {
         await Task.yield()
         do {
           let s = try LegacyImportService(library: library, database: database).apply(snapshot, force: true, parts: parts)
-          commands.extensions?.takeSigmaOSPlaces(s.extensions)
+          if parts.contains(.workspaces) { places = s.extensions.madeNow }
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
             summary.tabs = s.tabs
@@ -128,6 +130,18 @@ extension ImportSystem {
         }
         for type in merged { flow.handle(.read(type, count: flow.kind(of: type)?.count ?? 0)) }
       }
+
+      // Its extensions: installed by themselves once the import is over (`startExtensions`, as the other browsers'), each
+      // placed as SigmaOS had it once it's in; and the places of the workspaces an earlier import made (found by their
+      // SigmaOS ids) for the ones here already.
+      if types.contains(.extensions), !stopped(.extensions) {
+        flow.handle(.reading(.extensions))
+        places = places.merging(LegacyImportService.extensionPlaces(snapshot, in: library))
+        summary.extensions = read.extensions
+        summary.succeeded.insert(.extensions)
+        flow.handle(.read(.extensions, count: read.extensions.count))
+      }
+      commands.extensions?.takeSigmaOSPlaces(places, awaiting: Set(summary.extensions.map(\.id)))
 
       // The sites' logins: each store into the profile its workspace has here now (`LegacyCookieImportPlan`).
       if types.contains(.cookies), !stopped(.cookies) {
@@ -263,7 +277,8 @@ extension ImportSystem {
       } else if !merged.isEmpty {
         do {
           let s = try LegacyImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
-          commands.extensions?.takeSigmaOSPlaces(s.extensions)
+          // No extensions come with the account's session: places for the ones here, on the workspaces made now.
+          if parts.contains(.workspaces) { commands.extensions?.takeSigmaOSPlaces(s.extensions.madeNow) }
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
             summary.tabs = s.tabs

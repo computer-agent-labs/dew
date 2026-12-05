@@ -240,6 +240,72 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertFalse(model.isPinned(grammar, in: work))
   }
 
+  /// The import's own installs (Extensions ticked): an extension not here yet takes its places as it comes in, landing
+  /// where SigmaOS had it (on in Work only, not everywhere as an import's installs land; on everywhere and pinned
+  /// everywhere); one whose install didn't happen comes in later as an ordinary install, without them.
+  func testSigmaOSPlacesOfExtensionsTheImportInstallsWaitForEachInstall() throws {
+    let controller = MockExtensionsController()
+    let model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence())
+    let darkReader = "eimadpbcbfnmbkopoojfekhnkhdbieeh", declined = "bgnkhhnnamicmpeenaelnjfhikgbkllg"
+    let library = BrowserLibrary()
+    let source = try storeWithExtensionPlaces(everywhere: ([darkReader], [darkReader]), work: ([notInstalled, declined], [notInstalled]))
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
+    model.takeSigmaOSPlaces(summary.extensions, awaiting: [notInstalled, darkReader, declined])
+    let work = legacyTestUUID(10), plain = legacyTestUUID(11), elsewhere = UUID()
+    XCTAssertTrue(model.settings.workspaceActiveIDs.isEmpty && model.settings.globalPinnedIDs.isEmpty, "nothing before they're in")
+
+    // As the import's installs land (`ExtensionsSystem.expectImportedInstall`: on everywhere, quietly), one at a time.
+    func install(_ id: String) {
+      model.expectInstall(id, scope: .global, announce: false)
+      controller.installed.append(ExtensionInfo(id: id, name: id, version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                                hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+      model.reloadInstalled()
+    }
+    install(notInstalled)
+    XCTAssertEqual([model.scope(of: notInstalled, in: work), model.scope(of: notInstalled, in: elsewhere)], [.workspace(work), .disabled])
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [notInstalled])
+    install(darkReader)
+    XCTAssertEqual(model.scope(of: darkReader, in: elsewhere), .global)
+    XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [darkReader])
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [notInstalled, darkReader])
+    XCTAssertEqual(model.sigmaOSArrivals, 2)
+
+    // Declined (its prompt answered no): installed later by hand, an ordinary install, on everywhere, no SigmaOS place.
+    model.cancelExpectedInstall(declined)
+    controller.installed.append(ExtensionInfo(id: declined, name: "AdGuard", version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                              hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: declined, in: work), .global)
+    XCTAssertEqual(model.sigmaOSArrivals, 2)
+  }
+
+  /// Imported again (an earlier import, from before its places were kept): the workspaces it made then are found by
+  /// their SigmaOS ids and take their places with the Extensions tick; without it only the workspaces made now do. The
+  /// incognito Shared with me comes in again under a new id (it can't be found), with its places there.
+  func testSigmaOSPlacesReachTheWorkspacesAnEarlierImportMade() throws {
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
+    model.move(ubol, to: .disabled, from: nil)
+    let library = BrowserLibrary()
+    let source = try storeWithExtensionPlaces(everywhere: ([], []), work: ([grammar], [grammar]), shared: ([ubol], [ubol]))
+    let service = LegacyImportService(library: library, database: try AppDatabase.inMemory())
+    let first = try service.apply(source)
+    let firstShared = try XCTUnwrap(first.extensions.workspaces.first { $0.active == [ubol] }).id
+
+    let again = try service.apply(source, force: true)
+    let work = legacyTestUUID(10)
+    XCTAssertEqual(again.extensions.workspaces.first { $0.id == work }?.made, false, "Work, found again by its id")
+    let shared = try XCTUnwrap(again.extensions.workspaces.first { $0.active == [ubol] && $0.made })
+    XCTAssertNotEqual(shared.id, firstShared, "the incognito Shared with me: a new workspace again")
+    XCTAssertFalse(again.extensions.madeNow.workspaces.contains { $0.id == work }, "without the Extensions tick: not Work")
+
+    model.takeSigmaOSPlaces(again.extensions)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [grammar])
+    XCTAssertEqual(model.pinnedExtensions(in: shared.id).map(\.id), [ubol])
+    XCTAssertFalse(model.isActive(ubol, in: firstShared), "the first import's incognito one isn't found")
+    // Extensions alone (no workspaces brought): the earlier import's workspaces all the same.
+    XCTAssertEqual(LegacyImportService.extensionPlaces(source, in: library).workspaces.map(\.id).contains(work), true)
+  }
+
   /// The same history brought again under another marker (the cloud session after the local store, a store without its
   /// metadata) adds no visits and no counts; a newer copy with one more visit adds that one and its share of the counts.
   func testHistoryBroughtAgainUnderAnotherMarkerIsNotDoubled() throws {

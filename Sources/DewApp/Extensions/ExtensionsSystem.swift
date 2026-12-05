@@ -253,9 +253,10 @@ final class ExtensionsSystem {
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
-  /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`); Chrome's enable state follows.
-  func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces) {
-    guard !places.isEmpty, model.takeSigmaOSPlaces(places) else { return }
+  /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`; `awaiting`: the extensions it's
+  /// installing, placed as each comes in, `installedDidChange`); Chrome's enable state follows.
+  func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces, awaiting: Set<String> = []) {
+    guard !places.isEmpty, model.takeSigmaOSPlaces(places, awaiting: awaiting) else { return }
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
@@ -429,8 +430,11 @@ final class ExtensionsSystem {
 
   func installedDidChange() {
     let previousNew = model.newlyInstalledID
+    let arrivals = model.sigmaOSArrivals
     actionStateMayHaveReset()
     model.reloadInstalled()
+    // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
+    if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
     if !actionBuckets.isEmpty {
       actionBuckets = actionBuckets.filter { model.info($0.key) != nil }
     }
