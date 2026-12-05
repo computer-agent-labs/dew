@@ -419,7 +419,8 @@ final class DewLogsTests: XCTestCase {
     XCTAssertEqual(sidebar["width"] as? Double, 315)
     XCTAssertEqual(sidebar["y"] as? Double, Double(ShellGeometry.topBarHeight), "under the top bar")
     XCTAssertEqual(try JSONDecoder().decode(DewUIState.self, from: Data(state.json.utf8)), state, "the JSON reads back the same")
-    XCTAssertTrue(state.text.contains("layout      sidebar (left) 0,48 315×752; top bar 0,0 1200×48; page card "), state.text)
+    let bar = Int(ShellGeometry.topBarHeight)
+    XCTAssertTrue(state.text.contains("layout      sidebar (left) 0,\(bar) 315×\(800 - bar); top bar 0,0 1200×\(bar); page card "), state.text)
     // On the right: the column at the window's right edge, and it says so.
     let right = DewUIState.Layout(ShellGeometry(.init(windowSize: CGSize(width: 1200, height: 800), sidebarWidth: 315, sidebarDocked: true,
                                                       sidebarVisible: true, sidebarOnRight: true)))
