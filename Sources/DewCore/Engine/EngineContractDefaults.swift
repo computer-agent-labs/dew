@@ -219,7 +219,7 @@ public extension BrowserHandle {
   var focusedFrameURL: URL? { nil }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
-  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
+  func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void) { completion() }
   var supportsPageWidthFit: Bool { false }
   var canFitPageWidth: Bool { false }
   func setAutomaticPageWidthFit(_ enabled: Bool) {}

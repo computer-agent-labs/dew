@@ -501,10 +501,12 @@ public struct NavigationRequest: Sendable, Equatable {
   /// GET without a body may be loaded again in another engine by its URL (`EngineRouter`, WebKit routing).
   public var method: String
   public var hasBody: Bool
+  /// A history step (Back, Forward, a history menu's entry) to an entry of the page's own history.
+  public var isBackForward: Bool
   public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String, method: String = "GET",
-              hasBody: Bool = false) {
+              hasBody: Bool = false, isBackForward: Bool = false) {
     self.url = url; self.isMainFrame = isMainFrame; self.userGesture = userGesture; self.isRedirect = isRedirect; self.transition = transition
-    self.method = method; self.hasBody = hasBody
+    self.method = method; self.hasBody = hasBody; self.isBackForward = isBackForward
   }
 }
 
@@ -909,9 +911,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
-  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
-  /// `completion` runs once it applies (load after it so the request carries it).
-  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void)
+  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on, with its UA client hints
+  /// (nil = the engine's own). `completion` runs once it applies (load after it so the request carries it).
+  func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void)
 
   /// Evaluates JS in the main frame; returns the JSON-encoded result (or nil for undefined).
   func evaluateJavaScript(_ script: String) async throws -> String?

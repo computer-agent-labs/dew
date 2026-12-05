@@ -1219,6 +1219,7 @@ public final class TabRuntime {
     toolbarLooks[tab.id] = nil
     toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
+    userAgentHolds[tab.id] = nil
     lastRecordedURL[tab.id] = nil
     lastRealTitle[tab.id] = nil
     historyTasks[tab.id] = nil
@@ -2792,34 +2793,60 @@ public final class TabRuntime {
   // MARK: "Load page as" (site user agent)
 
   /// User agent override in force per tab (absent = the engine's own).
-  private var appliedUserAgents: [UUID: String] = [:]
+  private var appliedUserAgents: [UUID: UserAgentOverride] = [:]
 
-  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew). Chrome / Edge carry
-  /// the engine's own Chromium major version.
-  public func userAgent(for url: URL?, isPrivate: Bool = false) -> String? {
-    SiteUserAgent.value(for: library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent,
-                        chromeMajorVersion: engineChromeMajorVersion)
+  /// The site's "Load page as" user agent and client hints (the default row's when the site has none; nil = Dew).
+  /// Chrome / Edge carry the engine's own Chromium version.
+  public func userAgent(for url: URL?, isPrivate: Bool = false) -> UserAgentOverride? {
+    let title = library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent
+    guard title != nil else { return nil }
+    return SiteUserAgent.override(for: title, engineVersion: engineVersion)
   }
 
-  private lazy var engineChromeMajorVersion =
-    SiteUserAgent.chromeMajorVersion(in: engine.versionDescription) ?? SiteUserAgent.fallbackChromeMajorVersion
+  private lazy var engineVersion = engine.versionDescription
 
   /// Each main-frame navigation uses its site's user agent.
-  /// Going to a site with its own user agent, the navigation waits for the override (cancelled, then loaded again);
-  /// otherwise (back to the default, reloads, form posts, redirects) the override changes without holding it up.
+  /// Going to a site with another user agent than the page has, its own or back to the default, the navigation waits
+  /// for the override (cancelled, then loaded again): Chromium works out a request's client hints before its
+  /// User-Agent header, so one let through while the override changes would send the old site's hints. Reloads, form
+  /// posts and redirects change it without holding them up.
+  ///
+  /// A held history step (Back, Forward) takes the same step again once the override applies, to the entry with its
+  /// address nearest the current one, so the page's history stays as it was. A hold goes on only while it's the page's
+  /// latest navigation (`userAgentHolds`): two in flight never undo each other. What can't be sent again (a POST, its
+  /// page reached by Back) changes the override without holding.
   fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
     guard !request.isRedirect, let tab = tab(for: browser) else { return .allow }
+    userAgentHolds[tab.id, default: 0] &+= 1
+    let hold = userAgentHolds[tab.id]
     let wanted = userAgent(for: request.url, isPrivate: isPrivate(tab))
     guard wanted != appliedUserAgents[tab.id] else { return .allow }
     appliedUserAgents[tab.id] = wanted
-    guard wanted != nil, !["form_submit", "reload"].contains(request.transition) else {
+    guard EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
+          !["form_submit", "reload"].contains(request.transition) else {
       browser.setUserAgentOverride(wanted) {}
       return .allow
     }
-    let url = request.url
-    browser.setUserAgentOverride(wanted) { [weak browser] in browser?.load(url) }
+    let url = request.url, tabID = tab.id, backForward = request.isBackForward
+    browser.setUserAgentOverride(wanted) { [weak self, weak browser] in
+      guard let self, let browser, self.userAgentHolds[tabID] == hold, self.browsers[tabID] === browser else { return }
+      guard backForward else { return browser.load(url) }
+      Task { @MainActor [weak self, weak browser] in
+        guard let self, let browser else { return }
+        let entries = await browser.navigationHistory()
+        guard self.userAgentHolds[tabID] == hold, self.browsers[tabID] === browser else { return }
+        if let step = entries.filter({ $0.offset != 0 && $0.url == url }).min(by: { abs($0.offset) < abs($1.offset) }) {
+          browser.goToHistoryOffset(step.offset)
+        } else {
+          browser.load(url)
+        }
+      }
+    }
     return .cancel
   }
+
+  /// Each tab's latest main-frame navigation decision (`userAgentPolicy`): a held one goes on only while it's current.
+  private var userAgentHolds: [UUID: Int] = [:]
 
   // MARK: WebKit routing (`WebKitRouting`)
 
@@ -2912,6 +2939,7 @@ public final class TabRuntime {
     retiringCovers[tab.id] = cover
     typedTabs.remove(tab.id)
     appliedUserAgents[tab.id] = nil
+    userAgentHolds[tab.id] = nil
     errorRetry.forget(tab.id)
     forgetTrouble(of: tab.id)
     host?.pageQuestionsEnded(of: tab)
@@ -4044,6 +4072,7 @@ public final class TabRuntime {
       toolbarLooks[id] = nil
       toolbarLookSerials[id] = nil
       appliedUserAgents[id] = nil
+      userAgentHolds[id] = nil
       lastRecordedURL[id] = nil
       lastRealTitle[id] = nil
       historyTasks[id] = nil

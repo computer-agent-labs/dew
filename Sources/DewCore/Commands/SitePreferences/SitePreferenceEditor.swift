@@ -208,6 +208,51 @@ public enum SiteUserAgent {
     }
   }
 
+  /// The Chromium version in the engine's `versionDescription` ("Chromium 158.0.8127.18 (CEF …)" → "158.0.8127.18").
+  public static func chromiumFullVersion(in engineVersion: String) -> String? {
+    guard let range = engineVersion.range(of: #"Chromium \d+\.\d+\.\d+\.\d+"#, options: .regularExpression) else { return nil }
+    return String(engineVersion[range].dropFirst("Chromium ".count))
+  }
+
+  /// The UA client hints a real Chrome / Edge on this Mac sends at this Chromium version; nil for the others, which send
+  /// none. Full versions are the latest real builds of the engine's major (`SiteUserAgentVersions`): Chrome's for
+  /// "Chromium", "Google Chrome" and the full version, as Chrome reports one build for both; Edge's own for "Microsoft
+  /// Edge" and the full version beside the engine's Chromium build for "Chromium", as Edge does. A major the table
+  /// lacks reports the engine's build.
+  public static func metadata(for title: String?, chromiumFullVersion: String,
+                              host: UserAgentHost = .current) -> UserAgentMetadata? {
+    let major = Int(chromiumFullVersion.split(separator: ".").first ?? "") ?? fallbackChromeMajorVersion
+    let brand: String, chromium: String, product: String
+    switch title {
+    case "Chrome":
+      brand = "Google Chrome"
+      chromium = SiteUserAgentVersions.chromeMac(major: major) ?? chromiumFullVersion
+      product = chromium
+    case "Edge":
+      brand = "Microsoft Edge"
+      chromium = chromiumFullVersion
+      product = SiteUserAgentVersions.edgeMac(major: major) ?? chromiumFullVersion
+    default:
+      return nil
+    }
+    return UserAgentMetadata(
+      brands: UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: "\(major)", fullVersions: false),
+      fullVersionList: UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: chromium, brandVersion: product,
+                                                        fullVersions: true),
+      fullVersion: product, platform: "macOS", platformVersion: host.macOSVersion, architecture: host.architecture,
+      model: "", mobile: false, bitness: "64", wow64: false, formFactors: ["Desktop"])
+  }
+
+  /// A preset's user agent with its client hints (nil = Dew's own), at the engine's Chromium version
+  /// (`fallbackChromeMajorVersion` when the engine doesn't say).
+  public static func override(for title: String?, engineVersion: String, host: UserAgentHost = .current,
+                              safariVersion: String = installedSafariVersion) -> UserAgentOverride? {
+    let major = chromeMajorVersion(in: engineVersion) ?? fallbackChromeMajorVersion
+    guard let agent = value(for: title, chromeMajorVersion: major, safariVersion: safariVersion) else { return nil }
+    let full = chromiumFullVersion(in: engineVersion) ?? "\(major).0.0.0"
+    return UserAgentOverride(userAgent: agent, metadata: metadata(for: title, chromiumFullVersion: full, host: host))
+  }
+
   public static let installedSafariVersion: String =
     Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "17.2"
 }

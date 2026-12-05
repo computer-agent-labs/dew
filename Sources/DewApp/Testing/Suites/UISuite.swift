@@ -1757,6 +1757,8 @@ final class UISuites: E2ESuiteProvider {
       addSavedSiteSettingsTests(s)
       addSiteSettingsDefaultRowTests(s)
       addSiteZoomResetTests(s)
+      // MARK: Websites › Load page as Chrome / Edge: user agent and client hints (UISiteUserAgentTests.swift)
+      addSiteUserAgentTests(s)
       // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
       addFedCMTests(s)
 

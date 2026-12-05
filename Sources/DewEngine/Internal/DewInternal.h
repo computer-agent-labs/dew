@@ -853,7 +853,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
                               isRedirect:(BOOL)redirect
                               transition:(NSString*)transition
                                   method:(NSString*)method
-                                 hasBody:(BOOL)hasBody;
+                                 hasBody:(BOOL)hasBody
+                             backForward:(BOOL)backForward;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 // Patch 0053: a screen share this page runs started, switched (`running`) or ended.
 - (void)onScreenShare:(uint64_t)share

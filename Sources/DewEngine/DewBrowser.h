@@ -193,6 +193,8 @@ NS_SWIFT_UI_ACTOR
 /// and whether it has a body. Valid during that call.
 @property(nonatomic, readonly, copy) NSString* policyMethod;
 @property(nonatomic, readonly) BOOL policyHasBody;
+/// The request is a history step (Back, Forward, a history entry: Chromium's forward/back transition qualifier).
+@property(nonatomic, readonly) BOOL policyIsBackForward;
 /// The accepted top capture saw only the window's default background while the page was loading.
 @property(nonatomic, readonly) BOOL topEdgeIsProvisional;
 /// The page's background colour (body / root, else the default canvas colour).

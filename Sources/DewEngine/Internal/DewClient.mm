@@ -690,7 +690,8 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                                          isRedirect:is_redirect
                                          transition:TransitionName(request->GetTransitionType())
                                              method:ToNS(request->GetMethod())
-                                            hasBody:body && body->GetElementCount() > 0];
+                                            hasBody:body && body->GetElementCount() > 0
+                                        backForward:(request->GetTransitionType() & TT_FORWARD_BACK_FLAG) != 0];
   if (policy != DewNavigationPolicyAllow) {
     return true;
   }
