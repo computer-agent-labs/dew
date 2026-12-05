@@ -159,6 +159,11 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(try DewSettings.set("sidebar-position", to: "Right", env: env), "right")
     XCTAssertEqual(context.sidebarPlacement, .right)
     XCTAssertThrowsError(try DewSettings.set("sidebar-position", to: "middle", env: env))
+    // Text size by the slider's stop names; this Mac's own, as the sidebar's side.
+    XCTAssertEqual(try DewSettings.set("text-size", to: "Larger", env: env), "larger")
+    XCTAssertEqual(context.textSize, .larger)
+    XCTAssertThrowsError(try DewSettings.set("text-size", to: "huge", env: env))
+    XCTAssertFalse(DewSettings.syncs("text-size"), "this Mac's own")
     // The Dock's icon, by its id or its card's name, through the app's controller (`CommandContext.appIcon`).
     XCTAssertEqual(try DewSettings.set("app-icon", to: "Luna", env: env), "luna")
     XCTAssertEqual(context.appIcon, .luna)

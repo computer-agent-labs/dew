@@ -91,7 +91,8 @@ final class PreferencesView: NSView {
     // A cancel, as Esc is: back to the mini-window Settings was opened from (`ModalCenter.dismissCancelled`).
     close.action = { [weak env] in env?.modals.dismissCancelled() }
     addSubview(close)
-    titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+    // At the chosen text size, live (the 52 pt header keeps its height: 26 pt at Largest fits).
+    DewType.track(titleLabel, 20, weight: .semibold)
     titleLabel.textColor = .labelColor
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.setAccessibilityRole(.staticText)
@@ -785,7 +786,8 @@ final class PreferencesView: NSView {
       key.accent = accent
       addSubview(key)
       layer?.addSublayer(glyph)
-      name.font = .systemFont(ofSize: 13)
+      // Only the words grow with Text size: the list's rows keep 36 on 40 (it doesn't scroll, and 17 pt fits a row).
+      DewType.track(name, 13)
       name.stringValue = category.name
       name.lineBreakMode = .byTruncatingTail
       // The row's name, no text of its own (the row is the button).
@@ -982,8 +984,8 @@ enum GeneralPreferences {
   static let animationsLine = SettingsSearch.animationsLine
   static let missionControlLine = SettingsSearch.missionControlLine
 
-  /// Settings › Appearance (General's Look, on a page of its own): the theme, the app icon and the sidebar's side as
-  /// pictures, then motion, the top bar and Mission Control's labels, and the buttons.
+  /// Settings › Appearance (General's Look, on a page of its own): Text size, then the theme, the app icon and the
+  /// sidebar's side as pictures, then motion, the top bar and Mission Control's labels, and the buttons.
   static func appearance(env: CommandEnvironment, app: AppState) -> NSView {
     let ctx = env.context
     // `ThemePickerRow`: the setup's pictures of each look, on its example app, drawn once each and shown as stills
@@ -997,8 +999,17 @@ enum GeneralPreferences {
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     // Every window's, this Mac's only (`SidebarPlacement`): Theme's cards for the two sides.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
+    let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
       [
+        // First, on a card of its own: it shows as the page opens (Look's picture rows would push it below the fold),
+        // and a slider sits apart from Look's pictures and Window's switches. Dew's own text only; this Mac's only.
+        Settings.Group(title: SettingsSearch.appearanceTextGroup, footer: nil, rows: [
+          Settings.Row(title: "Text size", subtitle: SettingsSearch.textSizeLine,
+                       control: .slider(id: "textSize", titles: sizes.map(\.title),
+                                        selected: { sizes.firstIndex(of: ctx.textSize) ?? 1 },
+                                        pick: { k in if sizes.indices.contains(k) { ctx.textSize = sizes[k] } })),
+        ]),
         Settings.Group(title: "Look", footer: nil, rows: [
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),

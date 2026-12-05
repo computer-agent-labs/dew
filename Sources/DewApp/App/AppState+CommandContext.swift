@@ -899,6 +899,16 @@ extension AppState: CommandContext {
     }
   }
 
+  /// Every window's own text takes the new size at once (`DewType.apply`), Settings too while it's open.
+  var textSize: TextSize {
+    get { preferences.textSize }
+    set {
+      guard newValue != preferences.textSize else { return }
+      preferences.textSize = newValue
+      DewType.apply(newValue)
+    }
+  }
+
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
     set {

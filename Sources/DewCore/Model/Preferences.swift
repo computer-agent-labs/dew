@@ -237,6 +237,8 @@ public final class Preferences {
   public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
   /// Where the sidebar sits (`SidebarPlacement`): app-wide, this Mac's only (live sync doesn't carry it).
   public var sidebarPlacement: SidebarPlacement { didSet { defaults.set(sidebarPlacement.rawValue, forKey: Keys.sidebarPlacement) } }
+  /// How big Dew's own text is (`TextSize`): app-wide, this Mac's only (live sync doesn't carry it).
+  public var textSize: TextSize { didSet { defaults.set(textSize.rawValue, forKey: Keys.textSize) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// Settings › Advanced › Experimental "Play protected video with WebKit": pages on Dew's
@@ -361,6 +363,7 @@ public final class Preferences {
     }
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
+    textSize = defaults.string(forKey: Keys.textSize).flatMap(TextSize.init(rawValue:)) ?? .default
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     perPageProfiles = defaults.object(forKey: Keys.perPageProfiles) as? Bool ?? false
@@ -535,6 +538,7 @@ public final class Preferences {
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
     public static let sidebarPlacement = "sidebarPlacement"
+    public static let textSize = "textSize"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"

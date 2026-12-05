@@ -82,6 +82,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")
+    XCTAssertEqual(prefs.textSize, .default, "text at today's sizes")
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
@@ -361,6 +362,7 @@ final class PreferencesParityTests: XCTestCase {
     prefs.notificationSetting = .currentWorkspace
     prefs.preferredLanguage = "French"
     prefs.sidebarPlacement = .right
+    prefs.textSize = .larger
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
@@ -368,6 +370,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
     XCTAssertEqual(reloaded.sidebarPlacement, .right)
+    XCTAssertEqual(reloaded.textSize, .larger)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {

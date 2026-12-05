@@ -139,6 +139,11 @@ public enum DewSettings {
                keywords: "sidebar side bar left right move page list tabs vertical position layout",
                get: { $0.context.sidebarPlacement.rawValue },
                set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
+    // This Mac's only, as the sidebar's side (`syncs`: no preference behind it): screens differ.
+    DewSetting("text-size", section: "Appearance", title: "Text size", kind: .choice(TextSize.allCases.map(\.rawValue)),
+               keywords: "font text size bigger smaller larger zoom readable accessibility",
+               get: { $0.context.textSize.rawValue },
+               set: { env, value in env.context.textSize = TextSize(rawValue: value) ?? .default }),
     appIcon,
     .bool("url-in-title-bar", section: "Appearance", title: "Show the URL in the title bar", .showUrlInTitleBar),
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
@@ -519,7 +524,7 @@ public enum DewSettings {
   /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
   /// searches when the person types it, and the card shows the address it would search.
   public static let helpCardKeys: Set<String> = [
-    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar",
+    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "fit-wide-pages",
     "search-engine", "translation-language",

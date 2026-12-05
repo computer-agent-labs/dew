@@ -50,6 +50,9 @@ public enum SettingsSearch {
 
   /// Settings › Appearance's second card (motion, the top bar, Mission Control's labels), under Look, and its rows' lines.
   public static let appearanceWindowGroup = "Window"
+  /// Settings › Appearance's Text card (Text size, `TextSize`) and its row's line.
+  public static let appearanceTextGroup = "Text"
+  public static let textSizeLine = "Dew's own text. Web pages keep their own zoom."
   public static let animationsLine = "Smooth motion when the sidebar slides and pages open."
   public static let missionControlLine = "Shows Dew's icon and workspace on each one when windows aren't grouped by app."
   /// Settings › Pages & Links' apps a page's link may open without asking, and its card.
@@ -75,6 +78,8 @@ public enum SettingsSearch {
     "app-icon": Extra(group: "Look", subtitle: "Shown in the Dock while Dew is open.", keywords: "dock"),
     "animations": Extra(group: appearanceWindowGroup, subtitle: animationsLine, keywords: "motion reduce speed snappy"),
     "sidebar-position": Extra(group: "Look", keywords: "left right side"),
+    "text-size": Extra(group: appearanceTextGroup, subtitle: textSizeLine,
+                       keywords: "font bigger smaller larger zoom readable accessibility"),
     "always-show-top-bar": Extra(group: appearanceWindowGroup, subtitle: "When off, hover the top of the window to show it.", keywords: "toolbar hide"),
     "url-in-title-bar": Extra(group: appearanceWindowGroup, subtitle: "Hover it to see the full address.", keywords: "url address domain"),
     "mission-control-labels": Extra(group: appearanceWindowGroup, subtitle: missionControlLine),

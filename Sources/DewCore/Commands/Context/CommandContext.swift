@@ -301,6 +301,8 @@ public protocol CommandContext: AnyObject {
   var notificationSetting: WebNotificationSetting { get set }
   /// Where the sidebar sits in every window (`SidebarPlacement`; app-wide, this Mac's only).
   var sidebarPlacement: SidebarPlacement { get set }
+  /// How big Dew's own text is (`TextSize`; app-wide, this Mac's only). Setting it resizes open windows at once.
+  var textSize: TextSize { get set }
   /// Settings › General › Look "App icon": Dew's icon in the Dock (`AppIconController`; this Mac's own). Setting it puts
   /// the pick on the Dock at once, as a click on its card does.
   var appIcon: AppIconChoice { get set }

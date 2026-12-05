@@ -235,10 +235,11 @@ enum SettingsHairline {
 /// above and below (at least 40 pt), split by hairlines (primary 7 %, from the text edge).
 @MainActor
 enum Settings {
-  static let titleFont = NSFont.systemFont(ofSize: 13)
+  /// At the chosen text size (`DewType`): 13 pt at Default. The kit's own labels follow a change live (`DewType.track`).
+  static var titleFont: NSFont { DewType.font(13) }
   /// A row's grey line and a group's footer: 12 pt (11 read as tiny).
-  static let subtitleFont = NSFont.systemFont(ofSize: 12)
-  static let groupLabelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+  static var subtitleFont: NSFont { DewType.font(12) }
+  static var groupLabelFont: NSFont { DewType.font(12, weight: .semibold) }
   static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
   /// A group's label over its card: a step above the rows' grey lines (62 %), so the eye lands on it before the rows.
   static var groupLabelText: NSColor { NSColor.labelColor.opacity(0.8) }
@@ -263,6 +264,9 @@ enum Settings {
     /// value (kept live as it's stepped or typed), and what a new value does.
     case stepper(id: String, value: () -> Int, range: ClosedRange<Int>, step: Int, format: (Int) -> String, detail: (Int) -> String,
                  set: (Int) -> Void)
+    /// A choice on a slider that snaps to its stops (`SettingsSlider`: Text size): the stops' names, the chosen one's
+    /// index, and what a new stop does (once per stop while it's dragged).
+    case slider(id: String, titles: [String], selected: () -> Int, pick: (Int) -> Void)
   }
 
   struct Row {
@@ -363,6 +367,8 @@ enum Settings {
     case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
     case .spinner: kind = "spinner"
     case let .stepper(id, _, range, step, _, _, _): kind = "stepper:\(id):\(range):\(step)"
+    // Not its value: a new stop keeps the slider's view, so a drag goes on.
+    case let .slider(id, titles, _, _): kind = "slider:\(id):\(titles.joined(separator: ","))"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
     return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.info != nil)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
@@ -637,7 +643,7 @@ final class SettingsGroupView: NSView {
     self.changed = changed
     super.init(frame: .zero)
     wantsLayer = true
-    label.font = Settings.groupLabelFont
+    DewType.track(label, 12, weight: .semibold)
     label.stringValue = group.title ?? ""
     label.isHidden = group.title == nil
     // `.accessibilityAddTraits(.isHeader)`: VoiceOver reads it as the group's heading.
@@ -648,7 +654,7 @@ final class SettingsGroupView: NSView {
     SettingsCardLook.setUp(card: card, edge: edge)
     layer?.addSublayer(card)
     layer?.addSublayer(edge)
-    footer.font = Settings.subtitleFont
+    DewType.track(footer, 12)
     footer.isSelectable = false  // as the rows' subtitles: not selectable
     footer.stringValue = group.footer ?? ""
     footer.isHidden = group.footer == nil
@@ -756,6 +762,11 @@ final class SettingsRowView: NSView {
       let changed = self.changed
       stepper.set = { set($0); changed() }
       stepper.show(value(), range: range, step: step, format: format, detail: detail)
+    case let .slider(_, _, selected, pick):
+      guard let slider = control as? SettingsSlider else { return }
+      let changed = self.changed
+      slider.picked = { pick($0); changed() }
+      slider.show(selected(), accent: app.palette.accent)
     case .none, .link, .spinner:
       break
     }
@@ -814,10 +825,10 @@ final class SettingsRowView: NSView {
     self.changed = changed
     super.init(frame: .zero)
     wantsLayer = true
-    title.font = Settings.titleFont
+    DewType.track(title, 13)
     title.stringValue = row.title
     addSubview(title)
-    subtitle.font = Settings.subtitleFont
+    DewType.track(subtitle, 12)
     // A wrapping label is selectable by default; this one isn't (no selection, no "show menu" for VoiceOver).
     subtitle.isSelectable = false
     subtitle.stringValue = row.subtitle ?? ""
@@ -873,6 +884,10 @@ final class SettingsRowView: NSView {
       control = popup
     case let .stepper(id, value, range, step, format, detail, set):
       control = SettingsStepper(id: id, label: row.title, value: value(), range: range, step: step, format: format, detail: detail) { set($0); changed() }
+    case let .slider(id, titles, selected, pick):
+      let slider = SettingsSlider(id: id, label: row.title, titles: titles, selected: selected(), accent: app.palette.accent)
+      slider.picked = { pick($0); changed() }
+      control = slider
     case .spinner:
       let spinner = NSProgressIndicator()
       spinner.style = .spinning
@@ -884,7 +899,7 @@ final class SettingsRowView: NSView {
       let button = prominent ? SettingsMainButton() : StandardButton()
       button.radius = 6
       let label = Label(labelWithString: buttonTitle)
-      label.font = Settings.titleFont
+      DewType.track(label, 13)
       button.content.addSubview(label)
       tintButton(button, prominent: prominent)
       if row.controlDisabled {
@@ -901,14 +916,14 @@ final class SettingsRowView: NSView {
       control = button
       if let text = row.buttonValue {
         value.stringValue = text
-        value.font = Settings.titleFont
+        DewType.track(value, 13)
         value.textColor = .secondaryLabelColor
         if let id = row.buttonValueID { AccessibilityFixes.setIdentifier(id, on: value) }
         addSubview(value)
       }
     case let .link(linkValue, id, _):
       value.stringValue = linkValue ?? ""
-      value.font = Settings.titleFont
+      DewType.track(value, 13)
       value.textColor = .secondaryLabelColor
       value.isHidden = linkValue == nil
       addSubview(value)

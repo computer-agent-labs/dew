@@ -114,6 +114,7 @@ extension UIAnchors {
     "animations": SettingPlace("Animations", .appearance),
     "always-show-top-bar": SettingPlace("Always show the top bar", .appearance),
     "sidebar-position": SettingPlace("Sidebar position", .appearance),
+    "text-size": SettingPlace("Text size", .appearance),
     "url-in-title-bar": SettingPlace("Website name in the top bar", .appearance),
     "mission-control-labels": SettingPlace("Label windows in Mission Control", .appearance),
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
