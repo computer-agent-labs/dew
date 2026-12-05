@@ -1821,6 +1821,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: "Keep loaded"'s warning, its buttons one row at one width (UIKeepLoadedTests.swift)
+      addKeepLoadedTests(s)
       // MARK: "Unload after" frees a page its wait after you left it, on the real engine (UIUnloadAfterTests.swift)
       addUnloadAfterTests(s)
       // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
