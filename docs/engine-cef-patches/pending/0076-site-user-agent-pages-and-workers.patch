@@ -344,7 +344,7 @@ index 0000000..7a80d6d
 +
 +#endif  // CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 diff --git a/content/browser/preloading/prerender/prerender_navigation_throttle.cc b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
-index 562995a..9512aff 100644
+index 562995a..ed7a0a5 100644
 --- a/content/browser/preloading/prerender/prerender_navigation_throttle.cc
 +++ b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
 @@ -9,6 +9,7 @@
@@ -355,13 +355,15 @@ index 562995a..9512aff 100644
  #include "content/browser/preloading/prerender/prerender_final_status.h"
  #include "content/browser/preloading/prerender/prerender_host.h"
  #include "content/browser/preloading/prerender/prerender_host_registry.h"
-@@ -140,6 +141,16 @@ PrerenderNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
+@@ -140,6 +141,18 @@ PrerenderNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
      return CANCEL;
    }
  
 +  // Dew (patch 0076): a prerender that can't load with its site's "User agent"
 +  // choice (another choice than the page prerendering it) is dropped; opening
 +  // the page then loads it as a navigation of its own, with its site's.
++  // The status is the one Chromium gives a prerender whose user agent flag
++  // doesn't match its activation: the same mismatch, caught before any request.
 +  if (!DewPrerenderFitsSiteUserAgent(
 +          NavigationRequest::From(navigation_handle()))) {
 +    CancelPrerendering(
@@ -560,7 +562,7 @@ index 39601e4..e451afd 100644
    const WebLocalFrame* main_frame = web_view->MainFrame()->ToWebLocalFrame();
  
 diff --git a/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc b/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
-index 57c48e2..8fd0525 100644
+index 57c48e2..de311e0 100644
 --- a/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
 @@ -52,6 +52,7 @@
@@ -571,19 +573,31 @@ index 57c48e2..8fd0525 100644
  #include "third_party/blink/renderer/core/html/document_name_collection.h"
  #include "third_party/blink/renderer/core/html/html_document.h"
  #include "third_party/blink/renderer/core/html/html_iframe_element.h"
-@@ -309,6 +310,10 @@ void LocalWindowProxy::Initialize() {
+@@ -309,6 +310,9 @@ void LocalWindowProxy::Initialize() {
    }
  
    InstallConditionalFeatures();
 +  // Dew (patch 0076): no navigator.userAgentData where the user agent has no
 +  // client hints (Safari's shape), in every frame, before its scripts run.
-+  NavigatorUA::DewHideWithoutBrands(GetIsolate(), context,
-+                                    GetFrame()->DomWindow());
++  NavigatorUA::DewHideWithoutBrands(script_state_, GetFrame()->DomWindow());
  
    if (World().IsMainWorld()) {
      probe::DidCreateMainWorldContext(GetFrame());
+@@ -552,6 +556,12 @@ void LocalWindowProxy::UpdateDocument() {
+     return;
+   }
+ 
++  // Dew (patch 0076): a document committed into a window it keeps (its frame's
++  // initial empty document's, same origin: a window.open() of a same-origin
++  // page) gets the check too, before its scripts run; the context was set up
++  // under the empty document's user agent.
++  NavigatorUA::DewHideWithoutBrands(script_state_, GetFrame()->DomWindow());
++
+   if (!world_->IsMainWorld())
+     return;
+ 
 diff --git a/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc b/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
-index d499424..eaa430a 100644
+index d499424..b887874 100644
 --- a/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
 @@ -39,6 +39,7 @@
@@ -594,93 +608,97 @@ index d499424..eaa430a 100644
  #include "third_party/blink/renderer/core/inspector/worker_thread_debugger.h"
  #include "third_party/blink/renderer/core/origin_trials/origin_trial_context.h"
  #include "third_party/blink/renderer/core/workers/worker_global_scope.h"
-@@ -270,6 +271,12 @@ void WorkerOrWorkletScriptController::PrepareForEvaluation() {
+@@ -270,6 +271,9 @@ void WorkerOrWorkletScriptController::PrepareForEvaluation() {
    // and V8 can extend the context with origin trial features.
    isolate_->InstallConditionalFeatures(script_state_->GetContext());
    ExtensionsRegistry::GetInstance().InstallExtensions(script_state_);
 +  // Dew (patch 0076): a worker whose user agent has no client hints (Safari's
 +  // shape) has no navigator.userAgentData either, as its page.
-+  if (global_scope_->IsWorkerGlobalScope()) {
-+    NavigatorUA::DewHideWithoutBrands(isolate_, script_state_->GetContext(),
-+                                      global_scope_.Get());
-+  }
++  NavigatorUA::DewHideWithoutBrands(script_state_, global_scope_.Get());
  }
  
  void WorkerOrWorkletScriptController::DisableEvalInternal(
 diff --git a/third_party/blink/renderer/core/frame/navigator_ua.cc b/third_party/blink/renderer/core/frame/navigator_ua.cc
-index d334ce3..37f57b2 100644
+index d334ce3..656ef19 100644
 --- a/third_party/blink/renderer/core/frame/navigator_ua.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_ua.cc
-@@ -4,9 +4,14 @@
+@@ -4,9 +4,18 @@
  
  #include "third_party/blink/renderer/core/frame/navigator_ua.h"
  
 +#include <tuple>
 +
  #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_navigator.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_worker_navigator.h"
 +#include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/navigator_ua_data.h"
++#include "third_party/blink/renderer/platform/bindings/script_state.h"
 +#include "third_party/blink/renderer/platform/bindings/v8_binding.h"
++#include "third_party/blink/renderer/platform/bindings/v8_per_context_data.h"
  #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 +#include "v8/include/v8.h"
  
  namespace blink {
  
-@@ -36,4 +41,31 @@ NavigatorUAData* NavigatorUA::userAgentData() {
+@@ -36,4 +45,34 @@ NavigatorUAData* NavigatorUA::userAgentData() {
    return ua_data;
  }
  
 +// static
 +void NavigatorUA::DewHideWithoutBrands(
-+    v8::Isolate* isolate,
-+    v8::Local<v8::Context> context,
++    ScriptState* script_state,
 +    const ExecutionContext* execution_context) {
-+  if (!execution_context ||
++  if (!script_state || !execution_context ||
++      !(execution_context->IsWindow() ||
++        execution_context->IsWorkerGlobalScope()) ||
 +      !execution_context->GetUserAgentMetadata().brand_version_list.empty()) {
++    return;
++  }
++  v8::Isolate* isolate = script_state->GetIsolate();
++  v8::HandleScope handle_scope(isolate);
++  v8::Local<v8::Context> context = script_state->GetContext();
++  V8PerContextData* data = script_state->PerContextData();
++  if (context.IsEmpty() || !data) {
 +    return;
 +  }
 +  v8::Context::Scope context_scope(context);
 +  v8::TryCatch try_catch(isolate);
-+  v8::Local<v8::Object> global = context->Global();
-+  v8::Local<v8::Value> navigator;
-+  if (global->Get(context, V8AtomicString(isolate, "navigator"))
-+          .ToLocal(&navigator) &&
-+      navigator->IsObject()) {
-+    v8::Local<v8::Value> prototype =
-+        navigator.As<v8::Object>()->GetPrototype();
-+    if (prototype->IsObject()) {
-+      std::ignore = prototype.As<v8::Object>()->Delete(
-+          context, V8AtomicString(isolate, "userAgentData"));
-+    }
++  v8::Local<v8::Object> prototype = data->PrototypeForType(
++      execution_context->IsWindow() ? V8Navigator::GetWrapperTypeInfo()
++                                    : V8WorkerNavigator::GetWrapperTypeInfo());
++  if (!prototype.IsEmpty()) {
++    std::ignore =
++        prototype->Delete(context, V8AtomicString(isolate, "userAgentData"));
 +  }
-+  std::ignore =
-+      global->Delete(context, V8AtomicString(isolate, "NavigatorUAData"));
++  std::ignore = context->Global()->Delete(
++      context, V8AtomicString(isolate, "NavigatorUAData"));
 +}
 +
  }  // namespace blink
 diff --git a/third_party/blink/renderer/core/frame/navigator_ua.h b/third_party/blink/renderer/core/frame/navigator_ua.h
-index 604e724..701be6d 100644
+index 604e724..d43a04e 100644
 --- a/third_party/blink/renderer/core/frame/navigator_ua.h
 +++ b/third_party/blink/renderer/core/frame/navigator_ua.h
-@@ -9,6 +9,7 @@
- #include "third_party/blink/renderer/core/core_export.h"
- #include "third_party/blink/renderer/core/frame/navigator_ua_data.h"
- #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
-+#include "v8/include/v8-forward.h"
+@@ -12,10 +12,23 @@
  
  namespace blink {
  
-@@ -16,6 +17,15 @@ class CORE_EXPORT NavigatorUA {
++class ScriptState;
++
+ class CORE_EXPORT NavigatorUA {
   public:
    NavigatorUAData* userAgentData();
  
 +  // Dew (patch 0076): removes navigator.userAgentData and NavigatorUAData from
-+  // |context| when |execution_context|'s user agent comes without client hints
-+  // (no brands: an override without metadata, Dew's Safari choice), as Safari
-+  // has neither. Called as each window and worker context is set up, before
-+  // any of its scripts run.
-+  static void DewHideWithoutBrands(v8::Isolate* isolate,
-+                                   v8::Local<v8::Context> context,
++  // |script_state|'s context when |execution_context| (a window or a worker)
++  // has a user agent without client hints (no brands: an override without
++  // metadata, Dew's Safari choice), as Safari has neither. Called as each
++  // window and worker context is set up, and as a document commits into a
++  // window it keeps (an initial empty document's), before its scripts run.
++  // It reaches Navigator's prototype through the context's own data, so no
++  // page script can run.
++  static void DewHideWithoutBrands(ScriptState* script_state,
 +                                   const ExecutionContext* execution_context);
 +
   protected:

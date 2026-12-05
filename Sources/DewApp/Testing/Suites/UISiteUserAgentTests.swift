@@ -249,6 +249,21 @@ extension UISuites {
         if title == "Safari" {
           ctx.expect(!PageScripts.safariUserAgentData, "Safari: no page script installed (the engine hides userAgentData)")
         }
+        // A same-origin pop-up (a sign-in or payment window): its first page commits into the window its initial empty
+        // document had, so the engine removes userAgentData there as the document commits, not only on a new context.
+        let popupPage = try ctx.fixture("/ua-hints", ["n": "so-popup-\(title)"])
+        let samePopupProbe = """
+          (async () => { const w = window.open('\(popupPage.absoluteString)', 'ua-same-origin', 'width=400,height=300');
+            if (!w) { window.__samePopup = { none: true }; return; }
+            try { void w.document.readyState; } catch (e) {}
+            for (let i = 0; i < 100; i++) {
+              await new Promise((r) => setTimeout(r, 100));
+              try { if (w.location.href.includes('so-popup') && w.document.readyState === 'complete') break; } catch (e) {}
+            }
+            let r; try { r = { userAgent: w.navigator.userAgent, hasUserAgentData: 'userAgentData' in w.navigator,
+                              hasInterface: 'NavigatorUAData' in w }; } catch (e) { r = { error: String(e) }; }
+            w.close(); window.__samePopup = r; })(); true
+          """
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "a page")
         defer { app.actions.removeTab(tab, canUndo: false) }
         try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
@@ -256,6 +271,14 @@ extension UISuites {
         let r = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
         _ = try await browser.evaluateJavaScript(popupProbe, userGesture: true)
         let popup = try await ctx.waitForJS(browser, "window.__popup || null", timeout: 10)
+        if title == "Safari" {
+          _ = try await browser.evaluateJavaScript(samePopupProbe, userGesture: true)
+          let same = try await ctx.waitForJS(browser, "window.__samePopup || null", timeout: 20)
+          ctx.log("Safari same-origin pop-up: \(same.brief())")
+          ctx.expectEqual(same["userAgent"].string, o.userAgent, "Safari same-origin pop-up: Safari's user agent")
+          ctx.expectEqual(same["hasUserAgentData"].bool, false, "Safari same-origin pop-up: no navigator.userAgentData")
+          ctx.expectEqual(same["hasInterface"].bool, false, "Safari same-origin pop-up: no NavigatorUAData")
+        }
         ctx.log("engine path \(title): xframe \(r["xframe"].brief(900)); popup \(popup.brief())")
         let platform = title == "Mobile" ? SiteUserAgent.mobilePlatform : nil
         for (what, v) in [("page", r["main"]), ("worker", r["worker"]), ("cross-site frame", r["xframe"])] {
@@ -382,6 +405,9 @@ extension UISuites {
       let activated = try await ctx.js(browser, "(performance.getEntriesByType('navigation')[0] || {}).activationStart > 0").bool ?? false
       let first = await targetRequests().first
       ctx.log("prerender: requested before opening \(prerendered), shown from it \(activated), first request \(first?.brief(400) ?? "none")")
+      ctx.expect(prerendered, "the target was prerendered before it was opened")
+      ctx.expectEqual(first?["headers"]["purpose"].string, "prefetch;prerender", "the target's first request: a prerender's (Sec-Purpose)")
+      ctx.expect(activated, "the shown page came from the prerender (activationStart > 0)")
       ctx.expectEqual(first?["headers"]["ua"].string, edge.userAgent, "the target's first request: Edge's user agent")
       ctx.expectEqual(first?["headers"]["chUA"].string,
                       edge.metadata.map { m in m.brands.map { "\"\($0.brand)\";v=\"\($0.version)\"" }.joined(separator: ", ") },
