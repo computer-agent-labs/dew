@@ -45,8 +45,9 @@ usually within days. The product and module are still `GRDB`.
 - **SQLCipher itself** comes from `sqlcipher/SQLCipher.swift`, which the fork pins `from: "4.11.0"`. SQLite and
   SQLCipher fixes within 4.x arrive on a fresh package resolve. SQLCipher 5 changes its file defaults, so moving to it
   is a decision, not an update.
-- **Packaging:** SQLCipher is a dynamic framework that DewCore links. The app embeds it without linking it
-  (`project.yml`). Dev signing (`scripts/embed-cef.sh`) and the release checks (which count a
+- **Packaging:** SQLCipher is a dynamic framework that DewCore links. The app embeds it and links it too
+  (`project.yml`): optimized builds specialize the app's own GRDB calls into direct `sqlite3_*` calls, which need it.
+  It's the one copy DewCore loads anyway. Dev signing (`scripts/embed-cef.sh`) and the release checks (which count a
   framework as used when a framework the app links links it) both know it.
 - **`cipher_memory_security` is off,** SQLCipher's default since 4.5 (it costs a lot of speed). Keys and pages aren't
   wiped from memory after use; what's in the file is what's protected.

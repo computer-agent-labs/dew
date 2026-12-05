@@ -251,11 +251,12 @@ targets:
         link: false
       # SQLCipher, GRDB's SQLite: a dynamic framework from GRDB's package, linked by DewCore. Xcode embeds a package's
       # framework only in a target that depends on the package itself, and GRDB in the app too would be a second copy of
-      # GRDB, so the app embeds the built framework here without linking it.
+      # GRDB, so the app takes the built framework here. It links it too: at -O the app's own GRDB calls (`Int.fetchOne`
+      # and the like, in the harness's suites and the app) are specialized into direct `sqlite3_*` calls in the app's
+      # object files, and without the link those don't resolve. The same one copy DewCore already loads before main().
       - framework: SQLCipher.framework
         implicit: true
         embed: true
-        link: false
       # Sparkle: dynamic binary XCFramework linked by DewUpdates (not Dew). Embedded without linking so Dew never maps
       # Sparkle before main().
       - framework: Sparkle.framework
