@@ -114,6 +114,8 @@ public protocol CommandContext: AnyObject {
   func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?)
   func renameTab(_ tabID: UUID, title: String)
   func setTabPinned(_ tabIDs: [UUID], pinned: Bool)
+  /// "Keep loaded" on (after its warning: `BrowserActions.setKeepLoaded`) or off.
+  func setKeepLoaded(_ tabID: UUID, _ on: Bool)
   func editPinnedURL(_ tabID: UUID, urlString: String)
   func goBackToPinnedURL(_ tabIDs: [UUID])
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)

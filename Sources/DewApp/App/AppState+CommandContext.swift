@@ -350,6 +350,11 @@ extension AppState: CommandContext {
     }
   }
 
+  func setKeepLoaded(_ tabID: UUID, _ on: Bool) {
+    guard let tab = findTab(tabID) else { return }
+    actions.setKeepLoaded(on, for: tab)
+  }
+
   func editPinnedURL(_ tabID: UUID, urlString: String) {
     guard let tab = findTab(tabID), let url = URL(string: urlString) else { return }
     tab.pinnedURL = url
@@ -1412,6 +1417,8 @@ extension AppState: CommandContext {
                       isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
     snapshot.canPin = PinnedSection.canPin(tab)
+    snapshot.keepLoaded = tab.keepLoaded
+    snapshot.canKeepLoaded = BrowserActions.canKeepLoaded(tab)
     if let state = browser?.state {
       snapshot.isCapturingCamera = state.isCapturingCamera
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone

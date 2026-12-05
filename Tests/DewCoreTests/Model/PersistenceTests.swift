@@ -203,6 +203,45 @@ final class SessionStoreTests: XCTestCase {
     }
   }
 
+  /// "Keep loaded" (`v38-keep-page-loaded`) comes back after a relaunch, and off once turned off; a private workspace's
+  /// page keeps it for the session only, as its pin.
+  func testKeepLoadedComesBackAfterARelaunchExceptInAPrivateWorkspace() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let incognito = Fixture.workspace("Incognito", in: library)
+    incognito.isPrivate = true
+    library.currentWorkspace = ws
+    let kept = Fixture.tab("https://kept.com", in: ws)
+    Fixture.tab("https://plain.com", in: ws)
+    let secret = Fixture.tab("https://secret.com", in: incognito)
+    kept.keepLoaded = true
+    secret.keepLoaded = true
+    await store.waitForWrites()
+    var restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.workspace(withID: ws.id)?.tabs.map(\.keepLoaded), [true, false])
+    XCTAssertEqual(restored.workspace(withID: incognito.id)?.tabs.map(\.keepLoaded), [false], "session only")
+    kept.keepLoaded = false
+    await store.waitForWrites()
+    restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.workspace(withID: ws.id)?.tabs.map(\.keepLoaded), [false, false])
+  }
+
+  /// `v38-keep-page-loaded`: a database from before takes every page in not kept.
+  func testPagesFromBeforeKeepLoadedComeInNotKept() throws {
+    let queue = try DatabaseQueue()
+    let migrator = AppDatabase.migrator
+    try migrator.migrate(queue, upTo: "v36-snooze-column-gone")
+    try queue.write { db in
+      try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES ('w', 'W', 0, '2026-01-01')")
+      try db.execute(sql: """
+        INSERT INTO tab (id, workspaceId, sortKey, url, displayInSideView, pinned, collapseChildren, createdAt)
+          VALUES ('p', 'w', 0, 'https://plan.example', 0, 0, 0, '2026-01-01')
+        """)
+    }
+    try migrator.migrate(queue)
+    try queue.read { db in XCTAssertEqual(try TabRecord.fetchOne(db, key: "p")?.keepLoaded, false) }
+  }
+
   /// A visit's name is saved as one (`v17-tab-title-from-visit`): a relaunch on its page shows it, a relaunch on another
   /// page doesn't (a favorite's too); a name the person gave shows on any page.
   func testAVisitsNameShowsAfterARelaunchOnlyOnItsPage() async throws {

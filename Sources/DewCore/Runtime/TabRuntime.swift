@@ -2124,7 +2124,8 @@ public final class TabRuntime {
                                hasEdits: typedTabs.contains(tab.id), inFullscreenWindow: tab.liveState.inFullscreenWindow,
                                isNextUp: loadsPageAfterClosing && nextUpTabIDs.contains(tab.id),
                                // Not for a card closed with its ✕: nothing is left to play it again from.
-                               pausedMediaSince: tab.liveState.mediaSession == nil || tab.liveState.mediaDismissed ? nil : tab.liveState.mediaPausedAt)
+                               pausedMediaSince: tab.liveState.mediaSession == nil || tab.liveState.mediaDismissed ? nil : tab.liveState.mediaPausedAt,
+                               keepLoaded: tab.keepLoaded)
   }
 
   // MARK: The page after the one on screen
@@ -2457,7 +2458,8 @@ public final class TabRuntime {
               !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded else { continue }
         if let reason = SuspensionPolicy.closedWindowKeepReason(candidate(for: tab)) {
           pass.kept[reason, default: 0] += 1
-          kept = true
+          // A page kept loaded by the person stays until it's unmarked: nothing to look at again a grace period later.
+          if reason != .keepLoaded { kept = true }
           continue
         }
         free(tab, orClose: true)
@@ -2535,7 +2537,7 @@ public final class TabRuntime {
     let now = Date()
     return browsers.keys.compactMap(findTab).compactMap { tab -> PressureRelief.Page? in
       guard !tab.isFavorite, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
-            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { return nil }
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab), level: level) == nil else { return nil }
       if level != .critical, now.timeIntervalSince(hiddenSince[tab.id] ?? now) < pressureMinimumHidden { return nil }
       let own = (pids[tab.id] ?? []).filter { users[$0] == 1 && renderers[$0] != nil }
       return PressureRelief.Page(id: tab.id, reclaimableBytes: own.reduce(0) { $0 + (renderers[$1] ?? 0) }, ownRenderers: own.count,
@@ -2579,7 +2581,7 @@ public final class TabRuntime {
     for id in PressureRelief.pagesToFree(pages, excessBytes: excess) {
       // Checked again after the previous page's turn: shown, a favorite, deleted, kept for a reason, or shown moments ago.
       guard let tab = findTab(id), browsers[id] != nil, !tab.isFavorite, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
-            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil,
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab), level: level) == nil,
             level == .critical || Date().timeIntervalSince(hiddenSince[id] ?? Date()) >= pressureMinimumHidden else { continue }
       free(tab, orClose: true)
       result.freed.append(id)
@@ -5460,11 +5462,14 @@ public enum SuspensionPolicy {
     public var inFullscreenWindow: Bool
     /// Marking a shown page as done would show it next (`TabRuntime.nextUpTabIDs`): it stays loaded for that.
     public var isNextUp: Bool
+    /// The person chose "Keep loaded" (`BrowserTab.keepLoaded`).
+    public var keepLoaded: Bool
     public init(id: UUID, lastAccessed: Date?, isVisible: Bool, leftAt: Date? = nil, isPlayingAudio: Bool = false,
                 inMiniWindow: Bool = false, isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false,
                 hasPopup: Bool = false, hasHistory: Bool = false, keepsHistoryWhenFreed: Bool = false,
                 isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
-                hasEdits: Bool = false, inFullscreenWindow: Bool = false, isNextUp: Bool = false, pausedMediaSince: Date? = nil) {
+                hasEdits: Bool = false, inFullscreenWindow: Bool = false, isNextUp: Bool = false, pausedMediaSince: Date? = nil,
+                keepLoaded: Bool = false) {
       self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.leftAt = leftAt
       self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
@@ -5474,6 +5479,7 @@ public enum SuspensionPolicy {
       self.hasEdits = hasEdits; self.inFullscreenWindow = inFullscreenWindow
       self.isNextUp = isNextUp
       self.pausedMediaSince = pausedMediaSince
+      self.keepLoaded = keepLoaded
     }
   }
 
@@ -5494,12 +5500,15 @@ public enum SuspensionPolicy {
     case popup
     /// A download it started is running.
     case download
+    /// The person chose "Keep loaded" (`BrowserTab.keepLoaded`): kept by every pass but macOS's critical memory
+    /// (`pressureKeepReason(_:level:)`). Never looked at again by a closed window's pass: it stays until it's unmarked.
+    case keepLoaded
   }
 
-  /// A closed window's page stays loaded only for what the user still sees, or would lose: not for
+  /// A closed window's page stays loaded only for what the user still sees, or would lose, or chose to keep: not for
   /// sound it plays (it stops with its window), not for being recent, not for its back/forward history
   /// (it reloads at its URL), and not for its site being allowed to notify (its notifications come again once the page
-  /// is open).
+  /// is open). "Keep loaded" comes last: a reason that ends (a call, a download) shows first, as the pressure pass reads it.
   public static func closedWindowKeepReason(_ c: Candidate) -> KeepReason? {
     if c.isVisible || c.inMiniWindow || c.inFullscreenWindow { return .shown }
     if c.isInPictureInPicture { return .pictureInPicture }
@@ -5507,13 +5516,18 @@ public enum SuspensionPolicy {
     if c.hasEdits { return .edits }
     if c.hasPopup { return .popup }
     if c.hasActiveDownload { return .download }
+    if c.keepLoaded { return .keepLoaded }
     return nil
   }
 
   /// A hidden page stays loaded under memory pressure for a closed window's reasons and for sound it plays (a page of an
-  /// open window the user is listening to).
-  public static func pressureKeepReason(_ c: Candidate) -> KeepReason? {
-    closedWindowKeepReason(c) ?? (c.isPlayingAudio ? .audible : nil)
+  /// open window the user is listening to). At `.critical`, "Keep loaded" alone keeps nothing: one reload beats macOS
+  /// ending Dew (the mark stays for when it's next shown).
+  public static func pressureKeepReason(_ c: Candidate, level: PressureRelief.Level) -> KeepReason? {
+    let reason = closedWindowKeepReason(c)
+    if let reason, reason != .keepLoaded { return reason }
+    if c.isPlayingAudio { return .audible }
+    return reason == .keepLoaded && level != .critical ? .keepLoaded : nil
   }
 
   /// "Unload after"'s default (`PageUnloadDelay.standard`): the wait when nothing else is passed.
@@ -5561,9 +5575,9 @@ public enum SuspensionPolicy {
     return Set(ranked.prefix(keepRecent).map(\.id))
   }
 
-  /// Nothing keeps the page loaded but its wait: hidden, silent, not capturing, not typed into…
+  /// Nothing keeps the page loaded but its wait: hidden, silent, not capturing, not typed into, not kept by the person…
   private static func mayFree(_ c: Candidate, now: Date) -> Bool {
-    guard !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
+    guard !c.keepLoaded, !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
     // Closing the page on screen shows it next: loaded ahead for that (`TabRuntime.loadPageAfterClosing`).
     guard !c.isNextUp else { return false }
     // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of that

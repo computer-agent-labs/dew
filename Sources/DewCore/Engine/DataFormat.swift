@@ -66,6 +66,8 @@ public enum DataFormat {
     "app:v33-dew-agent-continuation", "app:v34-page-profile",
     // Drops `tab.snoozeDate`, which no build on format 1 reads or writes.
     "app:v36-snooze-column-gone",
+    // Adds `tab.keepLoaded` (not null, false by default), which an older build never reads.
+    "app:v38-keep-page-loaded",
     "hindsight:v1",
   ]
 

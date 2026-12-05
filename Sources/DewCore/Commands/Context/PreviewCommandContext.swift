@@ -229,6 +229,10 @@ public final class PreviewCommandContext: CommandContext {
     pagesActedOn += tabIDs
     record("setTabLocked(\(tabIDs.count),\(pinned))")
   }
+  public func setKeepLoaded(_ tabID: UUID, _ on: Bool) {
+    if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].keepLoaded = on }
+    record("setKeepLoaded(\(tabID),\(on))")
+  }
   public func editPinnedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
   public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs))") }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {

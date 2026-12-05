@@ -528,6 +528,11 @@ public struct AppDatabase: Sendable {
         }
       }
     }
+    // "Keep loaded" (`BrowserTab.keepLoaded`): this Mac's only, never synced. Every page comes in not kept.
+    m.registerMigration("v38-keep-page-loaded", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "tab").contains(where: { $0.name == "keepLoaded" }) else { return }
+      try db.alter(table: "tab") { t in t.add(column: "keepLoaded", .boolean).notNull().defaults(to: false) }
+    }
     return m
   }
 

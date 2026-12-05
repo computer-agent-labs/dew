@@ -32,6 +32,19 @@ extension Commands {
         }
       },
 
+      // The page in focus (a Side Page, a mini-window's), never a selection: each page kept loaded is its own choice,
+      // after its own warning.
+      CommandDefinition(.toggleKeepPageLoaded, row: { env in
+        let tab = env.context.activeTabID.flatMap { env.context.tab($0) }
+        let kept = tab?.keepLoaded == true
+        return CommandRow(title: kept ? "Allow page to unload" : "Keep page loaded", subtitle: tab?.commandSubtitle,
+                          icon: .symbol(kept ? "moon.zzz" : "infinity"), disabled: tab == nil || !(kept || tab?.canKeepLoaded == true),
+                          category: .customization, keywords: "keep loaded unload suspend sleep free memory awake", priority: .low)
+      }) { inv in
+        guard let id = inv.tabID(.activeTab), let tab = inv.context.tab(id) else { return }
+        inv.context.setKeepLoaded(id, !tab.keepLoaded)
+      },
+
       CommandDefinition(.renameMainPage, row: { env in
         CommandRow(title: "Rename page", icon: .symbol("highlighter"), disabled: env.context.primaryTabID == nil, category: .customization,
                    keywords: "edit modify tab", priority: .high)

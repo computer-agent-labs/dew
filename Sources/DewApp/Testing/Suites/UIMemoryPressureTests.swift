@@ -150,7 +150,7 @@ enum MemoryPressureE2E {
     ctx.metric("pressure.critical_own_renderers", Double(critical.renderers), unit: "count")
     ctx.expect(shown.isLoaded && typed.isLoaded, "critical: the shown and the typed-in page stay")
     let remaining = hidden.filter(\.isLoaded)
-    let reasons = Dictionary(uniqueKeysWithValues: runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.pressureKeepReason($0)) })
+    let reasons = Dictionary(uniqueKeysWithValues: runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.pressureKeepReason($0, level: .critical)) })
     ctx.expect(remaining.allSatisfy { reasons[$0.id].flatMap { $0 } != nil }, "critical: every hidden page is freed but those kept for a reason",
                "\(remaining.count) left")
     await ctx.sleep(15)

@@ -34,6 +34,9 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var isPinned: Bool
   /// It may be pinned (`PinnedSection.canPin`): not a page in the Side section (Agents aside).
   public var canPin = true
+  /// "Keep loaded" (`BrowserTab.keepLoaded`), and whether it's offered (`BrowserActions.canKeepLoaded`).
+  public var keepLoaded = false
+  public var canKeepLoaded = false
   public var pinnedURL: URL?
   /// Current URL differs from the pinned URL (fragment-only differences don't count).
   public var canGoBackToPinnedURL: Bool

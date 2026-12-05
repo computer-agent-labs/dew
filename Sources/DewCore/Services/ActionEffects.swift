@@ -62,10 +62,16 @@ public struct ConfirmationRequest: Sendable {
   }
   /// Dropped without a button (Esc, a click beside it, the window closing): what that answers. Nil answers nothing.
   public var onDismiss: (@MainActor @Sendable () -> Void)?
+  /// Only the person says yes, in Dew: `dew dialog` (an agent, a script) may turn it down but never press its other
+  /// buttons ("Keep loaded": a choice about this Mac's memory).
+  public var personOnly: Bool
+  /// Its two buttons share the row equally, the main one on the right (design rule K3); off, as before, they sit at
+  /// their own widths.
+  public var buttonsShareRow: Bool
   public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button],
-              onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
+              personOnly: Bool = false, buttonsShareRow: Bool = false, onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
     self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.items = items; self.buttons = buttons
-    self.onDismiss = onDismiss
+    self.personOnly = personOnly; self.buttonsShareRow = buttonsShareRow; self.onDismiss = onDismiss
   }
 }
 
@@ -224,6 +230,9 @@ public final class NoEffects: ActionEffects {
 public final class RecordingEffects: ActionEffects {
   public private(set) var toasts: [ActionToast] = []
   public private(set) var confirmations: [ConfirmationRequest] = []
+  /// How many times a modal was dismissed (a confirmation's button closing it).
+  public private(set) var dismissedModals = 0
+  public func dismissModal() { dismissedModals += 1 }
   public private(set) var undoStack: [(title: String, stack: Bool, undo: @MainActor () -> Void)] = []
   /// Each registered step's scope, by its place in `undoStack`.
   public private(set) var undoScopes: [UndoScope] = []

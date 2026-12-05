@@ -68,6 +68,8 @@ public extension CommandID {
   static let pinMainPage: CommandID = "pinMainPage"
   static let unpinMainPage: CommandID = "unpinMainPage"
   static let togglePinPage: CommandID = "togglePinPage"
+  /// "Keep page loaded" / "Allow page to unload" (`BrowserTab.keepLoaded`): on after its warning, off at once.
+  static let toggleKeepPageLoaded: CommandID = "toggleKeepPageLoaded"
   static let pinSidePage: CommandID = "pinSidePage"
   static let unpinSidePage: CommandID = "unpinSidePage"
   static let editButtons: CommandID = "editButtons"

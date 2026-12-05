@@ -115,6 +115,10 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     }
   }
   public var collapseChildren: Bool = false { didSet { if oldValue != collapseChildren { touch() } } }
+  /// "Keep loaded" (the page's menu, after a warning: `BrowserActions.setKeepLoaded`): Dew's automatic passes don't free
+  /// it (`SuspensionPolicy.KeepReason.keepLoaded`), except when macOS says memory is critical. This Mac's only: saved
+  /// (`v38-keep-page-loaded`), never synced; a private workspace's page keeps it for the session only, as its pin.
+  public var keepLoaded: Bool = false { didSet { if oldValue != keepLoaded { touch() } } }
   /// A side page attached to a main page: that main
   /// page's id. Opening the main page brings this page beside it (`BrowserActions.followPair`). Only a side page carries
   /// it; a main page has at most one attached (`Workspace.attachedSide(of:)`). An id that names no main page of its

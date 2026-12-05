@@ -150,7 +150,7 @@ table sqlite_sequence on sqlite_sequence
 CREATE TABLE sqlite_sequence(name,seq)
 
 table tab on tab
-CREATE TABLE "tab" ("id" TEXT PRIMARY KEY NOT NULL, "workspaceId" TEXT NOT NULL REFERENCES "workspace"("id") ON DELETE CASCADE, "sortKey" DOUBLE NOT NULL, "parentId" TEXT, "url" TEXT, "title" TEXT, "overriddenTitle" TEXT, "faviconURL" TEXT, "displayInSideView" BOOLEAN NOT NULL DEFAULT 0, "pinned" BOOLEAN NOT NULL DEFAULT 0, "pinnedURL" TEXT, "collapseChildren" BOOLEAN NOT NULL DEFAULT 0, "lastAccessed" DATETIME, "createdAt" DATETIME NOT NULL, "dewAgentReport" TEXT, "folderId" TEXT, "dividerId" TEXT, "overriddenTitleAddress" TEXT, "overriddenTitleFromVisit" BOOLEAN NOT NULL DEFAULT 0, "attachedTo" TEXT, "profileId" TEXT)
+CREATE TABLE "tab" ("id" TEXT PRIMARY KEY NOT NULL, "workspaceId" TEXT NOT NULL REFERENCES "workspace"("id") ON DELETE CASCADE, "sortKey" DOUBLE NOT NULL, "parentId" TEXT, "url" TEXT, "title" TEXT, "overriddenTitle" TEXT, "faviconURL" TEXT, "displayInSideView" BOOLEAN NOT NULL DEFAULT 0, "pinned" BOOLEAN NOT NULL DEFAULT 0, "pinnedURL" TEXT, "collapseChildren" BOOLEAN NOT NULL DEFAULT 0, "lastAccessed" DATETIME, "createdAt" DATETIME NOT NULL, "dewAgentReport" TEXT, "folderId" TEXT, "dividerId" TEXT, "overriddenTitleAddress" TEXT, "overriddenTitleFromVisit" BOOLEAN NOT NULL DEFAULT 0, "attachedTo" TEXT, "profileId" TEXT, "keepLoaded" BOOLEAN NOT NULL DEFAULT 0)
 
 table tag on tag
 CREATE TABLE "tag" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "color" TEXT NOT NULL, "sortKey" DOUBLE NOT NULL DEFAULT 0)

@@ -102,6 +102,8 @@ extension BrowserActions {
     if tab.parent != nil { tab.parent = nil }
     tab.collapseChildren = false
     tab.displayInSideView = false
+    // A favorite is never freed anyway, and its row keeps no mark: unfavorited, it unloads as any page until kept again.
+    tab.keepLoaded = false
     // Back at its first page goes nowhere (it would mark the favorite as done and go to the page that opened it).
     tab.liveState.opener = nil
     workspace.selectionRemove(tab)

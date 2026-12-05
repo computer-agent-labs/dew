@@ -122,6 +122,9 @@ final class PromptCard: NSView {
   private let fillsWidth: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two buttons).
   private let sideBySide: Bool
+  /// Two buttons that share the row equally, the main one on the right (design rules K3, K8's opt-in row), rather than
+  /// the leading card's row at their own widths (`ModalButtonRow`).
+  private let shareRow: Bool
 
   convenience init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
                    contentSpacing: CGFloat? = nil, width: CGFloat = PromptCard.width, keysOnly: [Button] = [], identifier: String) {
@@ -134,14 +137,16 @@ final class PromptCard: NSView {
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, keysOnly: [Button] = [],
+       keyRowAlways: Bool = true,
        textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
     self.app = app
     cardWidth = width
     widenedWidth = width
     self.fillsWidth = fillsWidth
-    sideBySide = buttonsSideBySide && buttons.count == 2
+    shareRow = buttonsShareRow && buttons.count == 2
+    sideBySide = (buttonsSideBySide || buttonsShareRow) && buttons.count == 2
     glass = PanelGlass(app: app)
     self.content = content
     self.contentSpacing = contentSpacing
@@ -243,10 +248,12 @@ final class PromptCard: NSView {
       addSubview(button)
       return button
     }
-    // A skinny card widens to hold its buttons' row (`ModalButtonRow`).
+    // A skinny card widens to hold its buttons' row (`ModalButtonRow`), or a shared row at one width: measured by
+    // `idealWidth` there, as `naturalWidth` puts a button's title in a row's place (15 pt in) where a shared row centres it.
     if !fillsWidth, self.buttons.count >= 2 {
-      let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
-                                        cancels: specs.prefix(self.buttons.count).map(\.isCancel))
+      let row = shareRow ? (self.buttons.map(\.idealWidth).max() ?? 0) * 2 + 8
+        : ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
+                                  cancels: specs.prefix(self.buttons.count).map(\.isCancel))
       cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
@@ -552,7 +559,8 @@ final class PromptCard: NSView {
     // Stacked, the next-to-last of three or more takes 7 pt more under it unless it's a cancel (`ModalDialogView`'s
     // `.padding(.bottom, 7)`, as `layout()` places them): measured without it, Your new setup's card was 7 pt short.
     let lastGap: CGFloat = buttons.count > 2 && specs[buttons.count - 2].role != .cancelAction ? 7 : 0
-    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : rowFrames(inner: inner, y: 0) != nil || buttonRow(inner).row ? h
+    // As `layout()` places them: a shared row (`shareRow`) never takes `ModalButtonRow`'s frames.
+    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : (!shareRow && rowFrames(inner: inner, y: 0) != nil) || buttonRow(inner).row ? h
       : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
     return (iconSize, title.isHidden ? 0 : Self.wrappedHeight(title), text.isHidden ? 0 : Self.wrappedHeight(text),
             contentHeight, buttonsHeight)
@@ -651,6 +659,8 @@ final class PromptCard: NSView {
     guard sideBySide else { return (false, true) }
     let widest = buttons.map(\.idealWidth).max() ?? 0
     if widest * 2 + 8 <= inner { return (true, true) }
+    // A shared row stays one row (design rule K3: never stacked): its key caps make the room.
+    if shareRow { return (true, false) }
     return (false, widest <= inner)
   }
 
@@ -814,7 +824,7 @@ final class PromptCard: NSView {
     }
     if !buttons.isEmpty {
       y += 20
-      if let frames = rowFrames(inner: inner, y: y) {
+      if !shareRow, let frames = rowFrames(inner: inner, y: y) {
         for (button, frame) in zip(buttons, frames) { button.frame = frame }
         return
       }
@@ -1203,8 +1213,9 @@ enum PromptCards {
                               content: ConfirmationItems(items: shown.items, more: shown.more), contentSpacing: 12,
                               identifier: "modal.confirmation")
       }
-      return PromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
-                            text: request.message.isEmpty ? nil : request.message, buttons: buttons, identifier: "modal.confirmation")
+      return PromptCard(app: app, title: request.title, iconSpec: .symbol(request.icon), iconFlipped: request.flipsIcon,
+                            text: request.message.isEmpty ? nil : request.message, buttons: buttons,
+                            buttonsShareRow: request.buttonsShareRow, identifier: "modal.confirmation")
     case .jsDialog(let request, let tabTitle):
       // prompt()'s field (`contentSpaciousTextField(inModal: true)`: plain, 10 × 8 pt in on the panel colour raised a step
       // at 70 %, r7), seeded with the page's default; it takes the keys, not the page under the card.

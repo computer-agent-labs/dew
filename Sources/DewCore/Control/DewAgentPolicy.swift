@@ -20,7 +20,7 @@ public enum DewAgentPolicy {
     .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
     .toggleRecordingForAssistant, .pasteAndMatchStyle, .pasteLinkAsNewPage, .importUnpackedExtension,
-    .turnOffAllTweaks, .hideOnPage, .setUpWithDew, .putBackSetup, .recoveryCode,
+    .turnOffAllTweaks, .hideOnPage, .setUpWithDew, .putBackSetup, .recoveryCode, .toggleKeepPageLoaded,
   ]
 
   /// Of those, what an outside agent can't run with Full access either (`run`, `press`, through `dew mcp` or from its own

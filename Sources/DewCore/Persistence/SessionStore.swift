@@ -598,7 +598,7 @@ public final class SessionStore {
 
   /// An incognito workspace's page keeps only what reopens it in place: its address, its title (and
   /// the name it was given), its position (order, parent, side, collapsed) and its own profile, kept for when it isn't
-  /// incognito any more as its workspace's is. No icon, lock, sender, times or
+  /// incognito any more as its workspace's is. No icon, lock, "Keep loaded", sender, times or
   /// Dew Agent report; its back/forward list, cookies and site data are never on disk.
   static func record(for tab: BrowserTab, in ws: Workspace) -> TabRecord {
     guard !ws.isPrivate else {
@@ -617,7 +617,7 @@ public final class SessionStore {
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
                      overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
-                     attachedTo: tab.attachedToID?.uuidString, profileId: tab.profileID?.uuidString)
+                     attachedTo: tab.attachedToID?.uuidString, profileId: tab.profileID?.uuidString, keepLoaded: tab.keepLoaded)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -742,6 +742,8 @@ public final class SessionStore {
       var attachedTo: UUID?
       /// `BrowserTab.profileID` (`v34-page-profile`).
       var profileID: UUID?
+      /// `BrowserTab.keepLoaded` (`v38-keep-page-loaded`).
+      var keepLoaded: Bool
       var lastAccessed: Date?
       var createdAt: Date
       var dewAgentReport: String?
@@ -877,7 +879,7 @@ public final class SessionStore {
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
             pinned: tr.pinned, pinnedURL: tr.pinnedURL.flatMap(URL.init(string:)),
             collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
-            profileID: tr.profileId.flatMap(UUID.init(uuidString:)),
+            profileID: tr.profileId.flatMap(UUID.init(uuidString:)), keepLoaded: tr.keepLoaded,
             lastAccessed: tr.lastAccessed,
             createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
         }
@@ -1036,6 +1038,7 @@ public final class SessionStore {
           if tr.collapseChildren { tab.collapseChildren = true }
           if let attachedTo = tr.attachedTo { tab.attachedToID = attachedTo }
           if let profileID = tr.profileID { tab.profileID = profileID }
+          if tr.keepLoaded { tab.keepLoaded = true }
           if let lastAccessed = tr.lastAccessed { tab.lastAccessed = lastAccessed }
           if let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
           if let membership = tr.membership { tab.setMembership(membership) }

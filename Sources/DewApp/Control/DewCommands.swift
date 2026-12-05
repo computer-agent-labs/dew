@@ -617,6 +617,7 @@ final class DewCommands {
     if t.isPinned { flags.append("pinned") }
     if t.isPlayingAudio { flags.append(t.isAudioMuted ? "muted" : "audio") }
     if t.isPoppedOut { flags.append("mini-window") }
+    if t.keepLoaded { flags.append("keep-loaded") }
     let tab = app.library.tab(withID: t.id)
     let loading: Bool
     if case .loading = tab?.liveState.loadState { loading = true } else { loading = false }
@@ -632,6 +633,8 @@ final class DewCommands {
       "loading": loading,
       // The folder it shows in (a subpage: its parent's), by id as its row's `folderRow.<id>`.
       "folder": orNull(tab.flatMap { FolderLayout.folder(of: $0) }?.id.uuidString),
+      // "Keep loaded": Dew's automatic passes don't free it (read only here; the person sets it in Dew).
+      "keepLoaded": t.keepLoaded,
     ]
     if let number { data["number"] = number }
     return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),
@@ -1922,6 +1925,7 @@ extension DewCommands {
       let advice = top.isPermissionPrompt ? "\n" + DewPermissionPrompts.note(wants: top.promptWants ?? "", tab: asker) : ""
       return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
+      if case .confirmation(let request) = top, request.personOnly { throw Self.personOnlyConfirmation(name) }
       try await requireAgentAccess(toQuestion: top, in: modals)
       modals = try current()
       modals.remove(id: top.id)
@@ -1952,6 +1956,7 @@ extension DewCommands {
       guard let button = request.buttons.first(where: { $0.title.lowercased() == title.lowercased() }) else {
         throw Failure("its buttons are \(request.buttons.map(\.title).joined(separator: ", "))")
       }
+      if request.personOnly, button.style != .cancel { throw Self.personOnlyConfirmation(name) }
       modals = try current()
       modals.remove(id: top.id)
       button.action()
@@ -1984,5 +1989,13 @@ extension DewCommands {
     }
     let items = try overlayDescriptions(app)
     return Output(items.isEmpty ? "nothing is open" : items.joined(separator: "\n"), data: ["open": items])
+  }
+}
+
+extension DewCommands {
+  /// A confirmation only the person says yes to (`ConfirmationRequest.personOnly`): turned down from here, never accepted.
+  static func personOnlyConfirmation(_ name: String) -> Failure {
+    Failure("only the person can say yes to this (\(name)), in Dew: ask them to; dew dialog dismiss turns it down",
+            code: DewPermissionPrompts.personOnlyCode)
   }
 }

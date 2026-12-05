@@ -170,7 +170,7 @@ final class TabRuntimeMediaSessionTests: XCTestCase {
     XCTAssertTrue(suspended.contains(longPaused.id))
     // Only automatic suspension waits for it: a closed window's page and memory pressure don't.
     XCTAssertNil(SuspensionPolicy.closedWindowKeepReason(justPaused))
-    XCTAssertNil(SuspensionPolicy.pressureKeepReason(justPaused))
+    XCTAssertNil(SuspensionPolicy.pressureKeepReason(justPaused, level: .warning))
   }
 
   func testThePausedPagesCandidateSaysSinceWhen() throws {

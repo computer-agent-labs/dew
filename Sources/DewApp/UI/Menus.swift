@@ -201,6 +201,12 @@ enum TabRowMenu {
     items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: isSelectMode || tab.liveState.hasBrowser) {
       for t in selectionOrTab { app.effects.unload(t) }
     })
+    // One page at a time, after its warning (`BrowserActions.setKeepLoaded`); off at once.
+    if !isSelectMode, tab.keepLoaded || BrowserActions.canKeepLoaded(tab) {
+      items.append(.button(tab.keepLoaded ? "Allow unloading" : "Keep loaded", systemImage: tab.keepLoaded ? "moon.zzz" : "infinity") {
+        app.actions.setKeepLoaded(!tab.keepLoaded, for: tab)
+      })
+    }
     items.append(.divider)
     // Nothing is pinned in Quick, nor in the Side section (`PinnedSection.canPin`): no Pin there.
     if workspace?.isQuick != true {

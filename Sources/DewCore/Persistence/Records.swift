@@ -95,6 +95,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var attachedTo: String? = nil
   /// `BrowserTab.profileID` (`v34-page-profile`).
   public var profileId: String? = nil
+  /// `BrowserTab.keepLoaded` (`v38-keep-page-loaded`).
+  public var keepLoaded: Bool = false
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).

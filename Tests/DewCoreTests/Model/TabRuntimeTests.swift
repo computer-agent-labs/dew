@@ -2141,6 +2141,30 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(suspended.contains(candidates[11].id), "not among the 10 most recent")
     XCTAssertFalse(suspended.contains(candidates[12].id), "audio exempt")
     XCTAssertFalse(suspended.contains(candidates[13].id), "mini-window exempt")
+
+    // "Keep loaded": kept past the wait and outside the 10 most recent, yet it takes one of the 10 (it uses memory).
+    var keptOld = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-13 * 3600), isVisible: false)
+    keptOld.keepLoaded = true
+    var keptRecent = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(30), isVisible: false)
+    keptRecent.keepLoaded = true
+    let withKept = Set(SuspensionPolicy.tabsToSuspend(candidates + [old, keptOld, keptRecent], now: now))
+    XCTAssertFalse(withKept.contains(keptOld.id), "kept loaded: idle > 12 h and not among the 10 most recent, it stays")
+    XCTAssertFalse(withKept.contains(keptRecent.id))
+    XCTAssertTrue(withKept.contains(candidates[9].id), "the kept page took one of the 10 most recent")
+    XCTAssertNil(SuspensionPolicy.nextDeadline([keptOld, keptRecent], now: now), "nothing waits to free a kept page")
+    XCTAssertEqual(SuspensionPolicy.closedWindowKeepReason(keptOld), .keepLoaded)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptOld, level: .budget), .keepLoaded)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptOld, level: .warning), .keepLoaded)
+    XCTAssertNil(SuspensionPolicy.pressureKeepReason(keptOld, level: .critical), "macOS's critical memory frees it")
+    // A reason that ends comes first, and holds at critical: a call, sound.
+    var keptOnCall = keptOld
+    keptOnCall.isCapturingMedia = true
+    XCTAssertEqual(SuspensionPolicy.closedWindowKeepReason(keptOnCall), .capturing)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptOnCall, level: .critical), .capturing)
+    var keptPlaying = keptOld
+    keptPlaying.isPlayingAudio = true
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptPlaying, level: .warning), .audible)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptPlaying, level: .critical), .audible)
   }
 
   /// "Unload after" counts from when the page was left, not from its last use: read for 10 minutes and left 5 s ago, a
@@ -2198,9 +2222,11 @@ final class TabRuntimeTests: XCTestCase {
     let filled = openTab("https://login.test/")
     mock(filled).simulateEditableFocus(true)
     runtime.notePageFilled(tabID: filled.id)   // a saved login filled by Dew: its script's input events aren't trusted
+    let kept = openTab("https://kept.test/")
+    kept.keepLoaded = true
     let shown = openTab("https://shown.test/")
-    for page in [read, focused, typed, filled] { page.lastAccessed = Date().addingTimeInterval(-600); runtime.forgetWhenShown(page) }
-    runtime.setVisibleTabs([read, focused, typed, filled])
+    for page in [read, focused, typed, filled, kept] { page.lastAccessed = Date().addingTimeInterval(-600); runtime.forgetWhenShown(page) }
+    runtime.setVisibleTabs([read, focused, typed, filled, kept])
     runtime.setVisibleTabs([shown])
     let left = Date()
     let due = try? XCTUnwrap(runtime.nextSuspensionDeadline())
@@ -2213,6 +2239,8 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(focused.liveState.isDiscarded, "a field only focused doesn't keep the page")
     XCTAssertFalse(typed.liveState.isDiscarded, "typed into: kept")
     XCTAssertFalse(filled.liveState.isDiscarded, "filled by Dew: kept as typed into")
+    XCTAssertFalse(kept.liveState.isDiscarded, "kept loaded: stays past its wait")
+    XCTAssertNotNil(runtime.browser(for: kept))
     XCTAssertNotNil(runtime.browser(for: shown))
     actions.preferences.enableAutomaticPageSuspension = false
     XCTAssertNil(runtime.nextSuspensionDeadline(), "off: no deadline")
@@ -2502,6 +2530,19 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.browser(for: tabs[1])?.state.url, URL(string: "https://b.test/two")!)
   }
 
+  /// A closed window's kept page stays, and the workspace is done: nothing looks at it again every grace period.
+  func testAClosedWindowLeavesAKeptLoadedPageAndIsDone() async {
+    let (closed, tabs) = closedWindowWorkspace(["https://a.test/", "https://kept.test/", "https://c.test/"])
+    tabs[1].keepLoaded = true
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNil(runtime.browser(for: tabs[0]))
+    XCTAssertNotNil(runtime.browser(for: tabs[1]), "kept loaded")
+    XCTAssertNil(runtime.browser(for: tabs[2]))
+    XCTAssertEqual(runtime.lastClosedWindowRelease.kept, [.keepLoaded: 1])
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty, "done: a kept page isn't looked at again")
+  }
+
   func testClosedWindowKeepsWhatTheUserSeesOrWouldLoseNotItsSound() async {
     let (closed, tabs) = closedWindowWorkspace([
       "https://shown.test/", "https://mini.test/", "https://fullscreen.test/video", "https://pip.test/video",
@@ -2764,7 +2805,7 @@ final class TabRuntimeTests: XCTestCase {
                                             hasEdits: true)
     XCTAssertTrue(SuspensionPolicy.tabsToSuspend([edited], now: now).isEmpty)
     XCTAssertEqual(SuspensionPolicy.closedWindowKeepReason(edited), .edits)
-    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(edited), .edits)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(edited, level: .warning), .edits)
   }
 
   func testAPageWithAChangedCheckboxAndHistoryStaysThroughEveryPass() async {
@@ -3396,6 +3437,37 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(warning.freed.isEmpty, "hidden for less than a minute")
     let critical = await runtime.relieveMemoryPressure(.critical, census: census([1, 2]))
     XCTAssertEqual(critical.freed, [left.id])
+  }
+
+  /// "Keep loaded" holds through macOS's warning while an ordinary hidden page goes; its critical frees it too (the mark
+  /// stays for when it's next shown), but not a kept page that's typed into.
+  func testMemoryPressureFreesAKeptLoadedPageOnlyWhenCritical() async {
+    engine.canDiscardPages = true
+    let shown = openTab("https://shown.test/")
+    let kept = openTab("https://kept.test/")
+    let keptTyped = openTab("https://kept-form.test/")
+    let plain = openTab("https://plain.test/")
+    kept.keepLoaded = true
+    keptTyped.keepLoaded = true
+    mock(keptTyped).simulateEditableFocus(true)
+    mock(keptTyped).simulateUserEdit()
+    for (pid, tab) in zip(Int32(1)..., [shown, kept, keptTyped, plain]) { mock(tab).simulatedRendererPIDs = [pid] }
+    // The kept pages hold the most: they'd go first if they could.
+    let pressure = ProcessCensus(processes: [.init(pid: 99_999, type: "", footprintBytes: 500 << 20),
+                                             .init(pid: 1, type: "renderer", footprintBytes: 100 << 20),
+                                             .init(pid: 2, type: "renderer", footprintBytes: 900 << 20),
+                                             .init(pid: 3, type: "renderer", footprintBytes: 800 << 20),
+                                             .init(pid: 4, type: "renderer", footprintBytes: 100 << 20)])
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    let warning = await runtime.relieveMemoryPressure(.warning, census: pressure)
+    XCTAssertEqual(warning.freed, [plain.id], "warning: the ordinary page goes, the kept ones stay")
+    let critical = await runtime.relieveMemoryPressure(.critical, census: pressure)
+    XCTAssertEqual(critical.freed, [kept.id], "critical: the kept page goes, the typed-into one stays")
+    XCTAssertTrue(kept.liveState.isDiscarded)
+    XCTAssertTrue(kept.keepLoaded, "the mark stays for when it's next shown")
+    XCTAssertFalse(keptTyped.liveState.isDiscarded)
   }
 
   func testABudgetPassLeavesPagesWithNoRendererOfTheirOwn() async {

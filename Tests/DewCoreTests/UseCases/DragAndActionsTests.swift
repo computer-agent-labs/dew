@@ -863,6 +863,52 @@ final class BrowserActionsTests: XCTestCase {
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
   private func parentOf(_ n: String) -> String? { ws.tabs.first { $0.title == n }?.parent?.title }
 
+  /// "Keep loaded" goes on only once the person says so on its warning (one only they answer), every time; off at once.
+  /// An agent's input does neither, nor answers the warning. Not offered on a Favorite or a New Page, and a kept page
+  /// made a Favorite is no longer kept.
+  func testKeepLoadedAsksFirst() async {
+    let page = tab("page")
+    actions.setKeepLoaded(true, for: page)
+    XCTAssertEqual(effects.confirmations.count, 1)
+    let warning = effects.confirmations.last
+    XCTAssertEqual(warning?.personOnly, true, "dew dialog can't say yes for the person")
+    XCTAssertFalse(page.keepLoaded, "nothing until they answer")
+    // An agent's click on Keep loaded: refused, the warning stays unanswered.
+    AgentInput.refused = nil
+    await AgentInput.during { warning?.buttons.first { $0.style == .main }?.action() }
+    XCTAssertFalse(page.keepLoaded)
+    XCTAssertEqual(AgentInput.refused, BrowserActions.agentRefusal)
+    XCTAssertEqual(effects.dismissedModals, 0, "the warning stays open, unanswered")
+    AgentInput.refused = nil
+    warning?.buttons.first { $0.style == .cancel }?.action()
+    XCTAssertFalse(page.keepLoaded)
+    XCTAssertEqual(effects.dismissedModals, 1, "Cancel closes it")
+    actions.setKeepLoaded(true, for: page)
+    XCTAssertEqual(effects.confirmations.count, 2, "asked again")
+    effects.confirmations.last?.buttons.first { $0.style == .main }?.action()
+    XCTAssertTrue(page.keepLoaded)
+    // An agent can't take it off, nor ask for it again.
+    await AgentInput.during { actions.setKeepLoaded(false, for: page) }
+    XCTAssertTrue(page.keepLoaded)
+    AgentInput.refused = nil
+    actions.setKeepLoaded(false, for: page)
+    XCTAssertFalse(page.keepLoaded)
+    XCTAssertEqual(effects.confirmations.count, 2, "off asks nothing")
+    await AgentInput.during { actions.setKeepLoaded(true, for: page) }
+    AgentInput.refused = nil
+    XCTAssertEqual(effects.confirmations.count, 2, "an agent opens no warning")
+
+    let newPage = Fixture.tab(BrowserTab.newPageURLPrefix, in: ws)
+    actions.setKeepLoaded(true, for: newPage)
+    XCTAssertEqual(effects.confirmations.count, 2, "a New Page has nothing to keep")
+    actions.setKeepLoaded(true, for: page)
+    effects.confirmations.last?.buttons.first { $0.style == .main }?.action()
+    XCTAssertTrue(actions.makeFavorite(page))
+    XCTAssertFalse(page.keepLoaded, "a Favorite is never freed anyway; its mark goes")
+    actions.setKeepLoaded(true, for: page)
+    XCTAssertEqual(effects.confirmations.count, 3, "a Favorite isn't offered it")
+  }
+
   func testRemoveActiveTabSelectsNextThenPreviousAndUndoRestores() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     actions.goToTab(b)
