@@ -17,9 +17,9 @@ const GAME = path.join(root, 'Sources/DewApp/Resources/FindTheRaccoon.html');
 
 // Dew's policy, read from the Swift source so the test can't drift from it.
 function dewPolicy() {
-  const swift = fs.readFileSync(path.join(root, 'Sources/DewCore/Backend/DewAgent/Agent/DewAgentHTML.swift'), 'utf8');
+  const swift = fs.readFileSync(path.join(root, 'Sources/DewCore/Engine/OfflinePagePolicy.swift'), 'utf8');
   const block = swift.match(/contentSecurityPolicy\s*=\s*\[([\s\S]*?)\]\.joined\(separator: "; "\)/);
-  if (!block) throw new Error('contentSecurityPolicy not found in DewAgentHTML.swift');
+  if (!block) throw new Error('contentSecurityPolicy not found in OfflinePagePolicy.swift');
   return [...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join('; ');
 }
 const CSP = dewPolicy();
@@ -119,7 +119,7 @@ section('the file');
   check('no addresses in the source', urls.length === 0, urls.join(', '));
   check('no <script src>, <link>, <img>, <iframe>, @import or url() in the source', !/<script[^>]+src=|<link\b|<img\b|<iframe\b|@import|[^A-Za-z]url\(/.test(code));
   check('the sim has no Math.random and no wall clock', !/Math\.random/.test(code) && (code.match(/Date\.now|performance\.now/g) || []).length <= 1, 'Date.now is allowed once, for the first seed');
-  check("Dew's policy was read from DewAgentHTML.swift", CSP.startsWith("default-src 'none'; script-src 'unsafe-inline'") && CSP.includes("connect-src 'none'"), CSP);
+  check("Dew's policy was read from OfflinePagePolicy.swift", CSP.startsWith("default-src 'none'; script-src 'unsafe-inline'") && CSP.includes("connect-src 'none'"), CSP);
 }
 
 // ===================================================================================================================
