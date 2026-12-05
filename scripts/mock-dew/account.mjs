@@ -73,19 +73,18 @@ export function createAccountRoutes(ctx) {
       return sendHTML(res, 200, '<!doctype html><title>Sign in to Dew</title><h1>Open this link in Dew</h1>');
     }
 
-    // --- Apple and Google: the app sends the provider's ID token (unsigned in the mock) ----------------------------
-    if (m === 'POST' && (path === '/v1/auth/apple' || path === '/v1/auth/google')) {
+    // --- Apple: the app sends Apple's ID token (unsigned in the mock) -----------------------------------------------
+    if (m === 'POST' && path === '/v1/auth/apple') {
       const b = body();
       const c = claims(b.idToken);
-      const apple = path === '/v1/auth/apple';
       if (!c || !c.sub) return ctx.sendError(res, 401, 'invalid_token', 'That sign-in didn\'t work. Try again.');
       if (c.nonce !== createHash('sha256').update(String(b.nonce || '')).digest('hex')) {
         return ctx.sendError(res, 401, 'invalid_token', 'That sign-in didn\'t work. Try again.');
       }
-      if (!c.email && ![...state.users.values()].some((u) => u.identities[`${apple ? 'apple' : 'google'}:${c.sub}`])) {
-        return ctx.sendError(res, 422, 'no_email', `${apple ? 'Apple' : 'Google'} didn't share an email address. Sign in with email instead.`);
+      if (!c.email && ![...state.users.values()].some((u) => u.identities[`apple:${c.sub}`])) {
+        return ctx.sendError(res, 422, 'no_email', 'Apple didn\'t share an email address. Sign in with email instead.');
       }
-      return signIn(res, {provider: apple ? 'apple' : 'google', subject: c.sub, email: String(c.email || '').toLowerCase(), name: b.name || c.name});
+      return signIn(res, {provider: 'apple', subject: c.sub, email: String(c.email || '').toLowerCase(), name: b.name || c.name});
     }
     if (m === 'POST' && path === '/v1/auth/logout') {
       const user = ctx.requireUser(req, res); if (!user) return;
@@ -175,7 +174,7 @@ export function createAccountRoutes(ctx) {
       return signIn(res, {provider: 'google', subject: 'mock-google-sub', email: 'google-user@example.com', name: 'Google Tester'});
     }
 
-    // --- Google's stand-in authorize page and token endpoint (the iOS app exchanges the code itself, against these) -
+    // --- Google's stand-in authorize page (the server's start page sends the browser here) ------------------------
     if (m === 'GET' && path === '/__google/auth') {
       if (r.q.get('response_type') !== 'code' || r.q.get('code_challenge_method') !== 'S256') return sendJSON(res, 400, {error: 'invalid_request'});
       const redirect = new URL(r.q.get('redirect_uri'));
@@ -185,17 +184,6 @@ export function createAccountRoutes(ctx) {
       redirect.searchParams.set('code', code);
       return sendHTML(res, 200, `<!doctype html><title>Sign in with Google (mock)</title><h1>Google authorization</h1>
         <script>setTimeout(() => location.href = ${JSON.stringify(redirect.href)}, 200)</script>`);
-    }
-    if (m === 'POST' && path === '/__google/token') {
-      const form = new URLSearchParams(r.body.toString('utf8'));
-      const grant = googleCodes.get(form.get('code'));
-      const challenge = createHash('sha256').update(form.get('code_verifier') || '').digest('base64url');
-      if (!grant || grant.redirect !== form.get('redirect_uri') || grant.challenge !== challenge || form.get('grant_type') !== 'authorization_code') {
-        return sendJSON(res, 400, {error: 'invalid_grant'});
-      }
-      googleCodes.delete(form.get('code'));
-      const idToken = `${b64({alg: 'none'})}.${b64({iss: 'https://accounts.google.com', sub: 'mock-google-sub', email: 'google-user@example.com', email_verified: true, name: 'Google Tester', nonce: grant.nonce})}.sig`;
-      return sendJSON(res, 200, {access_token: 'mock-google-access-token', id_token: idToken});
     }
 
     // --- Apple web sign-in: the page posts its answer to the redirect URI (the app intercepts that post) -----------

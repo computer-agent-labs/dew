@@ -56,12 +56,6 @@ public struct DewAPIClient: Sendable {
     return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/apple", body: Body(idToken: idToken, nonce: nonce, name: name))))
   }
 
-  /// `POST /v1/auth/google {idToken, nonce}`: a Google ID token the app got itself.
-  public func signInWithGoogle(idToken: String, nonce: String) async throws -> SignIn {
-    struct Body: Encodable { let idToken: String; let nonce: String }
-    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/google", body: Body(idToken: idToken, nonce: nonce))))
-  }
-
   /// `POST /v1/auth/google/code {code, codeVerifier, nonce}`: Google's code, which the server exchanges with its own
   /// client (`GoogleSignIn`).
   public func signInWithGoogle(_ grant: GoogleSignIn.Grant) async throws -> SignIn {
