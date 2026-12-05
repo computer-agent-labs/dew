@@ -558,6 +558,7 @@ public enum DewSettings {
     "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
     "preferences.find.dew-command": "what other agents may do in Dew is the person's",
     "preferences.find.mcp-server": "what other agents may do in Dew is the person's",
+    "preferences.find.full-access": "what other agents may do in Dew is the person's",
     "preferences.find.agent-access": "what other agents may do in Dew is the person's",
     // Hindsight keeps what the person read: privacy.
     "preferences.find.hindsight": "Hindsight keeps what the person read: the person's",

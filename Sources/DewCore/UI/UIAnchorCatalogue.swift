@@ -212,6 +212,7 @@ extension UIAnchors {
       "preferences.find.hindsight-skips": "preferences.find.hindsight",
       "preferences.find.dew-command": "settings.command-line",
       "preferences.find.mcp-server": "settings.command-line",
+      "preferences.find.full-access": "settings.command-line",
     ]
     for feature in AIFeature.pageFeatures { map["settings.\(feature.settingKey)"] = "preferences.find.page-features" }
     return map

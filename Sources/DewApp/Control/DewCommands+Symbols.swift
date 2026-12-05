@@ -29,7 +29,7 @@ extension DewCommands {
       }.value
       guard let outline = checked.outline else { throw Failure("The SVG \(checked.problem ?? "doesn't draw").") }
       guard let png = DrawnSymbolPreview.drawer(outline) else { throw Failure("It couldn't be drawn.") }
-      let draft = DrawnSymbol(name: DrawnSymbol.cleanName(args[option: "name"] ?? "Icon"), svg: svg, by: Self.forAgentTool ? "agent" : "you")
+      let draft = DrawnSymbol(name: DrawnSymbol.cleanName(args[option: "name"] ?? "Icon"), svg: svg, by: Self.fromAgent ? "agent" : "you")
       // In Dew's own folder, as a screenshot through `dew mcp` is.
       let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew/symbol-\(DrawnSymbol.text(for: draft.id)).png")
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

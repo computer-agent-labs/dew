@@ -384,6 +384,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case allowCommandLineControl
   /// Settings › AI "Continue agents after restarts": per Mac, never synced.
   case continueAgentsAfterRestarts
+  /// Settings › AI "Full access" (`OutsideAgentAccess`): never changed through `dew`.
+  case agentsFullAccess
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.
   case suggestions
   /// Settings › General "Share usage stats" (`AnalyticsClient`, docs/analytics.md): which features are used goes to PostHog.

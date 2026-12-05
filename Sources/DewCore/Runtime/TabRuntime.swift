@@ -4708,7 +4708,8 @@ public final class TabRuntime {
     // No app on this Mac opens it: nothing to ask (an "Open another app?" whose Open does nothing).
     guard hasAppToOpen(url) else { request.respond(open: false, remember: false); return }
     if !request.userGesture { launcherPages.insert(registeredID(of: browser)) }
-    if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID) {
+    // While a call through `dew mcp` runs (or just after), even an app always let open is asked about (`OtherAppLinks`).
+    if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID), !OtherAppLinks.held() {
       request.respond(open: false, remember: false)
       openOtherApp(url, from: browser)
       return

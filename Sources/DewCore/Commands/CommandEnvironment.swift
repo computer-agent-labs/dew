@@ -241,6 +241,10 @@ public final class CommandEnvironment {
       return
     }
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
+    if let refusal = Self.agentRefusal?(id) {
+      AgentInput.refused = refusal
+      return
+    }
     lastExecutedCommandID = id
     noteRun(id, source: source ?? (keyboardShortcut ? .shortcut : .button))
     guard let definition = definition(id) else { return }
@@ -269,6 +273,10 @@ public final class CommandEnvironment {
   public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil,
                   source: AnalyticsCommandSource = .agent) -> Bool {
     guard allowsBrowserCommands(), let definition = definition(id) else { return false }
+    if let refusal = Self.agentRefusal?(id) {
+      AgentInput.refused = refusal
+      return false
+    }
     // Last, in the active window's context: an agent's open took the New Page with its own search out of its pane.
     defer { dropEmbeddedNewPageSearchIfNotItsPages() }
     lastExecutedCommandID = id
@@ -279,6 +287,11 @@ public final class CommandEnvironment {
     definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
     return true
   }
+
+  /// What an outside agent's input may not run, however it reaches a command (the command bar, a shortcut, a menu, a
+  /// button): why not, or nil to go ahead. Set by the app (`DewCommands.installAgentCommandGate`): the person's account,
+  /// passwords, clipboard and imports, and settings while Full access is off.
+  @MainActor public static var agentRefusal: ((CommandID) -> String?)?
 
   /// `command_used` (docs/analytics.md): Dew's own id for the command; one the person made is "custom", so nothing of
   /// theirs is in it. Input another agent delivers (`dew ui`, `dew press`) counts as the agent's.

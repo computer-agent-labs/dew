@@ -1118,6 +1118,7 @@ extension UISuites {
       ctx.expect(log.contains("[exception] Uncaught ReferenceError: undefinedFunction is not defined"), "the uncaught error", log)
       ctx.expect(log.contains("\n    at "), "with its stack", log)
       ctx.expect(log.contains("token=[redacted]&q=shoes") && !log.contains("secret-value"), "the browser's lines about requests leave the token out", log)
+      ctx.expectEqual(await dew("console", "--tab", id, "--secrets").status, 2, "no option shows it, for anyone")
       let errorsOnly = await dew("console", "--tab", id, "--level", "error", "-o", "errors.log")
       let errorsLog = try String(contentsOf: scratch.appendingPathComponent("errors.log"), encoding: .utf8)
       ctx.expect(errorsOnly.status == 0 && errorsLog.contains("dew-fixture broke") && !errorsLog.contains("dew-fixture hello"), "--level error and -o", errorsLog)

@@ -11,8 +11,8 @@ import DewCore
 /// timing (no method, headers or failures); `--reload` reloads the page under watch to see them all. A watch ends when
 /// the page closes, 15 minutes after the last look (none while one follows), with `--stop`, or when "Allow agents"
 /// goes off. Each page keeps at most `PageLogs.consoleLimit` messages and `DewNetworkLog.limit`
-/// requests, and Chromium at most `networkBuffer` bytes of bodies. Secrets are left out of both files (`DewRedaction`)
-///.
+/// requests, and Chromium at most `networkBuffer` bytes of bodies. Secrets are always left out of both files
+/// (`DewRedaction`).
 extension DewCommands {
   func console(_ args: DewArguments) async throws -> Output {
     let summary = try tab(args[option: "tab"])
@@ -34,10 +34,9 @@ extension DewCommands {
     let allowed = try await requireAgentAccess(toSitesIn: logs, since: max(from, logs.consoleSince), besides: shown)
     logs.asked("console")
     let keep: (DewConsoleEntry) -> Bool = { $0.time >= from && ($0.level >= level || $0.isNavigation) }
-    let secrets = false
     let file = try logFile(args, "console", summary, format)
     if args.has("follow") {
-      return try await follow(logs, file: file, format: format, secrets: secrets, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
+      return try await follow(logs, file: file, format: format, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
                               allowed: allowed, while: { $0.watchesConsole }) { [weak logs] writer in
         (logs?.console ?? []).filter(keep).forEach { writer.add(console: $0) }
         return logs?.onConsole { entry in if keep(entry), logs?.showsAllowedSite(allowed) == true { writer.add(console: entry) } }
@@ -46,7 +45,7 @@ extension DewCommands {
     // Messages from before the watch come by kind (the page's, then the browser's): in time order here.
     let entries = logs.console.enumerated().filter { keep($0.element) }
       .sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
-    let writer = try write(file, format: format, secrets: secrets) { writer in entries.forEach { writer.add(console: $0) } }
+    let writer = try write(file, format: format) { writer in entries.forEach { writer.add(console: $0) } }
     return Self.consoleSummary(writer.tally, file: file, logs: logs)
   }
 
@@ -70,28 +69,26 @@ extension DewCommands {
     logs.asked("network")
     let failedOnly = args.has("failed")
     let keep: (DewNetworkEntry) -> Bool = { $0.started >= from && (!failedOnly || $0.failed) }
-    let secrets = false
     let file = try logFile(args, "network", summary, format)
     if args.has("follow") {
-      return try await follow(logs, file: file, format: format, secrets: secrets, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
+      return try await follow(logs, file: file, format: format, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
                               allowed: allowed, while: { $0.watchesNetwork }) { [weak logs] writer in
         (logs?.network.entries ?? []).filter { keep($0) && $0.isDone }.forEach { writer.add(request: $0) }
         return logs?.onRequest { entry in if keep(entry), logs?.showsAllowedSite(allowed) == true { writer.add(request: entry) } }
       } done: { writer in Self.networkSummary(writer.tally, file: file, logs: logs) }
     }
     let entries = logs.network.entries.filter(keep)
-    let bodies = args.has("bodies") ? try await networkBodies(entries, logs: logs, limit: bodyLimit, secrets: secrets) : (found: [:], full: false)
+    let bodies = args.has("bodies") ? try await networkBodies(entries, logs: logs, limit: bodyLimit) : (found: [:], full: false)
     var tally: LogTally
     if format == .har {
-      let entriesOut = secrets ? entries : entries.map { $0.redacted() }
-      let har = DewHAR.document(entriesOut, bodies: bodies.found, pageURL: summary.url.map { secrets ? $0.absoluteString : DewRedaction.url($0.absoluteString) },
+      let har = DewHAR.document(entries.map { $0.redacted() }, bodies: bodies.found, pageURL: summary.url.map { DewRedaction.url($0.absoluteString) },
                                 version: AppVersion.diagnostic())
       try writeData(Data(Self.json(har).utf8), to: file)
-      let counter = LogWriter(format: .text, secrets: secrets, keepsLines: false)
+      let counter = LogWriter(format: .text, keepsLines: false)
       entries.forEach { counter.add(request: $0) }
       tally = counter.tally
     } else {
-      tally = try write(file, format: format, secrets: secrets) { writer in entries.forEach { writer.add(request: $0, body: bodies.found[$0.id]) } }.tally
+      tally = try write(file, format: format) { writer in entries.forEach { writer.add(request: $0, body: bodies.found[$0.id]) } }.tally
     }
     tally.bodiesStopped = bodies.full
     return Self.networkSummary(tally, file: file, logs: logs)
@@ -221,8 +218,8 @@ extension DewCommands {
   }
 
   @discardableResult
-  func write(_ file: URL, format: LogFormat, secrets: Bool, _ fill: (LogWriter) -> Void) throws -> LogWriter {
-    let writer = LogWriter(format: format == .jsonl ? .jsonl : .text, secrets: secrets)
+  func write(_ file: URL, format: LogFormat, _ fill: (LogWriter) -> Void) throws -> LogWriter {
+    let writer = LogWriter(format: format == .jsonl ? .jsonl : .text)
     fill(writer)
     try writeData(Data(writer.text.utf8), to: file)
     return writer
@@ -242,7 +239,7 @@ extension DewCommands {
   /// but the summary's tally is kept: a follow can run for hours.
   /// `allowed`: the sites the caller may read here (nil: Dew doesn't ask). The page going to another ends the follow, and
   /// what it logs there isn't sent.
-  func follow(_ logs: PageLogs, file: URL, format: LogFormat, secrets: Bool, timeout: TimeInterval?, allowed: Set<String>?,
+  func follow(_ logs: PageLogs, file: URL, format: LogFormat, timeout: TimeInterval?, allowed: Set<String>?,
               while watching: (PageLogs) -> Bool, start: (LogWriter) -> AnyObject?, done: (LogWriter) -> Output) async throws -> Output {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     guard FileManager.default.createFile(atPath: file.path, contents: nil), let handle = try? FileHandle(forWritingTo: file) else {
@@ -250,7 +247,7 @@ extension DewCommands {
     }
     defer { try? handle.close() }
     let stream = Self.stream
-    let writer = LogWriter(format: format == .jsonl ? .jsonl : .text, secrets: secrets, keepsLines: false) { line in
+    let writer = LogWriter(format: format == .jsonl ? .jsonl : .text, keepsLines: false) { line in
       try? handle.write(contentsOf: Data((line + "\n").utf8))
       stream?(line)
     }
@@ -281,9 +278,9 @@ extension DewCommands {
   static let bodiesLimit = 50_000_000
 
   /// `--bodies`: what Chromium still has of each request's bodies (`Network.getResponseBody`, `getRequestPostData`), with
-  /// secrets out unless `secrets`, then each cut at `limit` bytes (redacted first: JSON cut short doesn't parse), up to
+  /// secrets out, then each cut at `limit` bytes (redacted first: JSON cut short doesn't parse), up to
   /// `bodiesLimit` in all. `full`: that was reached.
-  func networkBodies(_ entries: [DewNetworkEntry], logs: PageLogs, limit: Int, secrets: Bool) async throws -> (found: [String: DewNetworkBody], full: Bool) {
+  func networkBodies(_ entries: [DewNetworkEntry], logs: PageLogs, limit: Int) async throws -> (found: [String: DewNetworkBody], full: Bool) {
     guard let browser = logs.browser else { return ([:], false) }
     var out: [String: DewNetworkBody] = [:]
     var total = 0
@@ -295,7 +292,7 @@ extension DewCommands {
       if entry.error == nil, let json = try? await browser.devToolsMethod("Network.getResponseBody", params: ["requestId": entry.id]),
          let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any], let text = object["body"] as? String {
         let base64 = object["base64Encoded"] as? Bool ?? false
-        let shown = base64 || secrets ? text : DewRedaction.body(text, mimeType: entry.mimeType)
+        let shown = base64 ? text : DewRedaction.body(text, mimeType: entry.mimeType)
         let cut = Self.cut(shown, limit: base64 ? limit * 4 / 3 : limit)
         body.response = cut.text
         body.responseIsBase64 = base64
@@ -305,7 +302,7 @@ extension DewCommands {
          let json = try? await browser.devToolsMethod("Network.getRequestPostData", params: ["requestId": entry.id]),
          let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any], let text = object["postData"] as? String {
         let type = entry.requestHeaders.first { $0.key.lowercased() == "content-type" }?.value
-        let cut = Self.cut(secrets ? text : DewRedaction.body(text, mimeType: type), limit: limit)
+        let cut = Self.cut(DewRedaction.body(text, mimeType: type), limit: limit)
         body.request = cut.text
         body.truncated = body.truncated || cut.truncated
       }
@@ -353,7 +350,7 @@ extension DewCommands {
 
 // MARK: - The writer
 
-/// What a listing held, for its summary: counts and the last few problems, as written (secrets out unless asked).
+/// What a listing held, for its summary: counts and the last few problems, as written (secrets out).
 struct LogTally {
   var messages = 0, errors = 0, warnings = 0
   var lastErrors: [String] = []
@@ -362,25 +359,24 @@ struct LogTally {
   var bodiesStopped = false
 }
 
-/// Lines for a log file (and `--follow`): text an agent greps, or one JSON object per line. Secrets out unless `secrets`.
+/// Lines for a log file (and `--follow`): text an agent greps, or one JSON object per line. Secrets always out.
 /// A follow's writer keeps no lines (`keepsLines` false), only the tally.
 @MainActor final class LogWriter {
   enum Format { case text, jsonl }
   let format: Format
-  let secrets: Bool
   let keepsLines: Bool
   let emit: ((String) -> Void)?
   private(set) var lines: [String] = []
   private(set) var tally = LogTally()
 
-  init(format: Format, secrets: Bool, keepsLines: Bool = true, emit: ((String) -> Void)? = nil) {
-    self.format = format; self.secrets = secrets; self.keepsLines = keepsLines; self.emit = emit
+  init(format: Format, keepsLines: Bool = true, emit: ((String) -> Void)? = nil) {
+    self.format = format; self.keepsLines = keepsLines; self.emit = emit
   }
 
   var text: String { lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n" }
 
   func add(console entry: DewConsoleEntry) {
-    let shown = secrets ? entry : entry.redacted()
+    let shown = entry.redacted()
     if !shown.isNavigation {
       tally.messages += 1
       if shown.level == .warning { tally.warnings += 1 }
@@ -393,7 +389,7 @@ struct LogTally {
   }
 
   func add(request entry: DewNetworkEntry, body: DewNetworkBody? = nil) {
-    let shown = secrets ? entry : entry.redacted()
+    let shown = entry.redacted()
     tally.requests += 1
     tally.bytes += shown.encodedSize ?? 0
     if !shown.isDone { tally.loading += 1 }

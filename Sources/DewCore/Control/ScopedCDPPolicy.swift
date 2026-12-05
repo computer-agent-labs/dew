@@ -378,4 +378,41 @@ public enum ScopedCDPPolicy {
   static func shortURL(_ string: String) -> String {
     string.isEmpty ? "an empty URL" : String(string.prefix(80))
   }
+
+  // MARK: Cookies in headers
+
+  /// `message` with no cookies in it: Cookie and Set-Cookie dropped from every header map or list (a request's and a
+  /// response's, `Network.*ExtraInfo`'s, `Fetch.requestPaused`'s `responseHeaders`), their lines from raw header text
+  /// (`headersText`), and the cookie lists the extra-info events carry (HttpOnly ones included). For an agent while Full
+  /// access is off (`OutsideAgentAccess.Held.cookies`). A message with no cookie in it comes back as it was.
+  public static func withoutCookies(_ message: Data) -> Data {
+    guard message.range(of: Data("ookie".utf8)) != nil || message.range(of: Data("OOKIE".utf8)) != nil,
+          let parsed = try? JSONSerialization.jsonObject(with: message) else { return message }
+    let stripped = withoutCookies(parsed)
+    return (try? JSONSerialization.data(withJSONObject: stripped)) ?? message
+  }
+
+  static let cookieHeaders: Set<String> = ["cookie", "set-cookie", "cookie2", "set-cookie2"]
+  static let headerContainers: Set<String> = ["headers", "requestHeaders", "responseHeaders"]
+  static let cookieLists: Set<String> = ["associatedCookies", "blockedCookies", "exemptedCookies"]
+
+  static func withoutCookies(_ value: Any) -> Any {
+    if let list = value as? [Any] { return list.map(withoutCookies) }
+    guard let object = value as? [String: Any] else { return value }
+    var out: [String: Any] = [:]
+    for (key, item) in object where !cookieLists.contains(key) {
+      if headerContainers.contains(key), let map = item as? [String: Any] {
+        out[key] = map.filter { !cookieHeaders.contains($0.key.lowercased()) }
+      } else if headerContainers.contains(key), let entries = item as? [[String: Any]] {
+        out[key] = entries.filter { !cookieHeaders.contains(($0["name"] as? String ?? "").lowercased()) }
+      } else if key == "headersText" || key == "requestHeadersText", let text = item as? String {
+        out[key] = text.components(separatedBy: "\r\n").filter { line in
+          !cookieHeaders.contains(line.split(separator: ":", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
+        }.joined(separator: "\r\n")
+      } else {
+        out[key] = withoutCookies(item)
+      }
+    }
+    return out
+  }
 }

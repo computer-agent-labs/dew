@@ -67,6 +67,14 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// Stored optional, so an identity saved before it existed still reads back (synthesized `Codable` requires every
   /// non-optional stored property's key, default value or not).
   private var shortcutRun: Bool?
+  /// Found by its app (`KnownAgent.runsOthers`), in the agent's own program inside it: the ChatGPT app's `codex`, whose
+  /// shells run its agent's commands. What runs under it is the agent's (`isAgentsOwnProcess`); "this session" is still
+  /// what the app started, so its answers last as before. Stored optional, as `shortcutRun`.
+  public var runsInAgentProgram: Bool {
+    get { agentProgram == true }
+    set { agentProgram = newValue ? true : nil }
+  }
+  private var agentProgram: Bool?
 
   public enum SessionKind: String, Sendable, Codable {
     /// The agent's own process: the session lasts until it quits.
@@ -483,6 +491,9 @@ extension AgentIdentity {
         }
       case nil: break
       }
+      // The agent's own program inside its app (the ChatGPT app's `codex`), by that agent's names alone: the Claude app's
+      // `Claude` isn't Claude Code's `claude`.
+      identity.runsInAgentProgram = runsOthers && byApp?.match(process) != nil
       return identity
     }
 
@@ -572,6 +583,12 @@ extension AgentIdentity {
 
   /// Where an unverified agent's command runs from (`KnownAgent.commandKey(place:)`), as the person reads it.
   public var commandPlace: String? { KnownAgent.place(ofKey: key).map(Self.shown(path:)) }
+
+  /// A known agent found by its own process (Claude Code, the Codex CLI…), or by its app in the agent's own program there
+  /// (`runsInAgentProgram`): whatever runs under it is the agent's, its shell's `dew` included. Not one found by an app
+  /// that runs others with nothing of the agent's own between (`KnownAgent.runsOthers`: a shell in an editor's terminal,
+  /// where the person types too, so the two can't be told apart), nor an app or a program.
+  public var isAgentsOwnProcess: Bool { kind == .agent && (sessionKind == .own || runsInAgentProgram) }
 
   /// Where an app known by its place is (an unsigned or updated one: `appKey`), as the person reads it.
   public var place: String? {

@@ -422,7 +422,7 @@ public struct DewNetworkLog: Sendable {
 
 // MARK: - Redaction
 
-/// What `dew network` leaves out: cookies, credentials and tokens in headers, in a URL's
+/// What `dew network` and `dew console` always leave out: cookies, credentials and tokens in headers, in a URL's
 /// query and user part, and in the keys of a JSON or form body. Matched by name, so a value that merely looks secret
 /// stays (and a name that merely sounds it goes: only its value).
 public enum DewRedaction {

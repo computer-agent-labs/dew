@@ -259,15 +259,72 @@ public final class Preferences {
   /// default, so servers Dew started stop when it quits.
   public var localProjectsKeepServers: Bool { didSet { defaults.set(localProjectsKeepServers, forKey: Keys.localProjectsKeepServers) } }
   /// Settings › AI "Allow agents": the `dew` tool (and agents run with it) can use the pages,
-  /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
+  /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on. Sealed
+  /// (`installAgentSwitchSeals`).
   public var allowCommandLineControl: Bool {
-    didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
+    didSet { storeAgentSwitch(\.allowCommandLineControl, key: Keys.allowCommandLineControl, sealKey: Keys.allowCommandLineControlSeal,
+                              seal: agentSwitchSeals?.commandLine) }
   }
   /// "Continue agents after restarts" (default on; this Mac's and this account's, never synced): an agent cut off by an
   /// update, a quit or a crash carries on by itself when Dew opens again: Settings ›
   /// AI, read by the launch pass (`DewAgentChatController.carryOnAfterRestart`).
   public var continueAgentsAfterRestarts: Bool {
     didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
+  }
+  /// Settings › AI "Full access" (default off; this account's, never synced): outside agents may change settings, answer
+  /// Dew's permission questions, go past certificate warnings and read cookies (`OutsideAgentAccess`). Never changed
+  /// through `dew`. Sealed (`installAgentSwitchSeals`).
+  public var agentsFullAccess: Bool {
+    didSet { storeAgentSwitch(\.agentsFullAccess, key: Keys.agentsFullAccess, sealKey: Keys.agentsFullAccessSeal, seal: agentSwitchSeals?.fullAccess) }
+  }
+
+  /// The seals on "Allow agents" and "Full access", as on auto mode's switches (`DewAgentAutoModeSeal`, each with its own
+  /// token): an "on" written outside Dew (`defaults write`, an agent's shell) reads as off, as does an on whose seal is
+  /// missing or doesn't hold. Nil until `installAgentSwitchSeals`.
+  public struct AgentSwitchSeals: Sendable {
+    public var commandLine: DewAgentAutoModeSeal
+    public var fullAccess: DewAgentAutoModeSeal
+    public init(commandLine: DewAgentAutoModeSeal, fullAccess: DewAgentAutoModeSeal) { self.commandLine = commandLine; self.fullAccess = fullAccess }
+  }
+  @ObservationIgnored public private(set) var agentSwitchSeals: AgentSwitchSeals?
+  /// Set while `installAgentSwitchSeals` reads the switches back: nothing is written or sealed then.
+  @ObservationIgnored private var readingAgentSwitches = false
+
+  /// Checks both switches' stored "on" against their seals, once the Keychain is at hand (`AppDelegate.openAccountData`).
+  /// `commandLineWithoutSeal`: the launch lets agents in unasked (`LaunchOptions.letsAgentsInUnasked`: a test run or a
+  /// dev copy in a profile of its own, in a build with the test harness), so "Let agents control Dew" reads on
+  /// without a seal unless it was turned off. Only that launch condition stands in for the seal: nothing
+  /// written to the defaults does, and Full access always needs its seal.
+  public func installAgentSwitchSeals(_ seals: AgentSwitchSeals, commandLineWithoutSeal: Bool = false) {
+    agentSwitchSeals = seals
+    readingAgentSwitches = true
+    defer { readingAgentSwitches = false }
+    let commandLineStored = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool
+    allowCommandLineControl = commandLineWithoutSeal
+      ? commandLineStored != false
+      : commandLineStored == true && seals.commandLine.holds(defaults.string(forKey: Keys.allowCommandLineControlSeal))
+    agentsFullAccess = defaults.bool(forKey: Keys.agentsFullAccess) && seals.fullAccess.holds(defaults.string(forKey: Keys.agentsFullAccessSeal))
+  }
+
+  /// A switch turned on or off in Dew: stored, and with a seal, sealed (a new token) or unsealed (its token deleted). A
+  /// Keychain that won't take the token leaves it off.
+  private func storeAgentSwitch(_ path: ReferenceWritableKeyPath<Preferences, Bool>, key: String, sealKey: String, seal: DewAgentAutoModeSeal?) {
+    guard !readingAgentSwitches else { return }
+    let on = self[keyPath: path]
+    defaults.set(on, forKey: key)
+    guard let seal else { return }
+    if on, let digest = seal.turnOn() {
+      defaults.set(digest, forKey: sealKey)
+      return
+    }
+    seal.turnOff()
+    defaults.removeObject(forKey: sealKey)
+    if on {
+      readingAgentSwitches = true
+      self[keyPath: path] = false
+      readingAgentSwitches = false
+      defaults.set(false, forKey: key)
+    }
   }
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
@@ -346,6 +403,7 @@ public final class Preferences {
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     continueAgentsAfterRestarts = defaults.object(forKey: Keys.continueAgentsAfterRestarts) as? Bool ?? true
+    agentsFullAccess = defaults.object(forKey: Keys.agentsFullAccess) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
@@ -397,6 +455,7 @@ public final class Preferences {
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
     case .continueAgentsAfterRestarts: return continueAgentsAfterRestarts
+    case .agentsFullAccess: return agentsFullAccess
     case .suggestions: return suggestions
     case .fillCardsAndAddresses: return fillCardsAndAddresses
     case .shareUsageStats: return shareUsageStats
@@ -431,6 +490,7 @@ public final class Preferences {
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .continueAgentsAfterRestarts: continueAgentsAfterRestarts = value
+    case .agentsFullAccess: agentsFullAccess = value
     case .suggestions: suggestions = value
     case .fillCardsAndAddresses: fillCardsAndAddresses = value
     case .shareUsageStats: shareUsageStats = value
@@ -505,6 +565,9 @@ public final class Preferences {
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let continueAgentsAfterRestarts = "continueAgentsAfterRestarts"
+    public static let agentsFullAccess = "agentsFullAccess"
+    public static let allowCommandLineControlSeal = "allowCommandLineControlSeal"
+    public static let agentsFullAccessSeal = "agentsFullAccessSeal"
     public static let suggestions = "suggestions"
     public static let fillCardsAndAddresses = "fillCardsAndAddresses"
     public static let shareUsageStats = "shareUsageStats"

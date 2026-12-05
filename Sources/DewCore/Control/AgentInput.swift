@@ -26,7 +26,10 @@ public enum AgentInput {
     /// `refused`, the command fails with it (`PanelKeyboard.refusalExitCode`). This command's own, so another command
     /// running at the same time (Dew Agent beside an outside agent) doesn't fail with it.
     public fileprivate(set) var refusedKeyboard: String?
-    fileprivate init() {}
+    /// An outside agent's input (`dew ui`, `dew press`, `dew run` from its shell or `dew mcp`), not Dew Agent's: what
+    /// it runs in Dew is held to what outside agents may run (`CommandEnvironment.agentRefusal`).
+    public let outsideAgent: Bool
+    fileprivate init(outsideAgent: Bool) { self.outsideAgent = outsideAgent }
   }
 
   /// The commands running now, oldest first (`during`).
@@ -52,6 +55,14 @@ public enum AgentInput {
     return depth > 0
   }
 
+  /// Agent input is being handled now (`isActive`), and it's an outside agent's: the command's own code, else any
+  /// outside agent's command delivering now (not waiting for the person). The person's own click or key meanwhile isn't.
+  public static var outsideAgentActive: Bool {
+    guard isActive else { return false }
+    if let command, command.live { return command.outsideAgent }
+    return running.contains { !$0.waiting && $0.outsideAgent }
+  }
+
   /// Refuses a control that's the person's alone while agent input is being handled: says so for the command (`refused`)
   /// and answers true; false (go ahead) otherwise.
   public static func refuse(_ message: String) -> Bool {
@@ -68,8 +79,8 @@ public enum AgentInput {
     return after.hasPrefix(before) || before.hasPrefix(after)
   }
 
-  public static func during<T>(_ body: () async throws -> T) async rethrows -> T {
-    let command = Command()
+  public static func during<T>(outsideAgent: Bool = false, _ body: () async throws -> T) async rethrows -> T {
+    let command = Command(outsideAgent: outsideAgent)
     depth += 1
     running.append(command)
     defer {

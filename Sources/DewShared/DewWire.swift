@@ -130,7 +130,7 @@ public struct DewRequest: Codable, Sendable, Equatable {
   /// in time to answer. Nil from a client that doesn't say.
   public var timeout: Double?
   /// Who sent it, when it isn't a shell: `agentToolClient` for a call through `dew mcp`, which the app holds to what an
-  /// agent may do (`DewCommands.refuseForAgentTool`).
+  /// agent may do (`DewCommands.refuseForAgent`).
   public var client: String?
   /// The shell's variables `dew connect` reads (`connectVariables`): where agents keep their settings, and the PATH. Only
   /// sent for `connect` and `disconnect`.

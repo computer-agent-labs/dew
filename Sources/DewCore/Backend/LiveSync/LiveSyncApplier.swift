@@ -777,11 +777,14 @@ public struct LiveSyncApplier {
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }
+        let preferencesKey = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
         for key in LiveSyncRecords.syncedSwitches {
-          if let v = f[key.rawValue]?.bool, v != p.syncedBool(key) {
-            p.setSyncedBool(key, v)
-            summary.changedSwitches.insert(key)
-          }
+          guard let v = f[key.rawValue]?.bool, v != p.syncedBool(key) else { continue }
+          // Another Mac's "on" for a switch only the person turns on here: held at this Mac's own value, so this Mac's
+          // next diff doesn't read the difference as its own change and send "off" back.
+          guard LiveSyncRecords.appliesFromSync(key, v) else { decline(preferencesKey, key.rawValue); continue }
+          p.setSyncedBool(key, v)
+          summary.changedSwitches.insert(key)
         }
         summary.changed += 1
       }

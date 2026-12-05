@@ -55,7 +55,17 @@ extension AppDelegate {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("\(name).key"))
     }
     let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
-    return KeychainDewTokenStore(profileKey: profileKey + ".\(name)")
+    // Dew's own keychain alone: a login-keychain item of the same name, which any program can add, never stands for it.
+    return KeychainDewTokenStore(profileKey: profileKey + ".\(name)", ownKeychainOnly: true)
+  }
+
+  /// The seals on Settings › AI's "Allow agents" and "Full access" (`Preferences.AgentSwitchSeals`): kept as auto mode's
+  /// are, each with its own token, per account as the switches are.
+  /// `accountFolder`: the open account's folder name (`AccountData.folderName`), nil where data isn't divided by account.
+  static func agentSwitchSeals(options: LaunchOptions, accountFolder: String?) -> Preferences.AgentSwitchSeals {
+    let suffix = accountFolder.map { "-" + $0 } ?? ""
+    return .init(commandLine: DewAgentAutoModeSeal(store: sealStore(options: options, name: "agents-command-line" + suffix), purpose: "agentsCommandLine"),
+                 fullAccess: DewAgentAutoModeSeal(store: sealStore(options: options, name: "agents-full-access" + suffix), purpose: "agentsFullAccess"))
   }
 
   /// Auto mode's default found "on" without Dew's seal (`defaults write`, another program): the person decides.

@@ -2,8 +2,7 @@ import DewCore
 import Foundation
 
 /// `dew setup` (Set up with Dew): what setup sees, a plan checked or applied the way Dew Agent's would
-/// be, and the last setup undone. For tests, the eval and the person; applying and undoing are the person's
-/// (`personOnlyVerbs`), as Apply is in the app.
+/// be, and the last setup undone. For tests, the eval, the person and their agents.
 extension DewCommands {
   func setup(_ args: DewArguments) throws -> Output {
     let app = try app

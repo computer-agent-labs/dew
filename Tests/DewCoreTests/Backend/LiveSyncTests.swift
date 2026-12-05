@@ -783,6 +783,32 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  /// "Let agents control Dew" is turned on on each Mac by the person: another Mac's on doesn't turn it on here (a record
+  /// the sync ledger could replay forged), but its off still turns it off.
+  func testLetAgentsControlDewTakesOnlyAnOffFromSync() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.allowCommandLineControl = true
+    try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
+    try await exchange()
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "another Mac's on doesn't turn it on here")
+    XCTAssertTrue(a.preferences.allowCommandLineControl, "and A keeps its own")
+    // B's next change to another setting doesn't send its own "off" back over A's "on".
+    b.preferences.showLinksOnHover.toggle()
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    try await exchange()
+    XCTAssertTrue(a.preferences.allowCommandLineControl, "A's switch stays on after B's later change")
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "and B's stays off")
+    XCTAssertFalse(b.live.state.hasPending, "nothing left to send on B")
+    b.preferences.allowCommandLineControl = true
+    a.preferences.allowCommandLineControl = false
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "another Mac's off turns it off here")
+    XCTAssertTrue(LiveSyncRecords.appliesFromSync(.showLinksOnHover, true), "other switches take an on")
+  }
+
   func testANewerBuildsButtonsGoThroughThisBuildUntouched() async throws {
     try await a.start()
     try await b.start()

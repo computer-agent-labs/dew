@@ -816,6 +816,11 @@ final class ExtensionsSystem {
   /// "Only add to <workspace>" / "Add to all workspaces" / "Cancel".
   func answerInstall(_ scope: ExtensionScope?) {
     guard let request = pendingInstall else { return }
+    // An outside agent's click or Return accepts nothing: the prompt stays up for the person (`OutsideAgentAccess`).
+    if scope != nil, let refusal = OutsideAgentAccess.extensionTrustRefusal(.install, outsideAgent: AgentInput.outsideAgentActive) {
+      AgentInput.refused = refusal
+      return
+    }
     pendingInstall = nil
     env.modals.dismiss()
     if let scope {
@@ -863,6 +868,11 @@ final class ExtensionsSystem {
 
   /// "Allow and turn on" (`allow`) / "Remove" (`remove`) / "Not now" (neither).
   func answerNewPermissions(_ id: String, allow: Bool, remove: Bool = false) {
+    // An outside agent's Allow accepts nothing, as an install's: the prompt stays up for the person (`OutsideAgentAccess`).
+    if allow, let refusal = OutsideAgentAccess.extensionTrustRefusal(.newPermissions, outsideAgent: AgentInput.outsideAgentActive) {
+      AgentInput.refused = refusal
+      return
+    }
     if env.modals.modal == .extensionPermissionsPrompt(extensionID: id) { env.modals.dismiss() }
     guard let info = model.info(id) else { return }
     if remove {

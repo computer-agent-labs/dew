@@ -122,6 +122,7 @@ public enum DewAgentGuide {
     var wait = "when an action loads another page, put `--wait` on the action itself (`dew click @5 --wait`): a `dew wait` after it can't see a navigation that hasn't begun yet."
     if features.settled { wait += " `dew wait --settled` waits until the page has stopped changing (`dew wait --help`)." }
     var person = "Exit 5 means Dew is signed out or in its setup: ask the person to finish it in Dew."
+    person += " Changing Dew's settings, answering Dew's own confirmations, going past a certificate warning and reading cookies need \(OutsideAgentAccess.fullAccessTitle), which only the person turns on, in \(OutsideAgentAccess.fullAccessPlace): when one is refused, tell them. Signing in or out, Dew's passwords, cards and addresses, the recovery code, importing and pasting the clipboard are the person's alone, and Dew's Settings takes no clicks or keys from you: `dew settings set` changes a setting. Dew doesn't read `file://` pages for you: open the person's files with your own access. Dew's extension management page (dew://extensions) and Extensions from folders are the person's too; an extension's own pages go by what the person allowed, as any site does."
     if features.askHuman {
       person += " When a page needs them (a sign-in, a code, a CAPTCHA, a choice), `dew ask-human` asks them in Dew and waits for their answer (`dew ask-human --help`)."
       if features.askPoint { person += " Add `--point <target>` to show them where (the CAPTCHA, the field)." }

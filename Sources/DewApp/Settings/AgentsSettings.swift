@@ -10,7 +10,7 @@ final class AgentsSettingsState {
 }
 
 /// The outside agents' settings, the same in both builds: "Let agents control Dew" (Manage, while it's on, opens
-/// Connected agents), and Agent access once an agent has asked. Settings › AI shows them as its Outside agents group; a
+/// Connected agents, with Full access at its top), and Agent access once an agent has asked. Settings › AI shows them as its Outside agents group; a
 /// build without AI, which has no AI tab, shows the same group in Advanced (`PreferencesCategory.agentAccessHost`).
 @MainActor
 enum AgentsSettings {
@@ -24,8 +24,8 @@ enum AgentsSettings {
     return connect.pathLine != nil ? "Add the dew command to your PATH." : "None connected"
   }
 
-  /// Let agents control Dew, then `extra` (Settings › AI's "Continue agents after restarts"), then Agent access once an
-  /// agent has asked.
+  /// Let agents control Dew (Manage while it's on: Full access and the agents, `connectedAgentsSheet`), then `extra`
+  /// (Settings › AI's "Continue agents after restarts"), then Agent access once an agent has asked.
   static func group(env: CommandEnvironment, app: AppState, state: AgentsSettingsState, title: String?, footer: String?,
                     extra: [Settings.Row] = [], navigate: @escaping (PreferencesCategory) -> Void) -> Settings.Group {
     let ctx = env.context
@@ -39,14 +39,17 @@ enum AgentsSettings {
     var allow = Settings.Row(title: AgentSwitchText.title, subtitle: agentsLine(connect, allowed: allowed),
                              control: .toggle(id: "commandLine", disabled: false, disabledValue: false, get: { ctx.boolPreference(.allowCommandLineControl) },
                                               set: { ctx.setBoolPreference(.allowCommandLineControl, $0) }))
-    if allowed, connect.isAvailable {
+    // Manage whenever agents are let in: its sheet holds Full access, which must be reachable even where Dew can't look
+    // for agents (no dew command of its own to offer).
+    if allowed {
       // For E2E: once Dew has looked for agents, the line and Connected agents' rows are in place.
-      allow.frameID = connect.machine == nil ? "preferences.agents.notLooked" : "preferences.agents.found"
+      if connect.isAvailable { allow.frameID = connect.machine == nil ? "preferences.agents.notLooked" : "preferences.agents.found" }
       allow.sideButton = .init(title: "Manage", id: "agents.manage") {
         PreferencesView.sheets(for: env)?.present(sheet: connectedAgentsSheet(app: app, state: state))
       }
     }
-    var rows = [allow] + extra
+    var rows = [allow]
+    rows += extra
     // Only once an agent has asked; Dew Agent's answers with Allow agents off too (they stay whatever that says).
     if let grants = AgentGrantStore.current, !grants.grants.isEmpty, allowed || grants.hasDewAgentAnswers {
       rows.append(Settings.Row(title: "Agent access", subtitle: "Choose which sites each agent can use.",
@@ -55,11 +58,26 @@ enum AgentsSettings {
     return Settings.Group(title: title, footer: footer, rows: rows, bottom: 16)
   }
 
-  /// Connected agents (Manage on Let agents control Dew): the dew command, each agent found with its switch (or that none
-  /// was), Replace for a skill the person changed, and in a build with it the MCP server for every agent (`DewAgentRows`).
+  /// Full access's line, in Connected agents.
+  static let fullAccessLine = "Agents can change settings, answer Dew's confirmations, go past certificate warnings and read cookies."
+  /// Connected agents' first group's label: what agents may do beyond pages.
+  static let whatAgentsCanDoGroup = "What agents can do"
+  /// Its second group's label: the dew command and the agents found.
+  static let agentsOnThisMacGroup = "Agents on this Mac"
+
+  /// Connected agents (Manage on Let agents control Dew): first Full access, what agents may do beyond pages
+  /// (`OutsideAgentAccess`, changed here alone, never from dew); then the dew command, each agent found with its switch
+  /// (or that none was), Replace for a skill the person changed, and in a build with it the MCP server for every agent
+  /// (`DewAgentRows`). Where Dew can't look for agents (`DewConnectModel.isAvailable`), Full access alone.
   static func connectedAgentsSheet(app: AppState, state: AgentsSettingsState) -> SettingsSheet {
     let connect = state.connect
     let content = SettingsPage(app: app, id: "connectedAgents") {
+      let fullAccess = Settings.Row(title: "Full access", subtitle: fullAccessLine,
+                                    control: .toggle(id: "agentsFullAccess", disabled: false, disabledValue: false,
+                                                     get: { app.boolPreference(.agentsFullAccess) },
+                                                     set: { app.setBoolPreference(.agentsFullAccess, $0) }))
+      var groups = [Settings.Group(title: whatAgentsCanDoGroup, footer: nil, rows: [fullAccess])]
+      guard connect.isAvailable else { return groups }
       var rows: [Settings.Row] = []
       if connect.isLoading && connect.machine == nil {
         rows.append(Settings.Row(title: "Looking for agents…"))
@@ -97,7 +115,8 @@ enum AgentsSettings {
                                                     set: { connect.setMCPEverywhere($0) })))
         }
       }
-      return [Settings.Group(title: nil, footer: nil, rows: rows)]
+      groups.append(Settings.Group(title: agentsOnThisMacGroup, footer: nil, rows: rows))
+      return groups
     }
     var sheet = SettingsSheet(id: AISettingsSheets.connectedAgents, kind: .panel(title: "Connected agents", content: content, footer: nil))
     sheet.subtitle = "Agents can open, read and control pages. Each asks first."

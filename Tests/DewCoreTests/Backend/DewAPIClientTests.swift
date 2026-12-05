@@ -262,6 +262,20 @@ final class DewTokenStoreTests: XCTestCase {
     XCTAssertNil(store.load())
     XCTAssertTrue(keychain.items.isEmpty)
   }
+
+  /// A seal's token (`ownKeychainOnly`) is Dew's own keychain's alone: a login-keychain item of the same name, which any
+  /// program could add, is never read, so the seal it would forge doesn't hold.
+  func testASealsTokenIsReadOnlyFromDewsOwnKeychain() throws {
+    let keychain = FakeKeychain()
+    seed(keychain, "forged", account: Self.profileKey + ".seal")
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey + ".seal", keychain: keychain, ownKeychainOnly: true)
+    XCTAssertNil(store.load(), "a login-keychain item isn't the seal's token")
+    try store.save("sealed")
+    XCTAssertEqual(store.load(), "sealed")
+    XCTAssertTrue(tokenItems(keychain).contains { $0.token == "sealed" && !$0.login })
+    store.delete()
+    XCTAssertNil(store.load(), "turned off, the login item still doesn't stand in")
+  }
 }
 
 final class DeviceIDTests: XCTestCase {

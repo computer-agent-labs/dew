@@ -216,7 +216,7 @@ final class HindsightSuites: E2ESuiteProvider {
           model.perform(target)
           try await ctx.waitUntil("the page opened", timeout: 5) { app.focusedTab?.url?.host == target.url?.host }
         }
-        s.test("hindsight: what it kept stays out of dew ui state, and out of a window screenshot through dew mcp; History too",
+        s.test("hindsight: what it kept stays out of dew ui state; no window screenshot of it, History or Settings › AI, whoever asks",
                timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
           let (_, w) = try await ctx.shell()
           let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -236,17 +236,20 @@ final class HindsightSuites: E2ESuiteProvider {
           try await app.history.recordVisit(.init(url: visited, title: "Quillfeather kitchen notes", visitTime: Date().addingTimeInterval(-3_600)))
           await app.historyIndex.reload(from: app.history)
 
-          // `dew` as the person at a terminal, and as an agent through dew mcp.
+          // `dew` as the person at a terminal, as an agent from its own shell (`agentShell`), and as one through dew mcp.
           let commands = DewCommands(appDelegate: delegate)
+          let person = AgentIdentity(name: "Terminal", key: "app:com.apple.Terminal", kind: .app, session: UISuites.thisProcess())
           let agent = AgentIdentity(name: "E2E Kept Bot", key: "e2e-kept-\(UUID().uuidString.prefix(6))", kind: .agent, session: UISuites.thisProcess())
-          @MainActor func dew(_ argv: [String], mcp: Bool) async -> (status: Int32, json: [String: Any], stderr: String) {
-            let response = await DewCommands.$caller.withValue(agent) {
+          @MainActor func dew(_ argv: [String], mcp: Bool, agentShell: Bool = false) async -> (status: Int32, json: [String: Any], stderr: String) {
+            let response = await DewCommands.$caller.withValue(mcp || agentShell ? agent : person) {
               await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: true, client: mcp ? DewRequest.agentToolClient : nil))
             }
             let json = (try? JSONSerialization.jsonObject(with: Data(response.stdout.utf8))) as? [String: Any] ?? [:]
             return (response.exitCode, json, response.stderr)
           }
-          @MainActor func bar(mcp: Bool) async -> [String: Any] { (await dew(["ui", "state"], mcp: mcp).json["commandBar"] as? [String: Any]) ?? [:] }
+          @MainActor func bar(mcp: Bool, agentShell: Bool = false) async -> [String: Any] {
+            (await dew(["ui", "state"], mcp: mcp, agentShell: agentShell).json["commandBar"] as? [String: Any]) ?? [:]
+          }
           @MainActor func urls(_ bar: [String: Any]) -> [String] { (bar["rows"] as? [[String: Any]] ?? []).compactMap { $0["url"] as? String } }
 
           // 1. The bar with a page you read: on screen, and in the window's picture `dew screenshot` takes.
@@ -258,7 +261,8 @@ final class HindsightSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the passage row on screen", timeout: 5) { E2EViewFrames.frame(rowID, in: w) != nil }
           await ctx.sleep(0.4)
           let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the row's frame")
-          let withBar = try await commands.windowImage(w)
+          // The window server's own picture: `dew`'s refuses while the bar shows what Hindsight kept (step 3).
+          let withBar = try ctx.unwrap(WindowServerCapture.windowImage(w), "the window's picture")
           ctx.capture(w, "hindsight-agent-bar")
 
           // 2. dew ui state, for anyone: the row isn't listed, a count is.
@@ -269,12 +273,13 @@ final class HindsightSuites: E2ESuiteProvider {
                        "a count in its place (mcp: \(mcp))", "\(state)")
           }
 
-          // 3. A window screenshot: the person's is taken; one through dew mcp isn't.
+          // 3. A window screenshot: none, the person's included.
           let shot = NSTemporaryDirectory() + "dew-kept-\(UUID().uuidString.prefix(6)).png"
           ctx.onCleanup { try? FileManager.default.removeItem(atPath: shot) }
-          ctx.expectEqual(await dew(["screenshot", shot], mcp: false).status, 0, "the person's screenshot")
+          let personsShot = await dew(["screenshot", shot], mcp: false)
+          ctx.expect(personsShot.status != 0 && personsShot.stderr.contains("Hindsight kept"), "the person's is refused", personsShot.stderr)
           let refused = await dew(["screenshot"], mcp: true)
-          ctx.expect(refused.status != 0 && refused.stderr.contains("Hindsight kept"), "refused through dew mcp", refused.stderr)
+          ctx.expect(refused.status != 0 && refused.stderr.contains("Hindsight kept"), "and one through dew mcp", refused.stderr)
           let page = await dew(["screenshot", "--page"], mcp: true)
           ctx.expect(!page.stderr.contains("Hindsight kept"), "the page alone isn't held to it", page.stderr)
 
@@ -282,7 +287,7 @@ final class HindsightSuites: E2ESuiteProvider {
           env.modals.dismiss()
           try await ctx.waitUntil("the bar closed", timeout: 3) { E2EViewFrames.frame(rowID, in: w) == nil }
           await ctx.sleep(0.6)
-          let withoutBar = try await commands.windowImage(w)
+          let withoutBar = try ctx.unwrap(WindowServerCapture.windowImage(w), "the window's picture without the bar")
           let scale = CGFloat(withBar.width) / max(w.frame.width, 1)
           var changed = 0
           for i in 0..<9 {
@@ -296,32 +301,45 @@ final class HindsightSuites: E2ESuiteProvider {
           }
           ctx.expect(changed >= 10, "the window's picture has the command bar's row in it (\(changed) of 45 points changed)")
 
-          // 4. History (⌘Y): its rows and completion aren't listed through dew mcp, as dew history isn't; the person's are.
+          // 4. History (⌘Y): its rows are listed for anyone, as dew history is; no window screenshot of it, whoever asks.
           env.modals.present(.lazySearch(LazySearchRequest(filter: .history)))
           try await ctx.waitUntil("History open", timeout: 3) { app.commandSystem?.currentLazySearchModel?.filter == .history }
           let history = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "History's model")
           history.searchText = "quillfeather"
           try await ctx.waitUntil("the visit listed", timeout: 5) { history.flatOptions.contains { $0.url == visited } }
-          ctx.expect(urls(await bar(mcp: false)).contains(visited.absoluteString), "the person's dew ui state lists the visit")
-          let viaTool = await bar(mcp: true)
-          ctx.expect(urls(viaTool).isEmpty && viaTool["completion"] == nil, "none through dew mcp", "\(viaTool)")
-          ctx.expect((viaTool["unlistedWhy"] as? String ?? "").contains("History"), "and says why", "\(viaTool)")
+          for (mcp, agentShell) in [(false, false), (false, true), (true, false)] {
+            ctx.expect(urls(await bar(mcp: mcp, agentShell: agentShell)).contains(visited.absoluteString),
+                       "dew ui state lists the visit (mcp: \(mcp), agent's shell: \(agentShell))")
+          }
+          let personsHistoryShot = await dew(["screenshot", shot], mcp: false)
+          ctx.expect(personsHistoryShot.status != 0 && personsHistoryShot.stderr.contains("History"), "no window screenshot of it for the person",
+                     personsHistoryShot.stderr)
+          let shellShot = await dew(["screenshot", shot], mcp: false, agentShell: true)
+          ctx.expect(shellShot.status != 0 && shellShot.stderr.contains("History"), "no window screenshot of it from an agent's shell", shellShot.stderr)
           let historyShot = await dew(["screenshot"], mcp: true)
           ctx.expect(historyShot.status != 0 && historyShot.stderr.contains("History"), "no window screenshot of it through dew mcp", historyShot.stderr)
           // Checked again with the picture itself (something may open while the command waits): the capture refuses too.
-          let atCapture: Bool = await DewCommands.$forAgentTool.withValue(true) {
-            do { _ = try await commands.windowImage(w); return false } catch { return "\(error)".contains("History") }
-          }
-          ctx.expect(atCapture, "the capture itself drops the picture through dew mcp")
-          ctx.expect((try? await commands.windowImage(w)) != nil, "and takes it for the person")
+          let atCapture: Bool
+          do { _ = try await commands.windowImage(w); atCapture = false } catch { atCapture = "\(error)".contains("History") }
+          ctx.expect(atCapture, "the capture itself drops the picture")
           env.modals.dismiss()
 
           // 5. Settings › AI, where Hindsight lists the sites it skips.
           env.modals.present(.accountPreferences(.dewAgent))
           _ = try await ctx.visibleControl("preferences.toggle.Hindsight", in: w, "Hindsight's group")
-          let settingsShot = await dew(["screenshot"], mcp: true)
-          ctx.expect(settingsShot.status != 0 && settingsShot.stderr.contains("Settings › AI"), "no window screenshot of it through dew mcp",
-                     settingsShot.stderr)
+          for mcp in [false, true] {
+            let settingsShot = await dew(["screenshot"], mcp: mcp)
+            ctx.expect(settingsShot.status != 0 && settingsShot.stderr.contains("Settings › AI"), "no window screenshot of it (mcp: \(mcp))",
+                       settingsShot.stderr)
+          }
+          // Let agents control Dew and Full access are switched in Dew alone: no click of dew's reaches Settings › AI,
+          // and no dew settings set changes them, the person's own terminal included.
+          let click = await dew(["ui", "click", "10,10"], mcp: false)
+          ctx.expect(click.status != 0 && click.stderr.contains("Settings › AI"), "dew ui click doesn't reach it", click.stderr)
+          for key in ["command-line", "full-access"] {
+            let set = await dew(["settings", "set", key, "true"], mcp: false)
+            ctx.expect(set.status != 0 && set.stderr.contains("only in Dew"), "dew settings set \(key) is refused", set.stderr)
+          }
           env.modals.dismiss()
         }
         s.test("hindsight: what it kept of a page, Don't keep this site, and Settings' paused and skipped rows",

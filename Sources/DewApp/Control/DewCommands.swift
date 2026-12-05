@@ -35,7 +35,7 @@ final class DewCommands {
     AgentInput.refused = nil
     WindowInput.forgetQueuedMouseUps()
     var refusedKeyboard: String?
-    var output = try await AgentInput.during { () async throws -> Output in
+    var output = try await AgentInput.during(outsideAgent: Self.fromAgent && !Self.isDewAgentCall) { () async throws -> Output in
       let output = try await body()
       // A posted mouse-up is handled on the run loop's next pass: still under the mark. A control acts on it, so the
       // answer waits for every one this command posted (up to a second), and a switch it pressed can say it refused.
@@ -91,6 +91,15 @@ final class DewCommands {
   /// Who the command being handled runs for (`DewControlServer`, from the socket's peer). Nil only for commands run
   /// in-process.
   @TaskLocal static var caller: AgentIdentity?
+  /// An agent's request, held to what's the person's (`refuseForAgent`, the readouts that leave the person's out): one
+  /// through `dew mcp` (`forAgentTool`), or a shell's `dew` under a known agent's own process
+  /// (`AgentIdentity.isAgentsOwnProcess`). What only `dew mcp` changes (its sessions, files and `-o`) stays on
+  /// `forAgentTool`. The person's own terminal, or an editor's terminal they type in, isn't one.
+  static var fromAgent: Bool { forAgentTool || caller?.isAgentsOwnProcess == true }
+  /// Dew Agent's own step, which keeps its own rules (`DewAgentPolicy`) and its files answer.
+  static var isDewAgentCall: Bool { caller.map(AgentPermissions.isDewAgent) ?? false }
+  /// An outside agent's call through `dew mcp`: what only `dew mcp` refuses, such as other apps' links (`OtherAppLinks`).
+  static var outsideAgentTool: Bool { forAgentTool && !isDewAgentCall }
   /// Sends the tool a line to print to stderr while the command waits (`DewNotice`).
   @TaskLocal static var notice: (@Sendable (String) -> Void)?
   /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
@@ -177,6 +186,10 @@ final class DewCommands {
     let keepsFocusAway = Self.commandsThatKeepFocusAway.contains(command.name)
     if keepsFocusAway { AppActivation.dewCommandsRunning += 1 }
     defer { if keepsFocusAway { AppActivation.dewCommandsRunning -= 1 } }
+    // A page's request to open another app meanwhile is put to the person (`OtherAppLinks`).
+    let holdsOtherApps = Self.outsideAgentTool
+    if holdsOtherApps { OtherAppLinks.begin() }
+    defer { if holdsOtherApps { OtherAppLinks.end() } }
     let args: DewArguments
     let caller: DewCaller
     do {
@@ -184,7 +197,7 @@ final class DewCommands {
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
       }
-      if Self.forAgentTool { try refuseForAgentTool(command.name, args) }
+      if Self.fromAgent { try refuseForAgent(command.name, args) }
       // Who it's from: its session, and whether the person stopped it.
       caller = try AppExtras.commandLine?.caller(self, for: request, args: args, command: command.name)
         ?? DewCaller(command: command.name, identity: Self.caller)
@@ -630,6 +643,8 @@ final class DewCommands {
   func url(from text: String) throws -> URL {
     let engine = try env.settings.settings.preferredSearchEngine
     guard let url = SearchNavigation.url(for: text, engine: engine, forceSearch: false) else { throw Failure("can't make a URL of \"\(text)\"") }
+    if Self.outsideAgentTool, let refusal = OutsideAgentAccess.otherAppRefusal(url) { throw Failure(refusal) }
+    if Self.fromAgent, !Self.isDewAgentCall, OutsideAgentAccess.isExtensionsPage(url) { throw Failure(OutsideAgentAccess.extensionsPagesRefusal) }
     return url
   }
 
@@ -1087,14 +1102,12 @@ extension DewCommands {
   }
 
   /// `tab rename <page> [<title>]` (no title: its site's title again) and `tab move <page> <ws>`: what the Rename page and
-  /// Move page pickers do, with the value given, for an agent that can't type into them. Held to
-  /// `DewAgentPolicy` by their commands, as `run` is.
+  /// Move page pickers do, with the value given, for an agent that can't type into them.
   func changeTab(_ verb: String, _ rest: [String]) throws -> Output {
     try requireBrowser()
     let app = try app
     if verb == "rename" {
       guard let ref = rest.first else { throw Failure("usage: dew tab rename <page> [<title>]", code: 2) }
-      try refuseForAgentTool(.renameMainPage, title: "Rename page")
       let t = try tab(ref)
       let title = rest.dropFirst().joined(separator: " ")
       app.renameTab(t.id, title: title)
@@ -1103,7 +1116,6 @@ extension DewCommands {
                     data: ["id": t.id.uuidString, "title": now])
     }
     guard rest.count >= 2 else { throw Failure("usage: dew tab move <page> <ws>", code: 2) }
-    try refuseForAgentTool(.moveMainPage, title: "Move page")
     let t = try tab(rest[0])
     let w = try workspace(rest.dropFirst().joined(separator: " "), partialTitles: false)
     guard w.id != t.workspaceID else { return Output("it's already in \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString]) }
@@ -1291,8 +1303,6 @@ extension DewCommands {
     var data: [[String: Any]] = []
     var listed = Set<CommandID>()
     for command in env.paletteCommands() {
-      // The person's own commands (`UserCommands`) aren't an agent's to see or run.
-      if Self.forAgentTool, UserCommands.tweakID(of: command.id) != nil { continue }
       listed.insert(command.id)
       let row = command.row
       guard query.map({ row.searchText.contains($0) || command.id.rawValue.lowercased().contains($0) }) ?? true else { continue }
@@ -1319,8 +1329,7 @@ extension DewCommands {
     if env.registry[CommandID(text)] != nil { return CommandID(text) }
     let lower = text.lowercased()
     if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower }) { return id }
-    // Not the person's own commands for an agent: their titles and ids aren't its to see, even in an error.
-    let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") && !(Self.forAgentTool && $0.id.rawValue.hasPrefix(UserCommands.prefix)) }
+    let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
     // A command's title from before the assistant's rename, by its new one: only these, so another title with the old
     // name in it never lands on a Dew one.
@@ -1350,7 +1359,7 @@ extension DewCommands {
     try requireBrowser()
     let id = try command(text)
     // The person's whatever its state, so the refusal doesn't hang on whether it could run now.
-    try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
+    try refuseForAgent(id, title: env.row(id)?.title ?? id.rawValue)
     if !targeted, let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseIfAIOff(id)
     return id
@@ -1419,7 +1428,7 @@ extension DewCommands {
     let mapping = env.shortcuts.mapping(for: state)
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
     if let match = matches.first(where: { env.registry[$0.id] != nil }) ?? matches.first {
-      try refuseForAgentTool(match.id, title: env.row(match.id)?.title ?? match.id.rawValue)
+      try refuseForAgent(match.id, title: env.row(match.id)?.title ?? match.id.rawValue)
       try refuseIfAIOff(match.id)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
@@ -1463,6 +1472,8 @@ extension DewCommands {
       return Output(Self.displayValue(value, setting.kind), data: ["key": setting.key, "value": value])
     case "set", "remove":
       let rest = Array(args.positionals.dropFirst())
+      // Let agents control Dew and Full access are changed in Dew alone, whoever runs `dew`.
+      if let why = OutsideAgentAccess.settingRefusal(DewSettings.setting(rest.first ?? "")?.key ?? rest.first ?? "") { throw Failure(why) }
       if let setting = DewSettings.setting(rest.first ?? ""), let list = setting.list {
         // A list's item, through its Settings page's path (`DewSettings.setItem`); removing sets it to nothing.
         let removing = verb == "remove"
@@ -1739,7 +1750,7 @@ extension DewCommands {
     } else if verb == "ask" {
       throw Failure("dew dialog ask is for a page's permission question (\(name)); dew ask-human asks the person anything")
     }
-    try refuseAnswerForAgentTool(verb, top)
+    try refuseAnswerForAgent(verb, top)
     // Answering a page's question acts on the page: it waits for a page the person has, and then the question may be
     // theirs to have answered.
     if verb != nil, let asker = modals.asker(of: top), let summary = app.tab(asker), try await waitForPerson(summary) != nil,

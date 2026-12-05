@@ -18,6 +18,7 @@ extension DewCommands {
   func requireAgentAccess(to summary: TabSummary, for kind: AgentGrant.Kind = .control) async throws -> String? {
     // Not asking (dev copies, test runs): only a password manager's own pages ask, by the page's address alone. The
     // page's site now is what its input and scripts are held to (`notePageSite`).
+    try refusePageForOutsideAgent(pageSiteNow(summary))
     guard isAsking || showsPasswordManager(summary) else {
       notePageSite(summary, pageSiteNow(summary))
       return nil
@@ -85,7 +86,15 @@ extension DewCommands {
     return AgentSite.site(of: browser?.state.url ?? summary.url)
   }
 
+  /// A file on this Mac or extension management, for an outside agent: refused before anything is asked or an old answer
+  /// counts (`OutsideAgentAccess.pageRefusal`). Dew Agent's own steps keep their files answer.
+  func refusePageForOutsideAgent(_ site: String?) throws {
+    guard Self.fromAgent, !Self.isDewAgentCall, let refusal = OutsideAgentAccess.pageRefusal(site) else { return }
+    throw Failure(refusal, code: Self.notAllowedCode)
+  }
+
   func requireAgentAccess(toSite site: String?, for kind: AgentGrant.Kind = .control) async throws {
+    try refusePageForOutsideAgent(site)
     guard let site, let permissions = delegate?.agentPermissions, permissions.asks || AgentSite.isPasswordManager(site) else { return }
     let wants = AgentQuestion.wants(kind, site)
     // Every command from the socket has a caller (`DewControlServer`). One without (run in-process, or from a task that

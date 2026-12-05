@@ -136,6 +136,7 @@ final class PreferencesParityTests: XCTestCase {
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,
       .fillCardsAndAddresses: K.fillCardsAndAddresses,
+      .agentsFullAccess: K.agentsFullAccess,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.
@@ -153,6 +154,63 @@ final class PreferencesParityTests: XCTestCase {
       XCTAssertEqual(defaults.object(forKey: keys[key]!) as? Bool, flipped, "\(key) stored as a native Bool under \(keys[key]!)")
       XCTAssertEqual(Preferences(defaults: defaults).bool(key), flipped, "\(key) survives a relaunch")
     }
+  }
+
+  /// Settings › AI's "Allow agents" and "Full access" are sealed the same way: an "on" written outside Dew reads as off,
+  /// the person's own holds at the next launch, and one switch's seal never stands for the other's.
+  func testTheAgentSwitchesHoldOnlyWithDewsSeal() throws {
+    typealias Switch = (name: String, path: ReferenceWritableKeyPath<Preferences, Bool>, key: String)
+    let commandLine: Switch = ("Allow agents", \Preferences.allowCommandLineControl, Preferences.Keys.allowCommandLineControl)
+    let fullAccess: Switch = ("Full access", \Preferences.agentsFullAccess, Preferences.Keys.agentsFullAccess)
+    for (this, other) in [(commandLine, fullAccess), (fullAccess, commandLine)] {
+      let (name, path, key) = this
+      let suite = "dew.tests.agent-switch-seal.\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let seals = Preferences.AgentSwitchSeals(commandLine: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsCommandLine"),
+                                               fullAccess: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsFullAccess"))
+      func launch() -> Preferences {
+        let preferences = Preferences(defaults: defaults)
+        preferences.installAgentSwitchSeals(seals)
+        return preferences
+      }
+
+      defaults.set(true, forKey: key)
+      XCTAssertFalse(launch()[keyPath: path], "\(name): an on Dew didn't write reads as off")
+
+      let turnedOn = launch()
+      turnedOn[keyPath: path] = true
+      XCTAssertTrue(launch()[keyPath: path], "\(name): the person's on holds")
+
+      defaults.set(true, forKey: other.key)
+      defaults.set(defaults.string(forKey: key + "Seal"), forKey: other.key + "Seal")
+      let preferences = launch()
+      XCTAssertFalse(preferences[keyPath: other.path], "\(name)'s seal doesn't stand for the other switch")
+    }
+  }
+
+  /// A launch that lets agents in unasked (dev copies, test runs) reads "Let agents control Dew" on without a seal, unless
+  /// it was turned off; nothing written to the defaults stands in for the seal, and Full access still needs its own.
+  func testOnlyTheLaunchConditionStandsInForTheCommandLineSeal() throws {
+    let suite = "dew.tests.agent-switch-launch.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let seals = Preferences.AgentSwitchSeals(commandLine: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsCommandLine"),
+                                             fullAccess: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsFullAccess"))
+    func launch(lettingAgentsIn: Bool) -> Preferences {
+      let preferences = Preferences(defaults: defaults)
+      preferences.installAgentSwitchSeals(seals, commandLineWithoutSeal: lettingAgentsIn)
+      return preferences
+    }
+    XCTAssertTrue(launch(lettingAgentsIn: true).allowCommandLineControl, "nothing stored, a launch letting agents in: on")
+    defaults.set(true, forKey: Preferences.Keys.allowCommandLineControl)
+    defaults.set(true, forKey: Preferences.Keys.agentsFullAccess)
+    XCTAssertTrue(launch(lettingAgentsIn: true).allowCommandLineControl, "unsealed, with the launch condition: on")
+    XCTAssertFalse(launch(lettingAgentsIn: true).agentsFullAccess, "Full access still needs its seal")
+    XCTAssertFalse(launch(lettingAgentsIn: false).allowCommandLineControl, "unsealed alone: off")
+    let turningOff = launch(lettingAgentsIn: true)
+    turningOff.allowCommandLineControl = false
+    XCTAssertFalse(launch(lettingAgentsIn: true).allowCommandLineControl, "turned off stays off")
   }
 
   /// Earlier builds stored them under their original names: most keep them, as they were stored; the renamed ones move,

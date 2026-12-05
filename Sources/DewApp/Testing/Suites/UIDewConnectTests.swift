@@ -115,7 +115,9 @@ extension UISuites {
       try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
       let home = try fakeHome(ctx, in: scratch, agents: [".claude", ".codex", ".cursor", ".gemini", "Library/Application Support/Claude"])
       let on = app.preferences.allowCommandLineControl
+      let fullAccess = app.preferences.agentsFullAccess
       ctx.onCleanup {
+        app.setBoolPreference(.agentsFullAccess, fullAccess)
         app.setBoolPreference(.allowCommandLineControl, on)
         env.modals.dismiss()
         try? FileManager.default.removeItem(at: scratch)
@@ -137,7 +139,20 @@ extension UISuites {
       env.modals.present(.accountPreferences(AgentAccessE2E.page))
       // In Connected agents (Manage on the switch): the dew command first, then a row per place (Claude Code's folder, the
       // one the others share, Claude Desktop's file where there's MCP), then the MCP server for every agent.
+      app.setBoolPreference(.agentsFullAccess, false)
+      ctx.expect(E2EViewFrames.frame("preferences.toggle.agentsFullAccess", in: w) == nil, "Full access isn't on the page: it's in Manage")
       try await ctx.openSettingsSheet("agents.manage", sheet: AISettingsSheets.connectedAgents, on: AgentAccessE2E.pageID, in: w)
+      // Full access at the sheet's top, above the dew command: the person's click turns it on and off.
+      _ = try await ctx.visibleControl("preferences.toggle.agentsFullAccess", in: w, "Full access", scrollingIn: "preferences.connectedAgents.list")
+      let command = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.connectedAgents.list")
+      // Read together, in the window's coordinates (y up).
+      let full = try ctx.unwrap(E2EViewFrames.frame("preferences.toggle.agentsFullAccess", in: w), "Full access's switch")
+      ctx.expect(full.minY > command.maxY, "Full access sits above the dew command", "\(NSStringFromRect(full)) \(NSStringFromRect(command))")
+      for value in [true, false] {
+        let toggle = try await ctx.visibleControl("preferences.toggle.agentsFullAccess", in: w, "Full access", scrollingIn: "preferences.connectedAgents.list")
+        await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+        try await ctx.waitUntil("Full access \(value ? "on" : "off")", timeout: 3) { app.preferences.agentsFullAccess == value }
+      }
       _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.connectedAgents.list")
       for id in ["skill.claude", "skill.agents"] + (mcp ? ["mcp.claude-desktop", "mcp"] : []) {
         _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.connectedAgents.list")

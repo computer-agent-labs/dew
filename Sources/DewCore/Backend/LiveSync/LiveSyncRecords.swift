@@ -618,7 +618,16 @@ public enum LiveSyncRecords {
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
-                                                                .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts]
+                                                                .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts,
+                                                                .agentsFullAccess]
+  /// Switches another Mac can only turn off here: "Let agents control Dew" is turned on on each Mac by the person, in Dew
+  /// (`Preferences.installAgentSwitchSeals`), never by a record, which the sync ledger in the data folder could replay
+  /// forged. Its "on" still goes to the account.
+  nonisolated static let offOnlySwitches: Set<AppPreference> = [.allowCommandLineControl]
+
+  /// Whether a synced `value` for `key` is applied on this Mac (`offOnlySwitches`).
+  nonisolated static func appliesFromSync(_ key: AppPreference, _ value: Bool) -> Bool { !value || !offOnlySwitches.contains(key) }
+
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 

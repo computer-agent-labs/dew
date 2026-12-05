@@ -227,6 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData, installUserScripts: false)
+      // "Allow agents" and "Full access" hold only with Dew's seal, before anything reads them. A test run set up to let
+      // agents in (`letsAgentsInUnasked`, only in a build with the test harness) goes without one: that launch condition,
+      // not the registered default above.
+      services.preferences.installAgentSwitchSeals(Self.agentSwitchSeals(options: options, accountFolder: accountData?.folderName),
+                                                   commandLineWithoutSeal: options.letsAgentsInUnasked)
       self.services = services
       // Log out always shows the sign-in card: the folder it opens (often the one no account has, reused) loses its skip.
       if nextDataShowsSignIn {
@@ -2279,6 +2284,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissions = AgentPermissions(store: store,
                                        asks: !options.letsAgentsInUnasked || options.passthroughSwitches["agent-permissions"] == "ask")
     permissions.gateDefaults = services.machineDefaults
+    // What an outside agent's input runs through the command bar, a shortcut or a menu: held as `dew run` is.
+    DewCommands.installAgentCommandGate { [weak self] in self?.services?.preferences.agentsFullAccess == true }
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
     // The box, in the window in front: the agent's page may be behind another or in another workspace.

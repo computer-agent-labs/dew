@@ -50,16 +50,12 @@ extension DewCommands {
     return Output(output.path, data: ["path": output.path, "width": image.width, "height": image.height, "what": what, "scale": scale])
   }
 
-  /// What of the person's reading a window shows that a screenshot through `dew mcp` mustn't carry, as `dew ui state`
-  /// leaves it out: the command bar's rows of what Hindsight kept (History's "In page text", "From pages you read"),
-  /// History (⌘Y) itself, which `dew history` is kept from, Settings › AI, where Hindsight lists the sites it skips, and
-  /// a passage of a page the person read quoted open under a Dew Agent answer ("From what you read"). nil: none.
+  /// What of the person's reading a window shows that no screenshot carries, whoever asks: the command bar's rows of what
+  /// Hindsight kept (History's "In page text", "From pages you read"), History (⌘Y) itself, Settings › AI, where Hindsight
+  /// lists the sites it skips, and a passage of a page the person read quoted open under a Dew Agent answer ("From what
+  /// you read"). nil: none.
   static func personsReading(in state: AppState) -> String? {
-    // Agent access opens as a sheet over AI, which stays drawn under it (blurred): still AI's sites.
-    if let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
-       let shown = modals.shownPreferencesCategory ?? category, (PreferencesModalView.sheetHost(shown) ?? shown) == .dewAgent {
-      return "Settings › AI, with the sites Hindsight skips"
-    }
+    if showsAISettings(state) { return OutsideAgentAccess.switchesPlace }
     if showsRecoveryCode(state) { return "the recovery code page" }
     if AppExtras.commandLine?.quotesReading(in: state) == true {
       return "the Dew Agent panel with a passage of a page the person read quoted open under an answer (From what you read)"
@@ -70,11 +66,19 @@ extension DewCommands {
     return nil
   }
 
+  /// The window shows Settings › AI, or a sheet over it (Agent access, Connected agents), which stays drawn under it; in
+  /// a build without AI, the tab that hosts them and Hindsight's group (Advanced: `OutsideAgentAccess.showsSwitches`).
+  static func showsAISettings(_ state: AppState) -> Bool {
+    guard let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
+          let shown = modals.shownPreferencesCategory ?? category else { return false }
+    return OutsideAgentAccess.showsSwitches(PreferencesModalView.sheetHost(shown) ?? shown)
+  }
+
   /// The window shows the recovery code page (`dew://recovery-code`): no screenshot of it, and no field's value in `dew ui
   /// state`.
   static func showsRecoveryCode(_ state: AppState) -> Bool { state.windowVisibleTabs.contains(where: \.isRecoveryCodePage) }
 
-  /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
+  /// No window picture while it shows the person's reading (`personsReading`), whoever asks. Synchronous: called
   /// before the capture and again right after the picture is taken, in the same main-actor turn as it (the redraw and
   /// other awaits come before), so what opened meanwhile drops the picture.
   func refuseOverPersonsReading(_ window: NSWindow) throws {
@@ -83,10 +87,13 @@ extension DewCommands {
     if Self.showsRecoveryCode(state) {
       throw Failure("the window shows the recovery code page, a credential: no screenshot of it is taken. Try again once it's closed")
     }
-    guard Self.forAgentTool, let shown = Self.personsReading(in: state) else { return }
+    if Self.fromAgent, !Self.isDewAgentCall, state.windowVisibleTabs.contains(where: { OutsideAgentAccess.isExtensionsPage($0.url) }) {
+      throw Failure("the window shows extension management: " + OutsideAgentAccess.extensionsPagesRefusal)
+    }
+    guard let shown = Self.personsReading(in: state) else { return }
     throw Failure("""
-      the window shows \(shown), which is the person's: a screenshot through dew mcp isn't taken over it. Take the \
-      page alone (--page), or try again once the person closes it
+      the window shows \(shown), which is the person's reading: no screenshot is taken over it. Take the page alone \
+      (--page), or try again once it's closed
       """)
   }
 
@@ -240,10 +247,9 @@ extension DewCommands {
   private func pagesWindowImage(_ window: NSWindow, popup asked: String??) async throws -> CGImage {
     // That window's own pages (`--window N` needn't be the one in front).
     let app = try windowState(of: window) ?? app
-    // Through dew mcp, the window draws what it shows now before its picture is taken: after a stall of the main thread
-    // the window server may still have a frame from before it (a passage folded, a panel closed), longer than
-    // `personsReading`'s holds.
-    if Self.forAgentTool { await Self.drawNow(window) }
+    // The window draws what it shows now before its picture is taken: after a stall of the main thread the window server
+    // may still have a frame from before it (a passage folded, a panel closed), longer than `personsReading`'s holds.
+    await Self.drawNow(window)
     #if DEBUG || DEW_E2E
     if let hook = Self.e2eBeforeWindowCapture { await hook() }
     #endif
@@ -323,6 +329,7 @@ extension DewCommands {
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
     if ["click", "press", "pick", "type", "key"].contains(verb ?? "") {
+      try requireNoSettingsInput()
       try requireNoPause()
       try requireNoSetupPreview()
       try requireNoKeyRequest()
@@ -349,6 +356,32 @@ extension DewCommands {
     default:
       throw Failure("usage: dew \(Self.uiUsage)", code: 2)
     }
+  }
+
+  /// Let agents control Dew and Full access are switched in Dew alone (`OutsideAgentAccess.neverFromDew`): while Settings ›
+  /// AI shows in any window, Dew's own UI takes no clicks, typing or keys from dew, whoever runs it. While any of Settings
+  /// shows, none from an agent (`fromAgent`): its settings change through `dew settings set` under Full
+  /// access. Checked again right before each input goes.
+  func requireNoSettingsInput() throws {
+    let windows = (try? app)?.allWindows ?? []
+    if windows.contains(where: Self.showsAISettings) {
+      throw Failure("\(OutsideAgentAccess.switchesPlace) is open, where Let agents control Dew and Full access are switched: "
+                    + "dew's clicks, typing and keys don't reach it, whoever runs dew. dew settings set changes the rest of it")
+    }
+    if Self.fromAgent, !Self.isDewAgentCall,
+       windows.contains(where: { $0.windowVisibleTabs.contains { OutsideAgentAccess.isExtensionsPage($0.url) } }) {
+      throw Failure(OutsideAgentAccess.extensionsPagesRefusal)
+    }
+    if Self.fromAgent, windows.contains(where: Self.showsSettings) {
+      throw Failure("Settings is open: an agent's clicks, typing and keys don't reach it. dew settings set changes a setting "
+                    + "(with Full access on in \(OutsideAgentAccess.fullAccessPlace)); otherwise ask the person")
+    }
+  }
+
+  /// The window shows Settings, any of its tabs.
+  static func showsSettings(_ state: AppState) -> Bool {
+    if case .accountPreferences? = state.commandSystem?.env.modals.modal { return true }
+    return false
   }
 
   /// While the person has a page, an agent can't press Dew's controls: Resume agent would hand the page to itself. Checked
@@ -390,6 +423,7 @@ extension DewCommands {
   /// (an extension's frame that asked): another question, a card or the person's page may have come up meanwhile.
   func uiRecheck(at point: NSPoint?, _ verb: String, in window: NSWindow) throws {
     if let point { try requireNotHidden(at: point, verb, in: window) }
+    try requireNoSettingsInput()
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
     try requireNoNeedsYouCard(at: point, in: window)
@@ -416,6 +450,7 @@ extension DewCommands {
     await WindowInput.move(to: point, in: window, via: .send)
     // With Dew in the background the sidebar's hover follows this point, not the person's pointer in their app.
     AgentHoverPointer.moved(to: point, in: window)
+    try requireNoSettingsInput()
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
     try requireNoNeedsYouCard(at: point, in: window)
@@ -432,6 +467,8 @@ extension DewCommands {
     let window = try screenshotWindow(DewArguments())
     let (point, x, y) = try await uiPoint(target, "click", in: window)
     if try await requireAgentAccessToCertificateWarnings(in: window) {
+      // Continue anyway is on the warning: an agent's click waits for Full access, as `dew dialog accept` does.
+      try refuseHeld(.certificateWarning)
       // The person may just have answered Dew's question in this window: its card goes first, or it takes the click.
       await WindowInput.settle(Self.questionCardCloses)
     }
@@ -596,6 +633,8 @@ extension DewCommands {
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
     }
+    // Settings › AI may have opened while this waited (an access question to the person).
+    try requireNoSettingsInput()
     field.insertText(text, replacementRange: field.selectedRange())
     return Output("typed \(text.count) characters", data: ["typed": text.count])
   }
@@ -612,6 +651,7 @@ extension DewCommands {
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
+    if let refusal = OutsideAgentAccess.uiKeysRefusal(shortcuts, outsideAgent: Self.fromAgent && !Self.isDewAgentCall) { throw Failure(refusal) }
     // A field's command could show a menu: closed with Dew in the background. (Other keys reach no view then.)
     let closed = try await BackgroundMenuGuard.shared.watching { try await uiKeys(shortcuts, in: window) }
     if closed > 0 { throw Self.menuRefusal(closed: true) }
@@ -737,6 +777,8 @@ extension DewCommands {
         try? await Task.sleep(for: .milliseconds(50))
       }
       try requireKeysNotInHidden(window, "press keys", key: shortcut)
+      // Each key: an earlier one may have opened Settings › AI (its search, then Return, jumps there).
+      try requireNoSettingsInput()
       // A page with the keyboard: never into an extension's frame there (Escape goes, to close it). One that asked the
       // person: the window's checks again, and the keyboard still that page's.
       if shortcut.key != .escape || !shortcut.modifiers.isEmpty, let page = try pageWithKeyboard(in: window),

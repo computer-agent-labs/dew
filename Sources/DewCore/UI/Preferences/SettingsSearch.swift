@@ -174,6 +174,11 @@ public enum SettingsSearch {
                         keywords: "cli terminal install", revealedBy: "settings.command-line"),
     SettingsSearchEntry(anchor: "preferences.find.mcp-server", label: "MCP server for all agents", tab: .dewAgent, group: "Outside agents",
                         keywords: "claude codex cursor", revealedBy: "settings.command-line"),
+    // In Connected agents (Manage on Let agents control Dew), at its top: while the sheet is closed the jump lands on the
+    // switch, whose Manage opens it.
+    SettingsSearchEntry(anchor: "preferences.find.full-access", label: "Full access", tab: .agentAccessHost, group: "Outside agents",
+                        subtitle: "Agents can change settings, answer Dew's confirmations, go past certificate warnings and read cookies.",
+                        keywords: "agents permission confirmations certificate cookies manage", revealedBy: "settings.command-line"),
     SettingsSearchEntry(anchor: "preferences.find.agent-access", label: "Agent access", tab: .agentAccessHost, group: "Outside agents",
                         subtitle: "Choose which sites each agent can use.", revealedBy: "settings.command-line", opens: .agentAccess),
     SettingsSearchEntry(anchor: "preferences.find.apps-without-asking", label: appsWithoutAskingTitle, tab: .pagesAndLinks,

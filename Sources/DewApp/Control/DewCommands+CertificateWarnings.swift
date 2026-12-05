@@ -62,8 +62,8 @@ extension DewCommands {
     guard accepts || ["dismiss", "deny", "cancel", "no"].contains(verb) else {
       throw Failure("a certificate warning takes dew dialog accept (Continue anyway) or dismiss (Go back)", code: 2)
     }
-    if accepts, Self.forAgentTool {
-      throw Failure("only the person can go past a certificate warning (\(name)): ask them to, in Dew, or dew dialog dismiss goes back")
+    if accepts, let why = OutsideAgentAccess.refusal(.certificateWarning, fromAgent: Self.fromAgent, fullAccess: agentsFullAccess) {
+      throw Failure("\(why) (\(name)); dew dialog dismiss goes back")
     }
     if let open = presence.question(on: warning.tab.id) {
       throw Failure("the person has this page: \(open.label) asked them \"\(Self.clip(open.message, 40))\" and the answer isn't in yet",
@@ -127,13 +127,14 @@ extension DewCommands {
   }
 
   /// The card's readout (`AgentErrorCard.readout`), for `summary`'s page: a refused local page's card as the app draws it
-  /// (`LocalProjects.refusedCard`), and Continue anyway the person's for `dew mcp`'s agent tool, which can't go past a
-  /// certificate warning (`answerCertificateWarning`).
+  /// (`LocalProjects.refusedCard`), and Continue anyway the person's for an agent while Full access is off, which can't go
+  /// past a certificate warning then (`answerCertificateWarning`).
   func errorCardReadout(_ card: AgentErrorCard, on summary: TabSummary) -> AgentErrorCard.Readout {
+    let personOnly = OutsideAgentAccess.refusal(.certificateWarning, fromAgent: Self.fromAgent, fullAccess: agentsFullAccess) != nil
     guard let app = try? app, let tab = app.library.tab(withID: summary.id) else {
-      return card.readout(canGoBack: false, noWayPast: false, personOnly: Self.forAgentTool)
+      return card.readout(canGoBack: false, noWayPast: false, personOnly: personOnly)
     }
-    return app.runtime.errorCardReadout(card, on: tab, personOnly: Self.forAgentTool,
+    return app.runtime.errorCardReadout(card, on: tab, personOnly: personOnly,
                                         local: app.localProjects.refusedCard(card.error, pageURL: tab.url))
   }
 
