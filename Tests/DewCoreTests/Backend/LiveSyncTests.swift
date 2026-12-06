@@ -402,10 +402,13 @@ final class LiveSyncRecordsTests: XCTestCase {
     let (_, summary) = applier.apply(LiveApplyPlan(upserts: [key: [
       AppPreference.allowThirdPartyCookies.rawValue: .bool(true),
       AppPreference.allowSignInPrompts.rawValue: .bool(true),
+      // Half of Websites › Default settings › Engine (`DefaultEngineChoice`): the account's, as the default row's engine.
+      AppPreference.playProtectedVideoWithWebKit.rawValue: .bool(false),
       "notifications": .string(WebNotificationSetting.none.rawValue),
     ]]))
     XCTAssertTrue(preferences.allowThirdPartyCookies)
-    XCTAssertEqual(summary.changedSwitches, [.allowThirdPartyCookies], "only what changed")
+    XCTAssertFalse(preferences.playProtectedVideoWithWebKit, "the Engine picker's protected video half syncs")
+    XCTAssertEqual(Set(summary.changedSwitches), [.allowThirdPartyCookies, .playProtectedVideoWithWebKit], "only what changed")
     XCTAssertTrue(summary.notificationSettingChanged)
     let (_, again) = applier.apply(LiveApplyPlan(upserts: [key: ["notifications": .string(WebNotificationSetting.none.rawValue)]]))
     XCTAssertFalse(again.notificationSettingChanged, "the same value again changes nothing")
@@ -567,7 +570,12 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     a.library.insertFavorite(favorite, in: .shared)
     let site = PagePreference(host: "www.news.example")
     site.zoomFactor = 1.25
+    site.engine = .webkit
     a.library.addPagePreference(site)
+    let engineOnly = PagePreference(host: "video.example")
+    engineOnly.engine = .chromium
+    a.library.addPagePreference(engineOnly)
+    a.library.defaultPagePreference.engine = .webkit  // "Use WebKit for everything"
     a.library.saveLinkRule(LinkRule(text: "github.com", workspaceID: work.id))
     // Tidied as the app does after a change (asynchronously), so both Macs have the same folder anchors.
     FolderLayout.normalize(work)
@@ -589,6 +597,9 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertEqual(b.workspace("Mail")?.profileID, profile.id)
     XCTAssertEqual(b.library.favorites(in: .shared).map(\.title), ["Calendar"])
     XCTAssertEqual(b.library.pagePreferences.first { $0.host == "news.example" }?.zoomFactor, 1.25)
+    XCTAssertEqual(b.library.pagePreferences.first { $0.host == "news.example" }?.engine, .webkit, "a site's Engine")
+    XCTAssertEqual(b.library.pagePreferences.first { $0.host == "video.example" }?.engine, .chromium, "a row with only its Engine")
+    XCTAssertEqual(b.library.defaultPagePreference.engine, .webkit, "the default row's")
     XCTAssertEqual(b.library.linkRules.map(\.text), ["github.com"])
     XCTAssertFalse(a.live.state.hasPending)
     XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
@@ -1022,25 +1033,55 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
-  func testAnOffFromAMacOnANewerBuildSurvivesTheOtherMacsUpdate() async throws {
+  /// A site's `engine` the server's copy of a row has never had (an older build didn't send it), with no value here either,
+  /// is no change (`LiveSyncRecords.absentIsNull`): nothing goes up. A value of this Mac's for it does.
+  func testAFieldTheServerNeverHadIsNoChangeWhenItHasNoValueHere() {
+    var state = LiveSyncState()
+    let key = LiveRecordKey(LiveSyncRecords.site, "s/plain")
+    state.base[key.string] = LiveSyncState.Base(fields: ["zoom": .number(1.5)], times: ["zoom": 100], deletedAt: nil, device: "mac-a")
+    LiveSyncEngine.diff([key: ["zoom": .number(1.5), "engine": .null]], state: &state, now: 1_800_000_000_000)
+    XCTAssertNil(state.pending[key.string], "no engine on either side: nothing to send")
+    LiveSyncEngine.diff([key: ["zoom": .number(1.5), "engine": .string("webkit")]], state: &state, now: 1_800_000_000_000)
+    XCTAssertEqual(state.pending[key.string]?.fields["engine"]?.value, .string("webkit"), "an Engine of this Mac's goes")
+  }
+
+  /// Websites' Engine choices (`DefaultEngineChoice`, sites' Engines) set on a Mac on this build survive the other Mac's
+  /// update: its older build kept them in its copies of the rows without applying them (the protected video switch was
+  /// per Mac there, sites' Engines weren't sent), and its first live sync in this build takes them and sends nothing back:
+  /// no "on" for the switch it never set, no null for an Engine it never had, and nothing for rows without one.
+  func testEngineChoicesFromAMacOnANewerBuildSurviveTheOtherMacsUpdate() async throws {
+    let plain = PagePreference(host: "plain.example")
+    plain.zoomFactor = 1.5
+    a.library.addPagePreference(plain)
     try await a.start()
     try await b.start()
-    a.preferences.shareUsageStats = false
+    a.preferences.playProtectedVideoWithWebKit = false
+    a.library.defaultPagePreference.engine = .webkit
+    let site = PagePreference(host: "video.example")
+    site.engine = .chromium
+    a.library.addPagePreference(site)
     try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
     try await exchange()
-    XCTAssertFalse(b.preferences.shareUsageStats, "B on this build takes it at once")
-    // B was a build from before "Share usage stats": it kept A's row without applying the off, so its own switch was
-    // never set (it reads on). Its first live sync in this build takes the account's choice, and sends nothing back.
+    XCTAssertFalse(b.preferences.playProtectedVideoWithWebKit, "B on this build takes the switch at once")
+    XCTAssertEqual(b.library.defaultPagePreference.engine, .webkit, "and the default's Engine")
+    // B was a build that kept the switch per Mac and synced no Engines: never set there, none on its rows.
     b.sync.setAutoSync([], showNotification: false)
     b.live.refresh()
-    b.preferences.shareUsageStats = true
-    b.defaults.removeObject(forKey: Preferences.Keys.shareUsageStats)
+    b.preferences.playProtectedVideoWithWebKit = true
+    b.defaults.removeObject(forKey: Preferences.Keys.playProtectedVideoWithWebKit)
+    b.library.defaultPagePreference.engine = nil
+    b.library.pagePreferences.first { $0.host == "video.example" }?.engine = nil
+    b.preferences.liveSyncKnowsSiteEngines = false
     try await b.relaunch()
     try await b.round()
     try await a.round()
-    XCTAssertFalse(b.preferences.shareUsageStats)
-    XCTAssertFalse(a.preferences.shareUsageStats, "A's sharing isn't turned back on")
-    XCTAssertFalse(b.live.state.hasPending)
+    XCTAssertFalse(b.preferences.playProtectedVideoWithWebKit, "B takes the account's switch")
+    XCTAssertEqual(b.library.defaultPagePreference.engine, .webkit, "and the default's Engine")
+    XCTAssertEqual(b.library.pagePreferences.first { $0.host == "video.example" }?.engine, .chromium, "and a site's")
+    XCTAssertFalse(a.preferences.playProtectedVideoWithWebKit, "A's Chromium isn't undone")
+    XCTAssertEqual(a.library.defaultPagePreference.engine, .webkit, "nor its WebKit for everything")
+    XCTAssertEqual(a.library.pagePreferences.first { $0.host == "video.example" }?.engine, .chromium, "nor its site's Engine")
+    XCTAssertFalse(b.live.state.hasPending, "B sends nothing back, a row with no Engine included")
   }
 
   /// "Favorite rows" syncs as "Open new pages at" does (an older build's kept copy wins over this Mac's never-set
@@ -1200,5 +1241,26 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await resetBButtonsOffline(knew: true)
     XCTAssertEqual(b.preferences.buttonLayout, .standard, "B's own reset")
     XCTAssertEqual(a.preferences.buttonLayout, .standard, "and it reached A")
+  }
+
+  func testAnOffFromAMacOnANewerBuildSurvivesTheOtherMacsUpdate() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.shareUsageStats = false
+    try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
+    try await exchange()
+    XCTAssertFalse(b.preferences.shareUsageStats, "B on this build takes it at once")
+    // B was a build from before "Share usage stats": it kept A's row without applying the off, so its own switch was
+    // never set (it reads on). Its first live sync in this build takes the account's choice, and sends nothing back.
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.shareUsageStats = true
+    b.defaults.removeObject(forKey: Preferences.Keys.shareUsageStats)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertFalse(b.preferences.shareUsageStats)
+    XCTAssertFalse(a.preferences.shareUsageStats, "A's sharing isn't turned back on")
+    XCTAssertFalse(b.live.state.hasPending)
   }
 }

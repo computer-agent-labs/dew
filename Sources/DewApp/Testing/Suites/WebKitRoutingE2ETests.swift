@@ -12,7 +12,7 @@ import WebKit
 
 @MainActor private final class PendingCookieWrites { var callbacks: [@MainActor @Sendable () -> Void] = [] }
 
-/// WebKit routing (Settings › Advanced › Experimental "Play protected video with WebKit"; `WebKitRouting`) in the real
+/// WebKit routing (Settings › Websites › Default settings › Engine, `DefaultEngineChoice`; `WebKitRouting`) in the real
 /// app, against the fixture server: `scripts/run-e2e.sh webkit-routing` (explicit only). The fixture server's primary
 /// origin is added to the DRM list for each test (`DRMRouteMatcher.e2eHosts`, `host:port`), its alt origin isn't.
 /// - Tests/Fixtures/drm/eme-fails.html: protected playback fails in both engines (WebKit: EZDRM's FairPlay stream with

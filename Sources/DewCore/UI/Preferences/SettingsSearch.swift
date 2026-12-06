@@ -120,6 +120,8 @@ public enum SettingsSearch {
                                               keywords: "side page split screen workspace switch collapse close hide reopen"),
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",
                                  keywords: "privacy tracking"),
+    "default-engine": Extra(group: "Default settings", subtitle: "Where pages open. Each site can have its own.",
+                            keywords: "webkit safari chromium drm netflix streaming protected video play"),
     // Shortcuts
     "shortcut-mapping": Extra(keywords: "keyboard keys classic traditional modern"),  // Old name: Classic's, still searched for
     "single-key-shortcuts": Extra(keywords: "keyboard letter", revealedBy: "settings.shortcut-mapping"),
@@ -140,7 +142,6 @@ public enum SettingsSearch {
                                subtitle: "Off in private browsing.",
                                keywords: "preload prerender lazy search command bar faster speed"),
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
-    "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
     "per-page-profiles": Extra(group: "Experimental", keywords: "page profile account sign in cookies separate"),
     "stoplight-island": Extra(group: "Experimental", subtitle: stoplightIslandLine),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),

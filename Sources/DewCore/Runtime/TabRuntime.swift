@@ -540,7 +540,7 @@ public final class TabRuntime {
     }
     // Chromium's pages watch protected playback only with WebKit routing on in this account: set both ways, since the
     // engine an account switch reuses keeps the last account's flag.
-    engine.setProtectedPlaybackWatch(preferences.playProtectedVideoWithWebKit && engine.routing != nil)
+    engine.setProtectedPlaybackWatch(webKitRouting.isOn)
     // Nothing loads ahead before the person's first scroll, key or click (`loadPageAfterClosing`): that one asks again.
     PageComebacks.onFirstInput = { [weak self] in self?.schedulePageAfterClosing() }
   }
@@ -3505,8 +3505,8 @@ public final class TabRuntime {
 
   // MARK: WebKit routing (`WebKitRouting`)
 
-  /// WebKit routing: on with Settings › Advanced › Experimental "Play protected video with WebKit" and an engine that
-  /// makes WebKit pages (`RoutingEngine`); off, only its `isOn` is asked.
+  /// WebKit routing: on with Settings › Websites › Default settings › Engine other than Chromium (`DefaultEngineChoice`)
+  /// and an engine that makes WebKit pages (`RoutingEngine`); off, only its `isOn` is asked.
   public private(set) lazy var webKitRouting = WebKitRouting(runtime: self, defaults: preferences.store)
 
   /// Pages kept on screen while the page that replaces them in the other engine loads (`switchEngine`): until its first

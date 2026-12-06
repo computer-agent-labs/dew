@@ -342,6 +342,9 @@ public enum SitePreferenceRules {
       && same(preference.zoomFactor, reference.zoomFactor)
       && (preference.userAgent == nil || preference.userAgent == reference.userAgent)
       && (isDefault || same(preference.openInWorkspace, reference.openInWorkspace))
+      // A site's own Engine (nil: the default's). The default row's is half of its Engine picker (`DefaultEngineChoice`,
+      // with Preferences' switch), which Reset leaves, as it leaves Pages & Links' settings kept on that row.
+      && (isDefault || preference.engine == nil)
   }
 
   /// The origins a site row's content settings go to: its host with and without "www." (`PagePreference.normalizedHost`)
@@ -558,6 +561,19 @@ public final class SitePreferenceEditor {
     return preference.userAgent ?? defaultPreference.userAgent
   }
 
+  /// The site's own Engine (Compatibility › Engine), nil for the default's (`DefaultEngineChoice`). The default row's
+  /// picker is Settings' (`WebKitRouting.defaultChoice`), not this.
+  public var siteEngine: PageEngine? {
+    _ = revision
+    // A site with no row of its own edits the default row's object until its first change (`init`): it has none.
+    return isDefaultRow || preference.isDefault ? nil : preference.engine
+  }
+
+  public func setSiteEngine(_ engine: PageEngine?) {
+    guard !isDefaultRow else { return }
+    mutate { $0.engine = engine }
+  }
+
   public var openIn: PagePreference.OpenInWorkspace {
     _ = revision
     return preference.openInWorkspace ?? defaultPreference.openInWorkspace ?? .junkDrawer
@@ -659,6 +675,7 @@ public final class SitePreferenceEditor {
     if !isDefaultRow {
       target.popOutSetting = reference.popOutSetting
       target.openInWorkspace = reference.openInWorkspace
+      target.engine = nil
     }
     finishEdit(setting: Set(ContentSettingKind.allCases))  // prompts' camera / microphone answers too
     if thirdPartyCookiesAllowed { setThirdPartyCookiesAllowed(false) }  // the site's own allow (Chromium's, not the row's)

@@ -266,8 +266,7 @@ public enum DewSettings {
     .bool("per-page-profiles", section: "Advanced", title: "Per-page profiles (a page's menu sets its own profile)", .perPageProfiles),
     .bool("stoplight-island", section: "Advanced", title: "Stoplight island", .stoplightIsland,
           keywords: "labs stoplights traffic lights window controls close minimize zoom notch corner hover right sidebar"),
-    .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
-          .playProtectedVideoWithWebKit),
+    defaultEngine,
     .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows it)", .developerMode),
     // Placed as the build shows it (`agentAccessHost`): on AI, or on Advanced without AI.
     .bool("command-line", section: PreferencesCategory.agentAccessHost.name, title: AgentSwitchText.title, .allowCommandLineControl),
@@ -456,6 +455,28 @@ public enum DewSettings {
     }
     return aliases
   }()
+
+  /// Settings › Websites › Default settings › "Engine" (`DefaultEngineChoice`): where pages open when their site has no
+  /// Engine of its own. It replaced Advanced's "Play protected video with WebKit" switch, whose name and words still set it
+  /// (`EarlierNames.settingNames`).
+  static var defaultEngine: DewSetting {
+    var setting = DewSetting("default-engine", section: "Websites",
+                             title: "Engine (chromium; chromium-webkit-video: the DRM list's streaming sites in WebKit; webkit: every page but the exceptions)",
+                             kind: .choice(DefaultEngineChoice.allCases.map(\.name)),
+                             keywords: "webkit safari chromium drm netflix streaming protected video engine",
+                             get: { env in (env.context.defaultEngineChoice ?? .chromiumWithProtectedVideoInWebKit).name },
+                             set: { env, value in
+                               guard let choice = DefaultEngineChoice.allCases.first(where: { $0.name == value }) else { return }
+                               env.context.setDefaultEngineChoice(choice)
+                             })
+    var aliases: [String: String] = [:]
+    for choice in DefaultEngineChoice.allCases { aliases[choice.title.lowercased()] = choice.name }
+    // The old switch's words (`EarlierNames.settingNames`): on was WebKit for protected video, off Chromium.
+    for word in ["true", "on", "yes", "1"] { aliases[word] = DefaultEngineChoice.chromiumWithProtectedVideoInWebKit.name }
+    for word in ["false", "off", "no", "0"] { aliases[word] = DefaultEngineChoice.chromium.name }
+    setting.choiceAliases = aliases
+    return setting
+  }
 
   static var highRefreshRate: DewSetting {
     var setting = DewSetting("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS)",
@@ -763,6 +784,7 @@ public enum DewSettings {
     if (key == "always-show-top-bar" || key == "url-in-title-bar"), env.context.sidebarAddressSelected {
       return "the address bar is in the sidebar."
     }
+    if key == "default-engine", env.context.defaultEngineChoice == nil { return "this Dew has no WebKit pages." }
     if key == "always-show-top-bar", env.context.sidebarPlacement.topBarHidesWithSidebar {
       return "with the sidebar at the top, the top bar shows and hides with the sidebar."
     }
@@ -778,10 +800,11 @@ public enum DewSettings {
 
   /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
   /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`), and Nightly updates in a copy
-  /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`); or one that doesn't apply now: Always show top bar
-  /// with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`, its value kept for the other placements),
-  /// and Stoplight island unless the address is in a right sidebar (`CommandContext.offersStoplightIsland`).
-  /// Not in Settings or Lazy Search, `dew settings set` refuses it, and so does Dew Agent before any card.
+  /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`); the default Engine without WebKit pages
+  /// (`CommandContext.defaultEngineChoice`); or one that doesn't apply now: Always show top bar with the sidebar at the
+  /// top (`SidebarPlacement.topBarHidesWithSidebar`, its value kept for the other placements), and Stoplight island
+  /// unless the address is in a right sidebar (`CommandContext.offersStoplightIsland`). Not in Settings or Lazy Search,
+  /// `dew settings set` refuses it, and so does Dew Agent before any card.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
       || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
@@ -789,6 +812,7 @@ public enum DewSettings {
       || ((key == "always-show-top-bar" || key == "url-in-title-bar") && env.context.sidebarAddressSelected)
       || (key == "always-show-top-bar" && env.context.sidebarPlacement.topBarHidesWithSidebar)
       || (key == "stoplight-island" && !env.context.offersStoplightIsland)
+      || (key == "default-engine" && env.context.defaultEngineChoice == nil)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

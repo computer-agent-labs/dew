@@ -560,6 +560,12 @@
       "place" : "Settings › Websites"
     },
     {
+      "description" : "Engine, in Settings › Websites (in Default settings).",
+      "id" : "settings.default-engine",
+      "name" : "Engine",
+      "place" : "Settings › Websites › Default settings"
+    },
+    {
       "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
       "id" : "preferences.find.ad-blocker",
       "name" : "Ad blocker",
@@ -671,12 +677,6 @@
       "description" : "Stoplight island, in Settings › Advanced (with the address bar in a sidebar on the right).",
       "id" : "settings.stoplight-island",
       "name" : "Stoplight island",
-      "place" : "Settings › Advanced › Experimental"
-    },
-    {
-      "description" : "Play protected video with WebKit, in Settings › Advanced.",
-      "id" : "settings.play-protected-video-with-webkit",
-      "name" : "Play protected video with WebKit",
       "place" : "Settings › Advanced › Experimental"
     },
     {

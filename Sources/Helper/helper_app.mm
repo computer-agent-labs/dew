@@ -3028,7 +3028,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     }
   };
   // Protected playback's failures, for WebKit routing's funnel (the app's ProtectedPlaybackClassifier judges them), only
-  // while Settings › Advanced › Experimental "Play protected video with WebKit" is on (`drmWatch`: the browser's flag
+  // while WebKit routing is on, Websites › Default settings › Engine other than Chromium (`drmWatch`: the browser's flag
   // when the document started, then "dew.drmwatch" through the control below; never on, none of these hooks is
   // installed; turned off, they report nothing): the key system a
   // page asked for and was refused when it never got one and media on the page then fails, a key session's generateRequest / update

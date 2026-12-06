@@ -120,6 +120,105 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(runtime.typedPopups.isEmpty, "no typing noted")
   }
 
+  /// Websites › Default settings › Engine "WebKit" (`DefaultEngineChoice`): every page goes to WebKit but the exceptions,
+  /// with WebKit for protected video kept on for older builds; a site's own Engine wins, and its site menu moves the page
+  /// at once.
+  func testWebKitForEverythingAndASitesOwnEngine() async {
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    XCTAssertEqual(runtime.webKitRouting.defaultChoice, .chromium, "the old switch off reads as Chromium")
+    runtime.webKitRouting.setDefaultChoice(.webkit)
+    XCTAssertTrue(runtime.preferences.playProtectedVideoWithWebKit, "older builds keep WebKit for protected video")
+    XCTAssertEqual(library.defaultPagePreference.engine, .webkit, "kept on the default row (synced with it)")
+    let tab = await openTab("https://example.com/")
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "an unlisted site in WebKit")
+    let store = await openTab("https://chromewebstore.google.com/detail/x")
+    XCTAssertEqual(page(store).pageEngine, .chromium, "the Chrome Web Store stays in Chromium")
+    page(store).simulateNavigation(to: URL(string: "https://example.org/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(store).pageEngine, .webkit, "leaving the store goes to WebKit")
+    let row = PagePreference(host: "example.com")
+    row.engine = .chromium
+    library.addPagePreference(row)
+    runtime.webKitRouting.siteEngineChanged(tab)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "the site's own Engine, at once from its site menu")
+    // Back from WebKit for everything: a page there only because of it goes to Chromium at its next page.
+    let byDefault = await openTab("https://example.net/")
+    XCTAssertEqual(page(byDefault).pageEngine, .webkit)
+    // A site's WebKit back to Default: its page goes back to Chromium at once from its site menu.
+    let siteRow = PagePreference(host: "example.edu")
+    siteRow.engine = .webkit
+    library.addPagePreference(siteRow)
+    let bySite = await openTab("https://example.edu/")
+    XCTAssertEqual(page(bySite).pageEngine, .webkit)
+    runtime.webKitRouting.setDefaultChoice(.chromiumWithProtectedVideoInWebKit)
+    page(byDefault).simulateNavigation(to: URL(string: "https://app.example.net/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(byDefault).pageEngine, .webkit, "within its site it stays (its WebKit cookies with it)")
+    page(byDefault).simulateNavigation(to: URL(string: "https://example.org/next")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(byDefault).pageEngine, .chromium, "the default's WebKit page goes back with the default once it leaves its site")
+    siteRow.engine = nil
+    runtime.webKitRouting.siteEngineChanged(bySite)
+    await settle()
+    XCTAssertEqual(page(bySite).pageEngine, .chromium, "the site's WebKit page goes back with its Engine")
+    XCTAssertNil(library.defaultPagePreference.engine)
+    let unlisted = await openTab("https://example.net/")
+    XCTAssertEqual(page(unlisted).pageEngine, .chromium, "back to Chromium for unlisted sites")
+    runtime.webKitRouting.setDefaultChoice(.chromium)
+    XCTAssertFalse(runtime.preferences.playProtectedVideoWithWebKit)
+    XCTAssertFalse(runtime.webKitRouting.isOn, "Chromium: WebKit routing is off")
+  }
+
+  /// A page put in WebKit by the menu or a site's Engine (saved per host) stays in WebKit across its site, another host
+  /// or a redirect included: moving engines mid-site would lose its WebKit cookies.
+  func testAPageInWebKitByChoiceStaysWithinItsSite() async {
+    runtime.preferences.playProtectedVideoWithWebKit = true
+    let menu = await openTab("https://example.com/")
+    runtime.webKitRouting.open(menu, in: .webkit)
+    await settle()
+    XCTAssertEqual(page(menu).pageEngine, .webkit)
+    page(menu).simulateNavigation(to: URL(string: "https://app.example.com/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(menu).pageEngine, .webkit, "another host of the same site stays in WebKit")
+    page(menu).simulateNavigation(to: URL(string: "https://unrelated.test/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(menu).pageEngine, .chromium, "another site, with nothing deciding, goes back to Chromium")
+    let row = PagePreference(host: "example.edu")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let bySite = await openTab("https://example.edu/start")
+    XCTAssertEqual(page(bySite).pageEngine, .webkit)
+    page(bySite).simulateNavigation(to: URL(string: "https://www2.example.edu/next")!, userGesture: false, isRedirect: true)
+    await settle()
+    XCTAssertEqual(page(bySite).pageEngine, .webkit, "a redirect within the site doesn't switch engines")
+  }
+
+  /// Before macOS 15.4 (`webKitPagesEverywhere` off) a Mac keeps pages in Chromium whatever the synced Engine choices
+  /// say, the DRM list's streaming sites still in WebKit; and an agent's page is Chromium's everywhere.
+  func testBeforeMacOS154AndAgentsPagesStayInChromium() async {
+    runtime.webKitRouting.setDefaultChoice(.webkit)
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    runtime.webKitRouting.webKitPagesEverywhere = false
+    let unlisted = await openTab("https://example.com/"), site = await openTab("https://example.org/")
+    let video = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(unlisted).pageEngine, .chromium, "WebKit for everything waits for 15.4")
+    XCTAssertEqual(page(site).pageEngine, .chromium, "so does a site's WebKit")
+    XCTAssertEqual(page(video).pageEngine, .webkit, "protected video still plays in WebKit")
+    runtime.webKitRouting.webKitPagesEverywhere = true
+    let agents = library.workspaces.first { $0.isAgents } ?? {
+      let hub = Workspace(id: Workspace.agentsWorkspaceId, title: "Agents")
+      library.addToWorkspaces(hub)
+      return hub
+    }()
+    let agentTab = actions.createTab(in: agents, url: URL(string: "https://example.com/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: agentTab)
+    await settle()
+    XCTAssertEqual(page(agentTab).pageEngine, .chromium, "an agent's page stays in Chromium under WebKit for everything")
+  }
+
   func testListedPagesOpenInWebKitAndOthersInChromium() async {
     let other = await openTab("https://example.com/")
     XCTAssertEqual(page(other).pageEngine, .chromium)

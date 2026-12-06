@@ -33,7 +33,7 @@ public struct ProtectedVideoBar: Equatable, Sendable {
   }
 }
 
-/// WebKit routing in the running app (Settings › Advanced › Experimental "Play protected video with WebKit"): which
+/// WebKit routing in the running app (Settings › Websites › Default settings › "Engine", `DefaultEngineChoice`): which
 /// engine a page opens in and when it switches (`EngineRouter`, `EngineSwitchLock`, `DRMRouteMatcher`),
 /// protected playback's failures (`ProtectedPlaybackClassifier`) through the visit's funnel (`ProtectedVideoFunnel`):
 /// WebKit fails → Chromium by itself; Chromium fails → the bar. The page menu's manual exits are saved per site
@@ -59,6 +59,10 @@ public final class WebKitRouting {
     var funnel = ProtectedVideoFunnel()
     /// In WebKit because the list put it there (not the person's choice): a failure there goes to Chromium by itself.
     var automaticWebKit = false
+    /// The site (`site(of:)`) whose page the default (WebKit for everything) or the site's Engine put in WebKit: once the
+    /// page leaves that site and nothing decides, it goes back to Chromium, rather than staying where it is as a page with
+    /// nothing deciding does. Within the site it stays (another host, a redirect: its WebKit cookies stay with it).
+    var byChoiceSite: String?
     /// The committed document came from a GET without a body: it can be loaded again by its address.
     var replayable = true
     /// The navigation under way: whether its latest request (a redirect's too) is one; the document's once it commits.
@@ -128,7 +132,38 @@ public final class WebKitRouting {
   }
 
   /// The switch is on and the engine makes WebKit pages.
-  public var isOn: Bool { runtime.preferences.playProtectedVideoWithWebKit && runtime.engine.routing != nil }
+  public var isOn: Bool { defaultChoice.routes && runtime.engine.routing != nil }
+
+  /// Settings › Websites › Default settings › "Engine".
+  public var defaultChoice: DefaultEngineChoice {
+    DefaultEngineChoice(protectedVideoInWebKit: runtime.preferences.playProtectedVideoWithWebKit,
+                        defaultRowEngine: runtime.library.defaultPagePreference.engine)
+  }
+
+  /// WebKit pages beyond protected video (a site's Engine, "WebKit for everything") need macOS 15.4, where extensions
+  /// run on them: before it every page opens in Chromium whatever the synced choices say, and the DRM list's streaming
+  /// sites still play in WebKit as they did. Tests set it.
+  public var webKitPagesEverywhere: Bool = {
+    if #available(macOS 15.4, *) { return true }
+    return false
+  }()
+
+  /// A site's saved engine as this Mac follows it: a WebKit one only where `webKitPagesEverywhere`.
+  private func savedEngine(for url: URL, isPrivate: Bool) -> PageEngine? {
+    let saved = runtime.library.pagePreference(for: url, isPrivate: isPrivate)?.engine
+    return saved == .webkit && !webKitPagesEverywhere ? nil : saved
+  }
+
+  /// Where a page goes when nothing else says, on this Mac.
+  private var defaultEngineHere: PageEngine { webKitPagesEverywhere ? defaultChoice.defaultEngine : .chromium }
+
+  /// Picks it (Settings, `dew settings`): both of its stores, then what a change does (`settingChanged`).
+  public func setDefaultChoice(_ choice: DefaultEngineChoice) {
+    guard choice != defaultChoice else { return }
+    runtime.preferences.playProtectedVideoWithWebKit = choice.protectedVideoInWebKit
+    runtime.library.defaultPagePreference.engine = choice.defaultRowEngine
+    settingChanged()
+  }
 
   private func site(of url: URL?) -> String? { SiteMatching.host(of: url).map(SiteMatching.site(of:)) }
 
@@ -158,9 +193,12 @@ public final class WebKitRouting {
 
   // MARK: Deciding
 
-  private func decision(url: URL, request: NavigationRequest?, tab: BrowserTab, current: PageEngine, popup: Bool, lockHeld: Bool) -> EngineRouter.Decision {
+  /// `fallsBack`: a page in WebKit by choice goes back to Chromium when nothing decides; nil: once it left the site that
+  /// put it there (`Page.byChoiceSite`).
+  private func decision(url: URL, request: NavigationRequest?, tab: BrowserTab, current: PageEngine, popup: Bool, lockHeld: Bool,
+                        fallsBack: Bool? = nil) -> EngineRouter.Decision {
     let profile = runtime.expectedProfile(for: tab)
-    let saved = runtime.library.pagePreference(for: url, isPrivate: runtime.isPrivate(tab))?.engine
+    let saved = savedEngine(for: url, isPrivate: runtime.isPrivate(tab))
     // The list is looked up only for a request that could switch (a main-frame bodyless GET of http(s)).
     let replayable = EngineRouter.isWeb(url)
       && EngineRouter.isReplayable(isMainFrame: request?.isMainFrame ?? true, method: request?.method ?? "GET", hasBody: request?.hasBody ?? false)
@@ -168,7 +206,18 @@ public final class WebKitRouting {
     let failed = listed && site(of: url).map { failures.failed(site: $0, profile: profile) } == true
     return EngineRouter.decide(.init(url: url, isMainFrame: request?.isMainFrame ?? true, method: request?.method ?? "GET",
                                      hasBody: request?.hasBody ?? false, current: current, isPopup: popup, lockHeld: lockHeld,
-                                     savedChoice: saved, savedWebKitFailure: failed, listMatched: listed))
+                                     savedChoice: saved, savedWebKitFailure: failed, listMatched: listed,
+                                     defaultEngine: defaultEngineHere, agentPage: AgentHub.isAgentPage(tab)))
+      .fallingBack(from: current, byChoice: fallsBack ?? pages[tab.id]?.byChoiceSite.map { $0 != site(of: url) } ?? false)
+  }
+
+  /// Notes why the page is in the engine `d` gave for `url` (`Page.byChoiceSite`).
+  private func noteChoice(_ d: EngineRouter.Decision, for url: URL, in tab: BrowserTab) {
+    if d.engine == .chromium || d.reason == .list {
+      pages[tab.id]?.byChoiceSite = nil
+    } else if d.reason == .defaultEngine || d.reason == .savedChoice {
+      pages[tab.id]?.byChoiceSite = site(of: url)
+    }
   }
 
   /// The engine a new page for `tab` opens `url` in (`TabRuntime.ensureBrowser`). The lock sees it first: a new page
@@ -179,6 +228,7 @@ public final class WebKitRouting {
     let locked = page.lock.navigationStarts(to: url, method: "GET", hasBody: false, isRedirect: false)
     let d = decision(url: url, request: nil, tab: tab, current: .chromium, popup: false, lockHeld: locked)
     page.automaticWebKit = d.engine == .webkit && d.reason == .list
+    page.byChoiceSite = d.engine == .webkit && (d.reason == .defaultEngine || d.reason == .savedChoice) ? site(of: url) : nil
     page.replayable = true
     page.pendingReplayable = true
     pages[tab.id] = page
@@ -198,14 +248,15 @@ public final class WebKitRouting {
   /// wasting a Chromium spare preload on DRM/streaming sites that `ensureBrowser` routes to WebKit).
   func wouldRouteToWebKit(url: URL, profile: ProfileKind) -> Bool {
     guard isOn, !profile.isIncognito else { return false }
-    let saved = runtime.library.pagePreference(for: url, isPrivate: false)?.engine
+    let saved = savedEngine(for: url, isPrivate: false)
     let lockHeld = EngineSwitchLock.isLockPage(url)
     let replayable = EngineRouter.isWeb(url)
     let listed = replayable && !lockHeld && saved == nil && DRMRouteMatcher.shipped.match(url) != nil
     let failed = listed && site(of: url).map { failures.failed(site: $0, profile: profile) } == true
     return EngineRouter.decide(.init(url: url, isMainFrame: true, method: "GET", hasBody: false,
                                      current: .chromium, isPopup: false, lockHeld: lockHeld,
-                                     savedChoice: saved, savedWebKitFailure: failed, listMatched: listed)).engine == .webkit
+                                     savedChoice: saved, savedWebKitFailure: failed, listMatched: listed,
+                                     defaultEngine: defaultEngineHere)).engine == .webkit
   }
 
   /// A main-frame navigation of `browser` (the tab's page) is about to start: the engine it should run in when that's
@@ -222,18 +273,22 @@ public final class WebKitRouting {
     pages[tab.id] = page
     let d = decision(url: request.url, request: request, tab: tab, current: browser.pageEngine,
                      popup: children.contains(browser.id), lockHeld: locked)
-    guard d.switches(from: browser.pageEngine) else { return nil }
+    guard d.switches(from: browser.pageEngine) else {
+      noteChoice(d, for: request.url, in: tab)
+      return nil
+    }
     // The visit's switches hold within the visit (the site the page is on), never for the next site in the tab:
     // - never back to WebKit by itself once it went to Chromium (a failure, the bar's Load in Chromium); a failure is
     //   also saved, so the next visit goes to Chromium too;
     // - the bar's Try in WebKit holds against the saved failure: only a saved choice (the menu) moves it.
     let visit = page.funnel
     let sameVisit = visit.site != nil && visit.site == site(of: request.url)
-    if sameVisit, d.engine == .webkit, d.reason == .list, visit.switchedToChromium { return nil }
+    if sameVisit, d.engine == .webkit, d.reason == .list || d.reason == .defaultEngine, visit.switchedToChromium { return nil }
     if sameVisit, d.engine == .chromium, d.reason == .savedWebKitFailure, visit.switchedToWebKit { return nil }
     // - the bar's engine holds against the site's saved choice for the rest of the visit.
-    if d.reason == .savedChoice, let bar = page.barChoice, bar.engine == browser.pageEngine, bar.site == site(of: request.url) { return nil }
+    if d.reason == .savedChoice || d.reason == .defaultEngine, let bar = page.barChoice, bar.engine == browser.pageEngine, bar.site == site(of: request.url) { return nil }
     pages[tab.id]?.automaticWebKit = d.engine == .webkit && d.reason == .list
+    noteChoice(d, for: request.url, in: tab)
     log?("webkit routing: \(browser.pageEngine.rawValue) → \(d.engine.rawValue) (\(d.reason.rawValue))")
     return d.engine
   }
@@ -425,6 +480,27 @@ public final class WebKitRouting {
     saveChoice(engine, for: url, tab: tab)
     if let site = site(of: url) { failures.forget(site: site, profile: browser.profile) }
     tryIn(tab, engine)
+    pages[tab.id]?.byChoiceSite = engine == .webkit ? site(of: url) : nil  // the site's Engine now
+  }
+
+  /// The site's Engine changed in its site menu (`SitePreferenceEditor.setSiteEngine`, saved already): the page goes to
+  /// where its site now routes, as the page menu's choice does. A page another page opened keeps its engine.
+  public func siteEngineChanged(_ tab: BrowserTab) {
+    guard isOn, let browser = runtime.browser(for: tab), !children.contains(browser.id),
+          let url = pageAddress(tab, browser: browser) else { return }
+    // The person changed the site's Engine: a page it had put in WebKit goes where the site routes now, on the spot.
+    let d = decision(url: url, request: nil, tab: tab, current: browser.pageEngine, popup: false,
+                     lockHeld: pages[tab.id]?.lock.isHeld ?? false, fallsBack: pages[tab.id]?.byChoiceSite != nil)
+    guard d.switches(from: browser.pageEngine) else { return }
+    if let site = site(of: url) { failures.forget(site: site, profile: browser.profile) }
+    tab.liveState.protectedVideoBar = nil
+    var page = pages[tab.id] ?? Page()
+    page.funnel.switched(to: d.engine)
+    page.automaticWebKit = false
+    page.barChoice = nil
+    pages[tab.id] = page
+    noteChoice(d, for: url, in: tab)
+    runtime.switchEngine(tab, to: d.engine, url: url)
   }
 
   /// The bar's "Try in WebKit" / "Load in Chromium": once, not saved. Load in Chromium works with the switch off too
@@ -438,6 +514,7 @@ public final class WebKitRouting {
       var page = pages[tab.id] ?? Page()
       page.funnel.switched(to: engine)
       page.automaticWebKit = false
+      page.byChoiceSite = nil  // the bar's, for this visit (`barChoice`)
       if let site = site(of: url) { page.barChoice = (site: site, engine: engine) } else { page.barChoice = nil }
       pages[tab.id] = page
     }
@@ -607,8 +684,11 @@ extension TabRuntime {
     guard webKitRouting.isOn, context.linkURL == nil, context.imageURL == nil, !context.isEditable,
           context.selectionText?.isEmpty ?? true, let browser = browser(for: tab),
           let url = webKitRouting.pageAddress(tab, browser: browser) else { return [] }
-    // The Chrome Web Store has no Open in WebKit: it installs only in Chromium (`EngineRouter.isExtensionStore`).
-    if browser.pageEngine == .chromium, EngineRouter.isExtensionStore(url) { return [] }
+    // The Chrome Web Store has no Open in WebKit: it installs only in Chromium (`EngineRouter.isExtensionStore`). Nor
+    // has an agent's page (agents' pages stay in Chromium, `EngineRouter.Reason.agentPage`), nor, before macOS 15.4, a
+    // page off the DRM list (`webKitPagesEverywhere`).
+    if browser.pageEngine == .chromium, EngineRouter.isExtensionStore(url) || AgentHub.isAgentPage(tab)
+      || (!webKitRouting.webKitPagesEverywhere && DRMRouteMatcher.shipped.match(url) == nil) { return [] }
     var items = [browser.pageEngine == .chromium ? ContextMenuAction(id: WebKitRoutingMenu.openWebKit.rawValue, title: "Open in WebKit")
                                                  : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium")]
     // Another browser only where protected video is the point: a page the DRM list matches.

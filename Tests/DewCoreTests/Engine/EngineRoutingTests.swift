@@ -8,9 +8,10 @@ final class EngineRoutingTests: XCTestCase {
 
   private func decide(_ url: URL? = nil, method: String = "GET", hasBody: Bool = false, mainFrame: Bool = true,
                       current: PageEngine = .chromium, popup: Bool = false, locked: Bool = false, saved: PageEngine? = nil,
-                      failed: Bool = false, listed: Bool = true) -> EngineRouter.Decision {
+                      failed: Bool = false, listed: Bool = true, byDefault: PageEngine = .chromium, agent: Bool = false) -> EngineRouter.Decision {
     EngineRouter.decide(.init(url: url ?? netflix, isMainFrame: mainFrame, method: method, hasBody: hasBody, current: current,
-                              isPopup: popup, lockHeld: locked, savedChoice: saved, savedWebKitFailure: failed, listMatched: listed))
+                              isPopup: popup, lockHeld: locked, savedChoice: saved, savedWebKitFailure: failed, listMatched: listed,
+                              defaultEngine: byDefault, agentPage: agent))
   }
 
   /// The order, step by step: each row is the first step that decides.
@@ -30,11 +31,16 @@ final class EngineRoutingTests: XCTestCase {
       (decide(locked: true, saved: .webkit), .chromium, .locked, "the lock wins over a saved choice"),
       (decide(locked: true), .chromium, .locked, "the lock wins over the list"),
       (decide(URL(string: "https://chromewebstore.google.com/detail/dashlane/fdjamakpfbbddfjaooikfcpapjohcfmg")!, current: .webkit,
-              saved: .webkit, listed: false), .chromium, .extensionStore, "the Chrome Web Store is Chromium's, over a saved WebKit"),
+              saved: .webkit, listed: false, byDefault: .webkit), .chromium, .extensionStore,
+       "the Chrome Web Store is Chromium's, over a saved WebKit and WebKit for everything"),
       (decide(URL(string: "https://chrome.google.com/webstore/detail/x")!, current: .webkit, listed: false), .chromium, .extensionStore,
        "the old store's address too"),
       (decide(URL(string: "https://chrome.google.com/webstorefront")!, current: .webkit, listed: false), .webkit, .current,
        "another chrome.google.com page isn't the store"),
+      (decide(locked: true, listed: false, byDefault: .webkit), .chromium, .locked, "the lock wins over WebKit for everything"),
+      (decide(popup: true, listed: false, byDefault: .webkit), .chromium, .popup, "a popup keeps its opener's engine over it too"),
+      (decide(current: .webkit, saved: .webkit, byDefault: .webkit, agent: true), .chromium, .agentPage,
+       "an agent's page is Chromium's, over a saved WebKit, the list and WebKit for everything"),
       (decide(saved: .chromium), .chromium, .savedChoice, "a saved Chromium wins over the list"),
       (decide(saved: .chromium, failed: false, listed: false), .chromium, .savedChoice, "off the list too"),
       (decide(saved: .webkit, failed: true), .webkit, .savedChoice, "a saved WebKit wins over the saved failure"),
@@ -45,6 +51,13 @@ final class EngineRoutingTests: XCTestCase {
       (decide(method: "get"), .webkit, .list, "the method in any case"),
       (decide(listed: false), .chromium, .current, "else the current engine"),
       (decide(current: .webkit, listed: false), .webkit, .current, "a WebKit page stays WebKit off the list"),
+      (decide(saved: .chromium, listed: false, byDefault: .webkit), .chromium, .savedChoice, "a site's Chromium wins over WebKit for everything"),
+      (decide(failed: true, byDefault: .webkit), .chromium, .savedWebKitFailure, "so does a listed site's saved failure"),
+      (decide(byDefault: .webkit), .webkit, .list, "a listed site is the list's, failures and all"),
+      (decide(listed: false, byDefault: .webkit), .webkit, .defaultEngine, "WebKit for everything: a Chromium page goes to WebKit"),
+      (decide(current: .webkit, listed: false, byDefault: .webkit), .webkit, .defaultEngine, "and a WebKit page stays"),
+      (decide(URL(string: "dew://settings")!, byDefault: .webkit), .chromium, .notWeb, "Dew's own pages never route"),
+      (decide(method: "POST", hasBody: true, listed: false, byDefault: .webkit), .chromium, .notReplayable, "nor a form post"),
     ]
     for (decision, engine, reason, why) in rows {
       XCTAssertEqual(decision.engine, engine, why)
@@ -52,6 +65,21 @@ final class EngineRoutingTests: XCTestCase {
     }
     XCTAssertTrue(decide().switches(from: .chromium))
     XCTAssertFalse(decide(listed: false).switches(from: .chromium))
+  }
+
+  /// Websites › Default settings › Engine reads what an earlier build stored (Preferences' switch) and the default row's
+  /// engine, and stores back what an older build reads.
+  func testTheDefaultEngineChoiceAndItsStores() {
+    let rows: [(Bool, PageEngine?, DefaultEngineChoice)] = [
+      (false, nil, .chromium), (true, nil, .chromiumWithProtectedVideoInWebKit), (true, .webkit, .webkit),
+      (false, .webkit, .webkit), (true, .chromium, .chromiumWithProtectedVideoInWebKit),
+    ]
+    for (video, engine, choice) in rows {
+      XCTAssertEqual(DefaultEngineChoice(protectedVideoInWebKit: video, defaultRowEngine: engine), choice, "\(video) \(String(describing: engine))")
+    }
+    for choice in DefaultEngineChoice.allCases {
+      XCTAssertEqual(DefaultEngineChoice(protectedVideoInWebKit: choice.protectedVideoInWebKit, defaultRowEngine: choice.defaultRowEngine), choice)
+    }
   }
 
   // MARK: The lock

@@ -254,7 +254,7 @@ enum EngineWiring {
   }
 
   /// The app's engine: Chromium, with a WebKit engine beside it for WebKit routing (`RoutingEngine`), made on the first
-  /// WebKit page only (Settings › Advanced › Experimental "Play protected video with WebKit"; off, it never is).
+  /// WebKit page only (Settings › Websites › Default settings › Engine; with Chromium, it never is).
   static func withWebKit(_ engine: any BrowserEngine, options: LaunchOptions) -> any BrowserEngine {
     let account = accountProfile(options), root = engineRoot(options)
     // `webKitStoresUsed` goes in this data folder's settings, as its stores do: one run's WebKit page doesn't reach

@@ -305,10 +305,11 @@ public final class Preferences {
   public var passwordsUnlock: PasswordsUnlockLimit { didSet { defaults.set(passwordsUnlock.rawValue, forKey: Keys.passwordsUnlock) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
-  /// Settings › Advanced › Experimental "Play protected video with WebKit": pages on Dew's
-  /// DRM list open in a WebKit page (FairPlay) with a Safari-shaped user agent, with the fallback to Chromium and to
-  /// Safari or Chrome (`WebKitRouting`). On by default; off, nothing of it runs and WebKit never loads.
-  /// This Mac's only.
+  /// Half of Settings › Websites › Default settings › "Engine" (`DefaultEngineChoice`; Advanced's "Play protected video
+  /// with WebKit" switch before): pages on Dew's DRM list open in a WebKit page (FairPlay) with a Safari-shaped user
+  /// agent, with the fallback to Chromium and to Safari or Chrome (`WebKitRouting`). On by default; off, with the
+  /// default row's engine not WebKit, nothing of it runs and WebKit never loads. Synced, with the default row's engine,
+  /// so the whole picker is the account's (an older build kept it per Mac, and still does).
   public var playProtectedVideoWithWebKit: Bool {
     didSet { defaults.set(playProtectedVideoWithWebKit, forKey: Keys.playProtectedVideoWithWebKit) }
   }
@@ -424,6 +425,9 @@ public final class Preferences {
   /// Whether "Share usage stats" was ever set in this data (by the person, or by sync); never set, it reads on
   /// (`LiveSyncRecords.takeUsageStatsAnOlderBuildKept`).
   public var shareUsageStatsIsSet: Bool { defaults.object(forKey: Keys.shareUsageStats) != nil }
+  /// "Play protected video with WebKit" was set on this Mac (Settings, `dew settings`, an earlier build's switch, sync),
+  /// not just read as on (`LiveSyncRecords.takeProtectedVideoAnOlderBuildKept`).
+  public var playProtectedVideoWithWebKitIsSet: Bool { defaults.object(forKey: Keys.playProtectedVideoWithWebKit) != nil }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -450,6 +454,11 @@ public final class Preferences {
   public var liveSyncKnowsButtons: Bool {
     get { defaults.bool(forKey: Keys.liveSyncKnowsButtons) }
     set { defaults.set(newValue, forKey: Keys.liveSyncKnowsButtons) }
+  }
+  /// Live sync has met the account's sites' Engines here (`LiveSyncRecords.takeSiteEnginesAnOlderBuildKept`): once.
+  public var liveSyncKnowsSiteEngines: Bool {
+    get { defaults.bool(forKey: Keys.liveSyncKnowsSiteEngines) }
+    set { defaults.set(newValue, forKey: Keys.liveSyncKnowsSiteEngines) }
   }
 
   public init(defaults: UserDefaults = .standard) {
@@ -712,5 +721,6 @@ public final class Preferences {
     public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"
     public static let buttonLayout = "buttonLayout"
     public static let liveSyncKnowsButtons = "liveSyncKnowsButtons"
+    public static let liveSyncKnowsSiteEngines = "liveSyncKnowsSiteEngines"
   }
 }

@@ -69,6 +69,29 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertTrue(SitePreferenceRules.matchesDefault(defaults, defaultPreference: defaults), "the default row's isn't counted")
   }
 
+  /// A site's own Engine keeps its row (it's a site setting, page menu "Open in WebKit" included), and its Reset takes it;
+  /// the default row's (half of Default settings' Engine picker) is neither counted nor reset there.
+  func testASitesEngineKeepsItsRowAndResetTakesIt() {
+    let editor = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
+    XCTAssertNil(editor.siteEngine)
+    editor.setSiteEngine(.webkit)
+    editor.setZoomPercent(150)
+    editor.setZoomPercent(100)
+    XCTAssertEqual(store.sitePreferences.first?.engine, .webkit, "a row with only its Engine stays")
+    XCTAssertTrue(editor.canReset)
+    editor.reset()
+    XCTAssertTrue(store.sitePreferences.isEmpty, "Reset takes the Engine with the rest")
+    XCTAssertNil(editor.siteEngine)
+    store.defaultPreference.engine = .webkit
+    XCTAssertNil(SitePreferenceEditor(host: "example.org", store: store, engine: engine).siteEngine,
+                 "a site with no row has no Engine of its own, whatever the default row's")
+    let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
+    XCTAssertFalse(defaults.canReset, "the default row's Engine doesn't light its Reset")
+    defaults.setZoomPercent(150)
+    defaults.reset()
+    XCTAssertEqual(store.defaultPreference.engine, .webkit, "nor goes with it")
+  }
+
   func testResetOfASiteAndOfTheDefault() {
     let site = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
     site.setZoomPercent(150)

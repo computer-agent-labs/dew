@@ -1,8 +1,8 @@
 # Dew's DRM list
 
 `drm-sites.json` (schema: `drm-sites.schema.json`) is the research inventory of streaming services that use EME.
-With Settings › Advanced › Experimental "Play protected video with WebKit" on, pages its typed rules match open in a
-WebKit page (system WKWebView, FairPlay) with a Safari-shaped user agent (`WebKitRouting`, `DRMRouteMatcher`).
+With Settings › Websites › Default settings › Engine on "Chromium, WebKit for protected video" (the default) or
+"WebKit", pages its typed rules match open in a WebKit page (system WKWebView, FairPlay) with a Safari-shaped user agent (`WebKitRouting`, `DRMRouteMatcher`).
 
 - `scripts/generate-drm-routes.py` compiles the list into `Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift`
   and prints the kept and dropped rows and rules, each drop with its reason. `make lint` fails when the committed table

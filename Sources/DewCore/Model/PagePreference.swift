@@ -69,8 +69,9 @@ public final class PagePreference: Identifiable {
   public var zoomFactor: Double? { didSet { if oldValue != zoomFactor { touch() } } }
   public var userAgent: String? { didSet { if oldValue != userAgent { touch() } } }
   public var openInWorkspace: OpenInWorkspace? { didSet { if oldValue != openInWorkspace { touch() } } }
-  /// The engine the person chose for the site (page menu "Open in WebKit" / "Open in Chromium"): it wins over the DRM
-  /// list and a saved WebKit failure (`EngineRouter`). nil: Dew decides. Kept on this Mac only (never synced).
+  /// The engine the person chose for the site (its Engine in Website settings, the page menu's "Open in WebKit" / "Open
+  /// in Chromium"): it wins over the DRM list, a saved WebKit failure and the default engine (`EngineRouter`). nil: the
+  /// default's. The default row's is "webkit" for "Use WebKit for everything" (`DefaultEngineChoice`), else nil. Synced.
   public var engine: PageEngine? { didSet { if oldValue != engine { touch() } } }
 
   /// The library whose row it is (`BrowserLibrary.pagePreferences` or its default): its changes are saved there. Nil for

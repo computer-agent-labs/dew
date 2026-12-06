@@ -298,7 +298,9 @@ public struct SiteRecord: Codable, Sendable, Equatable, FetchableRecord, Persist
   public var zoomFactor: Double?
   public var userAgent: String?
   public var openIn: String?
-  /// "chromium" / "webkit" (`PageEngine`): the engine the person chose for the site. Not synced.
+  /// "chromium" / "webkit" (`PageEngine`): the engine the person chose for the site (the default row's: "webkit" for
+  /// "Use WebKit for everything", `DefaultEngineChoice`). Synced (`LiveSyncRecords.siteFields`) since site Engines are in
+  /// Settings; readable on a sealed account, under the site's opaque id.
   public var engine: String? = nil
 }
 

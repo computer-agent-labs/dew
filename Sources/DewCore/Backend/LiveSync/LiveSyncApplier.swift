@@ -562,6 +562,8 @@ public struct LiveSyncApplier {
         if let v = f["userAgent"] { row.userAgent = v.string }
         if let v = onOff("popOuts") { row.popOutSetting = v.map { $0 ? .on : .off } }
         if let v = f["openIn"] { row.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: v.string) }
+        // An older build sends no `engine`: the row keeps its own.
+        if let v = f["engine"] { row.engine = v.string.flatMap(PageEngine.init(rawValue:)) }
         summary.changed += 1
         summary.sitesChanged = true
       }

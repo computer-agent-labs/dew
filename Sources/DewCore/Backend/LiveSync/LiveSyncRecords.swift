@@ -123,9 +123,10 @@ public enum LiveSyncRecords {
     symbol: ["name", "svg"],
   ]
   /// Per collection, the fields whose null means what a record without them means (a workspace's `theme`: the app's
-  /// theme). A Mac doesn't send null over a row that never had one (`LiveSyncEngine`): an earlier build's rows have no
-  /// `theme`, and a Mac just updated would otherwise clear colors another Mac set before this one pulled them.
-  public nonisolated static let absentIsNull: [String: Set<String>] = [workspace: ["theme"]]
+  /// theme; a site's `engine`: none of its own). A Mac doesn't send null over a row that never had one (`LiveSyncEngine`):
+  /// an earlier build's rows have no `theme` or `engine`, and a Mac just updated would otherwise clear what another Mac
+  /// set before this one pulled it.
+  public nonisolated static let absentIsNull: [String: Set<String>] = [workspace: ["theme"], site: ["engine"]]
   /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
   /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
   public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext, siteSearch, siteSearchOff]
@@ -142,7 +143,8 @@ public enum LiveSyncRecords {
     page: ["workspace", "parent", "order", "side", "pinned", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider", "profile"],
     favorite: ["scope", "order", "pinned", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
     EarlierNames.favoriteCollection: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
-    site: [],
+    // A site's Engine: which engine its pages open in, under the site's opaque id.
+    site: ["engine"],
     rule: ["workspace", "order"],
     tweak: ["on", "version", "created", "updated", "order"],
     visit: ["time"],
@@ -537,7 +539,7 @@ public enum LiveSyncRecords {
       "camera": LiveValue(r.camera), "microphone": LiveValue(r.microphone), "location": LiveValue(r.location),
       "notifications": LiveValue(r.notifications), "autoPlay": LiveValue(r.autoPlay), "adBlock": LiveValue(r.adBlock),
       "popOuts": LiveValue(r.popOuts), "zoom": LiveValue(r.zoomFactor.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }),
-      "userAgent": LiveValue(r.userAgent), "openIn": LiveValue(r.openIn),
+      "userAgent": LiveValue(r.userAgent), "openIn": LiveValue(r.openIn), "engine": LiveValue(r.engine),
     ]
   }
 
@@ -652,6 +654,32 @@ public enum LiveSyncRecords {
     p.buttonLayout = layout
   }
 
+  /// "Play protected video with WebKit" (half of Websites › Default settings › Engine, `DefaultEngineChoice`) the same
+  /// way: a build that kept it per Mac kept another Mac's choice in its copy of the `preferences` row without applying it.
+  /// Compared now, this Mac's never-set switch (it reads on) would look like its own change and undo the other Mac's
+  /// Chromium. So the copy's choice is taken first, while the switch was never set here and no change of it waits.
+  static func takeProtectedVideoAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    let k = LiveRecordKey(settings, preferencesID).string, field = AppPreference.playProtectedVideoWithWebKit.rawValue
+    guard !p.playProtectedVideoWithWebKitIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
+          let base = state.base[k], !base.isDeleted, let on = base.fields[field]?.bool else { return }
+    p.playProtectedVideoWithWebKit = on
+  }
+
+  /// Sites' Engines (`PagePreference.engine`, the site record's `engine`) the same way, once per account's settings: a
+  /// build that didn't sync them kept another Mac's in its copies of the `site` rows without applying them. Compared now,
+  /// a row with no Engine here would send none (null), newer, and erase it everywhere. So a copy's Engine is taken first
+  /// where this Mac's row has none and no change of it waits; a row with an Engine of this Mac's keeps it, and it goes up.
+  static func takeSiteEnginesAnOlderBuildKept(_ state: LiveSyncState, into library: BrowserLibrary, preferences p: Preferences) {
+    guard !p.liveSyncKnowsSiteEngines else { return }
+    p.liveSyncKnowsSiteEngines = true
+    for (k, base) in state.base where k.hasPrefix(site + "/") && !base.isDeleted {
+      guard let value = base.fields["engine"]?.string, let engine = PageEngine(rawValue: value), !state.unapplied.contains(k),
+            state.pending[k]?.fields["engine"] == nil, let key = LiveRecordKey(string: k) else { continue }
+      let row = key.id == defaultSiteID ? library.defaultPagePreference : library.pagePreferences.first { siteID($0.host) == key.id }
+      if let row, row.engine == nil { row.engine = engine }
+    }
+  }
+
   /// "Share usage stats" the same way: a build from before the switch kept another Mac's off in its copy of the
   /// `preferences` row without applying it. Compared now, this Mac's never-set switch (it reads on) would look like its
   /// own change and turn the account's sharing back on. So the copy's choice is taken first, while the switch was never
@@ -705,7 +733,7 @@ public enum LiveSyncRecords {
                                                                 .enableAutoHideTopbar, .addressBarInSidebar, .stoplightIsland,
                                                                 .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites, .askBeforeKeepingLoaded,
-                                                                .enableAnimations, .playProtectedVideoWithWebKit,
+                                                                .enableAnimations,
                                                                 .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts,
                                                                 .agentsFullAccess, .passwordsStayConnected]
   /// Switches another Mac can only turn off here: "Let agents control Dew" is turned on on each Mac by the person, in Dew

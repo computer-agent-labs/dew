@@ -93,5 +93,101 @@ extension UISuites {
       ctx.expect(resetEnabled(in: view) == false, "and Reset is off again")
       ctx.capture(sheet, "default-row-after-reset-light")
     }
+
+    s.test("website settings: Engine on the Default row is where pages open, a site's Engine beside User agent, and Advanced has no protected video switch",
+           timeout: 90, requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "commands")
+      let env = commands.env
+      let routing = app.runtime.webKitRouting
+      guard app.engine.routing != nil else { try ctx.skip("this run's engine makes no WebKit pages") }
+      let saved = (choice: routing.defaultChoice, scheme: app.preferences.colorScheme)
+      ctx.onCleanup {
+        routing.setDefaultChoice(saved.choice)
+        if let row = app.library.pagePreference(for: URL(string: "https://example.com")) { app.library.removePagePreference(row) }
+        app.colorScheme = saved.scheme
+      }
+      app.colorScheme = .light
+      routing.setDefaultChoice(.chromiumWithProtectedVideoInWebKit)
+
+      let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
+      sheet.isReleasedWhenClosed = false
+      sheet.appearance = NSAppearance(named: .aqua)
+      ctx.env.registerOwnWindow(sheet)
+      ctx.onCleanup { sheet.orderOut(nil) }
+      @MainActor func show(_ host: String?) throws -> SitePreferencesView {
+        let editor = try ctx.unwrap(commands.sitePreferenceEditor(host: host, privateProfile: nil), "the editor")
+        let root = NSView(frame: NSRect(origin: .zero, size: sheet.frame.size))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        let view = SitePreferencesView(editor: editor, env: commands.env, app: app)
+        view.frame = CGRect(x: 0, y: 0, width: 420, height: min(sheet.frame.height, view.height(width: 420)))
+        root.addSubview(view)
+        sheet.contentView = root
+        if !sheet.isVisible {
+          sheet.setFrameOrigin(NSPoint(x: w.frame.minX + 20, y: w.frame.minY + 20))
+          sheet.orderFront(nil)
+        }
+        root.layoutSubtreeIfNeeded()
+        return view
+      }
+      @MainActor func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+      @MainActor func engine(in view: NSView) -> LazyPopUp? {
+        views(view).compactMap { $0 as? LazyPopUp }.first { $0.accessibilityLabel() == "Engine" }
+      }
+
+      try await ctx.step("the Default row's Engine: three choices, picking WebKit stores both halves") {
+        let view = try show(nil)
+        try await PixelScreen.moveToTwoX(sheet, ctx)
+        await ctx.sleep(0.5)
+        let picker = try ctx.unwrap(engine(in: view), "the Default row's Engine")
+        let titles = picker.choices.map(\.title)
+        ctx.expectEqual(titles, ["Chromium", "Chromium, WebKit for protected video", "WebKit"], "its choices")
+        ctx.expectEqual(picker.selectedIndex.map { titles[$0] }, "Chromium, WebKit for protected video", "the default")
+        ctx.capture(sheet, "default-row-engine-light")
+        picker.picked?(2)
+        ctx.expectEqual(routing.defaultChoice, .webkit, "WebKit for everything")
+        ctx.expectEqual(app.library.defaultPagePreference.engine, .webkit, "on the default row (synced)")
+        ctx.expect(app.preferences.playProtectedVideoWithWebKit, "WebKit for protected video stays on")
+      }
+
+      try await ctx.step("a site's Engine beside User agent: Default, Chromium, WebKit; saved for the site") {
+        let view = try show("example.com")
+        await ctx.sleep(0.3)
+        let picker = try ctx.unwrap(engine(in: view), "the site's Engine")
+        let titles = picker.choices.map(\.title)
+        ctx.expectEqual(titles, ["Default", "Chromium", "WebKit"], "its choices")
+        ctx.expectEqual(picker.selectedIndex.map { titles[$0] }, "Default", "nothing saved yet")
+        picker.picked?(1)
+        ctx.expectEqual(app.library.pagePreference(for: URL(string: "https://example.com"))?.engine, .chromium, "saved for the site")
+        ctx.capture(sheet, "site-engine-light")
+      }
+
+      try await ctx.step("with Chromium for every page, a site has no Engine row") {
+        routing.setDefaultChoice(.chromium)
+        ctx.expect(!app.preferences.playProtectedVideoWithWebKit && app.library.defaultPagePreference.engine == nil, "both halves off")
+        let site = try show("example.com")
+        ctx.expect(engine(in: site) == nil, "no Engine row on a site")
+        let defaults = try show(nil)
+        ctx.expect(engine(in: defaults) != nil, "the Default row keeps its own")
+        sheet.orderOut(nil)
+      }
+
+      try await ctx.step("Advanced's Experimental group: no Play protected video with WebKit") {
+        env.modals.present(.accountPreferences(.advanced))
+        ctx.onCleanup { env.modals.dismiss() }
+        await ctx.sleep(1)
+        let content = try ctx.unwrap(w.contentView, "the window's content")
+        @MainActor func label(_ text: String) -> NSTextField? {
+          views(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        let profiles = try ctx.unwrap(label("Per-page profiles"), "Per-page profiles' row")
+        profiles.scrollToVisible(profiles.bounds.insetBy(dx: 0, dy: -160))
+        await ctx.sleep(0.5)
+        ctx.expect(label("Play protected video with WebKit") == nil, "the switch is gone")
+        ctx.capture(w, "advanced-experimental-light")
+      }
+    }
   }
 }

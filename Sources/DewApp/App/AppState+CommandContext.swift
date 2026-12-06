@@ -974,6 +974,11 @@ extension AppState: CommandContext {
 
   var showsDeveloperMode: Bool { preferences.developerModeShown }
   var showsSignInPrompts: Bool { engine.supportsSignInPrompts }
+  var defaultEngineChoice: DefaultEngineChoice? { engine.routing == nil ? nil : runtime.webKitRouting.defaultChoice }
+  func setDefaultEngineChoice(_ choice: DefaultEngineChoice) {
+    guard engine.routing != nil else { return }
+    runtime.webKitRouting.setDefaultChoice(choice)
+  }
   var developerMode: Bool { preferences.developerMode }
   private var developerPage: (any BrowserHandle)? { activeTabID.flatMap { findTab($0) }.flatMap { runtime.browser(for: $0) } }
   var activePageRunsWithoutDew: Bool {

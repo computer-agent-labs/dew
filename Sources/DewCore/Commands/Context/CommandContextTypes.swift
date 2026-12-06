@@ -447,7 +447,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preloadTopSites
   /// Settings › Advanced › Performance "Ask before using Keep loaded" (`BrowserActions.setKeepLoaded`). Per Mac.
   case askBeforeKeepingLoaded
-  /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
+  /// "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page. Shown as part of
+  /// Websites › Default settings › Engine (`DefaultEngineChoice`).
   case playProtectedVideoWithWebKit
   /// Experimental "Per-page profiles" (`BrowserLibrary.ownProfileID(of:)`): a page can have a profile of its own.
   case perPageProfiles

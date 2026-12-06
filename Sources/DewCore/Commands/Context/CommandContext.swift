@@ -317,6 +317,10 @@ public protocol CommandContext: AnyObject {
   /// Websites › "Sign-in prompts" exists: the engine has FedCM (Chromium patch 0055, `BrowserEngine.supportsSignInPrompts`;
   /// default below: no).
   var showsSignInPrompts: Bool { get }
+  /// Websites › Default settings › "Engine" (`DefaultEngineChoice`, `WebKitRouting.defaultChoice`); nil where pages
+  /// can't open in WebKit (an engine without it, previews, tests; default below).
+  var defaultEngineChoice: DefaultEngineChoice? { get }
+  func setDefaultEngineChoice(_ choice: DefaultEngineChoice)
   /// Where General › "Nightly updates" is kept (`NightlyUpdates`), nil in a copy without a beta feed, where the switch
   /// doesn't exist (default below: the Mac's settings when this build carries one).
   var nightlyUpdatesDefaults: UserDefaults? { get }
@@ -678,6 +682,9 @@ public extension CommandContext {
   var showsDeveloperMode: Bool { false }
   /// No engine with FedCM here (previews, tests).
   var showsSignInPrompts: Bool { false }
+  /// No WebKit pages here (previews, tests).
+  var defaultEngineChoice: DefaultEngineChoice? { nil }
+  func setDefaultEngineChoice(_ choice: DefaultEngineChoice) {}
   /// Developer mode is on (`Preferences.developerMode`): the Developer menu and section show.
   var developerMode: Bool { false }
   /// The page the tools act on (the key mini-window's, else the focused pane's) runs without Dew's page scripts

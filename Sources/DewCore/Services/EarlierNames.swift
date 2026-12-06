@@ -135,5 +135,7 @@ public enum EarlierNames {
   public static let pinColumns = ["locked": "pinned", "lockedURL": "pinnedURL"]
   /// Settings as `dew settings` named them (`DewSettings`), with their name now.
   public static let settingNames = ["locked-pages-first": "pinned-pages-first", "peek-applet-links": "peek-favorite-links",
-                                    "peek-locked-page-links": "peek-pinned-page-links"]
+                                    "peek-locked-page-links": "peek-pinned-page-links",
+                                    // Advanced's switch, now Websites › Default settings › Engine (true / false as its choices).
+                                    "play-protected-video-with-webkit": "default-engine"]
 }

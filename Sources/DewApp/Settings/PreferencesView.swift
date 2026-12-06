@@ -1298,9 +1298,7 @@ enum GeneralPreferences {
                            subtitle: "Off puts workspaces in a row under the title and gives pinned pages their own section.",
                            control: pref(.classicSidebar)),
         ] + lockedPagesFirst(env: env) : []) + [
-          Settings.Row(title: "Play protected video with WebKit",
-                           subtitle: "Falls back to Chromium, then Safari or Chrome, if a streaming site can't play.",
-                           control: pref(.playProtectedVideoWithWebKit)),
+          // "Play protected video with WebKit" is Websites › Default settings › Engine now (`DefaultEngineChoice`).
           // `BrowserLibrary.ownProfileID(of:)`: the page's menu gets a Profile list (`TabRowMenu.profileItems`).
           Settings.Row(title: "Per-page profiles", subtitle: "Set a page's profile from its menu. Other pages use their workspace's.",
                            control: pref(.perPageProfiles)),

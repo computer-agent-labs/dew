@@ -93,22 +93,22 @@ extension UISuites {
         }
         ctx.expect(env.modals.modal == .accountPreferences(nil), "Esc with text keeps Settings open")
 
-        // Enter on "protected video": Advanced, the row scrolled into sight and marked.
-        await E2EInput.type("protected video", in: w)
-        try await ctx.waitUntil("Play protected video with WebKit is listed", timeout: 3) {
-          E2EViewFrames.frame("preferences.search.result.settings.play-protected-video-with-webkit", in: w) != nil
+        // Enter on "page profiles": Advanced, the row scrolled into sight and marked.
+        await E2EInput.type("page profiles", in: w)
+        try await ctx.waitUntil("Per-page profiles is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.per-page-profiles", in: w) != nil
         }
         await E2EInput.press(.returnKey, in: w)
         try await ctx.waitUntil("Advanced is shown", timeout: 3) { env.modals.shownPreferencesCategory == .advanced }
         try await ctx.waitUntil("the row is marked", timeout: 3) { mark() != nil }
-        if let row = E2EViewFrames.visibleFrame("settings.play-protected-video-with-webkit", in: w), let m = mark() {
+        if let row = E2EViewFrames.visibleFrame("settings.per-page-profiles", in: w), let m = mark() {
           let markFrame = m.convert(m.bounds, to: nil)
           ctx.expect(abs(markFrame.midY - row.midY) < 2 && abs(markFrame.height - row.height) < 2, "the brackets sit on the row",
                      "mark \(markFrame) row \(row)")
         } else {
-          ctx.expect(false, "Play protected video with WebKit is in sight after the jump")
+          ctx.expect(false, "Per-page profiles is in sight after the jump")
         }
-        await still("3-jump-protected-video/\(look)")
+        await still("3-jump-page-profiles/\(look)")
         SettingsJump.clear()
 
         // Enter on a row of the tab that's open (General's Ask before quitting): the row under the results is marked at

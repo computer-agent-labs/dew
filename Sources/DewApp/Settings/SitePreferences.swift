@@ -974,6 +974,7 @@ final class SitePreferencesView: NSView {
     row("User agent", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "User agent") { [editor] in
       editor.setUserAgent(agents[$0])
     }, width: 120)
+    buildEngine()
     shownGrants = []
     if showsThirdPartyCookies { buildThirdPartyCookies() }
     if let tabID, let host = editor.host, let library = tweakLibrary { buildTweaks(library: library, host: host, tabID: tabID) }
@@ -1060,6 +1061,57 @@ final class SitePreferencesView: NSView {
     }
   }
 
+  /// Compatibility › "Engine", on a Dew with WebKit pages (`RoutingEngine`). Default settings: where pages open
+  /// (`DefaultEngineChoice`, which "Play protected video with WebKit" became). A site: its own, or the default's, shown
+  /// while the default isn't plain Chromium and this Mac has macOS 15.4 (otherwise a site's choice would do nothing
+  /// here). In a page's site menu the page goes there at once (`WebKitRouting.siteEngineChanged`).
+  private func buildEngine() {
+    guard app.engine.routing != nil else { return }
+    let routing = app.runtime.webKitRouting
+    if editor.isDefaultRow {
+      let choices = DefaultEngineChoice.allCases
+      let picker = popup(choices.map(\.title), selected: choices.firstIndex(of: routing.defaultChoice) ?? 1, label: "Engine") { [weak self] in
+        routing.setDefaultChoice(choices[$0])
+        guard let self else { return }
+        // The line below it comes or goes with the choice (`oldMacNote`).
+        if self.oldMacNoteShown != self.oldMacNote(routing) { self.rebuildRows() } else { self.refresh() }
+      }
+      ViewAnchors.anchor(picker, "settings.default-engine")
+      row("Engine", control: picker, width: 290)
+      // Before macOS 15.4 (no extensions on WebKit pages there) this Mac keeps pages in Chromium, protected video aside
+      // (`WebKitRouting.webKitPagesEverywhere`), whatever the synced choices say.
+      oldMacNoteShown = oldMacNote(routing)
+      if oldMacNoteShown {
+        wrapped("This Mac opens pages in Chromium, and streaming sites in WebKit. More WebKit pages need macOS 15.4.")
+      }
+      return
+    }
+    guard routing.defaultChoice.routes, routing.webKitPagesEverywhere else { return }
+    let engines: [PageEngine?] = [nil, .chromium, .webkit]
+    let picker = popup(engines.map { $0?.title ?? "Default" }, selected: engines.firstIndex(of: editor.siteEngine) ?? 0, label: "Engine") {
+      [weak self, editor, app, tabID] in
+      editor.setSiteEngine(engines[$0])
+      if let tabID, let tab = app.findTab(tabID) { routing.siteEngineChanged(tab) }
+      self?.refresh()
+    }
+    ViewAnchors.tag(picker, "sitePreferences.engine")
+    row("Engine", control: picker, width: 120)
+  }
+
+  /// The default Engine's line before macOS 15.4: shown while the choice sends anything to WebKit (with Chromium there's
+  /// nothing this Mac does differently).
+  private var oldMacNoteShown = false
+  private func oldMacNote(_ routing: WebKitRouting) -> Bool { !routing.webKitPagesEverywhere && routing.defaultChoice.routes }
+
+  /// Every row made again (a row that comes or goes), at the new height.
+  private func rebuildRows() {
+    defer { heightChanged?() }
+    for item in items { remove(item) }
+    items = []
+    build()
+    superview?.needsLayout = true
+  }
+
   /// The values again after an edit (Reset puts every control back).
   private func refresh() {
     let zooms = Array(5..<21).map { $0 * 10 }
@@ -1077,6 +1129,9 @@ final class SitePreferencesView: NSView {
       switch popup.accessibilityLabel() {
       case "Zoom": popup.show(selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
       case "User agent": popup.show(selected: agents.firstIndex(of: editor.userAgent) ?? 0)
+      case "Engine" where editor.isDefaultRow:
+        popup.show(selected: DefaultEngineChoice.allCases.firstIndex(of: app.runtime.webKitRouting.defaultChoice) ?? 1)
+      case "Engine": popup.show(selected: [nil, PageEngine.chromium, .webkit].firstIndex(of: editor.siteEngine) ?? 0)
       case "Third-party cookies": popup.show(selected: editor.thirdPartyCookiesAllowed ? 1 : 0)
       default:
         if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {

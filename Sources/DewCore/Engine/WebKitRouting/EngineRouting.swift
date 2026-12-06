@@ -1,7 +1,7 @@
 import Foundation
 
 /// The engine a page runs in: Dew's Chromium (CEF), or a system WebKit page (`WKWebView`, FairPlay), behind
-/// Settings › Advanced › Experimental "Play protected video with WebKit".
+/// Settings › Websites › Default settings › "Engine" (`DefaultEngineChoice`) and each site's own.
 public enum PageEngine: String, Sendable, Hashable, CaseIterable, Codable {
   case chromium
   case webkit
@@ -28,12 +28,17 @@ public enum EngineRouter {
     /// The Chrome Web Store: it installs extensions only in Chromium (in WebKit it says "Switch to Chrome"), and what it
     /// installs runs on WebKit pages too when they run Chromium's extensions.
     case extensionStore
+    /// An agent's page (the Agents workspace's, `AgentHub.isAgentPage`): agents don't open pages in WebKit by
+    /// themselves, so their pages stay in Chromium whatever the site's or the default Engine choice.
+    case agentPage
     /// The person picked the engine for the site (page menu "Open in WebKit" / "Open in Chromium").
     case savedChoice
     /// WebKit couldn't play protected video on the site since this build (`WebKitPlaybackFailures`).
     case savedWebKitFailure
     /// The DRM list matched.
     case list
+    /// Settings › Websites › Default settings › Engine is WebKit ("Use WebKit for everything", `DefaultEngineChoice`).
+    case defaultEngine
     /// Nothing says otherwise.
     case current
   }
@@ -56,13 +61,18 @@ public enum EngineRouter {
     public var savedWebKitFailure: Bool
     /// The DRM list matched the URL.
     public var listMatched: Bool
+    /// Where a page goes when nothing else says (`DefaultEngineChoice.defaultEngine`): WebKit for "Use WebKit for
+    /// everything", else Chromium (the page then keeps its engine).
+    public var defaultEngine: PageEngine
+    /// The page is an agent's (`AgentHub.isAgentPage`).
+    public var agentPage: Bool
 
     public init(url: URL, isMainFrame: Bool = true, method: String = "GET", hasBody: Bool = false, current: PageEngine,
                 isPopup: Bool = false, lockHeld: Bool = false, savedChoice: PageEngine? = nil, savedWebKitFailure: Bool = false,
-                listMatched: Bool = false) {
+                listMatched: Bool = false, defaultEngine: PageEngine = .chromium, agentPage: Bool = false) {
       self.url = url; self.isMainFrame = isMainFrame; self.method = method; self.hasBody = hasBody; self.current = current
       self.isPopup = isPopup; self.lockHeld = lockHeld; self.savedChoice = savedChoice; self.savedWebKitFailure = savedWebKitFailure
-      self.listMatched = listMatched
+      self.listMatched = listMatched; self.defaultEngine = defaultEngine; self.agentPage = agentPage
     }
   }
 
@@ -71,6 +81,13 @@ public enum EngineRouter {
     public var reason: Reason
     /// The engine changes: the page is loaded again in the other engine (`WebKitRouting`).
     public func switches(from current: PageEngine) -> Bool { engine != current }
+
+    /// A WebKit page there only by choice (the default's WebKit, the site's Engine; `byChoice`) goes back to Chromium
+    /// once nothing decides: a page kept where it is (`.current`) is one nothing chose. Any other decision stands.
+    public func fallingBack(from current: PageEngine, byChoice: Bool) -> Decision {
+      guard reason == .current, current == .webkit, byChoice else { return self }
+      return Decision(engine: .chromium, reason: .current)
+    }
   }
 
   /// The Chrome Web Store's pages (today's store, and the old one's under chrome.google.com/webstore): Chromium only.
@@ -92,8 +109,9 @@ public enum EngineRouter {
   }
 
   /// The order is the decision: existing guards ran before (the caller's); then only http(s); only a main-frame GET
-  /// with no body; a popup keeps its opener's engine; the lock wins; the Chrome Web Store is Chromium's; then the
-  /// person's saved engine; then the saved WebKit failure; then the list; else the current engine.
+  /// with no body; a popup keeps its opener's engine; the lock wins; the Chrome Web Store and agents' pages are
+  /// Chromium's; then the person's saved engine; then the saved WebKit failure; then the list; then WebKit when it's the default engine; else
+  /// the current engine.
   public static func decide(_ input: Input) -> Decision {
     func keep(_ reason: Reason) -> Decision { Decision(engine: input.current, reason: reason) }
     guard isWeb(input.url) else { return keep(.notWeb) }
@@ -101,10 +119,12 @@ public enum EngineRouter {
     if input.isPopup { return keep(.popup) }
     if input.lockHeld { return keep(.locked) }
     if isExtensionStore(input.url) { return Decision(engine: .chromium, reason: .extensionStore) }
+    if input.agentPage { return Decision(engine: .chromium, reason: .agentPage) }
     if let saved = input.savedChoice { return Decision(engine: saved, reason: .savedChoice) }
     if input.listMatched {
       return input.savedWebKitFailure ? Decision(engine: .chromium, reason: .savedWebKitFailure) : Decision(engine: .webkit, reason: .list)
     }
+    if input.defaultEngine == .webkit { return Decision(engine: .webkit, reason: .defaultEngine) }
     return keep(.current)
   }
 }

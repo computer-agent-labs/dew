@@ -1142,6 +1142,50 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         _ = ctx.capture(w, "webkit-extension-bridge/freed-in-place")
       }
 
+      s.test("with WebKit for everything, a page that goes to the Chrome Web Store and back leaves no stand-in behind: the store opens in Chromium and the WebKit page's stand-in goes; back in WebKit, the page has one again",
+             timeout: 150, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let library = app.library
+        let choice = library.defaultPagePreference.engine
+        library.defaultPagePreference.engine = .webkit  // Websites › Default settings › Engine: WebKit
+        ctx.onCleanup { library.defaultPagePreference.engine = choice }
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        // An address no list sends to WebKit: it's there by the default alone.
+        let tree = try await ctx.workspace(d, "WebKit for everything", tree: [("page", [])],
+                                           urls: [f.url("/extension-matrix/light.html", ["n": "store-a"], alt: true)])
+        try await ctx.clickRow(d, w, tree["page"])
+        let b = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page tab")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page: WebKit for everything")
+        let bridge = WebKitExtensionBridge.shared
+        try await ctx.waitUntil("its stand-in", timeout: 15) { bridge.standIn(for: page) != nil }
+        let standIns = bridge.standInCount
+
+        b.load(try ctx.unwrap(URL(string: "https://chromewebstore.google.com/"), "the Chrome Web Store"))
+        try await ctx.waitUntil("the Chrome Web Store opens in Chromium", timeout: 30) {
+          app.runtime.browser(for: tab)?.pageEngine == .chromium
+        }
+        try await ctx.waitUntil("the WebKit page's stand-in went with it", timeout: 15) { bridge.standInCount == standIns - 1 }
+
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("Back is the page, in WebKit again", timeout: 30) {
+          let now = app.runtime.browser(for: tab)
+          return now?.pageEngine == .webkit && now?.state.url?.query()?.contains("store-a") == true && now?.state.isLoading == false
+        }
+        let back = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
+        try await ctx.waitUntil("its stand-in", timeout: 15) { bridge.standIn(for: back) != nil }
+        await ctx.sleep(2)
+        ctx.expectEqual(bridge.standInCount, standIns, "no stand-in left over: one for the page, as before it left")
+      }
+
       s.test("a stand-in whose renderer ends comes back in place: every WebKit page's message, its worker's tab message and a script work again under the same tab id, with no page touched",
              timeout: 240, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

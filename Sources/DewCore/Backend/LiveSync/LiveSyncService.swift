@@ -341,6 +341,8 @@ public final class LiveSyncService: LiveSyncTap {
       // that really loaded (a fresh one has no copy, and its join applies the server's rows anyway).
       if !loaded.fresh, let p = self.sources.preferences {
         LiveSyncRecords.takeButtonsAnOlderBuildKept(loaded.state, into: p)
+        LiveSyncRecords.takeProtectedVideoAnOlderBuildKept(loaded.state, into: p)
+        LiveSyncRecords.takeSiteEnginesAnOlderBuildKept(loaded.state, into: self.sources.library, preferences: p)
         LiveSyncRecords.takeUsageStatsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeNewPagePositionAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept(loaded.state, into: p)
