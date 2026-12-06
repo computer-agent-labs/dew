@@ -309,21 +309,23 @@ final class CornerButtonRow: NSView, CornerPart {
 @MainActor
 enum CornerSteps {
   static func make(_ steps: [String], ink: HintInk, id: String) -> CornerText {
-    // The body's line spacing (`CornerCard.bodyWords`).
-    let style = CornerCard.bodyWords(" ", ink: ink.body).attribute(.paragraphStyle, at: 0, effectiveRange: nil) ?? NSParagraphStyle.default
-    let step: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: ink.body, .paragraphStyle: style]
-    let mark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink.quietLabel,
-                                               .paragraphStyle: style]
-    let words = NSMutableAttributedString()
-    for (i, text) in steps.enumerated() {
-      if i > 0 {
-        words.append(NSAttributedString(string: "\u{00A0}", attributes: step))
-        words.append(NSAttributedString(string: "›", attributes: mark))
-        words.append(NSAttributedString(string: " ", attributes: step))
+    // Made again at a new Text size (`CornerText`), at the body's line spacing (`CornerCard.bodyWords`).
+    func words() -> NSAttributedString {
+      let style = CornerCard.bodyWords(" ", ink: ink.body).attribute(.paragraphStyle, at: 0, effectiveRange: nil) ?? NSParagraphStyle.default
+      let step: [NSAttributedString.Key: Any] = [.font: DewType.font(12, weight: .bold), .foregroundColor: ink.body, .paragraphStyle: style]
+      let mark: [NSAttributedString.Key: Any] = [.font: DewType.font(13, weight: .semibold), .foregroundColor: ink.quietLabel, .paragraphStyle: style]
+      let words = NSMutableAttributedString()
+      for (i, text) in steps.enumerated() {
+        if i > 0 {
+          words.append(NSAttributedString(string: "\u{00A0}", attributes: step))
+          words.append(NSAttributedString(string: "›", attributes: mark))
+          words.append(NSAttributedString(string: " ", attributes: step))
+        }
+        words.append(NSAttributedString(string: text.replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: step))
       }
-      words.append(NSAttributedString(string: text.replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: step))
+      return words
     }
-    let view = CornerText(words)
+    let view = CornerText(words())
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(.staticText)
     view.setAccessibilityLabel(steps.joined(separator: ", then "))
