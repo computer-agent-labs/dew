@@ -80,10 +80,10 @@ final class AgentsPanel: NSView {
   init() {
     super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
     wantsLayer = true
-    header.font = .systemFont(ofSize: 13, weight: .semibold)
-    empty.font = .systemFont(ofSize: 12)
+    DewType.track(header, 13, weight: .semibold)
+    DewType.track(empty, 12)
     empty.textColor = .secondaryLabelColor
-    footer.font = .systemFont(ofSize: 11)
+    DewType.track(footer, 11)
     footer.textColor = .secondaryLabelColor
     for v in [header, empty, footer] { addSubview(v) }
     setAccessibilityIdentifier("agents.panel")
@@ -192,10 +192,10 @@ final class AgentsPanelRow: NSView {
     wantsLayer = true
     dot.cornerRadius = 4.5
     layer?.addSublayer(dot)
-    name.font = .systemFont(ofSize: 12.5, weight: .medium)
+    DewType.track(name, 12.5, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
     name.stringValue = agent.label
-    status.font = .systemFont(ofSize: 11)
+    DewType.track(status, 11)
     status.maximumNumberOfLines = 2
     status.lineBreakMode = .byTruncatingTail
     addSubview(name)
@@ -232,7 +232,7 @@ final class AgentsPanelRow: NSView {
     let b = NSButton(title: title, target: target, action: #selector(Target.fire))
     b.bezelStyle = .push
     b.controlSize = .small
-    b.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+    DewType.track(b, NSFont.systemFontSize(for: .small))
     AccessibilityFixes.setIdentifier(id, on: b)
     return b
   }

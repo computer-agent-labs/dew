@@ -816,14 +816,12 @@ def motion(rel, lines):
 # moved to it, a line that makes a font at a fixed size (`NSFont.systemFont(ofSize:)`, monospaced, bold, preferred)
 # goes through `DewType.font` / `DewType.track` instead, or says why it stays (`// text-size: <why>`, on its line or the
 # one above: keycaps, the slider's A marks). The first-launch intro never takes the size (it plays as designed): its
-# files never mention `DewType.`. Folders join TEXT_SIZE_FOLDERS as they move; all of Sources/DewApp by the last PR.
+# files never mention `DewType.`. All of Sources/DewApp but its test code.
 TEXT_SIZE_FOLDERS = (
-    "DewApp/Settings/", "DewApp/UI/", "DewApp/Modals/", "DewApp/Shell/", "DewApp/Window/", "DewApp/Hints/",
-    "DewApp/Hindsight/", "DewApp/Sidebar/", "DewApp/TopBar/", "DewApp/Onboarding/", "DewApp/Account/",
-    "DewApp/Extensions/", "DewApp/LocalProjects/", "DewApp/Diagnostics/", "DewApp/Content/", "DewApp/Updates/",
-    "DewApp/Import/", "DewApp/Passwords/", "DewApp/Permissions/", "DewApp/Control/", "DewApp/Autofill/",
-    "DewApp/Tweaks/", "DewApp/Developer/",
+    "DewApp/",
 )
+# Test and QA-only code isn't what people see.
+TEXT_SIZE_SKIPPED = ("DewApp/Testing/",)
 TEXT_SIZE_INTRO_FILES = MOTION_INTRO_FILES + (
     "DewApp/Onboarding/SignInIntro.swift", "DewApp/Onboarding/SignInAppPreview.swift",
     "DewApp/Onboarding/SetupStandInDesktop.swift", "DewApp/Onboarding/MemberCard.swift",
@@ -841,7 +839,7 @@ def text_size(rel, lines):
         return [(rel, i + 1, line.strip(WHITESPACES), "the first-launch intro keeps its own sizes (it plays as designed), "
                  "but this line takes the person's Text size (`DewType.`)")
                 for i, line in enumerate(lines) if "DewType." in line.split("//")[0]]
-    if not rel.startswith(TEXT_SIZE_FOLDERS):
+    if not rel.startswith(TEXT_SIZE_FOLDERS) or rel.startswith(TEXT_SIZE_SKIPPED):
         return []
     found = []
     for i, line in enumerate(lines):

@@ -652,14 +652,14 @@ final class GuideCardView: NSView {
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
     dot.zPosition = 6
-    header.font = .systemFont(ofSize: 11, weight: .semibold)
+    header.font = DewType.font(11, weight: .semibold)  // its runs are set by `apply`, again at each Text size
     header.textColor = .dewAgent
     header.lineBreakMode = .byTruncatingTail
     header.maximumNumberOfLines = 1
     note.textColor = .labelColor
-    doneLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(doneLabel, 13, weight: .semibold)
     doneLabel.textColor = .labelColor
-    step.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    step.font = DewType.font(11, design: .monospacedDigit)  // its runs are set by `apply`, again at each Text size
     step.textColor = .secondaryLabelColor
     check.zPosition = 6
     layer?.addSublayer(check)
@@ -671,13 +671,16 @@ final class GuideCardView: NSView {
       button.action = #selector(Target.fire)
       button.bezelStyle = .push
       button.controlSize = .small
-      button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
     }
-    // "End" and a grey "  esc".
-    let small = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small))
-    let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
-    end.append(NSAttributedString(string: "  esc", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
-    endButton.attributedTitle = end
+    DewType.track(nextButton, NSFont.systemFontSize(for: .small))
+    // "End" and a grey "  esc" (its own runs: made again at each Text size, never tracked).
+    let endTitle: @MainActor () -> NSAttributedString = {
+      let small = DewType.font(NSFont.systemFontSize(for: .small))
+      let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
+      end.append(NSAttributedString(string: "  esc", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+      return end
+    }
+    endButton.attributedTitle = endTitle()
     endButton.setAccessibilityLabel("End  esc")
     for view in [header, note, doneLabel, step, nextButton, endButton] as [NSView] { addSubview(view) }
     ViewAnchors.tag(nextButton, "guide.next")
@@ -685,6 +688,13 @@ final class GuideCardView: NSView {
     ViewAnchors.tag(self, "guide.card")
     shown = read()
     apply()
+    // A Text size change: the card's words at the new size (its runs made again), measured and placed again.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.endButton.attributedTitle = endTitle()
+      self.apply()
+      self.agentTextSizeRelayout()
+    }
     observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = self.read()
@@ -716,15 +726,15 @@ final class GuideCardView: NSView {
   /// The words and which parts show, from `shown`.
   private func apply() {
     header.setIfChanged(NSAttributedString(string: "Help · \(shown.title)", attributes: [
-      .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.dewAgent]))
+      .font: DewType.font(11, weight: .semibold), .foregroundColor: NSColor.dewAgent]))
     let words = shown.finished ? shown.note : (shown.missing ? "Can't find that here. Next goes on without it." : shown.note)
     note.setIfChanged(NSAttributedString(string: words, attributes: [
-      .font: NSFont.systemFont(ofSize: 13, weight: shown.finished ? .regular : .semibold), .foregroundColor: NSColor.labelColor]))
+      .font: DewType.font(13, weight: shown.finished ? .regular : .semibold), .foregroundColor: NSColor.labelColor]))
     note.isHidden = shown.finished && shown.note.isEmpty
     doneLabel.isHidden = !shown.finished
     for view in [step, nextButton, endButton] as [NSView] { view.isHidden = shown.finished }
     step.setIfChanged(NSAttributedString(string: shown.total > 1 ? "Step \(shown.index + 1) of \(shown.total)" : "", attributes: [
-      .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]))
+      .font: DewType.font(11, design: .monospacedDigit), .foregroundColor: NSColor.secondaryLabelColor]))
     let nextTitle = shown.index + 1 < shown.total ? "Next" : "Done"
     if nextButton.title != nextTitle { nextButton.title = nextTitle }
     glass.notch = shown.notchEdge.map { ($0, shown.notchOffset) }
@@ -744,7 +754,7 @@ final class GuideCardView: NSView {
 
   /// The ✓ at 13 pt (the card's body size) in Dew Agent's colour.
   private func checkImage() -> SymbolImages.Rendered? {
-    SymbolImages.image("checkmark.circle.fill", pointSize: 13, color: .dewAgent, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    SymbolImages.image("checkmark.circle.fill", pointSize: DewType.icon(13), color: .dewAgent, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
   /// Each part's place, top-down from the card's top left (outside margin included).
