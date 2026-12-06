@@ -231,6 +231,10 @@ final class KeyEventPipelineTests: XCTestCase {
     _ = pipeline.handleKeyDown(down("a", [.command, .option], repeat: true), snapshot: appChrome)
     _ = pipeline.handleKeyDown(down("a", [], repeat: true), snapshot: appChrome)
     XCTAssertEqual(asked(), 1, "held past the close, it stays closed")
+    // …also when a page hands its repeats back (second pass).
+    let page = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary))
+    _ = pipeline.handleUnconsumedKeyDown(down("a", [.command, .option], repeat: true), snapshot: page)
+    XCTAssertEqual(asked(), 1, "a page's handed-back repeat doesn't reopen it")
     XCTAssertEqual(press("a", [.command, .option], otherField).down, .passThrough, "another field keeps it")
     for mode in [ShortcutMappingMode.modern, .classic] {
       env.setMappingMode(mode)

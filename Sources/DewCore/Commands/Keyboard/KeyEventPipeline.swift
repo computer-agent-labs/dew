@@ -445,6 +445,8 @@ public final class KeyEventPipeline {
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
+    // Held, Ask Dew acts once here too (main dispatch's rule): a page handing its repeats back doesn't reopen the panel.
+    if event.isARepeat, match.id == .toggleAssistant { return consumed(event) }
     // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
     // after the second one's key-up: the toast just shown for it is taken back.
     if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
