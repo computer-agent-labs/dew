@@ -6,6 +6,8 @@ import DewCore
 /// copy, never from the @Observable palette. A palette write that changes none of them lays nothing out.
 struct PaletteColors: Equatable {
   var background: NSColor = .staticBackground
+  /// Words on an accent fill (`HintInk.onAccentFill`): Light or Dark's own background in Magic, never its tint.
+  var onAccent: NSColor = .staticBackground
   var accent: NSColor = .accentMain
   var accentAlt: NSColor = .accentSide
   var incognito = false
@@ -18,6 +20,7 @@ struct PaletteColors: Equatable {
   @MainActor init(_ palette: Palette?) {
     guard let palette else { return }
     background = palette.background
+    onAccent = HintInk.onAccentFill(palette)
     accent = palette.accent
     accentAlt = palette.accentAlt
     incognito = palette.incognito

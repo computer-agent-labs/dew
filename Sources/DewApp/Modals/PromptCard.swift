@@ -955,7 +955,7 @@ final class PromptCard: NSView {
     override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: Self.height) }
 
     private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
-      ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent)
+      ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
     }
 
     /// Light or dark changed (or it moved into a window of the other): its fill, words and keys take the new one. Laid
@@ -1525,7 +1525,9 @@ enum MediaNote {
 /// `ActionButtonStyle.colors(for:background:accent:)` on NSColor: a role's fill, hovered fill, ink and hovered ink.
 @MainActor
 enum ActionColors {
-  static func colors(for role: ActionButtonRole, background: NSColor, accent: NSColor) -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+  /// `onAccent`: the words on a filled key (`PaletteColors.onAccent`: Light or Dark's own in Magic); else `background`.
+  static func colors(for role: ActionButtonRole, background: NSColor, accent: NSColor,
+                     onAccent: NSColor? = nil) -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
     let fill: NSColor
     switch role {
     case .mainAction: fill = accent
@@ -1543,13 +1545,13 @@ enum ActionColors {
     }
     let ink: NSColor
     switch role {
-    case .mainAction, .secondaryAction, .mildDanger: ink = background
+    case .mainAction, .secondaryAction, .mildDanger: ink = onAccent ?? background
     case .cancelAction, .surpriseDanger: ink = quietInk(on: fill)
     case .touchIdAction: ink = .staticBackground
     }
     let hoveredInk: NSColor
     switch role {
-    case .surpriseDanger: hoveredInk = background
+    case .surpriseDanger: hoveredInk = onAccent ?? background
     case .cancelAction: hoveredInk = quietInk(on: hovered, hovered.highlighted(.low))  // hovered, and pressed
     default: hoveredInk = ink
     }

@@ -222,7 +222,7 @@ extension PromptCard {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance
-        let c = ActionColors.colors(for: role, background: palette.background, accent: palette.accent)
+        let c = ActionColors.colors(for: role, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
         // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's colour on a
         // light fill, never looking switched off.
         let quiet = role == .cancelAction && !raised

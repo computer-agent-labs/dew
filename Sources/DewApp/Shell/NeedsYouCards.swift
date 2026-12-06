@@ -169,7 +169,7 @@ enum NeedsYouCornerLook {
   static func ink(_ colors: PaletteColors) -> HintInk {
     let ic = increasedContrast
     return HintInk(title: .labelColor, body: NSColor.labelColor.opacity(ic ? 1 : 0.8), mainFill: colors.accent,
-                   mainLabel: colors.background, quietLabel: NSColor.labelColor.opacity(ic ? 1 : 0.7), discInk: accentInk(colors))
+                   mainLabel: colors.onAccent, quietLabel: NSColor.labelColor.opacity(ic ? 1 : 0.7), discInk: accentInk(colors))
   }
 }
 
