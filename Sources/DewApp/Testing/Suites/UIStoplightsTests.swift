@@ -70,7 +70,7 @@ extension UISuites {
           else { ctx.expect(abs(close.midX - close.midY) <= 0.5, "\(place): the close light's centre is as far in as it is down", line) }
           if let rowMidY {
             ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)")
-            ctx.expect(abs(close.midY - Metrics.stoplightCenterInset) <= 0.5, "\(place): the close light's centre is \(Metrics.stoplightCenterInset) pt down, as in Safari", line)
+            ctx.expect(abs(close.midY - Metrics.stoplightCenterInset) <= 0.5, "\(place): the close light's centre is \(Metrics.stoplightCenterInset) pt down, as in macOS's unified toolbar", line)
           }
         }
       }

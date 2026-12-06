@@ -313,7 +313,7 @@ enum ClosedWindowMemory {
     ctx.metric("after.zombies", Double(helpers().zombies), unit: "count")
     ctx.metric("after.pressure_passes_freed", Double(app.runtime.lastPressureRelief?.freed.count ?? 0), unit: "count")
 
-    ctx.expect(!audio.isLoaded && !audio.liveState.isPlayingAudio, "the page playing sound stopped with its window, as in Chrome")
+    ctx.expect(!audio.isLoaded && !audio.liveState.isPlayingAudio, "the page playing sound stopped with its window")
     ctx.expect(form.isLoaded, "the typed-in page stays")
     ctx.expect(mini.isLoaded && mini.liveState.miniWindowID != nil, "the mini-window's page stays")
     await expectNoZombie(ctx, "closed windows")
@@ -673,7 +673,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
     ctx.capture(w, "06 after 15 s")
     if let page = added.miniWindows.first, let mini = app.services.miniWindows.window(for: page.id) { ctx.capture(mini, "06b mini-window still open") }
     if let video = added.tabs.first {
-      ctx.expect(!video.isLoaded && !video.liveState.isPlayingAudio, "the video stopped with its window, as in Chrome")
+      ctx.expect(!video.isLoaded && !video.liveState.isPlayingAudio, "the video stopped with its window")
     }
 
     // 6. Window 1 goes to window 2's workspace (a click on its tile), then to a page of it that was freed: it loads again.

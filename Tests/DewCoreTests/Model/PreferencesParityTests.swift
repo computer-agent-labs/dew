@@ -69,7 +69,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertTrue(prefs.pinnedSectionEnabled, "and the Locked section")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "`allowThirdPartyCookies = false` by default")
-    XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
+    XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default")
     XCTAssertEqual(prefs.highRefreshRate, .pluggedIn, "High refresh rate: When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")

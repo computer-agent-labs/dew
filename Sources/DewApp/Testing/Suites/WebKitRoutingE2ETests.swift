@@ -138,7 +138,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let safari = SafariShapedUserAgent.installedSafariVersion()
         ctx.log("installed Safari: \(safari ?? "none")")
         if let version = SafariShapedUserAgent.validatedSafariVersion(safari) {
-          ctx.expect(ua.hasSuffix(" Version/\(version) Safari/\(SafariShapedUserAgent.frozenWebKitToken)"), "W3: Version/<Safari> Safari/<WebKit token>", ua)
+          ctx.expect(ua.hasSuffix(" Version/\(version) Safari/\(SafariShapedUserAgent.frozenWebKitToken)"), "Version/<Safari> Safari/<WebKit token>", ua)
         }
         ctx.expect(ua.contains("AppleWebKit/") && !ua.contains("Chrome/") && !ua.contains("Dew"), "WebKit's, no Chrome or Dew token", ua)
         // The page shows: the WebKit view is in the window and drew.

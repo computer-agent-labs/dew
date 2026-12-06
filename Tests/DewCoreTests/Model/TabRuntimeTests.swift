@@ -2542,7 +2542,7 @@ final class TabRuntimeTests: XCTestCase {
     for tab in [shown, mini, fullscreen, pip, camera, form] {
       XCTAssertNotNil(runtime.browser(for: tab), "kept: \(tab.url!)")
     }
-    XCTAssertNil(runtime.browser(for: music), "playing sound: it stops with its window, as in Chrome")
+    XCTAssertNil(runtime.browser(for: music), "playing sound: it stops with its window")
     XCTAssertNil(runtime.browser(for: muted), "muted: freed too")
     XCTAssertNil(runtime.browser(for: focusedOnly), "focused, not typed into: freed")
     XCTAssertNil(runtime.browser(for: notify), "allowed to notify: freed")

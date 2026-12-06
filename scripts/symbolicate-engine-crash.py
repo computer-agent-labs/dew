@@ -3,9 +3,8 @@
 
 Usage: scripts/symbolicate-engine-crash.py <report.ips> <symbols folder> [--all-threads]
 
-The symbols folder is a dist's symbols/, or the publisher's archive of every release engine
-(its engine-symbols folder, one folder per framework UUID): every dSYM under
-it is matched by UUID. For every image in the report that has a dSYM with the same UUID (the framework, libvulkan, …),
+The symbols folder is a dist's symbols/, or an archive of every release engine's symbols (one folder per framework
+UUID): every dSYM under it is matched by UUID. For every image in the report that has a dSYM with the same UUID (the framework, libvulkan, …),
 runs atos on that image's frames and prints the crashed thread (or every thread) with the names filled in. Images
 without a matching dSYM keep what the report says. The dSYMs come from scripts/build-codec-cef.sh --official."""
 import json
