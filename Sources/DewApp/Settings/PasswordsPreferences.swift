@@ -741,7 +741,7 @@ final class PasswordsLock: NSView {
     self.text.font = .systemFont(ofSize: 13)
     self.text.alignment = .center
     addSubview(self.text)
-    let b = PromptCard.ActionButton(app: app, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
+    let b = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
       guard let self, !self.authenticating else { return }
       self.unlock?()
     })

@@ -145,7 +145,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   private func button(_ title: String, role: ActionButtonRole, id: String, enabled: Bool = true,
                       action: @escaping () -> Void) -> PromptCard.ActionButton {
-    let b = PromptCard.ActionButton(app: app, spec: .init(title: title, role: role, testID: id, shortcutEnabled: false, action: action))
+    let b = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: title, role: role, testID: id, shortcutEnabled: false, action: action))
     b.isEnabled = enabled
     b.partsOpacity = enabled ? 1 : 0.5
     ViewAnchors.tag(b, id)

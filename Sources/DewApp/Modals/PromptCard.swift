@@ -918,6 +918,14 @@ final class PromptCard: NSView {
       ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent)
     }
 
+    /// Light or dark changed (or it moved into a window of the other): its fill, words and keys take the new one. Laid
+    /// out before it was in a window, a slow page's buttons kept the light fill under dark words (pixel kit, 2026-12-05).
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      shownCaps = nil
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
       layoutContent()
@@ -1136,7 +1144,7 @@ final class PromptCard: NSView {
 
 /// The page questions on `PromptCard` (Content/Modals/PromptModalViews.swift's `PromptModalView`, and
 /// PageDialogModalViews.swift's): a confirmation, a page's alert / confirm / prompt, a permission and a camera,
-/// microphone or screen request, and Set up with Dew's preview. The rest (sign-in, external apps,
+/// microphone or screen request, and Set up with Dew's preview (`SetupPreviewSheet`). The rest (sign-in, external apps,
 /// certificates, devices, files, What's new, agents' questions) are not built yet: a placeholder card says so and closes.
 @MainActor
 enum PromptCards {

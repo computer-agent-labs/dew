@@ -11,16 +11,28 @@ import DewCore
 final class ExtensionsManager: NSView {
   enum DropTarget: Hashable { case global, workspace, disabled }
 
-  /// About three tiles a row in the panel's usual width (400 pt), more in a wider one (`ExtensionsManager`'s).
-  static let tileMinWidth: CGFloat = 96
+  /// Three tiles a row in the panel's usual width (400 pt), four at most in a wider one.
+  static let tileMinWidth: CGFloat = 108
   static let tileMaxWidth: CGFloat = 140
   static let tileSpacing: CGFloat = 8
+  static let maxColumns = 4
+  /// The body's room from the panel's edges (Downloads' `listInset`), under the header (its `listTop` and 4 pt more, so
+  /// the first title sits as far under the header as each section under the one before), between sections, and from a
+  /// section's title to its tiles.
+  static let inset: CGFloat = 15
+  static let bodyTop: CGFloat = 14
+  static let sectionGap: CGFloat = 24
+  static let titleGap: CGFloat = 8
+  /// The section titles' and empty zones' grey on the panel's glass: primary 70 % (4.5:1 on light glass,
+  /// design rules C10 and C11).
+  static var quietInk: NSColor { NSColor.labelColor.opacity(0.7) }
 
-  /// The tiles' columns in `width`: as many as fit `tileMinWidth` wide with `tileSpacing` between, sharing the width up
-  /// to `tileMaxWidth` each. The grids and the two default tiles all take their width from here, so every tile matches.
+  /// The tiles' columns in `width`: as many as fit `tileMinWidth` wide with `tileSpacing` between (at most
+  /// `maxColumns`), sharing the width up to `tileMaxWidth` each. The grids and the two default tiles all take their width
+  /// from here, so every tile matches.
   static func tileColumns(width: CGFloat) -> (count: Int, width: CGFloat) {
     guard width > 0 else { return (1, tileMinWidth) }
-    let count = max(1, Int((width + tileSpacing) / (tileMinWidth + tileSpacing)))
+    let count = min(maxColumns, max(1, Int((width + tileSpacing) / (tileMinWidth + tileSpacing))))
     let shared = (width - tileSpacing * CGFloat(count - 1)) / CGFloat(count)
     return (count, min(tileMaxWidth, shared).rounded(.down))
   }
@@ -89,7 +101,8 @@ final class ExtensionsManager: NSView {
   /// not 114).
   private func bodyWidth(full: CGFloat, viewport: CGFloat) -> CGFloat {
     guard NSScroller.preferredScrollerStyle == .legacy else { return full }
-    let height = sectionsView?.height(width: full) ?? emptyView?.height(width: full) ?? 0
+    let inner = full - 2 * Self.inset
+    let height = Self.bodyTop + (sectionsView?.height(width: inner) ?? emptyView?.height(width: inner) ?? 0) + Self.inset
     guard height > viewport else { return full }
     return max(0, full - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
   }
@@ -147,24 +160,26 @@ final class ExtensionsManager: NSView {
   }
 
   private func layoutBody(animation: Animation?) {
-    let inner = bounds.insetBy(dx: 15, dy: 15)
+    // Downloads' and Ask Dew's header across the panel, then the body 15 pt in (`DownloadsSide.layout`).
+    let inset = Self.inset
+    let innerWidth = max(0, bounds.width - 2 * inset)
     header.showInfo = showInfo
-    let hh = header.height(width: inner.width)
-    let nh = nudge.height(width: inner.width)
+    let hh = header.height(width: bounds.width)
+    let nh = nudge.height(width: innerWidth)
     // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centred,
     // runs over at the top and the bottom alike.
-    let overflow = max(0, hh + 10 + (showInfo ? nh + 10 : 0) - inner.height)
-    let top = inner.minY - (overflow / 2).rounded()
-    header.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: hh)
-    var y = top + hh + 10
-    LayerMotion.set(nudge, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: nh), animation: animation)
+    let overflow = max(0, hh + Self.bodyTop + (showInfo ? nh : 0) - bounds.height)
+    let top = -(overflow / 2).rounded()
+    header.frame = CGRect(x: 0, y: top, width: bounds.width, height: hh)
+    var y = top + hh
+    LayerMotion.set(nudge, frame: CGRect(x: inset, y: y + Self.bodyTop, width: innerWidth, height: nh), animation: animation)
     // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
     let opacity: CGFloat = showInfo ? 1 : 0
     if let layer = nudge.layer, CGFloat(layer.opacity) != opacity { LayerMotion.set(layer, "opacity", to: opacity, animation: animation) }
     if showInfo {
       nudgeFade += 1
       nudge.isHidden = false
-      y += nh + 10
+      y += Self.bodyTop + nh
     } else if !nudge.isHidden {
       if let animation {
         nudgeFade += 1
@@ -177,22 +192,27 @@ final class ExtensionsManager: NSView {
         nudge.isHidden = true
       }
     }
-    let viewport = max(0, inner.maxY - y)
-    LayerMotion.set(scroll, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: viewport), animation: animation)
+    // The list runs edge to edge under the header (its scroll bar at the panel's edge, a hovered tile's emboss clear of
+    // its clip); the sections sit 15 pt in, `bodyTop` under the header, with `inset` under the last.
+    let viewport = max(0, bounds.maxY - y)
+    LayerMotion.set(scroll, frame: CGRect(x: 0, y: y, width: bounds.width, height: viewport), animation: animation)
     // The room beside any scroll bar, whatever the content's own width.
-    let width = bodyWidth(full: inner.width, viewport: viewport)
+    // The document as wide as that room too: as wide as the panel, a legacy scroll bar's clip would let it slide sideways.
+    let full = bodyWidth(full: bounds.width, viewport: viewport)
+    let width = max(0, full - 2 * inset)
     let ch = sectionsView?.height(width: width) ?? emptyView?.height(width: width) ?? 0
-    document.frame = CGRect(x: 0, y: 0, width: width, height: ch)
-    (sectionsView as NSView?)?.frame = document.bounds
-    (emptyView as NSView?)?.frame = document.bounds
+    document.frame = CGRect(x: 0, y: 0, width: full, height: Self.bodyTop + ch + inset)
+    let body = CGRect(x: inset, y: Self.bodyTop, width: width, height: ch)
+    (sectionsView as NSView?)?.frame = body
+    (emptyView as NSView?)?.frame = body
   }
 
   // MARK: Header
 
-  /// ‹ Back (body, 3 pt, 4 pt up) on the left; on the right "+" (title, secondary, "Add extensions"), a menu of the Chrome
-  /// Web Store and, under a divider, Load unpacked…; in the middle the title (title 2, bold, two lines, 60 pt in, 10 pt
-  /// above and below) and the ⓘ toggle (title 2; the information blue filled while open or hovered, else secondary at
-  /// 70 %).
+  /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): ‹ Back (`DewAgentBackButton`) 15 pt in; on the
+  /// right Ask Dew's "+" (15 pt medium, "Add extensions"), a menu of the Chrome Web Store and, under a divider, Load
+  /// unpacked; the title (the panel title's font, one line) centred on the panel, 15 pt down, and 6 pt after it
+  /// Ask Dew's ⓘ toggle (15 pt; the information blue filled while open or hovered, else secondary at 70 %).
   final class Header: NSView {
     var back: (() -> Void)?
     var webStore: (() -> Void)?
@@ -202,16 +222,20 @@ final class ExtensionsManager: NSView {
     /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
     var infoAnimation: Animation?
     private let app: AppState
-    private let backButton = ModalTextButton(title: "Back", symbol: "chevron.left", spacing: 3)
-    private let plus = ModalGlyphButton(symbol: "plus.app.fill", pointSize: 22)
-    private let title = wrappingLabel("Extensions", font: .boldSystemFont(ofSize: 17), alignment: .center, lines: 2)
-    private let infoButton = ModalGlyphButton(symbol: "questionmark.circle", pointSize: 17)
+    private let backButton = DewAgentBackButton()
+    private let plus = ModalGlyphButton(symbol: "plus", pointSize: 15, weight: .medium, color: .labelColor)
+    // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Downloads; one line, as theirs.
+    private let title = Label(labelWithString: "Extensions")
+    private let infoButton = ModalGlyphButton(symbol: "questionmark.circle", pointSize: 15)
     private var infoHovered = false
     private var tracking: NSTrackingArea?
 
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
+      title.font = SidePanelHeader.titleFont
+      title.textColor = .labelColor
+      title.lineBreakMode = .byTruncatingTail
       backButton.action = { [weak self] in self?.back?() }
       ViewAnchors.tag(backButton, "extensions.back")
       plus.setTip(app, "Add extensions")
@@ -219,6 +243,7 @@ final class ExtensionsManager: NSView {
       plus.opensMenu { [weak self] in self?.addItems ?? [] }
       ViewAnchors.tag(plus, "extensions.add")
       infoButton.style = .plain
+      infoButton.setTip(app, "About extensions")
       infoButton.action = { [weak self] in self?.info?() }
       ViewAnchors.tag(infoButton, "extensions.info.toggle")
       for view in [backButton, plus, title, infoButton] as [NSView] { addSubview(view) }
@@ -242,10 +267,24 @@ final class ExtensionsManager: NSView {
       Menus.menu(addItems).popUp(positioning: nil, at: CGPoint(x: 0, y: plus.bounds.maxY + 2), in: plus)
     }
 
-    func height(width: CGFloat) -> CGFloat {
-      title.preferredMaxLayoutWidth = max(0, width - 120 - 6 - 20)
-      return max(ceil(title.intrinsicContentSize.height) + 20, backButton.fittingSize.height + 4, 30)
+    /// The title's room: the panel less Back's and "+"'s sides (the wider, mirrored), the ⓘ and their gaps.
+    private func titleRoom(_ width: CGFloat) -> CGFloat {
+      let side = max(backButton.fittingSize.width, plus.glyphSize.width)
+      return max(0, width - 2 - 2 * (15 + side + 8) - 6 - infoButton.glyphSize.width)
     }
+
+    private func rows(_ width: CGFloat) -> (height: CGFloat, buttonsTop: CGFloat, titleTop: CGFloat, titleLine: CGFloat) {
+      let scale = window?.backingScaleFactor ?? 2
+      let font = SidePanelHeader.titleFont
+      let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
+      let titleLine = max(ceil(title.intrinsicContentSize.height), line)
+      let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: backButton.fittingSize.height,
+                                             icons: SidePanelHeader.listIconsHeight)
+      return (head.height, head.buttonsTop, head.titleTop, titleLine)
+    }
+
+    /// Its height with the panel's 1 pt over it (Downloads' `inner`).
+    func height(width: CGFloat) -> CGFloat { 1 + rows(width).height }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -267,27 +306,38 @@ final class ExtensionsManager: NSView {
       if infoHovered { infoHovered = false; needsLayout = true }
     }
 
+    // Its icons' colours are set for the appearance in `layout()`: a light/dark switch lays it out again.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
-      let h = bounds.height
-      let b = backButton.fittingSize
-      backButton.frame = CGRect(x: 0, y: (h - b.height) / 2 - 2, width: b.width, height: b.height)
-      let p = plus.glyphSize
-      // Centred on whole pixels, a half going down: the + and the ⓘ sat 1 px high.
       let scale = window?.backingScaleFactor ?? 2
-      plus.frame = CGRect(x: bounds.width - p.width, y: Pixel.round((h - p.height) / 2, scale: scale), width: p.width, height: p.height)
+      // Downloads' header (`DownloadsSide.layout`): 1 pt in, Back 15 pt in on the buttons' row, "+" mirroring it.
+      let inner = bounds.insetBy(dx: 1, dy: 1)
+      let head = rows(bounds.width)
+      let b = backButton.fittingSize
+      let backY = (inner.minY + head.buttonsTop + 3).rounded()
+      backButton.frame = CGRect(x: inner.minX + 15, y: backY, width: b.width, height: b.height)
+      let p = plus.glyphSize
+      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: Pixel.round(backY + (b.height - p.height) / 2, scale: scale), width: p.width,
+                          height: p.height)
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
                       animation: infoAnimation)
       infoAnimation = nil
-      title.preferredMaxLayoutWidth = max(0, bounds.width - 120 - 6 - 20)
+      // The title centred on the panel (`DownloadsSide.layout`: its words' width, the cell's 2 pt each side outside it);
+      // the ⓘ hangs 6 pt after it, centred on its line.
       let t = title.intrinsicContentSize
       let i = infoButton.glyphSize
-      let tw = min(ceil(t.width), title.preferredMaxLayoutWidth)
-      let rowWidth = tw + 6 + i.width
-      let x = ((bounds.width - rowWidth) / 2).rounded()
-      title.frame = CGRect(x: x - 2, y: (h - ceil(t.height)) / 2, width: tw + 4, height: ceil(t.height))
-      infoButton.frame = CGRect(x: x + tw + 6, y: Pixel.round((h - i.height) / 2, scale: scale), width: i.width, height: i.height)
+      let tw = min(ceil(t.width) - 4, titleRoom(bounds.width))
+      let tx = (inner.minX + (inner.width - tw) / 2).rounded(.down)
+      let ty = inner.minY + head.titleTop
+      title.frame = CGRect(x: tx - 2, y: ty, width: tw + 4, height: head.titleLine)
+      let firstLine = min(head.titleLine, ceil(SidePanelHeader.titleFont.ascender - SidePanelHeader.titleFont.descender))
+      infoButton.frame = CGRect(x: tx + tw + 6, y: Pixel.round(ty + (firstLine - i.height) / 2, scale: scale), width: i.width, height: i.height)
     }
   }
 
@@ -586,17 +636,16 @@ final class ExtensionsManager: NSView {
       let (passwords, blocker, global) = defaults()
       let inWorkspace = workspaceID.map { model.workspaceOnlyActive(in: $0) } ?? []
       let disabled = model.disabled(in: workspaceID)
-      let workspaceLabel = system.workspaceLabel(workspaceID) ?? "this workspace"
 
       if passwords != nil || blocker != nil {
         add(DefaultsRow(passwords: passwords.map { defaultSection($0, isPasswords: true, workspaceID: workspaceID) },
                         blocker: blocker.map { defaultSection($0, isPasswords: false, workspaceID: workspaceID) }))
       }
 
-      let globalTitle = SectionTitle(app: app, title: "Active everywhere", icon: "star.fill", scale: 0.9)
-      let globalZone = DropZone(app: app, target: .global, color: .star, isEmpty: global.isEmpty, idleText: "Extensions here are active in all workspaces!",
-                                dropText: "Activate for all workspaces!", content: grid(global, scope: .global, workspaceID: workspaceID))
-      let globalGroup = SectionGroup([globalTitle, globalZone], spacing: 7)
+      let globalTitle = SectionTitle(app: app, title: "Active everywhere")
+      let globalZone = DropZone(app: app, target: .global, color: app.palette.accent, isEmpty: global.isEmpty, idleText: "Drag an extension here",
+                                dropText: "Use in every workspace", content: grid(global, scope: .global, workspaceID: workspaceID))
+      let globalGroup = SectionGroup([globalTitle, globalZone], spacing: ExtensionsManager.titleGap)
       globalGroup.hover = { [weak self, weak globalTitle] on in
         self?.hoveredSection = on ? .global : nil
         globalTitle?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
@@ -605,17 +654,16 @@ final class ExtensionsManager: NSView {
 
       if let workspaceID {
         let workspace = system.workspace(workspaceID)
-        let title = SectionTitle(app: app, title: "Active in \(workspace?.title ?? "this workspace")",
-                                 icon: (workspace?.icon).flatMap { $0.isEmpty ? nil : $0 } ?? "paperclip", scale: 1)
+        let title = SectionTitle(app: app, title: "Active in \(workspace?.title ?? "this workspace")")
         let zone = DropZone(app: app, target: .workspace, color: app.palette.accent, isEmpty: inWorkspace.isEmpty,
-                            idleText: "Extensions here are only active in \(workspaceLabel)", dropText: "Activate for \(workspaceLabel) only!",
+                            idleText: "Drag an extension here", dropText: "Use only in \(workspace?.title ?? "this workspace")",
                             content: grid(inWorkspace, scope: .workspace(workspaceID), workspaceID: workspaceID))
         var views: [NSView] = [title, zone]
         if workspace?.hasOwnProfile == true {
-          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, font: .systemFont(ofSize: 10), color: .secondaryLabelColor)
-          views.append(InsetView(note, horizontal: 10))
+          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+          views.append(InsetView(note, horizontal: 0))
         }
-        let group = SectionGroup(views, spacing: 7)
+        let group = SectionGroup(views, spacing: ExtensionsManager.titleGap)
         group.hover = { [weak self, weak title] on in
           self?.hoveredSection = on ? .workspace : nil
           title?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
@@ -625,19 +673,17 @@ final class ExtensionsManager: NSView {
 
       // Empty: a clear 60 pt drop area, which becomes the "Disabled" title and zone while a tile is over it (the same views,
       // so a drag over it never rebuilds the manager under the dragged tile).
-      let title = SectionTitle(app: app, title: "Disabled", icon: "circle.slash", scale: 1)
+      let title = SectionTitle(app: app, title: "Disabled")
       let content = grid(disabled, scope: .disabled, workspaceID: workspaceID)
       content.desaturated = true
       let zone = DropZone(app: app, target: .disabled, color: .secondaryLabelColor, isEmpty: disabled.isEmpty, idleText: "",
-                          dropText: "Drop here to disable!", tintWhenIdle: false, content: content)
+                          dropText: "Disable", tintWhenIdle: false, content: content)
       zone.bareWhenIdle = disabled.isEmpty
       disabledTitle = disabled.isEmpty ? title : nil
       title.isHidden = disabled.isEmpty && dragOver != .disabled
-      let group = SectionGroup([title, zone], spacing: 7)
-      group.hover = { [weak self, weak title] on in
-        self?.hoveredSection = on ? .disabled : nil
-        title?.keys = on ? self?.keycaps(.toggleExtensionsManager) ?? [] : []
-      }
+      let group = SectionGroup([title, zone], spacing: ExtensionsManager.titleGap)
+      // No keys on Disabled's title: no command acts on it (⌥E there was the panel's own).
+      group.hover = { [weak self] on in self?.hoveredSection = on ? .disabled : nil }
       add(group)
       // "From folders on your Mac · n", once an import found any (`unpackedRow`).
       if !system.unpackedRecord.entries.isEmpty { add(SectionGroup([UnpackedRow(app: app, system: system)], spacing: 0)) }
@@ -661,8 +707,7 @@ final class ExtensionsManager: NSView {
 
     /// Passwords or the ad blocker: its title and its tile (`defaultSection`).
     private func defaultSection(_ info: ExtensionInfo, isPasswords: Bool, workspaceID: UUID?) -> DefaultSection {
-      let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker", icon: isPasswords ? "key.fill" : "shield.checkerboard",
-                               scale: 0.9)
+      let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker")
       let tile = ExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
       let view = DefaultSection(title: title, tile: tile)
       view.hover = { [weak self, weak title] on in
@@ -732,7 +777,7 @@ final class ExtensionsManager: NSView {
     }
 
     func height(width: CGFloat) -> CGFloat {
-      parts.reduce(0) { $0 + Self.height(of: $1, width: width) } + CGFloat(max(0, parts.count - 1)) * 10
+      parts.reduce(0) { $0 + Self.height(of: $1, width: width) } + CGFloat(max(0, parts.count - 1)) * ExtensionsManager.sectionGap
     }
 
     override func layout() {
@@ -741,7 +786,7 @@ final class ExtensionsManager: NSView {
       for part in parts {
         let h = Self.height(of: part, width: bounds.width)
         part.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
-        y += h + 10
+        y += h + ExtensionsManager.sectionGap
       }
     }
   }
@@ -765,19 +810,22 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// A grid's width: the sections' less its 1 pt padding.
-    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { ExtensionsManager.tileColumns(width: width - 2) }
+    /// A grid's columns in the sections' width.
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { ExtensionsManager.tileColumns(width: width) }
 
     func height(width: CGFloat) -> CGFloat {
       let c = columns(width)
       let heights = sections.map { $0.height(tileWidth: c.width) }
       if c.count >= 2 { return heights.max() ?? 0 }
-      return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * 10
+      return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * ExtensionsManager.sectionGap
     }
 
     override func layout() {
       super.layout()
       let c = columns(bounds.width)
+      // Side by side, one row: the two tiles' icons at one top (`rowNameHeight`); stacked, each its own.
+      let tallest = c.count >= 2 ? sections.map { $0.tile.drawnNameHeight(width: c.width) }.max() : nil
+      for section in sections { section.tile.rowNameHeight = tallest }
       var y: CGFloat = 0
       for (column, section) in sections.enumerated() {
         let h = section.height(tileWidth: c.width)
@@ -785,10 +833,10 @@ final class ExtensionsManager: NSView {
         section.titleRunsLeft = c.count >= 2 && column > 0
         if c.count >= 2 {
           // `HStack(alignment: .firstTextBaseline)`: both titles are the same row, so their tops line up.
-          section.frame = CGRect(x: 1 + CGFloat(column) * (c.width + ExtensionsManager.tileSpacing), y: 0, width: c.width, height: h)
+          section.frame = CGRect(x: CGFloat(column) * (c.width + ExtensionsManager.tileSpacing), y: 0, width: c.width, height: h)
         } else {
-          section.frame = CGRect(x: 1, y: y, width: c.width, height: h)
-          y += h + 10
+          section.frame = CGRect(x: 0, y: y, width: c.width, height: h)
+          y += h + ExtensionsManager.sectionGap
         }
       }
     }
@@ -818,7 +866,7 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    func height(tileWidth: CGFloat) -> CGFloat { title.height + 7 + tile.height(width: tileWidth) }
+    func height(tileWidth: CGFloat) -> CGFloat { title.height + ExtensionsManager.titleGap + tile.height(width: tileWidth) }
 
     override func layout() {
       super.layout()
@@ -826,7 +874,7 @@ final class ExtensionsManager: NSView {
       let natural = title.naturalWidth
       let tw = max(w, natural)
       title.frame = CGRect(x: titleRunsLeft && natural > w ? w - natural : 0, y: 0, width: tw, height: title.height)
-      tile.frame = CGRect(x: 0, y: title.height + 7, width: w, height: tile.height(width: w))
+      tile.frame = CGRect(x: 0, y: title.height + ExtensionsManager.titleGap, width: w, height: tile.height(width: w))
     }
 
     override func updateTrackingAreas() {
@@ -903,10 +951,29 @@ final class ExtensionsManager: NSView {
     override func accessibilityChildren() -> [Any]? { [] }
     override func accessibilityPerformPress() -> Bool { system.openUnpackedExtensionsPage(); return true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    private var hovering = false
+    private var held = false
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: none — the hover look
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { hovering = false; held = false; needsLayout = true }
     // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { held = true; needsLayout = true }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
+      held = false
+      needsLayout = true
       if bounds.contains(convert(event.locationInWindow, from: nil)) { system.openUnpackedExtensionsPage() }
     }
 
@@ -919,7 +986,8 @@ final class ExtensionsManager: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
+      // The panel's neutral fill (primary 5 %, 8 % hovered, 14 % held), not a solid face on the glass (design rule G3).
+      layer?.backgroundColor = NSColor.labelColor.opacity(held ? 0.14 : hovering ? 0.08 : 0.05).cgColor(in: appearance)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
@@ -929,7 +997,7 @@ final class ExtensionsManager: NSView {
         x += g.size.width + 8
       }
       var right = bounds.width - 12
-      if let g = SymbolImages.image("chevron.right", pointSize: 10, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if let g = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
         g.apply(to: chevron)
         chevron.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right -= g.size.width + 8
@@ -1011,38 +1079,27 @@ final class ExtensionsManager: NSView {
     }
   }
 
-  /// A section's heading (`ExtensionSectionTitle`): its icon (title 2, secondary, scaled, in a 22 pt tall row so titles
-  /// side by side line up), 8 pt, its title (medium, secondary, one line), and 16 pt key caps while ⌘-hovered; 20 pt above,
-  /// 10 pt in.
+  /// A section's heading: its title (12 semibold, secondary, one line) on the tiles' edge, and while hovered its keys as
+  /// the neutral glass keys (`HintGlassKey`, 18 pt, at least 20 wide, 4 pt apart) 8 pt after it, left out whole when
+  /// they would cut the title (design rule W10). No icon.
   final class SectionTitle: NSView {
     private let app: AppState
-    private let icon: String?
-    private let scale: CGFloat
-    private let glyph = StillLayer()
     private let label: NSTextField
     var keys: [String] = [] { didSet { if keys != oldValue { needsLayout = true } } }
     private var caps: [CALayer] = []
-    /// The theme's colours for the key caps (read by `paletteObservation`, not in `layout()`).
-    private var colors: PaletteColors
-    private var paletteObservation: StateObservation?
+    static let keyHeight: CGFloat = 18
 
-    init(app: AppState, title: String, icon: String? = nil, scale: CGFloat = 1) {
+    init(app: AppState, title: String) {
       self.app = app
-      colors = PaletteColors(app.palette)
-      self.icon = icon
-      self.scale = scale
-      label = wrappingLabel(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor, lines: 1)
+      // Settings' group label: 12 semibold in a grey tuned on the panel's glass (design rule C11): primary 70 %,
+      // measured 4.5:1 or more on the light glass in light and Magic, where `.secondaryLabelColor` read 3.9:1 and
+      // Settings' 62 % 4.3:1.
+      label = wrappingLabel(title, font: Settings.groupLabelFont, color: ExtensionsManager.quietInk, lines: 1)
       super.init(frame: .zero)
       wantsLayer = true
-      glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
-      layer?.addSublayer(glyph)
+      label.lineBreakMode = .byTruncatingTail
       addSubview(label)
       ViewAnchors.tag(label, "extension.sectionTitle.\(title)")
-      paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
-        guard let self else { return }
-        self.colors = colors
-        if !self.keys.isEmpty { self.needsLayout = true }
-      }
     }
 
     @available(*, unavailable)
@@ -1050,60 +1107,50 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    var height: CGFloat { 20 + max(ceil(label.intrinsicContentSize.height), 22, keys.isEmpty ? 0 : 16) }
+    /// One row as tall as a glass key with its side, so showing the keys moves nothing.
+    var height: CGFloat { max(ceil(label.intrinsicContentSize.height), Self.keyHeight + HintGlassKey.travel) }
 
-    /// The row's whole width without key caps (`.fixedSize()`): 10 pt in, the icon, 8 pt, the title.
-    var naturalWidth: CGFloat {
-      var w: CGFloat = 10
-      if let icon, let drawn = IconGlyph.draw(.symbol(icon), .init(color: .secondaryLabelColor, fontSize: 17, size: 22, height: 22), cache: nil,
-                                                  offline: true, appearance: effectiveAppearance, scale: 2) {
-        w += drawn.frame.width + 8
-      }
-      return ceil(w + label.intrinsicContentSize.width - 4)
+    /// The words' own width (`.fixedSize()`), from x 0.
+    var naturalWidth: CGFloat { ceil(label.intrinsicContentSize.width - 4) }
+
+    // Its glass keys are drawn for the appearance in `layout()`: a light/dark switch lays it out again.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
     }
 
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let rowTop: CGFloat = 20
-      let rowHeight = bounds.height - rowTop
-      var x: CGFloat = 10
-      if let icon, let drawn = IconGlyph.draw(.symbol(icon), .init(color: .secondaryLabelColor, fontSize: 17, size: 22, height: 22), cache: nil,
-                                                  offline: true, appearance: appearance, scale: scale) {
-        drawn.apply(to: glyph)
-        glyph.contentsScale = scale
-        glyph.setAffineTransform(.identity)
-        glyph.frame = drawn.frame.offsetBy(dx: x, dy: rowTop + (rowHeight - 22) / 2)
-        // `.scaleEffect(scale)`: about its centre, not changing its room.
-        glyph.setAffineTransform(CGAffineTransform(scaleX: self.scale, y: self.scale))
-        x += drawn.frame.width + 8
-      } else {
-        glyph.contents = nil
-      }
+      let mid = (bounds.height - HintGlassKey.travel) / 2
       let l = label.intrinsicContentSize
-      // The cell keeps 2 pt each side of its words (`naturalWidth` ends at the words): the label starts 2 pt early and,
-      // when the words fit the row, ends 2 pt past it, or a title just its row's width is cut ("Ad bloc…"). Words that
-      // don't fit are cut 4 pt inside the row, as before.
-      let fits = x + l.width - 4 <= bounds.width
-      label.frame = CGRect(x: x - 2, y: rowTop + (rowHeight - l.height) / 2, width: fits ? l.width : min(l.width, bounds.width - x),
+      // The cell keeps 2 pt each side of its words: the label starts 2 pt early; words that don't fit are cut.
+      let fits = l.width - 4 <= bounds.width
+      label.frame = CGRect(x: -2, y: Pixel.round(SplitHome.textTop(label, midY: mid), scale: scale), width: fits ? l.width : bounds.width + 2,
                            height: l.height)
-      x += l.width - 4 + 8
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
-      if !keys.isEmpty, let host = layer {
-        // The tips' glass keys (`HintGlassKey`, design rule K16: never the accent), 16 pt faces 4 pt apart, in macOS's order (⌥⌘←),
-        // their face centred on the row less the side's room under it.
-        let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let drawn = ShortcutModifiers.menuOrdered(keys).compactMap { HintGlassKey.drawn($0, height: 16, more: more, appearance: appearance, scale: scale) }
-        _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: rowTop + (rowHeight - HintGlassKey.travel) / 2, scale: scale, spacing: 4)
+      guard !keys.isEmpty, let host = layer else { return }
+      let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      let drawn = ShortcutModifiers.menuOrdered(keys).compactMap {
+        HintGlassKey.drawn($0, height: Self.keyHeight, minWidth: 20, more: more, appearance: appearance, scale: scale)
       }
+      let x = l.width - 4 + 8
+      let width = drawn.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, drawn.count - 1)) * 4
+      // The words first: no room for the keys whole, no keys.
+      guard fits, x + width <= bounds.width else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: mid, scale: scale, spacing: 4)
+      CATransaction.commit()
     }
   }
 
-  /// A drop zone (`dropZone`): its tiles, and under them (or alone, when empty and tinted) the zone's line (body, medium,
-  /// centred; in the zone's colour a step up, or secondary); at least 60 pt; the colour at 10 % while a tile is over it or it's
-  /// empty, a 4 pt edge in it while a dragged tile is over it, r5.
+  /// A drop zone: its tiles, and under them (or alone, when empty) the zone's line. Empty (and not bare) it's an add
+  /// slot: the dashed `DropOutline` (design rule G8) in the label ink at 50 %, r10, at least 60 pt, the line 13 regular
+  /// secondary; a dragged tile over it lights the outline in the zone's colour (12 % fill) and the line in 13 medium
+  /// primary. A filled zone at rest draws nothing round its tiles. It never clips: a hovered tile's emboss shows.
   final class DropZone: NSView {
     let target: DropTarget
     private let app: AppState
@@ -1113,8 +1160,8 @@ final class ExtensionsManager: NSView {
     private let dropText: String
     private let tintWhenIdle: Bool
     private let content: TileGrid?
-    private let line = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
-    private let edge = StillShapeLayer()
+    private let line = wrappingLabel("", font: .systemFont(ofSize: 13), alignment: .center)
+    private let outline = DropOutline()
     /// The disabled zone while empty: a clear 60 pt drop area only, until a tile is over it.
     var bareWhenIdle = false { didSet { needsLayout = true } }
     private var bare: Bool { bareWhenIdle && !over }
@@ -1123,6 +1170,9 @@ final class ExtensionsManager: NSView {
     var entered: ((DropTarget) -> Void)?
     var exited: ((DropTarget) -> Void)?
     var dropped: ((DropTarget, String) -> Void)?
+
+    static let cornerRadius: CGFloat = 10
+    static let lineInset: CGFloat = 16
 
     init(app: AppState, target: DropTarget, color: NSColor, isEmpty: Bool, idleText: String, dropText: String, tintWhenIdle: Bool = true,
          content: TileGrid?) {
@@ -1136,12 +1186,7 @@ final class ExtensionsManager: NSView {
       self.content = content
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.cornerRadius = 5
-      layer?.cornerCurve = .continuous
-      layer?.masksToBounds = true
-      edge.fillColor = nil
-      edge.actions = ["path": NSNull(), "lineWidth": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(edge)
+      layer?.addSublayer(outline.layer)
       if let content, !isEmpty { addSubview(content) }
       addSubview(line)
       // Pointer action: extension-drag
@@ -1154,11 +1199,15 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
+    private var lit: Bool { dragging && over }
     private var showsLine: Bool { !bare && (over || (isEmpty && tintWhenIdle)) }
+    private var showsOutline: Bool { !bare && (over || (isEmpty && tintWhenIdle)) }
 
     private func lineHeight(_ width: CGFloat) -> CGFloat {
-      line.stringValue = dragging && over ? dropText : idleText
-      line.preferredMaxLayoutWidth = max(0, width - 30)
+      // Measured in the font it's drawn in (medium lit), so a long workspace name wraps the same in both.
+      line.font = .systemFont(ofSize: 13, weight: lit ? .medium : .regular)
+      line.stringValue = lit ? dropText : idleText
+      line.preferredMaxLayoutWidth = max(0, width - 2 * Self.lineInset)
       return ceil(line.intrinsicContentSize.height)
     }
 
@@ -1170,28 +1219,36 @@ final class ExtensionsManager: NSView {
       return max(60, h)
     }
 
+    // Its outline is resolved for the appearance in `layout()`: a light/dark switch lays it out again.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let tinted = !bare && (over || (isEmpty && tintWhenIdle))
-      layer?.backgroundColor = tinted ? color.opacity(0.1).cgColor(in: appearance) : nil
-      edge.frame = bounds
-      edge.path = Shapes.continuous(bounds, radius: 5)
-      edge.lineWidth = dragging && over ? 4 : 0
-      edge.strokeColor = color.cgColor(in: appearance)
-      var stack: CGFloat = 0
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      outline.layer.isHidden = !showsOutline
+      // Lit, the zone's colour (the accent picks the target; Disabled's stays secondary).
+      // At rest in the label ink at the outline's 50 % (the secondary ink measured 1.8:1 on light glass,
+      // design rule C10). Lit, the zone's colour fills it and the dashes take the label ink (the accent's measured
+      // 2.7:1 on light glass; the accent is never recoloured to pass, design rule C3).
+      outline.update(bounds, in: bounds, color: lit ? color : .labelColor, lit: lit, cornerRadius: Self.cornerRadius,
+                     stroke: .labelColor, appearance: appearance)
+      CATransaction.commit()
       let ch = !isEmpty ? content?.height(width: bounds.width) ?? 0 : 0
       let lh = showsLine ? lineHeight(bounds.width) + (isEmpty ? 0 : 10) : 0
-      stack = ch + lh
-      var y = ((bounds.height - stack) / 2).rounded()
+      var y = ((bounds.height - ch - lh) / 2).rounded()
       if !isEmpty, let content {
         content.frame = CGRect(x: 0, y: y, width: bounds.width, height: ch)
-        y += ch
+        y += ch + (showsLine ? 10 : 0)
       }
       line.isHidden = !showsLine
       if showsLine {
-        line.textColor = color == .secondaryLabelColor ? .secondaryLabelColor : color.highlighted(.mild)
-        line.frame = CGRect(x: 15 - 2, y: y, width: bounds.width - 30 + 4, height: lineHeight(bounds.width))
+        line.textColor = lit ? .labelColor : ExtensionsManager.quietInk
+        line.frame = CGRect(x: Self.lineInset - 2, y: y, width: bounds.width - 2 * Self.lineInset + 4, height: lineHeight(bounds.width))
       }
     }
 
@@ -1235,7 +1292,7 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { ExtensionsManager.tileColumns(width: width - 2) }
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { ExtensionsManager.tileColumns(width: width) }
 
     private func rowHeights(_ width: CGFloat) -> [CGFloat] {
       let c = columns(width)
@@ -1246,7 +1303,7 @@ final class ExtensionsManager: NSView {
 
     func height(width: CGFloat) -> CGFloat {
       let rows = rowHeights(width)
-      return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * ExtensionsManager.tileSpacing + 2
+      return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * ExtensionsManager.tileSpacing
     }
 
     override func layout() {
@@ -1254,12 +1311,15 @@ final class ExtensionsManager: NSView {
       let c = columns(bounds.width)
       let rows = rowHeights(bounds.width)
       let gap = ExtensionsManager.tileSpacing
-      var y: CGFloat = 1
+      var y: CGFloat = 0
       for (row, h) in rows.enumerated() {
+        let rowTiles = tiles[(row * c.count)..<min(tiles.count, (row + 1) * c.count)]
+        let tallest = rowTiles.map { $0.drawnNameHeight(width: c.width) }.max()
         for column in 0..<c.count {
           let index = row * c.count + column
           guard index < tiles.count else { break }
-          tiles[index].frame = CGRect(x: 1 + CGFloat(column) * (c.width + gap), y: y, width: c.width, height: h)
+          tiles[index].rowNameHeight = tallest
+          tiles[index].frame = CGRect(x: CGFloat(column) * (c.width + gap), y: y, width: c.width, height: h)
         }
         y += h + gap
       }
@@ -1308,15 +1368,14 @@ enum RoundedFonts {
   }
 }
 
-/// A manager tile (`ExtensionManagerTile`): the icon (30 pt, 14 pt down), the name (callout,
-/// medium, centred, two lines' room in every tile so all tiles are one height) and, for one Chrome turned off until its
-/// new permissions are accepted, "Needs your OK" (caption, medium, orange), or for one that can control pages
-/// (`ExtensionDebuggers.canDebug`) while it controls one or is stopped, "Controls a page" / "Controls 2 pages" / "Stopped"
-/// (caption, medium, secondary), 6 pt apart, 8 pt in and 10 pt above and below;
-/// the panel colour a step up at 40 %, 80 % while hovered (r8). A click opens its popup (a disabled tile is turned on in
-/// this workspace; one needing approval opens Dew's prompt); the pin in the tile's top right corner (12 pt semibold in a 22
-/// pt square, 3 pt in; an unpinned one faint, more so while the tile is hovered) pins it to the title row; a right click:
-/// its menu. Drag it to another zone.
+/// A manager tile (`ExtensionManagerTile`): the icon (30 pt), the name (13 medium, centred, two lines' room in every tile
+/// so all tiles are one height) and, for one Chrome turned off until its new permissions are accepted, "Needs your OK"
+/// (11 medium, orange), or for one that can control pages (`ExtensionDebuggers.canDebug`) while it controls one or is
+/// stopped, "Controls a page" / "Controls 2 pages" / "Stopped" (11 medium, the panel's quiet grey), 8 and 6 pt apart,
+/// centred with 12 pt round them; primary 5 %, 8 % and the page rows' emboss while hovered (r10). A click opens its popup
+/// (a disabled tile is turned on in this workspace; one needing approval opens Dew's prompt); the pin in the tile's top
+/// right corner (12 pt semibold in a 22 pt square, 4 pt in; an unpinned one only while the tile is hovered) pins it to
+/// the title row; a right click: its menu. Drag it to another zone.
 @MainActor
 final class ExtensionManagerTile: NSView, NSDraggingSource {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1330,12 +1389,16 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   var dragBegan: (() -> Void)?
   private let icon: ExtensionIcon
   private let name: NSTextField
-  private let needs = wrappingLabel("Needs your OK", font: .systemFont(ofSize: 10, weight: .medium), color: .systemOrange, alignment: .center, lines: 1)
+  private let needs = wrappingLabel("Needs your OK", font: .systemFont(ofSize: 11, weight: .medium), color: .systemOrange, alignment: .center, lines: 1)
   /// What it's doing to pages, for one that can control them (`ExtensionDebuggers.status(of:)`), read as the tile is made:
   /// the panel is made again when it changes. It takes "Needs your OK"'s place, which an extension Chrome turned off
-  /// never shows at the same time.
-  private let controlling = wrappingLabel("", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor, alignment: .center, lines: 1)
-  private let pin = ModalGlyphButton(symbol: "pin.fill", pointSize: 12, weight: .semibold)
+  /// never shows at the same time. 11 medium as "Needs your OK", in the panel's quiet grey (design rule C10).
+  private let controlling = wrappingLabel("", font: .systemFont(ofSize: 11, weight: .medium), color: ExtensionsManager.quietInk, alignment: .center, lines: 1)
+  private let pin = ModalGlyphButton(symbol: "pin", pointSize: 12, weight: .semibold)
+  /// The page rows' emboss while hovered (design rule K19), its shadow under the face and its light over it.
+  private let emboss = Emboss()
+  /// Held or being dragged: flat.
+  private var held = false
   private var hovered = false
   private var pinHovered = false
   private var tracking: NSTrackingArea?
@@ -1352,9 +1415,13 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     }
   }
 
-  /// The tile's look, which Downloads' rows share: r8, the panel colour a step up at 40 %, 80 % while hovered.
+  /// The tile's fill, which Downloads' rows share: primary 5 % at rest, 8 % hovered (the panel's one neutral fill and
+  /// hover). Downloads' rows keep their r8 (`cornerRadius`); the tiles are r10 (`tileCornerRadius`, a small card).
   static let cornerRadius: CGFloat = 8
-  static func fill(on background: NSColor, hovered: Bool) -> NSColor { background.highlighted(.low).opacity(hovered ? 0.8 : 0.4) }
+  static let tileCornerRadius: CGFloat = 10
+  static func fill(on background: NSColor, hovered: Bool) -> NSColor { NSColor.labelColor.opacity(hovered ? 0.08 : 0.05) }
+  /// The room round the icon, the name and "Needs your OK": the same on every side (design rule S2).
+  static let padding: CGFloat = 12
 
   private struct Look: Equatable {
     var pinned = false
@@ -1374,8 +1441,12 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     super.init(frame: .zero)
     wantsLayer = true
     name.cell?.truncatesLastVisibleLine = true
-    layer?.cornerRadius = Self.cornerRadius
+    layer?.cornerRadius = Self.tileCornerRadius
     layer?.cornerCurve = .continuous
+    emboss.shadow.zPosition = -1
+    emboss.light.zPosition = 1
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(emboss.light)
     for view in [icon, name, needs] as [NSView] { addSubview(view) }
     needs.isHidden = !info.needsPermissionApproval
     if info.needsPermissionApproval { ViewAnchors.tag(needs, "extension.tile.needsPermissions.\(info.id)") }
@@ -1389,7 +1460,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
         guard let self else { return }
         self.system.model.setPinned(info.id, in: workspaceID, pinned: !self.isPinned)
       }
-      pin.style = .plain
+      // A 22 pt squircle plate while the pin itself is hovered (r6, the row actions'), 14 % held.
+      pin.style = .standard(hovered: NSColor.labelColor.opacity(0.08), pressed: NSColor.labelColor.opacity(0.14))
       addSubview(pin)
       ViewAnchors.tag(pin, "extension.tile.pin.\(info.id)")
     }
@@ -1429,8 +1501,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   /// The status line under the name: "Needs your OK" or what it's doing to pages.
   private var statusLine: NSTextField? { !needs.isHidden ? needs : controlling.superview != nil ? controlling : nil }
 
-  /// `.font(.callout).fontWeight(.medium)`.
-  private static let nameFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
+  /// 13 medium (design rule T1's body).
+  private static let nameFont = NSFont.systemFont(ofSize: 13, weight: .medium)
 
   /// `.lineLimit(2, reservesSpace: true)`: two lines' room, whatever the name.
   private static let nameRoom: CGFloat = {
@@ -1438,59 +1510,85 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     return ceil(probe.intrinsicContentSize.height)
   }()
 
-  /// Whether the name fits on one line in the tile less 16 pt (8 pt each side), by its bare width (a line may run half
+  /// Whether the name fits on one line in the tile less its padding each side, by its bare width (a line may run half
   /// a point past). AppKit's wrapping field decides it with its own insets, and they differ between measuring and
   /// drawing: measured at the tile less 16, "Grammar Helper" (about 95.5 pt) broke onto two lines in a 115 pt tile, and
   /// in a field 4 pt wider it measured one line but drew "Grammar Help…", where it fits whole on one line.
-  private func fitsOneLine(_ width: CGFloat) -> Bool { nameWidth <= width - 16 + 0.5 }
+  private func fitsOneLine(_ width: CGFloat) -> Bool { nameWidth <= width - 2 * Self.padding + 0.5 }
 
   /// The name's width on one line, rounded up to the pixel (2x).
   private lazy var nameWidth: CGFloat = ceil(NSAttributedString(string: info.name, attributes: [.font: Self.nameFont]).size().width * 2) / 2
 
   /// One line: the field held to one line and given the tile less 2 pt a side (centred, so the words sit in the middle,
-  /// with the wrapping field's own insets well clear). Two: the field wraps at the tile less 16 (with the cell's 2 pt
-  /// either side), where "uBlock Origin Lite" breaks onto its second line.
+  /// with the wrapping field's own insets well clear). Two: the field wraps at the tile less its padding (with the
+  /// cell's 2 pt either side), where "uBlock Origin Lite" breaks onto its second line.
   private func nameHeight(_ width: CGFloat) -> CGFloat {
     let one = fitsOneLine(width)
     name.maximumNumberOfLines = one ? 1 : 2
-    name.preferredMaxLayoutWidth = one ? max(0, width - 4) : max(0, width - 16)
+    name.preferredMaxLayoutWidth = one ? max(0, width - 4) : max(0, width - 2 * Self.padding)
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
-  /// 6 pt between each of the icon, the name, "Needs your OK" and the closing `Spacer(minLength: 0)` (the VStack's spacing
-  /// counts before the Spacer too), 10 pt above and below.
+  /// The name's height as drawn at `width`: one line's or two lines'.
+  func drawnNameHeight(width: CGFloat) -> CGFloat {
+    let room = nameHeight(width)
+    return min(room, ceil(name.intrinsicContentSize.height))
+  }
+
+  /// The tallest drawn name in its row (set by its grid): every tile in a row puts its icon at the same top, so a row
+  /// where one name wraps keeps its icons in one line; nil, its own.
+  var rowNameHeight: CGFloat? { didSet { if rowNameHeight != oldValue { needsLayout = true } } }
+
+  /// The padding, the 30 pt icon, 8 pt, the name's two lines, its status line ("Needs your OK" or what it does to
+  /// pages) 6 pt under it, the padding.
   func height(width: CGFloat) -> CGFloat {
-    10 + 4 + 30 + 6 + nameHeight(width) + (statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0) + 6 + 10
+    Self.padding + 30 + 8 + nameHeight(width) + (statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0) + Self.padding
   }
 
   private var pinTip: ToolTip?
 
+  // Its fill, emboss and pin are resolved for the appearance in `layout()`: a light/dark switch lays it out again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let fill = Self.fill(on: look.background, hovered: hovered)
+    let fill = Self.fill(on: look.background, hovered: hovered && !held)
     layer?.backgroundColor = Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
+    emboss.update(rect: bounds, cornerRadius: Self.tileCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered && !held,
+                  scale: window?.backingScaleFactor ?? 2)
     needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
-    controlling.textColor = Grayscale.color(.secondaryLabelColor, amount: grayscale, appearance: appearance)
-    // Top down, the room left under them (`Spacer(minLength: 0)` last).
-    var y: CGFloat = 10 + 4
-    icon.frame = CGRect(x: (bounds.width - 30) / 2, y: y, width: 30, height: 30)
-    y += 30 + 6
+    controlling.textColor = Grayscale.color(ExtensionsManager.quietInk, amount: grayscale, appearance: appearance)
+    // The icon, the name as tall as its lines and "Needs your OK", centred in the tile (a one-line name leaves its second
+    // line's room shared above and below, so every tile reads the same), the padding at least.
     let room = nameHeight(bounds.width)
     let n = min(room, ceil(name.intrinsicContentSize.height))
+    let needsHeight = statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0
+    let rowN = max(n, rowNameHeight ?? n)
+    var y = max(Self.padding, ((bounds.height - (30 + 8 + rowN + needsHeight)) / 2).rounded())
+    icon.frame = CGRect(x: (bounds.width - 30) / 2, y: y, width: 30, height: 30)
+    y += 30 + 8
+    let inner = bounds.width - 2 * Self.padding
     name.frame = fitsOneLine(bounds.width) ? CGRect(x: 2, y: y, width: max(0, bounds.width - 4), height: n)
-      : CGRect(x: 8 - 2, y: y, width: bounds.width - 16 + 4, height: n)
-    y += room
+      : CGRect(x: Self.padding - 2, y: y, width: inner + 4, height: n)
+    y += n
     if let line = statusLine {
-      line.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(line.intrinsicContentSize.height))
+      line.frame = CGRect(x: Self.padding - 2, y: y + 6, width: inner + 4, height: ceil(line.intrinsicContentSize.height))
     }
     if pin.superview != nil {
+      // Pinned: filled in the panel's quiet grey, shown at rest (the accent measured 2.7-3.0:1 on the tile in light and
+      // Magic, and it's never recoloured to pass, design rules C3 and C10: filled vs outline is the state's cue,
+      // design rule C6); the label ink while the pin itself is hovered. Unpinned: an outline shown only while the tile
+      // is hovered (design rule S3); there for VoiceOver, its tooltip and a click all the same.
       let pinned = look.pinned
-      pin.show(symbol: "pin.fill", color: pinned ? look.accent.opacity(pinHovered ? 0.7 : 1)
-               : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.6 : hovered ? 0.3 : 0.12))
+      pin.show(symbol: pinned ? "pin.fill" : "pin", color: pinHovered ? .labelColor : ExtensionsManager.quietInk)
+      pin.showsGlyph = pinned || hovered
       if pinTip == nil { pinTip = ToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to top bar" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")
-      pin.frame = CGRect(x: bounds.width - 3 - 22, y: 3, width: 22, height: 22)
+      pin.frame = CGRect(x: bounds.width - 4 - 22, y: 4, width: 22, height: 22)
     }
   }
 
@@ -1514,7 +1612,11 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   }
 
   // Pointer action: extension-drag
-  override func mouseDown(with event: NSEvent) { mouseDownAt = event.locationInWindow }
+  override func mouseDown(with event: NSEvent) {
+    mouseDownAt = event.locationInWindow
+    held = true
+    needsLayout = true
+  }
 
   // Pointer action: extension-drag
   override func mouseDragged(with event: NSEvent) {
@@ -1542,6 +1644,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
 
   // Pointer action: extension-drag
   override func mouseUp(with event: NSEvent) {
+    held = false
+    needsLayout = true
     defer { mouseDownAt = nil }
     guard mouseDownAt != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     click()
@@ -1562,6 +1666,11 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   }
 
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .move }
+
+  func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    held = false
+    needsLayout = true
+  }
 
   /// `ExtensionTileMenu`.
   // Pointer action: extension-menu

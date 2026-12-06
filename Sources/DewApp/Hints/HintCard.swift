@@ -540,17 +540,18 @@ enum HintGlassKey {
       .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
   }
 
-  /// The key's face: as wide as its glyph and its room, never narrower than it is tall.
-  static func size(key: String, height: CGFloat) -> CGSize {
+  /// The key's face: as wide as its glyph and its room, never narrower than it is tall, nor than `minWidth` when given
+  /// (design rule K16's 20 pt for a narrow key: the side panel's rows and headings).
+  static func size(key: String, height: CGFloat, minWidth: CGFloat = 0) -> CGSize {
     let m = metrics(height)
     let glyph = glyphSize(key, m)
-    return CGSize(width: ceil(max(glyph.width + m.room * 2, m.shown + m.room * 2)), height: m.shown + m.room * 2)
+    return CGSize(width: ceil(max(glyph.width + m.room * 2, m.shown + m.room * 2, minWidth)), height: m.shown + m.room * 2)
   }
 
   /// The key as a picture for a layer (a tip's toast: `Keycap.place` lays it out): its face `layout`, the side and
   /// the emboss's shadow in its margin.
-  static func drawn(_ key: String, height: CGFloat, more: Bool, appearance: NSAppearance, scale: CGFloat) -> Keycap.Drawn? {
-    let face = size(key: key, height: height)
+  static func drawn(_ key: String, height: CGFloat, minWidth: CGFloat = 0, more: Bool, appearance: NSAppearance, scale: CGFloat) -> Keycap.Drawn? {
+    let face = size(key: key, height: height, minWidth: minWidth)
     let margin = Emboss.reach
     let canvas = CGSize(width: face.width + 2 * margin, height: face.height + 2 * margin)
     let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))

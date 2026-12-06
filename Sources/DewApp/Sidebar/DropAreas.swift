@@ -14,12 +14,14 @@ final class DropOutline {
     layer.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
   }
 
+  /// `stroke`: the dashes' own colour where `color`'s would miss 3:1 (an accent on light glass): `color` keeps the lit
+  /// fill (design rule C3). Nil: `color` for both, as before.
   func update(_ rect: CGRect, in bounds: CGRect, color: NSColor, lit: Bool, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
-              appearance: NSAppearance) {
+              stroke: NSColor? = nil, appearance: NSAppearance) {
     layer.frame = bounds
     layer.path = Shapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: max(0, cornerRadius - 1))
     layer.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
-    layer.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+    layer.strokeColor = (stroke ?? color).opacity(lit ? 1 : 0.5).cgColor(in: appearance)
   }
 }
 

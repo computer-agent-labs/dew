@@ -90,6 +90,69 @@ final class PixelKitSuites: E2ESuiteProvider {
         k.finish()
       }
 
+      // The side panel's home, its Extensions view and Downloads, light, dark and Magic, at the panel's usual width and
+      // (light and dark) at 600 pt: at rest, a row hovered, Extensions with this workspace's zone empty, its zone lit as
+      // a dragged tile is over it, a tile hovered (its pin and emboss), and Downloads' rows at rest and one hovered; New
+      // Side Page hovered and in Classic (its keys). Each capture's panel frame is logged (`side panel frame <state>: x y
+      // w h`, points from the window's top left) so a sweep can crop to it.
+      s.test("kit side panels", timeout: 900, requires: needs) { ctx in
+        let k = try await PixelKit(ctx)
+        let panel = k.app.rightPanel
+        let widthBefore = panel.savedWidth
+        ctx.onCleanup { panel.width = widthBefore }
+        @MainActor func logFrame(_ state: String) {
+          guard let view = PixelKit.firstView(SideViews.self, in: k.w.contentView) else { return ctx.log("side panel frame \(state): none") }
+          let r = view.convert(view.bounds, to: nil)
+          let top = k.w.frame.height - r.maxY
+          ctx.log("side panel frame \(state): \(Int(r.minX)) \(Int(top)) \(Int(r.width)) \(Int(r.height))")
+        }
+        let magic = PixelKitLook(name: "magic", scheme: .magic)
+        for look in PixelKit.looks + [magic] {
+          for width in look.name == "magic" ? [RightPanelState.initialWidth] : [RightPanelState.initialWidth, 600] {
+            let tag = "\(Int(width))"
+            panel.width = width
+            await k.scenario("sidehome", "side-panels/home/\(tag)", look, reset: false)
+            logFrame("home/\(tag)/\(look.name)")
+            await k.hovered("sideView.home.extensions", "side-panels/home-hover/\(tag)/\(look.name)")
+            // New Side Page hovered (its raised key a step lighter), then in Classic, its keys (⌥⌘T) after its words.
+            await k.hovered("sideView.home.newSidePage", "side-panels/home-new-hover/\(tag)/\(look.name)")
+            if let env = k.app.commandSystem?.env {
+              let mode = env.shortcuts.mappingMode
+              env.setMappingMode(.classic)
+              await ctx.sleep(0.4)
+              await k.shoot("side-panels/home-classic/\(tag)/\(look.name)")
+              env.setMappingMode(mode)
+              await ctx.sleep(0.3)
+            }
+            if let home = UIScenarios.Scenario(rawValue: "sidehome") { await home.reset(app: k.app); await ctx.sleep(0.4) }
+            let name = width > RightPanelState.initialWidth ? "extensionswide" : "extensions"
+            await k.scenario(name, "side-panels/extensions/\(tag)", look, reset: false)
+            logFrame("extensions/\(tag)/\(look.name)")
+            // A tile hovered: its pin (an unpinned one's outline) and its hover face.
+            await k.hovered("extension.tile.kbfnbcaeplbcioakkpcpgfkobkghlhen", "side-panels/extensions-tile-hover/\(tag)/\(look.name)")
+            // This workspace's zone empty: its one extension back to everywhere; then lit, as a dragged tile over it.
+            if let ws = k.app.currentWorkspace, let model = k.app.extensions?.model {
+              model.move("bmnlcjabgnpnenekpadlanbbkooimhnj", to: .global, from: ws.id)
+              await ctx.sleep(0.6)
+              await k.shoot("side-panels/extensions-empty-zone/\(tag)/\(look.name)")
+              let zones = PixelKit.allViews(ExtensionsManager.DropZone.self, in: k.w.contentView).filter { $0.target == .workspace }
+              for zone in zones { zone.dragging = true; zone.over = true }
+              await ctx.sleep(0.4)
+              await k.shoot("side-panels/extensions-lit-zone/\(tag)/\(look.name)")
+              for zone in zones { zone.over = false; zone.dragging = false }
+            }
+            if let ext = UIScenarios.Scenario(rawValue: name) { await ext.reset(app: k.app); await ctx.sleep(0.4) }
+          }
+          // Downloads (its rows share the tiles' fill): at rest and one row hovered.
+          panel.width = RightPanelState.initialWidth
+          await k.scenario("downloadsstates", "side-panels/downloads/400", look, reset: false)
+          logFrame("downloads/400/\(look.name)")
+          if let states = UIScenarios.Scenario(rawValue: "downloadsstates") { await states.reset(app: k.app); await ctx.sleep(0.4) }
+          await k.scenario("downloadshover", "side-panels/downloads-hover/400", look)
+        }
+        k.finish()
+      }
+
       s.test("kit downloads", timeout: 300, requires: needs) { ctx in
         let k = try await PixelKit(ctx)
         let mock = try ctx.unwrap(k.app.engine.underlying as? MockBrowserEngine, "the mock engine (run with --mock)")
@@ -276,6 +339,189 @@ final class PixelKitSuites: E2ESuiteProvider {
         await E2EInput.hover(to: NSPoint(x: k.w.frame.width * 0.6, y: k.w.frame.height * 0.5), in: k.w)
         k.finish()
       }
+
+      // The `PromptCard.ActionButton`s still drawn flat (no `raised:`), each on its real surface in a state that shows
+      // it, light and dark: a stuck page's card, the slow page, customizing the bars, Settings › Passwords locked, and the
+      // recovery code page's states; then one dialog's raised pair to compare. Every button's frame is logged (window
+      // points, top-left origin) to crop by: `flat buttons <state>: …`.
+      s.test("kit flat buttons", timeout: 900, requires: needs.union([.fixtures])) { ctx in
+        let k = try await PixelKit(ctx)
+        let app = k.app
+        let w = k.w
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        @MainActor func shot(_ state: String) async {
+          k.logButtons("flat-buttons/" + state)
+          await k.shoot("flat-buttons/" + state)
+        }
+        @MainActor func both(_ state: String, settle: Double = 0.8) async {
+          for look in PixelKit.looks {
+            app.colorScheme = look.scheme
+            await ctx.sleep(settle)
+            await shot("\(state)/\(look.name)")
+          }
+        }
+        let tab = try ctx.unwrap(app.currentWorkspace?.activeTab, "the active page")
+        let live = tab.liveState
+
+        // 1-2. A stuck page: "This page isn't responding", Reload (main) and Wait (cancel), on the page's frost.
+        ctx.onCleanup { live.trouble = nil }
+        live.trouble = .notResponding
+        await both("page-trouble/not-responding", settle: 1.0)
+        live.trouble = nil
+        await ctx.sleep(0.6)
+
+        // 3-4. A slow page: nothing committed for 25 s in the empty page area, "Still waiting for example.com…" with Try
+        // Again (main) and Stop (cancel); then Stopped, Try Again alone.
+        ctx.onCleanup {
+          live.slowPage = nil
+          live.navigationPendingSince = nil
+        }
+        // Made afresh in each look: the empty area's fill and the title keep the look they were made in (a look switched
+        // while it shows leaves them as they were).
+        for look in PixelKit.looks {
+          live.slowPage = nil
+          live.navigationPendingSince = nil
+          app.colorScheme = look.scheme
+          await ctx.sleep(0.8)
+          let since = Date().addingTimeInterval(-25)
+          live.navigationPendingSince = since
+          live.slowPage = SlowPage.Record(since: since, url: URL(string: "https://example.com/report"), inPage: true,
+                                          documentGeneration: live.documentGeneration, browserGeneration: live.browserGeneration)
+          // Its first look is worked out before it's in the window (in dark: a light fill under white words): a phase
+          // change draws it again in the window's look, so Stopped and back.
+          await ctx.sleep(0.6)
+          live.slowPage?.stopped = true
+          await ctx.sleep(0.4)
+          live.slowPage?.stopped = false
+          await ctx.sleep(1.0)
+          await shot("slow-page/waiting/\(look.name)")
+          live.slowPage?.stopped = true
+          await ctx.sleep(1.0)
+          await shot("slow-page/stopped/\(look.name)")
+        }
+        live.slowPage = nil
+        live.navigationPendingSince = nil
+        await ctx.sleep(0.6)
+
+        // 5-6. Customizing the bars ("Customize Buttons"): Reset to default (secondary; on, as a button was added) and Done
+        // (main) in the panel under the top bar.
+        let savedLayout = app.preferences.buttonLayout
+        ctx.onCleanup {
+          if app.buttonEditing.isEditing { app.buttonEditing.done(refocus: false) }
+          app.preferences.buttonLayout = savedLayout
+        }
+        var layout = savedLayout
+        layout.add(.pinMainPage, to: .topBar)
+        app.preferences.buttonLayout = layout
+        await ctx.sleep(0.4)
+        env.run(.editButtons)
+        try? await ctx.waitUntil("customizing", timeout: 5) {
+          app.buttonEditing.isEditing && E2EViewFrames.frame("buttonEditor.panel", in: w) != nil
+        }
+        await both("button-editor/customizing", settle: 0.9)
+        app.buttonEditing.done(refocus: false)
+        app.preferences.buttonLayout = savedLayout
+        await ctx.sleep(0.6)
+
+        // 7. Settings › Passwords locked: "Passwords are locked" with Unlock (main). The unlock it asks for on opening is
+        // refused, so the lock stays.
+        let passwords = try ctx.unwrap(app.passwords, "passwords")
+        let savedAuthenticator = passwords.authenticator
+        ctx.onCleanup { passwords.authenticator = savedAuthenticator }
+        passwords.authenticator = FlatButtonsRefusingAuthenticator()
+        passwords.managerUnlock.lock()
+        env.autofillSection = .passwords
+        for look in PixelKit.looks {
+          app.toasts.clearAll()
+          app.colorScheme = look.scheme
+          env.modals.present(.accountPreferences(.passwordManager))
+          await ctx.sleep(1.6)
+          await shot("passwords-locked/settings/\(look.name)")
+          while env.modals.modal != nil { env.modals.dismiss() }
+          await ctx.sleep(0.5)
+        }
+        passwords.authenticator = savedAuthenticator
+
+        // Raised, to compare: a dialog's Cancel and main pair (Clean up this workspace's pages).
+        if let confirm = UIScenarios.Scenario(rawValue: "confirm") {
+          for look in PixelKit.looks {
+            app.toasts.clearAll()
+            app.colorScheme = look.scheme
+            await confirm.perform(app: app, window: w)
+            app.colorScheme = look.scheme
+            await ctx.sleep(1.0)
+            await shot("raised-confirm/dialog/\(look.name)")
+            await confirm.reset(app: app)
+            while env.modals.modal != nil { env.modals.dismiss() }
+            await ctx.sleep(0.5)
+          }
+        } else {
+          ctx.log("no confirm scenario")
+        }
+
+        // 8-15. The recovery code page (`dew://recovery-code`) against the mock server, as `DewRecoveryCodeTests` reaches
+        // it: Make my code; the code with Print and Copy and Done (off, then on once the group is typed); done with Make
+        // a new one; a Mac without the key: Use code and Reset account, and Ask once it no longer asks by itself.
+        try DewSyncSuites.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let liveSync = try ctx.unwrap(app.liveSync, "live sync")
+        try await E2EDew.signIn(ctx, email: "flat-buttons@example.com")
+        let savedAutoSync = sync.autoSync
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        ctx.onCleanup {
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          liveSync.sealsHistory = false
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          RecoveryCodeNudge.forget(live: liveSync, defaults: app.defaults)
+          for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+        }
+        @MainActor func click(_ id: String) async throws {
+          let f = try await ctx.visibleControl(id, in: w, id)
+          await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        }
+        liveSync.sealsHistory = true
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("the account's key made here", timeout: 30) { liveSync.accountKeyID != nil && liveSync.hasHistoryKey }
+        app.openRecoveryCodePage()
+        _ = try await ctx.visibleControl("recovery.make", in: w, "Make my code")
+        await both("recovery/make")
+        try await click("recovery.make")
+        _ = try await ctx.visibleControl("recovery.code", in: w, "the code")
+        let code = try ctx.unwrap(RecoveryCodeActions.shownForTests, "the code shown")
+        await both("recovery/code-shown")
+        try await click("recovery.check")
+        await E2EInput.type(code.groups[2].lowercased(), in: w)
+        await ctx.sleep(0.3)
+        await both("recovery/code-checked")
+        try await click("recovery.checkDone")
+        try await ctx.waitUntil("kept", timeout: 15) { liveSync.recoveryMade != nil }
+        _ = try await ctx.visibleControl("recovery.makeNew", in: w, "Make a new one")
+        await both("recovery/done")
+        // A Mac without the key (this one, its key let go).
+        let accountID = try ctx.unwrap(sync.currentAccountID, "the account").uuidString
+        liveSync.keyStore?.delete(account: accountID)
+        sync.setAutoSync([], showNotification: false)
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("waiting for the key", timeout: 30) { liveSync.needsHistoryKey }
+        _ = try await ctx.visibleControl("recovery.entry", in: w, "Enter your recovery code")
+        await both("recovery/entry-asking")
+        // It asked by itself once this hour: the next time it waits for Ask.
+        liveSync.keyRequests.stopAsking()
+        liveSync.keyRequests.startAsking(byItself: true)
+        try? await ctx.waitUntil("Ask shows", timeout: 5) { E2EViewFrames.frame("recovery.askAgain", in: w) != nil }
+        try await click("recovery.entry")
+        await E2EInput.type(code.display, in: w)
+        await ctx.sleep(0.3)
+        await both("recovery/entry-ask-typed")
+        UIScenarios.scrollDown(in: w.contentView, by: 5000, rightOf: 300)
+        await ctx.sleep(0.4)
+        await both("recovery/entry-ask-typed-end")
+        // The key back the way the page takes it, so nothing is left waiting.
+        _ = await liveSync.useRecoveryCode(code.display)
+        k.finish()
+      }
     }]
   }
 }
@@ -333,6 +579,41 @@ final class PixelKit {
   }
 
   func finish() { ctx.log("pixel/kit: \(shots) captures") }
+
+  /// Every view of `type` under `view`, depth first.
+  static func allViews<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+    guard let view else { return [] }
+    return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { allViews(type, in: $0) }
+  }
+
+  /// The first view of `type` under `view`, depth first.
+  static func firstView<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+    guard let view else { return nil }
+    if let hit = view as? T { return hit }
+    for sub in view.subviews { if let hit = firstView(type, in: sub) { return hit } }
+    return nil
+  }
+
+  /// Every `PromptCard.ActionButton` showing in the main window, logged with its title, id, role, raised or flat, on or
+  /// off, and its frame in window points from the window's top left (the capture's 2x pixels are twice these).
+  func logButtons(_ state: String) {
+    var found: [PromptCard.ActionButton] = []
+    func walk(_ view: NSView) {
+      if let b = view as? PromptCard.ActionButton { found.append(b) }
+      view.subviews.forEach(walk)
+    }
+    if let root = w.contentView?.superview ?? w.contentView { walk(root) }
+    let shown = found.filter { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 && $0.alphaValue > 0.01 }
+    for b in shown {
+      let r = b.convert(b.bounds, to: nil)
+      let raised = b.subviews.contains { $0 is ModalKeyFace }
+      ctx.log(String(format: "flat buttons %@: \"%@\" id=%@ role=%@ %@ %@ frame x=%.1f y=%.1f w=%.1f h=%.1f (window %.0f×%.0f pt)",
+                     state, b.accessibilityLabel() ?? "?", b.accessibilityIdentifier(), String(describing: b.role),
+                     raised ? "raised" : "flat", b.isEnabled ? "on" : "off",
+                     r.minX, w.frame.height - r.maxY, r.width, r.height, w.frame.width, w.frame.height))
+    }
+    if shown.isEmpty { ctx.log("flat buttons \(state): no buttons showing") }
+  }
 
   /// The windows over the main one a state shows: popovers (ours or AppKit's) and tooltip bubbles, left to right.
   static func overlays(except w: NSWindow) -> [NSWindow] {
@@ -465,4 +746,9 @@ final class PixelKit {
     while env.modals.modal != nil { env.modals.dismiss() }
     await ctx.sleep(0.4)
   }
+}
+
+/// `kit flat buttons`: Settings › Passwords' unlock refused, so its lock stays on screen.
+struct FlatButtonsRefusingAuthenticator: PasswordsAuthenticating {
+  func authenticate(reason: String) async -> Bool { false }
 }

@@ -71,6 +71,12 @@ final class DewAgentBackButton: NSView {
     return NSSize(width: g.width + 3 + ls.width - 4, height: max(ls.height, g.height))
   }
 
+  // Its chevron is drawn for the appearance in `layout()`: a light/dark switch draws it again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     if let g = glyph {

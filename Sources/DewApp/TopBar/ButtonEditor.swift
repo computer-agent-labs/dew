@@ -327,14 +327,14 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   init(app: AppState) {
     self.app = app
-    reset = PromptCard.ActionButton(app: app, spec: .init(title: "Reset to default", role: .secondaryAction, testID: "buttonEditor.reset",
+    reset = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Reset to default", role: .secondaryAction, testID: "buttonEditor.reset",
                                                               shortcutEnabled: false) { [weak app] in
       // The places only: the person's icons have no UI here, so Reset doesn't take them (`resettingPlaces`); Settings ›
       // General › Look's Reset icons does.
       guard let app, !app.preferences.buttonLayout.placesAreStandard else { return }
       app.preferences.buttonLayout = app.preferences.buttonLayout.resettingPlaces
     })
-    done = PromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .mainAction, testID: "buttonEditor.done", shortcutEnabled: false) {
+    done = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Done", role: .mainAction, testID: "buttonEditor.done", shortcutEnabled: false) {
       [weak app] in app?.buttonEditing.done()
     })
     hiddenSection = HiddenSection(app: app)
