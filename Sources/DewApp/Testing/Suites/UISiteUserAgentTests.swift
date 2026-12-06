@@ -486,6 +486,29 @@ extension UISuites {
         ctx.expect(r["headers"]["ua"].string != edge.userAgent, "Edge prefetch: the unset site never gets Edge's user agent")
         ctx.expect(!(r["headers"]["chUA"].string ?? "").contains("Microsoft Edge"), "Edge prefetch: nor Edge's brands")
       }
+
+      // The control: localhost set to Edge too, so both hops share one entry. Chromium follows the same redirect and
+      // prefetches the second hop as Edge (its client hints re-applied from that entry), so the drop above is Dew's.
+      let localRow = PagePreference(host: "localhost")
+      localRow.userAgent = "Edge"
+      sites.store.add(localRow)
+      sites.store.didChange(localRow)
+      defer { sites.store.remove(localRow) }
+      var controlTarget = try ctx.unwrap(URLComponents(url: try ctx.fixture("/ua-hints", ["n": "pfc-target"]), resolvingAgainstBaseURL: false), "url")
+      controlTarget.host = "localhost"
+      let control = try ctx.unwrap(controlTarget.url, "control target")
+      try await prefetch(edgePage, try ctx.fixture("/redirect", ["to": control.absoluteString, "n": "pfc-hop"]))
+      @MainActor func controlPrefetched() async -> [JSONValue] {
+        await requests("/ua-hints", "n=pfc-target").filter { $0["headers"]["purpose"].string != nil }
+      }
+      let followed = await ctx.poll(timeout: 8, interval: 0.1) { await !controlPrefetched().isEmpty }
+      let controlHop = await controlPrefetched().first
+      ctx.log("Edge prefetch control: first hop \(await requests("/redirect", "n=pfc-hop").first?.brief(300) ?? "none"); second hop \(controlHop?.brief(400) ?? "none")")
+      ctx.expect(followed, "control: a redirect between two Edge sites is followed and prefetched")
+      ctx.expectEqual(controlHop?["headers"]["purpose"].string, "prefetch", "control: the second hop is a prefetch's request")
+      ctx.expectEqual(controlHop?["headers"]["ua"].string, edge.userAgent, "control: the second hop carries Edge's user agent")
+      ctx.expect((controlHop?["headers"]["chUA"].string ?? "").contains("Microsoft Edge"), "control: and Edge's brands",
+                 controlHop?["headers"]["chUA"].brief() ?? "")
     }
 
     // A measurement, not a check (its name starts "measure:", so `ui/site user agent*` leaves it out): how long a
