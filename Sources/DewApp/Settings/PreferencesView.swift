@@ -1150,6 +1150,15 @@ enum GeneralPreferences {
           Settings.Row(title: "Unload unused pages",
                            control: pref(.enableAutomaticPageSuspension)),
         ] + (ctx.boolPreference(.enableAutomaticPageSuspension) ? [unloadAfter(ctx.pageUnloadDelay)] : []) + [
+          // "Keep loaded"'s warning (`BrowserActions.setKeepLoaded`): the way back from its "Don't ask again". Off is the
+          // person's alone: another agent's click leaves it on (`DewSettings.askBeforeKeepLoaded`).
+          Settings.Row(title: "Ask before using Keep loaded", subtitle: "Off once you choose Keep loaded and don't ask again.",
+                       control: .toggle(id: nil, disabled: false, disabledValue: false,
+                                        get: { ctx.boolPreference(.askBeforeKeepingLoaded) },
+                                        set: { on in
+                                          if !on, AgentInput.refuse(DewSettings.askBeforeKeepLoadedRefusal) { return }
+                                          ctx.setBoolPreference(.askBeforeKeepingLoaded, on)
+                                        })),
           Settings.Row(title: "Fade icons of unloaded pages", control: pref(.onlyColorLoadedTabIcons)),
           // Off, Always or When plugged in (`HighRefreshRate`). It switches at once on an engine with
           // Chromium patch 0027; otherwise it asks for a restart.

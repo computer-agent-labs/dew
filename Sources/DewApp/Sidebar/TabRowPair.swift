@@ -61,6 +61,8 @@ struct PairShown: Equatable {
   /// Under the pointer, another page shares a page that can switch (read here, observed).
   var shareInstead = false
   var inMiniWindow = false
+  /// The side page is kept loaded (`BrowserTab.keepLoaded`): its ∞, which lets it unload.
+  var keepLoaded = false
   /// The side page has a name of its own (no rename nudge).
   var named = false
   /// The side page is being renamed in the right half.
@@ -99,6 +101,7 @@ struct PairShown: Equatable {
     sharing = side.liveState.screenShare != nil || side.liveState.sharedBy != nil
     shareInstead = hovered && !sharing && app.runtime.shareInsteadOwner(for: side) != nil
     inMiniWindow = side.liveState.miniWindowID != nil
+    keepLoaded = side.keepLoaded
     named = side.overriddenTitle != nil
     let renaming: UUID? = renamingTabID ?? app.sidebar.renamingTabID
     self.renaming = !drawOnly && renaming == side.id
@@ -167,6 +170,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   private var shareButton: TabActionButton?
   private var shareHovered = false
   private var miniButton: TabActionButton?
+  private var keepButton: TabActionButton?
   private var tips: [ToolTip] = []
   private var halfTip: ToolTip?
   private var renameField: SidebarNSTextField?
@@ -245,6 +249,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       // The side page renamed here went (sync took it out or put another in its place): its edit ends first.
       releaseRename()
       favicon.show(side, feed: nil)
+      // The ∞'s frame named the side page before (`layout` tags it again for this one while it shows).
+      if let keepButton { ViewAnchors.untag(keepButton) }
     }
     let retag = main !== self.main
     self.main = main
@@ -306,6 +312,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       (.audio, !renaming && (shown.audible || shown.muted)),
       (.share, !renaming && (shown.sharing || hovering && shown.shareInstead)),
       (.mini, !renaming && shown.inMiniWindow),
+      (.keep, !renaming && shown.keepLoaded),
     ]
     func width(_ kind: Kind) -> CGFloat {
       switch kind {
@@ -315,6 +322,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       case .audio: return TabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return TabRow.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
       case .mini: return TabRow.pairButtonWidth("pip")
+      case .keep: return TabRow.pairButtonWidth(BrowserActions.KeepLoadedCopy.icon)
       }
     }
     var x = bounds.width - wanted.filter(\.1).reduce(0) { $0 + width($1.0) }
@@ -328,7 +336,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
         button.frame = CGRect(x: x, y: 0, width: width(kind), height: h)
         x += width(kind)
       }
-      let id: String? = kind == .more ? "tabRow.pairOptions.\(side.id.uuidString)" : kind == .done ? "tabRow.pairDone.\(side.id.uuidString)" : nil
+      // The ∞'s frame names the side page shown now: one tagged for a page this half showed before goes.
+      if kind == .keep { ViewAnchors.untag(button) }
+      let id: String? = kind == .more ? "tabRow.pairOptions.\(side.id.uuidString)" : kind == .done ? "tabRow.pairDone.\(side.id.uuidString)"
+        : kind == .keep ? "tabRow.keepLoaded.\(side.id.uuidString)" : nil
       if let id { if shows { ViewAnchors.tag(button, id) } else { ViewAnchors.untag(button, id: id) } }
     }
     pinButton?.isOn = shown.pinned
@@ -438,7 +449,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
 
   // MARK: Buttons (`PairHalfActions`)
 
-  private enum Kind { case more, pin, done, audio, share, mini }
+  private enum Kind { case more, pin, done, audio, share, mini, keep }
 
   private func existing(_ kind: Kind) -> TabActionButton? {
     switch kind {
@@ -448,6 +459,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     case .audio: return audioButton
     case .share: return shareButton
     case .mini: return miniButton
+    case .keep: return keepButton
     }
   }
 
@@ -527,6 +539,13 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
         return [DewToolTip("Back to the main window",
                            shortcut: self.side.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
       }
+    case .keep:
+      // Kept loaded: a click lets it unload (with Undo), as on its own row (`TabRow`'s ∞).
+      button = TabActionButton(symbol: BrowserActions.KeepLoadedCopy.icon, drawOnly: drawOnly)
+      keepButton = button
+      button.setAccessibilityLabel(BrowserActions.KeepLoadedCopy.rowMark)
+      button.action = { [weak self] in if let self { self.app.actions.setKeepLoaded(false, for: self.side) } }
+      tip = { [DewToolTip(BrowserActions.KeepLoadedCopy.rowMark)] }
     }
     button.isHidden = true
     addSubview(button)
@@ -705,6 +724,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   /// them (`TabRow.movedPointer`).
   func ownsPointer(_ view: NSView) -> Bool {
     view === renameField || view === moreButton || view === pinButton || view === doneButton || view === audioButton || view === miniButton
+      || view === keepButton
   }
 
   /// Fast local hit check in the half's own coordinates (avoids full-window `hitTest` on every pointer move).
@@ -714,6 +734,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       return view.frame.contains(point)
     }
     return hits(renameField) || hits(moreButton) || hits(pinButton) || hits(doneButton) || hits(audioButton) || hits(miniButton)
+      || hits(keepButton)
   }
 
   /// Takes the rename field away, ending its edit and letting go of the keyboard first: a field hidden or handed another

@@ -863,9 +863,9 @@ final class BrowserActionsTests: XCTestCase {
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
   private func parentOf(_ n: String) -> String? { ws.tabs.first { $0.title == n }?.parent?.title }
 
-  /// "Keep loaded" goes on only once the person says so on its warning (one only they answer), every time; off at once.
-  /// An agent's input does neither, nor answers the warning. Not offered on a Favorite or a New Page, and a kept page
-  /// made a Favorite is no longer kept.
+  /// "Keep loaded" goes on only once the person says so on its warning (one only they answer), each time until they
+  /// choose "Keep loaded and don't ask again" in its ⌄; off at once, with Undo. An agent's input does none of it, nor
+  /// answers the warning. Not offered on a Favorite or a New Page, and a kept page made a Favorite is no longer kept.
   func testKeepLoadedAsksFirst() async {
     let page = tab("page")
     actions.setKeepLoaded(true, for: page)
@@ -891,9 +891,24 @@ final class BrowserActionsTests: XCTestCase {
     await AgentInput.during { actions.setKeepLoaded(false, for: page) }
     XCTAssertTrue(page.keepLoaded)
     AgentInput.refused = nil
+    let toasts = effects.toasts.count
     actions.setKeepLoaded(false, for: page)
     XCTAssertFalse(page.keepLoaded)
     XCTAssertEqual(effects.confirmations.count, 2, "off asks nothing")
+    XCTAssertEqual(effects.toasts.count, toasts + 1)
+    XCTAssertEqual(effects.toasts.last?.showsUndo, true, "one click on the row's ∞ can be undone")
+    // An agent's Undo (⌘Z sent by `dew`) puts nothing back and leaves the step for the person's, which puts it back
+    // with no warning: it was their choice.
+    let steps = effects.undoStack.count
+    await AgentInput.during { _ = effects.performUndo() }
+    AgentInput.refused = nil
+    XCTAssertFalse(page.keepLoaded)
+    XCTAssertEqual(effects.undoStack.count, steps, "the person's Undo still has it")
+    XCTAssertEqual(effects.performUndo(), BrowserActions.KeepLoadedCopy.allowed)
+    XCTAssertTrue(page.keepLoaded, "Undo keeps it loaded again")
+    XCTAssertEqual(effects.confirmations.count, 2, "Undo asks nothing")
+    actions.setKeepLoaded(false, for: page)
+    XCTAssertFalse(page.keepLoaded)
     await AgentInput.during { actions.setKeepLoaded(true, for: page) }
     AgentInput.refused = nil
     XCTAssertEqual(effects.confirmations.count, 2, "an agent opens no warning")
@@ -907,6 +922,46 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertFalse(page.keepLoaded, "a Favorite is never freed anyway; its mark goes")
     actions.setKeepLoaded(true, for: page)
     XCTAssertEqual(effects.confirmations.count, 3, "a Favorite isn't offered it")
+
+    // "Keep loaded and don't ask again", in Keep loaded's ⌄: an agent's press keeps nothing and leaves the warning on.
+    let other = tab("other")
+    actions.setKeepLoaded(true, for: other)
+    XCTAssertEqual(effects.confirmations.count, 4)
+    let stopAsking = effects.confirmations.last?.buttons.first { $0.style == .main }?.more.first
+    XCTAssertEqual(stopAsking?.title, BrowserActions.KeepLoadedCopy.confirmAndStopAsking)
+    await AgentInput.during { stopAsking?.action() }
+    AgentInput.refused = nil
+    XCTAssertFalse(other.keepLoaded)
+    XCTAssertTrue(actions.preferences.askBeforeKeepingLoaded, "an agent can't stop the warning")
+    stopAsking?.action()
+    XCTAssertTrue(other.keepLoaded)
+    XCTAssertFalse(actions.preferences.askBeforeKeepingLoaded, "the person's: no warning from now on")
+    // Not asked any more: on at once, still only for the person and only where it's offered.
+    let third = tab("third")
+    actions.setKeepLoaded(true, for: third)
+    XCTAssertTrue(third.keepLoaded)
+    XCTAssertEqual(effects.confirmations.count, 4, "no warning")
+    let fourth = tab("fourth")
+    await AgentInput.during { actions.setKeepLoaded(true, for: fourth) }
+    AgentInput.refused = nil
+    XCTAssertFalse(fourth.keepLoaded, "an agent still can't")
+    actions.setKeepLoaded(true, for: newPage)
+    XCTAssertFalse(newPage.keepLoaded, "a New Page still has nothing to keep")
+
+    // The same through the app's own Undo stack (`UndoStack`, as `AppEffects` registers to it), which takes the step
+    // off before it runs: an agent's ⌘Z leaves it there; the person's keeps the page loaded again.
+    let app = UndoStackEffects()
+    let appActions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "keep-undo-\(UUID())")!),
+                                    effects: app)
+    appActions.setKeepLoaded(false, for: third)
+    XCTAssertFalse(third.keepLoaded)
+    await AgentInput.during { app.stack.undo() }
+    AgentInput.refused = nil
+    XCTAssertFalse(third.keepLoaded)
+    XCTAssertEqual(app.stack.actions.map(\.title), [BrowserActions.KeepLoadedCopy.allowed])
+    app.stack.undo()
+    XCTAssertTrue(third.keepLoaded)
+    XCTAssertTrue(app.stack.actions.isEmpty)
   }
 
   func testRemoveActiveTabSelectsNextThenPreviousAndUndoRestores() {
@@ -1998,5 +2053,15 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === a, "wraps")
     actions.goToPreviousTab()
     XCTAssertTrue(ws.primaryTab === b)
+  }
+}
+
+/// Effects whose Undo is the app's own stack, as `AppEffects` registers to it (`UndoStack.push`).
+@MainActor
+private final class UndoStackEffects: ActionEffects {
+  let stack = UndoStack()
+  func registerUndo(title: String, menuName: String?, stack stackUndo: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?) {
+    stack.push(title: title, menuName: menuName, stackUndo: stackUndo, scope: scope, undo: undo, cleanup: cleanup ?? {})
   }
 }

@@ -1204,7 +1204,14 @@ enum PromptCards {
     switch modal {
     case .confirmation(let request):
       let buttons = request.buttons.map { button in
-        PromptCard.Button(title: button.title, role: role(for: button.style), keys: button.keyboardShortcut ?? [], action: button.action)
+        var spec = PromptCard.Button(title: button.title, role: role(for: button.style), keys: button.keyboardShortcut ?? [],
+                                     action: button.action)
+        // Its other answers in its ⌄ (a split button, design rule K5), the person's alone on a person-only card.
+        spec.more = button.more.map { answer in
+          DewMenuItem.button(answer.title, image: NSImage(size: NSSize(width: 16, height: 16)), checked: false, action: answer.action)
+        }
+        if request.personOnly, !spec.more.isEmpty { spec.morePersonOnly = AgentPresence.onlyYouAnswer }
+        return spec
       }
       if !request.items.isEmpty {
         let shown = request.shownItems

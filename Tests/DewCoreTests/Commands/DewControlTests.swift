@@ -113,6 +113,20 @@ final class DewControlTests: XCTestCase {
     XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)
   }
 
+  /// "Ask before using Keep loaded": `dew settings set` (an agent, a script; the command's own path) reads it and may
+  /// turn Keep loaded's warning back on, but never off: the person does, in Settings or the warning's ⌄.
+  func testOnlyThePersonTurnsOffKeepLoadedsWarning() throws {
+    let (env, context) = environment()
+    context.boolPreferences[.askBeforeKeepingLoaded] = true
+    XCTAssertThrowsError(try DewSettings.set("ask-before-keep-loaded", to: "off", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .unavailable(key: "ask-before-keep-loaded", reason: DewSettings.askBeforeKeepLoadedRefusal))
+    }
+    XCTAssertEqual(context.boolPreferences[.askBeforeKeepingLoaded], true, "still asks")
+    context.boolPreferences[.askBeforeKeepingLoaded] = false
+    XCTAssertEqual(DewSettings.setting("ask-before-keep-loaded")?.get(env), "false", "read by anyone")
+    XCTAssertEqual(try DewSettings.set("ask-before-keep-loaded", to: "on", env: env), "true", "back on: anyone")
+  }
+
   /// Nightly updates (General › Basics) is set as its Settings row sets it: the person's choice, so the server's channel
   /// stops moving the Mac, and `didChange` tells the updater and an open Settings page. In a copy without a beta feed
   /// it's hidden, and setting it says why.

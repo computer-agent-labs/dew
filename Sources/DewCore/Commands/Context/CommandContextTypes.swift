@@ -414,6 +414,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preferHardwareVideoOnYouTube
   /// Settings › Advanced › Performance: preload top Lazy Search site matches in Dew's spare browser while typing.
   case preloadTopSites
+  /// Settings › Advanced › Performance "Ask before using Keep loaded" (`BrowserActions.setKeepLoaded`). Per Mac.
+  case askBeforeKeepingLoaded
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
   /// Experimental "Per-page profiles" (`BrowserLibrary.ownProfileID(of:)`): a page can have a profile of its own.

@@ -76,6 +76,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.textSize, .default, "text at today's sizes")
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
+    XCTAssertTrue(prefs.askBeforeKeepingLoaded, "Keep loaded warns first by default")
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekFavoriteLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekPinnedPageLinks)
@@ -129,7 +130,7 @@ final class PreferencesParityTests: XCTestCase {
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
-      .preloadTopSites: K.preloadTopSites,
+      .preloadTopSites: K.preloadTopSites, .askBeforeKeepingLoaded: K.askBeforeKeepingLoaded,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .perPageProfiles: K.perPageProfiles,
       .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .localProjects: K.localProjects,

@@ -617,7 +617,7 @@ public enum LiveSyncRecords {
   /// never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
-                                                                .preloadTopSites,
+                                                                .preloadTopSites, .askBeforeKeepingLoaded,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
                                                                 .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts,
                                                                 .agentsFullAccess]

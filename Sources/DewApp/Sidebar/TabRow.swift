@@ -106,6 +106,8 @@ final class TabRow: NSView {
   /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
   private var shareButton: TabActionButton?
   private var miniButton: TabActionButton?
+  /// A kept-loaded page's ∞ (`BrowserTab.keepLoaded`), which lets it unload.
+  private var keepButton: TabActionButton?
   /// The person's own buttons (`PageRowButtons`), by command, each made the first time it shows and kept.
   private var ownButtons: [CommandID: TabActionButton] = [:]
   private var actionTips: [ToolTip] = []
@@ -299,7 +301,7 @@ final class TabRow: NSView {
   // MARK: Controls made on first need
 
   /// The hover's actions, in the order they sit at the pill's end.
-  private enum Action: CaseIterable { case more, pin, done, controlled, audio, share, mini }
+  private enum Action: CaseIterable { case more, pin, done, controlled, audio, share, mini, keep }
 
   private func action(_ kind: Action) -> TabActionButton? {
     switch kind {
@@ -310,6 +312,7 @@ final class TabRow: NSView {
     case .audio: return audioButton
     case .share: return shareButton
     case .mini: return miniButton
+    case .keep: return keepButton
     }
   }
 
@@ -440,6 +443,19 @@ final class TabRow: NSView {
                              shortcut: self.tab.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
         }
       }
+    case .keep:
+      // Kept loaded: the ∞ stays at rest; a click lets the page unload, with Undo (`BrowserActions.setKeepLoaded`).
+      button = TabActionButton(symbol: BrowserActions.KeepLoadedCopy.icon, drawOnly: drawOnly)
+      keepButton = button
+      button.setAccessibilityLabel(BrowserActions.KeepLoadedCopy.rowMark)
+      button.setAccessibilityIdentifier("tabRow.keepLoaded")
+      button.action = { [weak self] in
+        guard let self else { return }
+        self.app.actions.setKeepLoaded(false, for: self.tab)
+      }
+      tip = { [unowned button, unowned self] in
+        ToolTip(on: button, app: self.app, side: .trailing) { [DewToolTip(BrowserActions.KeepLoadedCopy.rowMark)] }
+      }
     }
     button.layer?.opacity = 0
     button.isHidden = true
@@ -448,7 +464,7 @@ final class TabRow: NSView {
     if let tip { addTip(slot: false, tip) }
     if gone, let layer = button.layer {
       shownActions[ObjectIdentifier(button)] = false
-      if kind == .controlled || kind == .audio || kind == .share || kind == .mini {
+      if kind == .controlled || kind == .audio || kind == .share || kind == .mini || kind == .keep {
         scale(button, in: false, animation: nil)
       } else {
         LayerMotion.set(layer, "opacity", to: 0, animation: nil)
@@ -461,7 +477,7 @@ final class TabRow: NSView {
       case .more: anchorAction(button, "options", shows: true)
       case .pin: anchorAction(button, "lock", shows: true)
       case .done: anchorAction(button, "done", shows: true)
-      case .controlled, .audio, .share, .mini: break
+      case .controlled, .audio, .share, .mini, .keep: break
       }
     }
     return button
@@ -612,7 +628,7 @@ final class TabRow: NSView {
   /// the ones before it in that order, below the ones after it (and below the rename field and the slot's ←, made after
   /// them all), so drawing, hit testing and the accessibility order are as they were.
   private func insertControl(_ view: NSView) {
-    let order: [NSView?] = [hubChevron, favicon, title, moreButton, pinButton, doneButton, audioButton, miniButton, caretButton, backButton,
+    let order: [NSView?] = [hubChevron, favicon, title, moreButton, pinButton, doneButton, audioButton, miniButton, keepButton, caretButton, backButton,
                             selectButton, gripProbe, count, save, nudge]
     guard let index = order.firstIndex(where: { $0 === view }) else { addSubview(view); return }
     let after = order[(index + 1)...].compactMap { $0 }.first { $0.superview === self }
@@ -632,7 +648,7 @@ final class TabRow: NSView {
   }
   var controlsForTesting: ControlsForTesting {
     let named: [(String, NSView?)] = [("more", moreButton), ("lock", pinButton), ("done", doneButton), ("audio", audioButton),
-                                      ("mini", miniButton), ("caret", caretButton), ("chevron", hubChevron), ("back", backButton), ("select", selectButton),
+                                      ("mini", miniButton), ("keep", keepButton), ("caret", caretButton), ("chevron", hubChevron), ("back", backButton), ("select", selectButton),
                                       ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge),
                                       ("backAfter", backAfter)]
     var views: [String: ObjectIdentifier] = [:]
@@ -744,6 +760,8 @@ final class TabRow: NSView {
     // title `PageRowButtons.titleRoom` beside Dew's own as they show on hover; the rest, the last-placed first, are in
     // the page's menu (`menuOwn`). A pair's row has no room: all of them are.
     let fit = ownFit(end: end, titleStart: titleStart)
+    // The ∞ (kept loaded): as the speaker, on a pair's main half even while renaming, on a row not then.
+    let keepShows = shown.keepLoaded && (pair || !renaming)
     ownFitCount = fit
     let ownShows = long && !renaming && !pair && !layout.commands.isEmpty
     let runnable = ownShows ? PageRowButtons.runnable(layout.commands, app: app) : []
@@ -769,11 +787,13 @@ final class TabRow: NSView {
       (.action(.audio), shown.audible || shown.muted),
       (.action(.share), shown.sharing || shown.shareInstead),
       (.action(.mini), shown.inMiniWindow),
+      (.action(.keep), keepShows),
     ] : [
       (.action(.controlled), shown.controlledBy != nil && !renaming),
       (.action(.audio), (shown.audible || shown.muted) && !renaming),
       (.action(.share), (shown.sharing || shown.shareInstead) && !renaming),
       (.action(.mini), shown.inMiniWindow && !renaming),
+      (.action(.keep), keepShows),
     ]
     let width = wanted.filter(\.1).reduce(0) { $0 + boxWidth($1.0) }
     var x = end - width
@@ -823,6 +843,11 @@ final class TabRow: NSView {
     }
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
+    if let keepButton {
+      // `e2eFrame("tabRow.keepLoaded.<page>")`, for the page the row shows now.
+      ViewAnchors.untag(keepButton)
+      if keepShows { ViewAnchors.tag(keepButton, "tabRow.keepLoaded.\(tab.id.uuidString)") }
+    }
     pinButton?.setAccessibilityLabel(shown.pinned ? "Unpin page" : "Pin page")
     // The person's own that show: their icon and name as they are now (one they chose or renamed since), and
     // `e2eFrame("tabRow.own.<command>.<page>")`.
@@ -853,7 +878,8 @@ final class TabRow: NSView {
         actionHides[id] = nil
         button.isHidden = false
         let animation = was == nil || !pinChanged || pair ? nil : motion
-        if button === controlledButton || button === audioButton || button === shareButton || button === miniButton {
+        if button === controlledButton || button === audioButton || button === shareButton || button === miniButton
+          || button === keepButton {
           scale(button, in: shown, animation: animation)
         } else {
           LayerMotion.set(button.layer!, "opacity", to: shown ? (button === pinButton ? pinOpacity : 1) : 0, animation: animation)
@@ -918,6 +944,7 @@ final class TabRow: NSView {
     case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
     case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
     case .mini: return Self.pairButtonWidth("pip")
+    case .keep: return Self.pairButtonWidth(BrowserActions.KeepLoadedCopy.icon)
     }
   }
 
@@ -937,6 +964,7 @@ final class TabRow: NSView {
     if shown.audible || shown.muted { dew += 1 }
     if shown.sharing || shown.shareInstead { dew += 1 }
     if shown.inMiniWindow { dew += 1 }
+    if shown.keepLoaded { dew += 1 }
     let room = end - titleStart - 7 - PageRowButtons.titleRoom - CGFloat(dew) * RowSize.iconSlot
     return max(0, Int((room / RowSize.iconSlot).rounded(.down)))
   }
@@ -1170,7 +1198,10 @@ final class TabRow: NSView {
 
   /// The grip's E2E frame (`tabRow.grip.<id>`) and anchors for the hover's actions.
   private func tagActions() {
-    for view in [moreButton, pinButton, doneButton, gripProbe] as [NSView?] + ownButtons.values.map({ $0 as NSView? }) { if let view { ViewAnchors.untag(view) } }
+    // The ∞'s frame named the page before (`layoutActions` tags it again for this one while it shows).
+    for view in [moreButton, pinButton, doneButton, gripProbe, keepButton] as [NSView?] + ownButtons.values.map({ $0 as NSView? }) {
+      if let view { ViewAnchors.untag(view) }
+    }
     actionsAnchored = false
     tagGrip()
     anchorActions()
@@ -1431,6 +1462,8 @@ final class TabRow: NSView {
     var inMiniWindow = false
     /// The first extension controlling the page (`ExtensionDebuggers`; a stopped one isn't): its mark at the row's end.
     var controlledBy: ExtensionDebuggers.Mark?
+    /// Kept loaded (`BrowserTab.keepLoaded`): its ∞ at the end, at rest too.
+    var keepLoaded = false
     var overriddenTitle: String?
     var sideView = false
     /// Its parent's ✓ hovered, or Clean up hovered over a page Clear closes (the title struck through).
@@ -1599,6 +1632,7 @@ final class TabRow: NSView {
       shareInstead = self.hovered && !sharing && app.runtime.shareInsteadOwner(for: tab) != nil
       inMiniWindow = tab.liveState.miniWindowID != nil
       controlledBy = ExtensionDebuggers.shared.marks(on: tab.id).first { !$0.stopped }
+      keepLoaded = tab.keepLoaded
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView
       // A pinned subpage isn't closed with its page (it's let go, `BrowserActions.removingTab`): not struck through.
@@ -2592,7 +2626,7 @@ final class TabRow: NSView {
     var next: NSView? = hit
     while let candidate = next, candidate !== self {
       if candidate === moreButton || candidate === pinButton || candidate === doneButton || candidate === audioButton
-        || candidate === miniButton || candidate === caretButton || candidate === hubChevron || candidate === backButton
+        || candidate === miniButton || candidate === keepButton || candidate === caretButton || candidate === hubChevron || candidate === backButton
         || candidate === selectButton
         || candidate === backAfter || candidate === save || candidate === renameField
         || pairHalf?.ownsPointer(candidate) == true {

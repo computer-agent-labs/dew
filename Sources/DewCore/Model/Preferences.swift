@@ -32,6 +32,9 @@ public final class Preferences {
   /// Settings › Advanced "Unload after": how long a page you left stays loaded before automatic suspension frees it
   /// (`PageUnloadDelay`; unless picked, 12 hours, or 1 hour on a Mac with 8 GB or less). This Mac's own, as the switch is.
   public var pageUnloadDelay: PageUnloadDelay { didSet { defaults.set(pageUnloadDelay.rawValue, forKey: Keys.pageUnloadDelay) } }
+  /// Settings › Advanced "Ask before using Keep loaded": "Keep loaded" warns first (`BrowserActions.setKeepLoaded`);
+  /// off once the person chooses "Keep loaded and don't ask again" in the warning's ⌄. This Mac's own, as the mark is.
+  public var askBeforeKeepingLoaded: Bool { didSet { defaults.set(askBeforeKeepingLoaded, forKey: Keys.askBeforeKeepingLoaded) } }
   /// Settings › Advanced › Performance: preload top Lazy Search website matches in Dew's hidden spare browser while
   /// typing (default on; always off in private browsing).
   public var preloadTopSites: Bool { didSet { defaults.set(preloadTopSites, forKey: Keys.preloadTopSites) } }
@@ -375,6 +378,7 @@ public final class Preferences {
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
     pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standardOnThisMac
+    askBeforeKeepingLoaded = defaults.object(forKey: Keys.askBeforeKeepingLoaded) as? Bool ?? true
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
@@ -450,6 +454,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .preloadTopSites: return preloadTopSites
+    case .askBeforeKeepingLoaded: return askBeforeKeepingLoaded
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .perPageProfiles: return perPageProfiles
     case .peekFavoriteLinks: return peekFavoriteLinks
@@ -485,6 +490,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .preloadTopSites: preloadTopSites = value
+    case .askBeforeKeepingLoaded: askBeforeKeepingLoaded = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .perPageProfiles: perPageProfiles = value
     case .peekFavoriteLinks: peekFavoriteLinks = value
@@ -561,6 +567,7 @@ public final class Preferences {
     public static let textSize = "textSize"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
+    public static let askBeforeKeepingLoaded = "askBeforeKeepingLoaded"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let perPageProfiles = "perPageProfiles"
     public static let peekFavoriteLinks = "peekFavoriteLinks"

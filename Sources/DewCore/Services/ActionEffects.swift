@@ -31,9 +31,21 @@ public struct ConfirmationRequest: Sendable {
     public var title: String
     public var style: Style
     public var keyboardShortcut: [String]?
+    /// More ways to give this answer, in its ⌄ (a split button, design rule K5: "Keep loaded and don't ask again"). The
+    /// list leads with this button's own answer, ticked.
+    public var more: [Answer]
     public var action: @MainActor @Sendable () -> Void
-    public init(title: String, style: Style, keyboardShortcut: [String]? = nil, action: @escaping @MainActor @Sendable () -> Void) {
-      self.title = title; self.style = style; self.keyboardShortcut = keyboardShortcut; self.action = action
+    public init(title: String, style: Style, keyboardShortcut: [String]? = nil, more: [Answer] = [],
+                action: @escaping @MainActor @Sendable () -> Void) {
+      self.title = title; self.style = style; self.keyboardShortcut = keyboardShortcut; self.more = more; self.action = action
+    }
+  }
+  /// One row of a button's ⌄: its words and what it does.
+  public struct Answer: Sendable {
+    public var title: String
+    public var action: @MainActor @Sendable () -> Void
+    public init(title: String, action: @escaping @MainActor @Sendable () -> Void) {
+      self.title = title; self.action = action
     }
   }
   public var title: String
@@ -63,7 +75,7 @@ public struct ConfirmationRequest: Sendable {
   /// Dropped without a button (Esc, a click beside it, the window closing): what that answers. Nil answers nothing.
   public var onDismiss: (@MainActor @Sendable () -> Void)?
   /// Only the person says yes, in Dew: `dew dialog` (an agent, a script) may turn it down but never press its other
-  /// buttons ("Keep loaded": a choice about this Mac's memory).
+  /// buttons ("Keep loaded": a choice about this Mac's memory), and a button's ⌄ opens only for the person.
   public var personOnly: Bool
   /// Its two buttons share the row equally, the main one on the right (design rule K3); off, as before, they sit at
   /// their own widths.

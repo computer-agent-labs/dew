@@ -45,6 +45,7 @@ public enum LazySearchSettings {
     "override-modifier": "override modifier hold",
     "unload-unused-pages": "unload sleep memory unused pages tabs",
     "unload-after": "unload after sleep memory pages tabs minutes hours timeout",
+    "ask-before-keep-loaded": "ask keep loaded warning",
     "fade-unloaded-icons": "fade unloaded icons",
     "high-refresh-rate": "refresh rate 120hz promotion smooth plugged battery",
     "app-icon": "dock icon logo",

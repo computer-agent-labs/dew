@@ -234,6 +234,7 @@ public enum DewSettings {
     // Advanced
     .bool("unload-unused-pages", section: "Advanced", title: "Unload unused pages", .enableAutomaticPageSuspension),
     unloadAfter,
+    askBeforeKeepLoaded,
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     highRefreshRate,
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
@@ -663,6 +664,25 @@ public enum DewSettings {
     let wanted = EarlierNames.settingNames[given] ?? given  // a script's name from before pinned pages had theirs
     return all.first { $0.key == wanted }
   }
+
+  /// "Ask before using Keep loaded" (`Preferences.askBeforeKeepingLoaded`): read by anyone, turned back on by anyone,
+  /// turned off only by the person, in Settings or in the warning's ⌄ (`BrowserActions.setKeepLoaded`), which set it
+  /// themselves. This path (`dew settings set`: an agent, a script) never turns it off: nothing but the person stops the
+  /// warning that a page will keep using memory.
+  static var askBeforeKeepLoaded: DewSetting {
+    var setting = DewSetting("ask-before-keep-loaded", section: "Advanced", title: "Ask before using Keep loaded", kind: .bool,
+                             get: { String($0.context.boolPreference(.askBeforeKeepingLoaded)) },
+                             set: { env, value in
+                               guard value == "true" else {
+                                 throw DewSettingError.unavailable(key: "ask-before-keep-loaded", reason: askBeforeKeepLoadedRefusal)
+                               }
+                               env.context.setBoolPreference(.askBeforeKeepingLoaded, true)
+                             })
+    setting.preference = .askBeforeKeepingLoaded
+    return setting
+  }
+  /// Why an agent can't turn it off.
+  public static let askBeforeKeepLoadedRefusal = "only the person turns off Keep loaded's warning, in Settings › Advanced."
 
   /// The shortcut style, by its name (`ShortcutMappingMode.name`): Modern or Classic. Classic's old name still sets it
   /// (`ShortcutMappingMode.oldNames`).
