@@ -346,7 +346,7 @@ final class SuggestionList: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
-    static let height: CGFloat = 10 + 16 + 2 + 14 + 10
+    static var height: CGFloat { DewType.height(10 + 16 + 2 + 14 + 10, lines: 2) }
     var tap: (() -> Void)?
     var enter: (() -> Void)?
     var press: (() -> Void)?
@@ -354,8 +354,8 @@ final class SuggestionList: NSView {
     private let luminosity = StillLayer()
     private let burn = StillLayer()
     private let icon = StillLayer()
-    private let title = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .medium), lines: 1)
-    private let subtitle = wrappingLabel("", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, lines: 1)
+    private let title = wrappingLabel("", size: 13, weight: .medium, lines: 1)
+    private let subtitle = wrappingLabel("", size: 11, color: .secondaryLabelColor, lines: 1)
     private var caps: [CALayer] = []
     private var row: Row?
     private var picked = false

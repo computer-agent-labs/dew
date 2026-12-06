@@ -197,7 +197,7 @@ enum RecoveryCodeActions {
       """
     let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 468, height: 400))
     view.string = text
-    view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    DewType.track(view, 13, design: .monospaced)
     NSPrintOperation(view: view).run()
   }
 }

@@ -278,7 +278,7 @@ final class ThemePickerIncognitoMessage: NSView {
     wantsLayer = true
     layer?.addSublayer(mark)
     text.isSelectable = false
-    text.font = .systemFont(ofSize: 13)
+    DewType.track(text, 13)
     text.alignment = .center
     addSubview(text)
     setAccessibilityElement(true)

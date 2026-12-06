@@ -44,7 +44,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   private var wasInWindow = false
   // The fields keep what's typed across the steps (`@State email / code / name`).
   private let email = SignInField(placeholder: "Email", contentType: .emailAddress)
-  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium),
+  private let code = SignInField(placeholder: "6-digit code", size: 15, weight: .medium, design: .monospaced,
                                  contentType: .oneTimeCode)
   private let name = SignInField(placeholder: "Your name")
   /// "Sign in as" takes a click only after a moment (`confirmEnabled`).
@@ -98,6 +98,11 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     if case .failed = account?.signInStep { account?.resetSignIn() }
     observation = StateObservation(read: { [weak self] in _ = self?.stateKey() }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
+    // A Text size change makes the step's column again at the new size (its rows' fonts are made with it).
+    DewType.observe(self) { [weak self] in
+      self?.shownKey = nil
+      self?.rebuild()
+    }
   }
 
   @available(*, unavailable)
@@ -245,7 +250,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
 
   private func makeColumn() -> SignInColumn {
     guard let account else {
-      return SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
+      return SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: DewType.font(14),
                                                        color: .secondaryLabelColor), 0)])
     }
     switch account.signInStep {
@@ -263,16 +268,17 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   private func step(_ title: String, _ text: String) -> [SignInColumn.Row] {
     let body = NSMutableAttributedString()
     for (k, part) in text.components(separatedBy: "**").enumerated() {
-      body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
+      body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
+    // text-size: a hero title (the brand font at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]
   }
 
   private func errorRow(_ message: String) -> NSView {
-    SignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
+    SignInModalLabel(message, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
   }
 
   private func welcome(_ account: DewAccount) -> SignInColumn {
@@ -303,7 +309,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
       case .failed(let message): status = errorRow(message)
       default:
         status = account.signedOutReason.map {
-          TextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, font: DewType.font(12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -319,7 +325,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     } else if let error = account.codeError {
       rows.append(.init(errorRow(error), 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", font: DewType.font(12.5), color: .secondaryLabelColor)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") { [weak self] in self?.openMail() }
@@ -362,7 +368,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     }
     var rows = step("Sign in to Dew?", text)
     if let line = downloadsStop(for: address) {
-      rows.append(.init(TextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, font: DewType.font(14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
@@ -674,6 +680,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
     let out = NSMutableAttributedString()
     for (text, bold) in runs {
       out.append(NSAttributedString(string: text, attributes: [
+        // text-size: `font` is already at the Text size; its bold twin at the same points.
         .font: bold ? NSFont.systemFont(ofSize: font.pointSize, weight: .bold) : font, .foregroundColor: color, .paragraphStyle: paragraph,
       ]))
     }
@@ -691,7 +698,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
       let s = label.intrinsicContentSize
       // The font's whole line, rounded up; the cell rounds it down (title2 semibold: 20.02 pt, 21 here, 20 in the
       // cell's, which put every row under the welcome card's title a pixel high).
-      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? label.font ?? .systemFont(ofSize: 13)
+      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? label.font ?? DewType.font(13)
       return CGSize(width: min(width, s.width - 4), height: max(ceil(s.height), ceil(font.ascender - font.descender + font.leading)))
     case .centred:
       label.preferredMaxLayoutWidth = width

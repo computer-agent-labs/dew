@@ -51,12 +51,14 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       field.isBordered = false
       field.drawsBackground = false
       field.focusRingType = .none
-      field.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+      DewType.track(field, 15, design: .monospaced)
       field.delegate = self
     }
     ViewAnchors.tag(scroll, "recovery.page")
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
+    // A Text size change: the rows made again at the new size (a button row keeps the size it was made at).
+    DewType.observe(self) { [weak self] in self?.rebuild() }
   }
 
   @available(*, unavailable)
@@ -126,8 +128,9 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   private func text(_ string: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
                     mono: Bool = false) -> NSTextField {
-    let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
-    return UnpackedText.wrapping(string, font: font, color: color)
+    let label = UnpackedText.wrapping(string, size: size, weight: weight, color: color)
+    if mono { DewType.track(label, size, weight: weight, design: .monospaced) }
+    return label
   }
 
   private func add(_ view: NSView, gap: CGFloat, width: CGFloat? = nil, height: ((CGFloat) -> CGFloat)? = nil) {

@@ -8,7 +8,7 @@ import DewCore
 /// what’s shared" at the row's end (a callout's link: 12 pt semibold in the app's accent).
 @MainActor
 final class SetupUsageStatsTick: SetupBox {
-  static let height: CGFloat = 18
+  static var height: CGFloat { DewType.height(18) }
 
   private let tick: SetupUsageStatsTickButton
   private let see: SetupTextButton
@@ -45,7 +45,7 @@ final class SetupUsageStatsTick: SetupBox {
 private final class SetupUsageStatsTickButton: SetupButton {
   var on: Bool { didSet { checkbox.on = on; setAccessibilityValue(on ? "On" : "Off") } }
   private let checkbox: SetupCheckbox
-  private let label = SetupText.line("Share usage stats", font: .systemFont(ofSize: 13))
+  private let label = SetupText.line("Share usage stats", size: 13)
 
   init(on: Bool, action: @escaping () -> Void) {
     self.on = on
@@ -60,7 +60,7 @@ private final class SetupUsageStatsTickButton: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override var intrinsicContentSize: NSSize { NSSize(width: 18 + 9 + SetupText.size(label).width, height: 18) }
+  override var intrinsicContentSize: NSSize { NSSize(width: 18 + 9 + SetupText.size(label).width, height: max(18, SetupText.size(label).height)) }
 
   override func layout() {
     super.layout()
@@ -93,18 +93,18 @@ final class UsageStatsColumn: SetupPageColumn {
     for row in rows { list.addSubview(row) }
     ViewAnchors.tag(list, "setup.usageStats.list")
     let label = SetupSectionLabel("What’s sent")
-    let never = SetupText.wrapping(AnalyticsDisclosure.neverSent, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor)
+    let never = SetupText.wrapping(AnalyticsDisclosure.neverSent, size: SetupRowDetail.size, color: .secondaryLabelColor)
     let toggle = self.toggle, list = self.list
     let stack = SetupStack(parts: [toggle, label, list, never]) { width in
-      var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: 48))]
-      var y: CGFloat = 48 + 16
+      var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
+      var y: CGFloat = SetupMetrics.settingRowHeight + 16
       let lh = label.height(width: width)
       out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
       y += lh
       // 2 pt above and below the rows.
-      let lih = CGFloat(rows.count) * 25 + 4
+      let lih = CGFloat(rows.count) * SetupMetrics.listRowHeight + 4
       well.frame = CGRect(x: 0, y: 0, width: width, height: lih)
-      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: 2 + CGFloat(k) * 25, width: width, height: 25) }
+      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: 2 + CGFloat(k) * SetupMetrics.listRowHeight, width: width, height: SetupMetrics.listRowHeight) }
       out.append((list, CGRect(x: 0, y: y, width: width, height: lih)))
       y += lih + 10
       never.textColor = .secondaryLabelColor
@@ -155,8 +155,8 @@ private final class SetupUsageStatsRow: SetupDecor {
   init(_ group: AnalyticsDisclosure.Group, last: Bool) {
     self.last = last
     icon = SetupSymbol(group.symbol, pointSize: 13, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
-    titleLabel = SetupText.line(group.title, font: .systemFont(ofSize: 12.5, weight: .semibold))
-    detailLabel = SetupText.line(group.detail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    titleLabel = SetupText.line(group.title, size: 12.5, weight: .semibold)
+    detailLabel = SetupText.line(group.detail, size: 11, color: .secondaryLabelColor)
     super.init(frame: .zero)
     addSubview(icon)
     addSubview(titleLabel)

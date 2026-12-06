@@ -204,7 +204,7 @@ final class ExtensionsManager: NSView {
     private let app: AppState
     private let backButton = ModalTextButton(title: "Back", symbol: "chevron.left", spacing: 3)
     private let plus = ModalGlyphButton(symbol: "plus.app.fill", pointSize: 22)
-    private let title = wrappingLabel("Extensions", font: .boldSystemFont(ofSize: 17), alignment: .center, lines: 2)
+    private let title = wrappingLabel("Extensions", size: 17, weight: .bold, alignment: .center, lines: 2)
     private let infoButton = ModalGlyphButton(symbol: "questionmark.circle", pointSize: 17)
     private var infoHovered = false
     private var tracking: NSTrackingArea?
@@ -305,7 +305,7 @@ final class ExtensionsManager: NSView {
     var acceptsClicks = true { didSet { if acceptsClicks != oldValue { Pointer.refresh(buttonPlate) } } }
     private let app: AppState
     private let bulb = StillLayer()
-    private let heading = wrappingLabel("Extensions in Dew", font: RoundedFonts.rounded(17, .bold), alignment: .center, lines: 1)
+    private let heading = wrappingLabel("Extensions in Dew", size: 17, weight: .bold, design: .rounded, alignment: .center, lines: 1)
     private var rows: [(NSTextField, NSTextField)] = []
     private let button = Label(labelWithString: "Got it!")
     private let buttonPlate = NSView()
@@ -332,8 +332,13 @@ final class ExtensionsManager: NSView {
         ("📌", "Pinned", "Pin any extension to easily access it from your top bar."),
       ] {
         let head = wrappingLabel("")
-        head.attributedStringValue = markdownLabel("\(emoji) **\(title)**", font: RoundedFonts.rounded(15, .regular), color: .labelColor)
-        let body = wrappingLabel(text, font: RoundedFonts.rounded(13, .regular), color: .secondaryLabelColor)
+        let headText = "\(emoji) **\(title)**"
+        let fill: @MainActor () -> Void = { [weak head] in
+          head?.attributedStringValue = markdownLabel(headText, font: RoundedFonts.rounded(15, .regular), color: .labelColor)
+        }
+        fill()
+        DewType.observe(head, fill)
+        let body = wrappingLabel(text, size: 13, design: .rounded, color: .secondaryLabelColor)
         addSubview(head)
         addSubview(body)
         rows.append((head, body))
@@ -341,7 +346,7 @@ final class ExtensionsManager: NSView {
       buttonPlate.wantsLayer = true
       buttonPlate.layer?.cornerRadius = 5
       buttonPlate.layer?.cornerCurve = .continuous
-      button.font = RoundedFonts.rounded(13, .semibold)
+      DewType.track(button, 13, weight: .semibold, design: .rounded)
       button.alignment = .center
       buttonPlate.addSubview(button)
       addSubview(buttonPlate)
@@ -427,7 +432,7 @@ final class ExtensionsManager: NSView {
   final class EmptyState: NSView {
     private let app: AppState
     private let piece = StillLayer()
-    private let line = wrappingLabel("No extensions left", font: .systemFont(ofSize: 13), color: .secondaryLabelColor, alignment: .center)
+    private let line = wrappingLabel("No extensions left", size: 13, color: .secondaryLabelColor, alignment: .center)
     private let webStore: ExtensionNavButton
     private let unpacked: UnpackedRow?
 
@@ -606,7 +611,7 @@ final class ExtensionsManager: NSView {
                             content: grid(inWorkspace, scope: .workspace(workspaceID), workspaceID: workspaceID))
         var views: [NSView] = [title, zone]
         if workspace?.hasOwnProfile == true {
-          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, font: .systemFont(ofSize: 10), color: .secondaryLabelColor)
+          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, size: 10, color: .secondaryLabelColor)
           views.append(InsetView(note, horizontal: 10))
         }
         let group = SectionGroup(views, spacing: 7)
@@ -849,13 +854,13 @@ final class ExtensionsManager: NSView {
   final class UnpackedRow: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    static let height: CGFloat = 34
+    static var height: CGFloat { DewType.height(34) }
     private let app: AppState
     private let system: ExtensionsSystem
     private let folder = StillLayer()
     private let chevron = StillLayer()
-    private let title = wrappingLabel("From folders on your Mac", font: .systemFont(ofSize: 13, weight: .medium), lines: 2)
-    private let count = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .semibold), color: .secondaryLabelColor, lines: 1)
+    private let title = wrappingLabel("From folders on your Mac", size: 13, weight: .medium, lines: 2)
+    private let count = wrappingLabel("", size: 13, weight: .semibold, color: .secondaryLabelColor, lines: 1)
     private let toAdd: Int
     private var observation: StateObservation?
     /// The theme's background, read by `observation` (not in `layout()`).
@@ -1025,7 +1030,7 @@ final class ExtensionsManager: NSView {
       colors = PaletteColors(app.palette)
       self.icon = icon
       self.scale = scale
-      label = wrappingLabel(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor, lines: 1)
+      label = wrappingLabel(title, size: 13, weight: .medium, color: .secondaryLabelColor, lines: 1)
       super.init(frame: .zero)
       wantsLayer = true
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
@@ -1107,7 +1112,7 @@ final class ExtensionsManager: NSView {
     private let dropText: String
     private let tintWhenIdle: Bool
     private let content: TileGrid?
-    private let line = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
+    private let line = wrappingLabel("", size: 13, weight: .medium, alignment: .center)
     private let edge = StillShapeLayer()
     /// The disabled zone while empty: a clear 60 pt drop area only, until a tile is over it.
     var bareWhenIdle = false { didSet { needsLayout = true } }
@@ -1295,10 +1300,9 @@ final class InsetView: NSView {
 
 /// SF Pro Rounded (`.system(_, design: .rounded)`).
 enum RoundedFonts {
+  /// At `size(size)`: made at use, so it follows Text size.
   static func rounded(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
-    let base = NSFont.systemFont(ofSize: size, weight: weight)
-    guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
-    return NSFont(descriptor: descriptor, size: size) ?? base
+    DewType.font(size, weight: weight, design: .rounded)
   }
 }
 
@@ -1322,7 +1326,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   var dragBegan: (() -> Void)?
   private let icon: ExtensionIcon
   private let name: NSTextField
-  private let needs = wrappingLabel("Needs your OK", font: .systemFont(ofSize: 10, weight: .medium), color: .systemOrange, alignment: .center, lines: 1)
+  private let needs = wrappingLabel("Needs your OK", size: 10, weight: .medium, color: .systemOrange, alignment: .center, lines: 1)
   private let pin = ModalGlyphButton(symbol: "pin.fill", pointSize: 12, weight: .semibold)
   private var hovered = false
   private var pinHovered = false
@@ -1358,7 +1362,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     self.workspaceID = workspaceID
     self.draggable = draggable
     icon = ExtensionIcon(system: system, id: info.id, size: 30)
-    name = wrappingLabel(info.name, font: Self.nameFont, alignment: .center, lines: 2)
+    name = wrappingLabel(info.name, size: 12, weight: .medium, alignment: .center, lines: 2)
     super.init(frame: .zero)
     wantsLayer = true
     name.cell?.truncatesLastVisibleLine = true
@@ -1400,13 +1404,17 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   private var isPinned: Bool { system.model.isPinned(info.id, in: workspaceID) }
 
   /// `.font(.callout).fontWeight(.medium)`.
-  private static let nameFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
+  private static var nameFont: NSFont { DewType.font(12, weight: .medium) }
 
   /// `.lineLimit(2, reservesSpace: true)`: two lines' room, whatever the name.
-  private static let nameRoom: CGFloat = {
+  private static var nameRoom: CGFloat {
+    if let kept = nameRoomKept, kept.scale == DewType.scale { return kept.room }
     let probe = wrappingLabel("X\nX", font: nameFont, alignment: .center, lines: 2)
-    return ceil(probe.intrinsicContentSize.height)
-  }()
+    let room = ceil(probe.intrinsicContentSize.height)
+    nameRoomKept = (DewType.scale, room)
+    return room
+  }
+  private static var nameRoomKept: (scale: CGFloat, room: CGFloat)?
 
   /// Whether the name fits on one line in the tile less 16 pt (8 pt each side), by its bare width (a line may run half
   /// a point past). AppKit's wrapping field decides it with its own insets, and they differ between measuring and
@@ -1415,7 +1423,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   private func fitsOneLine(_ width: CGFloat) -> Bool { nameWidth <= width - 16 + 0.5 }
 
   /// The name's width on one line, rounded up to the pixel (2x).
-  private lazy var nameWidth: CGFloat = ceil(NSAttributedString(string: info.name, attributes: [.font: Self.nameFont]).size().width * 2) / 2
+  private var nameWidth: CGFloat { ceil(NSAttributedString(string: info.name, attributes: [.font: Self.nameFont]).size().width * 2) / 2 }
 
   /// One line: the field held to one line and given the tile less 2 pt a side (centred, so the words sit in the middle,
   /// with the wrapping field's own insets well clear). Two: the field wraps at the tile less 16 (with the cell's 2 pt

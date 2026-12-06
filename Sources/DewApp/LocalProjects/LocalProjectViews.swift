@@ -320,6 +320,8 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     setAccessibilityIdentifier("localProject.card")
     observation = StateObservation(value: { [weak self] in self?.read() }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
+    // A Text size change: the card made again at the new size (its parts are placed as they're made).
+    DewType.observe(self) { [weak self] in self?.rebuild() }
   }
 
   @available(*, unavailable)
@@ -478,7 +480,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
   private func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
                     lines: Int = 0, mono: Bool = false) -> WrapLabel {
     let label = WrapLabel(wrappingLabelWithString: string)
-    label.font = mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+    label.font = mono ? DewType.font(size, weight: weight, design: .monospaced) : DewType.font(size, weight: weight)
     label.textColor = color
     label.maximumNumberOfLines = lines
     if lines > 0 { label.cell?.truncatesLastVisibleLine = true }
@@ -552,10 +554,10 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     }
     header(project.name, size: 15, weight: .semibold, lines: 1, trailing: branchChip)
     let served = WrapLabel(wrappingLabelWithString: "")
-    let words = NSMutableAttributedString(string: "Served by ", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
-    words.append(NSAttributedString(string: found.tool, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]))
-    words.append(NSAttributedString(string: " from ", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
-    words.append(NSAttributedString(string: project.shortPath, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+    let words = NSMutableAttributedString(string: "Served by ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor])
+    words.append(NSAttributedString(string: found.tool, attributes: [.font: DewType.font(12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]))
+    words.append(NSAttributedString(string: " from ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor]))
+    words.append(NSAttributedString(string: project.shortPath, attributes: [.font: DewType.font(11.5, design: .monospaced),
                                                                           .foregroundColor: NSColor.secondaryLabelColor]))
     served.attributedStringValue = words
     served.maximumNumberOfLines = 2
@@ -909,7 +911,7 @@ final class ProjectCardButton: StandardButton {
     hoveredColor = NSColor.labelColor.opacity(0.11)
     radius = 7
     words.stringValue = title
-    words.font = .systemFont(ofSize: 12.5, weight: .medium)
+    DewType.track(words, 12.5, weight: .medium)
     words.lineBreakMode = .byTruncatingTail
     content.addSubview(words)
     if let icon {
@@ -967,10 +969,10 @@ final class ProjectCardRow: NSView {
     layer?.cornerRadius = 7
     layer?.cornerCurve = .continuous
     titleLabel.stringValue = title
-    titleLabel.font = .systemFont(ofSize: 12.5)
+    DewType.track(titleLabel, 12.5)
     titleLabel.lineBreakMode = .byTruncatingMiddle
     detailLabel.stringValue = detail
-    detailLabel.font = mono ? .monospacedSystemFont(ofSize: 11.5, weight: .regular) : .systemFont(ofSize: 11.5)
+    detailLabel.font = mono ? DewType.font(11.5, design: .monospaced) : DewType.font(11.5)
     detailLabel.textColor = .secondaryLabelColor
     for view in [glyph, titleLabel, detailLabel] { addSubview(view) }
     setAccessibilityElement(true)
@@ -1030,7 +1032,7 @@ final class BranchChip: NSView {
     glyph.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)?.withSymbolConfiguration(config)
     glyph.contentTintColor = .secondaryLabelColor
     words.stringValue = text
-    words.font = .systemFont(ofSize: 11.5)
+    DewType.track(words, 11.5)
     words.textColor = .secondaryLabelColor
     words.lineBreakMode = .byTruncatingTail
     addSubview(glyph)
@@ -1065,7 +1067,7 @@ final class CardLinkButton: NSView {
   private var icon: NSImageView?
   private let action: () -> Void
   /// Monospaced (a file and line).
-  var mono = false { didSet { words.font = mono ? .monospacedSystemFont(ofSize: 11.5, weight: .regular) : .systemFont(ofSize: 11.5) } }
+  var mono = false { didSet { words.font = mono ? DewType.font(11.5, design: .monospaced) : DewType.font(11.5) } }
   /// Cut at its head rather than its tail when it doesn't fit (a file's `:line:col` stays).
   var cutsHead = false { didSet { words.lineBreakMode = cutsHead ? .byTruncatingHead : .byTruncatingTail } }
   /// Its tooltip, kept while it shows.
@@ -1074,7 +1076,7 @@ final class CardLinkButton: NSView {
     self.action = action
     super.init(frame: .zero)
     words.stringValue = title
-    words.font = .systemFont(ofSize: 11.5)
+    DewType.track(words, 11.5)
     words.textColor = color
     addSubview(words)
     if let symbol {
@@ -1180,8 +1182,8 @@ final class WatchErrorsRow: NSView {
   init(on: Bool, changed: @escaping (Bool) -> Void) {
     self.changed = changed
     super.init(frame: .zero)
-    title.font = .systemFont(ofSize: 12.5, weight: .medium)
-    subtitle.font = .systemFont(ofSize: 11)
+    DewType.track(title, 12.5, weight: .medium)
+    DewType.track(subtitle, 11)
     subtitle.textColor = .secondaryLabelColor
     toggle.controlSize = .small
     toggle.state = on ? .on : .off
@@ -1237,10 +1239,10 @@ final class PageErrorRow: NSView {
       .withSymbolConfiguration(.init(pointSize: 10.5, weight: .regular)) ?? NSImage())
     mark.contentTintColor = .systemRed
     let repeats = error.repeats > 1 ? Label(labelWithString: "×\(error.repeats)") : nil
-    repeats?.font = .systemFont(ofSize: 10.5, weight: .semibold)
+    repeats?.font = DewType.font(10.5, weight: .semibold)
     repeats?.textColor = .secondaryLabelColor
     let message = WrapLabel(wrappingLabelWithString: error.message)
-    message.font = .systemFont(ofSize: 12)
+    DewType.track(message, 12)
     message.maximumNumberOfLines = 3
     message.cell?.truncatesLastVisibleLine = true
     message.isSelectable = true
@@ -1299,7 +1301,7 @@ final class PageErrorRow: NSView {
       addSubview(open)
     } else if let script = error.script {
       let served = Label(labelWithString: script.lastPathComponent + (error.line.map { ":\($0)" } ?? ""))
-      served.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+      DewType.track(served, 11.5, design: .monospaced)
       served.textColor = .secondaryLabelColor
       served.frame = CGRect(x: 8, y: y, width: max(0, copy.frame.minX - 16), height: 16)
       addSubview(served)

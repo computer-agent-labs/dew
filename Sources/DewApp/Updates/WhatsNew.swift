@@ -26,8 +26,8 @@ enum WhatsNew {
   /// from the fonts' line heights.
   static var notesHeight: CGFloat {
     func line(_ font: NSFont) -> CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) }
-    let heading = line(NSFont.systemFont(ofSize: noteSize, weight: .semibold))
-    let note = 2 * line(NSFont.systemFont(ofSize: noteSize)) + noteLineSpacing
+    let heading = line(DewType.font(noteSize, weight: .semibold))
+    let note = 2 * line(DewType.font(noteSize)) + noteLineSpacing
     return (heading + headingSpacing + 3 * note + 2 * noteSpacing).rounded(.up)
   }
   static let cornerRadius: CGFloat = 18
@@ -59,7 +59,7 @@ enum WhatsNew {
       if intent.contains(.stronglyEmphasized) { traits.insert(.boldFontMask) }
       if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
       if intent.contains(.code) {
-        attributes[.font] = NSFont.monospacedSystemFont(ofSize: 12, weight: traits.contains(.boldFontMask) ? .bold : .regular)
+        attributes[.font] = DewType.font(12, weight: traits.contains(.boldFontMask) ? .bold : .regular, design: .monospaced)
         attributes[.backgroundColor] = dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)
       } else if !traits.isEmpty {
         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: traits)
@@ -144,11 +144,11 @@ enum WhatsNew {
       logo.minificationFilter = .linear
       layer?.addSublayer(logo)
       layer?.addSublayer(logoEdge)
-      title.font = .systemFont(ofSize: 22, weight: .bold)
+      DewType.track(title, 22, weight: .bold)
       title.isSelectable = false
       addSubview(title)
       ViewAnchors.tag(title, "whatsNew.title")
-      subtitle.font = .systemFont(ofSize: 13)
+      DewType.track(subtitle, 13)
       addSubview(subtitle)
       addSubview(latest)
       addSubview(earlier)
@@ -163,6 +163,8 @@ enum WhatsNew {
       })
       reportsObservation = StateObservation(read: { [weak self] in _ = self?.reports?.reports }, changed: { [weak self] _ in self?.rebuild() })
       rebuild()
+      // A Text size change makes the lists again at the new size (their fonts are made with them).
+      DewType.observe(self) { [weak self] in self?.rebuild() }
     }
 
     @available(*, unavailable)
@@ -216,18 +218,18 @@ enum WhatsNew {
       let fixed = DewFixedReports.shown(reports?.reports ?? [], after: card.fixesAfter, currentBuild: card.fixesThrough)
       var groups: [NSView] = []
       if !fixed.problems.isEmpty {
-        groups.append(Lines(heading: "Fixed what you reported", headingFont: .systemFont(ofSize: 13, weight: .semibold), headingInk: inks.ink,
+        groups.append(Lines(heading: "Fixed what you reported", headingFont: DewType.font(13, weight: .semibold), headingInk: inks.ink,
                             notes: fixed.problems.map(\.fixedLine), marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
                             id: "whatsNew.fixed"))
       }
       if !fixed.ideas.isEmpty {
-        groups.append(Lines(heading: "Added what you suggested", headingFont: .systemFont(ofSize: 13, weight: .semibold), headingInk: inks.ink,
+        groups.append(Lines(heading: "Added what you suggested", headingFont: DewType.font(13, weight: .semibold), headingInk: inks.ink,
                             notes: fixed.ideas.map(\.fixedLine), marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
                             id: "whatsNew.added"))
       }
       var releaseRows: [NSView] = []
       if !card.releases.isEmpty {
-        if !fixed.isEmpty { releaseRows.append(TextBlock(card.alsoLabel, font: .systemFont(ofSize: 13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
+        if !fixed.isEmpty { releaseRows.append(TextBlock(card.alsoLabel, font: DewType.font(13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
         releaseRows += releaseGroups(card.releases, headings: card.releasesNeedHeadings)
       }
       // Sections end 16 pt down (`fixedSection`'s bottom padding); the releases' groups are 16 pt apart.
@@ -244,7 +246,7 @@ enum WhatsNew {
 
     private func releaseGroups(_ releases: [WhatsNewHistory.Release], headings: Bool) -> [NSView] {
       releases.enumerated().map { index, release in
-        Lines(heading: headings ? "Dew \(release.version)" : nil, headingFont: .systemFont(ofSize: 13.5, weight: .semibold), headingInk: inks.ink,
+        Lines(heading: headings ? "Dew \(release.version)" : nil, headingFont: DewType.font(13.5, weight: .semibold), headingInk: inks.ink,
               notes: release.notes, marker: .bullet(inks.bullet), inks: inks, dark: look.dark, markdown: true, id: nil,
               top: index == 0 ? 0 : 16)
       }
@@ -547,7 +549,7 @@ enum WhatsNew {
       super.init(frame: .zero)
       wantsLayer = true
       if let h = self.heading { addSubview(h) }
-      let font = NSFont.systemFont(ofSize: 13.5)
+      let font = DewType.font(13.5)
       for note in notes {
         let label = WrapLabel(wrappingLabelWithString: "")
         label.isSelectable = false
@@ -671,11 +673,11 @@ enum WhatsNew {
       layer?.addSublayer(hover)
       fillColor = fill
       label.stringValue = title
-      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      DewType.track(label, 13, weight: .semibold)
       label.textColor = ink
       addSubview(label)
       if let hintLabel {
-        hintLabel.font = .systemFont(ofSize: 12)
+        DewType.track(hintLabel, 12)
         hintLabel.textColor = hintInk
         addSubview(hintLabel)
       }
@@ -699,7 +701,7 @@ enum WhatsNew {
     /// A text's width laid out on one line: its own width up to the next whole point (the field's 2 pt insets aside).
     /// Rounded with the rest, Earlier updates came out 1 pt short.
     private static func textWidth(_ field: Label) -> CGFloat {
-      ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width)
+      ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? DewType.font(13)]).width)
     }
 
     /// The key hint's width: its text's, or the return symbol's own (11 pt medium), unrounded.

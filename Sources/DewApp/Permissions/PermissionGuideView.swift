@@ -46,7 +46,7 @@ enum PermissionGuideContent {
     paragraph.alignment = alignment
     let out = NSMutableAttributedString()
     for (k, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
-      out.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: size, weight: k % 2 == 1 ? .bold : weight),
+      out.append(NSAttributedString(string: part, attributes: [.font: DewType.font(size, weight: k % 2 == 1 ? .bold : weight),
                                                                  .foregroundColor: color, .paragraphStyle: paragraph]))
     }
     return out
@@ -197,6 +197,13 @@ final class PermissionGuideView: NSView {
       _ = self.guide.palette?()?.background
     }, changed: { [weak self] _ in self?.stateChanged() })
     sync()
+    // A Text size change: the guide's rows made again at the new size (their words are sized when made).
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.builtKey = ""
+      self.kept = [:]
+      self.stateChanged()
+    }
   }
 
   @available(*, unavailable)
@@ -675,7 +682,7 @@ final class GuideLink: NSView, GuidePiece {
     self.action = action
     self.leading = leading
     super.init(frame: .zero)
-    label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+    DewType.track(label, 11.5, weight: .semibold)
     label.textColor = accent
     addSubview(label)
     setAccessibilityElement(true)
@@ -791,7 +798,7 @@ final class GuideActionButton: NSView {
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
     label.stringValue = title
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(label, 13, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
     label.alignment = .center
@@ -1178,7 +1185,7 @@ final class StepDots: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     label.stringValue = "\(index) of \(count)"
-    label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    DewType.track(label, 11.5, weight: .medium, design: .monospacedDigit)
     label.textColor = .secondaryLabelColor
     addSubview(label)
     for _ in 1...max(count, 1) {
@@ -1302,7 +1309,7 @@ final class DewRow: NSView, GuidePiece {
     layer?.addSublayer(edge)
     layer?.addSublayer(icon)
     name.stringValue = appName
-    name.font = .systemFont(ofSize: 13.5, weight: .medium)
+    DewType.track(name, 13.5, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
     addSubview(name)
     if state == .done {
@@ -1530,7 +1537,9 @@ final class ActionKeyCaps: NSView {
   }
 
   private static func rounded(_ weight: NSFont.Weight) -> NSFont {
+    // text-size: a keycap's letters (keycaps keep their size).
     let base = NSFont.systemFont(ofSize: 13, weight: weight)
+    // text-size: the keycap's rounded face, at its fixed size.
     return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base
   }
 

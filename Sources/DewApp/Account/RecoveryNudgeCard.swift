@@ -42,7 +42,7 @@ final class RecoveryNudgeCard: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     for view in [background, emoji, words, close, make] as [NSView] { addSubview(view) }
-    words.font = .systemFont(ofSize: 13)
+    DewType.track(words, 13)
     words.textColor = NSColor.labelColor.opacity(0.85)
     close.action = { [weak app] in
       switch kind {

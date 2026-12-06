@@ -623,7 +623,7 @@ private final class ImportPickColumn: SetupPageColumn {
     let sources = system.sources
     if sources.isEmpty {
       return TextRow("Nothing to bring from other browsers.",
-                         font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+                         font: DewType.font(12.5), color: .secondaryLabelColor)
     }
     if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
       return SetupSourceList(rows: sources.map { row($0) as ListRow })
@@ -804,9 +804,9 @@ private final class ImportProfilesColumn: SetupPageColumn, SetupKeyboardScope {
 /// ends, as long as the share shown and as far down as the list is scrolled.
 @MainActor
 private final class SetupImportProfiles: SetupBox {
-  static let rowHeight: CGFloat = 44
+  static var rowHeight: CGFloat { DewType.height(44) }
   static let maxUnscrolledRows = 5
-  static let scrollHeight = rowHeight * CGFloat(maxUnscrolledRows)
+  static var scrollHeight: CGFloat { rowHeight * CGFloat(maxUnscrolledRows) }
 
   private let well = SetupListWell()
   /// The clip (`.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))`).
@@ -911,7 +911,7 @@ fileprivate final class SetupImportProfileItem: SetupButton {
   fileprivate init(name: String, on: Bool, last: Bool, action: @escaping () -> Void) {
     self.last = last
     self.on = on
-    nameLabel = SetupText.line(name, font: .systemFont(ofSize: 13, weight: .semibold))
+    nameLabel = SetupText.line(name, size: 13, weight: .semibold)
     nameLabel.lineBreakMode = .byTruncatingMiddle
     checkbox = SetupCheckbox(on: on)
     super.init(press: .plain, action: action)
@@ -1207,7 +1207,7 @@ private final class SetupImportList: SetupBox {
   required init?(coder: NSCoder) { fatalError() }
 
   override func height(width: CGFloat) -> CGFloat {
-    (spinner != nil ? 100 : CGFloat(items.count) * 25) + 4
+    (spinner != nil ? 100 : CGFloat(items.count) * SetupMetrics.listRowHeight) + 4
   }
 
   override func layout() {
@@ -1217,7 +1217,7 @@ private final class SetupImportList: SetupBox {
       let s = spinner.frame.size
       spinner.frame = CGRect(x: (bounds.width - s.width) / 2, y: 2 + (100 - s.height) / 2, width: s.width, height: s.height)
     }
-    for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 2 + CGFloat(k) * 25, width: bounds.width, height: 25) }
+    for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 2 + CGFloat(k) * SetupMetrics.listRowHeight, width: bounds.width, height: SetupMetrics.listRowHeight) }
   }
 }
 
@@ -1247,19 +1247,17 @@ fileprivate final class SetupImportItem: SetupButton {
     } else {
       leading = SetupSymbol(SetupImportItem.outline(state.symbol), pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
     }
-    let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
     if state.done {
-      titleLabel = SetupText.line(state.landsAs ?? state.title, font: font)
+      titleLabel = SetupText.line(state.landsAs ?? state.title, size: 12.5, weight: .semibold)
       arrow = nil
       landsLabel = nil
     } else {
-      titleLabel = SetupText.line(state.title, font: font)
+      titleLabel = SetupText.line(state.title, size: 12.5, weight: .semibold)
       arrow = state.landsAs.map { _ in SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor) }
-      landsLabel = state.landsAs.map { SetupText.line($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
+      landsLabel = state.landsAs.map { SetupText.line($0, size: 12.5, color: .secondaryLabelColor) }
     }
     trailingLabel = state.trailingText.map {
-      SetupText.line($0, font: state.trailingMono ? .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular) : .systemFont(ofSize: 11.5),
-                         color: .secondaryLabelColor)
+      SetupText.line($0, size: 11.5, design: state.trailingMono ? .monospacedDigit : .default, color: .secondaryLabelColor)
     }
     switch state.control {
     case .check?: control = SetupSymbol("checkmark.circle.fill", pointSize: 15, color: .systemGreen)
@@ -1293,7 +1291,7 @@ fileprivate final class SetupImportItem: SetupButton {
     symbol == "key.fill" ? "key.horizontal" : symbol.replacingOccurrences(of: ".fill", with: "")
   }
 
-  override func height(width: CGFloat) -> CGFloat { 25 }
+  override func height(width: CGFloat) -> CGFloat { SetupMetrics.listRowHeight }
 
   override func layout() {
     super.layout()
@@ -1390,7 +1388,7 @@ private final class PickAppsColumn: SetupPageColumn {
 private final class SetupAppsGrid: SetupBox {
   private var tiles: [SetupAppTile] = []
   private let countBox = SetupDecor()
-  private let countLabel = SetupText.line("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private let countLabel = SetupText.line("", size: 12, color: .secondaryLabelColor)
 
   init(system: OnboardingSystem) {
     super.init(frame: .zero)
@@ -1462,7 +1460,7 @@ private final class SetupPickCopy: NSView {
 
   init(choice: OnboardingSystem.AppChoice) {
     self.choice = choice
-    nameLabel = SetupText.line(choice.name, font: .systemFont(ofSize: 12, weight: .medium))
+    nameLabel = SetupText.line(choice.name, size: 12, weight: .medium)
     super.init(frame: .zero)
     wantsLayer = true
     setAccessibilityElement(false)
@@ -1570,10 +1568,12 @@ private final class SetupPickCopy: NSView {
     }
     let plateSide = filled ? icon : 28
     move(plate, CGRect(x: center.x - plateSide / 2, y: center.y - plateSide / 2, width: plateSide, height: plateSide))
+    // text-size: a favicon's corner as a share of its side (a ratio, not a size).
     LayerMotion.set(plate, "cornerRadius", to: filled ? Metrics.faviconCornerRadius * icon / Metrics.faviconSize : 7.5, animation: animation)
     show(plate, !filled)
     let plated = filled && dark && PreviewFavicon.needsPlate(.asset(choice.icon))
     move(iconBox, CGRect(x: center.x - icon / 2, y: center.y - icon / 2, width: icon, height: icon))
+    // text-size: a favicon's corner as a share of its side (a ratio, not a size).
     LayerMotion.set(iconBox, "cornerRadius", to: Metrics.faviconCornerRadius * icon / Metrics.faviconSize, animation: animation)
     LayerMotion.replace(iconBox, "backgroundColor", to: (plated ? NSColor.white : NSColor.clear).cgColor, animation: animation)
     let inner = plated ? icon * PreviewFavicon.plateInset : icon
@@ -1622,7 +1622,7 @@ private final class SetupAppTile: SetupButton {
   init(choice: OnboardingSystem.AppChoice, action: @escaping () -> Void) {
     self.choice = choice
     favicon = SetupFaviconView(.asset(choice.icon), size: 18, forcesLight: true)
-    nameLabel = SetupText.line(choice.name, font: .systemFont(ofSize: 12, weight: .medium))
+    nameLabel = SetupText.line(choice.name, size: 12, weight: .medium)
     super.init(press: .signIn, action: action)
     addSubview(card)
     if let layer { Self.addPlate(plate, to: layer) }
@@ -1816,8 +1816,8 @@ private final class SetupLookTile: SetupButton {
   init(app: AppState, look: ColorSchemeSetting, detail: String, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
     self.look = look
     thumbnail = SetupLookThumbnail(app: app, look: look, spec: spec, magicTint: magicTint)
-    titleLabel = SetupText.line(look.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = SetupText.line(detail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    titleLabel = SetupText.line(look.title, size: 13.5, weight: .semibold)
+    detailLabel = SetupText.line(detail, size: 11, color: .secondaryLabelColor)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -1932,7 +1932,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
   private let current: (icon: SetupAppIcon, name: NSTextField, tag: SetupDecor)?
   private let arrow: SetupSymbol?
   private let dew = SetupAppIcon(image: SetupAppIcon.dew, size: 80)
-  private let dewName = SetupText.line("Dew", font: .systemFont(ofSize: 13.5, weight: .semibold))
+  private let dewName = SetupText.line("Dew", size: 13.5, weight: .semibold)
   private let check: CALayer?
   private let callout: SetupPromptCallout?
   /// "Share usage stats" and See what’s shared, 14 pt under the switch's glass.
@@ -1942,7 +1942,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     self.tick = tick
     if !already, let name {
       current = (SetupAppIcon(image: SetupIconCache.image(at: url), size: 80),
-                 SetupText.line(name, font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor), SetupDecor())
+                 SetupText.line(name, size: 13.5, color: .secondaryLabelColor), SetupDecor())
       arrow = SetupSymbol("arrow.right", pointSize: 19, weight: .semibold, color: .secondaryLabelColor)
     } else {
       current = nil
@@ -2050,7 +2050,7 @@ private final class WelcomeColumn: SetupBox, SetupLeavable {
   private let system: OnboardingSystem
   private let logo = SignInLogo()
   private let titleView: SetupWelcomeTitle
-  private let subtitle = SetupText.wrapping("Welcome home.", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+  private let subtitle = SetupText.wrapping("Welcome home.", size: 13.5, color: .secondaryLabelColor)
   private let keepInDock: SetupKeepInDock
   private let setUpWithDew: SetupDewAgentTick
   private let primary: SetupPrimaryButton
@@ -2119,11 +2119,11 @@ private final class WelcomeColumn: SetupBox, SetupLeavable {
     let titleH = titleView.height(width: w)
     subtitle.textColor = .secondaryLabelColor
     let subH = SetupText.height(subtitle, width: w)
-    let dockH: CGFloat = keepInDock.isHidden ? 0 : 18 + 20
+    let dockH: CGFloat = keepInDock.isHidden ? 0 : keepInDock.intrinsicContentSize.height + 20
     let dewAgentH: CGFloat = setUpWithDew.isHidden ? 0 : setUpWithDew.height(width: w) + 20
     // From the bottom: the quiet action's room, Let's go, Set Up with Dew, the Dock's tick.
-    let primaryY = bottom - SetupMetrics.secondaryRoom - 40
-    primary.frame = CGRect(x: x, y: primaryY, width: w, height: 40)
+    let primaryY = bottom - SetupMetrics.secondaryRoom - SetupMetrics.primaryHeight
+    primary.frame = CGRect(x: x, y: primaryY, width: w, height: SetupMetrics.primaryHeight)
     let dewAgentY = primaryY - dewAgentH
     if !setUpWithDew.isHidden {
       setUpWithDew.frame = CGRect(x: x, y: dewAgentY, width: setUpWithDew.width(in: w), height: dewAgentH - 20)
@@ -2131,7 +2131,7 @@ private final class WelcomeColumn: SetupBox, SetupLeavable {
     let dockY = dewAgentY - dockH
     if !keepInDock.isHidden {
       let ks = keepInDock.intrinsicContentSize
-      keepInDock.frame = CGRect(x: x, y: dockY, width: ks.width, height: 18)
+      keepInDock.frame = CGRect(x: x, y: dockY, width: ks.width, height: ks.height)
     }
     // The two spacers share what's left.
     let free = max(0, dockY - logo.frame.maxY - titleH - 14 - subH)
@@ -2189,6 +2189,7 @@ private final class SetupWelcomeTitle: SetupDecor {
   private func apply(width: CGFloat) {
     guard width != fittedWidth else { return }
     fittedWidth = width
+    // text-size: welcome's hero (the brand font 50, fitted to the column), fixed at every size.
     let font = SetupText.fitting(lines, font: DewFont.display(size, weight: .bold), width: width, minimumScale: 0.6)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingTail
@@ -2230,8 +2231,8 @@ private final class SetupWelcomeTitle: SetupDecor {
 @MainActor
 private final class SetupDewAgentTick: SetupButton {
   private let checkbox: SetupCheckbox
-  private let title = SetupText.line("Set Up with Dew", font: .systemFont(ofSize: 13))
-  private let detail = SetupText.wrapping("Sets up Dew from your import", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private let title = SetupText.line("Set Up with Dew", size: 13)
+  private let detail = SetupText.wrapping("Sets up Dew from your import", size: 12, color: .secondaryLabelColor)
 
   init(on: Bool, action: @escaping () -> Void) {
     checkbox = SetupCheckbox(on: on, size: 18)
@@ -2284,7 +2285,7 @@ private final class SetupDewAgentTick: SetupButton {
 private final class SetupKeepInDock: SetupButton {
   var on: Bool { didSet { checkbox.on = on; setAccessibilityValue(on ? "On" : "Off") } }
   private let checkbox: SetupCheckbox
-  private let label = SetupText.line("Keep Dew in the Dock", font: .systemFont(ofSize: 13))
+  private let label = SetupText.line("Keep Dew in the Dock", size: 13)
 
   init(on: Bool, action: @escaping () -> Void) {
     self.on = on
@@ -2299,7 +2300,7 @@ private final class SetupKeepInDock: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override var intrinsicContentSize: NSSize { NSSize(width: 18 + 9 + SetupText.size(label).width, height: 18) }
+  override var intrinsicContentSize: NSSize { NSSize(width: 18 + 9 + SetupText.size(label).width, height: max(18, SetupText.size(label).height)) }
 
   override func layout() {
     super.layout()

@@ -272,6 +272,7 @@ enum SignInReveal {
   /// How much wider the line is on one row than on two: a space and "home" (SignInCard.swift's
   /// `SignInWelcomeTitle.oneRowExtra`).
   static func oneRowExtra(_ size: CGFloat = 50) -> CGFloat {
+    // text-size: intro
     let font = DewFont.display(size, weight: .bold)
     return (" " as NSString).size(withAttributes: [.font: font]).width + ("home" as NSString).size(withAttributes: [.font: font]).width
   }
@@ -461,6 +462,7 @@ final class SignInWelcomeButton: NSView {
     fill.path = shape
     fill.shadowPath = shape
     fill.fillColor = NSColor.white.withAlphaComponent(hovering ? 1 : 0.9).cgColor
+    // text-size: intro
     let text = PreviewInk.text("Get started", font: .systemFont(ofSize: 14, weight: .semibold), color: Self.ink, appearance: appearance, scale: scale)
     let glyph = PreviewInk.symbol("arrow.right", pointSize: 12, weight: .semibold, color: Self.ink, appearance: appearance, scale: scale)
     let total = (text?.size.width ?? 0) + 7 + (glyph?.size.width ?? 0)

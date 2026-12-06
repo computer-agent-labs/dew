@@ -36,7 +36,7 @@ extension SetupWideTile {
 
   /// `title` fits a tile at its full size.
   static func fits(_ title: String) -> Bool {
-    (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width <= nameWidth
+    (title as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width <= nameWidth
   }
 }
 
@@ -62,7 +62,7 @@ enum SetupRowDetail {
 
   /// `text` fits the line at its size.
   static func fits(_ text: String, chevron: Bool = false) -> Bool {
-    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width(chevron: chevron)
+    (text as NSString).size(withAttributes: [.font: DewType.font(size)]).width <= width(chevron: chevron)
   }
 }
 
@@ -74,7 +74,7 @@ final class SetupSectionLabel: SetupDecor {
   private let label: NSTextField
 
   init(_ text: String) {
-    label = SetupText.line(text, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor)
+    label = SetupText.line(text, size: 12, weight: .medium, color: .secondaryLabelColor)
     super.init(frame: .zero)
     addSubview(label)
   }
@@ -106,7 +106,7 @@ final class SetupWideTile: SetupButton {
   init(id: String, title: String, icon: SetupPreviewSpec.Icon, selected: Bool, pick: @escaping () -> Void) {
     self.selected = selected
     favicon = SetupFaviconView(icon, size: 22)
-    label = SetupText.line(title, font: .systemFont(ofSize: SetupWideTile.fontSize, weight: .semibold))
+    label = SetupText.line(title, size: SetupWideTile.fontSize, weight: .semibold)
     super.init(press: .signIn, action: pick)
     addSubview(card)
     addSubview(favicon)
@@ -170,9 +170,9 @@ final class SetupSettingRow: SetupButton {
     self.title = title
     self.state = state
     icon = SetupSymbol(state.symbol, pointSize: 17, weight: .medium, color: state.symbolColor, frameWidth: 24)
-    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = SetupText.line(state.detail, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor)
-    valueLabel = SetupText.line(state.value ?? "", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+    titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
+    detailLabel = SetupText.line(state.detail, size: SetupRowDetail.size, color: .secondaryLabelColor)
+    valueLabel = SetupText.line(state.value ?? "", size: 13, color: .secondaryLabelColor)
     toggleSwitch = state.toggle.map { SetupSwitch(on: $0) }
     self.chevron = state.toggle == nil && chevron
       ? SetupSymbol("chevron.up.chevron.down", pointSize: 10, weight: .bold, color: .secondaryLabelColor) : nil
@@ -211,7 +211,7 @@ final class SetupSettingRow: SetupButton {
     needsLayout = true
   }
 
-  override func height(width: CGFloat) -> CGFloat { 48 }
+  override func height(width: CGFloat) -> CGFloat { SetupMetrics.settingRowHeight }
 
   override func layout() {
     super.layout()
@@ -262,7 +262,9 @@ final class SetupKeycap: SetupDecor {
   private let fill = SetupLayers.quiet(CAShapeLayer())
 
   init(_ text: String) {
+    // text-size: a keycap (keycaps keep their size, as the menus' and the top bar's do).
     let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    // text-size: the keycap's rounded face, at its fixed size.
     label = SetupText.line(text, font: font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 10.5) } ?? font)
     super.init(frame: .zero)
     layer?.addSublayer(fill)
@@ -398,13 +400,13 @@ final class AIColumn: SetupPageColumn {
     let label = SetupSectionLabel("What it does")
     let ai = self.ai, groups = self.groups
     let stack = SetupStack(parts: [ai, label, groups]) { width in
-      var out: [(NSView, CGRect)] = [(ai, CGRect(x: 0, y: 0, width: width, height: 48))]
-      var y: CGFloat = 48 + 20
+      var out: [(NSView, CGRect)] = [(ai, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
+      var y: CGFloat = SetupMetrics.settingRowHeight + 20
       let lh = label.height(width: width)
       out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
       y += lh
-      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (44 + 8), width: SetupMetrics.columnWidth, height: 44) }
-      let gh = CGFloat(rows.count) * 44 + CGFloat(max(0, rows.count - 1)) * 8
+      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (SetupMetrics.groupRowHeight + 8), width: SetupMetrics.columnWidth, height: SetupMetrics.groupRowHeight) }
+      let gh = CGFloat(rows.count) * SetupMetrics.groupRowHeight + CGFloat(max(0, rows.count - 1)) * 8
       out.append((groups, CGRect(x: 0, y: y, width: width, height: gh)))
       return (out, y + gh)
     }
@@ -447,8 +449,8 @@ final class SetupAIGroupRow: SetupDecor {
 
   init(symbol: String, title: String, detail: String) {
     icon = SetupSymbol(symbol, pointSize: 15, weight: .medium, color: .secondaryLabelColor, frameWidth: 24)
-    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = SetupText.line(detail, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor)
+    titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
+    detailLabel = SetupText.line(detail, size: SetupRowDetail.size, color: .secondaryLabelColor)
     super.init(frame: .zero)
     addSubview(card)
     addSubview(icon)
@@ -512,10 +514,10 @@ final class BrowsingColumn: SetupPageColumn {
     let label = SetupSectionLabel("Shortcuts")
     let ad = adBlocker, pw = passwords, cardViews = cards.map(\.1)
     let stack = SetupStack(parts: [ad, pw, label] + cardViews) { width in
-      var out: [(NSView, CGRect)] = [(ad, CGRect(x: 0, y: 0, width: width, height: 48))]
-      var y: CGFloat = 48 + 16
-      out.append((pw, CGRect(x: 0, y: y, width: width, height: 48)))
-      y += 48 + 22
+      var out: [(NSView, CGRect)] = [(ad, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
+      var y: CGFloat = SetupMetrics.settingRowHeight + 16
+      out.append((pw, CGRect(x: 0, y: y, width: width, height: SetupMetrics.settingRowHeight)))
+      y += SetupMetrics.settingRowHeight + 22
       let lh = label.height(width: width)
       out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
       y += lh
@@ -610,9 +612,9 @@ final class SetupShortcutCard: SetupButton {
 
   init(mode: ShortcutMappingMode, on: Bool, pick: @escaping () -> Void) {
     self.on = on
-    title = SetupText.line(mode.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
+    title = SetupText.line(mode.title, size: 13.5, weight: .semibold)
     keycaps = SetupShortcutExample.keys(mode).map { SetupKeycap($0) }
-    does = SetupText.line(SetupShortcutExample.does, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
+    does = SetupText.line(SetupShortcutExample.does, size: 11.5, color: .secondaryLabelColor)
     super.init(press: .signIn, action: pick)
     addSubview(card)
     for view in [title, does] as [NSView] { addSubview(view) }
@@ -777,8 +779,8 @@ final class SetupGlassMenu: NSView {
       height = choice.subtitle == nil ? 32 : 40
       iconSpec = choice.icon
       logo = choice.logo
-      titleLabel = SetupText.line(choice.title, font: .systemFont(ofSize: 13, weight: .medium))
-      subtitleLabel = choice.subtitle.map { SetupText.line($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
+      titleLabel = SetupText.line(choice.title, size: 13, weight: .medium)
+      subtitleLabel = choice.subtitle.map { SetupText.line($0, size: 11, color: .secondaryLabelColor) }
       tick = choice.selected ? SetupSymbol("checkmark", pointSize: 11, weight: .bold, color: .accentMain) : nil
       super.init(press: .plain, action: action)
       layer?.addSublayer(fill)
@@ -957,7 +959,7 @@ final class SetupAppIconTile: SetupButton {
   init(choice: AppIconController.Choice, on: Bool, pick: @escaping () -> Void) {
     self.choice = choice
     self.on = on
-    title = SetupText.line(choice.title, font: .systemFont(ofSize: 12.5, weight: .semibold))
+    title = SetupText.line(choice.title, size: 12.5, weight: .semibold)
     super.init(press: .signIn, action: pick)
     addSubview(card)
     picture.contentsGravity = .resize
@@ -1019,8 +1021,8 @@ final class SetupPersonalTile: SetupButton {
 
   init(app: AppState, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
     thumbnail = SetupLookThumbnail(app: app, look: .custom, spec: spec, magicTint: magicTint)
-    titleLabel = SetupText.line(ColorSchemeSetting.custom.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = SetupText.line("Your own colors", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    titleLabel = SetupText.line(ColorSchemeSetting.custom.title, size: 13.5, weight: .semibold)
+    detailLabel = SetupText.line("Your own colors", size: 11, color: .secondaryLabelColor)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -1143,9 +1145,9 @@ final class PersonalLookColumn: SetupBox, SetupLeavable {
     super.layout()
     let x: CGFloat = 34, w = SetupMetrics.columnWidth
     header.frame = CGRect(x: x, y: 30 + 26, width: w, height: 26)
-    let secondaryY = bounds.height - 24 - 30
-    secondary.frame = CGRect(x: x, y: secondaryY, width: w, height: 30)
-    primary.frame = CGRect(x: x, y: secondaryY - 4 - 40, width: w, height: 40)
+    let secondaryY = bounds.height - 24 - SetupMetrics.secondaryHeight
+    secondary.frame = CGRect(x: x, y: secondaryY, width: w, height: SetupMetrics.secondaryHeight)
+    primary.frame = CGRect(x: x, y: secondaryY - 4 - SetupMetrics.primaryHeight, width: w, height: SetupMetrics.primaryHeight)
     // The room between the header and Continue (16 pt under the header, 14 over Continue).
     let room = CGRect(x: x, y: header.frame.maxY + 16, width: w, height: max(0, primary.frame.minY - 14 - header.frame.maxY - 16))
     // The picker with its own margins (`ThemePickerContent.size`), scaled down as a whole to fit the room, as the

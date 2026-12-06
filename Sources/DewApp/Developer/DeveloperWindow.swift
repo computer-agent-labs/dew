@@ -47,7 +47,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate {
     let text = scroll.documentView as! NSTextView
     text.isEditable = false
     text.isSelectable = true
-    text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)  // text-size: QA's developer window, a dev-only tool (keeps the system's look)
     text.textContainerInset = NSSize(width: 8, height: 8)
     scroll.hasVerticalScroller = true
     return (scroll, text)

@@ -48,20 +48,14 @@ final class AccountInfoRow: NSView {
   init(app: AppState, title: String, text: String, subText: String?) {
     super.init(frame: .zero)
     wantsLayer = true
-    func rounded(_ size: CGFloat, italic: Bool = false) -> NSFont {
-      var d = NSFont.systemFont(ofSize: size).fontDescriptor
-      d = d.withDesign(.rounded) ?? d
-      if italic { d = d.withSymbolicTraits(.italic) }
-      return NSFont(descriptor: d, size: size) ?? .systemFont(ofSize: size)
-    }
-    let subheadline = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+    // `.subheadline` (11 pt) rounded, its italic sub line, and the value rounded at 13: all following Text size.
     self.title.stringValue = title
-    self.title.font = rounded(subheadline)
+    DewType.track(self.title, 11, design: .rounded)
     sub.stringValue = subText ?? ""
     sub.isHidden = subText == nil
-    sub.font = NSFont(descriptor: NSFont.systemFont(ofSize: subheadline).fontDescriptor.withSymbolicTraits(.italic), size: subheadline)
+    DewType.track(sub, 11, italic: true)
     value.stringValue = text
-    value.font = rounded(13)
+    DewType.track(value, 13, design: .rounded)
     value.lineBreakMode = .byTruncatingTail
     fill.cornerRadius = 5
     fill.cornerCurve = .continuous

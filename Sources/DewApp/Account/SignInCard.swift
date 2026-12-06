@@ -40,7 +40,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private var observation: StateObservation?
   // The fields keep what's typed across the steps.
   private let email = SignInField(placeholder: "Email", contentType: .emailAddress)
-  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium),
+  private let code = SignInField(placeholder: "6-digit code", size: 15, weight: .medium, design: .monospaced,
                                  contentType: .oneTimeCode)
   private let name = SignInField(placeholder: "Your name")
   private var confirmEnabled = false
@@ -101,6 +101,11 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       _ = self.providers.appleWebView
     }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
+    // A Text size change makes the step's column again at the new size (its rows' fonts are made with it).
+    DewType.observe(self) { [weak self] in
+      self?.columnKey = ""
+      self?.rebuild()
+    }
   }
 
   @available(*, unavailable)
@@ -215,7 +220,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       needsLayout = true
     }
     guard let account else {
-      setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
+      setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: DewType.font(14),
                                                                           color: .secondaryLabelColor), 0)]))
       return
     }
@@ -281,10 +286,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       switch account.signInStep {
       case .working: status = SignInLoadingRow("Signing in")
       case .failed(let message):
-        status = SignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
+        status = SignInModalLabel(message, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
-          TextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, font: DewType.font(12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -329,9 +334,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     // "**email**" in the text: bold.
     let parts = text.components(separatedBy: "**")
     for (k, part) in parts.enumerated() {
-      body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
+      body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
+    // text-size: a hero title (the brand font at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]
@@ -344,9 +350,9 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     if account.isSubmittingCode {
       rows.append(.init(SignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      rows.append(.init(SignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", font: DewType.font(12.5), color: .secondaryLabelColor)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
@@ -377,7 +383,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
     var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
     if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
-      rows.append(.init(TextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, font: DewType.font(14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
       guard let self, self.confirmEnabled else { return }
@@ -407,7 +413,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     if account.isSavingName {
       rows.append(.init(SignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      rows.append(.init(SignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
     }
     let skip = SignInLink(title: "Skip") { [weak self] in
       account.skipName()
@@ -794,7 +800,7 @@ final class SignInLogo: NSView {
     edge.lineWidth = 0.5
     mark.addSublayer(edge)
     layer?.addSublayer(mark)
-    label.font = DewFont.display(25, weight: .semibold)
+    label.font = DewFont.display(25, weight: .semibold)  // text-size: the Dew lockup beside its 42 pt tile (a logo)
     label.isHidden = true
     addSubview(label)
     layer?.addSublayer(name.layer)
@@ -847,7 +853,7 @@ final class SignInLogo: NSView {
     edge.frame = mark.bounds
     edge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
     edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
-    let font = label.font ?? DewFont.display(25, weight: .semibold)
+    let font = label.font ?? DewFont.display(25, weight: .semibold)  // text-size: the Dew lockup (a logo)
     // The baseline where the capitals' middle meets the tile's.
     let baseline = 21 + font.capHeight / 2
     name.set("Dew", font: font, baseline: 0)
@@ -931,7 +937,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    let font = DewFont.display(size, weight: .bold)
+    let font = DewFont.display(size, weight: .bold)  // text-size: welcome's hero (50), fixed
     // The lines keep the font's own height, with no extra spacing.
     label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     label.maximumNumberOfLines = 2
@@ -976,7 +982,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
 
   override func layout() {
     super.layout()
-    let font = DewFont.display(size, weight: .bold)
+    let font = DewFont.display(size, weight: .bold)  // text-size: welcome's hero (50), fixed
     lineHeight = NSLayoutManager().defaultLineHeight(for: font)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -1013,6 +1019,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     let t = reveal.frame.writeTime
     // 1 on the glass (one row), 0 in place (two lines).
     let row = complete ? 0 : 1 - timing.glide(at: reveal.frame.signTime)
+    // text-size: welcome's hero (50), fixed
     let space = (" " as NSString).size(withAttributes: [.font: DewFont.display(size, weight: .bold)]).width
     let slide = SignInReveal.homeSlide(row)
     // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
@@ -1084,7 +1091,7 @@ final class SignInButton: NSView, ListRow {
     layer?.addSublayer(edge)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    label.font = .systemFont(ofSize: 14, weight: .medium)
+    DewType.track(label, 14, weight: .medium)
     label.stringValue = title
     label.lineBreakMode = .byTruncatingMiddle
     addSubview(label)
@@ -1204,7 +1211,8 @@ final class SignInField: NSView {
   /// The email and name fields' size; "Skip for now" / "Not now" match it.
   static let fontSize: CGFloat = 14
 
-  init(placeholder: String, font: NSFont = .systemFont(ofSize: SignInField.fontSize), contentType: NSTextContentType? = nil) {
+  init(placeholder: String, size: CGFloat = SignInField.fontSize, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
+       contentType: NSTextContentType? = nil) {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 9
@@ -1215,7 +1223,7 @@ final class SignInField: NSView {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = font
+    DewType.track(field, size, weight: weight, design: design)
     field.placeholderString = placeholder
     field.contentType = contentType
     field.cell?.isScrollable = true
@@ -1340,7 +1348,7 @@ final class SignInOrDivider: NSView, ListRow {
     wantsLayer = true
     layer?.addSublayer(left)
     layer?.addSublayer(right)
-    label.font = .systemFont(ofSize: 12)
+    DewType.track(label, 12)
     addSubview(label)
   }
 
@@ -1380,7 +1388,7 @@ final class SignInLoadingRow: NSView, ListRow {
   private static let gap: CGFloat = 10
 
   init(_ text: String, cancel: SignInLink? = nil) {
-    loading = SignInModalLoading(text: text, font: .systemFont(ofSize: 12.5))
+    loading = SignInModalLoading(text: text, font: DewType.font(12.5))
     self.cancel = cancel
     super.init(frame: .zero)
     addSubview(loading)
@@ -1421,7 +1429,7 @@ final class SignInLink: NSView, ListRow {
   init(title: String, size: CGFloat = 12.5, action: @escaping () -> Void) {
     self.action = action
     super.init(frame: .zero)
-    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: size),
+    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: DewType.font(size),
                                                                                  .underlineStyle: NSUnderlineStyle.single.rawValue,
                                                                                  .foregroundColor: NSColor.secondaryLabelColor])
     addSubview(label)
@@ -1548,11 +1556,11 @@ final class SignInFooter: NSView {
 
   override init(frame: NSRect) {
     super.init(frame: frame)
-    label.font = .systemFont(ofSize: 11)
+    DewType.track(label, 11)
     label.stringValue = "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · "
     addSubview(label)
     link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
-      .font: NSFont.systemFont(ofSize: 11), .underlineStyle: NSUnderlineStyle.single.rawValue,
+      .font: DewType.font(11), .underlineStyle: NSUnderlineStyle.single.rawValue,
     ])
     AccessibilityFixes.setIdentifier("signin.privacyPolicy", on: link)
     ViewAnchors.tag(link, "signin.privacyPolicy")

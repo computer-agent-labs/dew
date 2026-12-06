@@ -4,7 +4,7 @@ import DewCore
 /// The title pill's project button's measures, for `LocalProjectChip`: its font, insets and room.
 @MainActor
 enum LocalProjectButtonMetrics {
-  static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+  static var font: NSFont { DewType.font(12, weight: .medium) }
   static let horizontalPadding: CGFloat = 8
   static let dotRoom: CGFloat = 11
   static let markRoom: CGFloat = 13
@@ -28,7 +28,7 @@ enum LocalProjectButtonMetrics {
 
   /// A watched page's errors on the button: a red "2 errors" after the label, 11 pt semibold in white, 5 pt across,
   /// 16 pt tall.
-  static let badgeFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+  static var badgeFont: NSFont { DewType.font(11, weight: .semibold) }
   static func errorsText(_ count: Int) -> String { count == 1 ? "1 error" : "\(count) errors" }
   /// What VoiceOver reads for the button: its label, then its page's errors when it shows them.
   static func accessibility(_ label: LocalProjectChipLabel, errors: Int) -> String {

@@ -185,10 +185,10 @@ final class PasskeyModal: SizedModal {
     let pin: ModalField
     let confirmation: ModalField
     private let qr = QRCode()
-    private let keyLine = wrappingLabel("Or insert your security key", font: .systemFont(ofSize: 12), color: .secondaryLabelColor, lines: 1)
+    private let keyLine = wrappingLabel("Or insert your security key", size: 12, color: .secondaryLabelColor, lines: 1)
     private let keySymbol = StillLayer()
     private let spinner = NSProgressIndicator()
-    private let errorLabel = wrappingLabel("", font: .systemFont(ofSize: 12), color: .mildDanger, alignment: .center)
+    private let errorLabel = wrappingLabel("", size: 12, color: .mildDanger, alignment: .center)
     private let scroll = NSScrollView()
     private let list = FlippedView()
     private var rowViews: [Row] = []
@@ -407,8 +407,8 @@ final class PasskeyModal: SizedModal {
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       private let app: AppState
       private let icon = StillLayer()
-      private let title = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .medium), lines: 1)
-      private let subtitle = wrappingLabel("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
+      private let title = wrappingLabel("", size: 13, weight: .medium, lines: 1)
+      private let subtitle = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
       private var keyLayers: [CALayer] = []
       private var symbol = ""
       private var picked = false

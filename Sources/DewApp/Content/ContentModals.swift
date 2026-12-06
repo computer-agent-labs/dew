@@ -359,7 +359,7 @@ final class DeviceChooserModal: SizedModal {
     private let list = FlippedView()
     private var rows: [Row] = []
     private let spinner = NSProgressIndicator()
-    private let scanning = wrappingLabel("", font: .systemFont(ofSize: 12), color: .tertiaryLabelColor, lines: 1)
+    private let scanning = wrappingLabel("", size: 12, color: .tertiaryLabelColor, lines: 1)
     private let again = NSButton(title: "Look again", target: nil, action: nil)
     private var mode: (list: Bool, spinner: Bool, scanningRow: Bool, again: Bool, empty: Bool) = (false, false, false, false, true)
 
@@ -377,7 +377,7 @@ final class DeviceChooserModal: SizedModal {
       addSubview(spinner)
       addSubview(scanning)
       again.isBordered = false
-      again.font = .systemFont(ofSize: 13)
+      DewType.track(again, 13)
       again.contentTintColor = .linkColor
       AccessibilityFixes.setIdentifier("modal.deviceChooser.rescan", on: again)
       ClosureAction.attach(again) { [weak self] in self?.rescan?() }
@@ -474,11 +474,11 @@ final class DeviceChooserModal: SizedModal {
     final class Row: NSView {
       /// The first click into a window that isn't key (or with Dew behind) presses it.
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-      static let height: CGFloat = 16 + 8
+      static var height: CGFloat { DewType.height(16 + 8) }
       private let app: AppState
       private let circle = StillLayer()
-      private let name = wrappingLabel("", lines: 1)
-      private let badge = wrappingLabel("", font: .systemFont(ofSize: 10), color: .tertiaryLabelColor, lines: 1)
+      private let name = wrappingLabel("", size: 13, lines: 1)
+      private let badge = wrappingLabel("", size: 10, color: .tertiaryLabelColor, lines: 1)
       var tap: (() -> Void)?
       private var picked = false
       private var prompt = false

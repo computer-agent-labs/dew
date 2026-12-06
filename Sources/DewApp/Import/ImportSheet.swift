@@ -630,7 +630,9 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   // MARK: Layout
 
   /// The actions' block: the main one (40), and under it 4 pt down the quiet one (30) when there is one.
-  private var footerHeight: CGFloat { secondarySpec == nil ? 40 : 40 + 4 + 30 }
+  private var footerHeight: CGFloat {
+    secondarySpec == nil ? SetupMetrics.primaryHeight : SetupMetrics.primaryHeight + 4 + SetupMetrics.secondaryHeight
+  }
 
   private var bodyFrame: CGRect {
     let w = bounds.width
@@ -655,8 +657,8 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     titleView.frame = CGRect(x: 0, y: 26 + 14, width: w, height: titleView.height(width: w))
     layoutBody()
     let footerTop = bounds.height - footerHeight
-    primary.frame = CGRect(x: 0, y: footerTop, width: w, height: 40)
-    secondary?.frame = CGRect(x: 0, y: footerTop + 44, width: w, height: 30)
+    primary.frame = CGRect(x: 0, y: footerTop, width: w, height: SetupMetrics.primaryHeight)
+    secondary?.frame = CGRect(x: 0, y: footerTop + SetupMetrics.primaryHeight + 4, width: w, height: SetupMetrics.secondaryHeight)
     probe?.frame = bounds
   }
 }
@@ -685,9 +687,9 @@ final class ImportBrowserPill: SetupDecor {
   init(state: State) {
     self.state = state
     icon = SetupAppIcon(image: state.image, size: 18, fallback: state.browser.iconFallback)
-    name = SetupText.line(state.browser.displayName, font: .systemFont(ofSize: 12, weight: .semibold))
+    name = SetupText.line(state.browser.displayName, size: 12, weight: .semibold)
     note = state.note.map {
-      SetupText.line("· \($0)", font: .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular), color: .secondaryLabelColor)
+      SetupText.line("· \($0)", size: 11.5, design: .monospacedDigit, color: .secondaryLabelColor)
     }
     super.init(frame: .zero)
     line.fillColor = nil
@@ -1033,9 +1035,9 @@ final class ImportChooserPart: SetupBox {
 @MainActor
 final class ImportEmpty: SetupBox {
   private let well = SetupListWell()
-  private let title = SetupText.line("No supported browsers found", font: .systemFont(ofSize: 13.5, weight: .semibold))
+  private let title = SetupText.line("No supported browsers found", size: 13.5, weight: .semibold)
   private let detail = SetupText.wrapping("Install a supported browser on this Mac to bring over your tabs, bookmarks, passwords, and history.",
-                                              font: .systemFont(ofSize: 12), color: .secondaryLabelColor, lineSpacing: 2)
+                                              size: 12, color: .secondaryLabelColor, lineSpacing: 2)
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1070,7 +1072,7 @@ final class ImportEmpty: SetupBox {
 /// own thin bar (`ImportScrollIndicator`) while it overflows.
 @MainActor
 final class ImportProfilesPart: SetupBox {
-  static let rowHeight: CGFloat = 42
+  static var rowHeight: CGFloat { DewType.height(42) }
 
   private let box = SetupBox()
   private let well = SetupListWell()
@@ -1155,7 +1157,7 @@ final class ImportProfileRow: SetupButton {
   init(name: String, on: Bool, last: Bool, action: @escaping () -> Void) {
     self.on = on
     self.last = last
-    nameLabel = SetupText.line(name, font: .systemFont(ofSize: 13.5, weight: .medium))
+    nameLabel = SetupText.line(name, size: 13.5, weight: .medium)
     nameLabel.lineBreakMode = .byTruncatingMiddle
     checkbox = SetupCheckbox(on: on, size: 15)
     super.init(press: .plain, action: action)
@@ -1411,7 +1413,7 @@ final class ImportItems: SetupBox {
   }
 
   override func height(width: CGFloat) -> CGFloat {
-    (spinner != nil ? 112 : CGFloat(items.count) * 34) + 6
+    (spinner != nil ? 112 : CGFloat(items.count) * DewType.height(34)) + 6
   }
 
   override func layout() {
@@ -1421,7 +1423,8 @@ final class ImportItems: SetupBox {
       let s = spinner.frame.size
       spinner.frame = CGRect(x: (bounds.width - s.width) / 2, y: 3 + (112 - s.height) / 2, width: s.width, height: s.height)
     }
-    for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 3 + CGFloat(k) * 34, width: bounds.width, height: 34) }
+    let rh = DewType.height(34)
+    for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 3 + CGFloat(k) * rh, width: bounds.width, height: rh) }
   }
 }
 
@@ -1440,8 +1443,8 @@ final class ImportItemRow: SetupButton {
   private var leading: NSView
   private let titleLabel: NSTextField
   private let arrow = SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor)
-  private let landsLabel = SetupText.line("", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
-  private let trailingLabel = SetupText.line("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private let landsLabel = SetupText.line("", size: 13, color: .secondaryLabelColor)
+  private let trailingLabel = SetupText.line("", size: 12, color: .secondaryLabelColor)
   private var control: NSView?
   private let divider = SetupLayers.quiet(StillLayer())
   /// The last row has no hairline under it.
@@ -1451,7 +1454,7 @@ final class ImportItemRow: SetupButton {
     self.state = state
     self.last = last
     leading = Self.leading(state)
-    titleLabel = SetupText.line(state.title, font: .systemFont(ofSize: 13, weight: .semibold))
+    titleLabel = SetupText.line(state.title, size: 13, weight: .semibold)
     control = Self.control(state.control)
     super.init(press: .plain, action: action)
     addSubview(line)
@@ -1520,13 +1523,13 @@ final class ImportItemRow: SetupButton {
     landsLabel.stringValue = state.landsAs ?? ""
     trailingLabel.isHidden = state.trailing == nil
     trailingLabel.stringValue = state.trailing ?? ""
-    trailingLabel.font = state.mono ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12)
+    DewType.track(trailingLabel, 12, design: state.mono ? .monospacedDigit : .default)
     line.alphaValue = state.lit ? 1 : 0.52
     setAccessibilityLabel([state.title, state.landsAs, state.trailing].compactMap { $0 }.joined(separator: ", "))
     setAccessibilityValue(state.done ? "" : state.on ? "On" : "Off")
   }
 
-  override func height(width: CGFloat) -> CGFloat { 34 }
+  override func height(width: CGFloat) -> CGFloat { DewType.height(34) }
 
   override func layout() {
     super.layout()
@@ -1597,12 +1600,12 @@ final class ImportFoldersRow: SetupButton {
   private let well = SetupListWell()
   private let symbol = SetupSymbol("folder", pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 20)
   private let label: NSTextField
-  private let review = SetupText.line("Review", font: .systemFont(ofSize: 12, weight: .semibold), color: SetupColors.accent)
+  private let review = SetupText.line("Review", size: 12, weight: .semibold, color: SetupColors.accent)
   private let chevron = SetupSymbol("chevron.right", pointSize: 10, weight: .bold, color: SetupColors.accent)
 
   init(count: Int, action: @escaping () -> Void) {
     let text = "\(count) extension\(count == 1 ? "" : "s") from folders"
-    label = SetupText.line(text, font: .systemFont(ofSize: 13, weight: .semibold))
+    label = SetupText.line(text, size: 13, weight: .semibold)
     super.init(press: .signIn, action: action)
     for view in [well, symbol, label, review, chevron] as [NSView] { addSubview(view) }
     setAccessibilityLabel("\(text), Review")
@@ -1611,7 +1614,7 @@ final class ImportFoldersRow: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override func height(width: CGFloat) -> CGFloat { 38 }
+  override func height(width: CGFloat) -> CGFloat { DewType.height(38) }
 
   override func layout() {
     super.layout()
@@ -1637,7 +1640,7 @@ final class ImportFoldersRow: SetupButton {
 final class ImportDragTile: SetupBox {
   private let well = SetupListWell()
   private let icon = ImportIconDrag()
-  private let label = SetupText.wrapping("Not in the list? Drag this icon into it.", font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
+  private let label = SetupText.wrapping("Not in the list? Drag this icon into it.", size: 11.5, color: .secondaryLabelColor)
   private var tip: ToolTip?
 
   override init(frame: NSRect) {
