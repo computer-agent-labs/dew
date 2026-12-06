@@ -2518,11 +2518,15 @@ final class KeyEventPipelineTests: XCTestCase {
     context.popupModalTabID = UUID()
     context.popupModalIsPeek = true
     func controlTab(_ flags: NSEvent.ModifierFlags) -> KeyEvent { event(.keyDown, keyCode: 48, characters: "\t", flags: flags) }
+    // Back on a page of the first workspace (⌘T on the New Page it made would only go back to its search).
+    let workspace = context.currentWorkspaceID
+    func reset() { context.primaryTabID = context.tabs.first { $0.workspaceID == workspace && !$0.isFreshNewPage }?.id }
     for style in [ShortcutMappingMode.modern, .classic] {
       env.setMappingMode(style)
       XCTAssertEqual(env.guaranteedMappingState(page), .peek, "\(style)")
       for snapshot in [page, typingInPage] {
         let name = "\(style), typing: \(snapshot.editableFocused)"
+        reset()
         context.clearLog()
         XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: snapshot), .consume, "\(name): ⌘T")
         XCTAssertTrue(context.log.contains { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }, "\(name): a New Page")
