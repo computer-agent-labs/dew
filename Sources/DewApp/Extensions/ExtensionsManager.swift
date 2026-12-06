@@ -813,9 +813,14 @@ final class ExtensionsManager: NSView {
     /// A grid's columns in the sections' width.
     private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { ExtensionsManager.tileColumns(width: width) }
 
+    /// Side by side, the taller tile's height, which both take; stacked, nil (each its own).
+    private func rowTile(_ c: (count: Int, width: CGFloat)) -> CGFloat? {
+      c.count >= 2 ? sections.map { $0.tile.height(width: c.width) }.max() : nil
+    }
+
     func height(width: CGFloat) -> CGFloat {
       let c = columns(width)
-      let heights = sections.map { $0.height(tileWidth: c.width) }
+      let heights = sections.map { $0.height(tileWidth: c.width, rowTile: rowTile(c)) }
       if c.count >= 2 { return heights.max() ?? 0 }
       return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * ExtensionsManager.sectionGap
     }
@@ -824,11 +829,16 @@ final class ExtensionsManager: NSView {
       super.layout()
       let c = columns(bounds.width)
       // Side by side, one row: the two tiles' icons at one top (`rowTextHeight`); stacked, each its own.
+      // Both tiles one height too, so their content centres alike.
       let tallest = c.count >= 2 ? sections.map { $0.tile.drawnTextHeight(width: c.width) }.max() : nil
-      for section in sections { section.tile.rowTextHeight = tallest }
+      let row = rowTile(c)
+      for section in sections {
+        section.tile.rowTextHeight = tallest
+        section.rowTileHeight = row
+      }
       var y: CGFloat = 0
       for (column, section) in sections.enumerated() {
-        let h = section.height(tileWidth: c.width)
+        let h = section.height(tileWidth: c.width, rowTile: row)
         // Column 2's title runs over to the left so it never meets column 1's, which runs right into the gap.
         section.titleRunsLeft = c.count >= 2 && column > 0
         if c.count >= 2 {
@@ -850,6 +860,8 @@ final class ExtensionsManager: NSView {
     let tile: ExtensionManagerTile
     /// Set by `DefaultsRow` from the section's column.
     var titleRunsLeft = false { didSet { if titleRunsLeft != oldValue { needsLayout = true } } }
+    /// Set by `DefaultsRow` side by side: the row's taller tile's height, which this tile takes too; nil, its own.
+    var rowTileHeight: CGFloat? { didSet { if rowTileHeight != oldValue { needsLayout = true } } }
     var hover: ((Bool) -> Void)?
     private var tracking: NSTrackingArea?
 
@@ -866,7 +878,9 @@ final class ExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    func height(tileWidth: CGFloat) -> CGFloat { title.height + ExtensionsManager.titleGap + tile.height(width: tileWidth) }
+    func height(tileWidth: CGFloat, rowTile: CGFloat? = nil) -> CGFloat {
+      title.height + ExtensionsManager.titleGap + max(tile.height(width: tileWidth), rowTile ?? 0)
+    }
 
     override func layout() {
       super.layout()
@@ -874,7 +888,8 @@ final class ExtensionsManager: NSView {
       let natural = title.naturalWidth
       let tw = max(w, natural)
       title.frame = CGRect(x: titleRunsLeft && natural > w ? w - natural : 0, y: 0, width: tw, height: title.height)
-      tile.frame = CGRect(x: 0, y: title.height + ExtensionsManager.titleGap, width: w, height: tile.height(width: w))
+      tile.frame = CGRect(x: 0, y: title.height + ExtensionsManager.titleGap, width: w,
+                          height: max(tile.height(width: w), rowTileHeight ?? 0))
     }
 
     override func updateTrackingAreas() {
