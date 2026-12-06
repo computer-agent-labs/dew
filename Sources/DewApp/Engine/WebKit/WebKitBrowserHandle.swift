@@ -19,19 +19,21 @@ import WebKit
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
 /// so the paint check could never see one).
 @MainActor
-final class WebKitBrowserHandle: NSObject, BrowserHandle {
+final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   let id: BrowserID
   let profile: ProfileKind
   let view: NSView
   weak var delegate: (any BrowserHandleDelegate)?
   private(set) var state = BrowserState()
   var pageEngine: PageEngine { .webkit }
-  /// DevTools calls only (`WebKitDevTools`).
+  /// DevTools calls (`WebKitDevTools`) and other-site frames' content (`WebKitPageContent`).
   var capabilities: PageCapabilities {
     // A page made for an opener is never freed in place (`hasOpener`): it says so.
-    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: true,
+    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: true, hasDevTools: true,
                      runsExtensions: false)
   }
+  /// The page's frames, for `dew snapshot`'s other-site frames (`annotatedPage`).
+  private var pageContentReader: WebKitPageContent?
   /// The DevTools protocol calls Dew makes, answered here (`devToolsMethod`, `observeDevToolsEvents`).
   private(set) lazy var devTools = WebKitDevTools(page: self)
 
@@ -135,8 +137,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
-    // Its frames say they're there from the first document on (`WebKitDevTools.frames`).
+    // Its frames say they're there from the first document on (`WebKitDevTools.frames`); the page content reads them.
     devTools.prepare()
+    pageContentReader = WebKitPageContent(webView: webView, devTools: devTools)
     observe()
   }
 
@@ -550,6 +553,13 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     devTools.observe(handler)
   }
 
+  /// `dew snapshot`'s other-site frames (`WebKitPageContent`).
+  func annotatedPage(all: Bool) async throws -> AnnotatedPage {
+    guard let pageContentReader, !closed else { throw PageContentUnavailable() }
+    return try await pageContentReader.annotatedPage(all: all)
+  }
+
+
   // MARK: Web Inspector
 
   /// WebKit's own Web Inspector for the page (Show inspector, Show console), through WebKit's private `_inspector`, as
@@ -638,6 +648,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
     devTools.close()
+    pageContentReader = nil
     let controller = webView.configuration.userContentController
     controller.removeAllScriptMessageHandlers()
     for dialog in dialogs {

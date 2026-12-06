@@ -874,11 +874,24 @@ extension DewCommands {
   func fillingEngineFrames(_ snapshot: DewSnapshot, _ pageID: UUID, _ browser: any BrowserHandle) async -> DewSnapshot {
     guard !Self.engineFramesOff, snapshot.items.contains(where: { $0.kind == .frame && $0.seenInto == false }),
           let scheme = URL(string: snapshot.url)?.scheme?.lowercased(), scheme == "https" || scheme == "http",
-          (try? app.runtime.engine.canReadPageContent) == true, browser.capabilities.canReadPageContent else { return snapshot }
+          browser.capabilities.canReadPageContent,
+          browser is any AnnotatedPageReading || (try? app.runtime.engine.canReadPageContent) == true else { return snapshot }
     if let quiet = engineFramesQuietUntil[pageID], quiet.until > Date(), quiet.document == snapshot.document {
       return snapshot.sayingEngineDidntAnswer()
     }
     let began = Date()
+    // A WebKit page reads its frames itself (`AnnotatedPageReading`); a Chromium page's engine gives its page model.
+    if let reader = browser as? any AnnotatedPageReading {
+      guard let read = await within(Self.engineFramesWait, { try await reader.annotatedPage(all: snapshot.all) }) else {
+        engineFramesQuietUntil[pageID] = (Date().addingTimeInterval(Self.engineFramesQuiet), snapshot.document)
+        return snapshot.sayingEngineDidntAnswer()
+      }
+      engineFramesQuietUntil[pageID] = nil
+      let view = DewSnapshot.EngineView(devicePixelRatio: snapshot.devicePixelRatio, scrollX: snapshot.scrollX, scrollY: snapshot.scrollY)
+      var filled = snapshot.filling(DewSnapshot.engineFrames(read, all: snapshot.all, view: view))
+      filled.engineCost = ["callMs": (Date().timeIntervalSince(began) * 10_000).rounded() / 10]
+      return filled
+    }
     guard let reply = await within(Self.engineFramesWait, { try await browser.pageContent() }) else {
       engineFramesQuietUntil[pageID] = (Date().addingTimeInterval(Self.engineFramesQuiet), snapshot.document)
       return snapshot.sayingEngineDidntAnswer()

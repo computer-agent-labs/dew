@@ -12,6 +12,13 @@ public struct PageContentReply: Sendable {
   }
 }
 
+/// A page that gives its content as an `AnnotatedPage` itself (a WebKit page, which has no Chromium page model):
+/// `dew snapshot` takes it in place of decoding `BrowserHandle.pageContent()`.
+@MainActor public protocol AnnotatedPageReading {
+  /// `all`: frames outside the viewport are read too (`dew snapshot --all`).
+  func annotatedPage(all: Bool) async throws -> AnnotatedPage
+}
+
 /// The parts of Chromium's Annotated Page Content (`components/optimization_guide/proto/features/common_quality_data.proto`)
 /// that `dew snapshot` reads, decoded from the wire format by hand: field numbers are the proto's, which Chromium keeps
 /// (a field that goes is `reserved`), so a newer engine's extra fields are skipped, not misread.
@@ -34,6 +41,7 @@ public struct AnnotatedPage: Equatable, Sendable {
     public struct Option: Equatable, Sendable {
       public var text = ""
       public var selected = false
+      public init() {}
     }
     public var name = ""
     /// Nil when Chromium left it out (a password, a one-time code) or the control has none.

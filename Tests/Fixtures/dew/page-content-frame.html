@@ -5,10 +5,25 @@
 <form><label>Card <input value="4111 1111"></label>
 <label>Secret <input type="password" value="frame-secret"></label>
 <label>Card number <input autocomplete="cc-number" value="5555 4444 3333 1111"></label>
+<label>New PIN <input type="password"></label>
 <button type="button" onclick="parent.postMessage('paid', '*')">Pay</button></form>
 <div role="button" tabindex="0">Tip</div>
 <div role="checkbox" aria-checked="true" tabindex="0">Remember card</div>
 <div role="link" tabindex="0">Terms</div>
+<!-- A control in an open shadow root (a web component's), as checkout pages use. -->
+<confirm-pay></confirm-pay>
+<script>
+customElements.define('confirm-pay', class extends HTMLElement {
+  constructor() {
+    super();
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Confirm payment';
+    button.onclick = () => parent.postMessage('paid', '*');
+    this.attachShadow({ mode: 'open' }).append(button);
+  }
+});
+</script>
 <p style="position:absolute;left:-9999px">Off this frame's page</p>
 </body>
 </html>

@@ -152,7 +152,50 @@ extension UISuites {
       ctx.expect(Date().timeIntervalSince(keyStarted) < 5, "the key didn't wait in a menu")
       ctx.expect(!menuOpen(), "still no native menu")
       ctx.expectEqual(await inFrame("document.getElementById('size').value") as? String, "s", "the key moved its choice in the frame")
+    }
 
+    s.test("dew cli: on a WebKit page, dew snapshot reads another site's frame (no secrets, roles, where to click) and a click at its point reaches it",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (_, d, _) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      let (textDew, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "WebKit frames")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/page-content.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "its id")
+      try await ctx.waitUntil("the page and its frames loaded", timeout: 10) { await dew("js", "document.readyState", "--tab", id).json as? String == "complete" }
+      try? await Task.sleep(for: .seconds(1))
+      let result = await dewArgs(["snapshot", "--tab", id])
+      try ctx.require(result.status == 0, "dew snapshot", result.stderr)
+      ctx.expect(!result.stdout.contains("frame-secret") && !result.stdout.contains("not-a-real-secret"), "no password", result.stdout)
+      ctx.expect(!result.stdout.contains("5555") && !result.stdout.contains("4111"), "nothing typed in the frame's fields", result.stdout)
+      let items = (result.json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      func control(_ name: String) -> [String: Any]? { items.first { $0["kind"] as? String == "control" && $0["name"] as? String == name } }
+      let frames = items.filter { $0["kind"] as? String == "frame" }
+      ctx.expect(frames.count == 1 && frames.first?["seenInto"] as? Bool == true, "the other site's frame is read", "\(frames)")
+      ctx.expect(control("Pay") != nil && control("Decoy button") == nil, "its content, not a hidden frame's", "\(items)")
+      ctx.expectEqual(control("Secret")?["value"] as? String, "••••", "its password is set, not shown")
+      ctx.expectEqual(control("Card number")?["value"] as? String, "••••", "and its card number")
+      let pin = try ctx.unwrap(control("New PIN"), "an empty password field")
+      ctx.expect(pin["value"] as? String != "••••", "an empty password isn't read as set", "\(pin)")
+      ctx.expect(control("Confirm payment")?["point"] != nil, "a control in an open shadow root, with where to click it", "\(items)")
+      ctx.expectEqual(control("Tip")?["role"] as? String, "button", "role=button")
+      ctx.expectEqual(control("Remember card")?["role"] as? String, "checkbox", "role=checkbox")
+      ctx.expectEqual(control("Terms")?["role"] as? String, "link", "role=link")
+      ctx.expect(!items.contains { ($0["name"] as? String ?? "").contains("Off this frame") }, "what's placed off the frame's page isn't there")
+      ctx.expect(control("Sign in")?["ref"] != nil, "the page's own controls keep their refs")
+      let point = try ctx.unwrap(control("Pay")?["point"] as? [Int], "where to click Pay")
+      let text = await textDew(["snapshot", "--tab", id]).stdout
+      ctx.expect(text.contains("button \"Pay\" at \(point[0]),\(point[1])"), "the text says where to click it", text)
+      let click = await dew("click", "\(point[0]),\(point[1])", "--tab", id)
+      ctx.expect(click.status == 0, "dew click at its point", click.stderr)
+      try await ctx.waitUntil("the click reached the frame's button", timeout: 5) {
+        await dew("js", "window.__paid || 0", "--tab", id).json as? Int == 1
+      }
     }
 
     s.test("dew cli: on a WebKit page with Dew in front, the agent's keys leave the person's field without the keyboard only until their next key, which lands there",
