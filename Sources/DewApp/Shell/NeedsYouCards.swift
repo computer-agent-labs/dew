@@ -1081,7 +1081,7 @@ final class CornerAgentBox: NSView, CornerPart {
     gaps.append(gap)
   }
 
-  private var rowHeight: CGFloat { max(main?.fittingSize.height ?? 0, 28) }
+  private var rowHeight: CGFloat { PromptCard.ActionButton.height }
 
   private func place(width: CGFloat, apply: Bool) -> CGFloat {
     var y: CGFloat = 0

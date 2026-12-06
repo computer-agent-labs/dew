@@ -246,6 +246,9 @@ final class CornerButtonRow: NSView, CornerPart {
     for spec in ordered {
       var spec = spec
       spec.shortcutEnabled = false
+      // Only the one main action wears the accent (design rule C2): a secondary one beside it takes the way out's
+      // neutral fill.
+      if spec.role == .secondaryAction { spec.role = .cancelAction }
       let view: any PromptCardButtonView = spec.more.isEmpty ? PromptCard.ActionButton(app: app, raised: true, spec: spec)
         : PromptCard.makeButton(app: app, spec: spec)
       view.showsKeys = false
