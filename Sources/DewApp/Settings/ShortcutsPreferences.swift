@@ -659,6 +659,12 @@ final class BasicButton: NSView {
     commonInit()
   }
 
+  /// A text button at the person's Text size: `size` at Default, in `weight`, following a change (`DewType.track`).
+  convenience init(title: String, size: CGFloat, weight: NSFont.Weight = .regular) {
+    self.init(title: title, font: DewType.font(size, weight: weight))
+    DewType.track(label, size, weight: weight)
+  }
+
   init(title: String, font: NSFont) {
     symbol = nil
     pointSize = font.pointSize

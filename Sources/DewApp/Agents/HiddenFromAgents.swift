@@ -95,6 +95,7 @@ enum HiddenFromAgents {
       context.setFillColor(fill.cgColor)
       context.fill(pixels)
       let text = NSAttributedString(string: placeholder, attributes: [
+        // text-size: drawn into the picture an agent gets, never shown to the person
         .font: NSFont.systemFont(ofSize: 15 * scale, weight: .medium), .foregroundColor: ink,
       ])
       let size = text.size()

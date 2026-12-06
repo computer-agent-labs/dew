@@ -164,6 +164,8 @@ final class NeedsYouColumn: NSView {
     // The column scrolled: its cards moved (their guards, the click areas). Unregistered with the column itself.
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     observation = StateObservation(value: { [weak self] in self?.signature() ?? [] }, changed: { [weak self] _ in self?.relayout() })
+    // A Text size change: a Dew Agent ask that no longer fits its card is made again as Go to it only.
+    DewType.observe(self) { [weak self] in self?.relayout() }
     relayout()
   }
 

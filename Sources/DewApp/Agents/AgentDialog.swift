@@ -356,14 +356,15 @@ final class AgentDialogCard: SizedModal {
       label.isSelectable = false
       addSubview(label)
     }
-    titleLabel.font = .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
+    DewType.track(titleLabel, inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     titleLabel.setAccessibilityRole(.staticText)
     ViewAnchors.tag(titleLabel, "contentModal.title")
-    noticeLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(noticeLabel, 13, weight: .medium)
     ViewAnchors.tag(noticeLabel, "agentDialog.notice")
-    textLabel.font = .systemFont(ofSize: inline ? SelectableText.chatFontSize : 13)
+    // Its words are runs of their own (`**bold**`): made again at each Text size (`setText`), never tracked.
+    textLabel.font = DewType.font(inline ? SelectableText.chatFontSize : 13)
     ViewAnchors.tag(textLabel, "agentDialog.text")
-    footnoteLabel.font = .systemFont(ofSize: 12)
+    DewType.track(footnoteLabel, 12)
     ViewAnchors.tag(footnoteLabel, "agentDialog.footnote")
     listWell.cornerRadius = 8
     listWell.cornerCurve = .continuous
@@ -387,10 +388,41 @@ final class AgentDialogCard: SizedModal {
       self.background = self.app.palette.background
       self.needsLayout = true
     })
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.setText(self.shownText)
+      self.agentTextSizeRelayout()
+    }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// The text `show` was given last (Markdown), for a Text size change.
+  private var shownText: String?
+
+  /// The text's runs at the person's Text size: inline, every run at the chat's 14 pt (scaled once), its weight kept.
+  private func setText(_ text: String?) {
+    shownText = text
+    if let text {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = 3
+      let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
+      let all = NSRange(location: 0, length: marked.length)
+      if inline {
+        // The chat cards' text size (`AgentAskCard.inlineTextSize`): every run at 14 pt, its weight kept (**bold** stays).
+        let size = DewType.size(SelectableText.chatFontSize)
+        marked.enumerateAttribute(.font, in: all) { value, range, _ in
+          guard let font = value as? NSFont else { return }
+          marked.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: size) ?? font, range: range)
+        }
+      }
+      marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
+      marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
+      textLabel.attributedStringValue = marked
+    }
+    textLabel.isHidden = text == nil
+  }
 
   /// A solid card that draws its own shadow (`AgentDialogCard`'s `.shadow`): the modal layer adds no panel's.
   override var drawsOwnShadow: Bool { true }
@@ -407,23 +439,7 @@ final class AgentDialogCard: SizedModal {
     setAccessibilityLabel(title)
     noticeLabel.stringValue = notice ?? ""
     noticeLabel.isHidden = notice == nil
-    if let text {
-      let paragraph = NSMutableParagraphStyle()
-      paragraph.lineSpacing = 3
-      let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
-      let all = NSRange(location: 0, length: marked.length)
-      if inline {
-        // The chat cards' text size (`AgentAskCard.inlineTextSize`): every run at 14 pt, its weight kept (**bold** stays).
-        marked.enumerateAttribute(.font, in: all) { value, range, _ in
-          guard let font = value as? NSFont else { return }
-          marked.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: SelectableText.chatFontSize) ?? font, range: range)
-        }
-      }
-      marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
-      marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
-      textLabel.attributedStringValue = marked
-    }
-    textLabel.isHidden = text == nil
+    setText(text)
     footnoteLabel.stringValue = footnote ?? ""
     footnoteLabel.isHidden = footnote == nil
     for label in listLabels { label.removeFromSuperview() }
@@ -433,7 +449,7 @@ final class AgentDialogCard: SizedModal {
     if let list {
       func add(_ words: String, size: CGFloat, grey: Bool, middle: Bool) {
         let label = Label(labelWithString: words)
-        label.font = .systemFont(ofSize: size)
+        DewType.track(label, size)
         label.textColor = grey ? .secondaryLabelColor : .labelColor
         label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
         label.maximumNumberOfLines = 1
@@ -502,7 +518,7 @@ final class AgentDialogCard: SizedModal {
   /// `.firstTextBaseline` HStack places them. The dialog's 15 pt keeps its own placement.
   private var titleLead: CGFloat {
     guard inline else { return 0 }
-    let font = titleLabel.font ?? .systemFont(ofSize: SelectableText.chatFontSize, weight: .semibold)
+    let font = titleLabel.font ?? DewType.font(SelectableText.chatFontSize, weight: .semibold)
     return max(0, (20 - 4 - font.ascender).rounded())
   }
 
@@ -585,7 +601,7 @@ final class AgentDialogCard: SizedModal {
     let th = titleRowHeight(content)
     titleLabel.textColor = .labelColor
     titleLabel.frame = CGRect(x: x + 30 - 2, y: y + titleLead, width: content - 30 + 4, height: th - titleLead)
-    let font = titleLabel.font ?? .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
+    let font = titleLabel.font ?? DewType.font(inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     let baseline = y + titleLead + 1 + font.ascender
     // Inline, the icon starts the row (the title sits `titleLead` under it); in the dialog it hangs from the title's baseline.
     let tile = CGRect(x: x, y: titleLead > 0 ? y : (baseline + 4 - 20).rounded(), width: 20, height: 20)
@@ -598,7 +614,7 @@ final class AgentDialogCard: SizedModal {
       iconLayer.frame = tile
     case .symbol(let name):
       iconTile.backgroundColor = NSColor.labelColor.opacity(0.09).cgColor(in: appearance)
-      if let glyph = SymbolImages.image(name, pointSize: 15, weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
+      if let glyph = SymbolImages.image(name, pointSize: DewType.icon(15), weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
         iconLayer.contents = glyph.image
         iconLayer.contentsScale = scale
         iconLayer.frame = Pixel.centred(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)
@@ -690,10 +706,10 @@ final class AgentDialogDecline: NSView {
     fill.cornerCurve = .continuous
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
-    label.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(label, 13, weight: .medium)
     label.stringValue = spec.title
     addSubview(label)
-    esc.font = .systemFont(ofSize: 12, weight: .medium)
+    DewType.track(esc, 12, weight: .medium)
     esc.setAccessibilityElement(false)
     esc.isHidden = !spec.triggerKeys.contains("esc")
     addSubview(esc)
@@ -791,7 +807,7 @@ final class AgentDialogDropdown: NSView {
     layer?.addSublayer(border)
     chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chevron)
-    self.title.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(self.title, 13, weight: .medium)
     self.title.stringValue = title
     addSubview(self.title)
     setAccessibilityElement(true)
@@ -816,7 +832,7 @@ final class AgentDialogDropdown: NSView {
   }
 
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image("chevron.down", pointSize: 10, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    SymbolImages.image("chevron.down", pointSize: DewType.icon(10), weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                       scale: window?.backingScaleFactor ?? 2)
   }
 
