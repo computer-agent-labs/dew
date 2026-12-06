@@ -159,10 +159,10 @@ final class TabDragPreview: NSView {
     miniFavicon.tab = tab
     miniFavicon.size = 30
     self.title.stringValue = title
-    self.title.font = .systemFont(ofSize: 13)
+    DewType.track(self.title, 13)
     self.title.lineBreakMode = .byTruncatingTail
     miniTitle.stringValue = title
-    miniTitle.font = .systemFont(ofSize: 10)
+    DewType.track(miniTitle, 10)
     miniTitle.alignment = .center
     miniTitle.maximumNumberOfLines = 2
     rowGroup.wantsLayer = true
@@ -238,14 +238,16 @@ final class TabDragPreview: NSView {
     row.clipsToBounds = false
     mini.clipsToBounds = false
     shadow(row.layer!, appearance: appearance, opacity: 0.2)
-    favicon.frame = CGRect(x: 5 + (Metrics.leftIconWidth - 15) / 2, y: (card.height - 15) / 2, width: 15, height: 15)
+    let side = RowSize.favicon
+    if favicon.size != side { favicon.size = side }
+    favicon.frame = CGRect(x: 5 + (RowSize.iconSlot - side) / 2, y: (card.height - side) / 2, width: side, height: side)
     let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? accent : nil
     if let folderIcon {
       rowFolderIcon.frame = favicon.frame
       rowFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
     }
     let ts = title.intrinsicContentSize
-    let tx = 5 + Metrics.leftIconWidth + 5 - 2
+    let tx = 5 + RowSize.iconSlot + 5 - 2
     title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, card.width - tx - 10), height: ts.height)
     LayerMotion.set(stackRow, frame: card, animation: shrink)
     stackRow.backgroundColor = background.cgColor(in: appearance)
@@ -385,7 +387,7 @@ private final class DragCountBadge: NSView {
   init() {
     super.init(frame: .zero)
     wantsLayer = true
-    label.font = .systemFont(ofSize: 14)
+    DewType.track(label, 14)
     label.alignment = .center
     addSubview(label)
   }

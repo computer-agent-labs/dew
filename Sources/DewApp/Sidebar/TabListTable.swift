@@ -842,6 +842,48 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     NotificationCenter.default.addObserver(self, selector: #selector(agentPointerChanged), name: AgentHoverPointer.didChange, object: nil)
     trackHoverInputs()
     rowFeed?.linkView = { [weak self] in self?.container }
+    DewType.observe(self) { [weak self] in self?.textSizeChanged() }
+  }
+
+  // MARK: Text size
+
+  /// A new Text size (`DewType`, Settings › Appearance): every row of both parts takes its new height at once (offscreen
+  /// ones too: `RowSize`), the stuck and sticky copies are made again at it, the Side section placed and the page in front
+  /// kept in view, all without animation, in the change's frame. The row at the top of the list stays there (as far into
+  /// it as it was); the cells, the selection and a rename in progress are the same views, laid out again.
+  private func textSizeChanged() {
+    guard let container else { return }
+    let parts = [table, sideTable].compactMap { $0 }
+    // The top row in view of each part, and how far into it the list was scrolled.
+    let anchors: [(part: NSTableView, row: Int, into: CGFloat)] = parts.compactMap { part in
+      guard let clip = part.enclosingScrollView?.contentView, clip.bounds.minY > 0 else { return nil }
+      let row = part.row(at: NSPoint(x: 0, y: clip.bounds.minY))
+      guard row >= 0 else { return nil }
+      let rect = part.rect(ofRow: row)
+      return (part, row, rect.height > 0 ? (clip.bounds.minY - rect.minY) / rect.height : 0)
+    }
+    for part in parts where part.numberOfRows > 0 {
+      Self.withoutAnimation { part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<part.numberOfRows)) }
+      // Rows whose height didn't change (Smaller keeps today's) draw their words and icons again at the new size.
+      part.enumerateAvailableRowViews { rowView, _ in Self.layOutAgain(rowView) }
+    }
+    widthRows = nil
+    container.dropCopies()
+    placeSideSection(animated: false)
+    if !followsFront {
+      for anchor in anchors where anchor.row < anchor.part.numberOfRows {
+        let rect = anchor.part.rect(ofRow: anchor.row)
+        anchor.part.scroll(NSPoint(x: 0, y: max(0, rect.minY + anchor.into * rect.height)))
+      }
+    }
+    updateStickyRow()
+    keepFrontInView()
+  }
+
+  /// `view` and everything in it lays out again (a row's few views).
+  private static func layOutAgain(_ view: NSView) {
+    view.needsLayout = true
+    for sub in view.subviews { layOutAgain(sub) }
   }
 
   func setWorkspace(_ ws: Workspace) {
@@ -1807,10 +1849,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: index == 0)
     case .pinDropArea(let taken):
       let height = TabListRowMetrics.pinDropAreaHeight(width: table.bounds.width, explains: explainsSections)
-      return taken ? height - Metrics.tabRowPitch : height
-    case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
+      return taken ? height - RowSize.pitch : height
+    case .tab, .createPage, .folder, .folderDropArea: return RowSize.pitch
     case .divider: return FolderMetrics.dividerRowHeight
-    case .newChat, .liveWall: return Metrics.tabRowPitch
+    case .newChat, .liveWall: return RowSize.pitch
     // Under a folder's card, the card's room more above it: its label as far under the card's edge
     // as Chats' is under New chat's row.
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
@@ -2025,7 +2067,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let offset = container.main.scroll.contentView.bounds.minY
     let visible = table.rows(in: table.visibleRect)
     // As far as the list can move under them: its own height.
-    let margin = Int((container.bounds.height / Metrics.tabRowPitch).rounded(.up)) + 1
+    let margin = Int((container.bounds.height / RowSize.pitch).rounded(.up)) + 1
     var tops: [SidebarRow.RowID: CGFloat] = [:]
     for i in max(0, visible.location - margin)..<min(sideStart, visible.location + visible.length + margin) {
       guard let row = row(i, in: table) else { continue }
@@ -2128,7 +2170,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard scrollsMain || isOnEmptySideLabel(y, parts: parts) else { return y }
     // Main's rows can end above its part's edge: the Side section held where it was over a slot taken out of Main
     // (`placeSideSection`). Then Main's last row is its New Page row: Main's end, no row moving.
-    return min(first.bottom, mainRowsBottom() ?? first.bottom) - Metrics.tabRowPitch / 2
+    return min(first.bottom, mainRowsBottom() ?? first.bottom) - RowSize.pitch / 2
   }
 
   /// Whether `point` (window, from the top-left) is on the label of a Side section that shows only the split screen's
@@ -2633,7 +2675,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                             width: max(0, container.main.frame.width - 2 * TabListContainerView.bleed), height: label.height)
       let xInLabel = cPt.x - lblFrame.minX
       let yInLabel = cPt.y - lblFrame.minY
-      let aboveCreateY = lblFrame.height - Metrics.tabRowPitch
+      let aboveCreateY = lblFrame.height - RowSize.pitch
       guard aboveCreateY > 0, xInLabel >= 0, xInLabel <= lblFrame.width, yInLabel >= 0, yInLabel <= aboveCreateY else {
         return (.none, false)
       }
@@ -2952,7 +2994,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard cPt.x >= lblFrame.minX, cPt.x <= lblFrame.maxX else { return nil }
     let yInLabel = cPt.y - lblFrame.minY
     let titleH: CGFloat = titleRow(in: table).map { table.rect(ofRow: $0).height } ?? 0
-    let createTop = lblFrame.height - Metrics.tabRowPitch
+    let createTop = lblFrame.height - RowSize.pitch
     guard yInLabel >= titleH, yInLabel < createTop else { return nil }
     return SidebarRow(kind: .pinDropArea(taken: false))
   }
@@ -3098,7 +3140,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The height of what sticks on `table`'s part: its anchored unit's (the line and the New Page button).
   private func stuckLabelHeight(in table: NSTableView) -> CGFloat {
     if let anchor = anchors(in: table).first { return unitHeight(of: anchor, in: table) }
-    return Metrics.tabRowPitch
+    return RowSize.pitch
   }
 
   /// The copy of a section's anchored unit (stuck on its part's top edge, or pinned on its bottom edge): its line as
@@ -3313,7 +3355,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("tabList.heightOfRow", launchTally) }
-    guard let r = self.row(row, in: tableView) else { return 40 }
+    guard let r = self.row(row, in: tableView) else { return RowSize.pitch }
     return rowHeight(r, in: tableView, at: row)
   }
 

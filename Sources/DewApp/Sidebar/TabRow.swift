@@ -553,7 +553,7 @@ final class TabRow: NSView {
     if let count { return count }
     let label = Label(labelWithString: "")
     count = label
-    label.font = .systemFont(ofSize: 12)
+    DewType.track(label, 12)
     label.textColor = .secondaryLabelColor
     label.isHidden = true
     insertControl(label)
@@ -576,7 +576,7 @@ final class TabRow: NSView {
     if let nudge { return nudge }
     let label = Label(labelWithString: "double-click to rename")
     nudge = label
-    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
+    DewType.track(label, 10)  // caption1
     label.isHidden = true
     label.wantsLayer = true
     insertControl(label)
@@ -865,7 +865,7 @@ final class TabRow: NSView {
 
   /// A button's box: 25 pt on a row; a pair's are their glyphs' own width (`PairHalfActions`' `fixedSize`).
   private func boxWidth(_ slot: Slot) -> CGFloat {
-    guard pairHalves, case .action(let kind) = slot else { return Metrics.leftIconWidth }
+    guard pairHalves, case .action(let kind) = slot else { return RowSize.iconSlot }
     let shown = self.shown
     switch kind {
     case .more: return Self.pairButtonWidth("ellipsis")
@@ -892,8 +892,8 @@ final class TabRow: NSView {
     if shown.audible || shown.muted { dew += 1 }
     if shown.sharing || shown.shareInstead { dew += 1 }
     if shown.inMiniWindow { dew += 1 }
-    let room = end - titleStart - 7 - PageRowButtons.titleRoom - CGFloat(dew) * Metrics.leftIconWidth
-    return max(0, Int((room / Metrics.leftIconWidth).rounded(.down)))
+    let room = end - titleStart - 7 - PageRowButtons.titleRoom - CGFloat(dew) * RowSize.iconSlot
+    return max(0, Int((room / RowSize.iconSlot).rounded(.down)))
   }
 
   /// The person's own that fit at the last layout (`ownFit`).
@@ -1950,9 +1950,9 @@ final class TabRow: NSView {
     laidOutDepth = depth
     let beforeDepth = depthMotion == nil ? nil : partsSnapshot((layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline })
     defer { if let beforeDepth, let depthMotion { slideParts(from: beforeDepth, motion: depthMotion, key: "dew.depth.position") } }
-    let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
-    // The pill: 2 pt inside the 40 pt row, 36 pt tall.
-    let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
+    let leading: CGFloat = subTab ? RowSize.iconSlot + Metrics.tabPadding : 0
+    // The pill: 2 pt inside the 40 pt row, 36 pt tall (taller at a bigger Text size, `RowSize`).
+    let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: RowSize.pill)
     // The fill grows with the shown page's loading ((x² + 0.3) / 1.3 of `displayedLoadProgress`), on an interactive
     // spring. (Its steps while the page loads move only the fill: `moveLoadFill`.)
     // Becoming or leaving the shown page: no spring of its own (the spring is keyed on the progress itself).
@@ -2012,11 +2012,14 @@ final class TabRow: NSView {
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it. A hub chat's comes after its chevron's slot
     // (`AgentHub.chevronShift` further in), so every chat's icon sits in one column, pages or not.
     let chevronShift = shown.hubChat == nil ? 0 : AgentHub.chevronShift
-    let slot = CGRect(x: pillRect.minX + Metrics.tabPadding + chevronShift, y: pillRect.minY, width: Metrics.leftIconWidth,
+    let slot = CGRect(x: pillRect.minX + Metrics.tabPadding + chevronShift, y: pillRect.minY, width: RowSize.iconSlot,
                       height: pillRect.height)
     layoutHubChevron(pillRect: pillRect, dragged: dragged)
     // On whole pixels, a half going down (12.5 pt goes to 13; unrounded, Core Animation drew it a pixel higher).
-    favicon.frame = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: slot.midX, y: slot.midY), scale: window?.backingScaleFactor ?? 2)
+    let faviconSide = RowSize.favicon
+    if favicon.size != faviconSide { favicon.size = faviconSide }
+    favicon.frame = Pixel.centred(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: slot.midX, y: slot.midY),
+                                  scale: window?.backingScaleFactor ?? 2)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
     var face: SlotFace?
@@ -2034,7 +2037,8 @@ final class TabRow: NSView {
     let handWas = openHandRect
     switch face {
     case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + Metrics.tabPadding, width: 15, height: slot.height - 2 * Metrics.tabPadding)
-    case .favicon?, .emoji?, .rename?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
+    case .favicon?, .emoji?, .rename?:
+      openHandRect = CGRect(x: slot.midX - faviconSide / 2, y: slot.midY - faviconSide / 2, width: faviconSide, height: faviconSide)
     default: openHandRect = nil
     }
     // The slot's face changed under a still pointer (a hover's grip, select mode, a rename): the cursor follows now, not
@@ -2125,7 +2129,8 @@ final class TabRow: NSView {
       save.frame = CGRect(x: pillRect.maxX - Metrics.tabPadding - ss.width, y: pillRect.midY - ss.height / 2, width: ss.width, height: ss.height)
       renameWidth = max(0, save.frame.minX - 5 - textX)
     }
-    updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
+    let renameHeight = DewType.height(16)
+    updateRename(frame: CGRect(x: textX, y: pillRect.midY - renameHeight / 2, width: renameWidth, height: renameHeight))
     layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title. A hub
     // chat folded: "· N pages", its open card's count (`FolderCountLabel`).
@@ -2416,7 +2421,7 @@ final class TabRow: NSView {
     // The 18 pt grid centred in the icon slot, its origin on whole pixels (at 8.5 pt every dot was drawn over two
     // pixels).
     let scale = window?.backingScaleFactor ?? 2
-    let origin = CGPoint(x: Pixel.round(Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, scale: scale),
+    let origin = CGPoint(x: Pixel.round(Metrics.tabPadding + (RowSize.iconSlot - 18) / 2, scale: scale),
                          y: Pixel.round((bounds.height - 18) / 2, scale: scale))
     let path = CGMutablePath()
     var cells = [(1, 2), (2, 2), (2, 3)]
@@ -2594,7 +2599,7 @@ final class TabRow: NSView {
       backAfter = button
       return button
     }()
-    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
+    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding, width: RowSize.iconSlot,
                           height: slot.height - 2 * Metrics.tabPadding)
     button.isEnabled = shows
     if backAfterShown != shows {
@@ -2603,7 +2608,7 @@ final class TabRow: NSView {
       LayerMotion.set(button.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
       LayerMotion.replace(button.layer!, "transform.translation.x", to: shows ? 0 : -10, animation: animation)
     }
-    return shows ? Metrics.leftIconWidth + Metrics.tabPadding : 0
+    return shows ? RowSize.iconSlot + Metrics.tabPadding : 0
   }
 
   /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the pinned
@@ -2631,7 +2636,7 @@ final class TabRow: NSView {
         folderFace = icon
         return icon
       }()
-      let side = Metrics.faviconSize + 2
+      let side = RowSize.favicon + 2
       icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: slot.midX, y: slot.midY),
                                  scale: window?.backingScaleFactor ?? 2)
       // The new folder's glyph, folder and plus, in the accent.
@@ -2665,7 +2670,8 @@ final class TabRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     var image: SymbolImages.Rendered?
     if grip {
-      image = SymbolImages.image("ellipsis", pointSize: 13, color: NSColor.labelColor.opacity(0.4), appearance: appearance, scale: scale)
+      image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), color: NSColor.labelColor.opacity(0.4), appearance: appearance,
+                                 scale: scale)
     }
     slotGlyph.isHidden = !(grip || emoji != nil)
     if grip, let image {
@@ -2682,12 +2688,13 @@ final class TabRow: NSView {
       slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
       slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)
       slotGlyph.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2))
-    } else if let emoji, let drawn = IconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: 13, size: 15, height: 15), cache: nil, offline: true,
+    } else if let emoji, let drawn = IconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: DewType.icon(13), size: RowSize.favicon, height: RowSize.favicon),
+                                                         cache: nil, offline: true,
                                                          appearance: appearance, scale: scale) {
       slotGlyph.setAffineTransform(.identity)
       drawn.apply(to: slotGlyph)
       slotGlyph.contentsScale = scale
-      slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
+      slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - RowSize.favicon / 2, dy: slot.midY - RowSize.favicon / 2)
     }
     let faceShown = selectShows || caretShows || showsBack || grip || emoji != nil || folder
     if !renaming { favicon.isHidden = faceShown }
@@ -2945,7 +2952,7 @@ final class TabRow: NSView {
     guard renameField == nil else { return }
     // The keys at once, not a turn later: a key typed in that turn ran a Dew shortcut (`RenameFocus.focusNow`).
     let focusesNow = RenameFocus.focusesNow(self)
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: !focusesNow, accent: app.palette.accent)
+    let field = SidebarNSTextField(fieldSize: 13, autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.backgroundColor = .clear
@@ -2996,14 +3003,12 @@ final class TabRow: NSView {
     SidebarRowRenderCounters.note(.title, tab.id)
     let now = TitleLook(text: text, italic: italic, loaded: loaded, isThread: shown.isThread, agentName: shown.threadAgentName)
     guard now != titleLook else { return }
-    if now.italic != titleLook?.italic {
-      title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
-    }
+    if now.italic != titleLook?.italic { DewType.track(title, 13, italic: italic) }
     let color: NSColor = loaded ? .labelColor : .secondaryLabelColor
     if now.isThread {
       // A thread's chat in Agents: its name alone, no "<Agent> · " (its icon
       // says which agent); the agent's name in its tooltip and VoiceOver label.
-      let font = title.font ?? .systemFont(ofSize: 13)
+      let font = title.font ?? DewType.font(13)
       let words = now.agentName.map { AgentHub.rowTitle(text, agentName: $0) } ?? text
       title.attributedStringValue = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: color])
     } else {
@@ -3019,6 +3024,8 @@ final class TabRow: NSView {
     var loaded: Bool
     var isThread = false
     var agentName: String?
+    /// The Text size it was set at: a thread's attributed name is made again at a new one.
+    var scale = DewType.scale
   }
 
   private var titleLook: TitleLook?

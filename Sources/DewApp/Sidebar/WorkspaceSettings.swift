@@ -99,8 +99,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     // The typed name starts as the workspace's title (didSet doesn't run in init; the parameter, as self can't be read
     // before super.init).
     workspace.liveState.typedTitle = workspace.title ?? ""
-    let titleSize = NSFont.preferredFont(forTextStyle: .title3).pointSize
-    field = SidebarNSTextField(fieldFont: .systemFont(ofSize: titleSize, weight: .medium), autoFocus: workspace.liveState.editingAttribute == .title,
+    // title3 (15 pt), at the person's Text size.
+    field = SidebarNSTextField(fieldSize: 15, weight: .medium, autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
     super.init(frame: .zero)
     wantsLayer = true
@@ -140,9 +140,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     addSubview(field)
     action.action = { [weak self] in self?.mainAction() }
     addSubview(action)
-    preferences.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
+    DewType.track(preferences, 11, weight: .medium)  // subheadline
     preferences.textColor = .secondaryLabelColor
-    for label in [profileLabel, incognitoLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
+    for label in [profileLabel, incognitoLabel] { DewType.track(label, 13, weight: .medium) }
     incognitoBox.wantsLayer = true
     incognitoBox.addSubview(incognito)
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView] { addSubview(view) }
@@ -160,6 +160,13 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       }, kind: .info),
       ToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }, kind: .info),
     ]
+    // A new Text size: the kerned name again at its new font, the popover at its new height.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.setField(self.field.stringValue)
+      self.needsLayout = true
+      self.fittingSizeChanged?()
+    }
     shown = Shown(self)
     observation = StateObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -242,7 +249,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
   override var fittingSize: NSSize {
     let iconPicker = editing == .icon
-    return NSSize(width: Self.width, height: 15 + Metrics.workspaceTitleHeight + 12 + (iconPicker ? max(settingsHeight, 220) : settingsHeight) + 15)
+    return NSSize(width: Self.width, height: 15 + RowSize.workspaceTitle + 12 + (iconPicker ? max(settingsHeight, 220) : settingsHeight) + 15)
   }
 
   /// The settings ↔ icon picker swap's curve: `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`, once
@@ -342,7 +349,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
   /// The field's text: kerned 0.1, in its font, in the label colour.
   private func setField(_ value: String) {
-    let font = field.font ?? .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium)
+    let font = field.font ?? DewType.font(15, weight: .medium)
     field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.labelColor])
   }
 
@@ -447,7 +454,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let h = Metrics.workspaceTitleHeight
+    let h = RowSize.workspaceTitle
     var y: CGFloat = 15
     // The icon button and the name. The button's colour (`.primary` at 8 % while the picker shows) is under the popover's
     // `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`: its fill eases with the swap.
@@ -572,10 +579,10 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       wantsLayer = true
       badge.cornerRadius = 8
       layer?.addSublayer(badge)
-      initial.font = NSFont(descriptor: NSFont.systemFont(ofSize: 16 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 16 * 0.55)
+      initial.font = NSFont(descriptor: DewType.font(16 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 16 * 0.55)
       initial.alignment = .center
       addSubview(initial)
-      name.font = .systemFont(ofSize: 13)
+      DewType.track(name, 13)
       addSubview(name)
       layer?.addSublayer(chevron)
       setAccessibilityRole(.popUpButton)

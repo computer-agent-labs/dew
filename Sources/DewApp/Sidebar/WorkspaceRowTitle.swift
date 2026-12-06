@@ -73,8 +73,8 @@ final class WorkspaceRowTitle: NSView {
   /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
   /// pages' names do.
   static let nameGap: CGFloat = 5
-  static let moreWidth: CGFloat = Metrics.leftIconWidth
-  static let nameFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+  static var moreWidth: CGFloat { RowSize.iconSlot }
+  static var nameFont: NSFont { DewType.font(15, weight: .semibold) }
   /// The incognito hat's picture's key, and how far down it its ink's middle sits (points).
   private var drawnHat: (appearance: NSAppearance.Name, scale: CGFloat, inkMid: CGFloat)?
 
@@ -129,6 +129,15 @@ final class WorkspaceRowTitle: NSView {
     self.app = app
     settings = WorkspaceSettingsPresenter(app: app)
     super.init(frame: .zero)
+    // A new Text size: the name, the hat, the icon and the chevron drawn again at it.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.drawnHat = nil
+      self.drawnIcon = nil
+      self.drawnChevron = nil
+      self.shownName = nil
+      self.needsLayout = true
+    }
     ToolTipLane.mark(self)  // `WorkspaceRowTitle`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
@@ -414,15 +423,15 @@ final class WorkspaceRowTitle: NSView {
       noteFocusRingMaskChanged()
     }
     switcherMark.frame = switcherFrame
-    let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
+    let column = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)
     // Incognito with an icon of its own: the hat and glasses after the icon (14 pt, primary at 80 %), 3 pt closer to the name.
     var x = column.maxX + Self.nameGap
     hat.isHidden = !(shown.isPrivate && !shown.incognitoIcon)
     // `DewImage.symbol(.incognito).font(.system(size: 14))`: the custom symbol at its 14 pt symbol size, sized by its
     // font, not squeezed into 14 pt of height (squeezed, it drew too small and the name too far left).
     var hatPlace: (rect: CGRect, inkMid: CGFloat)?
-    if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
-                                                    appearance: appearance, scale: scale) {
+    if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
+                                                    color: NSColor.labelColor.opacity(0.8), appearance: appearance, scale: scale) {
       image.apply(to: hat)
       if drawnHat?.appearance != appearance.name || drawnHat?.scale != scale {
         drawnHat = (appearance.name, scale, Self.inkMiddle(image))
@@ -454,14 +463,15 @@ final class WorkspaceRowTitle: NSView {
     // The hat's ink on the name's middle line too (design rule S6).
     if let hatPlace { hat.frame = onWindowPixels(hatPlace.rect.offsetBy(dx: 0, dy: nameMiddleY - hatPlace.inkMid)) }
     // The name's own frame (`.frame(height: Metrics.tabPillHeight)` on the `Text`): its words' width, the pill's height.
-    nameMark.frame = CGRect(x: x, y: (bounds.height - Metrics.tabPillHeight) / 2, width: min(room, ceil(words.size().width)),
-                            height: Metrics.tabPillHeight)
+    nameMark.frame = CGRect(x: x, y: (bounds.height - RowSize.pill) / 2, width: min(room, ceil(words.size().width)),
+                            height: RowSize.pill)
     // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
-    let box = Metrics.workspaceTitleIconSize
+    let box = RowSize.workspaceTitleIcon
     if let workspaceIcon = shown.icon {
       let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
-         let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+         let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil,
+                                            fontSize: RowSize.symbol(14), weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn, Self.inkMiddle(drawn))
         drawn.apply(to: icon)
@@ -492,7 +502,7 @@ final class WorkspaceRowTitle: NSView {
     let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
     if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
-       let image = SymbolImages.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
+       let image = SymbolImages.image("chevron.down", pointSize: RowSize.symbol(12), weight: .semibold, color: NSColor.labelColor.opacity(0.75),
                                      appearance: appearance, scale: scale) {
       image.apply(to: chevron)
       chevron.bounds = CGRect(origin: .zero, size: image.size)
@@ -509,7 +519,7 @@ final class WorkspaceRowTitle: NSView {
     LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron
     // The icon's slot: the favicon column, the pill's height, centred on the title.
-    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - Metrics.tabPillHeight) / 2, width: column.width, height: Metrics.tabPillHeight)
+    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - RowSize.pill) / 2, width: column.width, height: RowSize.pill)
     // The bubble: a 30 pt circle centred on the glyph's ink: across on the glyph, down on the name's middle line.
     bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: nameMiddleY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
     let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging

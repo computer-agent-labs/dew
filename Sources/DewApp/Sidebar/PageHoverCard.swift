@@ -306,18 +306,18 @@ final class PageHoverCardBody: NSView {
     tile.add(to: self)
     layer?.addSublayer(stateIcon)
     layer?.addSublayer(profileIcon)
-    title.font = .systemFont(ofSize: 13)
+    DewType.track(title, 13)
     title.textColor = .labelColor
     title.isSelectable = false
     title.maximumNumberOfLines = M.titleLines
     title.lineBreakMode = .byWordWrapping
     title.cell?.truncatesLastVisibleLine = true
     title.preferredMaxLayoutWidth = M.width - 2 * M.textInset
-    subtitle.font = .systemFont(ofSize: 11)
+    DewType.track(subtitle, 11)
     subtitle.maximumNumberOfLines = 1
     subtitle.lineBreakMode = .byTruncatingMiddle
     for label in [stateText, profileText] {
-      label.font = .systemFont(ofSize: 11)
+      DewType.track(label, 11)
       label.textColor = .secondaryLabelColor
       label.maximumNumberOfLines = 1
       label.lineBreakMode = .byTruncatingTail
@@ -352,7 +352,7 @@ final class PageHoverCardBody: NSView {
     sideTile?.hide()
     sideTitle?.isHidden = true
     sideSubtitle?.isHidden = true
-    title.font = .systemFont(ofSize: 13)
+    DewType.track(title, 13)
     title.maximumNumberOfLines = M.titleLines
     let textWidth = M.width - 2 * M.textInset
     title.preferredMaxLayoutWidth = textWidth
@@ -469,7 +469,7 @@ final class PageHoverCardBody: NSView {
     }()
     let sideSubtitle = self.sideSubtitle ?? {
       let label = Label(labelWithString: "")
-      label.font = .systemFont(ofSize: 11)
+      DewType.track(label, 11)
       label.textColor = .secondaryLabelColor
       label.maximumNumberOfLines = 1
       label.lineBreakMode = .byTruncatingMiddle
@@ -481,7 +481,7 @@ final class PageHoverCardBody: NSView {
     for (x, label, site, text, siteText) in [(M.textInset, title, subtitle, info.title, info.site),
                                              (M.textInset + column + spacing, sideTitle, sideSubtitle as Label, side.title, side.site)] {
       label.isHidden = false
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       label.maximumNumberOfLines = 2
       label.preferredMaxLayoutWidth = column
       label.stringValue = text
@@ -491,7 +491,7 @@ final class PageHoverCardBody: NSView {
       if let siteText {
         site.isHidden = false
         site.attributedStringValue = NSAttributedString(string: siteText, attributes: [
-          .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+          .font: DewType.font(11), .foregroundColor: NSColor.secondaryLabelColor,
         ])
         site.lineBreakMode = .byTruncatingMiddle
         let sh = ceil(site.intrinsicContentSize.height)
@@ -606,7 +606,7 @@ final class PageHoverCardBody: NSView {
   /// "site · when", the dot quieter than the two facts it splits (the folder peek's); nil without either.
   private static func subtitle(_ info: PageHoverCardInfo) -> NSAttributedString? {
     guard info.site != nil || info.when != nil else { return nil }
-    let font = NSFont.systemFont(ofSize: 11)
+    let font = DewType.font(11)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingMiddle
     let fact: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph]

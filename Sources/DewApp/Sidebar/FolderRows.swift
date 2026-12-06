@@ -100,6 +100,8 @@ final class FolderRow: NSView {
   private var hoveringDone = false
   private let strike = Strikethrough()
   private var shownName: String?
+  /// The Text size the name was set at (`DewType.scale`): a new one sets it again.
+  private var shownNameScale: CGFloat?
   /// A swipe preview's copy (`WorkspaceColumnPreview`, as `TabRow.drawOnly`): drawn only. It shows the folder as the list
   /// does at rest and takes no part in what the list's own row does for it: no rename field, peek or icon picker (each
   /// would take the keyboard or the key window from the real row's), no hover, pointer, tooltips, menu or UI anchors.
@@ -164,7 +166,7 @@ final class FolderRow: NSView {
     // `dewToolTipReveal(folder.displayName, font: .body.weight(.semibold), side: .trailing)`, hidden while it's closed with
     // pages (`dewToolTipsHidden`: the peek names the folder).
     nameTip = ToolTip.reveal(on: title, app: app, text: { [weak self] in self?.folder.displayName ?? "" },
-                                 font: { .systemFont(ofSize: 13, weight: .semibold) }, side: .trailing)
+                                 font: { DewType.font(13, weight: .semibold) }, side: .trailing)
     nameTip?.rowHovered = { [weak self] in self?.hovered }
     nameTip?.hiddenWhen = { [weak self] in self.map { $0.folder.isCollapsed && !FolderLayout.pages(in: $0.folder).isEmpty } ?? false }
   }
@@ -381,7 +383,7 @@ final class FolderRow: NSView {
     peek.follow()
     let shown = self.shown
     let appearance = effectiveAppearance
-    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
+    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill)
     Shapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
     // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
     let base = shown.accent
@@ -400,7 +402,7 @@ final class FolderRow: NSView {
     layoutHoldOutline(pill: pill, appearance: appearance)
     // The icon's column (a page's favicon's): 25 pt after 5 pt of padding, the inner box 5 pt in from the pill's top and
     // bottom. The icon there, the caret instead while hovered (not dragged, renaming or held on by a page).
-    let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
+    let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: RowSize.iconSlot,
                         height: pill.height - 2 * Metrics.tabPadding)
     // Its box (a page caret's 25 × 26 pt) takes the hover: primary 8 % behind it, the glyph from 85 % to full.
     caret.frame = column
@@ -413,7 +415,7 @@ final class FolderRow: NSView {
       LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
     }
     // The icon at the favicons' size + 2, centred on whole pixels (it was a pixel high).
-    let side = Metrics.faviconSize + 2
+    let side = RowSize.favicon + 2
     icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
                                    scale: window?.backingScaleFactor ?? 2)
     if let laidOutLandings, shown.landings > laidOutLandings, FolderDropIn.plays(app) {
@@ -434,11 +436,11 @@ final class FolderRow: NSView {
     // fade unanimated): the hover and the rename set their state plainly.
     let renaming = shown.renaming
     let showsActions = hovered && !renaming
-    let actionsWidth: CGFloat = 2 * Metrics.leftIconWidth
+    let actionsWidth: CGFloat = 2 * RowSize.iconSlot
     var actionsX = pill.maxX - Metrics.tabPadding - actionsWidth
     for button in [more, doneButton] {
-      button.frame = CGRect(x: actionsX, y: column.minY, width: Metrics.leftIconWidth, height: column.height)
-      actionsX += Metrics.leftIconWidth
+      button.frame = CGRect(x: actionsX, y: column.minY, width: RowSize.iconSlot, height: column.height)
+      actionsX += RowSize.iconSlot
       button.needsLayout = true
     }
     if showsActions != actionsShown {
@@ -464,9 +466,10 @@ final class FolderRow: NSView {
     let textX = column.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
-    if shown.name != shownName {
+    if shown.name != shownName || DewType.scale != shownNameScale {
       shownName = shown.name
-      title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+      shownNameScale = DewType.scale
+      title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: DewType.font(13, weight: .semibold),
                                                                                          .foregroundColor: NSColor.labelColor])
     }
     var countWidth: CGFloat = 0
@@ -615,7 +618,9 @@ final class FolderRow: NSView {
     save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == shown.rawName, accent: shown.accent, appearance: effectiveAppearance)
     let saveSize = save.fittingSize
     save.frame = CGRect(x: x + width - saveSize.width, y: midY - saveSize.height / 2, width: saveSize.width, height: saveSize.height)
-    field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
+    let fieldHeight = DewType.height(16)
+    field.frame = CGRect(x: x - 2, y: midY - fieldHeight / 2, width: max(0, width - saveSize.width - Metrics.tabPadding + 2),
+                         height: fieldHeight)
   }
 
   /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name (or what was typed when it
@@ -646,7 +651,7 @@ final class FolderRow: NSView {
     RenameFocus.session &+= 1  // a new rename session as its field is made
     // The keys at once, not a turn later: a key typed in that turn would run a Dew shortcut (`RenameFocus.focusNow`).
     let focusesNow = RenameFocus.focusesNow(self)
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: !focusesNow, accent: app.palette.accent)
+    let field = SidebarNSTextField(fieldSize: 13, weight: .semibold, autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.isBezeled = false
@@ -1155,6 +1160,7 @@ class TabActionButton: NSView {
   let drawOnly: Bool
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
+  /// Drawn at the person's Text size (`RowSize.symbol`: half the text's growth).
   var pointSize: CGFloat = 13 { didSet { if pointSize != oldValue { needsLayout = true } } }
   /// The glyph's weight: the style's bold, or the label's own (`.font(.system(size: 13, weight: .semibold))` on the title
   /// pill's extensions puzzle).
@@ -1243,8 +1249,9 @@ class TabActionButton: NSView {
   func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
     let scale = window?.backingScaleFactor ?? 2
     if let iconSpec {
-      let style = IconGlyph.Style(color: NSColor.labelColor.opacity(0.6), fontSize: pointSize, weight: weight, size: pointSize + 3,
-                                  height: pointSize + 3)
+      let points = RowSize.symbol(pointSize)
+      let style = IconGlyph.Style(color: NSColor.labelColor.opacity(0.6), fontSize: points, weight: weight, size: points + 3,
+                                  height: points + 3)
       if let drawn = IconGlyph.draw(iconSpec, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
@@ -1256,7 +1263,7 @@ class TabActionButton: NSView {
       LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
       return
     }
-    if let image = SymbolImages.image(shownSymbol, pointSize: pointSize, weight: weight, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+    if let image = SymbolImages.image(shownSymbol, pointSize: RowSize.symbol(pointSize), weight: weight, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -1414,7 +1421,7 @@ final class RenameButton: NSView {
     wantsLayer = true
     layer?.cornerRadius = 5
     layer?.cornerCurve = .continuous
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(label, 13, weight: .semibold)
     addSubview(label)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -1428,7 +1435,7 @@ final class RenameButton: NSView {
   /// Its words' width rounded up to the next whole point (the label's own intrinsic width made "Cancel" a point
   /// wider, measured 20 Nov).
   private var wordsWidth: CGFloat {
-    ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: 13, weight: .semibold)]).width)
+    ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? DewType.font(13, weight: .semibold)]).width)
   }
 
   override var fittingSize: NSSize {

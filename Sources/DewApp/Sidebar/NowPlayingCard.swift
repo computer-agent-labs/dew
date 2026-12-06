@@ -521,10 +521,10 @@ final class NowPlayingCard: NSView {
       favicon.tab = tab
       favicon.size = NowPlayingCard.iconSize
       favicon.cornerRadius = 3.5
-      caption.font = .systemFont(ofSize: 11)
+      DewType.track(caption, 11)
       caption.lineBreakMode = .byTruncatingTail
       caption.maximumNumberOfLines = 1
-      title.font = .systemFont(ofSize: 12, weight: .medium)
+      DewType.track(title, 12, weight: .medium)
       title.lineBreakMode = .byTruncatingTail
       title.maximumNumberOfLines = 1
       clip.wantsLayer = true

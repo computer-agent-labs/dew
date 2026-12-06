@@ -602,7 +602,7 @@ final class Favorites: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      label.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(label, 13, weight: .medium)
       label.lineBreakMode = .byTruncatingTail
       addSubview(label)
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]

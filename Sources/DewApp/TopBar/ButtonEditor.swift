@@ -356,11 +356,11 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     surface.shadowRadius = 12
     border.fillColor = nil
     border.lineWidth = 0.5
-    heading.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(heading, 13, weight: .medium)
     heading.lineBreakMode = .byWordWrapping
     heading.maximumNumberOfLines = 0
     heading.cell?.wraps = true
-    whenNeededLabel.font = .systemFont(ofSize: 11)
+    DewType.track(whenNeededLabel, 11)
     whenNeededLabel.textColor = .secondaryLabelColor
     for button in [reset, done] { button.showsKeys = false }
     parts.wantsLayer = true
@@ -371,7 +371,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     search.placeholderString = "Add a command"
     search.bezelStyle = .roundedBezel
     search.isBezeled = true
-    search.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(search, NSFont.systemFontSize)
     search.delegate = self
     search.focusChanged = { [weak app] focused in app?.buttonEditing.searchHasKeyboard = focused }
     AccessibilityFixes.setIdentifier("buttonEditor.search", on: search)
@@ -809,12 +809,12 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       wantsLayer = true
       layer?.addSublayer(fill)
       layer?.addSublayer(iconLayer)
-      title.font = .systemFont(ofSize: 12, weight: .medium)
+      DewType.track(title, 12, weight: .medium)
       title.lineBreakMode = .byTruncatingTail
       addSubview(title)
       for i in 0..<count {
         let line = Label(labelWithString: "")
-        line.font = .systemFont(ofSize: 10)
+        DewType.track(line, 10)
         line.textColor = i == 0 ? .secondaryLabelColor : .tertiaryLabelColor
         line.lineBreakMode = .byTruncatingTail
         addSubview(line)
@@ -1063,9 +1063,9 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      label.font = .systemFont(ofSize: 11)
+      DewType.track(label, 11)
       label.textColor = .secondaryLabelColor
-      empty.font = .systemFont(ofSize: 11)
+      DewType.track(empty, 11)
       empty.textColor = .secondaryLabelColor
       empty.alignment = .center
       emptyHost.wantsLayer = true
@@ -1202,7 +1202,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       wantsLayer = true
       layer?.addSublayer(fill)
       layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       // `.foregroundStyle(.primary.opacity(0.8))`: the primary's own alpha times 0.8, in the chip's light or dark.
       label.textColor = NSColor.labelColor.opacity(0.8)
       label.setAccessibilityElement(false)

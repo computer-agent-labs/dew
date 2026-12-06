@@ -537,7 +537,7 @@ final class DragController {
   private func notePickUp(inList: Bool) {
     let y = NSApp.currentEvent.flatMap(topLeftPoint)?.y
     pickUpRetrackScheduled = false
-    pickUpBand = y.map { ($0 - Metrics.tabRowPitch / 2)...($0 + Metrics.tabRowPitch / 2) }
+    pickUpBand = y.map { ($0 - RowSize.pitch / 2)...($0 + RowSize.pitch / 2) }
     pinArmsAbove = inList ? y.map { $0 - Self.pinRise } : nil
   }
 

@@ -61,8 +61,8 @@ final class ArchivedWorkspaces: NSView {
     layer?.addSublayer(trayIcon)
     // Over the glass view (AppKit orders subviews' layers above layers added to the view itself).
     trayIcon.zPosition = 10
-    title.font = .boldSystemFont(ofSize: 22)
-    subtitle.font = .systemFont(ofSize: 13)
+    DewType.track(title, 22, weight: .bold)
+    DewType.track(subtitle, 13)
     subtitle.textColor = .secondaryLabelColor
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
     deleteAll.action = { [weak self] in
@@ -83,8 +83,8 @@ final class ArchivedWorkspaces: NSView {
     stripHost.wantsLayer = true
     stripHost.addSubview(scroll)
     addSubview(stripHost)
-    empty.font = .boldSystemFont(ofSize: 13)
-    emptyHint.font = .systemFont(ofSize: 13)
+    DewType.track(empty, 13, weight: .bold)
+    DewType.track(emptyHint, 13)
     emptyHint.textColor = .secondaryLabelColor
     for label in [empty, emptyHint] { label.isSelectable = false; addSubview(label) }
     outline.fillColor = nil
@@ -210,7 +210,7 @@ final class ArchivedWorkspaces: NSView {
       color = NSColor.secondaryLabelColor.opacity(0.3)
       hoveredColor = .alert
       content.layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      DewType.track(label, 13, weight: .semibold)
       content.addSubview(label)
       setAccessibilityLabel("Delete all")
     }
@@ -254,7 +254,7 @@ extension ArchivedWorkspaces {
       radius = 10
       glyph.actions = ["contents": NSNull(), "frame": NSNull()]
       content.layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(label, 13, weight: .medium)
       label.textColor = .labelColor
       label.isSelectable = false
       content.addSubview(label)
@@ -351,7 +351,7 @@ final class ArchivedWorkspaceCard: NSView {
     wantsLayer = true
     clock.actions = ["contents": NSNull(), "frame": NSNull()]
     layer?.addSublayer(clock)
-    when.font = .systemFont(ofSize: 10, weight: .medium)
+    DewType.track(when, 10, weight: .medium)
     when.textColor = NSColor.secondaryLabelColor.opacity(0.5)
     addSubview(when)
     // An incognito workspace keeps no times (`SessionStore.record(for:)`): no "archived …" for it.
@@ -441,7 +441,7 @@ final class ArchivedWorkspaceCard: NSView {
   /// The title: title 2 medium, primary at 80 %, struck through in secondary at 70 % while the trash is hovered.
   private func setTitle(struck: Bool) {
     titleStruck = struck
-    Self.setStruck(title, workspace.title, font: .systemFont(ofSize: 17, weight: .medium), color: NSColor.labelColor.opacity(0.8),
+    Self.setStruck(title, workspace.title, font: DewType.font(17, weight: .medium), color: NSColor.labelColor.opacity(0.8),
                    struck: struck, strikeColor: NSColor.secondaryLabelColor.opacity(0.7))
   }
 
@@ -697,7 +697,7 @@ final class ArchivedWorkspaceCard: NSView {
       self.color = color
       super.init(frame: .zero)
       wantsLayer = true
-      label.font = .systemFont(ofSize: 14, weight: .medium)
+      DewType.track(label, 14, weight: .medium)
       label.textColor = color
       addSubview(label)
       layer?.addSublayer(glyph)
@@ -739,7 +739,7 @@ final class ArchivedWorkspaceCard: NSView {
     }
     /// Secondary at 80 %, struck through in secondary while the trash is hovered.
     private func setTitle() {
-      ArchivedWorkspaceCard.setStruck(title, tab.rowTitle, font: .systemFont(ofSize: 13), color: NSColor.secondaryLabelColor.opacity(0.8),
+      ArchivedWorkspaceCard.setStruck(title, tab.rowTitle, font: DewType.font(13), color: NSColor.secondaryLabelColor.opacity(0.8),
                                           struck: struck, strikeColor: .secondaryLabelColor)
     }
     @available(*, unavailable)
@@ -812,7 +812,7 @@ final class ArchivedWorkspaceCard: NSView {
       for l in [empty, filled] { l.actions = ["contents": NSNull(), "frame": NSNull()]; content.layer?.addSublayer(l) }
       filled.opacity = 0
       // `.system(.body, design: .rounded)`: the inner font wins over the label's semibold 16.
-      word.font = NSFont.systemFont(ofSize: 13).rounded(weight: .regular)
+      word.font = DewType.font(13).rounded(weight: .regular)
       word.wantsLayer = true
       word.layer?.opacity = 0
       // `Text(hoveringCard ? "Revive" : "")`: the word's room grows from nothing, its letters revealed as it does (a mask that
@@ -1072,7 +1072,7 @@ final class ArchivedWorkspacePlaceholder: NSView {
 extension NSFont {
   /// The rounded design of this font at `weight` (`.system(design: .rounded)`).
   func rounded(weight: NSFont.Weight) -> NSFont {
-    let base = NSFont.systemFont(ofSize: pointSize, weight: weight)
+    let base = DewType.font(pointSize, weight: weight)
     guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
     return NSFont(descriptor: descriptor, size: pointSize) ?? base
   }

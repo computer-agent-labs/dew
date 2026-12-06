@@ -55,9 +55,9 @@ final class CrashNoteCard: NSView {
     let inner = width - 12 - 10
     let lead = Self.emojiWidth + Self.gap
     let buttonsWidth = buttons.reduce(0) { $0 + $1.fittingSize.width } + CGFloat(max(0, buttons.count - 1)) * 6
-    let detailWidth = (note.detail as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+    let detailWidth = (note.detail as NSString).size(withAttributes: [.font: DewType.font(12)]).width
     for size in [CGFloat(13), 12] {
-      let titleWidth = (note.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width
+      let titleWidth = (note.title as NSString).size(withAttributes: [.font: DewType.font(size)]).width
       if lead + titleWidth + 4 + 18 <= inner, lead + detailWidth <= inner, lead + buttonsWidth <= inner { return (size, false) }
     }
     return (12, true)
@@ -78,7 +78,7 @@ final class CrashNoteCard: NSView {
     let (size, wraps) = look(for: width)
     let inner = CGRect(x: 12, y: 10, width: max(0, width - 22), height: 0)
     let lead = inner.minX + Self.emojiWidth + Self.gap
-    let font = NSFont.systemFont(ofSize: size)
+    let font = DewType.font(size)
     title.font = font
     title.textColor = NSColor.labelColor.opacity(0.85)
     title.maximumNumberOfLines = wraps ? 2 : 1
@@ -88,7 +88,7 @@ final class CrashNoteCard: NSView {
     let ts = title.sizeThatFits(NSSize(width: titleRoom + 4, height: .greatestFiniteMagnitude))
     let rowHeight = max(ceil(ts.height), 18)
     let es = emoji.intrinsicContentSize
-    detail.font = .systemFont(ofSize: 12)
+    DewType.track(detail, 12)
     detail.textColor = .secondaryLabelColor
     detail.maximumNumberOfLines = wraps ? 2 : 1
     let detailRoom = max(0, inner.maxX - lead)
@@ -146,7 +146,7 @@ final class CrashNoteCard: NSView {
       layer?.cornerRadius = 6
       layer?.cornerCurve = .continuous
       label.stringValue = title
-      label.font = .systemFont(ofSize: 12, weight: .bold)
+      DewType.track(label, 12, weight: .bold)
       addSubview(label)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)

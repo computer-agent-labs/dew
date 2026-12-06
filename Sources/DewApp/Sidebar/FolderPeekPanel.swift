@@ -439,11 +439,11 @@ final class FolderPeekBubble: NSView {
 @MainActor
 final class FolderPeekList: NSView, NSTextFieldDelegate {
   static let width: CGFloat = 290
-  static let rowHeight: CGFloat = Metrics.tabPillHeight
+  static var rowHeight: CGFloat { RowSize.pill }
   static let rowGap: CGFloat = 4
   static let pillRadius: CGFloat = Metrics.tabRowCornerRadius
   static let cornerRadius: CGFloat = pillRadius + 6
-  static let maxListHeight: CGFloat = 8 * (rowHeight + rowGap) + 12
+  static var maxListHeight: CGFloat { 8 * (rowHeight + rowGap) + 12 }
 
   private let app: AppState
   private let item: FolderPeek.Item
@@ -475,7 +475,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 13)
+    DewType.track(field, 13)
     field.placeholderString = "Search \(item.name)"
     field.delegate = self
     AccessibilityFixes.setIdentifier("folderPeek.search", on: field)
@@ -486,7 +486,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     scroll.hasVerticalScroller = false
     scroll.documentView = content
     addSubview(scroll)
-    empty.font = .systemFont(ofSize: 12)
+    DewType.track(empty, 12)
     empty.textColor = .secondaryLabelColor
     addSubview(empty)
     setAccessibilityIdentifier("folderPeek")
@@ -679,7 +679,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       super.init(frame: .zero)
       wantsLayer = true
       addSubview(icon)
-      name.font = .systemFont(ofSize: 11, weight: .semibold)
+      DewType.track(name, 11, weight: .semibold)
       name.textColor = .secondaryLabelColor
       name.stringValue = divider.name.isEmpty ? "Divider" : divider.name
       addSubview(name)
@@ -774,7 +774,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      title.font = .systemFont(ofSize: 13)
+      DewType.track(title, 13)
       title.textColor = .labelColor
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -809,7 +809,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         let when = page.lastAccessed.map { RelativeTime.full($0) }
         let text = NSMutableAttributedString()
-        let font = NSFont.systemFont(ofSize: 11)
+        let font = DewType.font(11)
         if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
         if site != nil, when != nil {
           text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35)]))

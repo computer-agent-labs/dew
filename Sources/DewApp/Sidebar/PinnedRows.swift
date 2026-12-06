@@ -56,7 +56,7 @@ final class PinLineMark: NSView {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("lockLineMark.layout", launchTally) }
     super.layout()
-    guard let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
+    guard let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -115,7 +115,7 @@ final class PinDropHint: NSView {
     layer?.addSublayer(line.layer)
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
-    label.font = .systemFont(ofSize: 12, weight: .medium)
+    DewType.track(label, 12, weight: .medium)
     label.lineBreakMode = .byClipping
     addSubview(label)
     setAccessibilityElement(false)
@@ -154,7 +154,7 @@ final class PinDropHint: NSView {
     label.textColor = ink
     label.frame = CGRect(x: end - textWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
     var groupStart = end - textWidth
-    if let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
+    if let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -252,7 +252,7 @@ final class PinDropArea: NSView {
     layer?.addSublayer(outline.layer)
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
-    label.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(label, 13, weight: .medium)
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
     setAccessibilityElement(false)

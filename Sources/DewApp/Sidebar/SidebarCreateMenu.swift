@@ -675,9 +675,9 @@ final class SidebarCreateMenu: NSView {
       self.item = item
       self.enabled = enabled
       self.symbol = symbol
-      self.title = Self.label(title, font: .systemFont(ofSize: 13, weight: .medium), color: .labelColor)
-      subtitle = item.subtitle.map { Self.label($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
-      self.keys = keys.map { Self.label($0, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor) }
+      self.title = Self.label(title, font: DewType.font(13, weight: .medium), color: .labelColor)
+      subtitle = item.subtitle.map { Self.label($0, font: DewType.font(11), color: .secondaryLabelColor) }
+      self.keys = keys.map { Self.label($0, font: DewType.font(12, weight: .medium), color: .secondaryLabelColor) }
       super.init(frame: .zero)
       wantsLayer = true
       fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
