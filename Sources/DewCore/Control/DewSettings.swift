@@ -639,7 +639,6 @@ public enum DewSettings {
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
     if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
-    if key == "text-size", !env.context.showsTextSize { return "this version of Dew doesn't have it yet." }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
   }
@@ -652,7 +651,6 @@ public enum DewSettings {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
       || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
       || (key == "nightly-updates" && env.context.nightlyUpdatesDefaults == nil)
-      || (key == "text-size" && !env.context.showsTextSize)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

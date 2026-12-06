@@ -32,14 +32,6 @@ public enum TextSize: String, Sendable, CaseIterable, Codable {
   /// Every size Dew draws is multiplied by this (`DewType.size`).
   public var scale: CGFloat { bodySize / 13 }
 
-  /// Test copies only, until every part of Dew follows it (someone dragging it and seeing only part of the app grow
-  /// would read it as broken): the real app's id has no Text size row, `dew settings` and Dew Agent refuse it, and Dew
-  /// draws at Default whatever was saved. Off for the last migration PR.
-  public static var isOffered: Bool { !DevLaunch.isProductionIdentity }
-
-  /// The size Dew draws at: the saved one where the setting is offered, Default elsewhere.
-  public static func effective(_ saved: TextSize) -> TextSize { isOffered ? saved : .default }
-
   /// An automated run's size from launch (`DEW_E2E_TEXT_SIZE=largest`): the pixel suites shoot the whole app at a stop
   /// without a step of their own. Nil outside automated runs.
   public static var launchOverride: TextSize? {

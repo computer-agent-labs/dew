@@ -286,8 +286,6 @@ public protocol CommandContext: AnyObject {
   var showsClassicSidebar: Bool { get }
   /// Developer mode (`DeveloperMode`; defaults below: none).
   var showsDeveloperMode: Bool { get }
-  /// Appearance › "Text size" exists (`TextSize.isOffered`: test copies only until the whole app follows it).
-  var showsTextSize: Bool { get }
   /// Websites › "Sign-in prompts" exists: the engine has FedCM (Chromium patch 0055, `BrowserEngine.supportsSignInPrompts`;
   /// default below: no).
   var showsSignInPrompts: Bool { get }
@@ -589,8 +587,6 @@ public extension CommandContext {
   var showsDeveloperMode: Bool { false }
   /// No engine with FedCM here (previews, tests).
   var showsSignInPrompts: Bool { false }
-  /// Text size where Dew offers it (`TextSize.isOffered`).
-  var showsTextSize: Bool { TextSize.isOffered }
   /// Developer mode is on (`Preferences.developerMode`): the Developer menu and section show.
   var developerMode: Bool { false }
   /// The page the tools act on (the key mini-window's, else the focused pane's) runs without Dew's page scripts

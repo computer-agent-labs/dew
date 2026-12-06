@@ -909,7 +909,7 @@ extension AppState: CommandContext {
     set {
       guard newValue != preferences.textSize else { return }
       preferences.textSize = newValue
-      DewType.apply(TextSize.effective(newValue))
+      DewType.apply(newValue)
     }
   }
 

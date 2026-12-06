@@ -1033,16 +1033,14 @@ enum GeneralPreferences {
     let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
       // First, on a card of its own: it shows as the page opens (Look's picture rows would push it below the fold),
-      // and a slider sits apart from Look's pictures and Window's switches. Dew's own text only; this Mac's only; test
-      // copies only for now (`TextSize.isOffered`).
-      (ctx.showsTextSize ? [
+      // and a slider sits apart from Look's pictures and Window's switches. Dew's own text only; this Mac's only.
+      [
         Settings.Group(title: SettingsSearch.appearanceTextGroup, footer: nil, rows: [
           Settings.Row(title: "Text size", subtitle: SettingsSearch.textSizeLine,
                        control: .slider(id: "textSize", titles: sizes.map(\.title),
                                         selected: { sizes.firstIndex(of: ctx.textSize) ?? 1 },
                                         pick: { k in if sizes.indices.contains(k) { ctx.textSize = sizes[k] } })),
         ]),
-      ] : []) + [
         Settings.Group(title: "Look", footer: nil, rows: [
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
