@@ -155,15 +155,12 @@ enum Keycap {
     // and bottom): a canvas of a fractional height (`square.fill`'s is not a whole number) was squeezed into its
     // pixels, and the cap's rect fell between pixels, blurred top and bottom.
     let pixels = CGSize(width: ceil(canvas.width * scale), height: ceil(canvas.height * scale))
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = CGSize(width: pixels.width / scale, height: pixels.height / scale)
-    let below = rep.size.height - canvas.height
+    let points = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+    let below = points.height - canvas.height
     func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    appearance.performAsCurrentDrawingAppearance {
+    // In Display P3 when the cap or its ink is the brand's P3 accent (`TintBitmap`), else sRGB.
+    let drawnImage = TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: points,
+                                      inks: [background, ink], appearance: appearance) {
       guard let cg = NSGraphicsContext.current?.cgContext else { return }
       // Drawn with y up: the cap's box, centred in the canvas.
       let box = CGRect(x: margin + side, y: margin + below, width: capWidth, height: capHeight)
@@ -227,8 +224,7 @@ enum Keycap {
         cg.endTransparencyLayer()
       }
     }
-    NSGraphicsContext.restoreGraphicsState()
-    guard let image = rep.cgImage else { return nil }
+    guard let image = drawnImage else { return nil }
     let drawn = Drawn(image: image, layout: layout, margin: margin)
     cache[key] = drawn
     return drawn

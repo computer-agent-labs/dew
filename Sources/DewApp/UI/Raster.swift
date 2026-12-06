@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 
 /// Draws into a bitmap at the screen's scale, in an appearance (dynamic colours resolve to it), for a layer's contents.
 @MainActor
@@ -14,20 +15,15 @@ enum Raster {
   /// whole pixels, so a fractional size leaves a sliver clear at the top and right rather than resampling the picture,
   /// and the caller shows it at `size(size, scale:)`. `fill`: a picture (a photo, a site's icon, text in a layer sized
   /// to `size`) stretched over the whole pixels, as a layer of `size` stretches it back: filling its edge matters more
-  /// than resampling it.
-  static func draw(size: CGSize, scale: CGFloat, appearance: NSAppearance, fill: Bool = false, _ body: () -> Void) -> CGImage? {
+  /// than resampling it. `inks`: the colours it draws, so one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
+  /// (`TintBitmap`); none, sRGB.
+  static func draw(size: CGSize, scale: CGFloat, appearance: NSAppearance, fill: Bool = false, inks: [NSColor] = [],
+                   _ body: () -> Void) -> CGImage? {
     let whole = fill ? size : Self.size(size, scale: scale)
     let pixels = fill ? CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
       : CGSize(width: (whole.width * scale).rounded(), height: (whole.height * scale).rounded())
-    guard size.width > 0, size.height > 0,
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = whole
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    appearance.performAsCurrentDrawingAppearance { body() }
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.cgImage
+    guard size.width > 0, size.height > 0 else { return nil }
+    return TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: whole, inks: inks,
+                            appearance: appearance, draw: body)
   }
 }
