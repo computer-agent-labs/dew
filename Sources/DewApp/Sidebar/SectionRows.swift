@@ -35,7 +35,7 @@ final class SectionLabel: NSView {
     self.atTop = atTop
     super.init(frame: .zero)
     wantsLayer = true
-    label.font = .systemFont(ofSize: 12, weight: .semibold)
+    DewType.track(label, 12, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -169,7 +169,8 @@ final class SectionLabel: NSView {
     let motion = window == nil ? nil : changeMotion.flatMap { AnimationPolicy.app($0) }
     changeMotion = nil
     if focused || glyph.contents == nil,
-       let image = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
+       let image = SymbolImages.image(symbol, pointSize: RowSize.symbol(12), weight: .semibold, color: color, appearance: appearance,
+                                      scale: scale) {
       // Drawn again only when the image is another (SymbolImages caches by symbol, resolved colour and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
       if glyph.contents as AnyObject? !== image.image {
@@ -246,7 +247,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     chip.cornerRadius = 10
     chip.cornerCurve = .continuous
     for l in [chip, plus] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
-    label.font = .systemFont(ofSize: 13)
+    DewType.track(label, 13)
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
     addSubview(label)
@@ -305,7 +306,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
   /// a 40 pt row; it was the whole row).
   override func accessibilityFrame() -> NSRect {
     guard let window else { return super.accessibilityFrame() }
-    return window.convertToScreen(convert(CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight), to: nil))
+    return window.convertToScreen(convert(CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill), to: nil))
   }
   /// VoiceOver's press: the click's New Page.
   override func accessibilityPerformPress() -> Bool {
@@ -378,21 +379,22 @@ final class CreatePageRow: NSView, HoversUnderModal {
     // Hidden (`EmptyView()`): no button to accessibility either.
     setAccessibilityElement(!hidden)
     guard !hidden else { return }
-    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
+    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill)
     let on = hovering || shown.lit
     let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .secondaryLabelColor
     chip.frame = pill
     chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
-    if let image = SymbolImages.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,
+                                     scale: scale) {
       image.apply(to: plus)
-      // Centred on whole pixels (it was a pixel high).
-      plus.frame = Pixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY), scale: scale)
+      // Centred on whole pixels (it was a pixel high), where a page's favicon is.
+      plus.frame = Pixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }
     label.textColor = .secondaryLabelColor
     let s = label.intrinsicContentSize
-    let x = Metrics.tabContentInset + 15 + 10 - 2
+    let x = Metrics.tabContentInset + RowSize.favicon + 10 - 2
     label.frame = CGRect(x: x, y: pill.midY - s.height / 2, width: min(s.width, max(0, bounds.width - x)), height: s.height)
     // Quiet until hovered (or lit); with Classic sidebar on, gone during a drag.
     layer?.opacity = shown.classicSidebar && shown.dragging ? 0 : 1

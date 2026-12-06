@@ -61,7 +61,8 @@ struct HoverAfterMove {
 /// primary at `hoverOpacity` behind it in a 6 pt continuous corner. A click runs `action`.
 @MainActor
 final class ButtonListRow: NSView {
-  static let height: CGFloat = 30
+  /// Taller at a bigger Text size (`DewType.height`), as its name grows.
+  static var height: CGFloat { DewType.height(30) }
   var icon: IconSpec { didSet { if icon != oldValue { iconDrawnFor = nil; needsLayout = true } } }
   var title: String { didSet { if title != oldValue { label.stringValue = title; setAccessibilityLabel(title); needsLayout = true } } }
   var shortcut: [String] { didSet { if shortcut != oldValue { needsLayout = true } } }
@@ -104,7 +105,7 @@ final class ButtonListRow: NSView {
     layer?.addSublayer(fill)
     layer?.addSublayer(iconLayer)
     layer?.addSublayer(trailing)
-    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(label, 13)
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
     label.stringValue = title
@@ -179,7 +180,7 @@ final class ButtonListRow: NSView {
     // From the end: the trailing glyph, then the keys 8 pt before it.
     var end = bounds.width - 8
     if let symbol = trailingSymbol,
-       let image = SymbolImages.image(symbol, pointSize: NSFont.systemFontSize, color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
+       let image = SymbolImages.image(symbol, pointSize: DewType.icon(13), color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
       image.apply(to: trailing)

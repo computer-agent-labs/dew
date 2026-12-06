@@ -578,7 +578,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       glyph = fallback
     }
     guard case .emoji(let emoji) = SidebarGlyph.resolve(glyph) else { return 0 }
-    let width = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 15 * k, weight: .medium)]).size().width
+    let width = NSAttributedString(string: emoji, attributes: [.font: DewType.font(15 * k, weight: .medium)]).size().width
     return max(0, width - 20 * k) / 2
   }
 
@@ -687,7 +687,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   private func layoutName(after box: CGRect, in cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     name.isHidden = !shown.list
     guard shown.list else { return }
-    let font = NSFont.systemFont(ofSize: WorkspaceRowSlots.listNameSize, weight: .medium)
+    let font = DewType.font(WorkspaceRowSlots.listNameSize, weight: .medium)
     let ink = shown.grayedOut ? NSColor.secondaryLabelColor : NSColor.labelColor
     name.string = NSAttributedString(string: shown.title, attributes: [.font: font, .foregroundColor: ink.cgColor(in: appearance)])
     name.contentsScale = scale

@@ -173,7 +173,7 @@ final class TitlePill: NSView {
   var titleWordsWidth: CGFloat {
     let text = shown.title
     if let cached = titleWidthCache, cached.text == text { return cached.width }
-    let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+    let width = ceil((text as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width)
     titleWidthCache = (text, width)
     return width
   }
@@ -291,12 +291,17 @@ final class TitlePill: NSView {
     summary = AppExtras.topBar?.summaryButton(app: app, side: side)
     project = LocalProjectChip(app: app, side: side)
     super.init(frame: .zero)
+    // A new Text size: the title made and measured again at it (the row's height stays: `Metrics.topBarRowHeight`).
+    DewType.observe(self) { [weak self] in
+      self?.measuredTitle = nil
+      self?.needsLayout = true
+    }
     wantsLayer = true
     titleGroup.wantsLayer = true
     // What's in it shows only inside it: its width moves on the shell's curve, so the words are cut where it is on each
     // frame, not drawn past it over the buttons after it (`layout`'s title).
     titleGroup.layer?.masksToBounds = true
-    title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    DewType.track(title, 13, weight: .medium)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
     title.cell?.truncatesLastVisibleLine = true
@@ -1103,7 +1108,7 @@ final class TitlePill: NSView {
   /// A label's inset before and after its words (NSTextField's cell).
   static let textInset: CGFloat = 2
   /// The title's ellipsis at 13 pt medium: less room than this shows no words.
-  static let ellipsisWidth = ceil(("…" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+  static var ellipsisWidth: CGFloat { ceil(("…" as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width) }
   /// Until when (system uptime) a narrowing title keeps its wider label (`layout`).
   private var titleHeldUntil: TimeInterval = 0
 
@@ -1331,12 +1336,12 @@ final class TitlePill: NSView {
       if shownURLTitle != nil || wordsChanged || measuredTitle == nil || (threadLook == nil) != (shownThreadLook == nil) {
         shownURLTitle = nil
         shownThreadLook = threadLook
-        title.font = .systemFont(ofSize: 13, weight: .medium)
+        DewType.track(title, 13, weight: .medium)
         if let agentName = s.threadAgentName {
           // A thread's chat: "Dew Agent · " at the breadcrumb's 50 %, its words read first. The label's layer carries the
           // words' opacity, so the prefix's is taken back out of it.
           let prefix = NSColor.labelColor.opacity(min(1, (ink?.textOpacity(0.5) ?? 0.5) / max(0.01, textOpacity)))
-          title.attributedStringValue = AgentThreadTitle.attributed(s.title, agentName: agentName, font: .systemFont(ofSize: 13, weight: .medium),
+          title.attributedStringValue = AgentThreadTitle.attributed(s.title, agentName: agentName, font: DewType.font(13, weight: .medium),
                                                                         color: .labelColor, prefixColor: prefix)
         } else {
           title.stringValue = s.title
@@ -1510,7 +1515,7 @@ final class TitlePill: NSView {
       if words {
         // The label's own words, as measured (`measuredWords`): a thread not asked anything yet reads "New chat" there, not
         // its agent's name (`AgentThreadTitle.shown`); drawn from `s.title`, "Dew Agent" was cut to the width of "New chat".
-        restTitle.update(title.attributedStringValue.string, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
+        restTitle.update(title.attributedStringValue.string, size: DewType.size(13), weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
                          frame: wordsFrame, centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
                          animation: layoutMotion)
       } else {
@@ -2025,7 +2030,7 @@ final class TitlePill: NSView {
   /// here, so each part's last letter carries the kern that puts the next where it starts (measured 19 Nov: one run
   /// of text came out 3 pt narrower, its parts drifting).
   private func urlTitle(_ url: URL?, hovering: Bool, scale: CGFloat) -> (NSAttributedString, CGFloat) {
-    let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
+    let regular = DewType.font(13), medium = DewType.font(13, weight: .medium)
     func ink(_ opacity: CGFloat) -> NSColor { NSColor.labelColor.opacity(self.ink?.textOpacity(opacity) ?? opacity) }
     let out = NSMutableAttributedString()
     guard let url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -2587,7 +2592,7 @@ final class Breadcrumb: NSView {
   /// "/" as the breadcrumb draws it (15 pt medium), measured once.
   private static let slashWidth: CGFloat = {
     let label = Label(labelWithString: "/")
-    label.font = .systemFont(ofSize: 15, weight: .medium)
+    DewType.track(label, 15, weight: .medium)
     return label.intrinsicContentSize.width
   }()
 
@@ -2605,10 +2610,10 @@ final class Breadcrumb: NSView {
     layer?.masksToBounds = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
     layer?.addSublayer(icon)
-    name.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(name, 13, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
     name.maximumNumberOfLines = 1
-    slash.font = .systemFont(ofSize: 15, weight: .medium)
+    DewType.track(slash, 15, weight: .medium)
     // A button reads its texts as its name: they're no elements of their own.
     name.setAccessibilityElement(false)
     slash.setAccessibilityElement(false)
@@ -2708,7 +2713,7 @@ final class Breadcrumb: NSView {
     name.alphaValue = words ? 0 : 1
     slash.alphaValue = words ? 0 : 1
     let scale = window?.backingScaleFactor ?? 2
-    for (rest, (label, size)) in zip(restWords, [(name, CGFloat(13)), (slash, CGFloat(15))]) {
+    for (rest, (label, size)) in zip(restWords, [(name, DewType.size(13)), (slash, DewType.size(15))]) {
       rest.layer.isHidden = !words
       guard words else { continue }
       rest.update(label.stringValue, size: size, weight: .medium, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
@@ -2754,7 +2759,7 @@ final class IncognitoTag: NSView {
   private static func upward(_ y: CGFloat, scale: CGFloat) -> CGFloat { (y * scale - 0.5).rounded(.up) / scale }
 
   /// The word's own width (unrounded).
-  static let wordWidth: CGFloat = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
+  static var wordWidth: CGFloat { ("Incognito" as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width }
   static let width: CGFloat = 7 + symbolWidth + 5 + ceil(wordWidth) + 7
   private let symbol = StillLayer()
   private let label = Label(labelWithString: "Incognito")
@@ -2765,7 +2770,7 @@ final class IncognitoTag: NSView {
     layer?.cornerRadius = 5
     layer?.cornerCurve = .continuous
     layer?.addSublayer(symbol)
-    label.font = .systemFont(ofSize: Self.fontSize, weight: .semibold)
+    DewType.track(label, Self.fontSize, weight: .semibold)
     // `.accessibilityElement(children: .combine)`: the tag is one element, its word no text of its own.
     label.setAccessibilityElement(false)
     addSubview(label)
@@ -2836,7 +2841,7 @@ final class PageProfileTag: NSView {
   static let fontSize: CGFloat = 11.5
   static let dot: CGFloat = 6
   static let nameMax: CGFloat = 110
-  private static let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+  private static var font: NSFont { DewType.font(fontSize, weight: .medium) }
 
   /// The page's own profile when it shows one: the switch on, a profile other than its workspace's.
   static func shown(_ tab: BrowserTab, app: AppState) -> Shown? {

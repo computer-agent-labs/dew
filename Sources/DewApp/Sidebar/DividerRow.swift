@@ -51,6 +51,8 @@ final class DividerRow: NSView {
   private var cardColors = CardSlice.CardColors()
   private var cardWatch: StateObservation?
   private var shownName: String?
+  /// The Text size the name was set at (`DewType.scale`).
+  private var shownNameScale: CGFloat?
   /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
   private let peek = FolderPeekPresenter()
   /// Change Icon…'s picker, beside the row.
@@ -349,26 +351,26 @@ final class DividerRow: NSView {
       dropOutline.strokeColor = shown.accent.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
     // The content: 5 pt in at the sides, a page caret's 26 pt box tall.
-    let boxHeight = Metrics.tabPillHeight - 2 * Metrics.tabPadding
+    let boxHeight = RowSize.pill - 2 * Metrics.tabPadding
     let content = CGRect(x: row.minX + Metrics.tabPadding, y: row.midY - boxHeight / 2, width: max(0, row.width - 2 * Metrics.tabPadding),
                          height: boxHeight)
     // The icon in its 25 pt column.
-    let side = Metrics.faviconSize
-    icon.frame = CGRect(x: content.minX + (Metrics.leftIconWidth - side) / 2, y: content.midY - side / 2, width: side, height: side)
+    let side = RowSize.favicon
+    icon.frame = CGRect(x: content.minX + (RowSize.iconSlot - side) / 2, y: content.midY - side / 2, width: side, height: side)
     icon.show(icon: shown.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
     icon.alphaValue = dragged ? 0 : (shown.selectMode ? 0.35 : 1)
     // A page in: the icon's bounce, the row's glow (r6, the hover's place).
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: Shapes.continuous(pill, radius: Metrics.tabActionCornerRadius),
                   in: bounds, color: shown.accent, appearance: appearance)
     // The caret's box at the end, the ⋯ before it while hovered.
-    let caretBox = CGRect(x: content.maxX - Metrics.leftIconWidth, y: content.minY, width: Metrics.leftIconWidth, height: content.height)
+    let caretBox = CGRect(x: content.maxX - RowSize.iconSlot, y: content.minY, width: RowSize.iconSlot, height: content.height)
     LayerMotion.set(caret, frame: caretBox, animation: motion)
     let collapsed = shown.collapsed
     let turn = wasCollapsed == nil || wasCollapsed == collapsed ? nil : AnimationPolicy.app(.interactiveSpring())
     wasCollapsed = collapsed
     let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
     LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: turn)
-    let moreBox = caretBox.offsetBy(dx: -Metrics.leftIconWidth, dy: 0)
+    let moreBox = caretBox.offsetBy(dx: -RowSize.iconSlot, dy: 0)
     more.frame = moreBox
     fade(more, in: showsMore, was: &moreShown, hide: &moreHide, motion: motion, slide: true)
     fade(caret, in: showsCaret, was: &caretShown, hide: &caretHide, motion: motion, slide: false)
@@ -376,20 +378,22 @@ final class DividerRow: NSView {
     caret.isEnabled = showsCaret
     let trailingStart = showsMore ? moreBox.minX : showsCaret ? caretBox.minX : content.maxX
     // The name and its count, or the rename field.
-    let textX = content.minX + Metrics.leftIconWidth + Metrics.tabPadding
+    let textX = content.minX + RowSize.iconSlot + Metrics.tabPadding
     let dashesMin: CGFloat = showsMore ? 16 : 24
     let textRoom = max(0, trailingStart - Metrics.tabPadding - (dashesMin - Metrics.tabPadding) - Metrics.tabPadding - textX)
     var textEnd = textX - Metrics.tabPadding
-    updateRename(renaming, at: CGRect(x: textX, y: content.midY - 8, width: 120, height: 16))
+    let fieldHeight = DewType.height(16)
+    updateRename(renaming, at: CGRect(x: textX, y: content.midY - fieldHeight / 2, width: 120, height: fieldHeight))
     if renaming {
       title.isHidden = true
       count.isHidden = true
       textEnd = textX + 120
     } else if !shown.name.isEmpty || collapsed {
-      let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+      let font = DewType.font(11, weight: .semibold)
       title.isHidden = shown.name.isEmpty
-      if shown.name != shownName {
+      if shown.name != shownName || DewType.scale != shownNameScale {
         shownName = shown.name
+        shownNameScale = DewType.scale
         title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
       }
       let ts = title.intrinsicContentSize
@@ -488,7 +492,7 @@ final class DividerRow: NSView {
     RenameFocus.session &+= 1  // a new rename session as its field is made
     // The keys at once, not a turn later (`RenameFocus.focusNow`).
     let focusesNow = RenameFocus.focusesNow(self)
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: !focusesNow, accent: app.palette.accent)
+    let field = SidebarNSTextField(fieldSize: 12, weight: .semibold, autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.isBezeled = false

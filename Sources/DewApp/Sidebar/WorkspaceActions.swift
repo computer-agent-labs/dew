@@ -288,7 +288,7 @@ final class WorkspaceActions: NSView {
     // From the trailing edge, in the layout's order read backwards: each button 4 pt from the next, a space a broom's
     // room. Main's line (Tidy, Clear) is Clear at the edge and the broom 4 pt before it. One that would leave the line
     // under 24 pt isn't drawn, nor any left of it.
-    let lineLeast = leading + 7 + (shown.pagesAbove ? Metrics.faviconSize + 6 : 0) + 24 + 8
+    let lineLeast = leading + 7 + (shown.pagesAbove ? RowSize.favicon + 6 : 0) + 24 + 8
     var x = trailing
     var placed = Set<ObjectIdentifier>()
     var full = false
@@ -323,7 +323,7 @@ final class WorkspaceActions: NSView {
     pinMark.isHidden = !above
     var lineStart = leading + 7
     if above {
-      pinMark.frame = CGRect(x: leading + 7, y: 0, width: Metrics.faviconSize, height: height)
+      pinMark.frame = CGRect(x: leading + 7, y: 0, width: RowSize.favicon, height: height)
       lineStart = pinMark.frame.maxX + 6
     }
     let lineEnd = buttonsStart - 8
@@ -389,7 +389,7 @@ final class WorkspaceActions: NSView {
       chip.cornerCurve = .continuous
       layer?.addSublayer(chip)
       if kind == .clear {
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        DewType.track(label, 12, weight: .medium)
         // The button's name ("Clear"), no text of its own.
         label.setAccessibilityElement(false)
         addSubview(label)

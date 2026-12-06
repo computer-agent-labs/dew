@@ -57,6 +57,11 @@ final class WorkspaceTitle: NSView {
     self.app = app
     settings = WorkspaceSettingsPresenter(app: app)
     super.init(frame: .zero)
+    // A new Text size: the name, the hat and the icon drawn again at it.
+    DewType.observe(self) { [weak self] in
+      self?.shownTitle = nil
+      self?.redraw()
+    }
     ToolTipLane.mark(self)  // `WorkspaceTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
@@ -208,17 +213,17 @@ final class WorkspaceTitle: NSView {
     let scale = window?.backingScaleFactor ?? 2
     hat.isHidden = !shown.isPrivate
     hatSize = .zero
-    if shown.isPrivate, let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 14, color: NSColor.labelColor.opacity(0.8),
+    if shown.isPrivate, let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: RowSize.symbol(14), color: NSColor.labelColor.opacity(0.8),
                                                         appearance: appearance, scale: scale) {
       drawn.apply(to: hat)
       hatSize = drawn.size
     }
     // The icon (SidebarIconView: 14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4), not the
     // incognito hat a second time.
-    let box = Metrics.workspaceTitleIconSize
+    let box = RowSize.workspaceTitleIcon
     let drawn = shown.icon.flatMap { icon in
       !(shown.isPrivate && shown.incognitoIcon)
-        ? WorkspaceIconImage.draw(icon, glyph: shown.glyph, loaded: shown.loadedIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+        ? WorkspaceIconImage.draw(icon, glyph: shown.glyph, loaded: shown.loadedIcon, color: nil, fontSize: RowSize.symbol(14), weight: .regular, box: box, imageCornerRadius: 4,
                                  maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
     }
     icon.isHidden = drawn == nil
@@ -254,10 +259,10 @@ final class WorkspaceTitle: NSView {
       hatWidth = hatSize.width + 5
     }
     setTitle(shown.title)
-    let box = Metrics.workspaceTitleIconSize
+    let box = RowSize.workspaceTitleIcon
     let iconWidth: CGFloat = iconFrame == nil ? 0 : box
     let showsMore = (hovering || editing) && !shown.isAgents
-    let moreWidth: CGFloat = showsMore ? Metrics.leftIconWidth : 0
+    let moreWidth: CGFloat = showsMore ? RowSize.iconSlot : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
     let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
@@ -275,11 +280,11 @@ final class WorkspaceTitle: NSView {
     // The title's button: the hat, the name and the icon, up to the ⋯.
     titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth), height: bounds.height)
     // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
-    if let image = SymbolImages.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
+    if let image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: more)
       more.bounds = CGRect(origin: .zero, size: image.size)
-      more.position = CGPoint(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: bounds.midY)
+      more.position = CGPoint(x: bounds.width - Metrics.tabPadding - RowSize.iconSlot / 2, y: bounds.midY)
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
     }
     let motion = moreShown == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.12))
@@ -292,7 +297,7 @@ final class WorkspaceTitle: NSView {
     moreShown = showsMore
     LayerMotion.set(more, "opacity", to: showsMore ? 1 : 0, animation: motion)
     moreHost.isHidden = !showsMore
-    moreHost.frame = CGRect(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
+    moreHost.frame = CGRect(x: bounds.width - Metrics.tabPadding - RowSize.iconSlot, y: 0, width: RowSize.iconSlot, height: bounds.height)
   }
 
   /// The name, its face and colour, set only when one of them changed.
@@ -300,7 +305,7 @@ final class WorkspaceTitle: NSView {
     guard text != shownTitle else { return }
     shownTitle = text
     title.attributedStringValue = NSAttributedString(string: text, attributes: [
-      .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+      .font: DewType.font(15, weight: .semibold),
       .kern: 0.1,
       .foregroundColor: NSColor.labelColor.opacity(0.9),
     ])

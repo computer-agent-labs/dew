@@ -7,7 +7,8 @@ import CoreGraphics
 /// panel exactly as wide as the card, the badge is cut to a sliver, the stacked card disappears and the shadow only
 /// shows in the card's corners (a light box behind the rounded card).
 public enum TabDragPreviewLayout {
-  public static let rowHeight: CGFloat = Metrics.tabPillHeight
+  /// A page row's pill at the person's Text size (`DewType.height`): the card picked up is the row's own height.
+  public static var rowHeight: CGFloat { DewType.height(Metrics.tabPillHeight) }
   public static let rowCornerRadius: CGFloat = 10
   /// Stacked card behind a multi-drag row.
   public static let rowStackOffset: CGFloat = 5
@@ -41,7 +42,7 @@ public enum TabDragPreviewLayout {
   }
 
   /// The carried card's height (`carriedHeightScale` of a row).
-  public static let carriedRowHeight: CGFloat = (rowHeight * carriedHeightScale).rounded()
+  public static var carriedRowHeight: CGFloat { (rowHeight * carriedHeightScale).rounded() }
 
   /// Panel size for a row card `rowWidth` wide (the mini window and its stacked copy fit as well).
   public static func panelSize(rowWidth: CGFloat) -> CGSize {
@@ -52,7 +53,7 @@ public enum TabDragPreviewLayout {
 
   /// Distance from the panel's top edge down to the cursor: the row card's vertical midpoint (old panel origin
   /// `mouse − (w/2, h − 18)` with the card at the panel's top).
-  public static let cursorOffsetFromTop: CGFloat = rowTopInset + rowHeight / 2
+  public static var cursorOffsetFromTop: CGFloat { rowTopInset + rowHeight / 2 }
 
   /// Row card frame in panel coordinates (top-left origin), as it's picked up; the row is centred horizontally.
   public static func rowCardFrame(rowWidth: CGFloat) -> CGRect {

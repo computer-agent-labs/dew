@@ -419,7 +419,8 @@ final class UpdateReadyCard: NSView {
   private var observation: StateObservation?
   private var accentObservation: StateObservation?
   static let buttonSize: CGFloat = 24
-  static let height: CGFloat = 41
+  /// One line of words in it: taller at a bigger Text size (`DewType.height`).
+  static var height: CGFloat { DewType.height(41) }
 
   init(app: AppState) {
     self.app = app
@@ -554,14 +555,14 @@ final class UpdateReadyCard: NSView {
     let trailing = (Self.height - Self.buttonSize) / 2
     var chosen: (size: CGFloat, inset: CGFloat, scale: CGFloat) = (12, 9, 1)
     for (size, inset) in [(CGFloat(13), CGFloat(12)), (12, 9)] {
-      let words = (label.stringValue as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width
+      let words = (label.stringValue as NSString).size(withAttributes: [.font: DewType.font(size)]).width
       if inset + UpdateReadyIcon.size.width + 6 + words + 6 + Self.buttonSize + trailing <= bounds.width {
         chosen = (size, inset, 1)
         break
       }
       chosen = (12, 9, 0.8)
     }
-    label.font = .systemFont(ofSize: chosen.size)
+    DewType.track(label, chosen.size)
     // Couldn't download or check: the failure colour (design rule K27).
     label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
     let ls = label.intrinsicContentSize
@@ -572,7 +573,7 @@ final class UpdateReadyCard: NSView {
     let shrink = chosen.scale < 1 && shown < ls.width - 4 ? max(0.8, shown / (ls.width - 4)) : 1
     label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - ls.height) / 2, width: (ls.width - 4) * shrink + 4, height: ls.height)
     if shrink < 1 {
-      label.font = .systemFont(ofSize: chosen.size * shrink)
+      DewType.track(label, chosen.size * shrink)
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }

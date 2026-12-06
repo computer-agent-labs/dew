@@ -510,8 +510,9 @@ final class SidebarCreateMenu: NSView {
   }
 
   /// Wide enough for "New Incognito Workspace" with its shortcut.
-  static let width: CGFloat = 300
-  static let rowHeight: CGFloat = 32
+  /// Wider as its words grow with the person's Text size (`DewType`): its words take about 200 of the 300 pt.
+  static var width: CGFloat { max(300, (300 + 200 * (DewType.scale - 1)).rounded()) }
+  static var rowHeight: CGFloat { DewType.height(32) }
   /// The sidebar's pill corners, less the 6 pt the rows sit in from the popover's edge.
   static let rowRadius: CGFloat = Metrics.tabRowCornerRadius - 2
   /// The rows' 6 pt inset, the 2 pt between children, a hairline's 4 pt above and below it.
@@ -675,9 +676,9 @@ final class SidebarCreateMenu: NSView {
       self.item = item
       self.enabled = enabled
       self.symbol = symbol
-      self.title = Self.label(title, font: .systemFont(ofSize: 13, weight: .medium), color: .labelColor)
-      subtitle = item.subtitle.map { Self.label($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
-      self.keys = keys.map { Self.label($0, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor) }
+      self.title = Self.label(title, font: DewType.font(13, weight: .medium), color: .labelColor)
+      subtitle = item.subtitle.map { Self.label($0, font: DewType.font(11), color: .secondaryLabelColor) }
+      self.keys = keys.map { Self.label($0, font: DewType.font(12, weight: .medium), color: .secondaryLabelColor) }
       super.init(frame: .zero)
       wantsLayer = true
       fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -725,14 +726,16 @@ final class SidebarCreateMenu: NSView {
       fill.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
       LayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
-      let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
+      let iconSide = DewType.icon(20)
+      let iconBox = CGRect(x: 8, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
       // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
-      if let chosen, let drawn = IconGlyph.draw(chosen, .init(color: .labelColor, fontSize: 15, size: 0, height: 0), cache: nil, offline: true,
+      if let chosen, let drawn = IconGlyph.draw(chosen, .init(color: .labelColor, fontSize: DewType.icon(15), size: 0, height: 0), cache: nil, offline: true,
                                                 appearance: appearance, scale: scale) {
         drawn.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
-      } else if let image = SymbolImages.image(symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+      } else if let image = SymbolImages.image(symbol, pointSize: DewType.icon(15), weight: .regular, color: .labelColor, appearance: appearance,
+                                                scale: scale) {
         image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)

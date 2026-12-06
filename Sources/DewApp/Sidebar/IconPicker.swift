@@ -90,7 +90,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       tabButtons.append(button)
     }
     defaultButton.isBordered = false
-    defaultButton.attributedTitle = NSAttributedString(string: "Default", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
+    defaultButton.attributedTitle = NSAttributedString(string: "Default", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.secondaryLabelColor])
     defaultButton.target = self
     defaultButton.action = #selector(pickDefault)
     defaultButton.isHidden = !hasDefault
@@ -104,7 +104,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 13)
+    DewType.track(field, 13)
     field.delegate = self
     addSubview(field)
     scroll.drawsBackground = false
@@ -253,7 +253,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
         addSubview(drop)
         link.bezelStyle = .roundedBezel
         link.isBezeled = true
-        link.font = .systemFont(ofSize: 13)
+        DewType.track(link, 13)
         link.placeholderString = "Paste link to a website or image"
         link.target = self
         link.action = #selector(submitLink)
@@ -365,7 +365,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       super.init(frame: .zero)
       wantsLayer = true
       label.stringValue = title
-      label.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(label, 13, weight: .medium)
       addSubview(label)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -428,6 +428,11 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
+      // A new Text size: the headers' rows again, drawn at it.
+      DewType.observe(self) { [weak self] in
+        self?.recompute()
+        self?.needsDisplay = true
+      }
       // Over the cells only (they're drawn, not views).
       Pointer.region(self) { [weak self] point in self?.cells.contains { $0.rect.contains(point) } ?? false }
     }
@@ -457,11 +462,12 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       let pitch = Self.cell + Self.spacing
       for section in sections {
         if let title = section.title {
-          headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: 16), title))
+          let headerHeight = DewType.height(16)
+          headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: headerHeight), title))
           // The header (3 pt over and under its 11 pt line) and the grid's 1 pt before the first row: 21 pt. At 22
           // every row under a header sat 1 pt low, on macOS 26 and 27 alike (the picked cell's edge: 157 pt in
           // the reference, 158 here).
-          y += 21
+          y += 21 + headerHeight - 16
         }
         for (i, value) in section.items.enumerated() {
           let col = i % 7, row = i / 7
@@ -491,7 +497,8 @@ final class IconPicker: NSView, NSTextFieldDelegate {
         glyphLayers.append(glyph)
       }
       let scale = window?.backingScaleFactor ?? 2
-      let pointSize = NSFont.preferredFont(forTextStyle: .title2).pointSize
+      // text-size: the grid's glyphs fill its fixed 35 pt cells (title2, 17 pt); only the headers' words follow the size
+      let pointSize: CGFloat = 17
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       for (glyph, cell) in zip(glyphLayers, symbols) {
@@ -592,10 +599,10 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     override func draw(_ dirtyRect: NSRect) {
       let accent = self.accent
       let current = self.current
-      let emojiFont = NSFont.preferredFont(forTextStyle: .title1)
+      // text-size: the grid's emoji fill its fixed 35 pt cells (title1, 22 pt)
+      let emojiFont = NSFont.systemFont(ofSize: 22)
       for (rect, title) in headers where rect.intersects(dirtyRect) {
-        (title as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize,
-                                                                                      weight: .medium),
+        (title as NSString).draw(in: rect, withAttributes: [.font: DewType.font(11, weight: .medium),  // subheadline
                                                             .foregroundColor: NSColor.secondaryLabelColor])
       }
       for (k, cell) in cells.enumerated() where cell.rect.intersects(dirtyRect) {
@@ -799,7 +806,7 @@ final class IconCustomDrop: NSView {
     layer?.cornerRadius = 8
     layer?.cornerCurve = .continuous
     layer?.addSublayer(glyph)
-    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+    DewType.track(label, 12)  // callout
     label.alignment = .center
     addSubview(label)
     // Pointer action: workspace-icon-drop

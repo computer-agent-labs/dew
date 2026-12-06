@@ -128,13 +128,15 @@ extension TabRow {
   /// A pair's button's width (`PairHalfActions`: `.fixedSize(horizontal: true)` over `tabActionStyle(.icon)`, whose
   /// `.frame(maxWidth: 25)` caps it, so each button is its glyph's own width: 13 pt bold, unrotated).
   static func pairButtonWidth(_ symbol: String) -> CGFloat {
-    if let known = pairButtonWidths[symbol] { return known }
-    let width = SymbolImages.image(symbol, pointSize: 13, weight: .bold, color: .labelColor, appearance: NSAppearance(named: .aqua)!,
-                                  scale: 2)?.size.width ?? Metrics.leftIconWidth
-    let capped = min(Metrics.leftIconWidth, width + (pairButtonMeasured[symbol] ?? 0))
-    pairButtonWidths[symbol] = capped
+    let key = "\(symbol) \(DewType.scale)"
+    if let known = pairButtonWidths[key] { return known }
+    let width = SymbolImages.image(symbol, pointSize: RowSize.symbol(13), weight: .bold, color: .labelColor,
+                                   appearance: NSAppearance(named: .aqua)!, scale: 2)?.size.width ?? RowSize.iconSlot
+    let capped = min(RowSize.iconSlot, width + (pairButtonMeasured[symbol] ?? 0))
+    pairButtonWidths[key] = capped
     return capped
   }
+  /// By symbol and Text size.
   private static var pairButtonWidths: [String: CGFloat] = [:]
   /// The buttons' boxes against the symbol's own width, measured against the reference captures of one pair run (the
   /// attach-side E2E's `pair-hover-main` / `pair-hover-side`, 2x, both halves alike): ⋯'s box is wider than its glyph,
@@ -209,7 +211,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     addSubview(favicon)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
-    title.font = .systemFont(ofSize: 13)
+    // Its words are an attributed string at the person's Text size, made again when it changes (`TitleLook.scale`).
+    title.font = DewType.font(13)
     addSubview(title)
     setAccessibilityElement(!drawOnly)
     setAccessibilityRole(.button)
@@ -346,14 +349,18 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centred on whole pixels.
     let scale = window?.backingScaleFactor ?? 2
     let iconX: CGFloat = PairTile.gap / 2 + 8
-    favicon.frame = Pixel.centred(CGSize(width: Metrics.faviconSize, height: Metrics.faviconSize),
-                                      on: CGPoint(x: iconX + Metrics.faviconSize / 2, y: h / 2), scale: scale)
-    let textX = iconX + Metrics.faviconSize + Metrics.tabPadding
+    let faviconSide = RowSize.favicon
+    if favicon.size != faviconSide { favicon.size = faviconSide }
+    favicon.frame = Pixel.centred(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: iconX + faviconSide / 2, y: h / 2),
+                                  scale: scale)
+    let textX = iconX + faviconSide + Metrics.tabPadding
     // The title up to the buttons' row (`HStack(spacing: 4)`) less the spacer's 5 pt.
     let roomEnd = (renaming ? bounds.width : actionsMinX - 4) - Metrics.tabPadding
     title.isHidden = renaming
     if let renameField {
-      renameField.frame = renameField.frame(forAlignmentRect: CGRect(x: textX, y: h / 2 - 8, width: max(0, roomEnd - textX), height: 16))
+      let fieldHeight = DewType.height(16)
+      renameField.frame = renameField.frame(forAlignmentRect: CGRect(x: textX, y: h / 2 - fieldHeight / 2, width: max(0, roomEnd - textX),
+                                                                     height: fieldHeight))
     }
     let struck = hoveringDone && hovering
     let color = NSColor.labelColor.opacity(shown.shownInPanes ? 1 : 0.7)
@@ -362,7 +369,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       shownTitleLook = titleLook
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakMode = .byTruncatingTail
-      var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: color,
+      var attributes: [NSAttributedString.Key: Any] = [.font: DewType.font(13), .foregroundColor: color,
                                                        .paragraphStyle: paragraph]
       if struck {
         attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
@@ -408,6 +415,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     var text: String
     var struck: Bool
     var full: Bool
+    var scale = DewType.scale
   }
   private var shownTitleLook: TitleLook?
 
@@ -419,7 +427,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
 
   private func makeNudge() -> Label {
     let label = Label(labelWithString: "double-click to rename")
-    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
+    DewType.track(label, 10)  // caption1
     label.lineBreakMode = .byTruncatingTail
     label.wantsLayer = true
     label.isHidden = true
@@ -669,7 +677,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     }
     guard renameField == nil else { return }
     let focusesNow = RenameFocus.focusesNow(self)
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: !focusesNow, accent: app.palette.accentAlt)
+    let field = SidebarNSTextField(fieldSize: 13, autoFocus: !focusesNow, accent: app.palette.accentAlt)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.backgroundColor = .clear

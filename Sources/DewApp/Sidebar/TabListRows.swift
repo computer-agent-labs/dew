@@ -431,7 +431,7 @@ final class AnchoredCopy: NSView {
       lineView.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }
-    create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: Metrics.tabRowPitch)
+    create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: RowSize.pitch)
   }
 }
 

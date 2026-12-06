@@ -197,8 +197,6 @@ final class HintPresenter {
   func update(app: AppState, page: CGRect) {
     self.app = app
     self.page = page
-    // (One observer per presenter: observing again replaces it.)
-    DewType.observe(self) { [weak self] in self?.textSizeChanged() }
     note("update, wanted \(Self.describe(wanted))")
     watchCards()
     refreshChrome()
@@ -679,8 +677,7 @@ final class HintPresenter {
   private static func clearHeight(beside rail: CGRect, in window: NSWindow, nearest: Bool = false) -> CGFloat? {
     guard let broom = HintAnchors.visibleFrame(.tidyBroom, in: window), let height = window.contentView?.bounds.height else { return nil }
     let actions = CGRect(x: broom.minX, y: height - broom.maxY, width: broom.width, height: broom.height)
-    // text-size: the page row's pill at the size the sidebar draws it (DewType.height)
-    let titleTop = actions.minY - Sidebar.titleToActions - DewType.height(Metrics.tabPillHeight)
+    let titleTop = actions.minY - Sidebar.titleToActions - RowSize.title
     let bands = [titleTop - Sidebar.favoritesToTitle / 2 + 5.5, actions.maxY + Sidebar.actionsToFirstPage / 2]
     if nearest { return bands.min { abs($0 - rail.midY) < abs($1 - rail.midY) } }
     return bands.first { $0 >= rail.minY + 16 && $0 <= rail.maxY - 16 }
@@ -696,11 +693,10 @@ final class HintPresenter {
     guard let visible = HintAnchors.visibleFrame(id, in: window), let height = window.contentView?.bounds.height else { return nil }
     let workspaceRow = rowIsOn(in: window)
     let usual: CGFloat = switch id {
-    // text-size: the page row's pill at the size the sidebar draws it (DewType.height)
-    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton: DewType.height(Metrics.tabPillHeight)
+    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton: RowSize.pill
     case .workspaceRow: workspaceRow ? WorkspaceGridPlan.slotHeight : Metrics.workspaceTilePitch
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
-    case .practiceDoneButton: Metrics.leftIconWidth
+    case .practiceDoneButton: RowSize.iconSlot
     case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
     case .dewAgentSetupPrompt: 27
     // (Dew Agent's New chat, in its panel's header.)
@@ -757,8 +753,7 @@ final class HintPresenter {
   /// The card as it shows now, made again when what it draws or where its tip is changed.
   private func card(for content: Content, placement: HintPlacement) -> HintCardView? {
     guard let app else { return nil }
-    if let shown = hosting?.card, shown.content.drawsSame(as: content), shown.side == placement.side, shown.tip == placement.tip,
-       shown.textScale == DewType.scale {
+    if let shown = hosting?.card, shown.content.drawsSame(as: content), shown.side == placement.side, shown.tip == placement.tip {
       return shown
     }
     let actions = HintCardActions(
@@ -942,12 +937,6 @@ final class HintPresenter {
     let scheme = app.palette.resolvedColorScheme == .dark ? NSAppearance.Name.darkAqua : .aqua
     if panel.appearance?.name != scheme { panel.appearance = NSAppearance(named: scheme) }
     if panel.level != window.level { panel.level = window.level }
-  }
-
-  /// Text size changed: the card is measured, made and placed again at the new size.
-  private func textSizeChanged() {
-    measured = nil
-    replace(redraw: true)
   }
 
   /// The palette changed (the theme, the accent): the card and its drawing in the window follow it.

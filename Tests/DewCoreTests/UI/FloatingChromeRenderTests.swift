@@ -7,7 +7,22 @@ import XCTest
 final class FloatingChromeRenderTests: XCTestCase {
   private typealias L = TabDragPreviewLayout
 
+  override func tearDown() {
+    DewType.apply(.default)
+    super.tearDown()
+  }
+
+  /// At every Text size: the card picked up is a page row's pill at that size (36 pt at Default), and the panel holds it.
   func testDragPanelHoldsTheWholePreview() {
+    for stop in [TextSize.default, .largest] {
+      DewType.apply(stop)
+      XCTAssertEqual(L.rowCardFrame(rowWidth: 200).height, DewType.height(Metrics.tabPillHeight), "\(stop)")
+      if stop == .default { XCTAssertEqual(L.rowHeight, 36) } else { XCTAssertGreaterThan(L.rowHeight, 36) }
+      checkPanel()
+    }
+  }
+
+  private func checkPanel() {
     for sidebarWidth in stride(from: CGFloat(150), through: 400, by: 25) {
       let rowWidth = L.rowWidth(sidebarWidth: sidebarWidth)
       let panel = CGRect(origin: .zero, size: L.panelSize(rowWidth: rowWidth))

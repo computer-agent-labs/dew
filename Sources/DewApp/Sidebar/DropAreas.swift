@@ -133,7 +133,7 @@ final class EmptyDropArea: NSView {
     if shownText?.section != section || shownText?.quick != shown.quick || shownText?.quickKeys != shown.quickKeys || shownText?.ink != ink {
       shownText = (section, shown.quick, shown.quickKeys, ink)
       text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
+        .font: DewType.font(13, weight: .medium), .foregroundColor: ink,
         // No line-break strategy evening the lines out: a line breaks where it's full.
         .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakStrategy = []; return p }(),
       ])
@@ -279,7 +279,7 @@ final class FolderDropArea: NSView {
     if ink != shownInk {
       shownInk = ink
       text.attributedStringValue = NSAttributedString(string: "Drop pages here", attributes: [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: ink,
+        .font: DewType.font(12, weight: .medium), .foregroundColor: ink,
       ])
     }
     let ts = text.intrinsicContentSize

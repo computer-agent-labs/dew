@@ -1,7 +1,10 @@
 import AppKit
+import DewCore
 
+/// A row's rename field: its font is a recipe at the person's Text size (`DewType`), kept whatever is set on it.
 final class SidebarNSTextField: NSTextField {
-  private let fieldFont: NSFont
+  private let fieldSize: CGFloat
+  private let fieldWeight: NSFont.Weight
   private let autoFocus: Bool
   var accent: NSColor
   var focusOnDemand = false
@@ -9,12 +12,13 @@ final class SidebarNSTextField: NSTextField {
   private weak var lastWindow: NSWindow?
   private var clickAwayMonitor: Any?
 
-  init(fieldFont: NSFont, autoFocus: Bool, accent: NSColor) {
-    self.fieldFont = fieldFont
+  init(fieldSize: CGFloat, weight: NSFont.Weight = .regular, autoFocus: Bool, accent: NSColor) {
+    self.fieldSize = fieldSize
+    fieldWeight = weight
     self.autoFocus = autoFocus
     self.accent = accent
     super.init(frame: .zero)
-    super.font = fieldFont
+    DewType.track(self, fieldSize, weight: weight)
   }
 
   @available(*, unavailable)
@@ -22,7 +26,7 @@ final class SidebarNSTextField: NSTextField {
 
   override var font: NSFont? {
     get { super.font }
-    set { super.font = fieldFont }
+    set { super.font = DewType.font(fieldSize, weight: fieldWeight) }
   }
 
   override var acceptsFirstResponder: Bool {

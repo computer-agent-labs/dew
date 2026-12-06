@@ -764,7 +764,7 @@ final class WorkspaceColumnPreview: NSView {
     actions.show(shown.actions)
     for row in rows { row.removeFromSuperview() }
     rows = []
-    let built = shown.rows.prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
+    let built = shown.rows.prefix(max(1, Int(size.height / RowSize.pitch) + 1))
     actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
@@ -845,11 +845,11 @@ final class WorkspaceColumnPreview: NSView {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
     case .pinDropArea(taken: false): return TabListRowMetrics.pinDropAreaHeight(width: 0)
-    case .pinDropArea: return Metrics.tabRowPitch
-    case .tab, .folder: return Metrics.tabRowPitch + card
-    case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
+    case .pinDropArea: return RowSize.pitch
+    case .tab, .folder: return RowSize.pitch + card
+    case .createPage, .emptyDropArea, .folderDropArea: return RowSize.pitch
     case .divider: return FolderMetrics.dividerRowHeight + card
-    case .newChat, .liveWall: return Metrics.tabRowPitch
+    case .newChat, .liveWall: return RowSize.pitch
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     }
   }
@@ -867,8 +867,8 @@ final class WorkspaceColumnPreview: NSView {
       favorites.frame = CGRect(x: 0, y: y, width: width, height: h)
       y += h + Sidebar.favoritesToTitle
     }
-    title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
-    y += Metrics.tabPillHeight
+    title.frame = CGRect(x: 0, y: y, width: width, height: RowSize.title)
+    y += RowSize.title
     // With Classic sidebar on, as the column has it: 10 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
     if shown.pinnedSection {
@@ -1075,14 +1075,14 @@ final class WorkspaceColumnPreview: NSView {
       guard let workspaceIcon = ws.icon else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let box = Metrics.workspaceTitleIconSize
-      let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
+      let box = RowSize.workspaceTitleIcon
+      let column = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)
       var x = column.maxX + WorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
       var hatInkMid: CGFloat?
       // The custom symbol at its 14 pt symbol size, sized by its font (`WorkspaceRowTitle`'s hat).
-      if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
-                                                      appearance: appearance, scale: scale) {
+      if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
+                                                      color: NSColor.labelColor.opacity(0.8), appearance: appearance, scale: scale) {
         image.apply(to: hat)
         hat.frame = CGRect(x: x, y: 0, width: image.size.width, height: image.size.height)
         hatInkMid = WorkspaceRowTitle.inkMiddle(image)
@@ -1102,7 +1102,8 @@ final class WorkspaceColumnPreview: NSView {
       // The hat's and the icon's ink on the name's middle line, as the title's (design rule S6).
       let line = WorkspaceRowTitle.middleLine(of: name)
       if let hatInkMid { hat.frame.origin.y = line - hatInkMid }
-      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: RowSize.symbol(14),
+                                            weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
@@ -1186,7 +1187,7 @@ final class WorkspaceColumnPreview: NSView {
         layer?.addSublayer(l)
       }
       pin.isHidden = true
-      clear.font = .systemFont(ofSize: 12, weight: .medium)
+      DewType.track(clear, 12, weight: .medium)
       addSubview(clear)
     }
 
@@ -1234,11 +1235,12 @@ final class WorkspaceColumnPreview: NSView {
       // box 7 pt in), the line 6 pt after it.
       pin.isHidden = !info.pagesAbove
       if info.pagesAbove,
-         let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance, scale: scale) {
+         let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: appearance,
+                                       scale: scale) {
         image.apply(to: pin)
         pin.bounds = CGRect(origin: .zero, size: image.size)
-        pin.position = CGPoint(x: start + Metrics.faviconSize / 2, y: bounds.midY)
-        start += Metrics.faviconSize + 6
+        pin.position = CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY)
+        start += RowSize.favicon + 6
       }
       hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
       let line = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)

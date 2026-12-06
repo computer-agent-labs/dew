@@ -244,6 +244,12 @@ final class Sidebar: NSView {
     controller.trackPointer(in: list)
     super.init(frame: .zero)
     wantsLayer = true
+    // A new Text size: the title's and the actions row's heights, in the same frame (the list's rows: `TabListController`).
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.needsLayout = true
+      for view in [self.workspaceTitle, self.actionsRow] as [NSView] { view.needsLayout = true }
+    }
     addSubview(panelShadow)
     addSubview(panelBackground)
     addSubview(workspaceColumn)
@@ -365,7 +371,7 @@ final class Sidebar: NSView {
   /// Page button of a workspace without pages, or to its unused New Page in the button's place. From the model, so it
   /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
-    let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let toRow = titleToFirstPage - RowSize.gap / 2
     // The hub's list starts with New chat, as far from the title as an empty workspace's New Page.
     if workspace.isAgents { return toRow }
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
@@ -1255,13 +1261,13 @@ final class Sidebar: NSView {
       y += h + Self.favoritesToTitle
     } else {
       favorites.isHidden = true
-      if !row { y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2 }
+      if !row { y += (Metrics.workspaceTileSize - RowSize.title) / 2 }
     }
-    LayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight),
+    LayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: RowSize.title),
                         animation: layoutMotion)
     // On the title's own curve: the favorites coming in for a drag slide it with the list.
     if let rowTitle { LayerMotion.set(rowTitle, frame: workspaceTitle.frame, animation: layoutMotion) }
-    y += Metrics.tabPillHeight
+    y += RowSize.title
     // With the Pinned section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
     // `titleToList` from the list; with it on, as before: 10 pt to the fixed row above the list.
     let pinnedSection = shown.pinnedSection
@@ -1277,10 +1283,11 @@ final class Sidebar: NSView {
       y += shown.titleToList
     } else {
       y += Self.titleToActions
-      LayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
+      let actionsHeight = TabListRowMetrics.actionsHeight
+      LayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: actionsHeight), animation: layoutMotion)
       // `actionsToFirstPage` (8 pt) under the 22 pt row, less the first row's 2 pt above its pill (it was 4: the list sat
       // 4 pt high).
-      y += 22 + Self.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+      y += actionsHeight + Self.actionsToFirstPage - RowSize.gap / 2
     }
     let bleed = TabListContainerView.bleed
     layoutBottomRow(left: left, width: columnWidth, y: c.maxY - 8 - SidebarCornerButton.cell)

@@ -207,7 +207,7 @@ final class CountRoll {
 
   /// The count's text: "· " in primary at 45 % (35 % in light), the rest secondary; the number left clear while it rolls.
   func text(_ count: Int, words: Bool, size: CGFloat, dark: Bool) -> NSAttributedString {
-    let font = NSFont.systemFont(ofSize: size)
+    let font = DewType.font(size)
     let text = NSMutableAttributedString(string: "· ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(dark ? 0.45 : 0.35)])
     text.append(NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: roll == nil ? NSColor.secondaryLabelColor : .clear]))
     if words { text.append(NSAttributedString(string: " page\(count == 1 ? "" : "s")", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
@@ -226,7 +226,7 @@ final class CountRoll {
   /// After the label has its text and frame: the rolling numbers over its own (cleared) one.
   func place(on label: Label, size: CGFloat) {
     guard let roll else { return }
-    let font = NSFont.systemFont(ofSize: size)
+    let font = DewType.font(size)
     let x = 2 + ceil(("· " as NSString).size(withAttributes: [.font: font]).width)
     if labels.isEmpty {
       let up = roll.to > roll.from

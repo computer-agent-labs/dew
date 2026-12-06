@@ -73,7 +73,7 @@ final class TopBarButton: NSView {
     addSubview(face)
     keyFace = face
     let label = KeyLabel(labelWithString: title)
-    label.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(label, 13, weight: .medium)
     label.setAccessibilityElement(false)
     addSubview(label)
     keyLabel = label
@@ -89,7 +89,7 @@ final class TopBarButton: NSView {
   /// Its width on its key showing its glyph (`compact`) or its words, whichever it shows now (what the row fits from).
   func keyWidth(compact: Bool) -> CGFloat {
     // The words' own width, as a SwiftUI `Text` takes it (a label's intrinsic width adds its cell's few points).
-    let words = keyLabel.map { ($0.stringValue as NSString).size(withAttributes: [.font: $0.font ?? .systemFont(ofSize: 13, weight: .medium)]).width } ?? 0
+    let words = keyLabel.map { ($0.stringValue as NSString).size(withAttributes: [.font: $0.font ?? DewType.font(13, weight: .medium)]).width } ?? 0
     let inner = compact ? glyphSize.width : words
     return inner + 2 * (compact ? Metrics.dewAgentKeyGlyphInset : Metrics.dewAgentKeyWordsInset)
   }
