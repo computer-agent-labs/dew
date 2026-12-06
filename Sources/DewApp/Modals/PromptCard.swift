@@ -239,7 +239,7 @@ final class PromptCard: NSView {
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec -> any PromptCardButtonView in
       let button: any PromptCardButtonView = spec.more.isEmpty ? ActionButton(app: app, raised: !fillsWidth, spec: spec)
-        : SplitButton(app: app, spec: spec)
+        : SplitButton(app: app, spec: spec, raised: !fillsWidth)
       addSubview(button)
       return button
     }
@@ -247,7 +247,7 @@ final class PromptCard: NSView {
     if !fillsWidth, self.buttons.count >= 2 {
       let row = ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
                                         cancels: specs.prefix(self.buttons.count).map(\.isCancel))
-      cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, row + 40))
+      cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {

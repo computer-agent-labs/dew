@@ -293,15 +293,23 @@ extension UISuites {
       await click(try ctx.unwrap(button(chooser.state.cancelLabel), "its \(chooser.state.cancelLabel)"))
       ctx.expectEqual(chooser.answers, ["cancel"], "Cancel is its safe answer")
 
-      // 8. A site asking to open its files again: its three answers, the card no wider than 460.
+      // 8. A site asking to open its files again: its three answers in one row (Don't allow on the left edge, the two
+      // allows against the right), the card widened for them, no wider than 520.
       let restore = StandInFileQuestion(kind: .restore, files: (1...12).map {
         FileAccessFile(path: "/Users/e2e/Notes/Chapter \($0).md", name: "Chapter \($0).md", isDirectory: false, access: .read)
       })
       questions.present(.fileAccess(restore), for: tabID)
       try await ctx.waitUntil("the files card", timeout: 5) { button("Allow this time") != nil }
       let restoreCard = try await answerable()
-      ctx.expect(button("Allow on every visit") != nil && button("Don't allow") != nil, "every visit, this time and Don't allow")
-      ctx.expect(restoreCard.width <= 461, "no wider than 460", "\(restoreCard.width)")
+      let every = try ctx.unwrap(button("Allow on every visit"), "its Allow on every visit")
+      let once = try ctx.unwrap(button("Allow this time"), "its Allow this time")
+      let deny = try ctx.unwrap(button("Don't allow"), "its Don't allow")
+      ctx.expect(abs(every.midY - once.midY) < 1 && abs(once.midY - deny.midY) < 1, "one row, never stacked", "\(deny) \(once) \(every)")
+      ctx.expect(deny.maxX < once.minX && once.maxX < every.minX, "Don't allow, Allow this time, Allow on every visit",
+                 "\(deny) \(once) \(every)")
+      ctx.expect(deny.minX - restoreCard.minX <= 21 && restoreCard.maxX - every.maxX <= 21,
+                 "Don't allow on the left edge, every visit against the right", "\(deny) \(every) in \(restoreCard)")
+      ctx.expect(restoreCard.width <= 521, "no wider than 520", "\(restoreCard.width)")
       ctx.capture(w, "page-card-files-restore")
       await click(try ctx.unwrap(button("Don't allow"), "its Don't allow"))
       ctx.expectEqual(restore.answers, [.deny], "Don't allow answers it")

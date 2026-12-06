@@ -98,6 +98,17 @@ extension UISuites {
         try await ctx.waitUntil("its list of what the update asks for", timeout: 3) {
           E2EViewFrames.frame("extension.permissionsPrompt.list", in: w) != nil
         }
+        // Its three answers in one row, never stacked: Not now on the left edge, Remove and Allow and turn on against the
+        // right (a name too long for the row says just "Remove").
+        let allow = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Allow and turn on", in: w), "its Allow and turn on")
+        let notNow = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Not now", in: w), "its Not now")
+        let name = model.info(id)?.name ?? ""
+        let remove = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Remove \(name)", in: w)
+          ?? E2EViewFrames.frame("promptModal.button.Remove", in: w), "its Remove")
+        ctx.expect(abs(allow.midY - remove.midY) < 1 && abs(remove.midY - notNow.midY) < 1, "one row, never stacked",
+                   "\(notNow) \(remove) \(allow)")
+        ctx.expect(notNow.maxX < remove.minX && remove.maxX < allow.minX, "Not now, Remove, Allow and turn on",
+                   "\(notNow) \(remove) \(allow)")
         _ = ctx.capture(w, "needs-permissions-prompt")
       }
 

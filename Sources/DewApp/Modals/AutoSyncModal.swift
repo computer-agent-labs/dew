@@ -49,8 +49,10 @@ final class AutoSyncModal: NSView {
     tiles.padding = .zero
     tiles.columnSpacing = 8
     let grid = GridContent(grid: tiles)
+    // Nothing changed: the main answer wears Cancel's grey, but stays the main (rightmost) and Esc stays Cancel's.
     let buttons = [
-      PromptCard.Button(title: Self.mainButtonTitle(value, current: current), role: value == current ? .cancelAction : .mainAction) {
+      PromptCard.Button(title: Self.mainButtonTitle(value, current: current), role: value == current ? .cancelAction : .mainAction,
+                        shortcutEnabled: value != current) {
         sync?.setAutoSync(value, showNotification: true)
         if !value.isEmpty, env.backend?.account.isSignedIn == false {
           env.backend?.askToSignIn(for: .sync)

@@ -4,6 +4,7 @@ import DewCore
 /// The update card (Updates/WhatsNewModalView.swift's `WhatsNewModalView`, in AppKit): "Dew 0.0.96 is here!", the version
 /// it came from, and what changed, on a solid card, white in a light theme and dark in a dark one, with Dew's logo tile.
 /// Got it (⏎) closes it; Earlier updates shows the releases before it in the same card, with Done (⏎) and Back (esc).
+/// Its buttons sit as every modal's do (`ModalButtonRow`): Earlier updates  Got it, Back  Done, against the right.
 /// What it holds is `WhatsNewCard` (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). It opens with what the person
 /// reported that the update fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from their
 /// reports (looked at again as it shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area is one
@@ -125,6 +126,8 @@ enum WhatsNew {
     private let latest = Notes()
     private let earlier = Notes()
     private var buttons: [UpdateButton] = []
+    /// Each button's part in the modals' row (`ModalButtonRow`): Got it and Done the main, Back the Cancel (esc).
+    private var buttonRoles: [ActionButtonRole] = []
 
     init(app: AppState, card: WhatsNewCard, reports: ReportsStore?, dismiss: @escaping () -> Void) {
       self.app = app
@@ -258,14 +261,15 @@ enum WhatsNew {
       if showingEarlier {
         buttons = [UpdateButton(title: "Done", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss),
                    UpdateButton(title: "Back", hint: "esc", fill: inks.secondaryFill, ink: inks.secondaryLabel, hintInk: inks.secondaryHint,
-                                action: { [weak self] in self?.show(earlier: false) })]
+                                neutral: true, action: { [weak self] in self?.show(earlier: false) })]
       } else {
         buttons = [UpdateButton(title: "Got it", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss)]
         if !card.earlier.isEmpty {
           buttons.append(UpdateButton(title: "Earlier updates", hint: nil, fill: inks.secondaryFill, ink: inks.secondaryLabel,
-                                      hintInk: inks.secondaryHint, action: { [weak self] in self?.show(earlier: true) }))
+                                      hintInk: inks.secondaryHint, neutral: true, action: { [weak self] in self?.show(earlier: true) }))
         }
       }
+      buttonRoles = Array((showingEarlier ? [ActionButtonRole.mainAction, .cancelAction] : [.mainAction, .secondaryAction]).prefix(buttons.count))
       buttons.forEach { addSubview($0) }
     }
 
@@ -349,11 +353,16 @@ enum WhatsNew {
       let area = areaHeight(width: w)
       for notes in [latest, earlier] { notes.frame = CGRect(x: x, y: y, width: w, height: area) }
       y += area + 24
-      var bx = x
-      for button in buttons {
-        let bw = button.width
-        button.frame = CGRect(x: bx, y: y, width: bw, height: 40)
-        bx += bw + 8
+      // The modals' row (`ModalButtonRow`): against the right, the main rightmost (Earlier updates  Got it; Back  Done).
+      if let frames = ModalButtonRow.frames(widths: buttons.map(\.width), roles: buttonRoles, x: x, inner: w, y: y, height: 40) {
+        for (button, frame) in zip(buttons, frames) { button.frame = frame }
+      } else {
+        var bx = x
+        for button in buttons {
+          let bw = button.width
+          button.frame = CGRect(x: bx, y: y, width: bw, height: 40)
+          bx += bw + 8
+        }
       }
     }
 
@@ -643,14 +652,17 @@ enum WhatsNew {
 
   // MARK: - The buttons
 
-  /// `UpdateCardButton`: 40 tall, 9 pt corners, hugging its title with 16 pt each side, a key hint ("⏎", "esc") 18 pt
-  /// after the title; primary 6 % over it while hovered.
+  /// `UpdateCardButton`: 40 tall, hugging its title with 16 pt each side, a key hint ("⏎", "esc") 18 pt after the
+  /// title; a modal's raised key (`ModalKeyFace`, corners 8) on its fill, primary 6 % over it while hovered, flat while
+  /// pressed.
   final class UpdateButton: NSView {
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let action: () -> Void
-    private let fill = StillLayer()
+    private let face = ModalKeyFace()
     private let hover = StillLayer()
+    /// A grey face (not the accent): the emboss's light goes to full white in light (`ModalKeyFace.neutral`).
+    private let neutral: Bool
     private let label = Label(labelWithString: "")
     private let hintLabel: Label?
     private let hintSymbol = StillLayer()
@@ -660,16 +672,19 @@ enum WhatsNew {
     /// corners).
     private var fillColor = NSColor.clear
     private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+    private var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
 
-    init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, action: @escaping () -> Void) {
+    init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, neutral: Bool = false,
+         action: @escaping () -> Void) {
       self.action = action
       self.hint = hint
       self.hintInk = hintInk
+      self.neutral = neutral
       hintLabel = hint.flatMap { $0 == "return" ? nil : Label(labelWithString: $0) }
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [self.fill, hover] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()] }
-      layer?.addSublayer(self.fill)
+      addSubview(face, positioned: .below, relativeTo: nil)
+      hover.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
       layer?.addSublayer(hover)
       fillColor = fill
       label.stringValue = title
@@ -697,6 +712,8 @@ enum WhatsNew {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Unclipped, so the key's shadow and bottom show under it (`ModalKeyFace`).
+    override var clipsToBounds: Bool { get { false } set {} }
 
     /// A text's width laid out on one line: its own width up to the next whole point (the field's 2 pt insets aside).
     /// Rounded with the rest, Earlier updates came out 1 pt short.
@@ -723,10 +740,13 @@ enum WhatsNew {
       super.layout()
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      Shapes.fill(fill, bounds, radius: 9)
-      fill.backgroundColor = fillColor.cgColor(in: effectiveAppearance)
-      Shapes.fill(hover, bounds, radius: 9)
-      hover.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      layer?.masksToBounds = false
+      if face.frame != bounds { face.frame = bounds }
+      face.fill = fillColor
+      face.neutral = neutral
+      face.pressed = pressed
+      Shapes.fill(hover, bounds, radius: 8)
+      hover.backgroundColor = NSColor.labelColor.opacity(pressed ? 0.1 : hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
       var x = (16 + Self.textWidth(label) + 18).rounded()
@@ -749,9 +769,10 @@ enum WhatsNew {
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false }
     // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressed = true }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
+      pressed = false
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }

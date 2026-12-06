@@ -19,8 +19,10 @@ extension PromptCard.ActionButton: PromptCardButtonView {}
 extension PromptCard {
   /// The button for `spec` (`ContentModalActionButton`): a split one when it has more answers. `splitPadding`: the split
   /// one's answer's inset (`ContentModalActionButton.splitPadding`; the chat's setup card's Open keeps 10 pt each side).
-  static func makeButton(app: AppState, spec: Button, splitPadding: CGFloat = 15) -> any PromptCardButtonView {
-    spec.more.isEmpty ? ActionButton(app: app, spec: spec) : SplitButton(app: app, spec: spec, splitPadding: splitPadding)
+  /// `raised`: a modal's button, the raised key (`ModalKeyFace`).
+  static func makeButton(app: AppState, spec: Button, splitPadding: CGFloat = 15, raised: Bool = false) -> any PromptCardButtonView {
+    spec.more.isEmpty ? ActionButton(app: app, raised: raised, spec: spec)
+      : SplitButton(app: app, spec: spec, splitPadding: splitPadding, raised: raised)
   }
 
   /// `ContentModalActionButton`'s split button: the answer and an arrow with the others in Dew's list,
@@ -29,12 +31,18 @@ extension PromptCard {
   /// alone under the pointer (7 %) and while pressed (14 %), the arrow too while its list is open; no press scale, which
   /// would pull the parts apart. The arrow opens its list (`DewMenuList`) under it, or closes it when it's open; a
   /// click outside closes it too. Only the person opens a person-only list: another agent's click is refused, saying why.
+  /// Raised (a modal's): the two parts on one raised key (`ModalKeyFace`) in the role's fill, each part darkening over
+  /// it alone; the whole key goes flat while either is pressed or its list is open.
   final class SplitButton: NSView, PromptCardButtonView {
     private let app: AppState
     private let spec: Button
     private let answer: Part
     private let arrow: Part
     private let line = StillLayer()
+    /// The raised key under both parts (a modal's split button), else nil: each part fills itself.
+    private var face: ModalKeyFace?
+    private var palette: PaletteColors
+    private var paletteObservation: StateObservation?
     private var list: DewMenuList?
     /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
     private var closedAt: Date?
@@ -49,16 +57,34 @@ extension PromptCard {
     /// Its ideal size: its parts' words 12 pt above and below, as `ActionButton`'s (`ContentModalSplitPartStyle`).
     override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: ActionButton.height) }
 
-    init(app: AppState, spec: Button, splitPadding: CGFloat = 15) {
+    init(app: AppState, spec: Button, splitPadding: CGFloat = 15, raised: Bool = false) {
       self.app = app
       self.spec = spec
-      answer = Part(app: app, role: spec.role, title: spec.title, symbol: nil, horizontalPadding: splitPadding)
-      arrow = Part(app: app, role: spec.role, title: nil, symbol: "chevron.down", horizontalPadding: 0)
+      palette = PaletteColors(app.palette)
+      answer = Part(app: app, role: spec.role, title: spec.title, symbol: nil, horizontalPadding: splitPadding, raised: raised)
+      arrow = Part(app: app, role: spec.role, title: nil, symbol: "chevron.down", horizontalPadding: 0, raised: raised)
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 8
       layer?.cornerCurve = .continuous
-      layer?.masksToBounds = true
+      layer?.masksToBounds = !raised
+      if raised {
+        let face = ModalKeyFace()
+        addSubview(face, positioned: .below, relativeTo: nil)
+        self.face = face
+        // Each part's darkening keeps the key's outer corners.
+        answer.layer?.cornerRadius = 8
+        answer.layer?.cornerCurve = .continuous
+        answer.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        arrow.layer?.cornerRadius = 8
+        arrow.layer?.cornerCurve = .continuous
+        arrow.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        for part in [answer, arrow] { part.changed = { [weak self] in self?.needsLayout = true } }
+        paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+          self?.palette = colors
+          self?.needsLayout = true
+        }
+      }
       addSubview(answer)
       addSubview(arrow)
       line.zPosition = 5
@@ -82,6 +108,11 @@ extension PromptCard {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Raised, unclipped, so the key's shadow and bottom show under it (`ModalKeyFace`).
+    override var clipsToBounds: Bool {
+      get { face == nil ? super.clipsToBounds : false }
+      set { super.clipsToBounds = face == nil ? newValue : false }
+    }
 
     /// The answer part, for its tooltip.
     var answerView: NSView { answer }
@@ -95,6 +126,12 @@ extension PromptCard {
       // White on the main button's fill; the label's colour, faint, on a quiet one, where white vanishes.
       line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
         : NSColor.labelColor.opacity(0.16).cgColor(in: effectiveAppearance)
+      guard let face else { return }
+      layer?.masksToBounds = false
+      if face.frame != bounds { face.frame = bounds }
+      face.fill = ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent).fill
+      face.neutral = ModalKeyFace.isNeutral(spec.role, hovered: false)
+      face.pressed = answer.isDown || arrow.isDown
     }
 
     /// The arrow: opens its list, or closes it when it's open.
@@ -130,21 +167,28 @@ extension PromptCard {
       private let role: ActionButtonRole
       private let symbol: String?
       private let horizontalPadding: CGFloat
+      /// On its split button's raised key: only its darkening drawn, over the key's fill.
+      private let raised: Bool
       private let label = Label(labelWithString: "")
       private let glyph = StillLayer()
       private var hovering = false
       private var pressed = false
-      var held = false { didSet { if held != oldValue { needsLayout = true } } }
+      var held = false { didSet { if held != oldValue { needsLayout = true; changed?() } } }
+      /// Pressed or held open: its raised key goes flat.
+      var isDown: Bool { pressed || held }
+      /// Its press or hold changed (the raised key follows).
+      var changed: (() -> Void)?
       private var shownHovering: Bool?
       private var tracking: NSTrackingArea?
       private var palette: PaletteColors
       private var paletteObservation: StateObservation?
       var action: (() -> Void)?
 
-      init(app: AppState, role: ActionButtonRole, title: String?, symbol: String?, horizontalPadding: CGFloat) {
+      init(app: AppState, role: ActionButtonRole, title: String?, symbol: String?, horizontalPadding: CGFloat, raised: Bool = false) {
         self.role = role
         self.symbol = symbol
         self.horizontalPadding = horizontalPadding
+        self.raised = raised
         palette = PaletteColors(app.palette)
         super.init(frame: .zero)
         wantsLayer = true
@@ -181,10 +225,12 @@ extension PromptCard {
         let c = ActionColors.colors(for: role, background: palette.background, accent: palette.accent)
         // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's colour on a
         // light fill, never looking switched off.
-        let quiet = role == .cancelAction
+        let quiet = role == .cancelAction && !raised
         let dark = ColorMath.isDark(appearance)
         let quietFill = NSColor.labelColor.opacity((dark ? 0.11 : 0.07) + (pressed || held ? 0.08 : hovering ? 0.04 : 0))
-        let fill = quiet ? quietFill : pressed || held ? c.fill.darken(by: 14, invertInDarkMode: false)
+        // Raised: the key draws the role's fill; the part only darkens it (7 % hovered, 14 % pressed or held).
+        let fill = raised ? NSColor.black.withAlphaComponent(pressed || held ? 0.14 : hovering ? 0.07 : 0)
+          : quiet ? quietFill : pressed || held ? c.fill.darken(by: 14, invertInDarkMode: false)
           : hovering ? c.fill.darken(by: 7, invertInDarkMode: false) : c.fill
         // `.animation(.interactiveSpring(), value: hovered)`: only a change of the hover eases; the press and the rest at once.
         let hoverChanged = shownHovering.map { $0 != hovering } ?? false
@@ -226,11 +272,12 @@ extension PromptCard {
       // The first click in a window that isn't key presses it.
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       // Pointer action: none — a button
-      override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+      override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true; changed?() }
       // Pointer action: none — a button
       override func mouseUp(with event: NSEvent) {
         pressed = false
         needsLayout = true
+        changed?()
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
       }
     }

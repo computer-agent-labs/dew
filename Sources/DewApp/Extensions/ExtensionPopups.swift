@@ -586,19 +586,28 @@ final class ExtensionPermissionsPrompt: ExtensionIconCard {
     let info = system.model.info(extensionID)
     let name = info?.name ?? "This extension"
     let permissions = info?.newPermissions ?? []
-    let buttons = [
-      PromptCard.Button(title: "Allow and turn on", role: .mainAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: true) },
-      PromptCard.Button(title: "Remove \(name)", role: .secondaryAction) { [weak system] in
-        system?.answerNewPermissions(extensionID, allow: false, remove: true)
-      },
-      PromptCard.Button(title: "Not now", role: .cancelAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: false) },
-    ]
-    let rows: NSView? = permissions.isEmpty ? nil : PermissionRows(rows: ExtensionPromptRows.rows(permissions), note: nil)
-    if let rows { ViewAnchors.tag(rows, "extension.permissionsPrompt.list") }
+    func buttons(remove: String) -> [PromptCard.Button] {
+      [
+        PromptCard.Button(title: "Allow and turn on", role: .mainAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: true) },
+        PromptCard.Button(title: remove, role: .secondaryAction) { [weak system] in
+          system?.answerNewPermissions(extensionID, allow: false, remove: true)
+        },
+        PromptCard.Button(title: "Not now", role: .cancelAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: false) },
+      ]
+    }
     super.init(card: { icon in
-      PromptCard(app: app, title: "\(name) is off", iconSpec: icon,
-                     text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:", buttons: buttons, content: rows,
-                     contentSpacing: permissions.isEmpty ? nil : 12, identifier: "modal.extensionPermissions")
+      // "Remove <name>" while the row fits with it; a long name falls back to "Remove" so the three buttons never stack
+      // (the title already names it).
+      @MainActor func card(remove: String) -> PromptCard {
+        let rows: NSView? = permissions.isEmpty ? nil : PermissionRows(rows: ExtensionPromptRows.rows(permissions), note: nil)
+        if let rows { ViewAnchors.tag(rows, "extension.permissionsPrompt.list") }
+        return PromptCard(app: app, title: "\(name) is off", iconSpec: icon,
+                          text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:",
+                          buttons: buttons(remove: remove), content: rows, contentSpacing: permissions.isEmpty ? nil : 12,
+                          identifier: "modal.extensionPermissions")
+      }
+      let named = card(remove: "Remove \(name)")
+      return named.buttonsFitRow ? named : card(remove: "Remove")
     }, picture: system.icon(extensionID))
     ViewAnchors.tag(self, "extension.permissionsPrompt.\(extensionID)")
   }

@@ -68,14 +68,17 @@ final class ModalKeyFace: NSView {
   }
 }
 
-/// Where a modal's action buttons sit: one row, never a stack (design rule K3). The actions against the right edge, coupled
-/// `actionGap` apart: the other ways, then the primaries, the main last, so the main is rightmost. With one action,
-/// Cancel sits just before it, `cancelGap` away (Not now  Always allow); with two or more, Cancel takes the left edge,
-/// in line with the title and text (Cancel ......... All workspaces  Only <workspace>). Each button keeps its own width. A skinny card widens
-/// (up to `widestCard`) to hold its row.
+/// Where a modal's action buttons sit: one row, never a stack (design rule K3). The actions against the right edge,
+/// coupled `actionGap` apart: the other ways, then the primaries, the main last, so the main is rightmost. With one
+/// action, Cancel sits just before it, `cancelGap` away (Not now Always allow); with two or more, Cancel takes the left
+/// edge, in line with the title and text (Cancel ......... All workspaces Only <workspace>). Each button keeps its own
+/// width. A skinny card widens to hold its row (up to `widestRowCard`) and its title on one line (up to `widestCard`).
 enum ModalButtonRow {
-  /// The widest a skinny card grows to hold its row, or its title on one line.
+  /// The widest a skinny card grows to keep its title on one line.
   static let widestCard: CGFloat = 460
+  /// The widest a skinny card grows to hold its buttons in one row: wider than for a title, so three answers (Don't allow,
+  /// Allow this time, Allow on every visit) stay side by side, never stacked (design rule K3).
+  static let widestRowCard: CGFloat = 520
   /// Between two actions (coupled), and between Cancel and the actions.
   static let actionGap: CGFloat = 6
   static let cancelGap: CGFloat = 16

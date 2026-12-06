@@ -1342,11 +1342,17 @@ final class Reports: NSView {
         y += h
       }
       y += 14
-      // The modals' row (`ModalButtonRow`), by role (Done with the cancels).
-      let all = buttons + (trailing.map { [$0] } ?? [])
-      if let frames = ModalButtonRow.frames(widths: all.map(\.naturalWidth), roles: all.map(\.role), x: 0, inner: width,
-                                                              y: y, height: PromptCard.ActionButton.height) {
-        for (button, frame) in zip(all, frames) { button.frame = frame }
+      // The modals' row (`ModalButtonRow`) for the two report buttons, against the right; Done stays beside them,
+      // `cancelGap` before, not on the left edge as other rows of two actions put Cancel (decided 2026-12-06: it reads as
+      // part of this sheet's row).
+      let doneRoom = trailing.map { $0.naturalWidth + ModalButtonRow.cancelGap } ?? 0
+      if let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: buttons.map(\.role), x: doneRoom,
+                                            inner: width - doneRoom, y: y, height: PromptCard.ActionButton.height) {
+        for (button, frame) in zip(buttons, frames) { button.frame = frame }
+        if let trailing, let first = frames.min(by: { $0.minX < $1.minX }) {
+          let w = trailing.naturalWidth
+          trailing.frame = CGRect(x: first.minX - ModalButtonRow.cancelGap - w, y: y, width: w, height: PromptCard.ActionButton.height)
+        }
         return
       }
       var x: CGFloat = 0

@@ -249,7 +249,7 @@ enum AgentDialogs {
         extra = AgentDialogDropdown(app: app, title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
           AgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(only) { everySite = false; refresh() } },
           AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(only) { everySite = true; refresh() } },
-        ], personOnly: only)
+        ], personOnly: only, raised: !inline)
       }
       // Every site chosen: the title says what would be granted.
       card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
@@ -293,8 +293,9 @@ enum AgentDialogs {
 /// down); what the answer lets it do (13 pt, the primary at 85 %, 3 pt between lines, at most 440 pt wide, **bold** for
 /// the broad parts; 12 pt down, 10 after a notice); a list in its own well (r8, the primary at 5 %, 10 × 8 pt in: its
 /// heading 12 pt grey, its items 13 pt one line each cut in the middle, how many more 12 pt grey, 3 pt apart); how long a
-/// session lasts (12 pt grey, 12 pt down); then 22 pt down, at the trailing end, 10 apart: "Don't allow" with its esc,
-/// where it applies, and the main answer (its list of rarer answers joined to it), the safe one as tall as the main one.
+/// session lasts (12 pt grey, 12 pt down); then 22 pt down, the modals' row (`ModalButtonRow`): "Don't allow" with its
+/// esc, where it applies, and the main answer (its list of rarer answers joined to it), each a modal's raised key
+/// (`ModalKeyFace`) on its role's fill.
 /// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline at 10 %, r18,
 /// raised with a soft shadow. No button answers Return; Esc is the way out.
 /// Inline (an outside agent's ask in its chat in Agents): the chat cards' embossed glass (r10) as wide as the
@@ -321,7 +322,8 @@ final class AgentDialogCard: SizedModal {
   private var listLabels: [Label] = []
   /// The list's first line is its heading (2 pt more under it).
   private var hasHeading = false
-  private var decline: AgentDialogDecline?
+  /// The way out: a modal's raised Cancel, or inline the chat's quiet `AgentDialogDecline`.
+  private var decline: NSView?
   private var extra: NSView?
   private var main: (any PromptCardButtonView)?
   private var specs: [PromptCard.Button] = []
@@ -466,7 +468,14 @@ final class AgentDialogCard: SizedModal {
     self.extra?.removeFromSuperview()
     specs = buttons
     if let way = buttons.first(where: { $0.role == .cancelAction }) {
-      let view = AgentDialogDecline(app: app, spec: way)
+      let view: NSView
+      if inline {
+        view = AgentDialogDecline(app: app, spec: way)
+      } else {
+        let button = PromptCard.ActionButton(app: app, raised: true, spec: way)
+        button.inRow = true
+        view = button
+      }
       addSubview(view)
       decline = view
     } else {
@@ -475,8 +484,9 @@ final class AgentDialogCard: SizedModal {
     if let extra { addSubview(extra) }
     self.extra = extra
     if let spec = buttons.first(where: { $0.role == .mainAction }) {
-      let view = PromptCard.makeButton(app: app, spec: spec)
+      let view = PromptCard.makeButton(app: app, spec: spec, raised: !inline)
       view.showsKeys = false
+      view.inRow = !inline
       addSubview(view)
       main = view
     } else {
@@ -655,9 +665,22 @@ final class AgentDialogCard: SizedModal {
       y += 12 + h
     }
     y += buttonsGap
-    // The trailing end, 10 apart: the way out, where it applies, the main answer (never narrower than 88 pt). Inline and
-    // too narrow for one row: where it applies on its own line, at the trailing end, 8 pt above the two answers.
     let bh = buttonHeight
+    // The modals' row (`ModalButtonRow`): the main answer (never narrower than 88 pt) rightmost; the way out just before
+    // it, or, with where it applies between them, on the left edge (Don't allow ...... This site ⌄  Allow). Inline (a
+    // chat's ask) keeps its own row below.
+    if !inline {
+      var row: [(view: NSView, width: CGFloat, role: ActionButtonRole)] = []
+      if let decline { row.append((decline, decline.fittingSize.width, .cancelAction)) }
+      if let extra { row.append((extra, extra.fittingSize.width, .secondaryAction)) }
+      if let main { row.append((main, max(88, main.idealWidth), .mainAction)) }
+      if let frames = ModalButtonRow.frames(widths: row.map(\.width), roles: row.map(\.role), x: pad, inner: content, y: y, height: bh) {
+        for (item, frame) in zip(row, frames) { item.view.frame = frame }
+        return
+      }
+    }
+    // Inline: the answers at the trailing end, 10 apart; too narrow for one row, where it applies on its own line, at the
+    // trailing end, 8 pt above the two answers.
     var right = bounds.width - pad
     if stacksExtra(content), let extra {
       let w = extra.fittingSize.width
@@ -774,7 +797,8 @@ final class AgentDialogDecline: NSView {
 /// A button in the dialog's row that opens Dew's list of choices ("This site ⌄"; `AgentDialogDropdown`): a pop-up's
 /// outline (1 pt, the primary at 18 %, 24 % in dark, r8) on no fill (the primary at 6 % while its list is open), its
 /// words (13 pt medium, never cut) and a grey ⌄ (10 pt semibold) 6 pt after them, 12 pt in, at least 28 pt tall. Its list
-/// ticks the current choice; it's hidden from agents.
+/// ticks the current choice; it's hidden from agents. Raised (a modal's row): the other way's raised key
+/// (`ModalKeyFace`, `.secondaryAction`'s fill and words), no outline, flat while pressed or its list is open.
 @MainActor
 final class AgentDialogDropdown: NSView {
   private let app: AppState
@@ -787,16 +811,32 @@ final class AgentDialogDropdown: NSView {
   private let chevron = StillLayer()
   private var list: DewMenuList?
   private var closedAt: Date?
+  /// The raised key under its words (a modal's row), else nil: the outline.
+  private var face: ModalKeyFace?
+  private var palette: PaletteColors
+  private var paletteObservation: StateObservation?
+  private var pressed = false
+  private var hovering = false
   /// Another agent's input can't open it (`AgentInput.refuse`, with these words).
   private let personOnly: String?
 
-  init(app: AppState, title: String, id: String, label: String, items: [DewMenuItem], personOnly: String? = nil) {
+  init(app: AppState, title: String, id: String, label: String, items: [DewMenuItem], personOnly: String? = nil, raised: Bool = false) {
     self.app = app
     self.id = id
     self.label = label
     self.items = items
     self.personOnly = personOnly
+    palette = PaletteColors(app.palette)
     super.init(frame: .zero)
+    if raised {
+      let face = ModalKeyFace()
+      addSubview(face, positioned: .below, relativeTo: nil)
+      self.face = face
+      paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+        self?.palette = colors
+        self?.needsLayout = true
+      }
+    }
     wantsLayer = true
     fill.cornerRadius = 8
     fill.cornerCurve = .continuous
@@ -807,7 +847,8 @@ final class AgentDialogDropdown: NSView {
     layer?.addSublayer(border)
     chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chevron)
-    DewType.track(self.title, 13, weight: .medium)
+    // Raised: a modal button's words (13 pt semibold).
+    DewType.track(self.title, 13, weight: raised ? .semibold : .medium)
     self.title.stringValue = title
     addSubview(self.title)
     setAccessibilityElement(true)
@@ -823,6 +864,11 @@ final class AgentDialogDropdown: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  /// Raised, unclipped, so the key's shadow and bottom show under it (`ModalKeyFace`).
+  override var clipsToBounds: Bool {
+    get { face == nil ? super.clipsToBounds : false }
+    set { super.clipsToBounds = face == nil ? newValue : false }
+  }
   override func accessibilityChildren() -> [Any]? { [] }
   override func accessibilityPerformPress() -> Bool { open(); return true }
 
@@ -831,9 +877,15 @@ final class AgentDialogDropdown: NSView {
     DewMenuItem.button(title, image: checked ? nil : NSImage(size: NSSize(width: 16, height: 16)), checked: checked, action: action)
   }
 
+  /// Raised: `.secondaryAction`'s fill and words, as a modal's other way.
+  private var keyColors: (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+    ActionColors.colors(for: .secondaryAction, background: palette.background, accent: palette.accent)
+  }
+
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image("chevron.down", pointSize: DewType.icon(10), weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
-                      scale: window?.backingScaleFactor ?? 2)
+    let ink = face == nil ? NSColor.secondaryLabelColor : hovering ? keyColors.hoveredInk : keyColors.ink
+    return SymbolImages.image("chevron.down", pointSize: DewType.icon(10), weight: .semibold, color: ink, appearance: effectiveAppearance,
+                              scale: window?.backingScaleFactor ?? 2)
   }
 
   override var fittingSize: NSSize {
@@ -846,11 +898,22 @@ final class AgentDialogDropdown: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     fill.frame = bounds
-    fill.backgroundColor = NSColor.labelColor.opacity(list != nil ? 0.06 : 0).cgColor(in: appearance)
-    border.frame = bounds
-    border.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
-    border.strokeColor = NSColor.labelColor.opacity(dark ? 0.24 : 0.18).cgColor(in: appearance)
-    title.textColor = .labelColor
+    if let face {
+      layer?.masksToBounds = false
+      if face.frame != bounds { face.frame = bounds }
+      let c = keyColors
+      face.fill = pressed || list != nil ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      face.pressed = pressed || list != nil
+      fill.backgroundColor = nil
+      border.isHidden = true
+      title.textColor = hovering ? c.hoveredInk : c.ink
+    } else {
+      fill.backgroundColor = NSColor.labelColor.opacity(list != nil ? 0.06 : 0).cgColor(in: appearance)
+      border.frame = bounds
+      border.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
+      border.strokeColor = NSColor.labelColor.opacity(dark ? 0.24 : 0.18).cgColor(in: appearance)
+      title.textColor = .labelColor
+    }
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: 12 - 2, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)
     if let g = glyph {
@@ -883,9 +946,22 @@ final class AgentDialogDropdown: NSView {
   // The first click in a window that isn't key opens it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
+  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
+    pressed = false
+    needsLayout = true
     if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
   }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    guard face != nil, trackingAreas.isEmpty else { return }
+    // Pointer action: none — the hover look
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+  }
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 }
