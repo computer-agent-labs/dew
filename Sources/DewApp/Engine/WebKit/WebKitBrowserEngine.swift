@@ -189,6 +189,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     WebKitNotifications.shared.prepare(configuration, profile: config.profile)
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    engine: self)
+    page.hasOpener = opener != nil
     page.applyColorScheme(colorScheme)
     if let url = config.initialURL { page.load(url) }
     pages.append(WeakPage(page: page))

@@ -2534,13 +2534,13 @@ public final class TabRuntime {
   }
 
   /// A page loaded ahead goes back to how it was: freed in place when it was, else closed. False when the engine refused
-  /// (it's loading, or about to commit): it stays loaded ahead and its end of load tries again. Crashed, or now on an
-  /// engine that can't free it in place (WebKit routing took it), it's left to what any hidden page gets (crash recovery,
-  /// suspension), no longer loaded ahead.
+  /// (it's loading, or about to commit): it stays loaded ahead and its end of load tries again. Crashed, or now a page
+  /// that can't be freed in place (a WebKit page made for an opener), it's left to what any hidden page gets (crash
+  /// recovery, suspension), no longer loaded ahead.
   @discardableResult
   private func dropLoadedAhead(_ tab: BrowserTab) -> Bool {
     // Only a page freed in place before had a place to keep: any history it has now is its own load ahead's (a redirect,
-    // a route), and a page the engine can't free in place (a WebKit page) would never go.
+    // a route), and a page that can't be freed in place would never go.
     let keepsPlace = freedBeforeAhead.contains(tab.id)
     if keepsPlace, !free(tab, orClose: false), !tab.liveState.isCrashed, !crashedWhileHidden.contains(tab.id),
        browsers[tab.id]?.capabilities.canDiscard == true { return false }

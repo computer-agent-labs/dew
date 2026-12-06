@@ -872,7 +872,8 @@ public enum ActivationReason: Sendable, Equatable {
 }
 
 /// What one page can do beyond the contract's basics. A Chromium page has what its engine has (`BrowserEngine
-/// .canDiscardPages` …); a WebKit page has none of these and says so (its calls answer false or throw).
+/// .canDiscardPages` …); a WebKit page can be freed in place and has none of the others, and says so (its calls answer
+/// false or throw).
 public struct PageCapabilities: Sendable, Equatable {
   public var canDiscard: Bool
   public var canKeepPopupsInPage: Bool

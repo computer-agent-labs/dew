@@ -11,8 +11,9 @@ import WebKit
 /// the middle button (`OpenDisposition.forLinkClick`: WebKit asks them as navigations of the page, Chromium opens them
 /// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). A site's notifications go through
 /// Dew (`WebKitNotifications`). DevTools, view source and printing
-/// do nothing, and the page can't be freed in place: `capabilities` says so. No snapshot is taken while it shows
-/// protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's color
+/// do nothing (`capabilities` says so). A hidden page can be freed in place (`discard`): its web view goes, its
+/// back/forward list kept (`interactionState`), and a new one restores it when it shows or navigates. No snapshot is
+/// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's color
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
 /// so the paint check could never see one).
 @MainActor
@@ -23,9 +24,22 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   weak var delegate: (any BrowserHandleDelegate)?
   private(set) var state = BrowserState()
   var pageEngine: PageEngine { .webkit }
-  var capabilities: PageCapabilities { .none }
+  var capabilities: PageCapabilities {
+    // A page made for an opener is never freed in place (`hasOpener`): it says so.
+    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false,
+                     runsExtensions: false)
+  }
 
-  let webView: DewWebView
+  private(set) var webView: DewWebView
+  /// The configuration every web view of this page is made with (a discarded page's next one too).
+  private let configuration: WKWebViewConfiguration
+  /// A discarded page's history (`discard`), restored when it shows or navigates (`reloadIfDiscarded`).
+  private var discardedInteraction: Any?
+  /// Made for a page that opened it (`window.open`, a `target=_blank` link: WebKit's configuration with its opener's
+  /// relation): never freed in place, since a new web view from that configuration can't stand for it.
+  var hasOpener = false
+  /// The Light / Dark it was given (`applyColorScheme`): a freed page's new web view gets it too.
+  private var colorScheme: BrowserColorScheme?
   private(set) weak var engine: WebKitBrowserEngine?
   private var observations: [NSKeyValueObservation] = []
   private(set) var closed = false
@@ -88,6 +102,17 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
+    self.configuration = configuration
+    webView = Self.makeWebView(configuration, in: container)
+    view = container
+    super.init()
+    messages.page = self
+    container.page = self
+    attach()
+  }
+
+  /// A web view of the page, in `container`, transparent until its document draws (`showWhenPainted`).
+  private static func makeWebView(_ configuration: WKWebViewConfiguration, in container: NSView) -> DewWebView {
     let web = DewWebView(frame: container.bounds, configuration: configuration)
     web.autoresizingMask = [.width, .height]
     // `underPageBackgroundColor` is never set: WebKit derives it from each document (its root's or body's background,
@@ -97,11 +122,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     web.allowsMagnification = true
     web.alphaValue = 0
     container.addSubview(web)
-    webView = web
-    view = container
-    super.init()
-    messages.page = self
-    container.page = self
+    return web
+  }
+
+  /// The web view's delegates and observers are this page's.
+  private func attach() {
     webView.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
@@ -155,7 +180,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   }
 
   private func refresh(_ fields: BrowserState.Fields) {
-    guard !closed else { return }
+    // A freed page's empty web view says nothing of the page: what Dew has of it stays until it's restored.
+    guard !closed, !state.isDiscarded else { return }
     var s = state
     // Over a certificate warning, its address, and Back leaves it (`certificateWarningURL`).
     s.url = certificateWarningURL ?? webView.url ?? s.url
@@ -210,6 +236,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// takes the page's color, so an inherited appearance asked the next pages for dark after a dark one on a light Mac,
   /// and a page that half supports dark drew its dark background under light-mode text. Chromium follows the Mac too.
   func applyColorScheme(_ scheme: BrowserColorScheme) {
+    colorScheme = scheme
     switch scheme {
     case .system: webView.appearance = NSAppearance(named: NSApp.effectiveAppearance.name)
     case .light: webView.appearance = NSAppearance(named: .aqua)
@@ -221,6 +248,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   func load(_ url: URL) {
     guard !closed else { return }
+    // A freed page's history comes back first, so the load goes on top of it (as on a Chromium page).
+    reloadIfDiscarded()
     if url.scheme?.lowercased() == "javascript" {
       let source = String(url.absoluteString.dropFirst("javascript:".count)).removingPercentEncoding ?? ""
       webView.evaluateJavaScript(source, completionHandler: nil)
@@ -235,18 +264,21 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   // With no certificate warning, Back, Forward, the history menu and reload are WebKit's own: the entry they go to is
   // only noted, for a warning their load may end on (`pendingHistoryItem`).
   func goBack() {
+    reloadIfDiscarded()
     if certificateWarningURL != nil { goFromWarning(-1); return }
     leavingForReload = false
     pendingHistoryItem = webView.backForwardList.backItem
     webView.goBack()
   }
   func goForward() {
+    reloadIfDiscarded()
     if certificateWarningURL != nil { goFromWarning(1); return }
     leavingForReload = false
     pendingHistoryItem = webView.backForwardList.forwardItem
     webView.goForward()
   }
   func goToHistoryOffset(_ offset: Int) {
+    reloadIfDiscarded()
     if certificateWarningURL != nil { goFromWarning(offset); return }
     guard let item = webView.backForwardList.item(at: offset) else { return }
     leavingForReload = false
@@ -282,6 +314,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     return entries.sorted { $0.offset < $1.offset }
   }
   func reload(ignoringCache: Bool) {
+    // A freed page: its restore is the reload.
+    if state.isDiscarded { reloadIfDiscarded(); return }
     // Over a certificate warning: its load again (the page under it isn't the one shown).
     if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
     pendingHistoryItem = webView.backForwardList.currentItem  // a failing reload's warning stands for this entry
@@ -289,6 +323,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     if ignoringCache { webView.reloadFromOrigin() } else { webView.reload() }
   }
   func retryFailedLoad() {
+    if state.isDiscarded { reloadIfDiscarded(); return }
     if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
     guard let url = state.lastError?.failedURL ?? state.url else { return }
     // The card stays until the try commits or fails, as Chromium's (`ErrorAutoRetry`: no flashing card, and the try's
@@ -305,7 +340,66 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   // MARK: Showing
 
-  func setVisible(_ visible: Bool) {}
+  /// Shown: a discarded page loads again (`reloadIfDiscarded`).
+  func setVisible(_ visible: Bool) {
+    if visible { reloadIfDiscarded() }
+  }
+
+  // MARK: Freeing in place
+
+  /// Frees the hidden page in place (`TabRuntime.discard`): its web view (its document, and its web process once
+  /// nothing else uses it) goes, and a new, empty one takes its place; its back/forward list stays (`interactionState`, as
+  /// Safari keeps a tab it unloads) and its page loads again when it shows. What was typed
+  /// and not sent is lost, as with a Chromium page's discard. False when it's shown, loading, in fullscreen or Picture in
+  /// Picture, or waiting on an answer (a dialog, a prompt, a download's question): nothing changed.
+  func discard() -> Bool {
+    guard !closed, !state.isDiscarded, !hasOpener, !webView.isLoading, view.window == nil || view.isHiddenOrHasHiddenAncestor,
+          webView.fullscreenState == .notInFullscreen, !state.isInPictureInPicture, dialogs.isEmpty, waitingPrompts.isEmpty,
+          notificationQuestions.isEmpty, downloadQuestion == nil, leaveAsk == nil, let interaction = webView.interactionState else { return false }
+    discardedInteraction = interaction
+    // The new web view's document is one nobody has used yet.
+    personInteracted = false
+    observations.removeAll()
+    webView.stopLoading()
+    webView.navigationDelegate = nil
+    webView.uiDelegate = nil
+    webView.removeFromSuperview()
+    // What the old documents told (their frames, media sessions, focus) goes with them, as at a new document.
+    sessions = WebKitMediaSessions()
+    sessionFrames.removeAll()
+    editableFrames.removeAll()
+    focusFrames.removeAll()
+    painted = false
+    paintAnswered = false
+    commits &+= 1  // a paint check under way is the old document's
+    let zoom = webView.pageZoom
+    webView = Self.makeWebView(configuration, in: view)
+    webView.pageZoom = zoom  // the page's zoom (`setZoomLevel`), kept in Dew's state too
+    attach()
+    if let colorScheme { applyColorScheme(colorScheme) }
+    // What the old document had going goes with it, as a Chromium page's freeing clears it.
+    state.isDiscarded = true
+    state.isLoading = false
+    state.isAudible = false
+    state.hasVideo = false
+    state.hasProtectedVideo = false
+    state.isInPictureInPicture = false
+    state.isEditableFocused = false
+    state.mediaSession = nil
+    state.mainContentLoadedAt = nil
+    state.navigationPendingSince = nil
+    delegate?.browserDidUpdateState(self, changed: [.discard, .loading, .audio, .media, .mediaSession, .focus, .content])
+    return true
+  }
+
+  /// A discarded page's history comes back in a new web view, which loads its current entry.
+  func reloadIfDiscarded() {
+    guard !closed, state.isDiscarded, let interaction = discardedInteraction else { return }
+    discardedInteraction = nil
+    state.isDiscarded = false
+    delegate?.browserDidUpdateState(self, changed: .discard)
+    webView.interactionState = interaction
+  }
   func activate() {}
   /// Before the page shows (`showWhenPainted`) it takes no keyboard: it gets it when it shows.
   func focusContent() {
@@ -606,11 +700,14 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     let document = commits
     let started = Date()
     // The completion form, not `await`: the call doesn't hold the page while the script waits, which for a page that
-    // hasn't shown yet lasts until it shows. A page closed before then goes, and WebKit fails the call.
-    webView.callAsyncJavaScript(WebKitPageScripts.twoFrames, arguments: [:], in: nil, in: WebKitPageScripts.world) { [weak self] result in
+    // hasn't shown yet lasts until it shows. A page closed before then goes, and WebKit fails the call. Nor does it hold
+    // the web view (which holds the pending call): one freed before it shows (`discard`) goes too.
+    webView.callAsyncJavaScript(WebKitPageScripts.twoFrames, arguments: [:], in: nil, in: WebKitPageScripts.world) { [weak self, weak checked = webView] result in
       // `false` is the script's 1.5 s timeout: no frame drew, so it isn't a draw.
       let drew = ((try? result.get()) as? Bool) == true
-      self?.paintCheckAnswered(drew: drew, document: document, started: started)
+      // Freed meanwhile (`discard`): the check was the old web view's.
+      guard let self, let checked, checked === self.webView else { return }
+      self.paintCheckAnswered(drew: drew, document: document, started: started)
     }
   }
 

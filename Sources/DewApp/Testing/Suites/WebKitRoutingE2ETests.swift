@@ -2582,6 +2582,71 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(b.state.title, "DRM CSP: eval refused, done", "the page's policy refuses eval, so the wait didn't need it")
       }
 
+      s.test("a hidden WebKit page freed in place comes back with its history, zoom and Light/Dark in the same page; a navigation while freed goes on top of its history; a page with an opener isn't freed",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        guard app.runtime.keepsHistoryWhenFreeing else { try ctx.envBlocked("this engine can't free pages in place") }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let tree = try await ctx.workspace(d, "WebKit freed", tree: [("page", []), ("other", [])],
+                                           urls: [f.url("/drm/plain.html", ["n": "wkd-a"]), f.url("/nav/a.html", ["n": "wkd-other"], alt: true)])
+        try await ctx.clickRow(d, w, tree["page"])
+        let b = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page tab")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        b.load(f.url("/drm/plain.html", ["n": "wkd-b"]))
+        try await ctx.waitUntil("its second page", timeout: 15) { b.state.url?.query()?.contains("wkd-b") == true && !b.state.isLoading }
+        b.setZoomLevel(1)
+        let appearance = page.webView.appearance?.name
+        // TabRuntime never frees a shown page (`discard` refuses before asking the page).
+        ctx.expect(!app.runtime.discard(tab), "a shown page is never freed")
+
+        @MainActor func free() async throws {
+          try await ctx.clickRow(d, w, tree["other"])
+          _ = try await ctx.readyBrowser(d, w, tree["other"], fixtureReady: false, timeout: 30)
+          await ctx.sleep(0.5)
+          ctx.expect(app.runtime.discard(tab), "the hidden WebKit page is freed in place")
+          ctx.expect(tab.liveState.isDiscarded && tab.liveState.loadState == .notLoaded, "shown as unloaded")
+          ctx.expect(app.runtime.browser(for: tab) === b, "the same page")
+          ctx.expect(page.webView.url == nil, "its document went (a new, empty web view)")
+          ctx.expect(b.state.canGoBack, "Dew keeps its history meanwhile")
+        }
+        try await free()
+        try await ctx.clickRow(d, w, tree["page"])
+        try await ctx.waitUntil("it loads again where it was", timeout: 20) {
+          !tab.liveState.isDiscarded && b.state.url?.query()?.contains("wkd-b") == true && !b.state.isLoading
+        }
+        ctx.expect(app.runtime.browser(for: tab) === b, "in the same page")
+        ctx.expect(b.state.canGoBack, "its history came back")
+        ctx.expectEqual(b.state.zoomLevel, 1, "Dew's zoom for it stays")
+        ctx.expect(abs(page.webView.pageZoom - 1.2) < 0.001, "and the new web view has it", "\(page.webView.pageZoom)")
+        ctx.expectEqual(page.webView.appearance?.name, appearance, "its Light / Dark stays Dew's, not the window's")
+
+        // Freed again, then navigated while hidden (a pinned page sent home, `dew navigate`, a link from another app): the
+        // load goes on top of its history.
+        try await free()
+        b.load(f.url("/drm/plain.html", ["n": "wkd-c"]))
+        ctx.expect(!b.state.isDiscarded, "a load brings the freed page back")
+        try await ctx.waitUntil("the new page, still hidden", timeout: 20) { b.state.url?.query()?.contains("wkd-c") == true && !b.state.isLoading }
+        // Freed again before it ever showed: its paint check never answered, and nothing it left keeps that web view.
+        weak var committed = page.webView
+        try await free()
+        try await ctx.waitUntil("the web view it loaded in goes once freed", timeout: 10) { committed == nil }
+        try await ctx.clickRow(d, w, tree["page"])
+        try await ctx.waitUntil("the new page", timeout: 20) {
+          !tab.liveState.isDiscarded && b.state.url?.query()?.contains("wkd-c") == true && !b.state.isLoading
+        }
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("Back goes to the page it was on", timeout: 15) {
+          b.state.url?.query()?.contains("wkd-b") == true && !b.state.isLoading
+        }
+
+        // A page made for an opener (`window.open`, a target=_blank link) keeps its relation: never freed in place.
+        let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        let child = engine.makePage(configuration: page.webView.configuration, config: BrowserConfig(initialURL: nil, profile: .shared), opener: page)
+        ctx.onCleanup { child.close(force: true) }
+        ctx.expect(!child.discard(), "a page with an opener isn't freed")
+      }
+
     }, E2ESuite("webkit-routing-perf", explicitOnly: true) { s in
       // A timing bar, so its own suite: the hosts run a suite named for perf alone, never beside other runs or in
       // background mode, whose costs would be the test's and not the matcher's.
