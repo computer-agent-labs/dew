@@ -311,6 +311,8 @@ public extension CommandID {
   /// Find in a Peek's page (⌘F, as Find in page; popup mapping only).
   static let findInPeek: CommandID = "findInPeek"
   static let zoomResetInPeek: CommandID = "zoomResetInPeek"
+  /// Copy the Peek's page's link (L, as Copy page link; popup mapping only).
+  static let copyLinkInPeek: CommandID = "copyLinkInPeek"
 
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
   static let opensCommandBar: Set<CommandID> = [

@@ -461,6 +461,9 @@ public protocol CommandContext: AnyObject {
   var inspectsSignInPopups: Bool { get }
   /// The address that popup shows ("<Site> is using ⌘K" over a Peek names the Peek's site, not the page under it).
   var popupModalURL: URL? { get }
+  /// The Peek on top in the key window, also while the command bar is open over it (`popupModalTabID` stands down
+  /// then): its page's address and title. Copy page link copies its link, not the page under it.
+  var peekInFront: (url: URL?, title: String)? { get }
   /// ⌘F over a Peek: its find bar.
   func startFindInPeek()
   /// The Peek's find bar is open (Esc in its field closes the bar, not the Peek).
@@ -703,6 +706,7 @@ public extension CommandContext {
   var popupModalIsPeek: Bool { false }
   var inspectsSignInPopups: Bool { false }
   var popupModalURL: URL? { nil }
+  var peekInFront: (url: URL?, title: String)? { nil }
   func startFindInPeek() {}
   var peekIsFinding: Bool { false }
   func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?) { navigate(tabID: tabID, to: url) }

@@ -108,6 +108,29 @@ extension UISuites {
       await E2EInput.press("z", in: w)
       try await ctx.waitUntil("Undo: the Peek is back", timeout: 6) { peek()?.state.url?.path == "/popup/child.html" }
 
+      // 2b. L copies the Peek's link, not the page under it; so does Copy page link in the command bar opened over it
+      // (⌘K), whose row names the Peek's page.
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let peeked = try ctx.unwrap(peek(), "peek")
+      let peekLink = try ctx.unwrap(peeked.state.url?.absoluteString, "the Peek's address")
+      ctx.expect(peekLink != b.state.url?.absoluteString, "the Peek shows another page than the one under it")
+      NSPasteboard.general.clearContents()
+      await E2EInput.press("l", in: w)
+      try await ctx.waitUntil("L: the Peek's link is copied", timeout: 3) { NSPasteboard.general.string(forType: .string) == peekLink }
+      ctx.expect(peek() === peeked, "L: the Peek stays")
+      NSPasteboard.general.clearContents()
+      await E2EInput.press("k", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘K: the command bar over the Peek", timeout: 3) { c.e2eIsCommandBarOpen }
+      await E2EInput.type("copy page link", in: w)
+      try await ctx.waitUntil("Copy page link is the first row", timeout: 5) { c.e2eCommandBarResults().first?.title == "Copy page link" }
+      ctx.expectEqual(c.e2eCommandBarResults().first?.subtitle, peeked.state.title.isEmpty ? peekLink : peeked.state.title,
+                      "its row names the Peek's page")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Copy page link: the Peek's link is copied", timeout: 3) {
+        NSPasteboard.general.string(forType: .string) == peekLink
+      }
+      ctx.expect(peek() === peeked, "the command bar's Copy page link: the Peek stays")
+
       // 3. A click beside it closes it, no "Close pop-up?".
       let again = try ctx.unwrap(peek(), "peek")
       let shown = again.view.convert(again.view.bounds, to: nil)

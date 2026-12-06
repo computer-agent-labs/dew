@@ -574,6 +574,7 @@ public enum DefaultShortcuts {
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
     (.findInPeek, .findText),
     (.zoomResetInPeek, .zoomReset),
+    (.copyLinkInPeek, .copyLinkMainPage),
     (.fitPageWidth, .fitPageWidth),
     // DevTools for the Peek's page (⌥⌘I, ⌥⌘J), as Chrome's for the page in front.
     (.showInspectorMain, .showInspectorMain),

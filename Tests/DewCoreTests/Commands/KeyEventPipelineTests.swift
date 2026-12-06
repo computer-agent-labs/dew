@@ -1461,6 +1461,28 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.toasts.last?.title, "docs.google.com is using ⌥O")
   }
 
+  /// Copy page link's key (L) over a Peek copies the Peek's page's link, not the page under it, in the main window and in
+  /// a mini-window. Over a sign-in popup nothing is copied.
+  func testCopyLinkKeyOverAPeekCopiesThePeeksLink() {
+    let link = "https://example.com/peeked"
+    let mini = context.tabs[2].id
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    context.peekInFront = (URL(string: link), "Peeked")
+    for window in [KeyboardFocusSnapshot.Window.main, .miniWindow(tabID: mini)] {
+      context.miniWindowTabID = window == .main ? nil : mini
+      context.pasteboard = nil
+      XCTAssertEqual(press("l", [], KeyboardFocusSnapshot(window: window, responder: .webContent(.primary))).down, .consume, "\(window)")
+      XCTAssertEqual(context.pasteboard, link, "\(window)")
+    }
+    context.miniWindowTabID = nil
+    context.popupModalIsPeek = false
+    context.peekInFront = nil
+    context.pasteboard = nil
+    _ = press("l", [], page)
+    XCTAssertNil(context.pasteboard, "a sign-in popup: neither its address nor the page under it")
+  }
+
   // MARK: "Hold fn": only where holding the override key makes Dew run the shortcut before the page
 
   /// Holding the override key (fn), `character` + `flags` on `snapshot`: whether Dew ran `id` before the page.

@@ -510,6 +510,7 @@ public final class PreviewCommandContext: CommandContext {
   public var popupModalIsPeek = false
   public var inspectsSignInPopups = false
   public var popupModalURL: URL?
+  public var peekInFront: (url: URL?, title: String)?
   public func dismissToast(id: String) { toasts.removeAll { $0.id == id }; record("dismissToast(\(id))") }
   public var peekIsFinding = false
   public func startFindInPeek() { record("startFindInPeek"); peekIsFinding = true }

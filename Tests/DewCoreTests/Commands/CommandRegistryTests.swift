@@ -1175,6 +1175,22 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(before.canPatch(to: env.menuBarModel()))
   }
 
+  /// The command bar opened over a Peek (the popup's own commands stand down: no `popupModalTabID`): Copy page link names
+  /// the Peek's page and copies its link, not the page under it.
+  func testCopyPageLinkOverAPeekCopiesThePeeksLink() {
+    func row() -> CommandRow? { env.paletteCommands().first { $0.id == .copyLinkMainPage }?.row }
+    let link = "https://example.com/peeked"
+    context.peekInFront = (URL(string: link), "Peeked page")
+    XCTAssertEqual(row()?.subtitle, "Peeked page")
+    XCTAssertEqual(row()?.disabled, false)
+    env.run(.copyLinkMainPage)
+    XCTAssertEqual(context.pasteboard, link)
+    XCTAssertEqual(context.toasts.last?.subtitle, link)
+    context.peekInFront = nil
+    env.run(.copyLinkMainPage)
+    XCTAssertEqual(context.pasteboard, context.tabs[0].url?.absoluteString, "no Peek: the page")
+  }
+
   /// View ▸ Actual Size / Zoom In / Zoom Out: the zoom commands, with the active set's shortcuts and rebinds, greyed
   /// out with no page; command-bar rows for the same three.
   func testViewMenuZoomItemsRunTheZoomCommands() {

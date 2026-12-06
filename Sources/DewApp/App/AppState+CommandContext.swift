@@ -1277,6 +1277,12 @@ extension AppState: CommandContext {
     return popup.handle.state.url
   }
 
+  /// The Peek on top in the key window, the command bar open over it or not.
+  var peekInFront: (url: URL?, title: String)? {
+    guard let popup = cards.focusedPopup, runtime.isPeek(popup.handle) else { return nil }
+    return (popup.handle.state.url, popup.handle.state.title)
+  }
+
   /// The Peek on top in the key window, if one is.
   var shownPeek: (any BrowserHandle)? {
     guard popupModalTabID != nil, let popup = cards.focusedPopup, runtime.isPeek(popup.handle) else { return nil }

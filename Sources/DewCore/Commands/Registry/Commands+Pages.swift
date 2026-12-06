@@ -48,10 +48,16 @@ extension Commands {
         inv.context.performAIAction(.summarize, tabID: tabID)
       },
 
+      // A Peek in front (the bar opened over it): its page's link, not the page under it.
       CommandDefinition(.copyLinkMainPage, row: { env in
-        CommandRow(title: "Copy page link", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("link"),
-                   disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab url", priority: .low)
+        if let peek = env.context.peekInFront {
+          return CommandRow(title: "Copy page link", subtitle: peek.title.isEmpty ? peek.url?.absoluteString : peek.title,
+                            icon: .symbol("link"), disabled: peek.url == nil, category: .pages, keywords: "tab url", priority: .low)
+        }
+        return CommandRow(title: "Copy page link", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("link"),
+                          disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab url", priority: .low)
       }) { inv in
+        if inv.target == nil, inv.context.peekInFront != nil { return inv.env.copyPeekLink() }
         guard let tabID = inv.tabID(.miniWindowAndPrimaryTab) else { return }
         inv.env.copyLink(tabID)
       },
@@ -268,7 +274,19 @@ public extension CommandEnvironment {
     recordSuggestionSignal?(.addressChecked, tabID)
     // The page's own address: Paste and Go doesn't offer it back.
     if let count = context.pasteboardTextChangeCount() { copySeen = (count, now(), true) }
+    showLinkCopied(url, primary: !tab.isInSideView)
+  }
+
+  /// Copy the address of the Peek in front (`CommandContext.peekInFront`) and show "Link copied". Paste and Go still
+  /// offers it: that page isn't open as a page.
+  func copyPeekLink() {
+    guard let url = context.peekInFront?.url else { return }
+    context.copyToPasteboard(url.absoluteString)
+    showLinkCopied(url, primary: true)
+  }
+
+  private func showLinkCopied(_ url: URL, primary: Bool) {
     context.showToast(ToastRequest(title: "Link copied", subtitle: url.absoluteString, icon: "link.circle.fill", importance: .critical,
-                                   primary: !tab.isInSideView))
+                                   primary: primary))
   }
 }

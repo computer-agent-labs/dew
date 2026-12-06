@@ -683,6 +683,11 @@ extension Commands {
         guard inv.context.popupModalIsPeek, let id = inv.context.popupModalTabID else { return }
         inv.context.zoom(id, .reset)
       },
+      // Copy page link's key over a Peek: the Peek's page, not the one under it. A sign-in pop-up's address isn't copied.
+      CommandDefinition(.copyLinkInPeek) { inv in
+        guard inv.context.popupModalIsPeek else { return }
+        inv.env.copyPeekLink()
+      },
     ]
     return list
   }
