@@ -415,6 +415,79 @@ extension UISuites {
       ctx.expectEqual(try await ctx.js(browser, "navigator.userAgent").string, edge.userAgent, "the shown page: Edge's user agent")
     }
 
+    // Speculation-rules prefetches (no prerender): Chromium sends them with the embedder's user agent; patch 0076 gives
+    // them their site's. A Safari site's prefetch carries Safari's user agent and no client hints. An Edge site's
+    // prefetch that redirects to an unset site goes out as Edge and is dropped at the hop (another entry), so no
+    // second request carries Edge's user agent to the unset site.
+    s.test("site user agent: engine path (patch 0076) gives speculation-rules prefetches their site's user agent, and drops one that redirects to another choice",
+           timeout: 120, requires: web) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      guard app.runtime.engine.decidesSiteUserAgents else {
+        try ctx.skip("needs an engine with Chromium patch 0076's page switch (dew_site_user_agent_navigations_v1)")
+      }
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+      let host = try ctx.unwrap(try ctx.fixture("/ua-hints").host(), "fixture host")
+      @MainActor func requests(_ path: String, _ marker: String) async -> [JSONValue] {
+        (await f.get("/__requests", ["path": path]).array ?? []).filter { ($0["url"].string ?? "").contains(marker) }
+      }
+      let row = PagePreference(host: host)
+      sites.store.add(row)
+      defer {
+        sites.store.remove(row)
+        sites.store.didChange(nil)
+      }
+      @MainActor func page(as title: String, _ n: String) async throws -> (any BrowserHandle, UserAgentOverride, BrowserTab) {
+        row.userAgent = title
+        sites.store.didChange(row)
+        let url = try ctx.fixture("/ua-hints", ["n": n])
+        let o = try ctx.unwrap(app.runtime.userAgent(for: url), "\(title)'s override")
+        let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "a page")
+        try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+        let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+        _ = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+        return (browser, o, tab)
+      }
+      @MainActor func prefetch(_ browser: any BrowserHandle, _ url: URL) async throws {
+        _ = try await browser.evaluateJavaScript("""
+          (() => { const s = document.createElement('script'); s.type = 'speculationrules';
+            s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: ['\(url.absoluteString)'] }] });
+            document.head.append(s); return true; })()
+          """)
+      }
+
+      // A Safari site's prefetch of its own page: Safari's user agent, no client hints.
+      let (safariPage, safari, safariTab) = try await page(as: "Safari", "pf-page")
+      try await prefetch(safariPage, try ctx.fixture("/ua-hints", ["n": "pf-target"]))
+      _ = await ctx.poll(timeout: 8, interval: 0.1) { await !requests("/ua-hints", "n=pf-target").isEmpty }
+      let fetched = await requests("/ua-hints", "n=pf-target").first
+      ctx.log("Safari prefetch: \(fetched?.brief(400) ?? "none")")
+      ctx.expectEqual(fetched?["headers"]["purpose"].string, "prefetch", "Safari prefetch: a prefetch's request (Sec-Purpose)")
+      ctx.expectEqual(fetched?["headers"]["ua"].string, safari.userAgent, "Safari prefetch: Safari's user agent")
+      ctx.expect(fetched?["headers"]["chUA"].string == nil, "Safari prefetch: no client hints", fetched?["headers"]["chUA"].brief() ?? "")
+      app.actions.removeTab(safariTab, canUndo: false)
+
+      // An Edge site's prefetch of its own redirect to an unset site (localhost): the first hop as Edge, then dropped.
+      let (edgePage, edge, edgeTab) = try await page(as: "Edge", "pfr-page")
+      defer { app.actions.removeTab(edgeTab, canUndo: false) }
+      var target = try ctx.unwrap(URLComponents(url: try ctx.fixture("/ua-hints", ["n": "pfr-target"]), resolvingAgainstBaseURL: false), "url")
+      target.host = "localhost"
+      let unset = try ctx.unwrap(target.url, "unset target")
+      try await prefetch(edgePage, try ctx.fixture("/redirect", ["to": unset.absoluteString, "n": "pfr-hop"]))
+      _ = await ctx.poll(timeout: 8, interval: 0.1) { await !requests("/redirect", "n=pfr-hop").isEmpty }
+      await ctx.sleep(2)
+      let hop = await requests("/redirect", "n=pfr-hop").first
+      let second = await requests("/ua-hints", "n=pfr-target").filter { $0["headers"]["purpose"].string != nil }
+      ctx.log("Edge prefetch: first hop \(hop?.brief(400) ?? "none"); prefetched after the redirect \(second.count)")
+      ctx.expectEqual(hop?["headers"]["purpose"].string, "prefetch", "Edge prefetch: the first hop is a prefetch's request")
+      ctx.expectEqual(hop?["headers"]["ua"].string, edge.userAgent, "Edge prefetch: the first hop carries Edge's user agent")
+      for r in second {
+        ctx.expect(r["headers"]["ua"].string != edge.userAgent, "Edge prefetch: the unset site never gets Edge's user agent")
+        ctx.expect(!(r["headers"]["chUA"].string ?? "").contains("Microsoft Edge"), "Edge prefetch: nor Edge's brands")
+      }
+    }
+
     // A measurement, not a check (its name starts "measure:", so `ui/site user agent*` leaves it out): how long a
     // navigation into an Edge site takes, in a page that alternates between it and an unset site. Run once as is and
     // once with `DEW_SITE_USER_AGENT_CDP=1` (the DevTools path's hold) on the same engine and host.

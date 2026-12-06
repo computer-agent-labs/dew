@@ -85,9 +85,14 @@ engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `
     Dew trusts in E2E).
   - **Prefetches.** A request made ahead of a navigation (a plain speculation-rules prefetch, and the prefetch Chromium
     starts a prerender with) takes the request URL's site entry as well (`prefetch_resource_request_utils.cc`,
-    `DewApplySiteUserAgentToPrefetch`, on the first request and each redirect hop): its User-Agent, and the UA client
-    hints already chosen for the request take the entry's values, none for Safari's shape. No entry: the embedder's.
-    Chromium's own handling (`kPreloadingRespectUserAgentOverride`, off by default) sends the embedder's user agent.
+    `DewApplySiteUserAgentToPrefetch`): its User-Agent, and the UA client hints already chosen for the request take the
+    entry's values, none for Safari's shape. No entry: the embedder's. Chromium carries the first request's User-Agent
+    across redirects, so a hop to a site with another entry than the previous hop's drops the prefetch, as an
+    ineligible redirect (`prefetch_service.cc` `OnPrefetchRedirect`, `DewPrefetchRedirectKeepsUserAgent`); the
+    navigation then loads normally with its site's. Chromium's own handling (`kPreloadingRespectUserAgentOverride`,
+    off by default) sends the embedder's user agent. Not covered: a prefetch made before a site settings change can
+    still serve a navigation after it, with the old choice (Chromium doesn't compare a prefetch's user agent with the
+    navigation that uses it).
   - **Safari.** Where a frame's or worker's user agent comes without client hints (no brands: Dew's Safari choice),
     Blink removes `navigator.userAgentData` and `NavigatorUAData` as its context is set up, before any script
     (`NavigatorUA::DewHideWithoutBrands`, from `local_window_proxy.cc` and `worker_or_worklet_script_controller.cc`): in

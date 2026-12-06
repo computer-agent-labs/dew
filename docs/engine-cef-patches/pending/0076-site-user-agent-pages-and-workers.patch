@@ -13,10 +13,10 @@ index 5beda34..e8c18e7 100644
      "display_cutout/display_cutout_host_impl.h",
 diff --git a/content/browser/dew_worker_user_agent.cc b/content/browser/dew_worker_user_agent.cc
 new file mode 100644
-index 0000000..ca1cc5f
+index 0000000..ad4d198
 --- /dev/null
 +++ b/content/browser/dew_worker_user_agent.cc
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,278 @@
 +#include "content/browser/dew_worker_user_agent.h"
 +
 +#include <atomic>
@@ -204,6 +204,20 @@ index 0000000..ca1cc5f
 +  return true;
 +}
 +
++bool DewPrefetchRedirectKeepsUserAgent(BrowserContext* context,
++                                       const GURL& from,
++                                       const GURL& to) {
++  if (!g_dew_site_user_agent_navigations.load()) {
++    return true;
++  }
++  std::optional<DewWorkerUserAgent> a = GetDewWorkerUserAgent(context, from);
++  std::optional<DewWorkerUserAgent> b = GetDewWorkerUserAgent(context, to);
++  if (!a || !b) {
++    return !a && !b;
++  }
++  return a->user_agent == b->user_agent && a->metadata == b->metadata;
++}
++
 +bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request) {
 +  if (!g_dew_site_user_agent_navigations.load() || !request) {
 +    return true;
@@ -283,10 +297,10 @@ index 0000000..ca1cc5f
 +}
 diff --git a/content/browser/dew_worker_user_agent.h b/content/browser/dew_worker_user_agent.h
 new file mode 100644
-index 0000000..6d5dde1
+index 0000000..13d82cd
 --- /dev/null
 +++ b/content/browser/dew_worker_user_agent.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,84 @@
 +#ifndef CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 +#define CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 +
@@ -350,6 +364,15 @@ index 0000000..6d5dde1
 +                                   const GURL& url,
 +                                   std::optional<DewWorkerUserAgent>* entry);
 +
++// Whether a prefetch may follow a redirect from |from| to |to|: false when the
++// app turned the site table on for pages and the two sites' entries differ, as
++// the prefetch's headers carry the first hop's user agent on.
++// PrefetchService::OnPrefetchRedirect drops it then, and the navigation it
++// stood in for loads normally with its site's user agent.
++bool DewPrefetchRedirectKeepsUserAgent(BrowserContext* context,
++                                       const GURL& from,
++                                       const GURL& to);
++
 +// Whether a prerender's navigation (its start or a redirect hop) loads with its
 +// site's user agent; true while the app hasn't turned the table on for pages.
 +bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request);
@@ -363,7 +386,7 @@ index 0000000..6d5dde1
 +
 +#endif  // CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
 diff --git a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
-index f2a39ad..392e9da 100644
+index f2a39ad..d1f468e 100644
 --- a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
 +++ b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
 @@ -7,6 +7,7 @@
@@ -479,16 +502,44 @@ index f2a39ad..392e9da 100644
  
    // ------------------------------------------------------------------------
    // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
-@@ -579,6 +664,9 @@ network::HttpRequestHeadersUpdateParams PrepareRedirectHeadersForPrefetch(
+@@ -579,6 +664,11 @@ network::HttpRequestHeadersUpdateParams PrepareRedirectHeadersForPrefetch(
      AddClientHintsHeaders(headers_update_params.modified_headers,
                            request_url_origin, prefetch_request);
    }
-+  // Dew (patch 0076): a redirect hop takes its own site's entry.
++  // Dew (patch 0076): a redirect hop's site has the previous hop's entry
++  // (PrefetchService::OnPrefetchRedirect drops the prefetch otherwise): the
++  // client hints recomputed above take that entry's values again.
 +  DewApplySiteUserAgentToPrefetch(headers_update_params.modified_headers,
 +                                  request_url, prefetch_request);
  
    // ------------------------------------------------------------------------
    // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
+diff --git a/content/browser/preloading/prefetch/prefetch_service.cc b/content/browser/preloading/prefetch/prefetch_service.cc
+index 38d98ff..b4a13ea 100644
+--- a/content/browser/preloading/prefetch/prefetch_service.cc
++++ b/content/browser/preloading/prefetch/prefetch_service.cc
+@@ -22,6 +22,7 @@
+ #include "content/browser/browser_context_impl.h"
+ #include "content/browser/connection_allowlist_utils.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/preloading/prefetch/no_vary_search_helper.h"
+ #include "content/browser/preloading/prefetch/pre_prefetch_handle_impl.h"
+ #include "content/browser/preloading/prefetch/prefetch_container.h"
+@@ -1853,6 +1854,13 @@ void PrefetchService::OnPrefetchRedirect(
+     // TODO(crbug.com/413259638): If a finer granularity of metrics is
+     // required, introduce a new type of `PrefetchRedirectResult`.
+     failure = PrefetchRedirectResult::kFailedIneligible;
++  } else if (!DewPrefetchRedirectKeepsUserAgent(
++                 prefetch_container->request().browser_context(),
++                 prefetch_container->GetCurrentURL(), redirect_info.new_url)) {
++    // Dew (patch 0076): a hop to a site with another "User agent" entry than
++    // the previous hop's would carry that hop's user agent on: the prefetch
++    // is dropped, as an ineligible redirect, and the navigation loads normally.
++    failure = PrefetchRedirectResult::kFailedIneligible;
+   }
+ 
+   if (failure) {
 diff --git a/content/browser/preloading/prerender/prerender_navigation_throttle.cc b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
 index 562995a..ed7a0a5 100644
 --- a/content/browser/preloading/prerender/prerender_navigation_throttle.cc
