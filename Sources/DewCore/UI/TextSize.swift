@@ -39,6 +39,13 @@ public enum TextSize: String, Sendable, CaseIterable, Codable {
 
   /// The size Dew draws at: the saved one where the setting is offered, Default elsewhere.
   public static func effective(_ saved: TextSize) -> TextSize { isOffered ? saved : .default }
+
+  /// An automated run's size from launch (`DEW_E2E_TEXT_SIZE=largest`): the pixel suites shoot the whole app at a stop
+  /// without a step of their own. Nil outside automated runs.
+  public static var launchOverride: TextSize? {
+    guard TestLaunch.isAutomated() else { return nil }
+    return ProcessInfo.processInfo.environment["DEW_E2E_TEXT_SIZE"].flatMap(TextSize.init(rawValue:))
+  }
 }
 
 /// Dew's own text at the chosen `TextSize`: `size(13)` is 13 at Default and 17 at Largest. Each scaled size is a whole
