@@ -375,7 +375,7 @@ final class LoadingText: NSView {
   init(text: String) {
     self.text = text
     super.init(frame: .zero)
-    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(label, NSFont.systemFontSize)
     addSubview(label)
     tick()
   }
@@ -596,7 +596,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
     layer?.addSublayer(hover)
-    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(label, NSFont.systemFontSize)
     addSubview(label)
     chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chevron)
@@ -745,14 +745,14 @@ final class MenuCellList: NSView {
       self.close = close
       super.init(frame: .zero)
       wantsLayer = true
-      label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+      DewType.track(label, NSFont.systemFontSize, weight: .medium)
       label.stringValue = cell.title
       label.lineBreakMode = .byTruncatingTail
       addSubview(label)
       if let profile = cell.badge {
         badge.cornerRadius = 9
         layer?.addSublayer(badge)
-        initial.font = NSFont(descriptor: NSFont.systemFont(ofSize: 18 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded) ?? NSFont.systemFont(ofSize: 10).fontDescriptor,
+        initial.font = NSFont(descriptor: DewType.font(18 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded) ?? DewType.font(10).fontDescriptor,
                               size: 18 * 0.55)
         initial.stringValue = profile.initial
         initial.alignment = .center
@@ -917,7 +917,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, NSPopoverDelegate {
     super.init(frame: .zero)
     wantsLayer = true
     alphaValue = allOff || !tweak.isOn ? 0.75 : 1
-    emoji.font = .systemFont(ofSize: 16)
+    DewType.track(emoji, 16)
     emoji.alignment = .center
     emoji.stringValue = tweak.recipe.emoji
     addSubview(emoji)

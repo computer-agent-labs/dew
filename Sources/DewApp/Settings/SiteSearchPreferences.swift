@@ -817,7 +817,7 @@ final class SiteSearchPreferences: NSView {
       needsLayout = true
     }
 
-    static let chipFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+    static var chipFont: NSFont { DewType.font(12, weight: .medium, design: .monospaced) }
 
     /// A chip's width: its keyword (`label`, framed 2 pt either side of its text) and 8 pt each side.
     static func chipWidth(_ label: NSTextField) -> CGFloat { ceil(label.intrinsicContentSize.width - 4) + 16 }

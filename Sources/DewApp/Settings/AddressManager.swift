@@ -69,9 +69,9 @@ final class AddressManager: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
-    empty.font = .systemFont(ofSize: 13)
+    DewType.track(empty, 13)
     listColumn.addSubview(empty)
-    header.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(header, 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
     headerBack.layer?.addSublayer(headerLine)
@@ -272,11 +272,11 @@ final class AddressRow: NSView {
     layer?.cornerCurve = .continuous
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    title.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(title, 13, weight: .medium)
     title.stringValue = text
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)
-    summary.font = .systemFont(ofSize: 11)
+    DewType.track(summary, 11)
     summary.stringValue = detail
     summary.isHidden = detail.isEmpty
     summary.lineBreakMode = .byTruncatingTail
@@ -390,7 +390,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(heading, 13, weight: .semibold)
     heading.lineBreakMode = .byTruncatingTail
     addSubview(heading)
     scroll.drawsBackground = false
@@ -398,9 +398,9 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     scroll.documentView = column
     column.wantsLayer = true
     addSubview(scroll)
-    statusLabel.font = .systemFont(ofSize: 13)
+    DewType.track(statusLabel, 13)
     addSubview(statusLabel)
-    warning.font = .systemFont(ofSize: 11)
+    DewType.track(warning, 11)
     addSubview(warning)
     rebuild()
   }
@@ -456,7 +456,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
           text.lineBreakMode = .byTruncatingTail
           text.textColor = value.isEmpty ? NSColor.secondaryLabelColor.opacity(0.6) : .labelColor
         }
-        text.font = .systemFont(ofSize: 13)
+        DewType.track(text, 13)
         text.setAccessibilityHelp(spec.title)
         column.addSubview(text)
         let title = spec.title
@@ -487,7 +487,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
-    l.font = .systemFont(ofSize: 13)
+    DewType.track(l, 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)
     b.hoveredColor = color.opacity(0.2)

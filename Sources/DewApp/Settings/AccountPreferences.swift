@@ -319,7 +319,7 @@ final class AccountProfileRow: NSView {
     avatar.masksToBounds = true
     avatar.contentsGravity = .resizeAspectFill
     layer?.addSublayer(avatar)
-    name.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(name, 15, weight: .semibold)
     name.stringValue = profile.name.trimmingCharacters(in: .whitespaces).isEmpty ? profile.email : profile.name
     // One line beside the card: a long email loses its middle, not its end.
     name.lineBreakMode = .byTruncatingMiddle
@@ -766,7 +766,7 @@ final class AutoSyncGrid: NSView {
       layer?.addSublayer(tint)
       self.icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(self.icon)
-      self.title.font = .systemFont(ofSize: lines == nil ? 14 : 13, weight: .medium)
+      DewType.track(self.title, lines == nil ? 14 : 13, weight: .medium)
       if let lines {
         self.title.maximumNumberOfLines = lines
         self.text.maximumNumberOfLines = lines
@@ -781,7 +781,7 @@ final class AutoSyncGrid: NSView {
       // The tile is a button: its words aren't selectable, and the whole tile takes the click (`hitTest`).
       self.title.isSelectable = false
       addSubview(self.title)
-      self.text.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .light)
+      DewType.track(self.text, NSFont.systemFontSize, weight: .light)
       self.text.alignment = .center
       self.text.stringValue = text
       self.text.isSelectable = false
@@ -863,7 +863,7 @@ final class AutoSyncGrid: NSView {
         drawing.show(glyph, open: hovering && action != nil, frame: frame, color: NSColor.labelColor.opacity(contentOpacity),
                      appearance: appearance, scale: scale, host: self)
       case let .emoji(glyph):
-        let string = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 28)])
+        let string = NSAttributedString(string: glyph, attributes: [.font: DewType.font(28)])
         image = Raster.draw(size: string.size(), scale: scale, appearance: appearance) { string.draw(at: .zero) }
         size = Raster.size(string.size(), scale: scale)
       case let .image(name):

@@ -67,13 +67,13 @@ final class ShortcutsPage: NSView {
     scroll.layer?.mask = fade
     search.changed = { [weak self] in self?.rebuild() }
     ViewAnchors.anchor(search, "preferences.shortcuts.search")
-    resetLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(resetLabel, NSFont.systemFontSize)
     reset.content.addSubview(resetLabel)
     reset.action = { [weak self] in self?.confirmReset() }
     reset.setAccessibilityLabel("Reset to default")
-    conflictText.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+    DewType.track(conflictText, NSFont.systemFontSize, weight: .medium)
     addSubview(conflictText)
-    conflictLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(conflictLabel, NSFont.systemFontSize)
     conflictLabel.alignment = .center
     conflictButton.content.addSubview(conflictLabel)
     conflictButton.action = { [weak self] in
@@ -558,7 +558,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 13)
+    DewType.track(field, 13)
     field.placeholderString = placeholder
     field.delegate = self
     field.cell?.isScrollable = true
@@ -1063,7 +1063,7 @@ final class ShortcutRemapRow: NSView {
       warning.frame = CGRect(x: x, y: (bounds.height - w.size.height) / 2, width: w.size.width, height: w.size.height)
       x += w.size.width + 8
     }
-    title.font = .systemFont(ofSize: 13, weight: conflicted || !isDefault ? .medium : .regular)
+    DewType.track(title, 13, weight: conflicted || !isDefault ? .medium : .regular)
     title.textColor = .labelColor
     let ts = title.intrinsicContentSize
     let room = max(0, end - 8 - x + 4)
@@ -1345,7 +1345,7 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      label.font = .systemFont(ofSize: NSFont.systemFontSize)
+      DewType.track(label, NSFont.systemFontSize)
       addSubview(label)
       layer?.addSublayer(heldKeys.layer)
       refusal.font = Settings.subtitleFont

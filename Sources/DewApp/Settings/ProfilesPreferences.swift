@@ -170,7 +170,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(field, 13, weight: .medium)
     field.placeholderString = "Profile name"
     field.stringValue = profile.name
     field.delegate = self
@@ -468,20 +468,20 @@ final class ProfileRow: NSView, ListRow {
     wantsLayer = true
     badge.cornerRadius = 13
     layer?.addSublayer(badge)
-    initial.font = NSFont(descriptor: NSFont.systemFont(ofSize: 26 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 26 * 0.55)
+    initial.font = NSFont(descriptor: DewType.font(26 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 26 * 0.55)
     initial.stringValue = profile.initial
     initial.alignment = .center
     addSubview(initial)
-    name.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(name, 13, weight: .medium)
     name.stringValue = profile.name
     name.lineBreakMode = .byTruncatingTail
     addSubview(name)
-    chip.font = .systemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
+    DewType.track(chip, NSFont.smallSystemFontSize - 1, weight: .medium)
     chip.isHidden = !isDefault
     chipFill.isHidden = !isDefault
     layer?.addSublayer(chipFill)
     addSubview(chip)
-    self.summary.font = .systemFont(ofSize: 11)
+    DewType.track(self.summary, 11)
     self.summary.stringValue = summary
     self.summary.lineBreakMode = .byTruncatingTail
     addSubview(self.summary)
@@ -630,7 +630,7 @@ final class ProfileWorkspaceRow: NSView, ListRow {
     wantsLayer = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    title.font = .systemFont(ofSize: 13)
+    DewType.track(title, 13)
     title.stringValue = workspace.displayTitle
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)

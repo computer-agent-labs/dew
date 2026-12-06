@@ -507,7 +507,7 @@ final class SettingsChoiceTile: NSView {
     self.pictureHeight = pictureHeight
     self.action = action
     // Medium, a step under a page's semibold labels: the card's name, not a heading (few text styles).
-    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium))
+    titleLabel = SetupText.line(title, font: DewType.font(13, weight: .medium))
     detailLabel = SetupText.line(detail, font: Settings.subtitleFont, color: Settings.secondaryText)
     // At the chosen text size, live (the name's line grows with it: `nameLine`).
     DewType.track(titleLabel, 13, weight: .medium)

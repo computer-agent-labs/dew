@@ -170,6 +170,6 @@ final class LazyPopUp: NSPopUpButton, NSMenuDelegate {
   }
 
   static func font(_ size: NSControl.ControlSize) -> NSFont {
-    .systemFont(ofSize: NSFont.systemFontSize(for: size))
+    DewType.font(NSFont.systemFontSize(for: size))
   }
 }

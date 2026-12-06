@@ -988,6 +988,7 @@ final class SettingsRowView: NSView {
   /// A menu item's SF Symbol (`DewChoice.systemImage`) from `SymbolImages`' cache: a template, so the menu draws it in
   /// its own colours (highlighted too), at the menu font's size.
   static func menuImage(_ symbol: String) -> NSImage? {
+    // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).
     guard let drawn = SymbolImages.image(symbol, pointSize: NSFont.menuFont(ofSize: 0).pointSize, color: .black,
                                         appearance: NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing(),
                                         scale: NSScreen.main?.backingScaleFactor ?? 2) else { return nil }

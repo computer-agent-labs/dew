@@ -32,11 +32,11 @@ final class PasskeyRow: NSView {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(l)
     }
-    site.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(site, 13, weight: .medium)
     site.stringValue = passkey.rpID
     site.lineBreakMode = .byTruncatingTail
     addSubview(site)
-    user.font = .systemFont(ofSize: 10)
+    DewType.track(user, 10)
     user.stringValue = passkey.accountName
     user.lineBreakMode = .byTruncatingTail
     addSubview(user)
@@ -139,7 +139,7 @@ final class PasskeyDetail: NSView {
     layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(heading, 13, weight: .semibold)
     heading.lineBreakMode = .byTruncatingTail
     heading.stringValue = "\(passkey.rpID) (\(passkey.accountName))"
     addSubview(heading)
@@ -158,18 +158,18 @@ final class PasskeyDetail: NSView {
       let glyph = StillLayer()
       layer?.addSublayer(glyph)
       let t = Label(labelWithString: title)
-      t.font = .systemFont(ofSize: 13)
+      DewType.track(t, 13)
       addSubview(t)
       let v = Label(labelWithString: value.isEmpty ? "None" : value)
-      v.font = .systemFont(ofSize: 13)
+      DewType.track(v, 13)
       v.lineBreakMode = .byTruncatingTail
       v.isSelectable = true
       addSubview(v)
       rows.append((symbol, chrome, glyph, t, v))
     }
-    note.font = .systemFont(ofSize: 10)
+    DewType.track(note, 10)
     addSubview(note)
-    warning.font = .systemFont(ofSize: 10)
+    DewType.track(warning, 10)
     warning.stringValue = "You'll need another way to sign in to \(passkey.rpID). The site still lists this passkey until you remove it there."
     addSubview(warning)
     rebuildButtons()
@@ -197,7 +197,7 @@ final class PasskeyDetail: NSView {
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
-    l.font = .systemFont(ofSize: 13)
+    DewType.track(l, 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)
     b.hoveredColor = color.opacity(0.2)

@@ -58,7 +58,7 @@ final class CardManager: NSView {
     newTip = ToolTip(on: newButton, app: app, text: { "New card" })
     lockView.unlock = { [weak self] in self?.unlock() }
     addSubview(lockView)
-    caption.font = .systemFont(ofSize: 11)
+    DewType.track(caption, 11)
     addSubview(caption)
     newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
     newButton.content.wantsLayer = true
@@ -80,9 +80,9 @@ final class CardManager: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
-    empty.font = .systemFont(ofSize: 13)
+    DewType.track(empty, 13)
     listColumn.addSubview(empty)
-    header.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(header, 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
     headerBack.layer?.addSublayer(headerLine)
@@ -339,12 +339,12 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(heading, 13, weight: .semibold)
     heading.lineBreakMode = .byTruncatingTail
     addSubview(heading)
-    statusLabel.font = .systemFont(ofSize: 13)
+    DewType.track(statusLabel, 13)
     addSubview(statusLabel)
-    warning.font = .systemFont(ofSize: 11)
+    DewType.track(warning, 11)
     addSubview(warning)
     rebuild()
   }
@@ -386,7 +386,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
           text.isSelectable = !field.masked
           text.lineBreakMode = .byTruncatingTail
         }
-        text.font = .systemFont(ofSize: 13)
+        DewType.track(text, 13)
         text.setAccessibilityHelp(field.title)
         addSubview(text)
         let copy = BasicButton(symbol: "doc.on.doc")
@@ -426,7 +426,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
-    l.font = .systemFont(ofSize: 13)
+    DewType.track(l, 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)
     b.hoveredColor = color.opacity(0.2)

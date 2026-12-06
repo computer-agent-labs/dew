@@ -173,14 +173,14 @@ final class AutofillTab: NSView {
   override var isFlipped: Bool { true }
 
   override var fittingSize: NSSize {
-    label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+    DewType.track(label, 13, weight: isSelected ? .semibold : .regular)
     let s = label.intrinsicContentSize
     return NSSize(width: s.width - 4 + 28, height: s.height + 16)
   }
 
   override func layout() {
     super.layout()
-    label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+    DewType.track(label, 13, weight: isSelected ? .semibold : .regular)
     label.textColor = isSelected ? .labelColor : .secondaryLabelColor
     key.frame = bounds
     key.accent = accent
@@ -323,15 +323,15 @@ final class PasswordManager: NSView {
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
     listColumn.wantsLayer = true
-    empty.font = .systemFont(ofSize: 13)
+    DewType.track(empty, 13)
     listColumn.addSubview(empty)
     // The pinned header sits over the scrolling list.
-    header.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(header, 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
     headerBack.layer?.addSublayer(headerLine)
     card.addSubview(headerBack, positioned: .below, relativeTo: header)
-    passkeyHeader.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(passkeyHeader, 15, weight: .semibold)
     listColumn.layer?.addSublayer(passkeyHeaderLine)
     listColumn.addSubview(passkeyHeader)
     // A passkey picked from outside the list (the shared selection): its card opens.
@@ -727,9 +727,9 @@ final class PasswordsLock: NSView {
     key.cornerCurve = .continuous
     key.contentsGravity = .center
     layer?.addSublayer(key)
-    self.title.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(self.title, 13, weight: .medium)
     addSubview(self.title)
-    self.text.font = .systemFont(ofSize: 13)
+    DewType.track(self.text, 13)
     self.text.alignment = .center
     addSubview(self.text)
     let b = PromptCard.ActionButton(app: app, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
@@ -763,7 +763,7 @@ final class PasswordsLock: NSView {
     let ts = title.intrinsicContentSize
     let xs = text.sizeThatFits(NSSize(width: bounds.width - 40, height: .greatestFiniteMagnitude))
     let bl = Label(labelWithString: "Unlock")
-    bl.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(bl, 13, weight: .semibold)
     let bw = bl.intrinsicContentSize.width - 4 + 30
     let buttonBox: CGFloat = 55
     let total = 48 + 25 + ts.height + 7 + xs.height + 25 + buttonBox
@@ -813,11 +813,11 @@ final class CredentialRow: NSView {
     layer?.cornerCurve = .continuous
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    site.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(site, 13, weight: .medium)
     site.stringValue = credential.prettyHostWithLabel
     site.lineBreakMode = .byTruncatingTail
     addSubview(site)
-    user.font = .systemFont(ofSize: 11)
+    DewType.track(user, 11)
     user.stringValue = credential.username
     user.lineBreakMode = .byTruncatingTail
     addSubview(user)
@@ -964,19 +964,19 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(heading, 13, weight: .semibold)
     heading.lineBreakMode = .byTruncatingTail
     addSubview(heading)
-    statusLabel.font = .systemFont(ofSize: 13)
+    DewType.track(statusLabel, 13)
     addSubview(statusLabel)
-    warning.font = .systemFont(ofSize: 11)
+    DewType.track(warning, 11)
     addSubview(warning)
     addSubview(generatorFill)
     generator.action = { [weak self] in self?.toggleGenerator() }
     generator.setAccessibilityLabel("Generate secure password")
     generatorTip = ToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
-    codeSeconds.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    DewType.track(codeSeconds, 11, design: .monospacedDigit)
     addSubview(codeSeconds)
     addSubview(removeCodeFill)
     removeCode.action = { [weak self] in
@@ -1078,7 +1078,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         text.delegate = self
         text.identifier = NSUserInterfaceItemIdentifier(title)
       }
-      text.font = title == Self.codeKey && !editing ? .monospacedDigitSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 13)
+      text.font = title == Self.codeKey && !editing ? DewType.font(13, design: .monospacedDigit) : DewType.font(13)
       addSubview(text)
       let copy = BasicButton(symbol: "doc.on.doc")
       copy.action = { [weak self] in self?.copyValue(title, secret: secure || title == Self.codeKey) }
@@ -1124,7 +1124,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
-    l.font = .systemFont(ofSize: 13)
+    DewType.track(l, 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)
     b.hoveredColor = color.opacity(0.2)
@@ -1412,9 +1412,9 @@ final class PasswordGeneratorView: NSView {
     self.done = done
     super.init(frame: .zero)
     wantsLayer = true
-    title.font = .systemFont(ofSize: 17, weight: .semibold)
+    DewType.track(title, 17, weight: .semibold)
     addSubview(title)
-    lengthLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(lengthLabel, 13, weight: .medium)
     addSubview(lengthLabel)
     slider.minValue = Double(PasswordGenerator.lengthRange.lowerBound)
     slider.maxValue = Double(PasswordGenerator.lengthRange.upperBound)
@@ -1435,7 +1435,7 @@ final class PasswordGeneratorView: NSView {
     // The slider's end labels: the label font size, 10 pt ("28" 13 pt wide and "8" 7; the small system size, 11, drew
     // them a size bigger), in the slider's tint.
     for l in [minLabel, maxLabel] {
-      l.font = .systemFont(ofSize: NSFont.labelFontSize)
+      DewType.track(l, NSFont.labelFontSize)
       l.textColor = accent
       addSubview(l)
     }
@@ -1463,13 +1463,13 @@ final class PasswordGeneratorView: NSView {
       toggles.append((label, toggle, key))
     }
     layer?.addSublayer(divider)
-    output.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    DewType.track(output, 13, design: .monospaced)
     output.isSelectable = true
     addSubview(output)
     for (b, t) in [(cancel, "Cancel"), (save, "Save")] {
       let l = Label(labelWithString: t)
       // `.simple`'s label: `StandardButtonStyle`'s `.headline.weight(.medium)` (13 pt medium).
-      l.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .medium)
+      DewType.track(l, 13, weight: .medium)
       b.content.addSubview(l)
       b.setAccessibilityLabel(t)
       addSubview(b)

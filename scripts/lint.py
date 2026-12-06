@@ -823,9 +823,12 @@ TEXT_SIZE_FOLDERS = (
 TEXT_SIZE_INTRO_FILES = MOTION_INTRO_FILES + (
     "DewApp/Onboarding/SignInIntro.swift", "DewApp/Onboarding/SignInAppPreview.swift",
     "DewApp/Onboarding/SetupStandInDesktop.swift", "DewApp/Onboarding/MemberCard.swift",
+    "DewApp/Onboarding/PreviewOverlays.swift", "DewApp/Onboarding/SignInIntroShader.swift",
 )
-TEXT_SIZE_RAW = re.compile(r"\b(systemFont|monospacedSystemFont|monospacedDigitSystemFont|boldSystemFont)\(ofSize:"
-                           r"|\bNSFont\.preferredFont\(|\bNSFont\(name:")
+TEXT_SIZE_RAW = re.compile(r"\b(systemFont|monospacedSystemFont|monospacedDigitSystemFont|boldSystemFont|messageFont|"
+                           r"menuFont|labelFont|titleBarFont|toolTipsFont|controlContentFont)\(ofSize:"
+                           r"|\.preferredFont\(|\bNSFont\(name:|\bNSFont\(descriptor:[^)]*size:\s*[0-9]"
+                           r"|\bDewFont\.display\(|\bMetrics\.(tabPillHeight|tabRowPitch|workspaceTitleHeight|faviconSize)\b")
 
 
 def text_size(rel, lines):

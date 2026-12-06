@@ -158,7 +158,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     // The keys' shadow and side reach past a row, not past the card: the card clips at its own corners only.
     side.layer?.masksToBounds = false
     addSubview(side)
-    title.font = .systemFont(ofSize: 17, weight: .semibold)
+    DewType.track(title, 17, weight: .semibold)
     title.isHidden = !showsTitle
     side.addSubview(title)
     side.layer?.addSublayer(divider)
@@ -623,9 +623,9 @@ final class SitePreferencesView: NSView {
     wantsLayer = true
     favicon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(favicon)
-    title.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(title, 13, weight: .semibold)
     addSubview(title)
-    resetLabel.font = .systemFont(ofSize: 12)
+    DewType.track(resetLabel, 12)
     reset.content.addSubview(resetLabel)
     reset.action = { [weak self] in
       guard let self, self.editor.canReset else { return }
@@ -702,7 +702,7 @@ final class SitePreferencesView: NSView {
 
   private func textLabel(_ text: String, size: CGFloat = 13, color: NSColor = .labelColor) -> Label {
     let label = Label(labelWithString: text)
-    label.font = .systemFont(ofSize: size)
+    DewType.track(label, size)
     label.textColor = color
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
@@ -715,7 +715,7 @@ final class SitePreferencesView: NSView {
                           action: @escaping () -> Void) -> (StandardButton, NSTextField) {
     let button = StandardButton()
     let label = Label(labelWithString: text)
-    label.font = font ?? .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+    if let font { label.font = font } else { DewType.track(label, 12) }
     label.textColor = .labelColor
     button.content.addSubview(label)
     button.color = color.opacity(0.3)
@@ -787,7 +787,7 @@ final class SitePreferencesView: NSView {
   private func buildWebsiteData(site: String, profileID: UUID?) {
     if confirmingWebsiteDataClear {
       wrapped("Clearing data for \(site) may sign you out of other subdomains and services in this browser profile.")
-      let font = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .medium)
+      let font = DewType.font(13, weight: .medium)
       let cancel = slimButton("Cancel", color: .secondaryLabelColor, id: "sitePreferences.clearData.cancel", font: font) { [weak self] in
         guard let self else { return }
         self.confirmingWebsiteDataClear = false
@@ -875,7 +875,7 @@ final class SitePreferencesView: NSView {
 
   private func section(_ text: String) {
     let label = Label(labelWithString: text)
-    label.font = .systemFont(ofSize: 11, weight: .semibold)
+    DewType.track(label, 11, weight: .semibold)
     addSubview(label)
     items.append(.section(label))
   }
@@ -1222,7 +1222,7 @@ final class SiteSuggestionCard: NSView {
     for label in [title, detail] { label.isSelectable = false; addSubview(label) }
     for (button, label, text) in [(take, takeLabel, suggestion.actionTitle), (notNow, notNowLabel, "Not now")] {
       label.stringValue = text
-      label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+      DewType.track(label, 12)
       label.textColor = .labelColor
       label.lineBreakMode = .byTruncatingMiddle
       button.content.addSubview(label)
@@ -1245,7 +1245,7 @@ final class SiteSuggestionCard: NSView {
     }
     never.isBordered = false
     never.attributedTitle = NSAttributedString(string: "Never suggest this", attributes: [
-      .font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize), .foregroundColor: NSColor.linkColor,
+      .font: DewType.font(10), .foregroundColor: NSColor.linkColor,
     ])
     let target = LinkRulesView.Target { [weak self] in
       guard let self, let suggestion = self.suggestion else { return }

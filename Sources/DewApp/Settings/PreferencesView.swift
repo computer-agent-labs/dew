@@ -35,6 +35,10 @@ final class PreferencesView: NSView {
   private let titleLabel = Label(labelWithString: "")
   /// The floating sidebar under the list: the sidebar cards' embossed glass (`EmbossedCard`), a step up from the panel.
   private let sidebarCard: EmbossedCard
+  /// The page list under the search field: scrolls only when its rows don't fit (12 pages at Largest Text size), the
+  /// card's inside below the field, so nothing shows past the card.
+  private let listScroll = NSScrollView()
+  private let listRows = ListRows()
   /// Settings' search: the list's field, at its top.
   private let search: PrefSearchField
   /// The held result, and the results page over the tab's while there's text.
@@ -115,6 +119,14 @@ final class PreferencesView: NSView {
     search.changed = { [weak self] in self?.searchChanged() }
     search.command = { [weak self] in self?.searchCommand($0) ?? false }
     addSubview(search)
+    listScroll.drawsBackground = false
+    listScroll.contentView.drawsBackground = false
+    listScroll.hasVerticalScroller = true
+    listScroll.autohidesScrollers = true
+    listScroll.scrollerStyle = .overlay
+    listScroll.verticalScrollElasticity = .none
+    listScroll.documentView = listRows
+    addSubview(listScroll)
     setAccessibilityIdentifier("preferences")
     let initial = tabsState()
     makeTabs(accent: initial.accent)
@@ -150,7 +162,7 @@ final class PreferencesView: NSView {
         self?.endSearch(unfocus: true)
         self?.select(category)
       }
-      addUnderOverlays(tab)
+      listRows.addSubview(tab)
       tab.isHidden = sheetLayer != nil
       return tab
     }
@@ -178,7 +190,10 @@ final class PreferencesView: NSView {
   static let width: CGFloat = 920
   static let height: CGFloat = 620
   /// The page list's column, the hairline after it, and the page's side insets.
-  static let listWidth: CGFloat = 200
+  static var listWidth: CGFloat {
+    // Wider with bigger Text size, so its names fit (round(200 × scale), 262 at Largest); the page gives way.
+    DewType.scale > 1 ? min(262, (200 * DewType.scale).rounded()) : 200
+  }
   static let pageInset: CGFloat = 24
   /// The page side's header: the page's name and the ✕.
   static let pageHeaderHeight: CGFloat = 52
@@ -187,9 +202,9 @@ final class PreferencesView: NSView {
   /// The middle of the header's line: the search field's, the page name's and the ✕'s (the field 8 pt into the card).
   static let headerLine: CGFloat = 10 + 8 + headerHeight / 2
   /// A page's row in the list, as the sidebar's page rows (`Metrics.tabRowHeight`'s room).
-  static let rowHeight: CGFloat = 36
+  static var rowHeight: CGFloat { DewType.height(36) }
   /// A row's pitch: the page rows' 36 on 40, 4 pt between two keys.
-  static let rowPitch: CGFloat = 40
+  static var rowPitch: CGFloat { rowHeight + 4 }
 
   /// `v` on the window's pixel grid (Settings' frames are whole points at 1×; unsnapped, the drops' fractions put the
   /// close button 0.33 pt low and the rows on half points).
@@ -317,16 +332,27 @@ final class PreferencesView: NSView {
     search.frame = CGRect(x: inset, y: y, width: fieldRight - inset, height: Self.headerHeight)
     y += Self.headerHeight + 12
     let rowWidth = fieldRight - inset
+    // The rows' own scroll area: the card's inside from 8 pt above the first row (room for a held row's glow), in its
+    // coordinates (whole points: the rows land where they did when they were the panel's own).
+    let area = CGRect(x: card.minX, y: y - 8, width: card.width, height: max(0, card.maxY - 2 - (y - 8)))
+    listScroll.frame = area
+    var rowsBottom = y
     for (index, section) in Self.sections.enumerated() {
       let shown = section.filter { page in tabs.contains { $0.category == page } }
       guard !shown.isEmpty else { continue }
       // No words between sections: a gap, as the sidebar's sections.
       y += index == 0 ? 0 : 12
       for page in shown {
-        tabs.first { $0.category == page }?.frame = CGRect(x: inset, y: px(y), width: rowWidth, height: Self.rowHeight)
+        tabs.first { $0.category == page }?.frame = CGRect(x: inset - area.minX, y: px(y) - area.minY, width: rowWidth,
+                                                            height: Self.rowHeight)
         y += Self.rowPitch
+        rowsBottom = y
       }
     }
+    let rowsHeight = rowsBottom - area.minY + 4
+    let fits = rowsHeight <= area.height
+    listRows.frame = CGRect(x: 0, y: 0, width: area.width, height: max(area.height, rowsHeight))
+    listScroll.verticalScrollElasticity = fits ? .none : .automatic
     // The page side: its header (the name, the ✕), then the page under it.
     let left = list + Self.pageInset
     let pageWidth = max(0, bounds.width - left - Self.pageInset)
@@ -352,6 +378,11 @@ final class PreferencesView: NSView {
   }
 
   /// `view` under the search's results and a sheet (or the one fading off), never over them.
+  /// The list's rows, top down.
+  private final class ListRows: NSView {
+    override var isFlipped: Bool { true }
+  }
+
   private func addUnderOverlays(_ view: NSView) {
     let overlays: [NSView] = [searchPage as NSView?, sheetLayer as NSView?, closingLayer as NSView?].compactMap { $0 }
     if let lowest = subviews.first(where: { sub in overlays.contains { $0 === sub } }) {
@@ -786,9 +817,8 @@ final class PreferencesView: NSView {
       key.accent = accent
       addSubview(key)
       layer?.addSublayer(glyph)
-      // Stays 13 pt at every Text size, as the list's fixed rows (36 on 40, no scrolling): its 132 pt of room holds
-      // "Passwords & AutoFill" at 13 and cuts it short at any bigger size.
-      name.font = .systemFont(ofSize: 13)
+      // At the Text size, the list widening and its rows growing with it (`listWidth`, `rowHeight`).
+      DewType.track(name, 13)
       name.stringValue = category.name
       name.lineBreakMode = .byTruncatingTail
       // The row's name, no text of its own (the row is the button).
@@ -814,7 +844,7 @@ final class PreferencesView: NSView {
       key.state = isSelected ? .chosen : hovering ? .hovered : .rest
       key.pressed = pressed
       let color = isSelected ? NSColor.labelColor : NSColor.labelColor.opacity(0.85)
-      if let drawn = IconGlyph.draw(category.icon, .init(color: color, fontSize: 15, weight: .regular, size: 20, height: 20), cache: nil, offline: true,
+      if let drawn = IconGlyph.draw(category.icon, .init(color: color, fontSize: DewType.icon(15), weight: .regular, size: 20, height: 20), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2

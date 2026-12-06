@@ -201,7 +201,7 @@ final class SettingsSearchRow: NSView {
   /// The label with each word's start that a typed word begins in bold (`SettingsSearch.matchedRanges`).
   static func label(_ text: String, query: String) -> NSAttributedString {
     let out = NSMutableAttributedString(string: text, attributes: [.font: Settings.titleFont, .foregroundColor: NSColor.labelColor])
-    let bold = NSFont.systemFont(ofSize: Settings.titleFont.pointSize, weight: .bold)
+    let bold = DewType.font(Settings.titleFont.pointSize, weight: .bold)
     for range in SettingsSearch.matchedRanges(in: text, for: query) {
       out.addAttribute(.font, value: bold, range: NSRange(range, in: text))
     }

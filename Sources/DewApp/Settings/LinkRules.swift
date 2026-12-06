@@ -505,7 +505,7 @@ final class AppsOpenedWithoutAskingView: NSView {
       let icon = NSImageView(image: Self.icon(id))
       icon.imageScaling = .scaleProportionallyUpOrDown
       let name = Label(labelWithString: Self.name(id))
-      name.font = .systemFont(ofSize: 13)
+      DewType.track(name, 13)
       name.textColor = .labelColor
       // A Settings row button, as every other Remove in Settings (`SettingsButton`).
       let remove = SettingsButton.make(app: app, title: "Remove", id: "externalLinks.removeApp.\(id)") { [weak self] in
