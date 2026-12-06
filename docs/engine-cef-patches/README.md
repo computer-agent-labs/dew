@@ -542,4 +542,16 @@ setting at all, so a stored ASK does nothing there. 0075 and 0076 store nothing.
     no DevTools override and holds only redirect hops; `DEW_SITE_USER_AGENT_CDP=1` leaves the switch off and keeps the
     DevTools path, for comparisons. Without the exports nothing changes. Release engines have it from `4C4C448B` on.
 
+0049's and 0053's updates joined the 158 release engine (2026-12-06): engine
+`4C4C4418-5555-3144-A1DE-A3278867F0B0` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. Neither changes
+code (one is a comment, the other a hunk header), a feature default, os_crypt, the cookie store's code or profile
+storage.
+
+- `0049-native-blink-passkey-gate.patch` (updated from `4C4C448B`: comment only). Its note on
+  `dew_native_passkey_gate_v1` is reworded.
+- `0053-screen-share-picker-in-embedder.patch` (updated from `4C4C448B`: one hunk header only). The context line
+  names the function before the hunk by its name now (`dew_media_allowed_once_v1`, patch 0033's); `git apply` ignores
+  that text.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

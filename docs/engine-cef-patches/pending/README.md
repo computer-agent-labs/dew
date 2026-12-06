@@ -20,14 +20,10 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: 0049's and 0053's updates (below). `0026-COVERAGE.md` stays here too, which code links to.
+Waiting now: none. `0026-COVERAGE.md` stays here, which code links to.
 
-- `0049-native-blink-passkey-gate.patch`, an update of the top-level patch of that name: comment only. Its note on
-  `dew_native_passkey_gate_v1` is reworded. No code, export or behaviour changes, so
-  the app needs nothing either way.
-- `0053-screen-share-picker-in-embedder.patch`, an update of the top-level patch of that name: one hunk header only.
-  Its context names the function before the hunk by its name now (`dew_media_allowed_once_v1`, patch 0033's). `git apply`
-  ignores that text, so nothing in the engine or the app changes.
+On 2026-12-06: 0049's and 0053's updates (0049 comment only, 0053 one hunk header only) replaced their top-level
+patches, with the official 158 engine that holds them (`4C4C4418-5555-3144-A1DE-A3278867F0B0`); see `../README.md`.
 
 On 2026-12-05: 0073 (a site's Auto-Play setting, marker `dew_autoplay_site_policy_v1`), 0075 (extensions controlling
 pages, `dew_extension_debugger_v1`) and 0076 (a site's "User agent" setting in the engine,
