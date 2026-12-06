@@ -819,7 +819,7 @@ def motion(rel, lines):
 # files never mention `DewType.`. Folders join TEXT_SIZE_FOLDERS as they move; all of Sources/DewApp by the last PR.
 TEXT_SIZE_FOLDERS = (
     "DewApp/Settings/", "DewApp/UI/", "DewApp/Modals/", "DewApp/Shell/", "DewApp/Window/", "DewApp/Hints/",
-    "DewApp/Hindsight/",
+    "DewApp/Hindsight/", "DewApp/Sidebar/", "DewApp/TopBar/",
 )
 TEXT_SIZE_INTRO_FILES = MOTION_INTRO_FILES + (
     "DewApp/Onboarding/SignInIntro.swift", "DewApp/Onboarding/SignInAppPreview.swift",
