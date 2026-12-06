@@ -53,6 +53,9 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   static let lineSpacing: CGFloat = 3
 
   var onSubmit: (() -> Void)?
+  /// The right panel's Ask Dew box: Ask Dew's keys with ⌘ (Classic's ⌥⌘A) close the panel while it has the keyboard
+  /// (`KeyboardFocusSnapshot.isAskDewField`). Not a hub chat's, a composer's or a report's field.
+  var answersAskDewKeys = false
   var onFocus: ((Bool) -> Void)?
   var onEdit: ((Bool) -> Void)?
   /// ↑ with nothing written: true when the owner took it (the chat's Edit on its last question).

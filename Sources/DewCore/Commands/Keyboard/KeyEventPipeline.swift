@@ -351,10 +351,11 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 9c. A Dew Agent chat's field (Ask Dew's box): Ask Dew's keys with ⌘ (Classic's ⌥⌘A) close the panel they opened,
-    // though its field has the keyboard: a native field's keys go on to the menus, and no menu item has them. Only keys
-    // with ⌘, as for the Workspaces sheet: a single key (A) types its letter there. Held, they act once.
-    if case .textField(false, _) = snapshot.responder, snapshot.isChatField, flags.contains(.command),
+    // 9c. The right panel's Ask Dew box: Ask Dew's keys with ⌘ (Classic's ⌥⌘A) close the panel they opened, though its
+    // field has the keyboard: a native field's keys go on to the menus, and no menu item has them. Only keys with ⌘, as
+    // for the Workspaces sheet: a single key (A) types its letter there. Held, they act once (main dispatch drops the
+    // repeats that come once the field is gone).
+    if case .textField(false, _) = snapshot.responder, snapshot.isAskDewField, flags.contains(.command),
        isShortcut(event, keys: keys, of: .toggleAssistant) {
       if !event.isARepeat { env.run(.toggleAssistant, keyboardShortcut: true) }
       return consumed(event)
@@ -574,7 +575,8 @@ public final class KeyEventPipeline {
           return nil
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
-        if event.isARepeat, pair.id == .showAllWorkspaces { return consumed(event) }
+        // Ask Dew's too: held, its panel closes and stays closed (step 9c).
+        if event.isARepeat, pair.id == .showAllWorkspaces || pair.id == .toggleAssistant { return consumed(event) }
         env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat,
                 via: env.classicAliasCommand(for: shortcut) == nil ? .key : .classicKey)
         env.classicShortcutNudgeIfNeeded(for: shortcut)

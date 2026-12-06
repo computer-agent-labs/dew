@@ -51,7 +51,7 @@ final class KeyboardFocusResolver {
     let responder = responder(in: window, isMiniWindow: isMiniWindow, isBrowserWindow: kind == .main)
     return KeyboardFocusSnapshot(window: kind, responder: responder,
                                  editableFocused: responder == .findField || editableFocused(in: window, isMiniWindow: isMiniWindow),
-                                 isChatField: window.firstResponder is DewAgentFieldTextView)
+                                 isAskDewField: (window.firstResponder as? DewAgentFieldTextView)?.answersAskDewKeys == true)
   }
 
   /// Editable focus of the browser holding the first responder; when no browser holds it, the focused tab's (window /

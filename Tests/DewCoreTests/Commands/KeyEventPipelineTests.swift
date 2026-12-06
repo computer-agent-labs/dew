@@ -219,7 +219,7 @@ final class KeyEventPipelineTests: XCTestCase {
   /// Classic's ⌥⌘A runs Ask Dew from its own field (closing the panel), though a native field's keys otherwise go on to the
   /// menus, which have no Ask Dew. Its single key A is typed there, in both styles; another native field keeps ⌥⌘A.
   func testAskDewsCommandKeyRunsFromItsOwnFieldAndItsSingleKeyIsTyped() {
-    let chatField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false), isChatField: true)
+    let chatField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false), isAskDewField: true)
     let otherField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
     let asked = { self.context.log.filter { $0 == "ai(toggleAssistant)" }.count }
     env.setMappingMode(.classic)
@@ -227,6 +227,10 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(asked(), 1, "⌥⌘A from Ask Dew's field")
     XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .option], repeat: true), snapshot: chatField), .consume)
     XCTAssertEqual(asked(), 1, "held, it acts once")
+    // Its repeats after the panel closed (the field gone, the window has the keyboard) don't open it again.
+    _ = pipeline.handleKeyDown(down("a", [.command, .option], repeat: true), snapshot: appChrome)
+    _ = pipeline.handleKeyDown(down("a", [], repeat: true), snapshot: appChrome)
+    XCTAssertEqual(asked(), 1, "held past the close, it stays closed")
     XCTAssertEqual(press("a", [.command, .option], otherField).down, .passThrough, "another field keeps it")
     for mode in [ShortcutMappingMode.modern, .classic] {
       env.setMappingMode(mode)

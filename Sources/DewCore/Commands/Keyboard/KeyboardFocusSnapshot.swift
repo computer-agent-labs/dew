@@ -46,12 +46,12 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
   public var responder: Responder
   /// The responding web view has an editable element focused (always, for the find bar's field).
   public var editableFocused: Bool
-  /// The native text field is a Dew Agent chat's (Ask Dew's box, a hub chat's composer): Ask Dew's keys with ⌘ close the
-  /// panel from it (`KeyEventPipeline` step 9c).
-  public var isChatField: Bool
+  /// The native text field is the right panel's Ask Dew box: Ask Dew's keys with ⌘ close the panel from it
+  /// (`KeyEventPipeline` step 9c).
+  public var isAskDewField: Bool
 
-  public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false, isChatField: Bool = false) {
-    self.window = window; self.responder = responder; self.editableFocused = editableFocused; self.isChatField = isChatField
+  public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false, isAskDewField: Bool = false) {
+    self.window = window; self.responder = responder; self.editableFocused = editableFocused; self.isAskDewField = isAskDewField
   }
 
   public var isWebContent: Bool { if case .webContent = responder { return true }; return false }
