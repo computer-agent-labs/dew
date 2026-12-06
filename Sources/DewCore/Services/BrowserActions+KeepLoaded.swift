@@ -1,7 +1,7 @@
 import Foundation
 
 /// "Keep loaded" (`BrowserTab.keepLoaded`): a page Dew's automatic passes don't free (`SuspensionPolicy.KeepReason`), set
-/// on purpose from the page's menu, the command bar or its row's ∞ (off), after a warning unless the person said not to
+/// on purpose from the page's menu, the command bar or its row's mug (off), after a warning unless the person said not to
 /// ask again (`Preferences.askBeforeKeepingLoaded`).
 public extension BrowserActions {
   /// The warning's words (`setKeepLoaded`).
@@ -9,14 +9,14 @@ public extension BrowserActions {
     public static let title = "Keep this page loaded?"
     public static let message = "It stays ready in the background and keeps using memory and battery. If your Mac runs very "
       + "low on memory, Dew still unloads it."
-    public static let icon = "infinity"
+    public static let icon = DewSymbol.keepLoaded.rawValue
     public static let confirm = "Keep loaded"
     /// The row in Keep loaded's ⌄ (design rule K5): keeps it and turns the warning off on this Mac.
     public static let confirmAndStopAsking = "Keep loaded and don't ask again"
     public static let cancel = "Cancel"
     /// Taking the mark off: its toast, with Undo, and its Undo step.
     public static let allowed = "Unloading allowed"
-    /// The row's ∞: its tooltip and what VoiceOver calls it (a click takes the mark off).
+    /// The row's mug: its tooltip and what VoiceOver calls it (a click takes the mark off).
     public static let rowMark = "Allow page to unload"
   }
 
@@ -72,7 +72,7 @@ public extension BrowserActions {
       personOnly: true, buttonsShareRow: true))
   }
 
-  /// One click on the row's ∞ could cost the page it kept (left longer than "Unload after", the next pass frees it): Undo,
+  /// One click on the row's mug could cost the page it kept (left longer than "Unload after", the next pass frees it): Undo,
   /// as Unpin has, puts the person's own choice back with no warning. An agent's Undo (⌘Z it sends) puts nothing back,
   /// and the step goes back on the stack the Undo took it from, so the person's Undo still has it.
   private func registerKeepAgainUndo(_ tab: BrowserTab) {

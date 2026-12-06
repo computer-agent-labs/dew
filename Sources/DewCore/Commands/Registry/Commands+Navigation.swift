@@ -38,7 +38,7 @@ extension Commands {
         let tab = env.context.activeTabID.flatMap { env.context.tab($0) }
         let kept = tab?.keepLoaded == true
         return CommandRow(title: kept ? "Allow page to unload" : "Keep page loaded", subtitle: tab?.commandSubtitle,
-                          icon: .symbol(kept ? "moon.zzz" : "infinity"), disabled: tab == nil || !(kept || tab?.canKeepLoaded == true),
+                          icon: kept ? .symbol("moon.zzz") : .custom(BrowserActions.KeepLoadedCopy.icon), disabled: tab == nil || !(kept || tab?.canKeepLoaded == true),
                           category: .customization, keywords: "keep loaded unload suspend sleep free memory awake", priority: .low)
       }) { inv in
         guard let id = inv.tabID(.activeTab), let tab = inv.context.tab(id) else { return }

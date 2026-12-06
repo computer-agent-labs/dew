@@ -106,7 +106,7 @@ final class TabRow: NSView {
   /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
   private var shareButton: TabActionButton?
   private var miniButton: TabActionButton?
-  /// A kept-loaded page's ∞ (`BrowserTab.keepLoaded`), which lets it unload.
+  /// A kept-loaded page's mug (`BrowserTab.keepLoaded`, `KeepMarkGlyph`), which lets it unload.
   private var keepButton: TabActionButton?
   /// The person's own buttons (`PageRowButtons`), by command, each made the first time it shows and kept.
   private var ownButtons: [CommandID: TabActionButton] = [:]
@@ -444,9 +444,10 @@ final class TabRow: NSView {
         }
       }
     case .keep:
-      // Kept loaded: the ∞ stays at rest; a click lets the page unload, with Undo (`BrowserActions.setKeepLoaded`).
+      // Kept loaded: the mug stays at rest (its steam rises under the pointer); a click lets the page unload, with Undo (`BrowserActions.setKeepLoaded`).
       button = TabActionButton(symbol: BrowserActions.KeepLoadedCopy.icon, drawOnly: drawOnly)
       keepButton = button
+      button.movingGlyph = KeepMarkGlyph()
       button.setAccessibilityLabel(BrowserActions.KeepLoadedCopy.rowMark)
       button.setAccessibilityIdentifier("tabRow.keepLoaded")
       button.action = { [weak self] in
@@ -760,7 +761,7 @@ final class TabRow: NSView {
     // title `PageRowButtons.titleRoom` beside Dew's own as they show on hover; the rest, the last-placed first, are in
     // the page's menu (`menuOwn`). A pair's row has no room: all of them are.
     let fit = ownFit(end: end, titleStart: titleStart)
-    // The ∞ (kept loaded): as the speaker, on a pair's main half even while renaming, on a row not then.
+    // The mug (kept loaded): as the speaker, on a pair's main half even while renaming, on a row not then.
     let keepShows = shown.keepLoaded && (pair || !renaming)
     ownFitCount = fit
     let ownShows = long && !renaming && !pair && !layout.commands.isEmpty
@@ -944,7 +945,7 @@ final class TabRow: NSView {
     case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
     case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
     case .mini: return Self.pairButtonWidth("pip")
-    case .keep: return Self.pairButtonWidth(BrowserActions.KeepLoadedCopy.icon)
+    case .keep: return RowSize.symbol(KeepMarkGlyph.rowSide)
     }
   }
 
@@ -1198,7 +1199,7 @@ final class TabRow: NSView {
 
   /// The grip's E2E frame (`tabRow.grip.<id>`) and anchors for the hover's actions.
   private func tagActions() {
-    // The ∞'s frame named the page before (`layoutActions` tags it again for this one while it shows).
+    // The mug's frame named the page before (`layoutActions` tags it again for this one while it shows).
     for view in [moreButton, pinButton, doneButton, gripProbe, keepButton] as [NSView?] + ownButtons.values.map({ $0 as NSView? }) {
       if let view { ViewAnchors.untag(view) }
     }
@@ -1462,7 +1463,7 @@ final class TabRow: NSView {
     var inMiniWindow = false
     /// The first extension controlling the page (`ExtensionDebuggers`; a stopped one isn't): its mark at the row's end.
     var controlledBy: ExtensionDebuggers.Mark?
-    /// Kept loaded (`BrowserTab.keepLoaded`): its ∞ at the end, at rest too.
+    /// Kept loaded (`BrowserTab.keepLoaded`): its mug at the end, at rest too.
     var keepLoaded = false
     var overriddenTitle: String?
     var sideView = false

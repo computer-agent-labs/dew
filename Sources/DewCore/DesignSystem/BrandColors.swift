@@ -98,6 +98,10 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case pinFill = "dew.pin.fill"
   case pinSlash = "dew.pin.slash"
   case pinSlashFill = "dew.pin.slash.fill"
+  /// Keep loaded's mug with three curls of steam (`KeepMarkGlyph` at rest, its gaps cut out), where it can't move: the
+  /// page's menu, the command bar and the warning (the row's own mug moves).
+  case keepLoaded = "dew.keep.loaded"
+
 }
 
 /// Images from the DewCore asset catalog.

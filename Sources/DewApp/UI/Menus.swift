@@ -58,7 +58,10 @@ enum Menus {
   }
 
   private static func image(_ item: DewMenuItem) -> NSImage? {
-    item.image ?? item.systemImage.flatMap { NSImage.symbol(named: $0) }
+    if let image = item.image { return image }
+    // Keep loaded's mug, centred by its handle (`KeepMarkGlyph.menuImage`).
+    if item.systemImage == DewSymbol.keepLoaded.rawValue { return KeepMarkGlyph.menuImage }
+    return item.systemImage.flatMap { NSImage.symbol(named: $0) }
   }
 
   @MainActor
@@ -203,7 +206,7 @@ enum TabRowMenu {
     })
     // One page at a time, after its warning (`BrowserActions.setKeepLoaded`); off at once.
     if !isSelectMode, tab.keepLoaded || BrowserActions.canKeepLoaded(tab) {
-      items.append(.button(tab.keepLoaded ? "Allow unloading" : "Keep loaded", systemImage: tab.keepLoaded ? "moon.zzz" : "infinity") {
+      items.append(.button(tab.keepLoaded ? "Allow unloading" : "Keep loaded", systemImage: tab.keepLoaded ? "moon.zzz" : BrowserActions.KeepLoadedCopy.icon) {
         app.actions.setKeepLoaded(!tab.keepLoaded, for: tab)
       })
     }

@@ -61,7 +61,7 @@ struct PairShown: Equatable {
   /// Under the pointer, another page shares a page that can switch (read here, observed).
   var shareInstead = false
   var inMiniWindow = false
-  /// The side page is kept loaded (`BrowserTab.keepLoaded`): its ∞, which lets it unload.
+  /// The side page is kept loaded (`BrowserTab.keepLoaded`): its mug, which lets it unload.
   var keepLoaded = false
   /// The side page has a name of its own (no rename nudge).
   var named = false
@@ -249,7 +249,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       // The side page renamed here went (sync took it out or put another in its place): its edit ends first.
       releaseRename()
       favicon.show(side, feed: nil)
-      // The ∞'s frame named the side page before (`layout` tags it again for this one while it shows).
+      // The mug's frame named the side page before (`layout` tags it again for this one while it shows).
       if let keepButton { ViewAnchors.untag(keepButton) }
     }
     let retag = main !== self.main
@@ -322,7 +322,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       case .audio: return TabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return TabRow.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
       case .mini: return TabRow.pairButtonWidth("pip")
-      case .keep: return TabRow.pairButtonWidth(BrowserActions.KeepLoadedCopy.icon)
+      case .keep: return RowSize.symbol(KeepMarkGlyph.rowSide)
       }
     }
     var x = bounds.width - wanted.filter(\.1).reduce(0) { $0 + width($1.0) }
@@ -336,7 +336,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
         button.frame = CGRect(x: x, y: 0, width: width(kind), height: h)
         x += width(kind)
       }
-      // The ∞'s frame names the side page shown now: one tagged for a page this half showed before goes.
+      // The mug's frame names the side page shown now: one tagged for a page this half showed before goes.
       if kind == .keep { ViewAnchors.untag(button) }
       let id: String? = kind == .more ? "tabRow.pairOptions.\(side.id.uuidString)" : kind == .done ? "tabRow.pairDone.\(side.id.uuidString)"
         : kind == .keep ? "tabRow.keepLoaded.\(side.id.uuidString)" : nil
@@ -540,9 +540,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
                            shortcut: self.side.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
       }
     case .keep:
-      // Kept loaded: a click lets it unload (with Undo), as on its own row (`TabRow`'s ∞).
+      // Kept loaded: a click lets it unload (with Undo), as on its own row (`TabRow`'s mug).
       button = TabActionButton(symbol: BrowserActions.KeepLoadedCopy.icon, drawOnly: drawOnly)
       keepButton = button
+      button.movingGlyph = KeepMarkGlyph()
       button.setAccessibilityLabel(BrowserActions.KeepLoadedCopy.rowMark)
       button.action = { [weak self] in if let self { self.app.actions.setKeepLoaded(false, for: self.side) } }
       tip = { [DewToolTip(BrowserActions.KeepLoadedCopy.rowMark)] }

@@ -273,17 +273,19 @@ enum SymbolImages {
     guard let symbol = symbolImage(name, pointSize: pointSize, weight: weight) else { return nil }
     symbol.isTemplate = true
     let size = symbol.size
+    // Keep loaded's still mug: room under it (`KeepMarkGlyph.roomBelow`), so whatever centres it centres its handle.
+    let below = name == DewSymbol.keepLoaded.rawValue ? (size.height * KeepMarkGlyph.roomBelow * scale).rounded() / scale : 0
     // The bitmap is whole pixels, the symbol drawn in it at the screen's scale from its bottom left, and its size (what a
     // layer is sized to) is those pixels. Where AppKit's size isn't whole pixels (a fractional point size, as the
     // stoplights' glyph drawn at 12 × its fit), a bitmap made to fill its whole pixels and then shown at the fractional
     // size was resampled twice.
-    let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
+    let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up) + below * scale)
     let pixelSize = CGSize(width: pixels.width / scale, height: pixels.height / scale)
     // In Display P3 when the ink is past sRGB (mandarin and the other brand colours), else sRGB as before (`TintBitmap`).
     let drawn = TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: pixelSize, inks: [resolved],
                                  appearance: appearance) {
       // The template's coverage at the colour's alpha, then the colour over it (`Tint`).
-      Tint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved)
+      Tint.draw(symbol, in: CGRect(origin: CGPoint(x: 0, y: below), size: size), color: resolved)
     }
     guard let cg = drawn else { return nil }
     return Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)

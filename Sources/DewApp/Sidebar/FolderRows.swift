@@ -1171,6 +1171,16 @@ class TabActionButton: NSView {
   /// an emoji or a drawn one), drawn by `IconGlyph` at the same size, weight and ink, centred on whole pixels. Nil (every
   /// other use): the symbol, as before.
   var iconSpec: IconSpec? { didSet { if iconSpec != oldValue { needsLayout = true } } }
+  /// A glyph of Dew's own that moves, in place of `shownSymbol` (Keep loaded's mug: its steam rises while the button is
+  /// lit), centred on whole pixels at the same ink; nil: the symbol.
+  var movingGlyph: KeepMarkGlyph? {
+    didSet {
+      guard movingGlyph !== oldValue else { return }
+      oldValue?.layer.removeFromSuperlayer()
+      if let movingGlyph { glyph.addSublayer(movingGlyph.layer) }
+      needsLayout = true
+    }
+  }
 
   init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true, drawOnly: Bool = false) {
     let launchTally = LaunchTally.begin()
@@ -1248,6 +1258,19 @@ class TabActionButton: NSView {
   /// The glyph, at 85 % until hovered (a button with a face of its own draws it itself: the lock).
   func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
     let scale = window?.backingScaleFactor ?? 2
+    if let movingGlyph {
+      let side = RowSize.symbol(KeepMarkGlyph.rowSide)
+      glyph.contents = nil
+      glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+      // Centred, then lowered to put its handle's middle on the title's (`KeepMarkGlyph.rowDrop`).
+      let placed = Pixel.centred(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      glyph.position = CGPoint(x: placed.midX, y: placed.midY + Pixel.round(KeepMarkGlyph.rowDrop, scale: scale))
+      if managesTransform { glyph.setAffineTransform(.identity) }
+      movingGlyph.place(glyph.bounds, ink: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale)
+      movingGlyph.set(open: lit && !drawOnly)
+      LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
+      return
+    }
     if let iconSpec {
       let points = RowSize.symbol(pointSize)
       let style = IconGlyph.Style(color: NSColor.labelColor.opacity(0.6), fontSize: points, weight: weight, size: points + 3,
