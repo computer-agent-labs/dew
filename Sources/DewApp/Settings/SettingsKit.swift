@@ -800,7 +800,7 @@ final class SettingsRowView: NSView {
     guard buttonTint.map({ $0 === color || $0 == color }) != true else { return }
     buttonTint = color
     if let main = button as? SettingsMainButton {
-      main.tint(accent: color, background: app.palette.background)
+      main.tint(accent: color, background: app.palette.background, onAccent: HintInk.onAccentFill(app.palette))
       return
     }
     button.color = Settings.buttonFill

@@ -13,7 +13,7 @@ enum SettingsButton {
     label.font = Settings.titleFont
     button.content.addSubview(label)
     if let main = button as? SettingsMainButton {
-      main.tint(accent: app.palette.accent, background: app.palette.background)
+      main.tint(accent: app.palette.accent, background: app.palette.background, onAccent: HintInk.onAccentFill(app.palette))
     } else {
       button.color = Settings.buttonFill
       button.hoveredColor = Settings.buttonHoverFill
@@ -70,8 +70,8 @@ final class SettingsMainButton: StandardButton {
   override var clipsToBounds: Bool { get { false } set {} }
 
   /// The theme's accent and the window's background: the fill, its hovered step and the words' colour.
-  func tint(accent: NSColor, background: NSColor) {
-    let role = ActionColors.colors(for: .mainAction, background: background, accent: accent)
+  func tint(accent: NSColor, background: NSColor, onAccent: NSColor? = nil) {
+    let role = ActionColors.colors(for: .mainAction, background: background, accent: accent, onAccent: onAccent)
     colors = (role.fill, role.hovered, role.ink)
     // Its words semibold before it's measured (the row sizes it from its label), in the role's ink.
     for case let label as NSTextField in content.subviews {

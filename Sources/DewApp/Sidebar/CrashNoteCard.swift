@@ -133,6 +133,7 @@ final class CrashNoteCard: NSView {
     private struct Shown: Equatable {
       var background = NSColor.clear
       var accent = NSColor.clear
+      var onAccent = NSColor.clear
     }
     private var shown = Shown()
     private var observation: StateObservation?
@@ -154,12 +155,13 @@ final class CrashNoteCard: NSView {
       setAccessibilityIdentifier(id)
       ViewAnchors.tag(self, id)
       Pointer.button(self)
-      shown = Shown(background: app.palette.background, accent: app.palette.accent)
+      shown = Shown(background: app.palette.background, accent: app.palette.accent, onAccent: HintInk.onAccentFill(app.palette))
       observation = StateObservation(value: { [weak self] in
-        self.map { Shown(background: $0.app.palette.background, accent: $0.app.palette.accent) } ?? Shown()
+        self.map { Shown(background: $0.app.palette.background, accent: $0.app.palette.accent, onAccent: HintInk.onAccentFill($0.app.palette)) } ?? Shown()
       }, changed: { [weak self] _ in
         guard let self else { return }
-        self.shown = Shown(background: self.app.palette.background, accent: self.app.palette.accent)
+        self.shown = Shown(background: self.app.palette.background, accent: self.app.palette.accent,
+                          onAccent: HintInk.onAccentFill(self.app.palette))
         self.needsLayout = true
       })
     }
@@ -172,7 +174,8 @@ final class CrashNoteCard: NSView {
 
     override func layout() {
       super.layout()
-      let c = ActionColors.colors(for: main ? .mainAction : .secondaryAction, background: shown.background, accent: shown.accent)
+      let c = ActionColors.colors(for: main ? .mainAction : .secondaryAction, background: shown.background, accent: shown.accent,
+                                  onAccent: shown.onAccent)
       layer?.backgroundColor = (hovering ? c.hovered : c.fill).cgColor(in: effectiveAppearance)
       label.textColor = hovering ? c.hoveredInk : c.ink
       let s = label.intrinsicContentSize

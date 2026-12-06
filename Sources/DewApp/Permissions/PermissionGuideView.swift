@@ -836,7 +836,8 @@ final class GuideActionButton: NSView {
     guard let role else {
       return (NSColor.labelColor.opacity(pressed ? 0.14 : hovering ? 0.1 : 0.07), .secondaryLabelColor)
     }
-    let c = ActionColors.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain)
+    let c = ActionColors.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain,
+                                onAccent: palette.map { HintInk.onAccentFill($0) })
     // `StandardButtonStyle.currentColor(pressed:hovered:)`.
     return (pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill, hovering ? c.hoveredInk : c.ink)
   }
