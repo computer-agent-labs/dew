@@ -175,12 +175,12 @@ public final class SwitchTrackP3: NSObject {
 
   /// The tint at `alpha`, made once per alpha.
   private func wanted(at alpha: CGFloat) -> CGColor? {
-    guard var r = resolved else { return nil }
-    if let known = r.atAlpha.first(where: { $0.alpha == alpha }) { return known.color }
-    let color = r.wanted.copy(alpha: alpha) ?? r.wanted
-    if r.atAlpha.count >= 4 { r.atAlpha.removeFirst() }
-    r.atAlpha.append((alpha, color))
-    resolved = r
+    guard let wanted = resolved?.wanted else { return nil }
+    if let known = resolved?.atAlpha.first(where: { $0.alpha == alpha }) { return known.color }
+    let color = wanted.copy(alpha: alpha) ?? wanted
+    // In place: a copy of `resolved` held while it changes would copy its lists.
+    if resolved?.atAlpha.count ?? 0 >= 4 { resolved?.atAlpha.removeFirst() }
+    resolved?.atAlpha.append((alpha, color))
     return color
   }
 

@@ -1239,7 +1239,13 @@ final class SettingsSwitch: NSSwitch {
     if let toggle = toggle as? SettingsSwitch { toggle.activeTint = color } else { Accent.apply(color, to: toggle) }
   }
 
-  private func applyTint() { Accent.apply(window?.isKeyWindow == false ? nil : activeTint, to: self) }
+  /// Only in a window: a switch tinted before it has one would build its hosting view twice (`SwitchTrackP3` lays it out
+  /// to find the fills, then the window lays it out again), about 8 ms more to open Settings. `viewDidMoveToWindow`
+  /// applies the tint once it's in.
+  private func applyTint() {
+    guard let window else { return }
+    Accent.apply(window.isKeyWindow ? activeTint : nil, to: self)
+  }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
