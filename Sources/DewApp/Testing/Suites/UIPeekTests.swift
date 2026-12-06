@@ -268,7 +268,10 @@ extension UISuites {
       _ = try await open("#plain", modifiers: [.command, .option], "a Peek over the main page, the split open")
       await d.e2eSelectTab(id: sidePage)
       try await ctx.waitUntil("the side page gone to: the Peek closed", timeout: 3) { peek() == nil && app.cards.top == nil }
-      ctx.expect(ctx.isDisplayed(d, w, page) && app.focusedTab?.id.uuidString == sidePage, "the main page still shows, the side page has the keyboard")
+      ctx.expect(ctx.isDisplayed(d, w, page), "the main page still shows", "main pane \(d.e2eActiveTabID() ?? "none"), page \(page)")
+      let sideFocused = await ctx.poll(timeout: 2, interval: 0.05) { app.focusedTab?.id.uuidString == sidePage }
+      ctx.expect(sideFocused, "the side page has the keyboard",
+                 "focused \(app.focusedTab?.id.uuidString ?? "none"), side \(sidePage), on \(String(describing: app.currentWorkspace?.liveState.focusedOn)), panel \(app.rightPanel.showing), hover \(app.rightPanel.showHover)")
       app.undo()
       try await ctx.waitUntil("Undo: the Peek is back over the main page", timeout: 6) { peek() != nil }
       try await ctx.waitUntil("Undo: the main page has the keyboard", timeout: 3) { app.focusedTab?.id.uuidString == page }
