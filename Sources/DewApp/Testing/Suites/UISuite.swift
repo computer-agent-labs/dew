@@ -1740,6 +1740,8 @@ final class UISuites: E2ESuiteProvider {
       addSidePageAddressDragTests(s)
       // MARK: A click on the split divider keeps the chosen width (UISplitDividerTests.swift)
       addSplitDividerTests(s)
+      // MARK: A mouse's Back and Forward side buttons act on the page under the pointer (UIMouseSideButtonTests.swift)
+      addMouseSideButtonTests(s)
 
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)

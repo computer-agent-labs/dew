@@ -1611,6 +1611,63 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("with no field focused, J goes to the next page", timeout: 4) { d.e2eActiveTabID() == t["b"] }
       }
 
+      // WebKit leaves a mouse's side buttons to the app (Chromium moves its own page: `ui` "mouse side buttons"), and
+      // follows the link under the pointer on them, so Dew keeps the press from it. A Chromium page an engine switch made has
+      // no history of its own: Back still goes to the page it left, as the top bar's does.
+      s.test("a WebKit page: a mouse's Back and Forward buttons go back and forward in it, over a link too (it neither loads nor opens), nowhere past its history; a navigation swipe moves it once; Back from the Chromium page a switch made goes back to it",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let (tab, k) = try await Self.open(ctx, app, d, w, "/nav/a.html")
+        ctx.expectEqual(k.pageEngine, .webkit, "the listed page is in WebKit")
+        try await ctx.waitForJS(k, "window.__ready === true", timeout: 15)
+        try await ctx.loadFixture(k, "/nav/b.html")
+        try await ctx.waitUntil("B is in, with A behind it", timeout: 10) { k.state.canGoBack && !k.state.isLoading }
+        @MainActor func page() -> String { k.state.url?.lastPathComponent ?? "-" }
+        @MainActor func tabCount() -> Int { tab.workspace?.tabs.count ?? -1 }
+        let tabs = tabCount()
+        @MainActor func settles(on name: String, _ what: String) async throws {
+          let got = await ctx.poll(timeout: 8) { page() == name && !k.state.isLoading }
+          try ctx.require(got, what, "on \(page()) (loading \(k.state.isLoading), back \(k.state.canGoBack)), \(tabCount()) pages, was \(tabs)")
+          await ctx.sleep(0.8)
+          ctx.expectEqual(page(), name, "\(what): and stays (no link followed)")
+          ctx.expectEqual(tabCount(), tabs, "\(what): no page opened")
+        }
+        // Over B's link to C: Back, not the link.
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#to-c", handle: k), in: w, button: .back)
+        try await settles(on: "a.html", "Back over a link: on A")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#to-c", handle: k), in: w, button: .back)
+        await ctx.sleep(1)
+        ctx.expectEqual(page(), "a.html", "Back with nothing behind: the page stays")
+        ctx.expect(app.library.tab(withID: tab.id) != nil, "and the page is still there")
+        // Over a target=_blank link: Forward, and no page opens.
+        _ = try await ctx.js(k, """
+          (() => { const a = document.createElement('a'); a.id = 'blank'; a.target = '_blank'; a.href = '/nav/c.html';
+            a.textContent = 'a new page'; a.style.cssText = 'display:block;font-size:40px;margin:12px'; document.body.prepend(a); return true })()
+          """)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: k), in: w, button: .forward)
+        try await settles(on: "b.html", "Forward over a target=_blank link: on B again")
+        // A navigation swipe: Dew moves the page and keeps the swipe from WebKit, which would move it too (three
+        // documents, so a second step would show).
+        try await ctx.loadFixture(k, "/nav/c.html")
+        let middle = k.view.convert(NSPoint(x: k.view.bounds.midX, y: k.view.bounds.midY), to: nil)
+        E2EInput.swipe(back: true, at: middle, in: w)
+        try await settles(on: "b.html", "a Back swipe: on B")
+        E2EInput.swipe(back: false, at: middle, in: w)
+        try await settles(on: "c.html", "a Forward swipe: on C again")
+
+        // A switch to Chromium (as the bar's Load in Chromium makes): a new Chromium page, with nothing behind it but the
+        // WebKit page it left.
+        let other = f.url("/nav/c.html", alt: true)
+        app.runtime.switchEngine(tab, to: .chromium, url: other)
+        let c = try await Self.navigate(ctx, app, tab, to: other, in: .chromium, alreadyGoing: true)
+        ctx.expect(!c.state.canGoBack, "the Chromium page has no history of its own")
+        ctx.expect(app.runtime.canGoBack(tab), "the top bar's Back goes to the WebKit page")
+        await E2EInput.click(at: c.view.convert(NSPoint(x: c.view.bounds.midX, y: c.view.bounds.midY), to: nil), in: w, button: .back)
+        let back = try await Self.navigate(ctx, app, tab, to: f.url("/nav/c.html"), in: .webkit, alreadyGoing: true)
+        ctx.expect(back !== c, "Back over the Chromium page: back on C, in WebKit")
+      }
+
       s.test("a WebKit page: Delete with no field focused doesn't go Back (as on a Chromium page); in a field it deletes",
              requires: web.union([.commandDriver, .foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)

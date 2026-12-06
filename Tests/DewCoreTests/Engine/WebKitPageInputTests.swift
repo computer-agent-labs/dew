@@ -28,6 +28,32 @@ final class WebKitPageInputTests: XCTestCase {
     }
   }
 
+  /// A mouse's side buttons: Dew moves the page only where no engine does, so a Chromium page never goes two steps
+  /// (Chromium moves it on the mouse-up its page had), and the middle button keeps its own meanings.
+  func testMouseSideButtonsMoveThePageOnceWhateverIsUnderThePointer() {
+    XCTAssertEqual(MouseSideButton(buttonNumber: 3), .back)
+    XCTAssertEqual(MouseSideButton(buttonNumber: 4), .forward)
+    for other in [0, 1, 2, 5] { XCTAssertNil(MouseSideButton(buttonNumber: other), "button \(other)") }
+    // WebKit's link activation: the pressed-buttons mask. A side button's link is cancelled; the middle button's opens.
+    XCTAssertEqual(MouseSideButton(pressedButtons: 8), .back)
+    XCTAssertEqual(MouseSideButton(pressedButtons: 16), .forward)
+    XCTAssertEqual(MouseSideButton(pressedButtons: 1 | 16), .forward, "held with the left button")
+    for other in [0, 1, 2, 4] { XCTAssertNil(MouseSideButton(pressedButtons: other), "mask \(other)") }
+    let rows: [(String, MouseSideButton.Under, Bool, Bool)] = [
+      ("a Chromium page with history that way: Chromium moves it", .page(.chromium), true, false),
+      ("a Chromium page without (an engine switch's page behind it): Chromium does nothing", .page(.chromium), false, true),
+      ("a WebKit page: WebKit leaves it to the app", .page(.webkit), true, true),
+      ("Dew's own views: no engine has the press", .dew, true, true),
+    ]
+    for (name, under, engineCanGo, dew) in rows {
+      XCTAssertEqual(MouseSideButton.dewMovesThePage(under: under, engineCanGo: engineCanGo), dew, name)
+    }
+    // A navigation swipe (Logi Options+'s Back and Forward, a three-finger swipe): +1 Back, as in Chrome.
+    XCTAssertEqual(MouseSideButton(swipeDeltaX: 1), .back)
+    XCTAssertEqual(MouseSideButton(swipeDeltaX: -1), .forward)
+    XCTAssertNil(MouseSideButton(swipeDeltaX: 0), "an up or down swipe")
+  }
+
   // MARK: Editable focus
 
   final class Recorder: NSObject, WKScriptMessageHandler {

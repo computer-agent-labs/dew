@@ -797,6 +797,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url, let delegate else { return .allow }
+    if Self.isSideButtonLink(navigationAction) { return .cancel }
     if navigationAction.targetFrame?.isMainFrame == true {
       failedLoadRetry.decided(url)  // another address than the try's: the try is over (it may never have started)
       switch navigationAction.navigationType {
@@ -849,6 +850,14 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
       return .allow
     case .cancel, .handledByApp: return .cancel
     }
+  }
+
+  /// A link WebKit activates on a mouse's Back or Forward side button (its button number is the pressed-buttons mask:
+  /// 8 Back, 16 Forward): Chromium follows no link on those, so it neither loads here nor opens elsewhere. In Dew's
+  /// windows the press never reaches WebKit (`MouseSideButtons` keeps it and moves the page); this covers the others.
+  static func isSideButtonLink(_ action: WKNavigationAction) -> Bool {
+    // Pointer action: mouse-back-forward
+    action.navigationType == .linkActivated && MouseSideButton(pressedButtons: action.buttonNumber) != nil
   }
 
   /// A link clicked with ⌘, ⇧ or the middle button: WebKit asks it as a navigation (of this page, or a new one for
@@ -1035,7 +1044,7 @@ extension WebKitBrowserHandle: WKUIDelegate {
   /// configuration (it keeps `window.opener` and this page's store) and handed over on the next turn.
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
                windowFeatures: WKWindowFeatures) -> WKWebView? {
-    guard let delegate, let engine else { return nil }
+    guard let delegate, let engine, !Self.isSideButtonLink(navigationAction) else { return nil }
     let features = PopupFeatures(x: windowFeatures.x?.intValue, y: windowFeatures.y?.intValue, width: windowFeatures.width?.intValue,
                                  height: windowFeatures.height?.intValue, isPopup: windowFeatures.width != nil || windowFeatures.height != nil)
     let disposition: OpenDisposition = features.isPopup ? .newPopup : .newForegroundTab

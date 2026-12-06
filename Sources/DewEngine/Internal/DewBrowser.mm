@@ -4076,6 +4076,16 @@ static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
   return FindSubviewOfClass(_webContentsView, @"RenderWidgetHostViewCocoa", 0);
 }
 
+- (BOOL)pressReachesEngineOnView:(NSView*)view {
+  Class rwhv = NSClassFromString(@"RenderWidgetHostViewCocoa");
+  for (NSView* v = view; v && v != _hostView; v = v.superview) {
+    if (rwhv && [v isKindOfClass:rwhv]) {
+      return !v.isHiddenOrHasHiddenAncestor;
+    }
+  }
+  return NO;
+}
+
 - (void)focusContent {
   NSWindow* w = _hostView.window;
   NSView* rwhv = [self renderWidgetView];

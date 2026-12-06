@@ -924,6 +924,10 @@ private final class DevToolsObservation: @unchecked Sendable {
   }
 }
 
+extension CEFBrowserHandle: PageInputViewHandle {
+  func pressReachesEngine(on view: NSView) -> Bool { core.pressReachesEngine(on: view) }
+}
+
 extension CEFBrowserHandle: PasskeyAutofillHandle {
   func selectPasskeyNow(_ credentialID: Data) -> Bool { core.selectPasskey(credentialID.base64URLEncoded) }
   func usePasskeyFromAnotherDeviceNow() -> Bool { core.usePasskeyFromAnotherDevice() }

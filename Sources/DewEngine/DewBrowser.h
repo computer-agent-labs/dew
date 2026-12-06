@@ -294,6 +294,11 @@ NS_SWIFT_UI_ACTOR
 - (void)activate;
 - (void)focusContent;
 - (void)setIgnoresMouseMoves:(BOOL)ignore;
+/// A press on `view` (one inside the host view) reaches Chromium: it's one of Chromium's input views (the page's, docked
+/// DevTools'), or inside one, and that view is shown. Chromium keeps the page's hidden for a page it counts hidden though
+/// Dew shows it (a page shown while Dew's window was on another desktop, until its first click): AppKit then gives the
+/// press to the view around it, and the page never gets it.
+- (BOOL)pressReachesEngineOnView:(NSView*)view NS_SWIFT_NAME(pressReachesEngine(on:));
 
 - (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext;
 - (void)stopFindingClearSelection:(BOOL)clearSelection;

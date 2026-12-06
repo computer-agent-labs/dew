@@ -18,7 +18,11 @@ import DewCore
 @MainActor
 enum WindowInput {
   enum Delivery: String, Sendable { case post, send }
-  enum Button: Sendable { case left, right, middle }
+  enum Button: Sendable {
+    case left, right, middle
+    /// A mouse's side buttons: AppKit's button numbers 3 and 4.
+    case back, forward
+  }
 
   static var delivery: Delivery = .post
   /// Told about each event before it's delivered (the E2E runner keeps a log of them).
@@ -166,13 +170,14 @@ enum WindowInput {
         if let e = mouseEvent(down, at: point, in: window, modifiers: modifiers, clickCount: n) { dispatch(e, via: via) }
         await settle(holdFor)
         if let e = mouseEvent(up, at: point, in: window, modifiers: modifiers, clickCount: n, pressure: 0) { dispatch(e, via: via) }
-      case .middle:
+      case .middle, .back, .forward:
         // NSEvent(cgEvent:) of a fresh Quartz event loses the window; round-trip an AppKit event instead and set the
-        // button number (2 = middle) on its CGEvent, which keeps windowNumber + locationInWindow.
+        // button number (2 middle, 3 back, 4 forward) on its CGEvent, which keeps windowNumber + locationInWindow.
+        let number: Int64 = button == .middle ? 2 : button == .back ? 3 : 4
         for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
           guard let base = mouseEvent(type, at: point, in: window, modifiers: modifiers, clickCount: n, pressure: type == .otherMouseDown ? 1 : 0),
                 let cg = base.cgEvent else { continue }
-          cg.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+          cg.setIntegerValueField(.mouseEventButtonNumber, value: number)
           if let e = NSEvent(cgEvent: cg) { dispatch(e, via: via) }
           await settle(type == .otherMouseDown ? holdFor : 0.016)
         }
@@ -180,6 +185,21 @@ enum WindowInput {
       await settle(0.03)
     }
     await settle(0.03)
+  }
+
+  /// A navigation swipe (`NSEvent` type `.swipe`) at a window point: what a three-finger trackpad swipe set to swipe
+  /// between pages sends, and Logi Options+ for a mouse's Back and Forward. A gesture event (Quartz type 29) of HID
+  /// type swipe (field 110: 16) with its direction (field 115: 4 left, 8 right), which AppKit turns into `.swipe` with
+  /// `deltaX` +1 (`back`) or -1, as it does the window server's; retyped from an AppKit mouse event's, which keeps
+  /// windowNumber + locationInWindow.
+  static func swipe(back: Bool, at point: NSPoint, in window: NSWindow, via: Delivery? = nil) {
+    guard let base = mouseEvent(.mouseMoved, at: point, in: window, clickCount: 0, pressure: 0), let cg = base.cgEvent,
+          let gesture = CGEventType(rawValue: 29), let hidType = CGEventField(rawValue: 110),
+          let direction = CGEventField(rawValue: 115) else { return }
+    cg.type = gesture
+    cg.setIntegerValueField(hidType, value: 16)
+    cg.setIntegerValueField(direction, value: back ? 4 : 8)
+    if let e = NSEvent(cgEvent: cg), e.type == .swipe { dispatch(e, via: via) }
   }
 
   /// Scroll-wheel event at a window point. Built by retyping an AppKit mouse event's CGEvent (keeps windowNumber and
