@@ -30,10 +30,44 @@ final class TextSizeTests: XCTestCase {
   func testATrackedLabelFollowsTheSize() {
     let label = NSTextField(labelWithString: "Text size")
     DewType.track(label, 13, weight: .semibold)
+    let code = NSTextField(labelWithString: "dew settings")
+    DewType.track(code, 12, design: .monospaced)
     XCTAssertEqual(label.font?.pointSize, 13)
     DewType.apply(.largest)
     XCTAssertEqual(label.font?.pointSize, 17)
+    XCTAssertEqual(code.font?.pointSize, 16)
+    XCTAssertTrue(code.font?.isFixedPitch == true, "keeps its design")
     DewType.apply(.default)
     XCTAssertEqual(label.font?.pointSize, 13)
+  }
+
+  /// Rows and icons beside text: unchanged at Default and Smaller (today's rows and hit targets), growing above it.
+  func testRowsAndIconsGrowOnlyAboveDefault() {
+    for stop in [TextSize.default, .smaller] {
+      DewType.apply(stop)
+      XCTAssertEqual(DewType.height(36), 36, "\(stop)")
+      XCTAssertEqual(DewType.icon(15), 15, "\(stop)")
+    }
+    DewType.apply(.largest)
+    let one = DewType.height(36)
+    XCTAssertGreaterThan(one, 36)
+    XCTAssertEqual(DewType.height(36, lines: 2) - 36, 2 * (one - 36), "each line grows")
+    XCTAssertEqual(one, one.rounded(), "whole points")
+    XCTAssertEqual(DewType.icon(15), 17)
+    XCTAssertEqual(DewType.icon(16), 18)
+  }
+
+  /// A view that draws its own text redoes it on a change, after the tracked labels, only while it lives.
+  func testObserversRedoUntilTheirOwnerGoes() {
+    var owner: NSObject? = NSObject()
+    let label = NSTextField(labelWithString: "Inbox")
+    DewType.track(label, 13)
+    var seen: [CGFloat] = []
+    DewType.observe(owner!) { seen.append(label.font?.pointSize ?? 0) }
+    DewType.apply(.larger)
+    XCTAssertEqual(seen, [15], "ran once, after the label took the size")
+    owner = nil
+    DewType.apply(.largest)
+    XCTAssertEqual(seen, [15], "gone with its owner")
   }
 }

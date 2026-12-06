@@ -164,6 +164,12 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(context.textSize, .larger)
     XCTAssertThrowsError(try DewSettings.set("text-size", to: "huge", env: env))
     XCTAssertFalse(DewSettings.syncs("text-size"), "this Mac's own")
+    // Not in a copy that doesn't offer it yet (`TextSize.isOffered`: the real app until the whole app follows it).
+    context.showsTextSize = false
+    XCTAssertTrue(DewSettings.isHidden("text-size", env: env))
+    XCTAssertThrowsError(try DewSettings.set("text-size", to: "largest", env: env))
+    XCTAssertEqual(context.textSize, .larger, "refused, unchanged")
+    context.showsTextSize = true
     // The Dock's icon, by its id or its card's name, through the app's controller (`CommandContext.appIcon`).
     XCTAssertEqual(try DewSettings.set("app-icon", to: "Luna", env: env), "luna")
     XCTAssertEqual(context.appIcon, .luna)

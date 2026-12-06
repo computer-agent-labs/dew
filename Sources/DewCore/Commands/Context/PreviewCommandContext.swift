@@ -51,6 +51,8 @@ public final class PreviewCommandContext: CommandContext {
   public var notificationSetting: WebNotificationSetting = .all
   public var sidebarPlacement: SidebarPlacement = .left
   public var textSize: TextSize = .default
+  /// Appearance › "Text size" exists (tests turn it off).
+  public var showsTextSize = true
   public var appIcon: AppIconChoice = .dew
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   public var pageUnloadDelay: PageUnloadDelay = .standard
