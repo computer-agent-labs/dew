@@ -6,7 +6,7 @@ import XCTest
 /// anything (`LiveSyncNames`).
 @MainActor
 final class LiveSyncNamesTests: XCTestCase {
-  private let favorite = LiveSyncRecords.favorite, applet = LegacyNames.favoriteCollection
+  private let favorite = LiveSyncRecords.favorite, applet = EarlierNames.favoriteCollection
 
   /// The plan rule alone: records from before read under the names now; a delete of one key of an item goes to the model
   /// only while its other key isn't live, in whatever order a pull brings them.
@@ -419,6 +419,6 @@ final class LiveSyncNamesTests: XCTestCase {
     XCTAssertNotNil(server.row(applet, id)?.deletedAt, "gone under the old one")
   }
 
-  private static let oldName = Dictionary(uniqueKeysWithValues: LegacyNames.pinFields.map { ($0.value, $0.key) })
-    .merging(LegacyNames.settingFields.map { ($0.value, $0.key) }) { a, _ in a }
+  private static let oldName = Dictionary(uniqueKeysWithValues: EarlierNames.pinFields.map { ($0.value, $0.key) })
+    .merging(EarlierNames.settingFields.map { ($0.value, $0.key) }) { a, _ in a }
 }

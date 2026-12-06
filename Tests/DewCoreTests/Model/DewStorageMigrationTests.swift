@@ -61,7 +61,7 @@ final class DewStorageMigrationTests: XCTestCase {
       let state: [(String, String?)] = [
         ("currentWorkspaceId", work.uuidString),
         ("didSeedDefaultWorkspace", "1"),
-        ("legacyImport.sourceStoreUUID", "store-1"),
+        (AppStateKey.sigmaOSImportMarker, "store-1"),
         ("globalPinnedExtensionIds", #"["ext.g"]"#),
         ("profiles", """
           [{"id":"\(BrowserProfile.personalID.uuidString)","name":"Me","color":"teal","createdAt":0,"sites":[]},\
@@ -196,7 +196,7 @@ final class DewStorageMigrationTests: XCTestCase {
 
     // This Mac's own state stays in appState; the library's JSON is gone from it.
     let keys = try database.writer.read { db in try String.fetchAll(db, sql: "SELECT key FROM appState ORDER BY key") }
-    XCTAssertEqual(keys, ["currentWorkspaceId", "didSeedDefaultWorkspace", "legacyImport.sourceStoreUUID"])
+    XCTAssertEqual(keys, ["currentWorkspaceId", "didSeedDefaultWorkspace", AppStateKey.sigmaOSImportMarker].sorted())
   }
 
   func testTheOldColumnsAndTableAreGoneAndVisitsHaveTheirOwnIDs() throws {

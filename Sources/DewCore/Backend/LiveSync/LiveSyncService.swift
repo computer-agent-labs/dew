@@ -1316,8 +1316,11 @@ public final class LiveSyncService: LiveSyncTap {
       // Join requests: this Mac's own, its answers, Allow and Don't allow (a hundred at most: they never fill a push).
       let requests = Self.within(&budget, Array(keyRequests.outbox.prefix(100)))
       // A sealed account's records go up only sealed: without the key here (or before it's made) they wait, and the
-      // rest are picked from what can go (thousands held mustn't fill the push and keep the others back).
-      let chosen = Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
+      // rest are picked from what can go (thousands held mustn't fill the push and keep the others back). Nothing of the
+      // model's goes up until this Mac writes format 2 (`LiveSyncFormat.sendsFrom`): it has no names before for
+      // format 2's (`LiveSyncNames`), so they wait for a server that knows it (the first pull says so), and stay in the
+      // ledger meanwhile.
+      let chosen = wire < LiveSyncFormat.sendsFrom ? [] : Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
                                                                limit: Self.pushChanges - keys.count - requests.count, includeCookies: includeCookies,
                                                                skipping: blockedAgentWrites(ledger.state).union(heldMoves(ledger.state))))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
@@ -1428,7 +1431,7 @@ public final class LiveSyncService: LiveSyncTap {
     return Set(state.pending.compactMap { k, pending -> String? in
       guard let key = LiveRecordKey(string: k) else { return nil }
       if LiveSyncNames.current(key) != key { return k }
-      return pending.create && state.base[k] == nil && !LiveSyncNames.earlier(key).isEmpty ? k : nil
+      return pending.create && state.base[k] == nil && !LiveSyncNames.earlier(key, in: state).isEmpty ? k : nil
     })
   }
 
@@ -1836,7 +1839,7 @@ public final class LiveSyncService: LiveSyncTap {
     var plan = LiveApplyPlan()
     // The server's row under the key the state has it by (format 0: the names before; format 1: either, until it moved).
     func onServer(_ key: LiveRecordKey) -> Bool {
-      ([LiveSyncNames.wire(key, format: state.wireFormat)] + (state.wireFormat >= 1 ? LiveSyncNames.earlier(key) : []))
+      ([LiveSyncNames.wire(key, format: state.wireFormat)] + (state.wireFormat >= 1 ? LiveSyncNames.earlier(key, in: state) : []))
         .contains { state.base[$0.string]?.isDeleted == false }
     }
     for key in LiveSyncRecords.all(sources).keys where Self.isSession(key) && !kept.contains(key.string) && !onServer(key) {
@@ -2056,7 +2059,7 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger, !incoming.isEmpty else { return }
     // Under the names now (`LiveSyncNames`): records from before format 1, and the moves' deletes, which never take an
     // item the server still has under its other key.
-    let plan = LiveSyncNames.current(incoming) { key in ledger.state.base[key.string] }
+    let plan = LiveSyncNames.current(incoming, keys: ledger.state.base.keys) { key in ledger.state.base[key.string] }
     var applier = LiveSyncApplier(sources: sources)
     applier.extensionsUnion = ledger.state.webextUnion
     applier.siteSearchUnion = LiveSyncRecords.isSiteSearchFirstSync(ledger.state)

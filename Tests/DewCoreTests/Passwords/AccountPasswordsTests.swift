@@ -125,9 +125,9 @@ final class AccountPasswordsTests: XCTestCase {
                           keychain: keychain)
   }
 
-  /// An item as builds before accounts wrote it: the legacy creator code, no security domain (or `domain`).
-  private func legacyItem(_ host: String, _ username: String, _ password: String, sync: Bool, domain: String? = nil,
-                          creator: UInt32? = KeychainPasswordStore.legacyCreator) -> [String: Any] {
+  /// An item as builds before accounts wrote it: Dew's creator code, no security domain (or `domain`).
+  private func earlierItem(_ host: String, _ username: String, _ password: String, sync: Bool, domain: String? = nil,
+                           creator: UInt32? = KeychainPasswordStore.creator) -> [String: Any] {
     var item = KeychainPasswordStore.baseQuery(host: host, username: username, dataProtection: true, accessGroup: nil, securityDomain: domain)
     if let creator { item[kSecAttrCreator as String] = NSNumber(value: creator) } else { item.removeValue(forKey: kSecAttrCreator as String) }
     item.merge(KeychainPasswordStore.newItemAttributes(host: host, username: username, password: password, label: "", synchronizable: sync)) { _, new in new }
@@ -199,8 +199,8 @@ final class AccountPasswordsTests: XCTestCase {
 
   func testPasswordsFromBeforeAccountsGoToTheAccountThatTakesTheMacsData() throws {
     let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: true))
-    keychain.seed(legacyItem("mail.com", "me", "older", sync: false))
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: true))
+    keychain.seed(earlierItem("mail.com", "me", "older", sync: false))
     // Another account's, synced from another Mac: never taken.
     try store(keychain, account: "yan").save(host: "yan.com", username: "y", password: "yan's", label: "")
 
@@ -219,7 +219,7 @@ final class AccountPasswordsTests: XCTestCase {
   func testAnOldPasswordForALoginTheAccountAlreadyHasStaysAsItWas() throws {
     let keychain = FakeKeychain()
     try store(keychain, account: "ann").save(host: "github.com", username: "octo", password: "new", label: "")
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: false))
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: false))
     let ann = store(keychain, account: "ann", adopts: true)
     XCTAssertEqual(try ann.password(host: "github.com", username: "octo"), "new")
     XCTAssertEqual(keychain.items.count, 2, "the old one isn't deleted")
@@ -231,44 +231,15 @@ final class AccountPasswordsTests: XCTestCase {
     (keychain.items.first { $0.attributes[kSecAttrServer as String] as? String == host }?.attributes[kSecAttrCreator as String] as? NSNumber)?.uint32Value
   }
 
-  func testLegacyCodedItemsAreReTaggedInPlaceKeepingPasswordSyncAndAccount() throws {
+  func testOldPasswordsAreAdoptedInPlaceInOnePass() throws {
     let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "pw", sync: true, domain: "dew-account:ann"))
-    let ann = store(keychain, account: "ann")
-    XCTAssertEqual(try ann.credentials().map(\.host), ["github.com"])
-    let item = try XCTUnwrap(keychain.items.first?.attributes)
-    XCTAssertEqual((item[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator, "'DewB' now")
-    XCTAssertEqual(item[kSecAttrSecurityDomain as String] as? String, "dew-account:ann")
-    XCTAssertEqual(item[kSecAttrSynchronizable as String] as? Bool, true)
-    XCTAssertEqual(try ann.password(host: "github.com", username: "octo"), "pw")
-    XCTAssertEqual(keychain.items.count, 1, "in place: nothing deleted or copied")
-  }
-
-  func testOldPasswordsAreAdoptedAndReTaggedInOnePass() throws {
-    let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: true))
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: true))
     XCTAssertEqual(try store(keychain, account: "ann", adopts: true).password(host: "github.com", username: "octo"), "old")
     let item = try XCTUnwrap(keychain.items.first?.attributes)
     XCTAssertEqual((item[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator)
     XCTAssertEqual(item[kSecAttrSecurityDomain as String] as? String, "dew-account:ann")
     XCTAssertEqual(item[kSecAttrSynchronizable as String] as? Bool, true)
-  }
-
-  func testAnItemThatFailsToReTagIsStillListedThroughTheFallback() throws {
-    let keychain = FakeKeychain()
-    keychain.seed(legacyItem("stuck.com", "u", "kept", sync: false, domain: "dew-account:ann"))
-    keychain.seed(legacyItem("fine.com", "u", "moved", sync: false, domain: "dew-account:ann"))
-    keychain.failingUpdates = ["stuck.com"]
-    let ann = store(keychain, account: "ann")
-    XCTAssertEqual(Set(try ann.credentials().map(\.host)), ["stuck.com", "fine.com"], "one stuck item doesn't hide the others")
-    XCTAssertEqual(creator(of: "stuck.com", in: keychain), KeychainPasswordStore.legacyCreator, "left as it was")
-    XCTAssertEqual(creator(of: "fine.com", in: keychain), KeychainPasswordStore.creator)
-    XCTAssertEqual(try ann.password(host: "stuck.com", username: "u"), "kept", "read through the legacy-code fallback")
-    // Saving it again replaces the legacy copy with Dew's.
-    keychain.failingUpdates = []
-    try ann.save(host: "stuck.com", username: "u", password: "new", label: "")
-    XCTAssertEqual(keychain.items.filter { $0.attributes[kSecAttrServer as String] as? String == "stuck.com" }.count, 1)
-    XCTAssertEqual(creator(of: "stuck.com", in: keychain), KeychainPasswordStore.creator)
+    XCTAssertEqual(keychain.items.count, 1, "in place: nothing deleted or copied")
   }
 
   func testNewSavesUseDewsCode() throws {
@@ -279,10 +250,10 @@ final class AccountPasswordsTests: XCTestCase {
 
   func testOtherCreatorsAndOtherAccountsAreNeverTouched() throws {
     let keychain = FakeKeychain()
-    // One with no creator code, another app's, and another account's legacy-coded item, for the same login.
-    keychain.seed(legacyItem("github.com", "octo", "no creator", sync: true, domain: nil, creator: nil))
-    keychain.seed(legacyItem("github.com", "octo", "other app", sync: false, domain: "dew-account:ann", creator: 0x4142_4344))
-    keychain.seed(legacyItem("github.com", "octo", "bob's", sync: false, domain: "dew-account:bob"))
+    // One with no creator code, another app's, and another account's item, for the same login.
+    keychain.seed(earlierItem("github.com", "octo", "no creator", sync: true, domain: nil, creator: nil))
+    keychain.seed(earlierItem("github.com", "octo", "other app", sync: false, domain: "dew-account:ann", creator: 0x4142_4344))
+    keychain.seed(earlierItem("github.com", "octo", "bob's", sync: false, domain: "dew-account:bob"))
     let before = keychain.items.map { NSDictionary(dictionary: $0.attributes) }
     let ann = store(keychain, account: "ann", adopts: true)
     XCTAssertEqual(try ann.credentials(), [])
@@ -292,7 +263,7 @@ final class AccountPasswordsTests: XCTestCase {
 
   func testNoAccountMeansNothingToReadAndNowhereToSave() throws {
     let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: false))
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: false))
     let nobody = store(keychain, account: nil, adopts: true)
     XCTAssertEqual(try nobody.credentials(), [])
     XCTAssertNil(try nobody.password(host: "github.com", username: "octo"))
@@ -307,7 +278,7 @@ final class AccountPasswordsTests: XCTestCase {
 
   func testWithoutAccountsEveryItemIsListedAsBefore() throws {
     let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: false))
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: false))
     let undivided = KeychainPasswordStore(configuration: .init(), keychain: keychain)
     XCTAssertEqual(try undivided.credentials().map(\.host), ["github.com"])
     XCTAssertNil(KeychainPasswordStore.baseQuery(dataProtection: true, accessGroup: nil)[kSecAttrSecurityDomain as String])
@@ -334,9 +305,9 @@ final class AccountPasswordsTests: XCTestCase {
   }
 
   func testPasswordsFromBeforeAccountsInTheLoginKeychainGoToTheAccountThatTakesTheMacsData() throws {
-    // As 0.0.41 saved it: the login keychain, the legacy creator code, no security domain.
+    // As a build before accounts saved it: the login keychain, no security domain.
     let keychain = unentitled(FakeKeychain())
-    keychain.seed(legacyItem("127.0.0.1", "octo", "old", sync: false), login: true)
+    keychain.seed(earlierItem("127.0.0.1", "octo", "old", sync: false), login: true)
     XCTAssertEqual(try store(keychain, account: "bob").credentials(), [], "not another account's")
     let ann = store(keychain, account: "ann", adopts: true)
     XCTAssertEqual(try ann.credentials().map(\.host), ["127.0.0.1"])
@@ -352,7 +323,7 @@ final class AccountPasswordsTests: XCTestCase {
 
   func testWithoutAccountsALaunchListsTheLoginKeychainsItems() throws {
     let keychain = unentitled(FakeKeychain())
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: false), login: true)
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: false), login: true)
     let undivided = KeychainPasswordStore(configuration: .init(), keychain: keychain)
     XCTAssertEqual(try undivided.credentials().map(\.host), ["github.com"])
     XCTAssertEqual(try undivided.password(host: "github.com", username: "octo"), "old")
@@ -362,7 +333,7 @@ final class AccountPasswordsTests: XCTestCase {
     // Told it has the entitlement when it hasn't: the data-protection keychain finds nothing, and the first write tells.
     let keychain = unentitled(FakeKeychain())
     keychain.reportedEntitlement = true
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: false), login: true)
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: false), login: true)
     let ann = store(keychain, account: "ann", adopts: true)
     XCTAssertEqual(try ann.credentials(), [])
     try ann.save(host: "new.com", username: "u", password: "p", label: "")
@@ -394,7 +365,7 @@ final class AccountPasswordsTests: XCTestCase {
     let folders = AccountDataFolders(root: root)
     var registry = try folders.prepare()
     let data = AccountData(folders: folders, folder: try folders.folderForLaunch(nil, registry: &registry))
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: !login), login: login)
+    keychain.seed(earlierItem("github.com", "octo", "old", sync: !login), login: login)
     let controller = PasswordsController(store: KeychainPasswordStore(configuration: .init(account: data.passwordScope), keychain: keychain))
     data.ownerDidChange = { controller.storeDidChange() }   // as the app wires it (AppDelegate.installPasswords)
     XCTAssertEqual(controller.allCredentials().count, 0, "no one's yet")

@@ -226,6 +226,8 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
     if let glyph { return .workspaceGlyph(glyph) }
     if let iconURL { return .image(iconURL, fallback: "circle.dashed") }
     if Workspace.isIncognitoIcon(icon) { return .custom(DewSymbol.incognito.rawValue) }
+    // The Dew mark (the Agent hub's icon) at a glyph's size, as a custom symbol is.
+    if DewMark.drawsMark(icon) { return .custom(icon) }
     return DewSymbol(rawValue: icon).map { .custom($0.rawValue) } ?? .symbol(icon)
   }
 }
@@ -377,7 +379,7 @@ public struct ToastRequest: Sendable, Hashable {
 
   /// A Dew Agent feature asked for on a private page (nothing of private browsing goes to the backend). Passive
   /// features (Magic Previews, the translator offer) just don't run there.
-  public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: DewMark.fallbackSymbol,
+  public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: DewMark.symbol,
                                                        sentiment: .negative)
 
   /// A feature asked for while Settings › AI has it (or "AI") off: nothing is sent.

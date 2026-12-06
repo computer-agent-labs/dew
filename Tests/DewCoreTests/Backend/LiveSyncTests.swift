@@ -814,7 +814,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await b.start()
     // A is a newer build: tokens and a list this build doesn't know, more than this build's limits.
     let newer: [String: [String]] = [
-      "topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:pinMainPage"],
+      "topBar": ["focusMode", ButtonLayout.BuiltIn.dewAgent.rawValue, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:pinMainPage"],
       "titleBar": ["backForward", "reload", "copyLink"], "sidebar": ["sidebarToggle"],
       "removed": [], "dock": ["widget:e"]]
     a.preferences.buttonLayout = try XCTUnwrap(ButtonLayout(storage: newer))

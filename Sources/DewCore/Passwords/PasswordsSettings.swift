@@ -60,18 +60,14 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
   }
 
   public static func load(_ url: URL) -> PasswordsSettings {
-    // A file from before Dew Agent's rename reads with its keys now (`LegacyNames.agentPasswordsKeys`).
-    (try? Data(contentsOf: url)).flatMap {
-      try? JSONDecoder().decode(PasswordsSettings.self, from: LegacyNames.renamed(json: $0, LegacyNames.agentPasswordsKeys))
-    } ?? PasswordsSettings()
+    (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(PasswordsSettings.self, from: $0) } ?? PasswordsSettings()
   }
 
   /// Keeps what the file holds that this build can't read (a newer Dew's settings, `KeptJSONFile`).
   public func save(to url: URL) {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    try? KeptJSONFile.save(self, to: url, knownKeys: Set(CodingKeys.allCases.map(\.rawValue)), encoder: encoder,
-                           prepare: { LegacyNames.renamed(json: $0, LegacyNames.agentPasswordsKeys) })
+    try? KeptJSONFile.save(self, to: url, knownKeys: Set(CodingKeys.allCases.map(\.rawValue)), encoder: encoder)
   }
 }
 

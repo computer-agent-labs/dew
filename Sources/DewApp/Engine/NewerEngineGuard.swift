@@ -73,7 +73,7 @@ enum NewerEngineGuard {
     refuse(refusal, options: options)
   }
 
-  /// Right after `checkBeforeStart` let this build open the data, before `LegacyNames.migrate`, the accounts' folders and
+  /// Right after `checkBeforeStart` let this build open the data, before `EarlierNames.migrate`, the accounts' folders and
   /// the database (anything that migrates): `Accounts/DataFormat.json` is raised to this build's format (never lowered),
   /// with which build raised it and where that copy is, so an older one can offer it back. When that write fails, or
   /// the file is there but can't be read, Dew says so and quits (never returns then): it would migrate the data with

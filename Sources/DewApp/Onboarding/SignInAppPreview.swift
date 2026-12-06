@@ -1009,10 +1009,10 @@ final class PreviewWindow: NSView {
       let lightsEnd = TopBar.stoplightsInset + 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing - frame.minX
       d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: right ? lightsEnd + 19 : 16, y: rowMid - reader.size.height / 2))
     }
-    if let sparkles = d.symbol(DewSymbol.dewAgent.rawValue, size: 15, color: t.icon) {
-      let x = width - 16 - sparkles.size.width
-      d.ink("page.bar.dewAgent", sparkles, in: bar, origin: CGPoint(x: x, y: rowMid - sparkles.size.height / 2))
-      // The HStack's own spacing (8) and the sparkles' 12 pt leading padding.
+    if let mark = d.symbol(DewMark.symbol, size: 15, color: t.icon) {
+      let x = width - 16 - mark.size.width
+      d.ink("page.bar.dewAgent", mark, in: bar, origin: CGPoint(x: x, y: rowMid - mark.size.height / 2))
+      // The HStack's own spacing (8) and the mark's 12 pt leading padding.
       if let link = d.symbol("link", size: 14, color: t.icon) {
         d.ink("page.bar.link", link, in: bar, origin: CGPoint(x: x - 12 - 8 - link.size.width, y: rowMid - link.size.height / 2))
       }

@@ -252,7 +252,7 @@ final class SplitHome: NSView {
     } }
     rows = [
       // Dew Agent's icon: the picked app icon's mark, in its own colours (`DewMark.drawsMark`).
-      Row(app: app, icon: DewSymbol.dewAgent.rawValue, title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
+      Row(app: app, icon: DewMark.symbol, title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
         guard let app else { return }
         // Dew Agent's chat opens itself (`ShellExtras.openAskDew`); without it, the panel with only its composer.
         if AppExtras.shell?.openAskDew(app) != true { show(.assistant)() }

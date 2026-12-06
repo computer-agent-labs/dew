@@ -219,7 +219,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     switch self {
     case .general, .siteSearch: return .symbol("gearshape")
     case .appearance: return .symbol("paintpalette")
-    case .dewAgent: return .custom(DewSymbol.agentOutline.rawValue)
+    case .dewAgent: return .custom(DewSymbol.markOutline.rawValue)
     case .agentAccess: return Self.agentAccessHost.icon
     case .pagesAndLinks: return .symbol("link")
     case .websiteSettings: return .symbol("globe")

@@ -192,7 +192,7 @@ name, as the pages call themselves, then also works as a keyword: "discogs" ⇥)
   pointer.
 - Keycaps everywhere in the bar are little glass mechanical keys (an embossed glass top on a darker side); a press
   sends the key down onto its side and back. The ✕ is a squircle.
-- Dew Agent's sparkle, in its purple, only on what Dew Agent does: Ask Dew, Summarize, Reword.
+- Dew Agent's icon, the Dew mark, only on what Dew Agent does: Ask Dew, Summarize, Reword.
 - ⌥ Replace's tint is raspberry, the palette's own pink (Magic's or a Custom theme's own accent when it has one).
 - A long list ends on a whole row, 8 pt above the card's edge; light mode has a near-opaque fill under the glass.
 

@@ -294,15 +294,16 @@ public final class BrowserLibrary {
     return ws
   }
 
-  /// Dew Agent's threads named under its old name (`AgentThread.formerOwnAgentName`): their chat's title and their folder's
-  /// name still say "<old name> · <words>" (or the old name alone for a chat not asked anything yet), the words maybe older than the thread's (a
-  /// rename synced from a Mac on an older build); each takes the new name in front of the same words. A name the person
-  /// typed without the old prefix stays.
+  /// Dew Agent's threads named under its earlier name (`AgentThread.isEarlierOwnAgentName`): their chat's title and their
+  /// folder's name still say "<earlier name> · <words>" (or the earlier name alone for a chat not asked anything yet), the
+  /// words maybe older than the thread's (a rename synced from a Mac on an earlier build); each takes the name now in
+  /// front of the same words. A name the person typed without the earlier prefix stays.
   private func renameFormerOwnAgentTitles(in hub: Workspace) {
-    let old = AgentThread.formerOwnAgentName, new = AgentThread.ownAgentName
+    let new = AgentThread.ownAgentName
     func renamed(_ name: String) -> String? {
-      if name == old { return new }
-      return name.hasPrefix("\(old) · ") ? new + name.dropFirst(old.count) : nil
+      if AgentThread.isEarlierOwnAgentName(name) { return new }
+      guard let dot = name.range(of: " · "), AgentThread.isEarlierOwnAgentName(String(name[..<dot.lowerBound])) else { return nil }
+      return new + name[dot.lowerBound...]
     }
     for thread in agentThreads where thread.kind == .dewAgent {
       if let tab = thread.tabID.flatMap(tab(withID:)), let title = tab.title, let name = renamed(title) { tab.title = name }

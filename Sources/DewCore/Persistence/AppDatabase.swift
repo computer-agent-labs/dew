@@ -12,9 +12,62 @@ public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 
   public init(_ writer: any DatabaseWriter) throws {
+    try self.init(writer, earlier: EarlierSchema())
+  }
+
+  /// `earlier`: the names an earlier build's database may have (tests pass stand-ins).
+  init(_ writer: any DatabaseWriter, earlier: EarlierSchema) throws {
     self.writer = writer
-    try Self.migrator.migrate(writer)
+    try Self.adoptEarlierMigrationIDs(writer, earlier.migrationIDs)
+    try Self.makeMigrator(earlier).migrate(writer)
     try? writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA shrink_memory") }
+  }
+
+  /// What a database an earlier build made may hold under names from before Dew Agent's rename, known by their digests
+  /// (`EarlierNames`).
+  struct EarlierSchema: Sendable {
+    /// Migrations it applied under their ids then: digest to id now.
+    var migrationIDs = EarlierNames.migrationIDs
+    /// Dew Agent's report column on pages and favorites (`dewAgentReport` now).
+    var reportColumn = EarlierNames.agentReportColumn
+    /// Dew Agent's run journals' table (`AgentTables.runJournal` now).
+    var runJournalTable = EarlierNames.agentRunJournalTable
+  }
+
+  /// Before the migrator: a migration an earlier build applied under the id it had then (`EarlierNames.migrationIDs`)
+  /// is applied under its id now too, so it doesn't run again. The row under its id then stays, for the builds that know
+  /// only that one. Nothing to do on a database that has both, or neither.
+  static func adoptEarlierMigrationIDs(_ writer: any DatabaseWriter, _ ids: [String: String] = EarlierNames.migrationIDs) throws {
+    let missing = try writer.read { db -> [String] in
+      guard try db.tableExists("grdb_migrations") else { return [] }
+      let applied = try String.fetchSet(db, sql: "SELECT identifier FROM grdb_migrations")
+      return applied.compactMap { EarlierNames.now($0, in: ids) }.filter { !applied.contains($0) }
+    }
+    guard !missing.isEmpty else { return }
+    try writer.write { db in
+      for id in missing { try db.execute(sql: "INSERT OR IGNORE INTO grdb_migrations (identifier) VALUES (?)", arguments: [id]) }
+    }
+  }
+
+  /// `v32-dew-agent-names`: the report column and the run journals' table under an earlier name take their names now.
+  static func renameEarlierAgentNames(_ db: Database, _ earlier: EarlierSchema) throws {
+    for table in ["tab", "applet"] {
+      let names = try db.columns(in: table).map(\.name)
+      guard !names.contains("dewAgentReport"), let old = names.first(where: { EarlierNames.matches($0, earlier.reportColumn) }) else { continue }
+      try db.execute(sql: "ALTER TABLE \(table) RENAME COLUMN \(old) TO dewAgentReport")
+    }
+    guard try !db.tableExists(AgentTables.runJournal) else { return }
+    let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+    if let old = tables.first(where: { EarlierNames.matches($0, earlier.runJournalTable) }) {
+      try db.execute(sql: "ALTER TABLE \(old) RENAME TO \(AgentTables.runJournal)")
+    }
+  }
+
+  /// The column of `table` that is Dew Agent's report: `dewAgentReport`, or the one an earlier build named
+  /// (`EarlierSchema.reportColumn`); nil when the table has neither.
+  static func reportColumn(in table: String, _ db: Database, earlier: String) throws -> String? {
+    let names = try db.columns(in: table).map(\.name)
+    return names.first { $0 == "dewAgentReport" } ?? names.first { EarlierNames.matches($0, earlier) }
   }
 
   /// Opens (creating if needed) the on-disk database in WAL mode.
@@ -59,7 +112,10 @@ public struct AppDatabase: Sendable {
   /// `foreignKeyChecks: .immediate`: the default (`.deferred`) checks every foreign key in the database
   /// (`PRAGMA foreign_key_check`) when it ends: a pass over all of history, before the first window of the launch after
   /// an update. Each migration still runs in a transaction of its own, and FOREIGN KEY constraints stay on during it.
-  static var migrator: DatabaseMigrator {
+  static var migrator: DatabaseMigrator { makeMigrator() }
+
+  /// The migrator, for a database whose earlier names are `earlier`'s.
+  static func makeMigrator(_ earlier: EarlierSchema = EarlierSchema()) -> DatabaseMigrator {
     var m = DatabaseMigrator()
     m.registerMigration("v1") { db in
       try db.create(table: "workspace") { t in
@@ -157,6 +213,9 @@ public struct AppDatabase: Sendable {
         t.primaryKey(["itemId", "tagId"])
       }
     }
+    // Dew Agent's reports on pages. Its id and column had Dew Agent's earlier name until `v32-dew-agent-names`: a
+    // database an earlier build made has it applied under its id then (`adoptEarlierMigrationIDs`), and its column under
+    // that name until v32 renames it; a new one gets the names now from here.
     m.registerMigration("v2-dew-agent-reports") { db in
       try db.alter(table: "tab") { t in t.add(column: "dewAgentReport", .text) }
     }
@@ -244,9 +303,12 @@ public struct AppDatabase: Sendable {
     }
     // Dew Agent's reports (`DewAgentReportSnapshot` version 2): the ones saved before, by the earlier agents, are
     // cleared, quietly. Their pages stay.
+    // Its id, as v2's, had Dew Agent's earlier name (`adoptEarlierMigrationIDs`), and its column is under either name:
+    // one made before `v32-dew-agent-names` has the earlier one.
     m.registerMigration("v11-dew-agent-reports-v1c", foreignKeyChecks: .immediate) { db in
       for table in ["tab", "applet"] {
-        try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
+        guard let column = try reportColumn(in: table, db, earlier: earlier.reportColumn) else { continue }
+        try db.execute(sql: "UPDATE \(table) SET \(column) = NULL WHERE \(column) IS NOT NULL")
       }
     }
     // Shelves (`ShelfItem`): bookmarks and their folders, one tree (synced since `v16-bookmark-sync`).
@@ -384,7 +446,7 @@ public struct AppDatabase: Sendable {
       try db.alter(table: "agentThreadEvent") { t in t.add(column: "dispatchedAt", .datetime) }
     }
     // Dew Agent's run journals (`DewAgentRunJournal`): a run's steps as it goes, for a crash or force quit to come back from.
-    // This Mac's only, never synced.
+    // This Mac's only, never synced. Its id, as v2's, had Dew Agent's earlier name (`adoptEarlierMigrationIDs`).
     m.registerMigration("v25-dew-agent-run-journal", foreignKeyChecks: .immediate) { db in
       try AgentTables.createRunJournal(db)
     }
@@ -428,14 +490,10 @@ public struct AppDatabase: Sendable {
       try applyLearnedRecords(db, keys: siteSearchRecordKeys)
     }
     // Dew Agent's report column on pages and favorites, and its run journals' table, under their names now: a database
-    // made by an earlier build has them under older names (`LegacyNames`), one made since under the new.
+    // made by an earlier build has them under earlier names, known by their digests (`EarlierSchema`); one made since has
+    // the names now, and nothing happens.
     m.registerMigration("v32-dew-agent-names", foreignKeyChecks: .immediate) { db in
-      for table in ["tab", "applet"] where try db.columns(in: table).contains(where: { $0.name == LegacyNames.agentReportColumn }) {
-        try db.execute(sql: "ALTER TABLE \(table) RENAME COLUMN \(LegacyNames.agentReportColumn) TO dewAgentReport")
-      }
-      if try db.tableExists(LegacyNames.agentRunJournalTable), try !db.tableExists(AgentTables.runJournal) {
-        try db.execute(sql: "ALTER TABLE \(LegacyNames.agentRunJournalTable) RENAME TO \(AgentTables.runJournal)")
-      }
+      try renameEarlierAgentNames(db, earlier)
     }
     // Agents that carry on after a restart (`DewAgentContinuation`): each cut run's record, and the steps written before
     // they ran. This Mac's only, never synced.
@@ -452,12 +510,12 @@ public struct AppDatabase: Sendable {
       try applyLearnedRecords(db, keys: pageProfileRecordKeys)
     }
     // Favorites and pinned pages under their own names: the favorites' table was `applet`, a pin's columns `locked`
-    // and `lockedURL` (`LegacyNames.favoriteTable`, `.pinColumns`). Renamed in place, rows and indexes as they are.
+    // and `lockedURL` (`EarlierNames.favoriteTable`, `.pinColumns`). Renamed in place, rows and indexes as they are.
     m.registerMigration("v35-favorite-and-pinned-names", foreignKeyChecks: .immediate) { db in
-      try db.rename(table: LegacyNames.favoriteTable, to: FavoriteRecord.databaseTableName)
+      try db.rename(table: EarlierNames.favoriteTable, to: FavoriteRecord.databaseTableName)
       for (table, columns) in [("tab", ["locked", "lockedURL"]), ("folder", ["locked"]), (FavoriteRecord.databaseTableName, ["locked", "lockedURL"])] {
         try db.alter(table: table) { t in
-          for old in columns { t.rename(column: old, to: LegacyNames.pinColumns[old]!) }
+          for old in columns { t.rename(column: old, to: EarlierNames.pinColumns[old]!) }
         }
       }
     }
@@ -466,6 +524,20 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v36-snooze-column-gone", foreignKeyChecks: .immediate) { db in
       if try db.columns(in: "tab").contains(where: { $0.name == "snoozeDate" }) {
         try db.alter(table: "tab") { t in t.drop(column: "snoozeDate") }
+      }
+    }
+    // Dew Agent's id as its threads' kind and title source and its drawn symbols' maker, under its value now (sync
+    // format 2): rows saved before have its earlier id, known only by its digest (`EarlierNames.agentID`). An older
+    // build would read these threads as an outside agent's: data format 2 keeps a build with the data-format guard
+    // off this data; a build from before the guard (the oldest supported one included) still opens it and misreads them.
+    m.registerMigration("v37-dew-agent-values", foreignKeyChecks: .immediate) { db in
+      let now = [("agentThread", "agentKind", AgentThread.Kind.dewAgent.rawValue),
+                 ("agentThread", "titleSource", AgentThread.TitleSource.dewAgent.rawValue), ("drawnSymbol", "by", DrawnSymbol.agentMaker)]
+      for (table, column, value) in now {
+        let stored = try String.fetchAll(db, sql: "SELECT DISTINCT \"\(column)\" FROM \(table) WHERE \"\(column)\" IS NOT NULL")
+        for earlier in stored where EarlierNames.matches(earlier, EarlierNames.agentID) {
+          try db.execute(sql: "UPDATE \(table) SET \"\(column)\" = ? WHERE \"\(column)\" = ?", arguments: [value, earlier])
+        }
       }
     }
     return m

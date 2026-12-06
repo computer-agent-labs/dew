@@ -286,7 +286,7 @@ public final class AgentGrantStore {
       var changed = firstSeal
       if let data {
         // A grant this build can't read (a newer Dew's kind or scope) is skipped here, and kept in the file (`kept`).
-        if let entries = JSONValue.decode(LegacyNames.renamed(json: data, Self.renamedNames))?.array {
+        if let entries = JSONValue.decode(EarlierNames.renamed(json: data, Self.renamedNames))?.array {
           let saved = entries.compactMap { KeptJSONFile.decodeEntry(AgentGrant.self, $0) }
           kept = entries.filter { KeptJSONFile.decodeEntry(AgentGrant.self, $0) == nil }
           grants = saved.filter { !$0.isUnboundAnswer }
@@ -458,8 +458,8 @@ public final class AgentGrantStore {
     return false
   }
 
-  /// Dew Agent's answers name it by its synced id (`LegacyNames.agentID`).
-  nonisolated static let renamedNames = [LegacyNames.agentID: AgentIdentity.dewAgentKey]
+  /// Dew Agent's answers from before its rename name it by its earlier key (`EarlierNames.agentID`, by digest).
+  nonisolated static let renamedNames = [EarlierNames.agentID: AgentIdentity.dewAgentKey]
 
   /// The answers, then those in the file this build can't read (`KeptJSONFile`). Those are a newer Dew's, and kept
   /// for it, but not past what the person said here since: an answer for `agentKey` (on `site`, when given) that this
@@ -471,7 +471,7 @@ public final class AgentGrantStore {
     if let agentKey {
       kept.removeAll { entry in
         guard let stored = entry["agentKey"]?.string else { return false }
-        return (Self.renamedNames[stored] ?? stored) == agentKey && (site == nil || entry["site"]?.string == site)
+        return stored == agentKey && (site == nil || entry["site"]?.string == site)
       }
     }
     do { writeSeal(try KeptJSONFile.writeList(grants, keeping: kept, to: file, permissions: 0o600), beside: file) } catch {

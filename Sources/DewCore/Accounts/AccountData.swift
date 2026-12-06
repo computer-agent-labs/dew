@@ -73,18 +73,21 @@ public struct AccountDataFolders: Sendable {
   /// What a build from before accounts had their own (published until 2026-11-02) writes in the root: its database,
   /// website data, icons and settings files. Written after the root was divided
   /// (that build opened again), it's no account's: put aside in `Left over/`. Nothing else is: an item a newer Dew keeps
-  /// in the root, one this build doesn't know, stays where it is (`DataFormat`'s rule). `LegacyNames.migrate` runs first,
-  /// so an old name it renames is listed by its new one too (`DewAgent/` is `DewAgent/` by then, `LegacyNames.agentFiles`). The old session token's
-  /// file (`LegacyNames.tokenFile`, left beside `dew-account.token` when both are there) isn't listed: it's an older
-  /// build's sign-in, and that build reads it in the root.
+  /// in the root, one this build doesn't know, stays where it is (`DataFormat`'s rule). Dew Agent's items are listed by
+  /// their names now (builds from before them update through a release that renamed them: `Config/update-floor`).
   public static let preAccountItems: Set<String> = {
     let databases = [databaseFileName, databaseFileName + "-wal", databaseFileName + "-shm", databaseFileName + "-journal"]
     return Set(databases + [websiteDataDirectoryName, "Favicons", "WorkspaceIcons", "ExtensionIcons", "Backups", "Sessions",
                             "DiagnosticReports", "Diagnostics", "onboarding.json", "commands.json", "extensions.json",
-                            "passwords.json", "hints.json", "suggestions.json", "legacy-cookie-import.json",
-                            "browser-import-report.json", "dew-agent-reads.json", "UnpackedExtensions"]
-               + LegacyNames.agentFiles.keys + LegacyNames.agentFiles.values)
+                            "passwords.json", "hints.json", "suggestions.json",
+                            "browser-import-report.json", "UnpackedExtensions"]
+               + ["DewAgent", "dew-agent-sign-ins.json", "dew-agent-files.log", "dew-agent-hindsight.log"])
   }()
+  /// Whether `name` is one of `preAccountItems`, or the SigmaOS cookie import's report under the name that build gave it
+  /// (by digest, `EarlierNames.digest`).
+  static func isPreAccountItem(_ name: String) -> Bool {
+    preAccountItems.contains(name) || EarlierNames.matches(name, "d2b37b6e8f864e377e0d25d559b64ae494207fa49fc6d205bdc976691ae354e0")
+  }
   /// The session token's file (`FileDewTokenStore`), for automated runs, other servers and copies with another bundle id.
   public static let tokenFileName = "dew-account.token"
   /// The sites each profile let use the camera or microphone once (`DewEngineCore mediaOriginsFile`).
@@ -460,7 +463,7 @@ public struct AccountDataFolders: Sendable {
   /// What a build from before accounts wrote in the root after its data was divided (`preAccountItems`) goes to
   /// `Left over/<date>/`, logged (`keeping`: items still on their way to a folder). Anything else stays.
   func setAsideLeftOvers(keeping: Set<String> = []) {
-    let items = legacyItems().filter { Self.preAccountItems.contains($0.lastPathComponent) && !keeping.contains($0.lastPathComponent) }
+    let items = legacyItems().filter { Self.isPreAccountItem($0.lastPathComponent) && !keeping.contains($0.lastPathComponent) }
     guard !items.isEmpty else { return }
     let fm = FileManager.default
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -672,7 +675,7 @@ public enum MachineSettings {
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
                               NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey,
-                              LegacyNames.t3GrantDeletedKey, AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey]
+                              AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey]
     let prefixes = [DewAccount.defaultsPrefix, "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }

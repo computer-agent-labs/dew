@@ -11,9 +11,20 @@ import Foundation
 public struct AgentThread: Identifiable, Equatable, Sendable {
   /// Whose thread it is. Unknown kinds (a newer Dew's) read as `.outside`.
   public enum Kind: String, Sendable {
-    case dewAgent = "dewAgent"
+    case dewAgent
     /// Claude Code, Codex, T3 Code… through `dew`.
     case outside
+
+    /// Dew Agent's earlier id, stored and synced before sync format 2 (`EarlierNames.agentID`), reads as `.dewAgent`.
+    public init?(rawValue: String) {
+      switch rawValue {
+      case "dewAgent": self = .dewAgent
+      case "outside": self = .outside
+      default:
+        guard EarlierNames.matches(rawValue, EarlierNames.agentID) else { return nil }
+        self = .dewAgent
+      }
+    }
   }
 
   /// Where it was started: a workspace's right panel, the hub itself, or an outside agent.
@@ -99,28 +110,41 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
 
   public enum TitleSource: String, Sendable {
     case provisional, person
-    case dewAgent = "dewAgent"
+    case dewAgent
+
+    /// Dew Agent's earlier id, stored and synced before sync format 2 (`EarlierNames.agentID`), reads as `.dewAgent`.
+    public init?(rawValue: String) {
+      switch rawValue {
+      case "provisional": self = .provisional
+      case "person": self = .person
+      case "dewAgent": self = .dewAgent
+      default:
+        guard EarlierNames.matches(rawValue, EarlierNames.agentID) else { return nil }
+        self = .dewAgent
+      }
+    }
   }
 
   /// Dew Agent may still name it: its words are the question's (or it has none).
   public var wantsDewAgentName: Bool { titleSource == nil || titleSource == .provisional }
 
-  /// Dew's own agent's name, and the name its threads were stored under (`init`).
+  /// Dew's own agent's name; its threads saved before its rename have its earlier one (`EarlierNames.agentName`).
   public static let ownAgentName = "Dew Agent"
-  static let formerOwnAgentName = LegacyNames.agentName
-  /// `name` as Dew's own thread reads it: the name it was stored under (`formerOwnAgentName`) is Dew Agent's; any
-  /// other as it is.
+  /// `name` as Dew's own thread reads it now: its earlier name is Dew Agent's; any other as it is.
   public static func agentName(_ name: String, kind: Kind) -> String {
-    kind == .dewAgent && name == formerOwnAgentName ? ownAgentName : name
+    kind == .dewAgent && isEarlierOwnAgentName(name) ? ownAgentName : name
   }
+
+  /// Whether `name` is Dew Agent's name from before its rename (`EarlierNames.agentName`).
+  public static func isEarlierOwnAgentName(_ name: String) -> Bool { EarlierNames.matches(name, EarlierNames.agentName) }
 
   public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = ownAgentName, title: String? = nil, sourceWorkspaceID: UUID?,
               sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil,
               sourceIsPrivate: Bool? = nil) {
     self.id = id
     self.kind = kind
-    // Dew's own threads saved (or synced from a Mac) under the name people write
-    // (`LegacyNames.agentName`) read as Dew Agent's.
+    // Dew's own threads saved (or synced from a Mac) before the assistant's rename carry its earlier name
+    // (`EarlierNames.agentName`): they read as Dew Agent's.
     self.agentName = Self.agentName(agentName, kind: kind)
     self.title = title
     self.sourceWorkspaceID = sourceWorkspaceID

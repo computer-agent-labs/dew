@@ -52,8 +52,11 @@ public struct NativeMessagingHostRegistry: Sendable {
 
   /// Key added to every manifest Dew writes (Chromium ignores unknown keys); its value names the source file.
   public static let managedKey = "dew_imported_from"
-  /// The key earlier builds marked copies with: still Dew's, rewritten with `managedKey` at the next sync.
-  static let legacyManagedKeys = [LegacyNames.nativeHostImportedFromKey]
+  /// Whether `key` marks a copy as Dew's: `managedKey`, or the key earlier builds marked copies with (by digest,
+  /// `EarlierNames.nativeHostImportedFromKey`), rewritten with `managedKey` at the next sync.
+  static func isMarkerKey(_ key: String) -> Bool {
+    key == managedKey || EarlierNames.matches(key, EarlierNames.nativeHostImportedFromKey)
+  }
 
   /// `<user-data-dir>/NativeMessagingHosts` of Dew's Chromium.
   public var destination: URL
@@ -313,7 +316,7 @@ public struct NativeMessagingHostRegistry: Sendable {
     guard let origins = manifest["allowed_origins"] as? [String], !origins.isEmpty, origins.allSatisfy(isValidOrigin) else {
       return .failure(Rejection(message: "allowed_origins must list extension origins"))
     }
-    for key in [managedKey] + legacyManagedKeys { manifest[key] = nil }  // never carry another copy's marker along
+    for key in manifest.keys.filter(Self.isMarkerKey) { manifest[key] = nil }  // never carry another copy's marker along
     return .success(manifest)
   }
 
@@ -323,7 +326,7 @@ public struct NativeMessagingHostRegistry: Sendable {
 
   static func importedFrom(_ data: Data) -> String? {
     guard let manifest = jsonObject(data) else { return nil }
-    return ([managedKey] + legacyManagedKeys).lazy.compactMap { manifest[$0] as? String }.first
+    return manifest[managedKey] as? String ?? manifest.first { Self.isMarkerKey($0.key) }?.value as? String
   }
 
   enum Syntax {

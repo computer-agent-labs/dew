@@ -62,7 +62,7 @@ public enum IconSpec: Hashable, Sendable {
   /// A remote image (favicon URL, extension icon…), falling back to an SF symbol.
   case image(URL, fallback: String)
   /// One of Dew's own workspaces (Agent hub, Junk drawer): its tile's glyph at rest, so a list of
-  /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew Agent sparkle on Agents). By
+  /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew mark on Agents). By
   /// its `SpecialWorkspaceGlyph` raw value: that type is SwiftUI-side, which the AppKit app's core leaves out.
   case workspaceGlyph(String)
   /// A symbol drawn for the person (`DrawnSymbol`), by its id (lowercase UUID text): drawn as SF Symbols are, at the

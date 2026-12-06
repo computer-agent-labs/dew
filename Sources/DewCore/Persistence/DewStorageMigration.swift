@@ -176,12 +176,11 @@ enum DewStorageMigration {
     var originPreviousSiblingId: String?
     var pinned: Bool?
     var pinnedURL: String?
-    var dewAgentReport: String?
 
-    // The keys in the old applets JSON: a property renamed in code keeps its key.
+    // The keys in the old applets JSON: a property renamed in code keeps its key. A favorite's Dew Agent report isn't
+    // carried: `v11-dew-agent-reports-v1c` clears every report saved before it anyway.
     enum CodingKeys: String, CodingKey {
       case id, scope, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId
-      case dewAgentReport = "dewAgentReport"
       case pinned = "locked"
       case pinnedURL = "lockedURL"
     }
@@ -227,7 +226,7 @@ enum DewStorageMigration {
                                       "createdAt": a.createdAt, "originWorkspaceId": a.originWorkspaceId,
                                       "originPreviousTabId": a.originPreviousTabId, "originParentTabId": a.originParentTabId,
                                       "originPreviousSiblingId": a.originPreviousSiblingId, "locked": a.pinned ?? false,
-                                      "lockedURL": a.pinnedURL, "dewAgentReport": a.dewAgentReport])
+                                      "lockedURL": a.pinnedURL])
     }
 
     var ruleIDs = Set<String>()

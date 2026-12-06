@@ -105,7 +105,7 @@ enum WorkspaceIconImage {
   /// its observation, which also draws it again once the image loads. With `glyph`
   /// (`SpecialWorkspaceGlyph.glyph(for:)`, read with the icon), Dew's own workspaces draw their tile's glyph at rest in
   /// its place, `fontSize` × 4/3 square as the tiles' (15 pt → 20), centred on the box, in `color` or the label's
-  /// (so the Agent hub's title shows its own glyph, not the Dew Agent sparkle it has stored).
+  /// (so the Agent hub's title shows its own glyph, not the Dew mark it has stored).
   static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, loaded: NSImage?, color: NSColor?, fontSize: CGFloat,
                    weight: NSFont.Weight, box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance,
                    scale: CGFloat) -> Drawn? {
@@ -158,6 +158,19 @@ enum WorkspaceIconImage {
     let boxSize = CGSize(width: box, height: box)
     let ink = color ?? .labelColor
     switch SidebarGlyph.resolve(s) {
+    case .mark:
+      // The Dew mark (Dew Agent's icon) at a glyph's size, in its own colours, centred on whole pixels.
+      guard let mark = SymbolImages.image(DewMark.symbol, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale) else {
+        return nil
+      }
+      let at = CGPoint(x: IconGlyph.halfUp((box - mark.size.width) / 2, scale: scale), y: IconGlyph.halfUp((box - mark.size.height) / 2, scale: scale))
+      let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + mark.size.width) - min(0, at.x),
+                         height: max(box, at.y + mark.size.height) - min(0, at.y))
+      return render(frame.size, box: frame.size, appearance: appearance, scale: scale) { rect in
+        // The picture's y runs up.
+        NSGraphicsContext.current?.cgContext.draw(mark.image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - mark.size.height,
+                                                                         width: mark.size.width, height: mark.size.height))
+      }.map { Drawn(image: $0.image, frame: frame, scale: scale) }
     case .emoji(let emoji):
       // text-size: a workspace's glyph is an icon at the caller's size (callers grow it with `DewType.icon`).
       let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight)])

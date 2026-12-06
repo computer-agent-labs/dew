@@ -34,7 +34,8 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(agents.id, Workspace.agentsWorkspaceId)
     XCTAssertEqual(agents.title, Workspace.agentsTitle)
     XCTAssertEqual(agents.icon, Workspace.agentsIcon)
-    XCTAssertEqual(SidebarGlyph.resolve(agents.icon ?? ""), .custom(.dewAgent), "the Dew Agent sparkle")
+    XCTAssertEqual(agents.icon, DewMark.symbol, "Dew Agent's icon, the Dew mark")
+    XCTAssertEqual(SidebarGlyph.resolve(agents.icon ?? ""), .mark)
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, quick.id, agents.id])
     XCTAssertTrue(agents.isSpecial)
@@ -47,6 +48,10 @@ final class AgentsWorkspaceTests: XCTestCase {
   func testEnsureAgentsPutsItBackAsDewHasIt() {
     let agents = actions.ensureAgents()
     let work = actions.createProfile(name: "Work")
+    // An icon no build draws now (a symbol name earlier builds stored for the hub, say) goes as any other does.
+    agents.icon = "dew.agent.earlier"
+    XCTAssertTrue(actions.ensureAgents() === agents)
+    XCTAssertEqual(agents.icon, Workspace.agentsIcon, "put back at launch, which ensures the hub")
     agents.title = "Bots"
     agents.icon = "🤖"
     agents.iconURL = URL(string: "https://icons.example/bot.png")
@@ -142,8 +147,9 @@ final class AgentsWorkspaceTests: XCTestCase {
     var renamed = thread(.idle)
     renamed.title = "Groceries"
     let renamedTab = try XCTUnwrap(actions.openAgentThread(renamed))
-    askedTab.title = "\(LegacyNames.agentName) · Fix the login page"
-    unaskedTab.title = LegacyNames.agentName
+    let earlier = standIn("Earlier Agent", for: EarlierNames.agentName)
+    askedTab.title = "\(earlier) · Fix the login page"
+    unaskedTab.title = earlier
     renamedTab.title = "My list"
 
     actions.ensureAgents()
@@ -151,10 +157,10 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(unaskedTab.title, "Dew Agent")
     XCTAssertEqual(renamedTab.title, "My list", "the person's own name stays")
 
-    let old = AgentThread(kind: .dewAgent, agentName: LegacyNames.agentName, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    let old = AgentThread(kind: .dewAgent, agentName: earlier, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
     XCTAssertEqual(old.agentName, "Dew Agent", "a thread saved, or synced from an older Mac, with the old name")
-    let outside = AgentThread(kind: .outside, agentName: LegacyNames.agentName, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
-    XCTAssertEqual(outside.agentName, LegacyNames.agentName)
+    let outside = AgentThread(kind: .outside, agentName: earlier, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    XCTAssertEqual(outside.agentName, earlier)
   }
 
   // MARK: On this Mac only

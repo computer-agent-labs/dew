@@ -35,6 +35,17 @@ final class DataFormatTests: XCTestCase {
     XCTAssertEqual(Set(DataFormat.changes.map(\.format)), Set(1...DataFormat.current), "formats run 1, 2, 3… with no gap")
   }
 
+  /// A migration an earlier build applied under another id (`EarlierNames.migrationIDs`) is adopted under an id this
+  /// build registers, never under one it doesn't run; its earlier id isn't registered again.
+  func testAdoptedMigrationIDsAreRegistered() {
+    let registered = AppDatabase.migrator.migrations
+    for (digest, id) in EarlierNames.migrationIDs {
+      XCTAssertTrue(registered.contains(id), "\(id) is registered")
+      XCTAssertTrue(digest.count == 64 && digest.allSatisfy(\.isHexDigit), "\(id): its earlier id by its SHA-256")
+      XCTAssertFalse(registered.contains { EarlierNames.matches($0, digest) }, "\(id): its earlier id isn't registered too")
+    }
+  }
+
   func testOnlyANewerReadableFormatRefuses() {
     let marker = { (json: String) in Data(json.utf8) }
     let cases: [(String, Data?, DataFormatMarker.Decision)] = [

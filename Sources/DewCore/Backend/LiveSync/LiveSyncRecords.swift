@@ -89,7 +89,7 @@ public enum LiveSyncRecords {
     // `applet`): a Mac writes those until the server knows format 1, and rows of an account not moved yet have them.
     page: ["url", "title", "overriddenTitle", "favicon", "pinnedUrl", "lockedUrl"],
     favorite: ["url", "title", "overriddenTitle", "favicon", "pinnedUrl"],
-    LegacyNames.favoriteCollection: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
+    EarlierNames.favoriteCollection: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
     site: ["camera", "microphone", "location", "notifications", "autoPlay", "adBlock", "popOuts", "zoom", "userAgent", "openIn"],
     rule: ["match", "text"],
     tweak: ["recipe", "versions", "source"],
@@ -130,7 +130,7 @@ public enum LiveSyncRecords {
     divider: ["folder", "order", "collapsed", "before", "after"],
     page: ["workspace", "parent", "order", "side", "pinned", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider", "profile"],
     favorite: ["scope", "order", "pinned", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
-    LegacyNames.favoriteCollection: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
+    EarlierNames.favoriteCollection: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
     site: [],
     rule: ["workspace", "order"],
     tweak: ["on", "version", "created", "updated", "order"],
@@ -160,7 +160,7 @@ public enum LiveSyncRecords {
     Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "model", "efforts", AIControls.enabledKey])
       .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
       // The switches' names before format 1 (`LiveSyncNames.wire`).
-      .union(LegacyNames.settingFields.keys)
+      .union(EarlierNames.settingFields.keys)
   }
   /// The fields known to stay readable in `collection` (`readableFields`, and `settings`' by name).
   public static func readable(_ collection: String) -> Set<String>? {
@@ -184,18 +184,19 @@ public enum LiveSyncRecords {
   /// The collections made from the library and the settings (a whole library's records cover these).
   /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
   /// never takes those for deleted).
-  /// With favorites' collection from before format 1 (`LegacyNames.favoriteCollection`): this Mac no longer makes a
+  /// With favorites' collection from before format 1 (`EarlierNames.favoriteCollection`): this Mac no longer makes a
   /// record there, so its full diff deletes what the account still has there, as it sends each under `favorite`
   /// (`LiveSyncNames`).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
                                                           symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, agentThread,
-                                                          LegacyNames.favoriteCollection]
+                                                          EarlierNames.favoriteCollection]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
   public nonisolated static let libraryID = "library"
   public nonisolated static let preferencesID = "preferences"
-  public nonisolated static let dewAgentID = LegacyNames.agentID
+  /// Dew Agent's settings record (since sync format 2; before, `EarlierNames.agentID`, read as it: `LiveSyncNames`).
+  public nonisolated static let dewAgentID = "dewAgent"
   /// The one `tweakSettings` record's id.
   public nonisolated static let tweakSettingsID = "all"
   /// The one `tips` record's id.

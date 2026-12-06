@@ -49,7 +49,7 @@ final class UIPointingTests: XCTestCase {
     XCTAssertEqual(UIPointing.colour(nil), .amaranth, "no colour: a fixed agent colour, not Dew's accent")
     XCTAssertEqual(UIPointing.colour(.hexflame), .amaranth, "hexflame is nearly Dew Agent's fig")
     XCTAssertEqual(UIPointing.colour(.sky), .sky)
-    for name in ["Dew", "dew help", "Dew's Helper", LegacyNames.agentName, "Help", "  ", "DEW-assistant"] {
+    for name in ["Dew", "dew help", "Dew's Helper", "Help", "  ", "DEW-assistant"] {
       XCTAssertEqual(UIPointing.shownName(name, isDewAgent: false), "An agent", name)
     }
     XCTAssertEqual(UIPointing.shownName("Claude Code", isDewAgent: false), "Claude Code")

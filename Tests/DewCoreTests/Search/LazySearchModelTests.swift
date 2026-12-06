@@ -745,8 +745,8 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.filter, .app(id: "airtable", name: "Airtable"))
     model.stepBack()
-    model.searchText = "agen"
-    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.agents)) }, "4 letters name Agents")
+    model.searchText = "dew a"
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) }, "4 letters of its name name Dew Agent")
     // On the empty bar Tab is Commands, whatever row is highlighted.
     model.searchText = ""
     XCTAssertEqual(model.tabTargetIndex.map { model.flatOptions[$0].title }, "Commands")

@@ -660,7 +660,7 @@ public enum DewSettings {
 
   public static func setting(_ key: String) -> DewSetting? {
     let given = key.lowercased().replacingOccurrences(of: "_", with: "-")
-    let wanted = LegacyNames.settingNames[given] ?? given  // a script's name from before pinned pages had theirs
+    let wanted = EarlierNames.settingNames[given] ?? given  // a script's name from before pinned pages had theirs
     return all.first { $0.key == wanted }
   }
 

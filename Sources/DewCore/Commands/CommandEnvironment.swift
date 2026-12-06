@@ -977,8 +977,8 @@ public enum IconText {
     if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = "Unnamed workspace" }
     let icon = workspace.icon
     let titleAndIcon: String
-    // Symbols (SF or the catalog's: the incognito hat) aren't text.
-    if !icon.isEmpty, !isSFSymbol(icon), DewSymbol(rawValue: icon) == nil, !Workspace.isIncognitoIcon(icon) {
+    // Symbols (SF or the catalog's: the incognito hat; the Dew mark) aren't text.
+    if !icon.isEmpty, !isSFSymbol(icon), DewSymbol(rawValue: icon) == nil, !Workspace.isIncognitoIcon(icon), !DewMark.drawsMark(icon) {
       titleAndIcon = titleFirst ? "\(title) \(icon)" : "\(icon) \(title)"
     } else {
       titleAndIcon = title

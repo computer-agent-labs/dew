@@ -504,7 +504,7 @@ public final class Preferences {
   /// Where earlier builds kept the preferences whose names changed. The others kept their original names, stored as
   /// before.
   static let legacyKeys: [(key: String, legacy: String)] =
-    LegacyNames.settingFields.map { (key: $0.value, legacy: $0.key) }  // pinned pages and favorites, before sync format 1
+    EarlierNames.settingFields.map { (key: $0.value, legacy: $0.key) }  // pinned pages and favorites, before sync format 1
 
   /// "High refresh rate" as stored: the choice, if the switch's key still agrees with it (true only for Always), else
   /// the switch's (on: Always; off: Off, kept for anyone who turned it off). Neither stored, so never chosen (a new

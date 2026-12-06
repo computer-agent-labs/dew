@@ -221,9 +221,9 @@ MainActor.assumeIsolated {
   NewerEngineGuard.raiseDataFormat(launchOptions)
   // In someone's own Dew the check loads the CEF framework (to read its version), so its time shows apart from the lock's.
   LaunchMarks.mark("main.engineGuardChecked")
-  // Names an earlier build kept the token's file, the engine's files and the sign-in settings under: renamed before
-  // anything below reads them (the account folder's choice, the engine), once NewerEngineGuard let this build run.
-  LegacyNames.migrate(dataRoot: profile, machineDefaults: AppDelegate.profileDefaults(launchOptions))
+  // The AI switches' settings under their keys from before sync format 2 take their keys now, before anything below
+  // reads them, once NewerEngineGuard let this build run.
+  EarlierNames.migrate(dataRoot: profile, machineDefaults: AppDelegate.profileDefaults(launchOptions))
   // Recorded right before the engine starts inside `makeEngine` so a crash while it starts is this run's too,
   // without blocking the early splash window before AppKit connects to WindowServer.
   LaunchMarks.mark("main.lockTaken")

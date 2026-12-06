@@ -15,7 +15,7 @@ extension SiteSearch {
   }
 
   /// Keywords that open Dew's own modes ("agents", "ask"): never a site's.
-  static let reservedKeywords: Set<String> = ["agents", "agent", "ask", LegacyNames.agentID, "/"]
+  static let reservedKeywords: Set<String> = ["agents", "agent", "ask", "/"]
 
   /// Settings' groups, in order, and their titles.
   public static let categories: [(id: String, title: String)] = [

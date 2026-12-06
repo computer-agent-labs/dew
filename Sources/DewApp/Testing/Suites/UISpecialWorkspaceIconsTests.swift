@@ -19,12 +19,12 @@ final class UISpecialWorkspaceIconSuites: E2ESuiteProvider {
 }
 
 extension UISuites {
-  /// The Agent hub's title draws the hub's glyph, never the Dew Agent sparkle stored as its icon (`Workspace.agentsIcon`).
-  /// A person's workspace with that same icon draws the sparkle in the same place; the
+  /// The Agent hub's title draws the hub's glyph, never the Dew mark stored as its icon (`Workspace.agentsIcon`).
+  /// A person's workspace with that same icon draws the mark in the same place; the
   /// hub's title must look clearly different there (its glyph, `WorkspaceIconOrGlyph`). No reference picture: one window,
   /// one appearance, the two titles' icons compared.
   func addAgentsTitleGlyphTest(_ s: E2ESuite) {
-    s.test("special workspace icons: the Agent hub's title draws its own glyph, not the Dew Agent sparkle it had",
+    s.test("special workspace icons: the Agent hub's title draws its own glyph, not the Dew mark it has stored",
            timeout: 60, requires: [.shellDriver, .captures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -34,10 +34,10 @@ extension UISuites {
       app.workspaceRowSettingChanged()
       let agents = app.actions.ensureAgents()
       ctx.expect(SpecialWorkspaceGlyph.glyph(for: agents) != nil, "the Agent hub has a glyph")
-      let sparkle = app.actions.createWorkspace(title: "Sparkle", icon: Workspace.agentsIcon, goTo: false)
+      let mark = app.actions.createWorkspace(title: "Mark", icon: Workspace.agentsIcon, goTo: false)
       ctx.onCleanup {
         if let previous { app.pickWorkspace(previous) }
-        app.actions.deleteWorkspace(sparkle, undoable: false, userInitiated: false)
+        app.actions.deleteWorkspace(mark, undoable: false, userInitiated: false)
         app.preferences.enableWorkspaceRow = rowWasOn
         app.workspaceRowSettingChanged()
       }
@@ -49,17 +49,17 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
         await ctx.sleep(0.8)
         let icon = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "\(ws.displayTitle)'s title icon")
-        let image = try ctx.unwrap(ctx.capture(w, "title-\(ws === agents ? "agents" : "sparkle")"), "window capture")
+        let image = try ctx.unwrap(ctx.capture(w, "title-\(ws === agents ? "agents" : "mark")"), "window capture")
         let square = NSRect(x: (icon.midX - 7).rounded(), y: (icon.midY - 7).rounded(), width: 14, height: 14)
         return try ctx.unwrap(E2ERegion(image, square, windowHeight: w.frame.height, scale: CGFloat(image.width) / w.frame.width),
                               "\(ws.displayTitle)'s title icon pixels")
       }
-      let drawnSparkle = try await titleIcon(sparkle)
+      let drawnMark = try await titleIcon(mark)
       let hub = try await titleIcon(agents)
-      try ctx.require(hub.count == drawnSparkle.count, "the two icons cut to the same size", "\(hub.count) vs \(drawnSparkle.count) pixels")
-      let differing = hub.fractionDiffering(from: drawnSparkle, by: 24)
-      ctx.log(String(format: "the hub's title icon against a workspace drawing the sparkle: %.1f %% of pixels differ", differing * 100))
-      ctx.expect(differing > 0.02, "the Agent hub's title draws its glyph, not the sparkle",
+      try ctx.require(hub.count == drawnMark.count, "the two icons cut to the same size", "\(hub.count) vs \(drawnMark.count) pixels")
+      let differing = hub.fractionDiffering(from: drawnMark, by: 24)
+      ctx.log(String(format: "the hub's title icon against a workspace drawing the mark: %.1f %% of pixels differ", differing * 100))
+      ctx.expect(differing > 0.02, "the Agent hub's title draws its glyph, not the mark",
                  String(format: "%.1f %% of the icon differs", differing * 100))
     }
   }
@@ -210,7 +210,7 @@ extension UISuites {
       }
     }
 
-    // The Agent hub's title draws its own glyph, not the Dew Agent sparkle stored as its icon. The title
+    // The Agent hub's title draws its own glyph, not the Dew mark stored as its icon. The title
     // (and every place the name shows its icon, `WorkspaceIconOrGlyph`) draws the tile's glyph; these are its pictures.
     s.test("special workspace icons: the sidebar title draws the current glyph (Agent hub, Junk drawer), not its old icon; Light and Dark",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in

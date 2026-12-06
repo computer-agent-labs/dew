@@ -66,6 +66,6 @@ public enum AnalyticsCommandSource: String, Sendable {
 /// Who did what an event reports (every event's `by`): the person, an outside agent through the `dew` tool, or Dew Agent.
 public enum AnalyticsActor: String, Sendable {
   case person, agent
-  /// Dew Agent, by the value analytics have always had for it.
+  /// Dew Agent.
   case dewAgent = "dew_agent"
 }

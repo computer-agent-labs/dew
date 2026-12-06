@@ -2130,7 +2130,7 @@ public final class BrowserActions {
   @discardableResult
   public func ensureQuick() -> Workspace { library.ensureQuick() }
 
-  /// Agent hub (fixed id, the Dew Agent sparkle, the middle of Dew's own; never hidden): where agents' threads are.
+  /// Agent hub (fixed id, the Dew mark for its icon, the middle of Dew's own; never hidden): where agents' threads are.
   /// Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureAgents() -> Workspace { library.ensureAgents() }

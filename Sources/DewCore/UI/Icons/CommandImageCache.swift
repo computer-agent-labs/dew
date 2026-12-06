@@ -67,7 +67,7 @@ public final class CommandImageCache {
   }
 
   /// Whether `url`'s icon was looked for and not found (not: still loading, or not asked for yet): a page's icon then
-  /// shows the Dew mark (`IconGlyph`, `DewMark.fallbackSymbol`).
+  /// shows the Dew mark (`IconGlyph`, `DewMark.symbol`).
   public func foundNothing(for url: URL) -> Bool { entries[url]?.foundNothing == true }
 
   public func store(_ image: NSImage, for url: URL) {

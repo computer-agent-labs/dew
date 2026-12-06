@@ -129,7 +129,7 @@ extension Commands {
       // preview and applied once.
       CommandDefinition(.setUpWithDew, fixedRow: {
         CommandRow(title: "Set Up with Dew", subtitle: "organise your workspaces, folders and favorites", icon: .symbol("sparkles.rectangle.stack"),
-                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders favorites pinned pages applets dew agent \(LegacyNames.agentName.lowercased()) tidy sort import",
+                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders favorites pinned pages applets dew agent tidy sort import",
                    priority: .medium)
       }) { inv in inv.context.performAIAction(.setUp, tabID: inv.context.activeTabID) },
 
@@ -137,7 +137,7 @@ extension Commands {
       CommandDefinition(.putBackSetup, row: { env in
         CommandRow(title: "Put Back Last Setup", subtitle: "undo Set Up with Dew", icon: .symbol("arrow.uturn.backward"),
                    disabled: !env.context.canPutBackSetup, category: .workspaces,
-                   keywords: "undo setup set up dew agent \(LegacyNames.agentName.lowercased()) restore revert workspaces", priority: .low)
+                   keywords: "undo setup set up dew agent restore revert workspaces", priority: .low)
       }) { inv in
         guard inv.context.canPutBackSetup else { return }
         inv.context.putBackSetup()
@@ -149,7 +149,7 @@ extension Commands {
         // In Quick it's Organize: proposals to review.
         return CommandRow(title: workspace?.isQuick == true ? "Organize \(Workspace.quickTitle)" : "Tidy pages", subtitle: workspace?.title,
                           icon: .symbol("wand.and.stars"),
-                          category: .workspaces, keywords: "tidy organize organise sort group folders dew agent \(LegacyNames.agentName.lowercased())", priority: .medium)
+                          category: .workspaces, keywords: "tidy organize organise sort group folders dew agent", priority: .medium)
       }) { inv in
         guard let workspace = inv.workspaceID else { return }
         inv.context.tidyWorkspace(workspace)

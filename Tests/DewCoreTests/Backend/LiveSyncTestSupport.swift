@@ -126,7 +126,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     get { lock.withLock { _formatsKnown } }
     set { lock.withLock { _formatsKnown = newValue } }
   }
-  private var _formatsKnown: Int? = 1
+  private var _formatsKnown: Int? = 2
   var formatsSent: [Int?] { lock.withLock { _formatsSent } }
   private var _formatsSent: [Int?] = []
 
@@ -820,4 +820,12 @@ final class LiveMac {
 
   func workspace(_ title: String) -> Workspace? { library.workspaces.first { $0.title == title } }
   func page(_ title: String) -> BrowserTab? { (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs).first { $0.title == title } }
+}
+
+extension XCTestCase {
+  /// This test's Macs are on a Dew whose format is 1 (`LiveSyncFormat.forTests`): format 1's move, before format 2.
+  func onSyncFormat1() {
+    LiveSyncFormat.forTests = 1
+    addTeardownBlock { LiveSyncFormat.forTests = nil }
+  }
 }

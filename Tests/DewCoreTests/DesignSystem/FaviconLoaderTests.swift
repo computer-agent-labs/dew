@@ -424,8 +424,8 @@ final class FaviconLoaderTests: XCTestCase {
 
     // Its card's rows name no site to Google; their icons come only from this Mac.
     let row = TabSummary(workspaceID: incognito.id, url: secret.url, isPrivate: secret.isPrivatePage)
-    XCTAssertEqual(row.rowIcon, .symbol(DewMark.fallbackSymbol))
-    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: DewMark.fallbackSymbol), "normal pages as before")
+    XCTAssertEqual(row.rowIcon, .symbol(DewMark.symbol))
+    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: DewMark.symbol), "normal pages as before")
 
     // Whatever asks for its site's icon from Google, or its favicon, gets it offline only.
     let site = try XCTUnwrap(secret.url)

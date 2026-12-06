@@ -1562,14 +1562,14 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar's buttons: Dew's sparkle, filled in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); its tooltips;
+/// `make(raised:)`) or in the top bar's buttons: the Dew mark or the person's icon for it, tinted while the chat shows or the page is being reworded (then it pulses); its tooltips;
 /// "Ask Dew" to VoiceOver. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
 /// (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
   static func make(app: AppState, raised: Bool = false) -> TopBarButton {
-    let button = TopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
+    let button = TopBarButton(symbol: DewMark.symbol, identifier: "topbar.dewAgent")
     if raised { button.makeKey(title: "Ask Dew", app: app) }
     button.setAccessibilityLabel("Ask Dew")
     button.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
@@ -1590,7 +1590,7 @@ enum DewAgentButton {
   /// pulse to the caller (the top bar sets it after its layout).
   static func show(_ button: TopBarButton, active: Bool, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
     let lit = active || rewording
-    button.symbol = (lit ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
+    button.symbol = DewMark.symbol
     button.tint = lit ? Ink.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil
     button.ink = ink
     if pulse { button.pulsing = rewording }

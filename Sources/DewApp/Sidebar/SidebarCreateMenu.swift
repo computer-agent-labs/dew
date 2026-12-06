@@ -476,7 +476,7 @@ final class SidebarCreateMenu: NSView {
       }
     }
 
-    /// The page row in Agents: it starts a chat there.
+    /// The page row in Agents: it starts a chat there (`DewAgentChatController.newHubChat`).
     @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
 
     /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders
@@ -501,7 +501,7 @@ final class SidebarCreateMenu: NSView {
     }
 
     /// The row's icon in `app`: Dew Agent's mark for the page row in Agents (a new chat).
-    @MainActor func symbol(in app: AppState) -> String { isNewChat(in: app) ? DewSymbol.dewAgent.rawValue : symbol }
+    @MainActor func symbol(in app: AppState) -> String { isNewChat(in: app) ? DewMark.symbol : symbol }
 
     /// The person's icon for its command (`CommandIcons`), drawn instead of `symbol`; nil: Dew's (and a new chat's).
     @MainActor func chosenIcon(in app: AppState) -> IconSpec? {

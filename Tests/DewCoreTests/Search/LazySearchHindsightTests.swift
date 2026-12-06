@@ -255,7 +255,7 @@ final class LazySearchHindsightTests: XCTestCase {
     model.searchText = "hydration"
     await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
     let row = model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options.first
-    XCTAssertEqual(row?.icon, .symbol(DewMark.fallbackSymbol), "no icon request for a private bar")
+    XCTAssertEqual(row?.icon, .symbol(DewMark.symbol), "no icon request for a private bar")
     model.perform(row!)
     XCTAssertEqual(context.log.last { $0.hasPrefix("createTab") }, "createTab(https://notes.example/hydration,side:false,last:false)",
                    "opens a new page here, in the incognito workspace")

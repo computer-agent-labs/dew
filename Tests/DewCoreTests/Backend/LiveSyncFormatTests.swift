@@ -69,9 +69,64 @@ final class LiveSyncFormatTests: XCTestCase {
     XCTAssertEqual(server.requests.count, requests, "no pull for the new rows: stopped first")
   }
 
+  // MARK: Format 2: nothing of this Mac's goes up before the server knows it
+
+  /// Format 2's names before (Dew Agent's earlier ones) are never written: on a server that knows only format 1, a Mac on
+  /// format 2 sends nothing of the model's and keeps it in the ledger, while it still takes in what other Macs send. Once
+  /// the server knows format 2, what waited goes up and raises the account (Macs on format 1 stop there).
+  func testNothingGoesUpUntilTheServerKnowsFormat2() async throws {
+    server.formatsKnown = 1
+    try await a.start()
+    let work = Fixture.workspace("Work", in: a.library)
+    try await a.round()
+    try await a.round()
+    XCTAssertEqual(a.live.state.wireFormat, 1)
+    XCTAssertNil(server.row(LiveSyncRecords.workspace, work.id.uuidString), "nothing of the model went up")
+    XCTAssertNotNil(a.live.state.pending["\(LiveSyncRecords.workspace)/\(work.id.uuidString)"], "it waits in the ledger")
+    XCTAssertLessThan(server.accountFormat, 2)
+    server.inject(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID, device: "other-mac", create: true,
+                  fields: ["tidyInstructions": "By topic"])
+    try await a.round()
+    XCTAssertEqual(a.backend.dewAgentSettings.tidyInstructions, "By topic", "another Mac's change still comes in")
+
+    server.formatsKnown = 2
+    try await a.round()
+    try await a.round()
+    XCTAssertEqual(a.live.state.wireFormat, 2)
+    XCTAssertNotNil(server.row(LiveSyncRecords.workspace, work.id.uuidString), "what waited went up")
+    XCTAssertEqual(server.accountFormat, 2)
+    XCTAssertFalse(a.live.updateRequired)
+  }
+
+  /// Dew Agent's settings record and its AI switches under their earlier names (an account a Mac on format 2 hasn't
+  /// moved yet, known only by their digests: stand-ins here) read as theirs now, and the Mac on format 2 moves them once:
+  /// the record goes up under its id now with the fields under their names now, and goes under its earlier id.
+  func testDewAgentsRecordUnderItsEarlierNamesReadsAndMovesOnce() async throws {
+    let earlierID = standIn("earlier-agent", for: EarlierNames.agentID)
+    let chat = try XCTUnwrap(EarlierNames.agentSwitches.first { $0.value == AIFeature.chat.key }?.key)
+    let earlierChat = standIn("earlierChat", for: chat)
+    try await a.start()
+    server.inject(LiveSyncRecords.settings, earlierID, device: "old-mac", create: true, fields: [earlierChat: false, "tidyInstructions": "By project"])
+    for _ in 0..<3 { try await a.round() }
+    XCTAssertFalse(a.backend.ai.isSwitchedOn(.chat), "the earlier field is the switch")
+    XCTAssertEqual(a.backend.dewAgentSettings.tidyInstructions, "By project", "the earlier record is Dew Agent's")
+    let moved = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID))
+    XCTAssertEqual(moved.fields[AIFeature.chat.key] as? Bool, false, "under its name now")
+    XCTAssertNil(moved.fields[earlierChat])
+    XCTAssertEqual(moved.fields["tidyInstructions"] as? String, "By project")
+    XCTAssertNotNil(server.row(LiveSyncRecords.settings, earlierID)?.deletedAt, "and gone under its earlier id")
+    XCTAssertEqual(server.accountFormat, 2)
+
+    let seqs = [server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)?.seq, server.row(LiveSyncRecords.settings, earlierID)?.seq]
+    try await a.relaunch()
+    for _ in 0..<2 { try await a.round() }
+    XCTAssertEqual([server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)?.seq, server.row(LiveSyncRecords.settings, earlierID)?.seq],
+                   seqs, "the move is done once")
+  }
+
   // MARK: Format 1 only once the server knows it
 
-  private let favorite = LiveSyncRecords.favorite, applet = LegacyNames.favoriteCollection
+  private let favorite = LiveSyncRecords.favorite, applet = EarlierNames.favoriteCollection
 
   /// A Mac with a favorite and a pinned page, synced once.
   private func favoriteAndPinnedPage(on mac: LiveMac) -> (favorite: BrowserTab, page: BrowserTab) {
@@ -89,6 +144,7 @@ final class LiveSyncFormatTests: XCTestCase {
   /// format 1, two Macs move the account at once: each item ends up once under its name now and gone under its name
   /// before, both Macs keep it once, and running again changes nothing.
   func testTheNamesBeforeUntilTheServerKnowsFormat1ThenTwoMacsMoveTheAccountOnce() async throws {
+    onSyncFormat1()
     server.formatsKnown = nil
     let b = await LiveMac("mac-b", server: server)
     let (mail, page) = favoriteAndPinnedPage(on: a)
@@ -157,6 +213,7 @@ final class LiveSyncFormatTests: XCTestCase {
   /// says: its refusal of this Mac's format 0 (`426`) is the server's word, and the doorbell's ring says so too. Neither
   /// pauses sync.
   func testAnAccountAlreadyOnFormat1IsWrittenIn1() async throws {
+    onSyncFormat1()
     server.formatsKnown = nil
     _ = favoriteAndPinnedPage(on: a)
     try await a.start()
@@ -171,7 +228,7 @@ final class LiveSyncFormatTests: XCTestCase {
     XCTAssertFalse(server.rows(favorite).isEmpty, "moved")
     XCTAssertTrue(server.rows(LiveSyncRecords.workspace).contains { $0.fields["title"] as? String == "Later" }, "and what waited went up")
 
-    let c = await LiveMac("mac-c", server: FakeLiveServer())
+    let c = await LiveMac("mac-c", server: { let s = FakeLiveServer(); s.formatsKnown = 1; return s }())
     try await c.start()
     XCTAssertEqual(c.live.state.wireFormat, 1, "a server that knows format 1 says so on the first page")
     let d = await LiveMac("mac-d", server: { let s = FakeLiveServer(); s.formatsKnown = nil; return s }())

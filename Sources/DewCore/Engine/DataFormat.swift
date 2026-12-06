@@ -13,9 +13,13 @@ import Foundation
 /// when it only adds: a table, a column that is nullable or has a default, rows of a new kind, a field a reader may
 /// leave out, a one-time fix of values that leaves their shape alone. Keep it that way:
 /// - Renaming a column, table, key or file: keep the stored name and map it in code (`CodingKeys`:
-///   `case dewAgentReport = "dewAgentReport"`), never rename what's on disk.
+///   `case pinned = "locked"`), never rename what's on disk.
 /// - Removing or moving one: add the new one first and keep writing the old one; drop the old one in a later change,
 ///   once the builds that read only it are long gone.
+/// - A migration's id, or what its body does to an existing database: never changed. An id that has to change is
+///   registered under its id now and adopted before the migrator runs (`AppDatabase.adoptEarlierMigrationIDs`), its
+///   earlier row kept for the builds that know only that one; its body may then change only for a new database, which
+///   must end with the same tables and columns (`FreshSchemaTests` pins the whole schema).
 /// - A new value of an existing enum, or a field whose meaning changes: older readers must keep what they can't read
 ///   (`KeptJSONFile`), never take it for empty or a default and save over it.
 /// A change that can't follow these (an older build's writes would fail, it would read nothing where the data is, or it
@@ -44,6 +48,10 @@ public enum DataFormat {
              + "(no favorites, no page saves)",
            migrations: ["app:v5-dew-pages", "app:v5-dew-storage", "app:v7-dew-pages", "app:v32-dew-agent-names",
                         "app:v35-favorite-and-pinned-names"]),
+    Change(format: 2, what: "Dew Agent's earlier names go: its threads' kind and title source and drawn symbols' maker under its "
+             + "id now (an older build reads its threads as an outside agent's and saves them so), its AI switches' "
+             + "settings (they read as their defaults) and its seals' tokens (auto mode reads as off and asks)",
+           migrations: ["app:v37-dew-agent-values"]),
   ]
 
   /// Database migrations an older build runs on without harm: they only add, or fix values in place (the rule above).

@@ -149,7 +149,7 @@ extension Commands {
 
       CommandDefinition(.askHowTo, fixedRow: {
         CommandRow(title: "How do I…", subtitle: "ask Dew Agent how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
-                   category: .help, keywords: "help how to where find setting shortcut ask dew agent \(LegacyNames.agentName.lowercased()) question support", priority: .low)
+                   category: .help, keywords: "help how to where find setting shortcut ask dew agent question support", priority: .low)
       }) { inv in inv.context.performAIAction(.askHelp, tabID: inv.context.activeTabID) },
 
       CommandDefinition(.suggestIdea, fixedRow: {
@@ -424,7 +424,7 @@ extension Commands {
       CommandDefinition(.signIn, row: { env in
         guard let backend = env.backend, !backend.account.isSignedIn else { return nil }
         return CommandRow(title: "Sign in to Dew", subtitle: "sync your session, use Dew Agent", icon: .symbol("person.crop.circle.badge.plus"),
-                          category: .settingsPrivacy, keywords: "log in login account sync dew agent \(LegacyNames.agentName.lowercased()) cloud", priority: .low)
+                          category: .settingsPrivacy, keywords: "log in login account sync dew agent cloud", priority: .low)
       }) { inv in
         inv.env.backend?.signInAsk = nil  // a plain sign-in: no feature's reason from before
         inv.modals.present(.signIn, keyboardShortcut: inv.keyboardShortcut)

@@ -4,15 +4,17 @@ import Foundation
 /// (`CommandSettings.remappedCommands`) and synced sessions are keyed by them.
 public struct CommandID: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral, CustomStringConvertible {
   public let rawValue: String
-  public init(rawValue: String) { self.rawValue = Self.aliases[rawValue] ?? rawValue }
+  public init(rawValue: String) {
+    self.rawValue = Self.aliases[rawValue] ?? EarlierNames.now(rawValue, in: EarlierNames.commandIDsByDigest) ?? rawValue
+  }
   public init(_ rawValue: String) { self.init(rawValue: rawValue) }
   public init(stringLiteral value: String) { self.init(rawValue: value) }
   public var description: String { rawValue }
 
   /// Ids a command had before, read as its id now wherever one comes in (a saved or synced remap, a Mac on an earlier
   /// build, `dew shortcuts`, a script): Q made a quick workspace of its own each time, and goes to the one Quick now;
-  /// and the older ids (`LegacyNames.commandIDs`).
-  static let aliases: [String: String] = ["createEphemeralWorkspace": "goToQuick"].merging(LegacyNames.commandIDs) { current, _ in current }
+  /// and the older ids (`EarlierNames.commandIDs`, and by digest `EarlierNames.commandIDsByDigest`).
+  static let aliases: [String: String] = ["createEphemeralWorkspace": "goToQuick"].merging(EarlierNames.commandIDs) { current, _ in current }
 }
 
 public extension CommandID {
@@ -225,7 +227,7 @@ public extension CommandID {
   static let openFeedbackForm: CommandID = "openFeedbackForm"
   static let suggestIdea: CommandID = "suggestIdea"
   static let askHowTo: CommandID = "askHowTo"
-  static let setUpWithDew = CommandID(rawValue: LegacyNames.setUpCommandID)
+  static let setUpWithDew: CommandID = "setUpWithDew"
   static let putBackSetup: CommandID = "putBackSetup"
   static let reportSlow: CommandID = "reportSlow"
   static let showReports: CommandID = "showReports"

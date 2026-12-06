@@ -119,7 +119,7 @@ public enum SettingsSearch {
     "per-page-profiles": Extra(group: "Experimental", keywords: "page profile account sign in cookies separate"),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
-    "ai": Extra(keywords: "dew agent \(LegacyNames.agentName.lowercased()) artificial intelligence"),
+    "ai": Extra(keywords: "dew agent artificial intelligence"),
     "translation-language": Extra(group: AIFeature.Group.reading.rawValue, keywords: "language translate",
                                   revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     "tidy-instructions": Extra(group: AIFeature.Group.organizing.rawValue, keywords: "tidy rules sort",

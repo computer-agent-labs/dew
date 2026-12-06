@@ -12,11 +12,25 @@ import Foundation
 public struct DewAgentAutoModeSeal: Sendable {
   let store: any DewTokenStore
   /// What the seal is on: auto mode's, or Dew Agent coordinating the person's agents (`DewAgentHubSettings.coordinate`),
-  /// each with its own token, so one's digest never stands for the other's. Kept from before Dew Agent's
-  /// rename (`LegacyNames.autoModeSeal`): a seal made then holds only with it.
+  /// each with its own token, so one's digest never stands for the other's.
   let purpose: String
 
-  public init(store: any DewTokenStore, purpose: String = LegacyNames.autoModeSeal.purpose) { self.store = store; self.purpose = purpose }
+  /// A seal's names: its token's (a Keychain item's account after the profile's key, or a key file's name in the data
+  /// root) and its purpose (part of its digest).
+  public struct Name: Sendable, Equatable {
+    public let token: String
+    public let purpose: String
+    /// Auto mode's (`DewAgentSettings.autoMode`).
+    public static let autoMode = Name(token: "dew-agent-auto-mode", purpose: "dewAgentAutoMode")
+    /// Dew Agent coordinating the person's agents (`DewAgentHubSettings.coordinate`).
+    public static let agentHub = Name(token: "dew-agent-hub-coordinate", purpose: "dewAgentHubCoordinate")
+    /// Auto mode allowing sign-ins (`DewAgentSignInSettings.autoAllow`).
+    public static let signIns = Name(token: "dew-agent-auto-sign-ins", purpose: "dewAgentAutoSignIns")
+    /// Auto mode deciding sites (`DewAgentSiteSettings.autoDecide`).
+    public static let sites = Name(token: "dew-agent-auto-sites", purpose: "dewAgentAutoSites")
+  }
+
+  public init(store: any DewTokenStore, purpose: String = Name.autoMode.purpose) { self.store = store; self.purpose = purpose }
 
   func digest(_ token: String) -> String {
     Data(SHA256.hash(data: Data("\(purpose)=on:\(token)".utf8))).base64EncodedString()
@@ -68,5 +82,36 @@ public struct DewAgentAutoModeSeal: Sendable {
     let given = Data(given.utf8)
     guard expected.count == given.count else { return false }
     return zip(expected, given).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+  }
+}
+
+extension DewAgentAutoModeSeal {
+  /// A seal turned on before Dew Agent's rename keeps holding under its names now, once, at the backend's start, before
+  /// it's checked (`installSeal`): its token was kept under an earlier name, and its digest made with an earlier purpose.
+  /// `names`: the token names the store keeps, asked only when there's a digest and no token under the name now (`BackendWiring.sealTokenNames`: key files' names, or Keychain items'
+  /// accounts after the profile's key); `store`: the store of a name. One whose name is an earlier one of this seal's
+  /// (`EarlierNames.seals`, by digest) is read; its purpose then was that name in camel case. Only when the digest kept
+  /// at `key` in `defaults` is that token's under that purpose does the token go under the seal's name now, and the
+  /// digest under its purpose now: "on" holds as it did, unasked. A digest that doesn't hold (written outside Dew) is
+  /// left as it is, so "on" reads as off and the person is asked, as before. The earlier item stays where it is. Nothing
+  /// is done when the seal has a token under its name now (moved, or turned on since).
+  public static func moveEarlier(_ seal: Name, digestAt key: String, in defaults: UserDefaults, names: () -> [String],
+                                 store: (String) -> any DewTokenStore, earlier: [String: Name] = EarlierNames.seals) {
+    let now = store(seal.token)
+    guard now.load() == nil, let stored = defaults.string(forKey: key) else { return }
+    for name in names() where name != seal.token && earlier[EarlierNames.digest(name)] == seal {
+      let before = DewAgentAutoModeSeal(store: store(name), purpose: camelCase(name))
+      guard let token = before.store.load(), same(before.digest(token), stored) else { continue }
+      guard (try? now.save(token)) != nil else { return }
+      defaults.set(DewAgentAutoModeSeal(store: now, purpose: seal.purpose).digest(token), forKey: key)
+      return
+    }
+  }
+
+  /// "auto-mode-seal" as "autoModeSeal": a token's name as the purpose it was made with.
+  static func camelCase(_ name: String) -> String {
+    let words = name.split(separator: "-")
+    guard let first = words.first else { return name }
+    return String(first) + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
   }
 }

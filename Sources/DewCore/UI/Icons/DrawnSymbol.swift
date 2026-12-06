@@ -18,12 +18,15 @@ public struct DrawnSymbol: Identifiable, Hashable, Sendable {
   /// readable on a sealed account). Anything else is kept as "agent" (`maker`).
   public var by: String
 
-  /// Dew Agent as `by` says it: its old id, which other Macs and the server read.
-  public static let agentMaker = LegacyNames.agentID
+  /// Dew Agent as `by` says it (since sync format 2; before, its earlier id, `EarlierNames.agentID`, which reads as this).
+  public static let agentMaker = "dewAgent"
   /// Who can have drawn one.
   public static let makers: Set<String> = [agentMaker, "you", "agent"]
-  /// `by` as it's kept: one of `makers`, else "agent".
-  public static func maker(_ by: String) -> String { makers.contains(by) ? by : "agent" }
+  /// `by` as it's kept: one of `makers` (Dew Agent's earlier id as `agentMaker`), else "agent".
+  public static func maker(_ by: String) -> String {
+    if makers.contains(by) { return by }
+    return EarlierNames.matches(by, EarlierNames.agentID) ? agentMaker : "agent"
+  }
   public var createdAt: Date
 
   public static let currentFormat = 1

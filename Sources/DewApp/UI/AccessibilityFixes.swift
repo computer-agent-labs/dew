@@ -184,8 +184,7 @@ enum AccessibilityFixes {
   /// its id the symbol's name (`magnifyingglass`, "Search"); an emoji or a letter a text; one of Dew's own symbols an
   /// image with its name as id; a favicon or a picture an unnamed image; keycaps none. `frame` is in `parent`'s
   /// coordinates; the element is made once per icon (`reuse` when it's the same). `namesUnnamed`: a symbol with no
-  /// description, or one of Dew's own, is named by its name ("pip", "arrow.up.forward.app.fill", the sparkle's raw value:
-  /// axids, 26 Nov).
+  /// description, or one of Dew's own, is named by its name ("pip", "arrow.up.forward.app.fill", `DewMark.symbol`).
   static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?,
                           namesUnnamed: Bool = false) -> NSAccessibilityElement? {
     let element: NSAccessibilityElement

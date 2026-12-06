@@ -6,6 +6,7 @@ import Foundation
 public enum AnalyticsDisclosure {
   public struct Group: Identifiable, Sendable {
     public var id: String { title }
+    /// An SF Symbol, or the Dew mark (`DewMark.symbol`) for Dew Agent's.
     public let symbol: String
     public let title: String
     /// What it is, in five words at most, beside the title (Setup's list).
@@ -26,8 +27,9 @@ public enum AnalyticsDisclosure {
       "workspace_created", "workspace_deleted", "workspace_archived", "extension_installed", "extension_removed", "password_saved",
       "password_filled", "card_filled", "suggestion_answered", "tweak_added", "report_sent",
     ]),
-    // Dew Agent's events are the private side's (`DewExtras`).
-    Group(symbol: "sparkles", title: "Dew Agent and agents", detail: "how often, not your chats",
+    // Dew Agent's own icon, the Dew mark. The detail fits beside the longest title in Setup's column. Dew Agent's events
+    // are the private side's (`DewExtras`).
+    Group(symbol: DewMark.symbol, title: "Dew Agent and agents", detail: "usage, not chats",
           sentence: "How often you use Dew Agent and agents, and if a question finished. Never what you send them.",
           events: (DewExtras.core?.analyticsCatalogue.map(\.name) ?? []) + ["agent_active_day"]),
     Group(symbol: "list.bullet", title: "Setup and sign-in", detail: "steps you finished",

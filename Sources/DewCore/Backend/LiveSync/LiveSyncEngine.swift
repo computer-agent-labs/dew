@@ -296,7 +296,7 @@ public enum LiveSyncEngine {
       // The move waits (`LiveSyncNames`): before this launch's first exchange, and while the row under the key before
       // is in but not applied here yet (compared now, the model's value would look like this Mac's change, made now).
       if moving, base == nil, LiveSyncNames.earlierRow(key, in: state) != nil,
-         !moves || LiveSyncNames.earlier(key).contains(where: { state.unapplied.contains($0.string) }) { continue }
+         !moves || LiveSyncNames.earlier(key, in: state).contains(where: { state.unapplied.contains($0.string) }) { continue }
       var pending = state.pending[k] ?? LiveSyncState.Pending()
       // Closed here, the close sent, and back since (Undo, Recent Pages): made again after that close, as over the
       // tombstone the server has or is about to have. Its row coming back with the push's answer then leaves it
@@ -350,14 +350,15 @@ public enum LiveSyncEngine {
             } else {
               pending.drop(field)
             }
-          } else if base!.fields[field] == nil, let old = LiveSyncNames.earlierField(field, in: key.collection), let was = base!.fields[old] {
+          } else if base!.fields[field] == nil, let old = LiveSyncNames.earlierField(field, in: key.collection, among: base!.fields.keys),
+                    let was = base!.fields[old] {
             // The field under its name now for the first time (`LiveSyncNames`): with its name before's time when it's
             // that value, so an edit made since on any Mac stays newer; a different value is this Mac's change.
             let time = base!.times[old] ?? 0
             note(field, value, in: &pending, now: was == value ? time : max(now, time + 1))
           } else {
             // Later than the value it replaces, under either name (a row's name before can be the newer).
-            let before = LiveSyncNames.earlierField(field, in: key.collection).flatMap { base!.times[$0] } ?? 0
+            let before = LiveSyncNames.earlierField(field, in: key.collection, among: base!.times.keys).flatMap { base!.times[$0] } ?? 0
             note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1, before + 1))
           }
         }
@@ -548,7 +549,7 @@ public enum LiveSyncEngine {
           } else if rowTime == mine.time {
             pending?.drop(field)
           }
-        } else if let now = LiveSyncNames.renamedFields(row.key.collection)[field], let mine = pending?.fields[now],
+        } else if let now = LiveSyncNames.fieldNow(field, in: row.key.collection), let mine = pending?.fields[now],
                   mine.time >= rowTime {
           // The field's name before, on a row this Mac has a newer change of under its name now: that change stands.
           continue
@@ -591,10 +592,9 @@ public enum LiveSyncEngine {
         // A field pending here with the server's own value (a reseal of a record not in the model yet) is applied too:
         // it's the same value, and skipping it would leave the model without it. A field under its name before waits
         // too while a change of it under its name now does.
-        let renamed = LiveSyncNames.renamedFields(key.collection)
         func waiting(_ name: String, _ value: LiveValue) -> Bool { pending?.fields[name].map { $0.value != value } ?? false }
         plan.upserts[key] = base.fields.filter { field, value in
-          !waiting(field, value) && renamed[field].map { !waiting($0, value) } != false
+          !waiting(field, value) && LiveSyncNames.fieldNow(field, in: key.collection).map { !waiting($0, value) } != false
         }
       }
     }

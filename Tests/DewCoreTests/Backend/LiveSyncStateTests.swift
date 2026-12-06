@@ -204,7 +204,13 @@ final class LiveSyncStateTests: XCTestCase {
     a.backend.dewAgentSettings.tidyInstructions = "By project."
     try await Task.sleep(for: .milliseconds(20))
     try await a.round()
-    server.inject(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID, device: "old-mac", fields: ["dewAgentFiles": true, "dewAgentLookItUp": false, "dewAgentSummaries": false,
+    // An older build's record: its id and switches under their earlier names (stand-ins: they're known by their digests).
+    func earlier(_ now: String) -> String {
+      standIn("earlier\(now)", for: EarlierNames.agentSwitches.first { $0.value == now }?.key ?? "")
+    }
+    let earlierID = standIn("earlier-agent", for: EarlierNames.agentID)
+    server.inject(LiveSyncRecords.settings, earlierID, device: "old-mac", create: true, fields: [earlier(AIFeature.files.key): true, "earlierLookItUp": false,
+                                                                                                earlier(AIFeature.summaries.key): false,
                                                                                                 "tone": "pirate", "role": "captain", "instructions": "Answer in French."])
     try await a.round()
     XCTAssertFalse(a.backend.ai.isSwitchedOn(.summaries), "the record was applied")

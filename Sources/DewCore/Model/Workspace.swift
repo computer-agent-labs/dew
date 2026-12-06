@@ -23,10 +23,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// always there, where agents' threads live, after Junk drawer. The same id on every Mac, though
   /// it stays on this one for now (not synced yet, `LiveSyncRecords.isSynced`).
   public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
-  /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
-  /// special icons come.
+  /// Its name, and Dew Agent's icon for its icon (the Dew mark, `DewMark.symbol`), until the drawn special icons come. A
+  /// launch puts it back when the stored one is any other (`BrowserLibrary.ensureAgents`).
   public nonisolated static let agentsTitle = "Agent hub"
-  public nonisolated static let agentsIcon = DewSymbol.dewAgent.rawValue
+  public nonisolated static let agentsIcon = DewMark.symbol
   /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like Junk drawer's, so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
   /// links go, and Dew puts it away itself when the tour is over.
@@ -467,7 +467,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   /// `icon` is the hat: the symbol's name now, or the older name earlier workspaces store (synced ones too).
   public nonisolated static func isIncognitoIcon(_ icon: String?) -> Bool {
-    icon == incognitoIcon || icon == LegacyNames.incognitoIcon
+    icon == incognitoIcon || icon.map { EarlierNames.matches($0, EarlierNames.incognitoIcon) } == true
   }
 
   /// Icon resolution order: image, YC rule, icon, "<first letter>.circle.fill".

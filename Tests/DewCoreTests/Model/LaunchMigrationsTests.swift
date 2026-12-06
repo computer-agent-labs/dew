@@ -20,16 +20,26 @@ final class LaunchMigrationsTests: XCTestCase {
   private let folderA = "AAAAAAAA-0000-0000-0000-000000000001", folderB = "AAAAAAAA-0000-0000-0000-000000000002"
   private let folderC = "AAAAAAAA-0000-0000-0000-000000000003"
 
+  /// Stand-ins for the names an earlier build gave Dew Agent's report migration and column (`AppDatabase.EarlierSchema`),
+  /// known to the database only by their digests, as the real ones are.
+  private let reportColumn = "earlierReport", earlierReportsID = "v2-earlier-reports"
+  private var earlier: AppDatabase.EarlierSchema {
+    AppDatabase.EarlierSchema(migrationIDs: [EarlierNames.digest(earlierReportsID): "v2-dew-agent-reports"],
+                              reportColumn: EarlierNames.digest(reportColumn))
+  }
+
   /// A profile on disk as the build before the Pinned section left it (`v9-tips`): a folder pinned on another Mac (its
   /// live record taken in and left), one unpinned, one pinned and then deleted, a page and a favorite with a version 1
-  /// report, and history.
+  /// report, and history. Its report migration and column under their earlier names (the stand-ins above).
   private func oldProfile(in directory: URL) throws -> URL {
     let url = directory.appendingPathComponent("Dew.sqlite")
     let pool = try DatabasePool(path: url.path)
     try AppDatabase.migrator.migrate(pool, upTo: "v9-tips")
     let oldReport = #"{"version":1,"style":"multiSource"}"#
-    // The column's name before `v32-dew-agent-names` renamed it.
-    let reportColumn = LegacyNames.agentReportColumn
+    try pool.write { db in
+      for table in ["tab", "applet"] { try db.execute(sql: "ALTER TABLE \(table) RENAME COLUMN dewAgentReport TO \(reportColumn)") }
+      try db.execute(sql: "UPDATE grdb_migrations SET identifier = ? WHERE identifier = 'v2-dew-agent-reports'", arguments: [earlierReportsID])
+    }
     try pool.write { db in
       try db.execute(sql: "INSERT INTO workspace (id, createdAt) VALUES (?, 0)", arguments: [workspaceID])
       for (folder, name) in [(folderA, "a"), (folderB, "b"), (folderC, "c")] {
@@ -65,7 +75,7 @@ final class LaunchMigrationsTests: XCTestCase {
     config.prepareDatabase { db in
       db.trace(options: .statement) { event in statements.append(event.description) }
     }
-    return try AppDatabase(DatabasePool(path: url.path, configuration: config))
+    return try AppDatabase(DatabasePool(path: url.path, configuration: config), earlier: earlier)
   }
 
   func testAnOldProfileIsUpdatedWithNoWholeDatabaseCheckAndNothingLost() throws {
@@ -84,6 +94,7 @@ final class LaunchMigrationsTests: XCTestCase {
       XCTAssertTrue(applied.contains("v10-locked-section"))
       XCTAssertTrue(applied.contains("v11-dew-agent-reports-v1c"))
       XCTAssertTrue(applied.contains("v12-shelves"))
+      XCTAssertTrue(applied.contains(earlierReportsID) && applied.contains("v2-dew-agent-reports"), "the report migration under both its ids")
       XCTAssertTrue(try Bool.fetchOne(db, sql: "PRAGMA foreign_keys") == true, "foreign keys stay on")
       XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder WHERE pinned ORDER BY name"), ["a"])
       XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder ORDER BY name"), ["a", "b", "c"])
@@ -121,7 +132,7 @@ final class LaunchMigrationsTests: XCTestCase {
       let applied = try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations")
       XCTAssertTrue(applied.contains("v10-locked-section"), "the one before it is kept")
       XCTAssertFalse(applied.contains("v11-dew-agent-reports-v1c"))
-      XCTAssertNotNil(try String.fetchOne(db, sql: "SELECT \(LegacyNames.agentReportColumn) FROM tab"), "the pages' half was undone")
+      XCTAssertNotNil(try String.fetchOne(db, sql: "SELECT \(reportColumn) FROM tab"), "the pages' half was undone")
       XCTAssertEqual(try String.fetchAll(db, sql: "SELECT name FROM folder WHERE locked"), ["a"])
       try db.execute(sql: "ALTER TABLE appletAside RENAME TO applet")
     }

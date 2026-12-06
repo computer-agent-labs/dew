@@ -28,18 +28,9 @@ import Security
 /// account's security domain (`dew-account:<id>`, or `dew-one-time-codes` when the store isn't divided by account) and
 /// its account "host/username" (hosts have no slash). The seed, as an `otpauth://` link, is the item's data; nothing
 /// secret is in its attributes. Deleting a login deletes its code.
-///
-/// Items earlier builds wrote under an older creator code (`legacyCreator`) are
-/// re-tagged to 'DewB' in place, in the same pass, and read as a fallback
-/// until then.
 public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   /// 'DewB': every item Dew writes.
   public static let creator: UInt32 = 0x4465_7742
-  /// Items earlier builds wrote under an older code: re-tagged to `creator` (`migrateItems`) and still read
-  /// until then.
-  public static let legacyCreator: UInt32 = 0x4465_7742
-  /// What reads look for, Dew's own first.
-  static let readCreators = [creator, legacyCreator]
   public static let itemDescription = "Web form password"
   /// 'DwOT': a login's one-time code (generic password).
   public static let oneTimeCodeType: UInt32 = 0x4477_4F54
@@ -84,7 +75,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   // MARK: Queries (pure; unit-tested)
 
-  /// Base query for Dew's internet passwords (`creator`, or the legacy one), optionally for one host / account.
+  /// Base query for Dew's internet passwords (`creator`), optionally for one host / account.
   public static func baseQuery(host: String? = nil, username: String? = nil, dataProtection: Bool, accessGroup: String?,
                                securityDomain: String? = nil, creator: UInt32 = creator) -> [String: Any] {
     var query: [String: Any] = [
@@ -154,20 +145,17 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     return try run { (dataProtection, group) -> Outcome<[SavedCredential]> in
       var found: [SavedCredential] = []
       var seen = Set<String>()
-      for creator in Self.readCreators {
-        var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain, creator: creator)
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        query[kSecReturnAttributes as String] = true
-        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        let (status, result) = keychain.copyMatching(query)
-        if status == errSecItemNotFound { continue }
-        guard status == errSecSuccess else { return .failure(status) }
-        for item in (result as? [[String: Any]]) ?? [] {
-          guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
-          let credential = SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "")
-          // Dew's own first: a legacy copy of the same login isn't listed twice.
-          if seen.insert(credential.id).inserted { found.append(credential) }
-        }
+      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+      query[kSecMatchLimit as String] = kSecMatchLimitAll
+      query[kSecReturnAttributes as String] = true
+      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success([]) }
+      guard status == errSecSuccess else { return .failure(status) }
+      for item in (result as? [[String: Any]]) ?? [] {
+        guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+        let credential = SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "")
+        if seen.insert(credential.id).inserted { found.append(credential) }
       }
       return .success(found)
     }
@@ -178,18 +166,15 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     if case .nobody = scope { return nil }
     let domain = scope.domain
     return try run { (dataProtection, group) -> Outcome<String?> in
-      for creator in Self.readCreators {
-        var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
-                                   securityDomain: domain, creator: creator)
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        query[kSecReturnData as String] = true
-        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        let (status, result) = keychain.copyMatching(query)
-        if status == errSecItemNotFound { continue }
-        guard status == errSecSuccess else { return .failure(status) }
-        return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) })
-      }
-      return .success(nil)
+      var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
+                                 securityDomain: domain)
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      query[kSecReturnData as String] = true
+      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success(nil) }
+      guard status == errSecSuccess else { return .failure(status) }
+      return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) })
     }
   }
 
@@ -199,14 +184,11 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     let domain = scope.domain
     let sync = configuration.synchronizable()
     try run { (dataProtection, group) -> Outcome<Void> in
-      // Replace rather than update: the synchronizable flag can't be changed in place (a legacy copy goes too).
-      for creator in Self.readCreators {
-        var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
-                                   securityDomain: domain, creator: creator)
-        if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        let deleted = keychain.delete(match)
-        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
-      }
+      // Replace rather than update: the synchronizable flag can't be changed in place.
+      var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+      if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+      let deleted = keychain.delete(match)
+      guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
       var add = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
       add.merge(Self.newItemAttributes(host: host, username: username, password: password, label: label, synchronizable: sync && dataProtection)) { _, new in new }
       let status = keychain.add(add)
@@ -219,13 +201,10 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     if case .nobody = scope { return }
     let domain = scope.domain
     try run { (dataProtection, group) -> Outcome<Void> in
-      for creator in Self.readCreators {
-        var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
-                                   securityDomain: domain, creator: creator)
-        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        let status = keychain.delete(query)
-        guard status == errSecSuccess || status == errSecItemNotFound else { return .failure(status) }
-      }
+      var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+      let status = keychain.delete(query)
+      guard status == errSecSuccess || status == errSecItemNotFound else { return .failure(status) }
       // Its one-time code goes with it.
       let code = keychain.delete(Self.oneTimeCodeQuery(service: Self.oneTimeCodeService(domain), host: host, username: username,
                                                        dataProtection: dataProtection, accessGroup: group))
@@ -308,8 +287,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   /// The scope for this store's queries. Migrates its items first (once per launch: a cheap listing when there's
-  /// nothing left to do): legacy-coded ones are re-tagged, and the ones from before logins had an account are adopted
-  /// when this account takes them.
+  /// nothing left to do): the ones from before logins had an account are adopted when this account takes them.
   private func scope() throws -> Scope {
     guard let account = configuration.account else {
       try migrateOnce(account: "", into: nil, adoptingUnscoped: false)
@@ -331,12 +309,10 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   /// One pass over Dew's items, each updated in place by its persistent reference (nothing deleted or copied; its
-  /// password and synchronizable flag stay as they were):
-  /// - a legacy-coded item (`legacyCreator`) of `domain` (every one, when `domain` is nil) gets Dew's creator code;
-  /// - with `adoptingUnscoped`, an item without an account (saved before logins had one) gets `domain`, and Dew's code.
-  /// Another account's items, and other apps' (any other creator code, or none), are never touched. An item that can't
-  /// be updated is left as it was and still read (the legacy code is a read fallback; an unscoped one whose login the
-  /// account already has stays unscoped). Returns how many changed.
+  /// password and synchronizable flag stay as they were): with `adoptingUnscoped`, an item without an account (saved
+  /// before logins had one) gets `domain`. Another account's items, and other apps' (any other creator code, or none),
+  /// are never touched. An item that can't be updated is left as it was (an unscoped one whose login the account
+  /// already has stays unscoped). Returns how many changed.
   @discardableResult
   public func migrateItems(into domain: String?, adoptingUnscoped: Bool) throws -> Int {
     try migrate(into: domain, adoptingUnscoped: adoptingUnscoped).changed
@@ -346,30 +322,23 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   private func migrate(into domain: String?, adoptingUnscoped: Bool) throws -> (changed: Int, dataProtection: Bool) {
     try run { (dataProtection, group) -> Outcome<(changed: Int, dataProtection: Bool)> in
       var changed = 0
-      for creator in Self.readCreators {
-        var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, creator: creator)
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        query[kSecReturnAttributes as String] = true
-        query[kSecReturnPersistentRef as String] = true
-        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        let (status, result) = keychain.copyMatching(query)
-        if status == errSecItemNotFound { continue }
-        guard status == errSecSuccess else { return .failure(status) }
-        for item in (result as? [[String: Any]]) ?? [] {
-          guard let ref = item[kSecValuePersistentRef as String] as? Data,
-                let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
-          let itemDomain = item[kSecAttrSecurityDomain as String] as? String ?? ""
-          var changes: [String: Any] = [:]
-          if adoptingUnscoped, itemDomain.isEmpty, let domain { changes[kSecAttrSecurityDomain as String] = domain }
-          let ours = domain == nil || itemDomain == domain || changes[kSecAttrSecurityDomain as String] != nil
-          if creator == Self.legacyCreator, ours { changes[kSecAttrCreator as String] = NSNumber(value: Self.creator) }
-          guard !changes.isEmpty else { continue }
-          // The item by its reference, narrowed to its own creator, site and username besides.
-          var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, creator: creator)
-          match[kSecValuePersistentRef as String] = ref
-          if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-          if keychain.update(match, changes) == errSecSuccess { changed += 1 }
-        }
+      guard adoptingUnscoped, let domain else { return .success((changed, dataProtection)) }
+      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group)
+      query[kSecMatchLimit as String] = kSecMatchLimitAll
+      query[kSecReturnAttributes as String] = true
+      query[kSecReturnPersistentRef as String] = true
+      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success((changed, dataProtection)) }
+      guard status == errSecSuccess else { return .failure(status) }
+      for item in (result as? [[String: Any]]) ?? [] {
+        guard let ref = item[kSecValuePersistentRef as String] as? Data, (item[kSecAttrSecurityDomain as String] as? String ?? "").isEmpty,
+              let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+        // The item by its reference, narrowed to Dew's creator, its site and username besides.
+        var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
+        match[kSecValuePersistentRef as String] = ref
+        if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        if keychain.update(match, [kSecAttrSecurityDomain as String: domain]) == errSecSuccess { changed += 1 }
       }
       return .success((changed, dataProtection))
     }

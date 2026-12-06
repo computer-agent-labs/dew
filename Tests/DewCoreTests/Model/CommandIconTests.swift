@@ -43,7 +43,7 @@ final class CommandIconTests: XCTestCase {
   func testIconsThisBuildCantDrawAreKeptAsTheyCame() throws {
     // A drawn symbol (the custom-symbol design's), a newer build's kind, a symbol no macOS has, and a line with no id.
     let lines = ["pinMainPage custom:4f1c0b2e", "renameMainPage shape:triangle", "reloadPage symbol:no.such.symbol.here", "stray"]
-    let storage: [String: [String]] = ["topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen"], "titleBar": ["backForward", "reload", "copyLink"],
+    let storage: [String: [String]] = ["topBar": ["focusMode", ButtonLayout.BuiltIn.dewAgent.rawValue, "downloads", "splitScreen"], "titleBar": ["backForward", "reload", "copyLink"],
                                        "sidebar": ["sidebarToggle"], "removed": [], "icons": lines]
     let layout = try XCTUnwrap(ButtonLayout(storage: storage))
     XCTAssertEqual(layout.storage["icons"], lines.sorted(), "written back as it came")
@@ -96,6 +96,6 @@ final class CommandIconTests: XCTestCase {
     XCTAssertEqual(ask?.icon, .symbol("lock.fill"))
     XCTAssertEqual(ask?.iconChosen, true, "so Lazy Search doesn't put Dew Agent's mark back on it")
     XCTAssertEqual(env.row(.toggleAssistant)?.icon, .symbol("lock.fill"))
-    XCTAssertEqual(env.row(.toggleRecordingForAssistant)?.icon, .custom(DewSymbol.dewAgentFilled.rawValue), "only its own command")
+    XCTAssertEqual(env.row(.toggleRecordingForAssistant)?.icon, .custom(DewMark.symbol), "only its own command")
   }
 }

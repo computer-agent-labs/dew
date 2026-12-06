@@ -57,7 +57,7 @@ final class KeptJSONFileTests: XCTestCase {
     XCTAssertEqual(try stored(extensions)["newerSetting"], 1)
     XCTAssertEqual(try stored(extensions)["globalActiveIDs"], ["a", "b"])
 
-    // Passwords (`passwords.json`), its keys from before Dew Agent's rename read and written by their new names.
+    // Passwords (`passwords.json`).
     let passwords = try file("passwords.json", #"{"importedPasswords": true, "newerSetting": "kept"}"#)
     var pw = PasswordsSettings.load(passwords)
     XCTAssertTrue(pw.importedPasswords)
@@ -65,11 +65,6 @@ final class KeptJSONFileTests: XCTestCase {
     pw.save(to: passwords)
     XCTAssertEqual(try stored(passwords)["newerSetting"], "kept")
     XCTAssertEqual(try stored(passwords)["importedPasswords"], false)
-    let renamedKey = try XCTUnwrap(LegacyNames.agentPasswordsKeys.first)
-    let old = try file("passwords-old.json", #"{"\#(renamedKey.key)": ["github.com"]}"#)
-    PasswordsSettings.load(old).save(to: old)
-    XCTAssertNil(try stored(old)[renamedKey.key], "an old name isn't kept beside its new one")
-    XCTAssertEqual(try stored(old)[renamedKey.value], ["github.com"])
   }
 
   func testAFileThatIsntThisBuildsShapeIsSetAsideNotWrittenOver() throws {

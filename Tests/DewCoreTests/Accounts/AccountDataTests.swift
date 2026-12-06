@@ -92,7 +92,7 @@ final class AccountDataTests: XCTestCase {
     try write("newer-dew.json", "a newer Dew's")
     try write("hints.json", "from before accounts")
     try write("DewAgent/memory.md", "from before accounts, renamed at launch")
-    try write(LegacyNames.tokenFile, "an older build's sign-in")
+    try write("older-dew.token", "an older build's sign-in")
     _ = try launch(nil)
     _ = try launch(nil)
     XCTAssertEqual(read(AgentGrantStore.fileName, in: root), "always allow")
@@ -101,7 +101,7 @@ final class AccountDataTests: XCTestCase {
     for item in extraItems { XCTAssertEqual(read(item, in: root), "kept", "\(item) stays where Dew's own build looks for it") }
     XCTAssertEqual(read("newer-dew.json", in: root), "a newer Dew's", "an item this build doesn't know stays")
     XCTAssertNil(read("hints.json", in: root), "an older build's file is put aside")
-    XCTAssertEqual(read(LegacyNames.tokenFile, in: root), "an older build's sign-in", "its token stays, for it to read")
+    XCTAssertEqual(read("older-dew.token", in: root), "an older build's sign-in", "an item not on the list stays")
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName),
                                            includingPropertiesForKeys: nil)
     XCTAssertEqual(aside.count, 1, "one Left over folder, for the older build's files only")

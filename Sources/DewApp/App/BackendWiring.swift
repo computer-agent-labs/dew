@@ -46,7 +46,7 @@ extension AppDelegate {
 
   /// Where the key that seals auto mode's "on" lives (`DewAgentAutoModeSeal`): beside the session token, in the Keychain,
   /// or a file in the data root for automated runs and other servers.
-  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: LegacyNames.autoModeSeal.token) }
+  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: DewAgentAutoModeSeal.Name.autoMode.token) }
 
   /// Where a seal's token is kept (`DewAgentAutoModeSeal`): the Keychain, or for automated and dev runs a file in the data
   /// root, as the session token is.
@@ -57,6 +57,17 @@ extension AppDelegate {
     let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
     // Dew's own keychain alone: a login-keychain item of the same name, which any program can add, never stands for it.
     return KeychainDewTokenStore(profileKey: profileKey + ".\(name)", ownKeychainOnly: true)
+  }
+
+  /// The names of the seals' tokens `sealStore` keeps now: its key files' names in the data root, or its Keychain items'
+  /// accounts after the profile's key (attributes only). For a seal kept from before Dew Agent's rename
+  /// (`DewAgentAutoModeSeal.moveEarlier`).
+  static func sealTokenNames(options: LaunchOptions) -> [String] {
+    if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
+      return FileDewTokenStore.keyNames(in: options.resolvedUserDataDirectory)
+    }
+    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
+    return KeychainDewTokenStore.names(after: profileKey + ".")
   }
 
   /// The seals on Settings › AI's "Allow agents" and "Full access" (`Preferences.AgentSwitchSeals`): kept as auto mode's
@@ -119,14 +130,26 @@ extension AppDelegate {
     app.library.settleInterruptedReplies(thisMac: backend.config.deviceID)
     // The private side's settings on the open account (Dew Agent coordinating the person's agents), sealed as below.
     let launchOptions = options
-    AppExtras.backendWiring?.backendMade(backend, app: app) { Self.sealStore(options: launchOptions, name: $0) }
+    // A seal turned on before Dew Agent's rename holds under its names now, unasked (`DewAgentAutoModeSeal.moveEarlier`).
+    var listed: [String]?
+    let sealNames = {
+      if listed == nil { listed = Self.sealTokenNames(options: launchOptions) }
+      return listed ?? []
+    }
+    let sealStore = { (name: String) in Self.sealStore(options: launchOptions, name: name) }
+    AppExtras.backendWiring?.backendMade(backend, app: app, sealNames: sealNames, sealStore: sealStore)
+    DewAgentAutoModeSeal.moveEarlier(.autoMode, digestAt: DewAgentSettings.Keys.autoModeSeal, in: app.defaults, names: sealNames, store: sealStore)
     backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
     // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
     DewAgentSignInSettings.store = app.machineDefaults
-    DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: LegacyNames.signInsSeal.token), purpose: LegacyNames.signInsSeal.purpose))
+    let signIns = DewAgentAutoModeSeal.Name.signIns
+    DewAgentAutoModeSeal.moveEarlier(signIns, digestAt: DewAgentSignInSettings.autoAllowSealKey, in: app.machineDefaults, names: sealNames, store: sealStore)
+    DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: sealStore(signIns.token), purpose: signIns.purpose))
     // Auto mode deciding sites: the Mac's setting too, with its own token.
     DewAgentSiteSettings.store = app.machineDefaults
-    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: LegacyNames.sitesSeal.token), purpose: LegacyNames.sitesSeal.purpose))
+    let sites = DewAgentAutoModeSeal.Name.sites
+    DewAgentAutoModeSeal.moveEarlier(sites, digestAt: DewAgentSiteSettings.autoDecideSealKey, in: app.machineDefaults, names: sealNames, store: sealStore)
+    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: sealStore(sites.token), purpose: sites.purpose))
     // Only a build with Dew Agent asks about its auto mode.
     if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
     if let accountData = app.accountData {

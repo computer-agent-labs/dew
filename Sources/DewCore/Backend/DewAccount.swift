@@ -174,7 +174,7 @@ public final class DewAccount {
   /// data isn't divided by account (automated runs, unit tests).
   @ObservationIgnored public var accountData: AccountData?
 
-  /// The prefix of the Mac's sign-in settings below (`LegacyNames.migrate` moves them from their older names).
+  /// The prefix of the Mac's sign-in settings below.
   public nonisolated static let defaultsPrefix = "dewAccount."
   public static let profileDefaultsKey = "dewAccount.profile"
   /// Accounts made on this Mac whose setup isn't finished (lowercased emails). It outlives sign-out, so signing out

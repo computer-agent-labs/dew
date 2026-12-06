@@ -26,8 +26,6 @@ final class CommandRegistryTests: XCTestCase {
     }
     XCTAssertFalse(found("favorite").intersection(favorites).isEmpty, "favorite finds Favorites")
     XCTAssertFalse(found("favorite").contains(.pinMainPage))
-    // The assistant's name finds its commands: people type it.
-    XCTAssertTrue(found(LegacyNames.agentName.lowercased()).isSuperset(of: [.toggleAssistant, .askHowTo]), "\(LegacyNames.agentName.lowercased()) finds Ask Dew and How do I…")
   }
 
   // MARK: Registry shape

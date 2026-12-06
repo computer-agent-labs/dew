@@ -14,7 +14,7 @@ public enum KeptJSONFile {
 
   /// Writes `value` to `url` as a JSON object, keeping what the file there holds that this build can't read (above).
   /// `knownKeys`: every key `T` reads (its `CodingKeys`); `prepare` turns the file's bytes into what `T` decodes (old
-  /// names renamed, `LegacyNames.renamed`).
+  /// names renamed, `EarlierNames.renamed`).
   /// `nested`: keeps what inner objects hold that this build can't read, given the file's object as `T` reads it and
   /// the one about to be written (a list of records matched by their id, say).
   public static func save<T: Codable>(_ value: T, to url: URL, knownKeys: Set<String>, encoder: JSONEncoder = JSONEncoder(),

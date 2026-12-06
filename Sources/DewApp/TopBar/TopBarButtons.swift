@@ -98,13 +98,13 @@ enum BarButtons {
     describe(item, env: app.commandSystem?.env, library: app.library).title
   }
 
-  /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, Dew Agent filled while
-  /// its chat shows or a reword runs, reload's stop while loading.
+  /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, reload's stop while
+  /// loading; Ask Dew's the Dew mark.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     let icon = ownLiveIcon(b, app: app)
-    // The person's icon at rest (`ChosenGlyph`): drawn as the person's own commands' are here.
+    // The person's icon (`ChosenGlyph`): drawn as the person's own commands' are here.
     if case .symbol(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
-    // A custom asset (Ask Dew's) by its name: lit (its chat showing) it keeps its own.
+    // A custom asset (Ask Dew's) by its name: its chosen icon whether lit or not.
     if case .custom(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
     return icon
   }
@@ -112,9 +112,7 @@ enum BarButtons {
   private static func ownLiveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
-    case .dewAgent:
-      let active = (app.rightPanel.showing && app.rightPanel.sideViewType == .assistant) || app.mainPaneTab?.liveState.isDewAgentRewording == true
-      return .custom(active ? DewSymbol.dewAgentFilled.rawValue : DewSymbol.dewAgent.rawValue)
+    case .dewAgent: return .custom(DewMark.symbol)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon
     }
@@ -256,8 +254,8 @@ extension ButtonLayout.BuiltIn {
     case .reload: return ["arrow.clockwise"]
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
-    // At rest only: lit while its chat shows or a reword runs, it says so with its own filled glyph.
-    case .dewAgent: return [DewSymbol.dewAgent.rawValue]
+    // Its one glyph, so lit too (its chat showing, a reword running), which only tints it (`DewAgentButton.show`).
+    case .dewAgent: return [DewMark.symbol]
     default: return []
     }
   }

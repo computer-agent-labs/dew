@@ -133,8 +133,6 @@ public enum ExtensionDefaults {
   public static func isWebStoreID(_ id: String) -> Bool {
     id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") }
   }
-  /// What earlier builds stored for the built-in one.
-  static let legacyBuiltIn = LegacyNames.builtInExtensionChoice
   public static let off = "off"
   /// uBlock Origin Lite (MV3) — the recommended ad-blocker extension (uBlock Origin is MV2, unsupported in Chromium 154).
   public static let recommendedAdBlockerID = "ddkjiahejlhfcafbddmgiahcphecmpfh"
@@ -228,7 +226,7 @@ public enum ExtensionDefaults {
     KnownExtension(id: recommendedAdBlockerID, name: "uBlock Origin Lite", assetName: "ublock-origin", site: "ublockorigin.com"),
   ]
 
-  /// Legacy raw values (`"onePassword"`…) → extension ids.
+  /// Raw values from before extension ids (`"onePassword"`…) → extension ids.
   public static func normalizedPasswordManager(_ raw: String) -> String {
     switch raw {
     case "onePassword": return passwordManagers[0].id
@@ -241,7 +239,10 @@ public enum ExtensionDefaults {
   }
 
   /// The built-in choice as earlier builds stored it, read as the current one.
-  public static func normalizedBuiltIn(_ raw: String) -> String { raw == legacyBuiltIn ? builtIn : raw }
+  /// What earlier builds stored for the built-in one (`EarlierNames.builtInExtensionChoice`, by digest) reads as it now.
+  public static func normalizedBuiltIn(_ raw: String) -> String {
+    EarlierNames.matches(raw, EarlierNames.builtInExtensionChoice) ? builtIn : raw
+  }
 
   /// One of the pickers' password managers (`passwordManagers`).
   public static func isPasswordManager(_ id: String) -> Bool { passwordManagers.contains { $0.id == id } }

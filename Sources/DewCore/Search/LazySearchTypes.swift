@@ -72,7 +72,7 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     switch self {
     case .history: return .symbol("clock")
     case .command: return .symbol("square.2.stack.3d")
-    case .ai, .askDew: return .custom(DewSymbol.dewAgentFilled.rawValue)
+    case .ai, .askDew: return .custom(DewMark.symbol)
     case .agents: return .symbol("cursorarrow.rays")
     case .dataStore: return .symbol("doc.on.doc")
     // ★ Bookmarks: the mode chip shows it before the place's name (one star).

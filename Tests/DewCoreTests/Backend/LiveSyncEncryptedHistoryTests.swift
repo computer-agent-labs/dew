@@ -154,7 +154,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     // And as they go up before the server knows format 1 (`LiveSyncNames.wire`): a favorite under `applet`, the pin's
     // fields and the settings' switches under their names before.
     let before = LiveSyncNames.wire(all, format: 0)
-    XCTAssertTrue(before.keys.contains { $0.collection == LegacyNames.favoriteCollection } && before.values.contains { $0["locked"] != nil })
+    XCTAssertTrue(before.keys.contains { $0.collection == EarlierNames.favoriteCollection } && before.values.contains { $0["locked"] != nil })
     for (key, fields) in Array(all) + Array(before) {
       guard let sealed = LiveSyncRecords.sealedFields[key.collection] else {
         XCTAssertTrue(LiveSyncRecords.wholeReadable.contains(key.collection), "\(key.collection) is classed")
@@ -365,7 +365,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     let pageRow = try XCTUnwrap(server.row(LiveSyncRecords.page, page.id.uuidString))
     XCTAssertTrue(isSealed(pageRow.fields["pinnedUrl"]), "the pinned address is sealed")
     XCTAssertEqual(pageRow.fields["pinned"] as? Bool, true, "whether it's pinned stays readable")
-    XCTAssertTrue(server.rows(LegacyNames.favoriteCollection).isEmpty, "nothing under applet")
+    XCTAssertTrue(server.rows(EarlierNames.favoriteCollection).isEmpty, "nothing under applet")
     XCTAssertTrue(server.readableSealedValues().isEmpty, "nothing readable: \(server.readableSealedValues())")
 
     try await b.start()
@@ -382,13 +382,14 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
   /// server knows format 1, a Mac without the key moves nothing (it can't seal what it moves); A moves the account,
   /// sealed again under the names now, and the Mac without the key has each item once when the code comes.
   func testASealedAccountMovesOnlyFromAMacWithTheKeyAndOpensOnTheOthers() async throws {
+    onSyncFormat1()
     server.formatsKnown = nil
     let (mail, page) = favoriteAndPinnedPage()
     try await a.start()
     try await rounds(a)
     XCTAssertEqual(server.accountFormat, 0)
     XCTAssertTrue(server.rows(LiveSyncRecords.favorite).isEmpty)
-    let old = try XCTUnwrap(server.row(LegacyNames.favoriteCollection, mail.id.uuidString), "the favorite under applet")
+    let old = try XCTUnwrap(server.row(EarlierNames.favoriteCollection, mail.id.uuidString), "the favorite under applet")
     XCTAssertTrue(isSealed(old.fields["url"]), "sealed under the names before")
     XCTAssertTrue(isSealed(server.row(LiveSyncRecords.page, page.id.uuidString)?.fields["lockedUrl"]), "the pinned address as lockedUrl, sealed")
     XCTAssertTrue(server.readableSealedValues().isEmpty)
@@ -401,13 +402,13 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await rounds(b, 3)
     XCTAssertEqual(b.live.state.wireFormat, 1, "B writes format 1 now")
     XCTAssertTrue(server.rows(LiveSyncRecords.favorite).isEmpty, "B, without the key, moves nothing")
-    XCTAssertNil(server.row(LegacyNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "nor deletes it under applet")
+    XCTAssertNil(server.row(EarlierNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "nor deletes it under applet")
 
     // A moves it, sealed again; twice changes nothing.
     try await rounds(a)
     let moved = try XCTUnwrap(server.row(LiveSyncRecords.favorite, mail.id.uuidString), "moved")
     XCTAssertTrue(isSealed(moved.fields["url"]) && isSealed(moved.fields["title"]))
-    XCTAssertNotNil(server.row(LegacyNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "gone under applet")
+    XCTAssertNotNil(server.row(EarlierNames.favoriteCollection, mail.id.uuidString)?.deletedAt, "gone under applet")
     let pageRow = try XCTUnwrap(server.row(LiveSyncRecords.page, page.id.uuidString))
     XCTAssertTrue(isSealed(pageRow.fields["pinnedUrl"]))
     XCTAssertEqual(pageRow.fields["pinned"] as? Bool, true)

@@ -60,8 +60,8 @@ public struct ButtonLayout: Hashable, Sendable {
 
   public enum BuiltIn: String, CaseIterable, Sendable {
     case focusMode
-    /// Ask Dew's key. Its token keeps the old name: synced layouts carry it to Macs that know no other.
-    case dewAgent = "dewAgent"
+    /// Ask Dew's key. A layout stored before Dew Agent's rename has it under an earlier token (`renamedToken`).
+    case dewAgent
     case downloads, splitScreen
     /// Back and forward, at the title bar's left (never moved: the others are at its right).
     case backForward
@@ -125,8 +125,8 @@ public struct ButtonLayout: Hashable, Sendable {
     /// The sidebar button can't be hidden (nothing else shows a hidden docked sidebar with the mouse).
     public var removable: Bool { self != .sidebarToggle }
 
-    /// Its name in anchor ids (`topbar.…`): the raw value, except Ask Dew's, whose raw value stays its old token.
-    public var anchorName: String { self == .dewAgent ? "dewAgent" : rawValue }
+    /// Its name in anchor ids (`topbar.…`): the raw value.
+    public var anchorName: String { rawValue }
 
     public var title: String {
       switch self {
@@ -155,7 +155,7 @@ public struct ButtonLayout: Hashable, Sendable {
     public var icon: IconSpec {
       switch self {
       case .focusMode: return .symbol("circle.circle")
-      case .dewAgent: return .custom(DewSymbol.dewAgent.rawValue)
+      case .dewAgent: return .custom(DewMark.symbol)
       case .downloads: return .symbol("arrow.down.circle")
       case .splitScreen: return .symbol("sidebar.right")
       case .backForward: return .symbol("chevron.left")
@@ -359,6 +359,13 @@ public struct ButtonLayout: Hashable, Sendable {
   /// Names a build before the recent workspace's button used: External links' button (gone with External links) is the
   /// recent workspace's in that slot, and "Add pinned pages" is "Add favorites".
   static let renamedTokens: [String: String] = ["externalLinks": "recentWorkspace", "addPinnedPages": "addFavorites"]
+
+  /// A stored token under its name now: `renamedTokens`, and Ask Dew's from before Dew Agent's rename, known by its
+  /// digest (`earlierAgentID`: `EarlierNames.agentID`).
+  static func renamedToken(_ token: String, earlierAgentID: String = EarlierNames.agentID) -> String {
+    if let now = renamedTokens[token] { return now }
+    return EarlierNames.matches(token, earlierAgentID) ? BuiltIn.dewAgent.rawValue : token
+  }
 
   /// Which of the person's own buttons count toward `maxOwnButtons`: the ones whose command can run here. One that's off,
   /// for another workspace, or an AI one with Ask Dew off is hidden and doesn't take a place.
@@ -710,7 +717,7 @@ public struct ButtonLayout: Hashable, Sendable {
   public init?(storage: [String: Any]?) {
     guard let storage, let top = storage["topBar"] as? [String], let title = storage["titleBar"] as? [String] else { return nil }
     func list(_ key: String) -> [String] { storage[key] as? [String] ?? [] }
-    func renamed(_ tokens: [String]) -> [String] { tokens.map { Self.renamedTokens[$0] ?? $0 } }
+    func renamed(_ tokens: [String]) -> [String] { tokens.map { Self.renamedToken($0) } }
     func items(_ tokens: [String]) -> [Item] { renamed(tokens).filter { !Self.retiredTokens.contains($0) }.map(Item.init(token:)) }
     // A hidden External links didn't hide the recent workspace: it comes back.
     let removed = renamed((storage["removed"] as? [String] ?? []).filter { $0 != "externalLinks" })

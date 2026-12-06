@@ -1932,8 +1932,8 @@ extension LazySearchModel {
     return visited
   }
 
-  static let askModeKeywords = ["ask", LegacyNames.agentID]
-  static let askModeNames = ["ask dew", "dew agent", "ask \(LegacyNames.agentID)", LegacyNames.agentID]
+  static let askModeKeywords = ["ask"]
+  static let askModeNames = ["ask dew", "dew agent"]
 
   /// The mode a keyword opens: a Site Search keyword (yours first), a visited web app's name ("slack"), "agents",
   /// or an Ask Dew alias. Not in private browsing (the site or Dew Agent would get what's typed), except Commands.

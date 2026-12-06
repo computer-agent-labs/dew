@@ -87,11 +87,12 @@ public struct SigmaOSImportService {
     return (all, byID)
   }
 
-  /// The keys earlier builds kept the SigmaOS import's marks under in `appState`, each with the key that holds it now.
-  static let earlierMarks: [(earlier: String, now: String)] = [
-    ("legacyImport.sourceStoreUUID", AppStateKey.sigmaOSImportMarker),
-    ("legacyImport.loginsRead", AppStateKey.sigmaOSLoginsMarker),
-    ("legacyImport.dewPasswordsRead", AppStateKey.sigmaOSPasswordsMarker),
+  /// The keys earlier builds kept the SigmaOS import's marks under in `appState`, by digest (`EarlierNames.digest`), each
+  /// with the key that holds it now.
+  static let earlierMarks = [
+    "d1774dee7e9507ba66047240b4a13d105c9308dcf042c2079cb0ab00e5f2269d": AppStateKey.sigmaOSImportMarker,
+    "9e877c67f7cb36fa98b6983670c5b7caba5ebfc90d89bac25fbb8ab2562ac7dd": AppStateKey.sigmaOSLoginsMarker,
+    "a33dc97e0a52343241e6917583a5d9285c0173abe66b2b5962bf254d9aa4f3b2": AppStateKey.sigmaOSPasswordsMarker,
   ]
 
   /// Moves the SigmaOS import's marks from the keys earlier builds used to today's (`earlierMarks`), at a launch: a Mac
@@ -100,12 +101,13 @@ public struct SigmaOSImportService {
   /// earlier key goes, so it runs once. `appState`: the rows the launch already read, if it did; with none of the earlier
   /// keys among them, nothing is written.
   public static func moveEarlierMarks(in database: AppDatabase, appState: [String: String?]? = nil) throws {
-    if let appState, !earlierMarks.contains(where: { appState.keys.contains($0.earlier) }) { return }
+    if let appState, !appState.keys.contains(where: { EarlierNames.now($0, in: earlierMarks) != nil }) { return }
     try database.writer.write { db in
-      for mark in earlierMarks {
+      for earlier in try String.fetchAll(db, sql: "SELECT key FROM appState") {
+        guard let now = EarlierNames.now(earlier, in: earlierMarks) else { continue }
         try db.execute(sql: "INSERT OR IGNORE INTO appState (key, value) SELECT ?, value FROM appState WHERE key = ?",
-                       arguments: [mark.now, mark.earlier])
-        try db.execute(sql: "DELETE FROM appState WHERE key = ?", arguments: [mark.earlier])
+                       arguments: [now, earlier])
+        try db.execute(sql: "DELETE FROM appState WHERE key = ?", arguments: [earlier])
       }
     }
   }

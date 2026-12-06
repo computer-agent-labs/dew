@@ -44,6 +44,26 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
   /// Dew's own item when the one at `account` is another app's.
   var ownAccount: String { account + ".dew" }
 
+  /// The names of this service's items whose account starts with `prefix`, after it (an own item's `.dew` left off):
+  /// attributes only, never a token. Dew's own (data-protection) keychain in a build that has one, else the login
+  /// keychain, as a seal's store reads (`ownKeychainOnly`).
+  public static func names(after prefix: String, keychain: any KeychainItems = SystemKeychain()) -> [String] {
+    var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+    if keychain.hasDataProtectionKeychain {
+      query[kSecUseDataProtectionKeychain as String] = true
+      if let group = keychain.accessGroup(DewKeychainGroup.mac) { query[kSecAttrAccessGroup as String] = group }
+    }
+    let (status, result) = keychain.copyMatching(query)
+    guard status == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+    let names = items.compactMap { item -> String? in
+      guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) else { return nil }
+      let name = String(account.dropFirst(prefix.count))
+      return name.hasSuffix(".dew") ? String(name.dropLast(".dew".count)) : name
+    }
+    return Array(Set(names)).sorted()
+  }
+
   func query(account: String, dataProtection: Bool) -> [String: Any] {
     var q: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -171,6 +191,12 @@ public final class FileDewTokenStore: DewTokenStore, @unchecked Sendable {
   }
 
   public func delete() { try? FileManager.default.removeItem(at: url) }
+
+  /// The names of the key files in `directory` (`<name>.key`, a seal's token for automated and dev runs), without `.key`.
+  public static func keyNames(in directory: URL) -> [String] {
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    return files.filter { $0.hasSuffix(".key") }.map { String($0.dropLast(".key".count)) }.sorted()
+  }
 }
 
 /// In memory (unit tests).

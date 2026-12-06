@@ -38,7 +38,7 @@ public enum UIPointing {
   }
 
   /// Words in an agent's name that read as Dew's own.
-  public static let dewsOwnNames: Set<String> = ["dew", "dews", LegacyNames.agentID, "help", "helper"]
+  public static let dewsOwnNames: Set<String> = ["dew", "dews", "help", "helper"]
 }
 
 /// The UI points that are up: at most one per agent (a new one replaces it, in whatever window), `UIPointing.perWindow`

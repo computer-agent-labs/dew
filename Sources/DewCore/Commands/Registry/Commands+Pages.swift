@@ -11,16 +11,16 @@ extension Commands {
       },
 
       CommandDefinition(.toggleAssistant, fixedRow: {
-        CommandRow(title: "Ask Dew", subtitle: "Q&A about the current page", icon: .custom(DewSymbol.dewAgentFilled.rawValue), newFeature: true,
-                   category: .pages, keywords: "dew agent \(LegacyNames.agentName.lowercased()) chat faq help ai gpt answer", priority: .high)
+        CommandRow(title: "Ask Dew", subtitle: "Q&A about the current page", icon: .custom(DewMark.symbol), newFeature: true,
+                   category: .pages, keywords: "dew agent chat faq help ai gpt answer", priority: .high)
       }) { inv in
         inv.context.performAIAction(.toggleAssistant, tabID: inv.context.activeTabID)
       },
 
       // ⌥A: first press records, the second asks the transcript.
       CommandDefinition(.toggleRecordingForAssistant, fixedRow: {
-        CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom(DewSymbol.dewAgentFilled.rawValue), newFeature: true,
-                   category: .pages, keywords: "dew agent \(LegacyNames.agentName.lowercased()) chat faq help ai gpt answer voice record", priority: .high)
+        CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom(DewMark.symbol), newFeature: true,
+                   category: .pages, keywords: "dew agent chat faq help ai gpt answer voice record", priority: .high)
       }) { inv in
         inv.context.performAIAction(.toggleVoiceRecording, tabID: inv.context.activeTabID)
       },
@@ -33,7 +33,7 @@ extension Commands {
       },
 
       CommandDefinition(.rewordContent, fixedRow: {
-        CommandRow(title: "Reword page content", subtitle: "Change tone, translate, simplify…", icon: .custom(DewSymbol.dewAgentFilled.rawValue),
+        CommandRow(title: "Reword page content", subtitle: "Change tone, translate, simplify…", icon: .custom(DewMark.symbol),
                    category: .pages, keywords: "chat faq help ai gpt", priority: .high)
       }) { inv in
         guard inv.tabID(.primaryTab) != nil else { return }

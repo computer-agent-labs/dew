@@ -319,8 +319,9 @@ extension UIAnchors {
     catalogue.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }
   }
 
-  /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one.
-  public static let renamed: [String: String] = LegacyNames.agentAnchors
+  /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one. Lazy
+  /// Search's button went (2026-12-05): New Page, which opens it, stands for it.
+  public static let renamed: [String: String] = ["topbar.lazySearch": "sidebar.newPage"]
 
   /// `id` as it's called now: itself, or its new name if it was renamed (`renamed`).
   public static func current(_ id: String, renamed: [String: String] = renamed) -> (id: String, was: String?) {

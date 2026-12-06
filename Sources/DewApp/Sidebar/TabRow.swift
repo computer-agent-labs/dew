@@ -2974,7 +2974,7 @@ final class TabRow: NSView {
     guard renaming else { return }
     let scale = window?.backingScaleFactor ?? 2
     let image: SymbolImages.Rendered? = renameWithDew
-      ? SymbolImages.image(DewSymbol.dewAgentFilled.rawValue, pointSize: 13, color: shown.accent, appearance: appearance, scale: scale)
+      ? SymbolImages.image(DewMark.symbol, pointSize: 13, color: shown.accent, appearance: appearance, scale: scale)
       : SymbolImages.image("highlighter", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.7), appearance: appearance, scale: scale)
     guard let image else { return }
     renameIcon.contents = image.image

@@ -9,7 +9,7 @@ final class SigmaOSDumpReaderTests: XCTestCase {
   private let root = UUID(), child = UUID(), side = UUID(), fresh = UUID(), old = UUID()
   private let tag = UUID()
 
-  /// A dump as SigmaOS 1.19.0.4 writes one, with what such a dump can hold: a second "Shared with me" under another id,
+  /// A dump as SigmaOS writes one, with what such a dump can hold: a second "Shared with me" under another id,
   /// a fresh new page, a duplicated history URL, a Float zoom, SigmaOS's older content blocker switch.
   private func dump(time: Double = 1_790_000_000.25) -> [String: Any] {
     let pins = Data(try! JSONSerialization.data(withJSONObject: [String(repeating: "a", count: 32), "not-an-id"])).base64EncodedString()

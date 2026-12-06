@@ -335,7 +335,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "visit", "id": UUID().uuidString, "create": true, "set": set([
             "url": theirVisit.absoluteString, "title": "Their visit", "time": Date().timeIntervalSince1970 - 60])],
-          ["collection": "settings", "id": LegacyNames.agentID, "set": set(["tidyInstructions": "E2E by topic"])],
+          ["collection": "settings", "id": LiveSyncRecords.dewAgentID, "set": set(["tidyInstructions": "E2E by topic"])],
         ]])
         try await ctx.waitUntil("their visit and Tidy instructions are here", timeout: 10) {
           let visits = try await app.history.visits(for: theirVisit)
@@ -588,7 +588,7 @@ final class DewSyncSuites: E2ESuiteProvider {
           ["collection": "page", "id": page.uuidString, "create": true,
            "set": set(["workspace": ws.uuidString, "order": 0, "url": "https://plan.example/next", "title": "Plan",
                        "locked": true, "lockedUrl": "https://plan.example"])],
-          ["collection": LegacyNames.favoriteCollection, "id": favorite.uuidString, "create": true,
+          ["collection": EarlierNames.favoriteCollection, "id": favorite.uuidString, "create": true,
            "set": set(["order": 0, "url": "https://mail.example", "title": "Mail", "locked": false])],
         ]
         try await E2EDew.signIn(ctx, email: email)
@@ -606,13 +606,13 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expect(shown?.title == "Mail", "the favorite from before is a favorite here")
         let pinned = app.library.allTabs.first { $0.id == page }
         ctx.expect(pinned?.pinned == true && pinned?.pinnedURL?.absoluteString == "https://plan.example", "the page from before is pinned, to its address")
-        // Moved: the favorite under `favorite`, gone under `applet`; the page's pin under its field now; the account on 1.
+        // Moved: the favorite under `favorite`, gone under `applet`; the page's pin under its field now; the account on this Dew's format.
         let moved = try await row(LiveSyncRecords.favorite, favorite)
         ctx.expect(moved?["deleted"].bool == false, "the favorite under its collection now")
-        ctx.expect(try await row(LegacyNames.favoriteCollection, favorite)?["deleted"].bool == true, "and deleted under the old one")
+        ctx.expect(try await row(EarlierNames.favoriteCollection, favorite)?["deleted"].bool == true, "and deleted under the old one")
         ctx.expect(try await row(LiveSyncRecords.page, page)?["fields"]["pinned"].truthy == true, "the page's pin under its field now")
         let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")
-        ctx.expectEqual(records["format"].int, 1, "the account is on format 1")
+        ctx.expectEqual(records["format"].int, LiveSyncFormat.current, "the account is on this Dew's format")
 
         // This Mac as one still on format 0: paused, nothing sent, what it has stays.
         LiveSyncFormat.forTests = 0

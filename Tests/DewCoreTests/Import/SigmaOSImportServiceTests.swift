@@ -72,8 +72,10 @@ final class SigmaOSImportServiceTests: XCTestCase {
   /// still says "Already imported" and the logins and passwords aren't read again. A mark already under today's key stays.
   func testEarlierBuildsMarksMoveToTodaysKeysOnce() throws {
     let db = try AppDatabase.inMemory()
-    let values: [(String, String)] = [("legacyImport.sourceStoreUUID", "STORE-1"), ("legacyImport.loginsRead", "1"),
-                                      ("legacyImport.dewPasswordsRead", "1"), (AppStateKey.sigmaOSLoginsMarker, "kept")]
+    let earlier = standIns(SigmaOSImportService.earlierMarks)
+    let values: [(String, String)] = [(try XCTUnwrap(earlier[AppStateKey.sigmaOSImportMarker]), "STORE-1"),
+                                      (try XCTUnwrap(earlier[AppStateKey.sigmaOSLoginsMarker]), "1"),
+                                      (try XCTUnwrap(earlier[AppStateKey.sigmaOSPasswordsMarker]), "1"), (AppStateKey.sigmaOSLoginsMarker, "kept")]
     try db.writer.write { db in for (key, value) in values { try AppStateRecord(key: key, value: value).upsert(db) } }
     func state() throws -> [String: String?] {
       try db.writer.read { db in Dictionary(uniqueKeysWithValues: try AppStateRecord.fetchAll(db).map { ($0.key, $0.value) }) }

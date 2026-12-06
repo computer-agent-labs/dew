@@ -110,10 +110,8 @@ public struct DewBackendConfig: Sendable, Equatable {
   /// Where the E2E mock serves its API (`scripts/mock-dew`; its "S3" is `/mock-files`).
   public static let mockAPIPath = "/mock-api"
 
-  /// `api` is the E2E mock's: under `/mock-api`, or its older mount (no longer served; still read as the mock).
-  public static func isMock(_ api: URL) -> Bool {
-    api.path.hasSuffix(mockAPIPath) || api.path.hasSuffix(LegacyNames.mockAPIPath)
-  }
+  /// `api` is the E2E mock's: under `/mock-api`.
+  public static func isMock(_ api: URL) -> Bool { api.path.hasSuffix(mockAPIPath) }
 
   /// The E2E mock (`scripts/mock-dew`, mounted under `/mock-api`).
   public static func mock(api: URL, deviceName: String = "E2E Mac · Dew") -> DewBackendConfig {

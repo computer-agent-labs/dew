@@ -114,10 +114,18 @@ extension DewAPIClient {
 /// one format sync whatever their builds, nightly and stable alike. A raise locks out every Mac on the account still on
 /// an older Dew until it updates.
 public enum LiveSyncFormat {
-  /// 1: favorites and pinned pages under their names: the `favorite` collection, `pinned` and `pinnedUrl` fields, the
-  /// settings and command ids that said locked or applet (`LiveSyncNames`, `LegacyNames`). 0: before.
+  /// 2: Dew Agent's names: its settings record's id and its AI switches' fields, Set Up with Dew's command id, and Dew
+  /// Agent's id as a thread's kind and title source, a drawn symbol's maker and its button's token (`LiveSyncNames`,
+  /// `EarlierNames`). A Mac sends its own changes only once it writes this format (`LiveSyncService`): format 2's names
+  /// before are never written. 1: favorites and pinned pages under their names: the `favorite` collection, `pinned` and
+  /// `pinnedUrl` fields, the settings and command ids that said locked or applet. 0: before.
   /// The highest format this Dew reads; what it writes is `wire`'s.
-  public static var current: Int { forTests ?? 1 }
+  public static var current: Int { forTests ?? 2 }
+
+  /// The format a Mac on this Dew sends its own changes from (`LiveSyncService`): format 2's names before are known only
+  /// by their digests, so they're never written, and below it nothing of the model goes up. A Dew on an earlier format
+  /// (`forTests`) writes its names before as one did.
+  public static var sendsFrom: Int { current >= 2 ? 2 : 0 }
 
   /// The format a Mac writes once it saw `page`, from the one it wrote before (`LiveSyncState.wireFormat`): never above
   /// `current`, never below what it had (a format is never taken back), and raised only by a server that knows the
