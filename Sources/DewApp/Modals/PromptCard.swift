@@ -101,6 +101,8 @@ final class PromptCard: NSView {
   /// The palette's colours as the card last read them (`layout()` reads this copy), and the icon drawn
   /// from them (placed by `layout()`).
   private var colors: PaletteColors
+  /// Makes its words again at the Text size now (`DewType.observe`).
+  private var rewords: () -> Void = {}
   private var paletteObservation: StateObservation?
   /// `prime`: the symbol at its own size (`symbol`); otherwise `glyph`, placed by its frame.
   private var drawnIcon: (frame: CGRect, prime: Bool, symbol: SymbolImages.Rendered?, glyph: IconGlyph.Drawn?)?
@@ -200,7 +202,7 @@ final class PromptCard: NSView {
     words()
     // A Text size change: the markdown and a title with an icon in it made again at the new size, the card measured
     // again by its holder.
-    DewType.observe(self) { [weak self] in
+    rewords = { [weak self] in
       guard let self else { return }
       words()
       if let titleGlyph, let title,
@@ -210,6 +212,7 @@ final class PromptCard: NSView {
       self.needsLayout = true
       self.superview?.needsLayout = true
     }
+    DewType.observe(self) { [weak self] in self?.rewords() }
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     self.titleKeysLabel.stringValue = titleKeysLabel ?? ""
