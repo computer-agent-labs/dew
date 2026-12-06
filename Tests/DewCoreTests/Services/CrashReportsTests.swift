@@ -48,7 +48,7 @@ final class CrashReportsTests: XCTestCase {
 
   func testHelpersOtherAppsAndReportsThatArentCrashesAreLeftOut() throws {
     XCTAssertNil(try report("Dew Helper (Renderer)-2026-10-29-005653.ips"), "a helper's report isn't the app's")
-    XCTAssertNil(try report("Dew-2026-10-29-010700.ips"), "another app's crash, though named Dew")
+    XCTAssertNil(try report("Dew-2026-10-29-010700.ips"), "another app's crash, though named Dew, with the run's pid and boot")
     XCTAssertNil(try report("Dew-2026-10-29-010800.ips"), "not a crash report (bug type 288)")
     XCTAssertNil(try report("Dew-garbage.ips"))
   }
@@ -71,8 +71,8 @@ final class CrashReportsTests: XCTestCase {
     XCTAssertEqual(summary.appCrashedAt, try report("Retired/Dew-2026-10-29-010506.ips")?.time)
     XCTAssertEqual(summary.pageCrashes, 0)
     let found = CrashReports.reports(in: folders, since: Self.run.launchedAt, appName: "Dew", appBundleID: Self.appID, limits: .init())
-    XCTAssertEqual(found.read, 5,
-                   "Dew's own reports only: the helper's and another app's (named after it) aren't opened")
+    XCTAssertEqual(found.read, 6,
+                   "reports named after Dew only: the helper's isn't opened, the other app called Dew's is (and left out)")
     XCTAssertEqual(found.crashes.count, 3, "the run's, a later process's, another boot's")
     XCTAssertNil(CrashReports.scan(folders, for: CrashReports.Run(pid: 9999, launchedAt: Self.run.launchedAt, bootSession: Self.boot),
                                    appName: "Dew", appBundleID: Self.appID))
