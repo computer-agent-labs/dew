@@ -159,7 +159,7 @@ final class ExtensionsSideSlot: NSView {
 
   final class EmptyState: NSView {
     private let glyph = StillLayer()
-    private let label = wrappingLabel("Extensions", font: .boldSystemFont(ofSize: 13), alignment: .center, lines: 1)
+    private let label = wrappingLabel("Extensions", size: 13, weight: .bold, alignment: .center, lines: 1)
 
     override init(frame: NSRect) {
       super.init(frame: frame)

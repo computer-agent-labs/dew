@@ -456,7 +456,7 @@ final class NewPageSearchHost: NSView {
       let fieldEnd = chips.isEmpty ? fieldRect.maxX - 12
         : barFrame.minX + LazySearch.placeChips(chips, end: LazySearch.chipsEnd(clipWidth: barFrame.width, inset: inset),
                                                 headerY: 0, headerHeight: fieldHeight, origin: barFrame.origin, scale: scale)
-      restField.font = .systemFont(ofSize: spec.fontSize)
+      DewType.track(restField, spec.fontSize)
       restField.textColor = Self.ink(NewPageSearchContrast.secondaryInk)
       restField.stringValue = LazySearchModel.defaultPlaceholder
       let h = ceil(restField.intrinsicContentSize.height)

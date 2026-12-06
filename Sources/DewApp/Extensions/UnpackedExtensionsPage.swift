@@ -17,15 +17,15 @@ final class UnpackedExtensionsPage: NSView {
   private let system: ExtensionsSystem
   private let scroll = NSScrollView()
   private let document = UnpackedFlipped()
-  private let title = UnpackedText.wrapping("From folders on your Mac", font: .systemFont(ofSize: 26, weight: .bold))
-  private let intro = UnpackedText.wrapping("", font: .systemFont(ofSize: 14), color: .secondaryLabelColor)
+  private let title = UnpackedText.wrapping("From folders on your Mac", size: 26, weight: .bold)
+  private let intro = UnpackedText.wrapping("", size: 14, color: .secondaryLabelColor)
   private let empty = UnpackedText.wrapping(
     "No extensions from folders on this Mac. When you import from another browser, the ones you loaded there with developer mode show up here.",
-    font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+    size: 13.5, color: .secondaryLabelColor)
   private let card = UnpackedCard()
   private let note1 = UnpackedText.wrapping("Nothing is copied: each stays in its folder, and your changes there show up after Dew restarts.",
-                                                font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
-  private let note2 = UnpackedText.wrapping("Back here any time from the Extensions manager.", font: .systemFont(ofSize: 12.5),
+                                                size: 12.5, color: .secondaryLabelColor)
+  private let note2 = UnpackedText.wrapping("Back here any time from the Extensions manager.", size: 12.5,
                                                 color: .secondaryLabelColor)
   private var rows: [UnpackedRow] = []
   private var builtIDs: [String] = []
@@ -252,10 +252,10 @@ final class UnpackedRow: NSView {
   let id: String
   private let app: AppState
   private let icon = StillLayer()
-  private let name = UnpackedText.line("", font: .systemFont(ofSize: 14.5, weight: .semibold))
-  private let off = UnpackedText.line("", font: .systemFont(ofSize: 12), color: .tertiaryLabelColor)
-  private let summary = UnpackedText.line("", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
-  private let failed = UnpackedText.wrapping("", font: .systemFont(ofSize: 12.5), color: .systemOrange)
+  private let name = UnpackedText.line("", size: 14.5, weight: .semibold)
+  private let off = UnpackedText.line("", size: 12, color: .tertiaryLabelColor)
+  private let summary = UnpackedText.line("", size: 12.5, color: .secondaryLabelColor)
+  private let failed = UnpackedText.wrapping("", size: 12.5, color: .systemOrange)
   private let chevron: UnpackedChevron
   private let add: UnpackedAddButton
   private let details = UnpackedDetails()
@@ -507,7 +507,7 @@ final class UnpackedAddButton: NSView {
 
   private let app: AppState
   private let capsule = StillLayer()
-  private let label = UnpackedText.line("", font: .systemFont(ofSize: 13, weight: .semibold))
+  private let label = UnpackedText.line("", size: 13, weight: .semibold)
   private let spinner = NSProgressIndicator()
   private var item: ImportFolderExtensions.Item?
   private weak var offer: ImportFolderExtensions?
@@ -656,7 +656,7 @@ final class UnpackedDetails: NSView {
 
   private let fill = StillLayer()
   private var lines: [NSTextField] = []
-  private let path = UnpackedText.line("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private let path = UnpackedText.line("", size: 12, color: .secondaryLabelColor)
   private let finder = UnpackedLink(title: "Show in Finder")
   private var folder: URL?
   private var shownLines: [String]?
@@ -684,7 +684,7 @@ final class UnpackedDetails: NSView {
     if texts != shownLines {
       shownLines = texts
       for line in lines { line.removeFromSuperview() }
-      lines = texts.map { UnpackedText.wrapping($0, font: .systemFont(ofSize: 12.5)) }
+      lines = texts.map { UnpackedText.wrapping($0, size: 12.5) }
       for line in lines { addSubview(line) }
     }
     folder = item.ext.folder
@@ -748,7 +748,7 @@ final class UnpackedLink: NSView {
   var color: NSColor = .controlAccentColor { didSet { label.textColor = color } }
 
   init(title: String) {
-    label = UnpackedText.line(title, font: .systemFont(ofSize: 12, weight: .medium))
+    label = UnpackedText.line(title, size: 12, weight: .medium)
     super.init(frame: .zero)
     addSubview(label)
     setAccessibilityElement(true)
@@ -780,6 +780,20 @@ final class UnpackedLink: NSView {
 /// padding).
 @MainActor
 enum UnpackedText {
+  /// One line at `size(base)`, following Text size.
+  static func line(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+    let label = line(text, font: DewType.font(base, weight: weight), color: color)
+    DewType.track(label, base, weight: weight)
+    return label
+  }
+
+  /// Wrapping text at `size(base)`, following Text size.
+  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+    let label = wrapping(text, font: DewType.font(base, weight: weight), color: color)
+    DewType.track(label, base, weight: weight)
+    return label
+  }
+
   static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
     let label = Label(labelWithString: text)
     label.font = font

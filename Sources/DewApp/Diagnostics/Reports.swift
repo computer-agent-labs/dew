@@ -1,6 +1,14 @@
 import AppKit
 import DewCore
 
+/// A dialog's wrapping label (`WrappingLabel`) at `size(base)`, following Text size.
+@MainActor
+private func reportLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> WrappingLabel {
+  let label = WrappingLabel(text, font: DewType.font(base, weight: weight), color: color)
+  DewType.track(label, base, weight: weight)
+  return label
+}
+
 // Help's reports in AppKit: the send sheet for a problem or an idea, which shows everything that goes with it before
 // it's sent, and Your reports, the list and each report's thread with the Dew team. No AI: it works with Settings › AI
 // off.
@@ -49,9 +57,9 @@ final class ReportSheet: NSView {
   // The parts.
   private let editor = Editor()
   private let sent = SentScroll()
-  private let tooMuchLabel = WrappingLabel("", font: .systemFont(ofSize: 12), color: .mildDanger)
-  private let errorLabel = WrappingLabel("", font: .systemFont(ofSize: 12), color: .mildDanger)
-  private let signInNote = WrappingLabel("What you wrote stays here until you sign in.", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private let tooMuchLabel = reportLabel("", size: 12, color: .mildDanger)
+  private let errorLabel = reportLabel("", size: 12, color: .mildDanger)
+  private let signInNote = reportLabel("What you wrote stays here until you sign in.", size: 12, color: .secondaryLabelColor)
   private var send: PromptCard.ActionButton!
   private var signIn: PromptCard.ActionButton!
   private var cancel: PromptCard.ActionButton!
@@ -490,7 +498,7 @@ final class ReportSheet: NSView {
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
       textView.drawsBackground = false
-      textView.font = .systemFont(ofSize: 13)
+      DewType.track(textView, 13)
       textView.isRichText = false
       textView.allowsUndo = true
       textView.textContainerInset = NSSize(width: 6, height: 8)
@@ -503,10 +511,10 @@ final class ReportSheet: NSView {
       addSubview(scroll)
       addSubview(textFrame)
       ViewAnchors.tag(textFrame, "report.text")
-      placeholderLabel.font = .systemFont(ofSize: 13)
+      DewType.track(placeholderLabel, 13)
       placeholderLabel.textColor = .tertiaryLabelColor
       addSubview(placeholderLabel)
-      count.font = .systemFont(ofSize: 10)
+      DewType.track(count, 10)
       count.isHidden = true
       addSubview(count)
     }
@@ -778,7 +786,7 @@ final class ReportSheet: NSView {
       self.showsAll = showsAll
       seeAll = LinkButton("See everything", identifier: "report.seeEverything", action: seeEverything)
       super.init(frame: .zero)
-      label.font = .systemFont(ofSize: 12, weight: .semibold)
+      DewType.track(label, 12, weight: .semibold)
       label.textColor = .secondaryLabelColor
       addSubview(label)
       if showsAll { addSubview(seeAll) }
@@ -823,7 +831,7 @@ final class ReportSheet: NSView {
       wantsLayer = true
       self.icon.actions = ["contents": NSNull(), "frame": NSNull()]
       layer?.addSublayer(self.icon)
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       label.textColor = secondary ? .secondaryLabelColor : .labelColor
       label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingMiddle
       label.isSelectable = false
@@ -880,7 +888,7 @@ final class ReportSheet: NSView {
       super.init(frame: .zero)
       objc_setAssociatedObject(box, "dew.target", target, .OBJC_ASSOCIATION_RETAIN)
       box.state = isOn ? .on : .off
-      box.font = .systemFont(ofSize: 12)
+      DewType.track(box, 12)
       box.cell?.wraps = lines > 1
       box.cell?.lineBreakMode = lines > 1 ? .byWordWrapping : .byTruncatingTail
       (box.cell as? NSButtonCell)?.usesSingleLineMode = lines == 1
@@ -926,7 +934,7 @@ final class ReportSheet: NSView {
     init(_ text: String) {
       label = WrapLabel(wrappingLabelWithString: text)
       super.init(frame: .zero)
-      label.font = .systemFont(ofSize: 10)
+      DewType.track(label, 10)
       label.textColor = .secondaryLabelColor
       label.isSelectable = false
       addSubview(label)
@@ -960,7 +968,7 @@ final class ReportSheet: NSView {
       spinner.isIndeterminate = true
       spinner.startAnimation(nil)
       addSubview(spinner)
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       label.textColor = .secondaryLabelColor
       addSubview(label)
     }
@@ -995,7 +1003,7 @@ final class ReportSheet: NSView {
       spinner.isIndeterminate = true
       spinner.startAnimation(nil)
       addSubview(spinner)
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       label.textColor = secondary ? .secondaryLabelColor : .labelColor
       addSubview(label)
       if let id { setAccessibilityIdentifier(id); ViewAnchors.tag(self, id) }
@@ -1005,7 +1013,7 @@ final class ReportSheet: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { DewType.height(16) }
 
     override func layout() {
       super.layout()
@@ -1060,7 +1068,7 @@ final class ReportHealthChart: NSView, DialogContent {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  func height(for width: CGFloat, available: CGFloat) -> CGFloat { 46 }
+  func height(for width: CGFloat, available: CGFloat) -> CGFloat { DewType.height(46) }
 
   /// Swift Charts' automatic y domain for an area: including 0, its ends rounded out to a nice step
   /// (D3's `nice(count)`); an all-zero series gets 0…1.
@@ -1133,9 +1141,9 @@ final class ReportHealthChart: NSView, DialogContent {
       valueLabel = Label(labelWithString: value)
       super.init(frame: .zero)
       wantsLayer = true
-      titleLabel.font = .systemFont(ofSize: 10)
+      DewType.track(titleLabel, 10)
       titleLabel.textColor = .secondaryLabelColor
-      valueLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+      DewType.track(valueLabel, 10, design: .monospacedDigit)
       addSubview(titleLabel)
       addSubview(valueLabel)
       for l in [area, line] {
@@ -1253,7 +1261,7 @@ final class Reports: NSView {
   private func list() -> NSView {
     let content = ListContent()
     if env.backend?.account.isSignedIn != true {
-      content.message = WrappingLabel("Sign in to see your reports.", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+      content.message = reportLabel("Sign in to see your reports.", size: 13, color: .secondaryLabelColor)
     } else if let reports = store?.reports, !reports.isEmpty {
       let scroll = CappedScroll(cap: 330)
       scroll.stack.spacing = 2
@@ -1265,8 +1273,8 @@ final class Reports: NSView {
       }
       content.list = scroll
     } else {
-      let label = WrappingLabel(loading ? "Looking…" : "Nothing sent yet. Report a problem or suggest an idea, and it shows here.",
-                                    font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+      let label = reportLabel(loading ? "Looking…" : "Nothing sent yet. Report a problem or suggest an idea, and it shows here.",
+                              size: 13, color: .secondaryLabelColor)
       AccessibilityFixes.setIdentifier("reports.empty", on: label)
       content.message = label
     }
@@ -1378,10 +1386,10 @@ final class Reports: NSView {
       for l in [dot, chevron] { l.actions = ["frame": NSNull(), "contents": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
       dot.cornerRadius = 3.5
       title.stringValue = report.title
-      title.font = .systemFont(ofSize: 13, weight: report.unread ? .semibold : .regular)
+      DewType.track(title, 13, weight: report.unread ? .semibold : .regular)
       title.lineBreakMode = .byTruncatingTail
       detail.stringValue = "\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
-      detail.font = .systemFont(ofSize: 12)
+      DewType.track(detail, 12)
       detail.textColor = .secondaryLabelColor
       detail.lineBreakMode = .byTruncatingTail
       addSubview(title)
@@ -1570,7 +1578,7 @@ final class ReportThread: NSView {
 
     override init(frame: NSRect) {
       super.init(frame: frame)
-      field.font = .systemFont(ofSize: 13)
+      DewType.track(field, 13)
       field.isBordered = false
       field.drawsBackground = false
       field.focusRingType = .none
@@ -1632,9 +1640,9 @@ final class ReportThread: NSView {
       let app = owner.app
       if let report {
         let build = AppVersion.build()
-        let status = WrappingLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", font: .systemFont(ofSize: 13, weight: .semibold))
+        let status = reportLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", size: 13, weight: .semibold)
         AccessibilityFixes.setIdentifier("report.thread.status", on: status)
-        let statusDetail = WrappingLabel(report.statusDetail(currentBuild: build), font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+        let statusDetail = reportLabel(report.statusDetail(currentBuild: build), size: 12, color: .secondaryLabelColor)
         let head = Pair(top: status, bottom: statusDetail, spacing: 2)
         parts.append(head)
         let bubbles = CappedScroll(cap: 260)
@@ -1660,10 +1668,10 @@ final class ReportThread: NSView {
         sendButton = send
         parts.append(answer)
       } else {
-        parts.append(WrappingLabel("Looking…", font: .systemFont(ofSize: 13), color: .secondaryLabelColor))
+        parts.append(reportLabel("Looking…", size: 13, color: .secondaryLabelColor))
       }
       if let error {
-        let label = WrappingLabel(error, font: .systemFont(ofSize: 12), color: .mildDanger)
+        let label = reportLabel(error, size: 12, color: .mildDanger)
         AccessibilityFixes.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
@@ -1738,9 +1746,9 @@ final class ReportThread: NSView {
       wantsLayer = true
       layer?.cornerRadius = 10
       layer?.cornerCurve = .continuous
-      head.font = .systemFont(ofSize: 10)
+      DewType.track(head, 10)
       head.textColor = .secondaryLabelColor
-      body.font = .systemFont(ofSize: 13)
+      DewType.track(body, 13)
       addSubview(head)
       addSubview(body)
     }
@@ -1773,7 +1781,7 @@ final class ReportThread: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(clip)
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       addSubview(label)
       addSubview(self.delete)
     }
@@ -1795,7 +1803,7 @@ final class ReportThread: NSView {
       return children
     }
 
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { DewType.height(16) }
     override func layout() {
       super.layout()
       var x: CGFloat = 0

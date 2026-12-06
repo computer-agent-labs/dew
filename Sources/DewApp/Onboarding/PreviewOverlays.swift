@@ -181,6 +181,7 @@ final class DefaultBrowserAlert: NSView {
 
     let width = Self.width, inset: CGFloat = 24, column = width - 2 * inset
     let question = PreviewInk.text("Do you want to change your default web browser to “Dew” or keep using “\(current)”?",
+                                       // text-size: intro
                                        font: .systemFont(ofSize: 15, weight: .bold), color: .labelColor, maxWidth: column, multiline: true,
                                        alignment: .center, appearance: appearance, scale: ink)
     let questionHeight = question?.size.height ?? 0
@@ -202,6 +203,7 @@ final class DefaultBrowserAlert: NSView {
       // "Use “Dew”", with the pointer resting on it: what to click when the real one shows.
       let use = CGRect(x: inset, y: y, width: column, height: 34)
       content.addSublayer(Self.capsule(use, fill: Self.blue.cgColor))
+      // text-size: intro
       if let label = PreviewInk.text("Use “Dew”", font: .systemFont(ofSize: 14, weight: .medium), color: .white, maxWidth: column,
                                          appearance: appearance, scale: ink) {
         content.addSublayer(label.layer(origin: CGPoint(x: use.midX - label.size.width / 2, y: use.midY - label.size.height / 2)))
@@ -209,6 +211,7 @@ final class DefaultBrowserAlert: NSView {
       content.addSublayer(Self.pointer(at: CGPoint(x: use.midX + 62, y: use.midY + 22), appearance: appearance, scale: ink))
       let keep = CGRect(x: inset, y: use.maxY + 8, width: column, height: 34)
       content.addSublayer(Self.capsule(keep, fill: NSColor.labelColor.opacity(0.08).cgColor(in: appearance)))
+      // text-size: intro
       if let label = PreviewInk.text("Keep “\(current)”", font: .systemFont(ofSize: 14, weight: .medium), color: .labelColor, maxWidth: column,
                                          appearance: appearance, scale: ink) {
         content.addSublayer(label.layer(origin: CGPoint(x: keep.midX - label.size.width / 2, y: keep.midY - label.size.height / 2)))
@@ -323,6 +326,7 @@ final class MacOSAskingOverlay: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let window = SetupPreviewSpec.windowSize
+    // text-size: intro
     let font = NSFont.systemFont(ofSize: 22, weight: .semibold)
     let ink22 = dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85)
     let key = "\(ink)|\(dark)"
@@ -469,6 +473,7 @@ final class PreviewDock: NSView {
       content.addSublayer(dot)
     }
     // "Dew" over its tile, in the Dock's name bubble (17 pt medium, 14 pt in, 30 tall), 40 pt above the tile's top.
+    // text-size: intro
     let name = PreviewInk.text("Dew", font: .systemFont(ofSize: 17, weight: .medium),
                                    color: dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85),
                                    appearance: appearance, scale: ink)
@@ -537,22 +542,29 @@ enum PreviewAdBurst {
       transform.translateX(by: 18 + 40, yBy: rect.midY)
       transform.rotate(byDegrees: -14)
       transform.concat()
+      // text-size: intro
       _ = text("🍆", .systemFont(ofSize: 62), .black, at: CGPoint(x: -40, y: -40))
       NSGraphicsContext.restoreGraphicsState()
       var y: CGFloat = 20
       let x: CGFloat = 18 + 80 + 16
+      // text-size: intro
       y += text("MIRACLE ENLARGEMENT", .systemFont(ofSize: 21, weight: .black), red, at: CGPoint(x: x, y: y)) + 3
+      // text-size: intro
       y += text("Doctors HATE this one weird trick", .systemFont(ofSize: 13.5, weight: .semibold), NSColor.black.withAlphaComponent(0.8),
                 at: CGPoint(x: x, y: y)) + 5
+      // text-size: intro
       y += text("+3 inches in 7 days!*", .systemFont(ofSize: 16, weight: .heavy), .black, at: CGPoint(x: x, y: y)) + 5
+      // text-size: intro
       let claim = NSAttributedString(string: "CLAIM NOW »", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .black),
                                                                          .foregroundColor: NSColor.white])
       let capsule = CGRect(x: x, y: y, width: claim.size().width + 24, height: 26)
       red.setFill()
       NSBezierPath(roundedRect: capsule, xRadius: 13, yRadius: 13).fill()
       claim.draw(at: CGPoint(x: capsule.minX + 12, y: capsule.midY - claim.size().height / 2))
+      // text-size: intro
       _ = text("*of screen. This ad is fake.", .systemFont(ofSize: 9.5), NSColor.black.withAlphaComponent(0.55),
                at: CGPoint(x: capsule.maxX + 10, y: capsule.midY - 6))
+      // text-size: intro
       let ad = NSAttributedString(string: "AD", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
                                                             .foregroundColor: NSColor.black.withAlphaComponent(0.5)])
       let tag = CGRect(x: rect.maxX - 6 - ad.size().width - 8, y: 6, width: ad.size().width + 8, height: ad.size().height + 2)

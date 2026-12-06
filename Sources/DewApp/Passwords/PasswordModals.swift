@@ -266,7 +266,7 @@ final class ImportPasswordsModal: SizedModal {
   }
 
   /// A step's line height: a menu tag's (text and 2 pt above and below).
-  static let stepLineHeight: CGFloat = 20
+  static var stepLineHeight: CGFloat { DewType.height(20) }
 
   /// What VoiceOver reads for a step: "Step 2: In the menu bar, choose File, then Export All Passwords to File", or
   /// "Step 2: Click Settings, then Download file under Export passwords".
@@ -514,7 +514,7 @@ final class ImportPasswordsModal: SizedModal {
 
     init(number: Int, step: Step, colors: PaletteColors) {
       self.colors = colors
-      digit = wrappingLabel("\(number)", font: .systemFont(ofSize: 11, weight: .bold), alignment: .center, lines: 1)
+      digit = wrappingLabel("\(number)", size: 11, weight: .bold, alignment: .center, lines: 1)
       super.init(frame: .zero)
       wantsLayer = true
       circle.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
@@ -537,7 +537,7 @@ final class ImportPasswordsModal: SizedModal {
             plate.cornerRadius = 5
             plate.cornerCurve = .continuous
             layer?.addSublayer(plate)
-            bits.append(Bit(kind: .tag, label: wrappingLabel(text, font: .systemFont(ofSize: 13, weight: .medium), lines: 1), plate: plate,
+            bits.append(Bit(kind: .tag, label: wrappingLabel(text, size: 13, weight: .medium, lines: 1), plate: plate,
                             lead: lead))
           case .chevron:
             bits.append(Bit(kind: .chevron, label: wrappingLabel("›", color: .secondaryLabelColor, lines: 1), plate: nil, lead: lead))
@@ -779,7 +779,7 @@ final class CardFace: NSView {
   private let app: AppState
   private let symbol = StillLayer()
   private let name = wrappingLabel("", lines: 1)
-  private let details = wrappingLabel("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
+  private let details = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
   /// The theme's colours, read by `paletteObservation` (not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -793,7 +793,7 @@ final class CardFace: NSView {
     layer?.cornerCurve = .continuous
     layer?.addSublayer(symbol)
     name.stringValue = card.displayName
-    name.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(name, 13, weight: .semibold)
     details.stringValue = [nameOnCard, card.expiry.isEmpty ? "" : "Expires \(card.expiry)"].filter { !$0.isEmpty }.joined(separator: " · ")
     details.isHidden = details.stringValue.isEmpty
     addSubview(name)
@@ -961,7 +961,7 @@ final class SaveAddressModal: SizedModal {
 
   private static func linesView(_ address: SavedAddress) -> NSView {
     // Verbatim: an email isn't turned into a link.
-    VerticalStack(lines(address).map { wrappingLabel($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, alignment: .center, lines: 2) },
+    VerticalStack(lines(address).map { wrappingLabel($0, size: 12, color: .secondaryLabelColor, alignment: .center, lines: 2) },
                 spacing: 2)
   }
 
@@ -1022,7 +1022,7 @@ final class AddCardModal: SizedModal {
   private let name: ModalField
   private let expiry: ModalField
   private let nickname: ModalField
-  private let error = wrappingLabel("", font: .systemFont(ofSize: 10), color: .mildDanger)
+  private let error = wrappingLabel("", size: 10, color: .mildDanger)
   private var card: PromptCard!
   override var promptCard: PromptCard? { card }
 

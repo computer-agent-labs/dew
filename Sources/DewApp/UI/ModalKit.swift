@@ -248,6 +248,15 @@ func wrappingLabel(_ text: String, font: NSFont = .systemFont(ofSize: 13), color
   return label
 }
 
+/// A wrapping label at `size(base)` in Text size's recipe (`DewType.track`): it follows the size live.
+@MainActor
+func wrappingLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
+                   color: NSColor = .labelColor, alignment: NSTextAlignment = .left, lines: Int = 0) -> NSTextField {
+  let label = wrappingLabel(text, color: color, alignment: alignment, lines: lines)
+  DewType.track(label, base, weight: weight, design: design)
+  return label
+}
+
 /// A closure as a target-action pair.
 @MainActor
 final class ClosureAction: NSObject {

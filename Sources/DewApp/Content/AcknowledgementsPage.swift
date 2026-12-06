@@ -19,15 +19,15 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   private let app: AppState
   private let scroll = NSScrollView()
   private let document = UnpackedFlipped()
-  private let title = UnpackedText.wrapping("Acknowledgements", font: .systemFont(ofSize: 26, weight: .bold))
+  private let title = UnpackedText.wrapping("Acknowledgements", size: 26, weight: .bold)
   private let intro = UnpackedText.wrapping(
     "Dew is built on open-source software and public data. Their licences ask that these notices go with it.",
-    font: .systemFont(ofSize: 14), color: .secondaryLabelColor)
+    size: 14, color: .secondaryLabelColor)
   private let filterBox = AckBox(radius: 9, edge: 0.08)
   private let filterIcon = StillLayer()
   private let filter = NSTextField()
   /// "This build of Dew has no list of its licences." or "Nothing here matches …" under the list.
-  private let note = UnpackedText.wrapping("", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+  private let note = UnpackedText.wrapping("", size: 13.5, color: .secondaryLabelColor)
 
   // What the page shows (`layout()` reads only these, set outside it).
   private var data: Acknowledgements?
@@ -72,7 +72,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     filter.isBordered = false
     filter.drawsBackground = false
     filter.focusRingType = .none
-    filter.font = .systemFont(ofSize: 13.5)
+    DewType.track(filter, 13.5)
     filter.delegate = self
     filterBox.layer?.addSublayer(filterIcon)
     filterBox.addSubview(filter)
@@ -94,6 +94,14 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
       self.rebuild()
     }
     rebuild()
+    // A Text size change: the lines in sight made and measured again at the new size.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      for view in self.shown.values { view.removeFromSuperview() }
+      self.shown = [:]
+      self.measured = [:]
+      self.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -253,7 +261,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     var textX: CGFloat = 10
     // The magnifying glass at the body size (13 pt), not the field's 13.5: at 13.5 it was wider and put the field's
     // words 0.6 px right.
-    if let glyph = SymbolImages.image("magnifyingglass", pointSize: NSFont.systemFontSize, color: .secondaryLabelColor,
+    if let glyph = SymbolImages.image("magnifyingglass", pointSize: DewType.icon(NSFont.systemFontSize), color: .secondaryLabelColor,
                                      appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -456,7 +464,7 @@ final class AckDisclosure: AckLine {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   /// 9 + the name's line (13.5 pt medium: 16.1 pt, at 16 on the pixel grid; 17 made every row 1 pt taller than the
   /// reference capture's 34 pt, measured 19 Nov) + 9.
-  static let height: CGFloat = 9 + 16 + 9
+  static var height: CGFloat { DewType.height(9 + 16 + 9) }
   private let chevron = StillLayer()
   private let name: NSTextField
   private let subtitle: NSTextField
@@ -464,8 +472,8 @@ final class AckDisclosure: AckLine {
   private let action: () -> Void
 
   init(id: String, name: String, subtitle: String, isOpen: Bool, action: @escaping () -> Void) {
-    self.name = UnpackedText.line(name, font: .systemFont(ofSize: 13.5, weight: .medium))
-    self.subtitle = UnpackedText.line(subtitle, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+    self.name = UnpackedText.line(name, size: 13.5, weight: .medium)
+    self.subtitle = UnpackedText.line(subtitle, size: 12, color: .secondaryLabelColor)
     self.isOpen = isOpen
     self.action = action
     super.init(frame: .zero)
@@ -529,13 +537,13 @@ final class AckSectionTitle: AckLine {
   private var source: AckLink?
 
   init(section: Acknowledgements.Section, accent: NSColor, open: @escaping (URL) -> Void) {
-    name = UnpackedText.line(section.title, font: .systemFont(ofSize: 17, weight: .semibold))
-    count = UnpackedText.line("\(section.entries.count)", font: .systemFont(ofSize: 13), color: .tertiaryLabelColor)
+    name = UnpackedText.line(section.title, size: 17, weight: .semibold)
+    count = UnpackedText.line("\(section.entries.count)", size: 13, color: .tertiaryLabelColor)
     super.init(frame: .zero)
     addSubview(name)
     addSubview(count)
     if let url = section.source.flatMap(URL.init(string:)) {
-      let link = AckLink(title: "Source code", font: .systemFont(ofSize: 12.5), color: accent) { open(url) }
+      let link = AckLink(title: "Source code", size: 12.5, color: accent) { open(url) }
       addSubview(link)
       source = link
     }
@@ -568,12 +576,12 @@ final class AckDetail: AckLine {
   init(entry: Acknowledgements.Entry, accent: NSColor, open: @escaping (URL) -> Void) {
     super.init(frame: .zero)
     if let text = entry.note {
-      let label = UnpackedText.wrapping(text, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      let label = UnpackedText.wrapping(text, size: 12.5, color: .secondaryLabelColor)
       addSubview(label)
       note = label
     }
     if let homepage = entry.homepage.flatMap(URL.init(string:)), ["https", "http"].contains(homepage.scheme?.lowercased() ?? "") {
-      let link = AckLink(title: homepage.absoluteString, font: .systemFont(ofSize: 12.5), color: accent, middle: true) { open(homepage) }
+      let link = AckLink(title: homepage.absoluteString, size: 12.5, color: accent, middle: true) { open(homepage) }
       addSubview(link)
       self.link = link
     }
@@ -612,9 +620,9 @@ final class AckDetail: AckLine {
 /// `acknowledgements.piece.<id>.<index>`.
 @MainActor
 final class AckPiece: AckLine {
-  static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-  private static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
-  private static let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
+  static var font: NSFont { DewType.font(11, design: .monospaced) }
+  private static var lineHeight: CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: font)) }
+  private static var charWidth: CGFloat { ("M" as NSString).size(withAttributes: [.font: font]).width }
 
   private let box = StillShapeLayer()
   private let rule = StillLayer()
@@ -629,7 +637,7 @@ final class AckPiece: AckLine {
     self.last = last
     // `.textSelection(.enabled)`: the licence's text can be selected and copied.
     text = WrapLabel(wrappingLabelWithString: chunk.text)
-    text.font = Self.font
+    DewType.track(text, 11, design: .monospaced)
     text.textColor = .secondaryLabelColor
     text.selectsText = true
     super.init(frame: .zero)
@@ -691,13 +699,13 @@ final class AckPiece: AckLine {
 /// official pegs, or, with none yet, a line saying so. Its frame is `acknowledgements.section.currency`.
 @MainActor
 final class AckCurrency: AckLine {
-  private let heading = UnpackedText.line("Currency rates", font: .systemFont(ofSize: 17, weight: .semibold))
+  private let heading = UnpackedText.line("Currency rates", size: 17, weight: .semibold)
   private let about = UnpackedText.wrapping(
     "Lazy Search converts currencies on your Mac with these rates. Conversions are for information only, not for transactions.",
-    font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+    size: 12.5, color: .secondaryLabelColor)
   private let box = AckBox(radius: 14, edge: 0.06)
   private let none = UnpackedText.wrapping("Dew hasn't fetched currency rates yet, so it converts with none.",
-                                               font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+                                               size: 13, color: .secondaryLabelColor)
   /// The card's parts top down: a row, then its open details, with a divider under each source but the last.
   private var parts: [(view: NSView, divider: Bool)] = []
   private let isEmpty: Bool
@@ -724,10 +732,10 @@ final class AckCurrency: AckLine {
           texts += source.lines.map { ($0, 12.5, .labelColor) }
           if let notice = source.notice { texts.append((notice, 12.5, .labelColor)) }
           var links: [AckLink] = []
-          if let page = source.page { links.append(AckLink(title: "Their page", font: .systemFont(ofSize: 12.5), color: accent) { link(page) }) }
-          if let terms = source.terms { links.append(AckLink(title: "Terms of use", font: .systemFont(ofSize: 12.5), color: accent) { link(terms) }) }
+          if let page = source.page { links.append(AckLink(title: "Their page", size: 12.5, color: accent) { link(page) }) }
+          if let terms = source.terms { links.append(AckLink(title: "Terms of use", size: 12.5, color: accent) { link(terms) }) }
           if let licence = source.licence {
-            links.append(AckLink(title: source.licenceName, font: .systemFont(ofSize: 12.5), color: accent) { link(licence) })
+            links.append(AckLink(title: source.licenceName, size: 12.5, color: accent) { link(licence) })
           }
           let details = AckStack(texts: texts, links: [links])
           ViewAnchors.tag(details, "acknowledgements.rates.\(source.id)")
@@ -745,7 +753,7 @@ final class AckCurrency: AckLine {
           let texts: [(String, CGFloat, NSColor)] = [("Fixed rates, set by law or treaty, each cited to the bank that holds it.", 12, .secondaryLabelColor)]
           // Each peg: a link to its bank's page, or its name.
           let rows: [[AckLink]] = rates.pegs.map { peg in
-            [AckLink(title: peg.name, font: .systemFont(ofSize: 12.5), color: peg.page == nil ? .labelColor : accent,
+            [AckLink(title: peg.name, size: 12.5, color: peg.page == nil ? .labelColor : accent,
                          enabled: peg.page != nil) { if let page = peg.page { link(page) } }]
           }
           let details = AckStack(texts: texts, links: rows)
@@ -807,7 +815,7 @@ final class AckStack: NSView {
   private let links: [[AckLink]]
 
   init(texts: [(String, CGFloat, NSColor)], links: [[AckLink]]) {
-    labels = texts.map { UnpackedText.wrapping($0.0, font: .systemFont(ofSize: $0.1), color: $0.2) }
+    labels = texts.map { UnpackedText.wrapping($0.0, size: $0.1, color: $0.2) }
     self.links = links.filter { !$0.isEmpty }
     super.init(frame: .zero)
     for label in labels { addSubview(label) }
@@ -909,8 +917,8 @@ final class AckLink: NSView {
   private let action: () -> Void
   private let enabled: Bool
 
-  init(title: String, font: NSFont, color: NSColor, middle: Bool = false, enabled: Bool = true, action: @escaping () -> Void) {
-    label = UnpackedText.line(title, font: font, color: color)
+  init(title: String, size: CGFloat, color: NSColor, middle: Bool = false, enabled: Bool = true, action: @escaping () -> Void) {
+    label = UnpackedText.line(title, size: size, color: color)
     if middle { label.lineBreakMode = .byTruncatingMiddle }
     self.action = action
     self.enabled = enabled

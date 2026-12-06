@@ -959,7 +959,7 @@ extension NeedsYou {
 
   /// An outside agent's call fits its card: it wraps to `promptLines` lines or fewer in the well (12 pt monospaced).
   static func callFits(_ call: String) -> Bool {
-    let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    let font = DewType.font(12, design: .monospaced)
     let height = (call as NSString).boundingRect(with: NSSize(width: wellTextWidth, height: .greatestFiniteMagnitude),
                                                  options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
     let line = NSLayoutManager().defaultLineHeight(for: font)

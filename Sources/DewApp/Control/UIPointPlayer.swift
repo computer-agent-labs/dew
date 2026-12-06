@@ -365,6 +365,8 @@ final class UIPointCardView: NSView {
       self.shown = self.read()
       self.apply()
     })
+    // A Text size change: the words made again at the new size.
+    DewType.observe(self) { [weak self] in self?.apply() }
   }
 
   @available(*, unavailable)
@@ -384,12 +386,12 @@ final class UIPointCardView: NSView {
   private func apply() {
     let tag = shown.note || shown.text == nil ? shown.agent : "\(shown.agent) · \(shown.text ?? "")"
     header.setIfChanged(NSAttributedString(string: tag, attributes: [
-      .font: NSFont.systemFont(ofSize: shown.note ? 11 : 12, weight: .semibold), .foregroundColor: shown.colour]))
+      .font: DewType.font(shown.note ? 11 : 12, weight: .semibold), .foregroundColor: shown.colour]))
     let showsBody = shown.note && shown.text != nil
     body.isHidden = !showsBody
     if showsBody {
       body.setIfChanged(NSAttributedString(string: shown.text ?? "", attributes: [
-        .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]))
+        .font: DewType.font(13), .foregroundColor: NSColor.labelColor]))
     }
     glass.colour = shown.colour
     glass.notch = shown.notchEdge.map { ($0, shown.notchOffset) }
@@ -417,6 +419,8 @@ final class UIPointCardView: NSView {
     var text: String?
     var note: Bool
     var appearance: NSAppearance.Name
+    /// Text size's scale: the words measure again at a new size.
+    var textScale: CGFloat
   }
   private var measured: (key: PlacesKey, places: Places)?
 
@@ -424,7 +428,8 @@ final class UIPointCardView: NSView {
   private var vPad: CGFloat { shown.note ? 10 : 6 }
 
   private func places() -> Places {
-    let key = PlacesKey(agent: shown.agent, text: shown.text, note: shown.note, appearance: effectiveAppearance.name)
+    let key = PlacesKey(agent: shown.agent, text: shown.text, note: shown.note, appearance: effectiveAppearance.name,
+                        textScale: DewType.scale)
     if let measured, measured.key == key { return measured.places }
     let p = measure()
     measured = (key, p)

@@ -538,6 +538,7 @@ extension MemberCard {
 
   /// The name's face at `size`: display type, heavy.
   private static func nameFont(_ size: CGFloat) -> NSFont {
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     DewFont.display(size, weight: .heavy)
   }
 
@@ -626,6 +627,7 @@ extension MemberCard {
 
   private static func pixelFont() -> NSFont {
     _ = DewFont.registerBundledFonts()
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     return NSFont(name: DewFont.pixelPostScriptName, size: petSize) ?? .monospacedSystemFont(ofSize: petSize, weight: .regular)
   }
 
@@ -819,7 +821,9 @@ extension MemberCard {
   private static func stamp(_ cg: CGContext, _ date: Date, dark: Bool) {
     let ink = BrandColor.mandarin.nsColor(dark: dark)  // the brand's mandarin in both appearances (`MemberCard`)
     let labelInk = dark ? ink : NSColor(srgbRed: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255, alpha: 1)
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: labelInk])
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     let dateFont = DewFont.display(17, weight: .bold)
     let value = NSAttributedString(string: sinceText(date), attributes: [.font: dateFont, .kern: 0.6, .foregroundColor: ink])
     let cs = caption.size(), vs = value.size()
@@ -848,6 +852,7 @@ extension MemberCard {
   /// The app icon (24 pt; in light, a black 14 % shadow, r1, 0.5 down) and "Dew" (the brand font Bold 15), 6 pt apart, 20 pt in
   /// from the right and 30 up from the bottom.
   private static func dewMark(_ cg: CGContext, logo: CGImage?, dark: Bool, scale: CGFloat) {
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     let font = DewFont.display(15, weight: .bold)
     let word = NSAttributedString(string: "Dew", attributes: [.font: font, .foregroundColor: ink(dark: dark)])
     let ws = word.size()
@@ -889,6 +894,7 @@ enum MascotSheet {
   }
 
   private static func write(dark: Bool, window shape: MemberWindow) {
+    // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     let columns = 12, label = NSFont.systemFont(ofSize: 10, weight: .medium)
     let labelHeight = ceil(label.ascender - label.descender + label.leading)
     let cell = CGSize(width: 134, height: 131 + 2 + labelHeight)

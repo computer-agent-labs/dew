@@ -29,7 +29,15 @@ enum SetupMetrics {
   /// `SignInCardMetrics.columnWidth` (`SignInCard.columnWidth`).
   static let columnWidth: CGFloat = 310
   /// The room kept under the main action for a quiet one, so the main action sits in one place on every step.
-  static let secondaryRoom: CGFloat = 34
+  static var secondaryRoom: CGFloat { DewType.height(34) }
+  /// The main action's and the quiet one's heights (their words grow with Text size).
+  static var primaryHeight: CGFloat { DewType.height(40) }
+  static var secondaryHeight: CGFloat { DewType.height(30) }
+  /// A setting's row (a name over its detail, a switch or a picker) and a list's group row (`SetupAIGroupRow`), growing
+  /// with Text size as their words do; a short list's row (an import's item, What's sent's).
+  static var settingRowHeight: CGFloat { DewType.height(48) }
+  static var groupRowHeight: CGFloat { DewType.height(44) }
+  static var listRowHeight: CGFloat { DewType.height(25) }
 }
 
 // MARK: - The kit the setup's views share
@@ -108,10 +116,23 @@ enum SetupLayers {
 /// width keeps that on macOS 27), so the text's own box is placed and measured here.
 @MainActor
 enum SetupText {
-  /// One line (`lineLimit(1)`), cut short at its end.
+  /// One line (`lineLimit(1)`), cut short at its end, at `size(base)` now and after each Text size change.
+  static func line(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
+                   color: NSColor = .labelColor) -> NSTextField {
+    let label = plainLine(text, color: color)
+    DewType.track(label, base, weight: weight, design: design)
+    return label
+  }
+
+  /// One line in a font that never follows Text size (a hero title's fitted size, Settings' own fonts).
   static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
-    let label = Label(labelWithString: text)
+    let label = plainLine(text, color: color)
     label.font = font
+    return label
+  }
+
+  private static func plainLine(_ text: String, color: NSColor) -> NSTextField {
+    let label = Label(labelWithString: text)
     label.textColor = color
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
@@ -119,14 +140,16 @@ enum SetupText {
     return label
   }
 
-  /// Wrapping text (no line limit, `fixedSize(horizontal: false, vertical: true)`).
-  static func wrapping(_ text: String, font: NSFont, color: NSColor = .labelColor, lineSpacing: CGFloat = 0) -> NSTextField {
+  /// Wrapping text (no line limit, `fixedSize(horizontal: false, vertical: true)`), following Text size.
+  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
+                       lineSpacing: CGFloat = 0) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: "")
     label.isSelectable = false  // `wrappingLabelWithString` makes it selectable
-    set(label, text, font: font, color: color, lineSpacing: lineSpacing)
+    set(label, text, size: base, weight: weight, color: color, lineSpacing: lineSpacing)
     return label
   }
 
+  /// Wrapping attributed text: whoever made it rebuilds it on a Text size change (`DewType.observe`).
   static func wrapping(_ attributed: NSAttributedString) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: "")
     label.isSelectable = false
@@ -134,16 +157,25 @@ enum SetupText {
     return label
   }
 
-  /// Sets a wrapping label's text, with `lineSpacing` points between its lines.
-  static func set(_ label: NSTextField, _ text: String, font: NSFont, color: NSColor, lineSpacing: CGFloat = 0) {
+  /// Sets a wrapping label's text at `size(base)`, with `lineSpacing` points between its lines; it follows Text size
+  /// (a plain one tracked, a spaced one rebuilt).
+  static func set(_ label: NSTextField, _ text: String, size base: CGFloat, weight: NSFont.Weight = .regular,
+                  color: NSColor, lineSpacing: CGFloat = 0) {
     if lineSpacing == 0 {
-      label.font = font
+      DewType.track(label, base, weight: weight)
       label.textColor = color
       label.stringValue = text
     } else {
+      DewType.untrack(label)
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = lineSpacing
-      label.attributedStringValue = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+      let fill: @MainActor () -> Void = { [weak label] in
+        label?.attributedStringValue = NSAttributedString(string: text, attributes: [
+          .font: DewType.font(base, weight: weight), .foregroundColor: color, .paragraphStyle: paragraph,
+        ])
+      }
+      fill()
+      DewType.observe(label, fill)
     }
   }
 
@@ -163,9 +195,10 @@ enum SetupText {
     label.frame = CGRect(x: x - 2, y: y, width: width + 4, height: height ?? size(label).height)
   }
 
-  /// `Text(LocalizedStringKey(text))`'s markdown as the setup uses it: `**bold**` runs.
-  static func markdown(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
-    let bold = NSFont.systemFont(ofSize: font.pointSize, weight: .bold)
+  /// `Text(LocalizedStringKey(text))`'s markdown as the setup uses it: `**bold**` runs, at `size(base)` now (its owner
+  /// makes it again on a Text size change).
+  static func markdown(_ text: String, size base: CGFloat, color: NSColor) -> NSAttributedString {
+    let font = DewType.font(base), bold = DewType.font(base, weight: .bold)
     let out = NSMutableAttributedString()
     for (k, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
       out.append(NSAttributedString(string: part, attributes: [.font: k % 2 == 1 ? bold : font, .foregroundColor: color]))
@@ -925,8 +958,9 @@ private final class SetupBackButton: SetupButton {
 /// apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
 @MainActor
 final class SetupTitle: SetupBox {
+  // text-size: a step's hero title (the brand font 32), fixed at every size.
   private let titleLabel = SetupText.line("", font: DewFont.display(32, weight: .bold))
-  private let subtitleLabel = SetupText.wrapping("", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+  private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .secondaryLabelColor)
   private(set) var title: String
   private(set) var subtitle: String
 
@@ -955,7 +989,7 @@ final class SetupTitle: SetupBox {
   private func apply() {
     titleLabel.stringValue = title
     titleLabel.setAccessibilityLabel(title)
-    SetupText.set(subtitleLabel, subtitle, font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor, lineSpacing: 2)
+    SetupText.set(subtitleLabel, subtitle, size: 13.5, color: .secondaryLabelColor, lineSpacing: 2)
   }
 
   override func height(width: CGFloat) -> CGFloat {
@@ -998,7 +1032,7 @@ final class SetupPrimaryButton: SetupButton {
   private let fill = SetupLayers.quiet(StillLayer())
   private let progressClip = SetupLayers.quiet(StillLayer())
   private let progressBar = SetupLayers.quiet(StillLayer())
-  private let label = SetupText.line("", font: .systemFont(ofSize: 14, weight: .semibold))
+  private let label = SetupText.line("", size: 14, weight: .semibold)
   private let glyph = SetupLayers.quiet(StillLayer())
   private var monitor: Any?
 
@@ -1032,8 +1066,8 @@ final class SetupPrimaryButton: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override func height(width: CGFloat) -> CGFloat { 40 }
-  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 40) }
+  override func height(width: CGFloat) -> CGFloat { DewType.height(40) }
+  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: DewType.height(40)) }
 
   /// A new title, symbol, progress (or action); a changed progress moves the fill on ease-out 0.3 s.
   func update(title: String, icon: String? = nil, progress: Double?, action: (() -> Void)? = nil, animation: Animation?) {
@@ -1139,7 +1173,7 @@ final class SetupSecondaryButton: SetupButton {
   init(title: String, id: String = "setup.secondary", disabled: Bool = false, action: @escaping () -> Void) {
     self.title = title
     self.id = id
-    label = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor)
+    label = SetupText.line(title, size: 13, weight: .medium, color: .secondaryLabelColor)
     super.init(press: .quiet, action: action)
     guardsRepeatClick = true
     isEnabledButton = !disabled
@@ -1152,7 +1186,7 @@ final class SetupSecondaryButton: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override func height(width: CGFloat) -> CGFloat { 30 }
+  override func height(width: CGFloat) -> CGFloat { DewType.height(30) }
 
   override func layout() {
     super.layout()
@@ -1222,7 +1256,7 @@ class SetupColumn: SetupBox, SetupLeavable {
     let w = SetupMetrics.columnWidth
     let th = titleView.height(width: w)
     let top0 = 30 + 26 + 26 + 22 + th + 16
-    let primaryY0 = bounds.height - 24 - SetupMetrics.secondaryRoom - 40
+    let primaryY0 = bounds.height - 24 - SetupMetrics.secondaryRoom - SetupMetrics.primaryHeight
     // The spacer under the content keeps 10 pt; a stretching content takes the rest (as the stack gives it).
     let room = max(0, primaryY0 - 10 - top0)
     let h = contentHeight(width: w, room: room)
@@ -1234,8 +1268,8 @@ class SetupColumn: SetupBox, SetupLeavable {
     titleView.frame = CGRect(x: x, y: header.frame.maxY + 22, width: w, height: th)
     let top = titleView.frame.maxY + 16
     let primaryY = primaryY0 + shift
-    primary.frame = CGRect(x: x, y: primaryY, width: w, height: 40)
-    secondary?.frame = CGRect(x: x, y: primary.frame.maxY + 4, width: w, height: 30)
+    primary.frame = CGRect(x: x, y: primaryY, width: w, height: SetupMetrics.primaryHeight)
+    secondary?.frame = CGRect(x: x, y: primary.frame.maxY + 4, width: w, height: SetupMetrics.secondaryHeight)
     content.frame = CGRect(x: x, y: top, width: w, height: h)
   }
 
@@ -1474,8 +1508,8 @@ final class SetupChoiceRow: SetupBox {
     self.leading = leading
     self.trailing = trailing
     card = SetupSelectableCard(selected: selected, cornerRadius: 12)
-    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = detail.map { SetupText.line($0, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor) }
+    titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
+    detailLabel = detail.map { SetupText.line($0, size: 11.5, color: .secondaryLabelColor) }
     super.init(frame: .zero)
     addSubview(card)
     addSubview(leading)
@@ -1487,8 +1521,8 @@ final class SetupChoiceRow: SetupBox {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 56) }
-  override func height(width: CGFloat) -> CGFloat { 56 }
+  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: DewType.height(56, lines: detailLabel == nil ? 1 : 2)) }
+  override func height(width: CGFloat) -> CGFloat { DewType.height(56, lines: detailLabel == nil ? 1 : 2) }
 
   override func layout() {
     super.layout()
@@ -1742,8 +1776,7 @@ final class SetupCalloutButton: SetupButton {
 
   init(_ action: SetupCalloutAction) {
     kind = action.kind
-    let font: NSFont = action.kind == .quiet ? .systemFont(ofSize: 12, weight: .medium) : .systemFont(ofSize: 12, weight: .semibold)
-    label = SetupText.line(action.title, font: font, color: SetupColors.accent)
+    label = SetupText.line(action.title, size: 12, weight: action.kind == .quiet ? .medium : .semibold, color: SetupColors.accent)
     super.init(press: action.kind == .link ? .plain : .signIn, action: action.run)
     guardsRepeatClick = true
     layer?.addSublayer(fill)
@@ -1758,8 +1791,8 @@ final class SetupCalloutButton: SetupButton {
     let s = SetupText.size(label)
     switch kind {
     case .link: return s
-    case .filled, .tinted: return NSSize(width: s.width + 20, height: 24)
-    case .quiet: return NSSize(width: s.width, height: 24)
+    case .filled, .tinted: return NSSize(width: s.width + 20, height: DewType.height(24))
+    case .quiet: return NSSize(width: s.width, height: DewType.height(24))
     }
   }
 
@@ -1808,12 +1841,18 @@ final class SetupPromptCallout: SetupBox {
     self.done = done
     let detail = detail ?? ""
     hasDetail = !detail.isEmpty
-    titleLabel = SetupText.wrapping(title, font: .systemFont(ofSize: 12.5, weight: .semibold))
-    let detailText = NSMutableAttributedString(attributedString: SetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 2  // `.lineSpacing(2)`
-    detailText.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: detailText.length))
-    detailLabel = SetupText.wrapping(detailText)
+    titleLabel = SetupText.wrapping(title, size: 12.5, weight: .semibold)
+    func detailText() -> NSAttributedString {
+      let text = NSMutableAttributedString(attributedString: SetupText.markdown(detail, size: 11.5, color: .secondaryLabelColor))
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = 2  // `.lineSpacing(2)`
+      text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+      return text
+    }
+    let detailLabel = SetupText.wrapping(detailText())
+    self.detailLabel = detailLabel
+    // Its words made again at a new Text size (the bold runs are sized with them).
+    DewType.observe(detailLabel) { [weak detailLabel] in detailLabel?.attributedStringValue = detailText() }
     actionButtons = actions.map { action in
       let button = SetupCalloutButton(action)
       ViewAnchors.tag(button, "setup.callout.\(action.id)")
@@ -1903,7 +1942,7 @@ final class SetupTextButton: SetupButton {
   private let label: NSTextField
 
   init(title: String, action: @escaping () -> Void) {
-    label = SetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: .accentMain)
+    label = SetupText.line(title, size: 12, weight: .semibold, color: .accentMain)
     super.init(press: .plain, action: action)
     addSubview(label)
     setAccessibilityLabel(title)
@@ -2072,15 +2111,17 @@ class SetupScrollView: NSScrollView {
 /// settle it, and any new scroll stops a settle where it is.
 @MainActor
 final class SetupSnappingScrollView: SetupScrollView {
-  private let rowHeight: CGFloat
+  /// The row's height, read at each snap (it grows with Text size).
+  private let rowHeightNow: @MainActor () -> CGFloat
+  private var rowHeight: CGFloat { rowHeightNow() }
   /// The settle waiting to start: a mouse wheel's pause, or a trackpad's fingers lifting while momentum may still follow.
   private var pendingSettle: DispatchWorkItem?
   /// A settle on its way (its bounds animating), by number: a stopped one's completion leaves a newer one alone.
   private var settling = false
   private var settleNumber = 0
 
-  init(rowHeight: CGFloat) {
-    self.rowHeight = rowHeight
+  init(rowHeight: @escaping @autoclosure @MainActor () -> CGFloat) {
+    self.rowHeightNow = rowHeight
     super.init(frame: .zero)
     verticalScrollElasticity = .allowed
   }
@@ -2261,6 +2302,7 @@ final class SetupFaviconView: SetupDecor {
   /// Favicons that vanish on dark glass (a dark mark on no plate).
   private static let darkInk: Set<String> = ["verge", "perplexity", "x", "github", "notion"]
 
+  // text-size: the caller gives its side (a picture tile's icon), Default when not.
   init(_ icon: SetupPreviewSpec.Icon, size: CGFloat = Metrics.faviconSize, forcesLight: Bool = false) {
     self.icon = icon
     self.size = size
@@ -2328,6 +2370,7 @@ final class SetupFaviconView: SetupDecor {
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     let plated = !forcesLight && isDark && needsPlate
     clip.frame = box
+    // text-size: a favicon's corner as a share of its side (a ratio, not a size).
     clip.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize
     plate.isHidden = !plated
     plate.frame = clip.bounds

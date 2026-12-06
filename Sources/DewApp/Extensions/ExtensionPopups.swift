@@ -637,7 +637,7 @@ final class ExtensionPopupCard: SizedModal {
   private let glass: PanelGlass
   private let outline = StillShapeLayer()
   private let icon: ExtensionIcon
-  private let name = wrappingLabel("", font: .boldSystemFont(ofSize: 22), lines: 2)
+  private let name = wrappingLabel("", size: 22, weight: .bold, lines: 2)
   private let side = ModalGlyphButton(symbol: "rectangle.rightthird.inset.fill", pointSize: 17)
   private let box = ExtensionBrowserBox()
   private var observation: StateObservation?
@@ -752,7 +752,7 @@ final class ExtensionSidePopup: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let back = ModalTextButton(title: "Back", symbol: "chevron.left", spacing: 4)
-  private let name = wrappingLabel("", font: .boldSystemFont(ofSize: 17), alignment: .center, lines: 2)
+  private let name = wrappingLabel("", size: 17, weight: .bold, alignment: .center, lines: 2)
   private let icon: ExtensionIcon
   private let toIcon = ModalGlyphButton(symbol: "rectangle.inset.topleft.filled", pointSize: 17)
   private let box = ExtensionBrowserBox()
@@ -922,7 +922,7 @@ final class ExtensionSidePanel: NSView {
 final class ExtensionSidePanelTitle: NSView {
   private let system: ExtensionsSystem
   private let icon: ExtensionIcon
-  private let name = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .semibold), lines: 1)
+  private let name = wrappingLabel("", size: 13, weight: .semibold, lines: 1)
   private var observation: StateObservation?
   private weak var app: AppState?
 
@@ -990,7 +990,7 @@ final class ModalTextButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
 
-  init(title: String, symbol: String?, spacing: CGFloat, font: NSFont = .systemFont(ofSize: 13)) {
+  init(title: String, symbol: String?, spacing: CGFloat, font: NSFont = DewType.font(13)) {
     self.symbol = symbol
     self.spacing = spacing
     super.init(frame: .zero)
@@ -1077,7 +1077,7 @@ final class ModalTextButton: NSView {
 /// `ExtensionPopoverLayout`: the popup's card under its icon with the arrow at it, at least `ExtensionsSystem.popupMinWidth`
 /// wide, kept inside the window; without its icon on screen, under the top bar on the left, no arrow.
 struct ExtensionPopoverLayout: Equatable {
-  static let headerHeight: CGFloat = 38
+  static var headerHeight: CGFloat { DewType.height(38) }
   static let arrowSize = CGSize(width: 20, height: 9)
   static let margin: CGFloat = 8
   static let arrowInset: CGFloat = 28
@@ -1323,7 +1323,7 @@ final class ExtensionPopoverCard: NSView {
   private let glassMask = StillShapeLayer()
   private let edge = StillShapeLayer()
   private let icon: ExtensionIcon
-  private let name = wrappingLabel("", font: .systemFont(ofSize: 13, weight: .semibold), lines: 1)
+  private let name = wrappingLabel("", size: 13, weight: .semibold, lines: 1)
   private let toSide = ModalGlyphButton(symbol: "rectangle.rightthird.inset.filled", pointSize: 12, weight: .semibold)
   private let close = ModalGlyphButton(symbol: "xmark", pointSize: 12, weight: .semibold)
   private let line = StillLayer()

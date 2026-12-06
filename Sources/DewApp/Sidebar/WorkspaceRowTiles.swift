@@ -757,10 +757,13 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
                                        height: image.size.height), scale: scale)
   }
 
-  /// A template image (not a symbol: the Tidy broom's vector art) drawn in `ink`, `pointSize` tall.
-  static func tint(_ image: NSImage, _ ink: NSColor, pointSize: CGFloat, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+  /// A template image (not a symbol: the Tidy broom's vector art) drawn in `ink`, `pointSize` tall: as an icon beside
+  /// text, it grows with Text size (`DewType.icon`), except `fixed` (the first-launch intro's preview, at Default).
+  static func tint(_ image: NSImage, _ ink: NSColor, pointSize: CGFloat, appearance: NSAppearance, scale: CGFloat,
+                   fixed: Bool = false) -> (image: CGImage, size: CGSize)? {
     let aspect = image.size.width / max(1, image.size.height)
-    let size = CGSize(width: pointSize * aspect, height: pointSize)
+    let points = fixed ? pointSize : DewType.icon(pointSize)
+    let size = CGSize(width: points * aspect, height: points)
     let drawn = Raster.draw(size: size, scale: scale, appearance: appearance, fill: true) {
       Tint.draw(image, in: NSRect(origin: .zero, size: size), color: ink)
     }

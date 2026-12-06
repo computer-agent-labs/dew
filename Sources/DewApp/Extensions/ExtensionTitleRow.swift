@@ -551,7 +551,7 @@ extension ExtensionIconButton: AXCustomContentProvider {
 @MainActor
 final class ExtensionBadge: NSView {
   private var text = ""
-  private var font = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)
+  private var font = DewType.font(8.5, weight: .semibold, design: .monospacedDigit)
   private var background: RGBA?
   private var foreground: RGBA?
 
@@ -580,10 +580,12 @@ final class ExtensionBadge: NSView {
     if self.text != shown {
       self.text = shown
       // `.minimumScaleFactor(0.6)`: the text's room is the badge's most less its 2.5 pt either side.
+      // text-size: an extension's badge on its top-bar button (the top bar keeps its size).
       let full = NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
       let natural = Self.width(shown, full)
       let room = Self.maxWidth - 5
-      font = natural > room ? .monospacedDigitSystemFont(ofSize: Self.fontSize * max(0.6, room / natural), weight: .semibold) : full
+      // text-size: the badge's text shrunk into its fixed room.
+      font = natural > room ? NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize * max(0.6, room / natural), weight: .semibold) : full
       needsDisplay = true
     }
     if self.background != background || self.foreground != foreground {
@@ -608,6 +610,7 @@ final class ExtensionBadge: NSView {
   /// `.frame(minWidth: 12, maxWidth: 24, minHeight: 11).fixedSize()` round the text and its 2.5 pt either side: as wide
   /// as the text at full size, capped (the text then shrinks into it).
   override var fittingSize: NSSize {
+    // text-size: the top-bar badge's own size, as above.
     let full = NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
     let lineHeight = (text as NSString).size(withAttributes: [.font: font]).height
     return NSSize(width: min(Self.maxWidth, max(12, Self.width(text, full) + 5)), height: max(11, lineHeight))
@@ -1106,8 +1109,8 @@ final class ExtensionGhost: NSView, NSPopoverDelegate {
 @MainActor
 final class NewExtensionPopover: NSView {
   private let app: AppState
-  private let title = wrappingLabel("New extension!", font: .boldSystemFont(ofSize: 14), lines: 1)
-  private let name = wrappingLabel("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
+  private let title = wrappingLabel("New extension!", size: 14, weight: .bold, lines: 1)
+  private let name = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
   private let icon: ExtensionIcon
   private let pin: ExtensionNavButton
   private var tip: ToolTip?
@@ -1210,7 +1213,7 @@ final class ExtensionNavButton: NSView {
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
     label.stringValue = title
-    label.font = .systemFont(ofSize: bloated ? 12 : 13, weight: .semibold)
+    DewType.track(label, bloated ? 12 : 13, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -1324,7 +1327,7 @@ final class PinnedExtensionsSection: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
-  private let title = wrappingLabel("Extensions", font: .systemFont(ofSize: 13, weight: .medium), lines: 1)
+  private let title = wrappingLabel("Extensions", size: 13, weight: .medium, lines: 1)
   private let empty = wrappingLabel("", color: .secondaryLabelColor)
   private let scroll = NSScrollView()
   private let grid = ExtensionSuggestionsFlipped()

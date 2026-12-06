@@ -39,13 +39,13 @@ final class SyncColumn: SetupPageColumn {
     // Deliberately no line under the rows explaining how sync works.
     let toggle = self.toggle, rows = self.rows
     let stack = SetupStack(parts: [toggle, label, rows]) { width in
-      var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: 48))]
-      var y: CGFloat = 48 + 20
+      var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
+      var y: CGFloat = SetupMetrics.settingRowHeight + 20
       let lh = label.height(width: width)
       out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
       y += lh
-      for (k, row) in groupRows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (44 + 8), width: SetupMetrics.columnWidth, height: 44) }
-      let gh = CGFloat(groupRows.count) * 44 + CGFloat(max(0, groupRows.count - 1)) * 8
+      for (k, row) in groupRows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (SetupMetrics.groupRowHeight + 8), width: SetupMetrics.columnWidth, height: SetupMetrics.groupRowHeight) }
+      let gh = CGFloat(groupRows.count) * SetupMetrics.groupRowHeight + CGFloat(max(0, groupRows.count - 1)) * 8
       out.append((rows, CGRect(x: 0, y: y, width: width, height: gh)))
       return (out, y + gh)
     }
@@ -106,8 +106,8 @@ final class SetupSyncPicture: NSView {
   private let screens = [SetupLayers.quiet(CALayer()), SetupLayers.quiet(CALayer())]
   private let left = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
   private let right = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
-  private let leftLabel = SetupText.line("This Mac", font: .systemFont(ofSize: 12.5, weight: .medium), color: .labelColor)
-  private let rightLabel = SetupText.line("Your other Macs", font: .systemFont(ofSize: 12.5, weight: .medium), color: .labelColor)
+  private let leftLabel = SetupText.line("This Mac", size: 12.5, weight: .medium, color: .labelColor)
+  private let rightLabel = SetupText.line("Your other Macs", size: 12.5, weight: .medium, color: .labelColor)
   /// Both lanes, faded as one when sync turns off: a view of their own over the glass (a layer added straight to the
   /// holder's went under its subviews' layers, behind the glass).
   private let lanesView = SetupDecor()

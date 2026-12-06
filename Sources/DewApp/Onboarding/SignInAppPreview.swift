@@ -827,6 +827,7 @@ final class PreviewWindow: NSView {
   /// semibold), 5 pt in, in a pill's height across the column.
   private func title(_ d: PreviewDraw, _ t: PreviewTheme) {
     if row {
+      // text-size: intro
       let frame = CGRect(x: 60 + dx + sx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
@@ -840,6 +841,7 @@ final class PreviewWindow: NSView {
       }
       return
     }
+    // text-size: intro
     let frame = CGRect(x: 69 + sx, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
@@ -860,6 +862,7 @@ final class PreviewWindow: NSView {
   private func pages(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
     let width = columnWidth
+    // text-size: intro
     let pitch = Metrics.tabRowPitch
     let fill = accent(t)
     let x0 = 60 + dx + sx
@@ -934,8 +937,10 @@ final class PreviewWindow: NSView {
       x += 7
       // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
       if let pin = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
+        // text-size: intro
         d.ink("line.lock", pin, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
       }
+      // text-size: intro
       x += Metrics.faviconSize
     }
     let lineStart = x + (spec.pinsAboveLine ? 6 : 7)
@@ -948,7 +953,7 @@ final class PreviewWindow: NSView {
     }
     end -= 4 + 26
     if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-       let broom = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink) {
+       let broom = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink, fixed: true) {
       let layer = d.group("line.broom", in: g, frame: CGRect(x: end + 13 - broom.size.width / 2, y: mid - 7.5, width: broom.size.width, height: 15))
       d.layers.contents(layer, broom.image)
       layer.contentsScale = d.ink
@@ -1095,6 +1100,7 @@ final class PreviewWindow: NSView {
             path: CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil),
             fill: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.24, alpha: 1))
     let serif = { (size: CGFloat, weight: NSFont.Weight) -> NSFont in
+      // text-size: intro
       let font = NSFont.systemFont(ofSize: size, weight: weight)
       return font.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? font
     }
@@ -1153,6 +1159,7 @@ final class PreviewWindow: NSView {
     // "Ad blocked" on the byline's line at the page's right edge, for a moment after the pop.
     if adNoteShown {
       let check = PreviewInk.symbol("checkmark.shield.fill", pointSize: 13, weight: .semibold, color: .systemGreen, appearance: d.appearance, scale: d.ink)
+      // text-size: intro
       let label = PreviewInk.text("Ad blocked", font: .systemFont(ofSize: 13, weight: .semibold), color: t.text, appearance: d.appearance, scale: d.ink)
       let w = 12 + (check?.size.width ?? 0) + 6 + (label?.size.width ?? 0) + 12
       let note = d.group("page.ad.note", in: page, frame: CGRect(x: margin + width - w, y: adTop - 58 - 15, width: w, height: 30))
@@ -1237,6 +1244,7 @@ final class PreviewWindow: NSView {
       let pane = toast ?? insert(PreviewGlassPane(), below: marks, animation: motion)
       toast = pane
       let check = PreviewInk.symbol("checkmark.circle.fill", pointSize: 22, color: .systemGreen, appearance: appearance, scale: inkScale)
+      // text-size: intro
       let label = PreviewInk.text(text, font: .systemFont(ofSize: 21, weight: .semibold), color: t.text, appearance: appearance, scale: inkScale)
       let width = 18 + (check?.size.width ?? 0) + 8 + (label?.size.width ?? 0) + 18
       pane.style(cornerRadius: 24, fill: (dark ? NSColor(white: 0.24, alpha: 1) : PreviewTheme.paper).withAlphaComponent(dark ? 0.92 : 0.9),
@@ -1363,8 +1371,10 @@ private extension SetupPreviewSpec {
 @MainActor
 enum PreviewPageRow {
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, theme t: PreviewTheme, favicon: SetupPreviewSpec.Icon, title: String,
+                   // text-size: intro
                    pinned: Bool = false, selected: Bool = false, iconX: CGFloat = Metrics.tabContentInset + Metrics.faviconSize / 2,
                    child: Bool = false, selectedFill: NSColor, d: PreviewDraw) {
+    // text-size: intro
     let pillHeight = Metrics.tabPillHeight
     let pill = d.group(key, in: parent, frame: CGRect(x: frame.minX, y: frame.minY + (frame.height - pillHeight) / 2, width: frame.width,
                                                       height: pillHeight))
@@ -1375,6 +1385,7 @@ enum PreviewPageRow {
     if child, let dots = d.text("⁚", size: 13, weight: .bold, color: t.muted) {
       d.ink("\(key).dots", dots, in: pill, origin: CGPoint(x: iconX - 3, y: middle - dots.size.height / 2))
     }
+    // text-size: intro
     let size = Metrics.faviconSize
     PreviewFavicon.draw("\(key).icon", favicon, in: pill, origin: CGPoint(x: iconX + indent - size / 2, y: middle - size / 2), d: d)
     let x = iconX + indent + 17.5
@@ -1418,11 +1429,13 @@ enum PreviewFavicon {
   }
 
   @discardableResult
+  // text-size: intro
   static func draw(_ key: String, _ icon: SetupPreviewSpec.Icon, size: CGFloat = Metrics.faviconSize, in parent: CALayer, origin: CGPoint,
                    d: PreviewDraw) -> CALayer {
     let plate = d.dark && needsPlate(icon)
     let box = d.group(key, in: parent, frame: CGRect(origin: origin, size: CGSize(width: size, height: size)))
     box.masksToBounds = true
+    // text-size: intro
     box.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize
     box.cornerCurve = .continuous
     d.layers.color(box, "backgroundColor", plate ? NSColor.white.cgColor : nil)
@@ -2052,6 +2065,7 @@ struct PreviewDraw {
   /// `Text` in the system font, one line, truncated at `maxWidth`.
   func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
             maxWidth: CGFloat = .greatestFiniteMagnitude) -> PreviewInk.Drawn? {
+    // text-size: intro
     PreviewInk.text(string, font: .systemFont(ofSize: size, weight: weight), color: color, maxWidth: maxWidth, appearance: appearance, scale: ink)
   }
 

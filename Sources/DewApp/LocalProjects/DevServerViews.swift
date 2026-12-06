@@ -18,7 +18,7 @@ final class DevServerButton: StandardButton {
     super.init(frame: .zero)
     radius = 7
     words.stringValue = title
-    words.font = .systemFont(ofSize: 12.5, weight: .medium)
+    DewType.track(words, 12.5, weight: .medium)
     words.lineBreakMode = .byTruncatingTail
     content.addSubview(words)
     self.action = action
@@ -107,7 +107,7 @@ class DevServerPanel: NSView {
 
   func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .secondaryLabelColor) -> WrapLabel {
     let label = WrapLabel(wrappingLabelWithString: string)
-    label.font = .systemFont(ofSize: size, weight: weight)
+    DewType.track(label, size, weight: weight)
     label.textColor = color
     return label
   }
@@ -155,7 +155,7 @@ final class CodeBlock: NSView {
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
     label.stringValue = text
-    label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    DewType.track(label, 12, design: .monospaced)
     label.textColor = .labelColor
     label.isSelectable = true
     document.addSubview(label)
@@ -280,10 +280,10 @@ final class StatusLine: NSView {
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
     state.stringValue = words
-    state.font = .systemFont(ofSize: size, weight: .medium)
+    DewType.track(state, size, weight: .medium)
     state.setAccessibilityIdentifier("devServer.status")
     command.stringValue = text
-    command.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    DewType.track(command, 11.5, design: .monospaced)
     command.textColor = commandColor
     command.lineBreakMode = .byTruncatingMiddle
     addSubview(state)
@@ -434,12 +434,12 @@ final class DevServerDrawer: NSView {
     layer?.shadowOffset = CGSize(width: 0, height: 2)
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
-    name.font = .systemFont(ofSize: 12, weight: .semibold)
+    DewType.track(name, 12, weight: .semibold)
     name.textColor = .labelColor
-    state.font = .systemFont(ofSize: 11.5)
+    DewType.track(state, 11.5)
     state.textColor = .secondaryLabelColor
     state.setAccessibilityIdentifier("devServer.drawer.status")
-    command.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    DewType.track(command, 11.5, design: .monospaced)
     command.textColor = .tertiaryLabelColor
     command.lineBreakMode = .byTruncatingMiddle
     for view in [name, state, command] { addSubview(view) }
@@ -576,10 +576,10 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private var tall: [Int: CGFloat] = [:]
   private var measuredWidth: CGFloat = 0
 
-  static let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+  static var font: NSFont { DewType.font(11.5, design: .monospaced) }
   /// A line's height: the font's ascent, descent and leading, rounded up.
-  private static let lineHeight = ceil(font.ascender - font.descender + font.leading)
-  private static let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
+  private static var lineHeight: CGFloat { ceil(font.ascender - font.descender + font.leading) }
+  private static var charWidth: CGFloat { ("M" as NSString).size(withAttributes: [.font: font]).width }
   private static let inset = NSSize(width: 12, height: 8)
   private static let cellID = NSUserInterfaceItemIdentifier("devServer.line")
 
@@ -613,6 +613,14 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
     addSubview(scroll)
     observation = StateObservation(value: { output.log }, changed: { [weak self] _ in self?.queueRefresh() })
     refresh()
+    // A Text size change: every line drawn and measured again at the new size.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.tall = [:]
+      self.measuredWidth = 0
+      self.table.reloadData()
+      self.needsLayout = true
+    }
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }

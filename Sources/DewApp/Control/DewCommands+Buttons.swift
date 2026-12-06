@@ -165,7 +165,7 @@ extension DewCommands {
   /// The toast's words: the summary as its title while it fits the title's one line ("Added Lock page to the top bar");
   /// longer, the place goes under it ("Added Rename page" / "To the row above your pages"), so it's never cut.
   static func toastWords(_ summary: String) -> (title: String, where: String?) {
-    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    let font = DewType.font(13, weight: .medium)
     // The toast's title room: its 350 pt less 18 pt either side, the icon's 30 pt column and its ✕.
     let room = Toasts.width - 36 - 30 - 24
     guard (summary as NSString).size(withAttributes: [.font: font]).width > room,
