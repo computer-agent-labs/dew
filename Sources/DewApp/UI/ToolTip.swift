@@ -637,6 +637,8 @@ final class ToolTipBubble: NSView {
   /// bottom-up).
   private let content = PasswordsFlipped()
   private static let fontSize: CGFloat = 13
+  /// A row's icon column: 20 pt, grown as the icon is with Text size (`DewType.icon`).
+  private static var iconSlot: CGFloat { 20 + DewType.icon(fontSize) - fontSize }
 
   init() {
     super.init(frame: .zero)
@@ -657,7 +659,7 @@ final class ToolTipBubble: NSView {
 
   /// Inline markdown at the tooltip's size, in the primary.
   private static func markdown(_ text: String) -> NSAttributedString {
-    let base = NSFont.systemFont(ofSize: fontSize)
+    let base = DewType.font(fontSize)
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     guard let parsed = try? AttributedString(markdown: text, options: options) else {
       return NSAttributedString(string: text, attributes: [.font: base, .foregroundColor: NSColor.labelColor])
@@ -666,18 +668,18 @@ final class ToolTipBubble: NSView {
     for run in parsed.runs {
       let intent = run.inlinePresentationIntent ?? []
       var font = base
-      if intent.contains(.code) { font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+      if intent.contains(.code) { font = DewType.font(fontSize, design: .monospaced) }
       var traits: NSFontDescriptor.SymbolicTraits = []
       if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
       if intent.contains(.emphasized) { traits.insert(.italic) }
-      if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: fontSize) ?? font }
+      if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: DewType.size(fontSize)) ?? font }
       out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
     }
     return out
   }
 
   private static func wraps(_ title: String) -> Bool {
-    title.contains("\n") || (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize)]).width > DewToolTipMetrics.maxTextWidth
+    title.contains("\n") || (title as NSString).size(withAttributes: [.font: DewType.font(fontSize)]).width > DewToolTipMetrics.maxTextWidth
   }
 
   private struct Row {
@@ -698,16 +700,20 @@ final class ToolTipBubble: NSView {
       // One line: a `Label`, whose natural width holds the cell's 2 pt either side; a wrapping label's didn't on
       // macOS 26, so "Show left panel" broke after "Show" and its bubble came out 12 pt narrow.
       let label: NSTextField = wraps ? WrapLabel(wrappingLabelWithString: tip.title) : Label(labelWithString: tip.title)
-      label.font = .systemFont(ofSize: fontSize)
+      DewType.track(label, fontSize)
       label.textColor = .labelColor
       label.isSelectable = false
       // `Text(LocalizedStringKey(tip.title))`: a Settings tile's explanation, its **bold**, *italic* and `code` runs.
-      if tip.markdown { label.attributedStringValue = Self.markdown(tip.title) }
+      if tip.markdown {
+        // Its runs carry their own fonts (made at the size now): a refont would flatten them.
+        DewType.untrack(label)
+        label.attributedStringValue = Self.markdown(tip.title)
+      }
       label.maximumNumberOfLines = wraps ? (tip.shortcut.isEmpty ? lines : min(lines, 3)) : 1
       label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
       var textSize = label.intrinsicContentSize
       if wraps { textSize.width = DewToolTipMetrics.maxTextWidth + 4 }
-      let icon = tip.icon.flatMap { SymbolImages.image($0, pointSize: fontSize, color: .labelColor, appearance: appearance, scale: scale) }
+      let icon = tip.icon.flatMap { SymbolImages.image($0, pointSize: DewType.icon(fontSize), color: .labelColor, appearance: appearance, scale: scale) }
       let caps = ShortcutModifiers.menuOrdered(tip.shortcut).compactMap {
         Keycap.image($0, size: 20, style: tip.shortcut.contains("shift") || tip.shortcut.contains("arrow.right") ? .secondary : .primary,
                          palette: palette, appearance: appearance, scale: scale)
@@ -715,7 +721,7 @@ final class ToolTipBubble: NSView {
       let capsWidth = caps.reduce(0) { $0 + $1.layout.width }
       // `Spacer()` between the title and the keys whenever a row has keys: its least length is 8 pt (the bubble was 8 pt
       // narrow, its keys hard against the words).
-      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + (withCaps ? 8 : 0) + capsWidth
+      let width = (icon != nil ? iconSlot + 5 : 0) + textSize.width - 4 + (withCaps ? 8 : 0) + capsWidth
       let height = max(textSize.height, caps.map(\.layout.height).max() ?? 0, withCaps ? 20 : 0) + 6
       rows.append(Row(icon: icon, title: label, caps: caps, size: CGSize(width: width, height: max(height, withCaps ? 26 : 0))))
     }
@@ -788,9 +794,9 @@ final class ToolTipBubble: NSView {
         let l = StillLayer()
         l.contents = icon.image
         l.contentsScale = icon.scale
-        l.frame = CGRect(x: x + (20 - icon.size.width) / 2, y: y + (row.size.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        l.frame = CGRect(x: x + (Self.iconSlot - icon.size.width) / 2, y: y + (row.size.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
         content.layer?.addSublayer(l)
-        x += 25
+        x += Self.iconSlot + 5
       }
       let ts = row.title.intrinsicContentSize
       let tw = Self.wraps(row.title.stringValue) ? DewToolTipMetrics.maxTextWidth + 4 : ts.width

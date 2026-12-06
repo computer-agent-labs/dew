@@ -249,7 +249,7 @@ final class AgentPointer: NSView {
     tagView.layer?.addSublayer(tagTint)
     dot.cornerRadius = 3
     tagView.layer?.addSublayer(dot)
-    name.font = .systemFont(ofSize: 11, weight: .semibold)
+    DewType.track(name, 11, weight: .semibold)
     tagView.addSubview(name)
     addSubview(tagView)
     layer?.insertSublayer(emboss.shadow, below: tagView.layer)

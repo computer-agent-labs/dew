@@ -36,8 +36,8 @@ final class PageLinkPreview: NSView {
   private var shown: Shown?
   private var segments: [LinkPreview.Segment] = []
 
-  static let font = NSFont.systemFont(ofSize: 12)
-  static let mediumFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+  static var font: NSFont { DewType.font(12) }
+  static var mediumFont: NSFont { DewType.font(12, weight: .medium) }
 
   init(app: AppState, tab: BrowserTab) {
     self.app = app
@@ -104,7 +104,7 @@ final class PageLinkPreview: NSView {
       while labels.count > segments.count { labels.removeLast().removeFromSuperview() }
       for (label, segment) in zip(labels, segments) {
         label.stringValue = segment.text
-        label.font = segment.style == .secondary ? Self.font : Self.mediumFont
+        DewType.track(label, 12, weight: segment.style == .secondary ? .regular : .medium)
         switch segment.style {
         case .secondary: label.textColor = NSColor.secondaryLabelColor
         case .emphasis: label.textColor = NSColor.labelColor.opacity(0.7)
@@ -128,15 +128,17 @@ final class PageLinkPreview: NSView {
     // `.frame(maxWidth: 350, alignment: .leading)`: the pill at the slot's leading edge; the slot at the page's right
     // edge after a `Spacer` while it moves right.
     let slotX = movesRight ? max(0, bounds.width - slotWidth) : 0
+    // The favicon beside the words, grown half as much as they are (`DewType.icon`).
+    let side = DewType.icon(14)
     let iconWidth: CGFloat = shown.icon.map { image in
-      image.size.height > 0 ? 14 * image.size.width / image.size.height : 14
+      image.size.height > 0 ? side * image.size.width / image.size.height : side
     } ?? 0
     let iconPart = iconWidth > 0 ? iconWidth + 5 : 0
     let available = max(0, slotWidth - 12 - 16 - iconPart)
     let widths = Self.widths(segments, available: available)
     let textWidth = widths.reduce(0, +)
     let lineHeight = ceil(Self.font.ascender - Self.font.descender + Self.font.leading)
-    let rowHeight = max(lineHeight, iconWidth > 0 ? 14 : 0)
+    let rowHeight = max(lineHeight, iconWidth > 0 ? side : 0)
     let pill = CGRect(x: slotX + 6, y: bounds.height - 6 - (rowHeight + 16),
                       width: 16 + iconPart + textWidth, height: rowHeight + 16)
     slot.frame = pill.insetBy(dx: -6, dy: -6)
@@ -144,7 +146,7 @@ final class PageLinkPreview: NSView {
     content.frame = pill
     pillShadow.frame = bounds
     pillShadow.show([CardShadow.Card(rect: pill, cornerRadius: 6, coverRadius: 6)], animation: nil)
-    icon.frame = CGRect(x: 8, y: 8 + (rowHeight - 14) / 2, width: iconWidth, height: 14)
+    icon.frame = CGRect(x: 8, y: 8 + (rowHeight - side) / 2, width: iconWidth, height: side)
     var x = 8 + iconPart
     for (label, width) in zip(labels, widths) {
       // Label: framed 2 pt either side of its glyphs.

@@ -355,7 +355,8 @@ final class CornerCard: NSView {
   /// Parts drawn in the card's ink (Go to it, +N more's): restyled with it.
   var restyleParts: [(PaletteColors) -> Void] = []
 
-  static let headerHeight: CGFloat = 22
+  /// The title's row, grown with Text size as the body line does.
+  static var headerHeight: CGFloat { DewType.height(22) }
 
   init(app: AppState, id: String, icon: Icon, title: String, titleLines: Int = 1, titleID: String? = nil, body: String?,
        bodyLines: Int = 0, closeID: String, below: (any CornerPart)?, accessory: NSView? = nil, close action: @escaping () -> Void) {
@@ -379,7 +380,7 @@ final class CornerCard: NSView {
     iconLayer.contentsGravity = .resizeAspect
     iconView.layer?.addSublayer(iconLayer)
     addSubview(iconView)
-    self.title.font = DewFont.display(13.5, weight: .bold)
+    DewType.track(self.title, 13.5, weight: .bold, design: .display)
     self.title.stringValue = title
     self.title.maximumNumberOfLines = titleLines
     if titleLines == 1 {
@@ -411,6 +412,13 @@ final class CornerCard: NSView {
       self.restyle()
     }
     restyle()
+    // A Text size change: the body's words made again at the new size, and the column measures the card again (a card
+    // whose answers stop fitting is made again with Go to it only: `NeedsYouColumn`'s signature).
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.restyle()
+      self.cornerCardResized()
+    }
   }
 
   @available(*, unavailable)
@@ -420,8 +428,8 @@ final class CornerCard: NSView {
 
   /// The body's 12 pt words on 17 pt lines (`HintBodyText`'s 18.5 at 13 pt, at 12: (12 × 1.42 × 2).rounded() / 2).
   static func bodyWords(_ text: String, ink: NSColor) -> NSAttributedString {
-    let font = NSFont.systemFont(ofSize: 12)
-    let lineHeight = (12 * 1.42 * 2).rounded() / 2
+    let font = DewType.font(12)
+    let lineHeight = (DewType.size(12) * 1.42 * 2).rounded() / 2
     let natural = ceil(font.ascender - font.descender + font.leading)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = max(0, lineHeight - natural)
@@ -452,8 +460,8 @@ final class CornerCard: NSView {
   private func iconSize(_ appearance: NSAppearance, _ scale: CGFloat) -> CGSize {
     switch icon {
     case .symbol(let name):
-      return SymbolImages.image(name, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale)?.size
-        ?? CGSize(width: 12, height: 12)
+      return SymbolImages.image(name, pointSize: DewType.icon(12), weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale)?.size
+        ?? CGSize(width: DewType.icon(12), height: DewType.icon(12))
     }
   }
 
@@ -506,7 +514,7 @@ final class CornerCard: NSView {
     CATransaction.setDisableActions(true)
     switch icon {
     case .symbol(let name):
-      if let image = SymbolImages.image(name, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale) {
+      if let image = SymbolImages.image(name, pointSize: DewType.icon(12), weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale) {
         image.apply(to: iconLayer)
       }
       iconLayer.cornerRadius = 0
@@ -679,7 +687,7 @@ final class NeedsYouBelow: NSView, CornerPart {
   /// `quiet`: the need in the card's quiet ink (a T3 Code thread's "Waiting for you in T3 Code"), not its body's.
   init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host, need: String? = nil, quiet: Bool = false, here: Bool = true) {
     let needsYou = app.services.needsYou
-    problem = CornerText("", font: .systemFont(ofSize: 13), color: .alert)
+    problem = CornerText("", font: DewType.font(13), color: .alert)
     problem.setAccessibilityIdentifier("needsYou.problem.\(entry.id)")
     ViewAnchors.tag(problem, "needsYou.problem.\(entry.id)")
     var parts: [any CornerPart] = []
@@ -724,8 +732,7 @@ final class NeedsYouBelow: NSView, CornerPart {
 
   private func showProblem(_ words: String?) {
     problem.isHidden = words == nil
-    problem.label.attributedStringValue = NSAttributedString(string: words ?? "", attributes: [.font: NSFont.systemFont(ofSize: 13),
-                                                                                                .foregroundColor: NSColor.alert])
+    problem.set(NSAttributedString(string: words ?? "", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.alert]))
     problem.needsLayout = true
   }
 
@@ -1011,26 +1018,30 @@ final class CornerAgentBox: NSView, CornerPart {
       break
     }
     if let notice {
-      add(CornerText(notice, font: .systemFont(ofSize: 12, weight: .medium), color: .labelColor), gap: 0, id: "agentDialog.notice")
+      add(CornerText(notice, font: DewType.font(12, weight: .medium), color: .labelColor), gap: 0, id: "agentDialog.notice")
     }
     if let text {
-      let paragraph = NSMutableParagraphStyle()
-      paragraph.lineSpacing = 1
-      let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
-      let all = NSRange(location: 0, length: marked.length)
-      marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
-      marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
-      marked.enumerateAttribute(.font, in: all) { value, range, _ in
-        let bold = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
-        marked.addAttribute(.font, value: NSFont.systemFont(ofSize: 12, weight: bold ? .bold : .regular), range: range)
+      // Made again at a new Text size (`CornerText` reads it each time).
+      let marked = { () -> NSAttributedString in
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 1
+        let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
+        let all = NSRange(location: 0, length: marked.length)
+        marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
+        marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
+        marked.enumerateAttribute(.font, in: all) { value, range, _ in
+          let bold = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+          marked.addAttribute(.font, value: DewType.font(12, weight: bold ? .bold : .regular), range: range)
+        }
+        return marked
       }
-      let words = CornerText(marked)
+      let words = CornerText(marked())
       words.maxWidth = AgentDialogCard.textWidth
       add(words, gap: notice == nil ? 0 : 6, id: "agentDialog.text")
     }
     if let list { add(CornerAgentList(list: list), gap: text == nil ? 14 : 10, id: "agentDialog.list") }
     if let footnote {
-      add(CornerText(footnote, font: .systemFont(ofSize: 12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
+      add(CornerText(footnote, font: DewType.font(12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
     }
     if let way = buttons.first(where: { $0.role == .cancelAction }) {
       let view = AgentDialogDecline(app: app, spec: way)
@@ -1116,7 +1127,7 @@ final class CornerAgentList: NSView, CornerPart {
     layer?.addSublayer(well)
     func add(_ words: String, size: CGFloat, grey: Bool, middle: Bool) {
       let label = Label(labelWithString: words)
-      label.font = .systemFont(ofSize: size)
+      DewType.track(label, size)
       label.textColor = grey ? .secondaryLabelColor : .labelColor
       label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
       label.maximumNumberOfLines = 1
@@ -1186,7 +1197,7 @@ enum NeedsYouKeyAnswers {
   static func line(_ text: String, ink: NSColor) -> NSAttributedString {
     let words = NSMutableAttributedString(attributedString: CornerCard.bodyWords(text, ink: ink))
     if let range = text.range(of: #"\d{3} \d{3}$"#, options: .regularExpression) {
-      words.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold), range: NSRange(range, in: text))
+      words.addAttribute(.font, value: DewType.font(13, weight: .semibold, design: .monospaced), range: NSRange(range, in: text))
     }
     return words
   }

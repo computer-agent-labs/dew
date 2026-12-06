@@ -79,7 +79,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     candidateSuggestions = config.autoCompleteSuggestions
     allowComplete = config.allowComplete
     super.init()
-    field.font = .systemFont(ofSize: config.fontSize, weight: config.fontWeight)
+    DewType.track(field, config.fontSize, weight: config.fontWeight)
     field.isBordered = false
     field.isBezeled = false
     field.drawsBackground = false
@@ -110,7 +110,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
       if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
       return
     }
-    let font = field.font ?? .systemFont(ofSize: config.fontSize)
+    let font = field.font ?? DewType.font(config.fontSize)
     let wanted = NSAttributedString(string: config.placeholder, attributes: [.foregroundColor: color, .font: font])
     if field.placeholderAttributedString?.isEqual(to: wanted) != true { field.placeholderAttributedString = wanted }
   }

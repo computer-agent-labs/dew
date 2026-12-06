@@ -90,12 +90,12 @@ final class ScreenSharePickerView: NSView {
     pictureView.layer?.masksToBounds = true
     addSubview(pictureView)
     addSubview(pictureFavicon)
-    host.font = .systemFont(ofSize: 12)
+    DewType.track(host, 12)
     host.textColor = .secondaryLabelColor
     host.isSelectable = false
     host.maximumNumberOfLines = 1
     addSubview(host)
-    nextText.font = .systemFont(ofSize: 13)
+    DewType.track(nextText, 13)
     nextText.textColor = .secondaryLabelColor
     nextText.alignment = .center
     nextText.isSelectable = false
@@ -111,7 +111,7 @@ final class ScreenSharePickerView: NSView {
     soundIcon.imageScaling = .scaleNone
     soundIcon.setAccessibilityElement(false)
     addSubview(soundIcon)
-    soundLabel.font = .systemFont(ofSize: 13)
+    DewType.track(soundLabel, 13)
     addSubview(soundLabel)
     setAccessibilityIdentifier("modal.screenShare")
     showChoice()
@@ -322,7 +322,7 @@ final class ScreenSharePickerView: NSView {
 
   private static func label(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
     let label = NSTextField(labelWithString: text)
-    label.font = .systemFont(ofSize: size, weight: weight)
+    DewType.track(label, size, weight: weight)
     label.textColor = color
     return label
   }
@@ -372,7 +372,7 @@ final class ScreenSharePickerView: NSView {
       layer?.addSublayer(fill)
       layer?.addSublayer(keyEdge.foot)
       layer?.addSublayer(emboss.light)
-      self.title.font = .systemFont(ofSize: 13)
+      DewType.track(self.title, 13)
       self.title.lineBreakMode = .byTruncatingTail
       addSubview(icon)
       addSubview(self.title)

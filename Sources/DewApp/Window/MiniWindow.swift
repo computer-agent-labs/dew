@@ -934,6 +934,7 @@ final class MiniWindowHeader: NSView {
   override func layout() {
     super.layout()
     chrome.frame = bounds
+    // text-size: the mini window's title bar row stays fixed, as the top bar's; its 13 pt words fit at every size
     let row = CGRect(x: 12, y: 5, width: max(0, bounds.width - 24), height: Metrics.tabPillHeight)
     var x = row.minX
     lights.isHidden = isFullScreen
@@ -1112,6 +1113,7 @@ final class MiniWindowActions: NSView {
   override var fittingSize: NSSize {
     let w = Metrics.leftIconWidth
     let inner = external ? w + 1 + keep.fittingSize.width + 1 + (workspaceList != nil ? w : 0) : w + 1 + w
+    // text-size: the mini window's title bar row stays fixed, as the top bar's; its 13 pt words fit at every size
     return NSSize(width: inner + 2 * Metrics.tabPadding, height: Metrics.tabPillHeight)
   }
 
@@ -1132,6 +1134,7 @@ final class MiniWindowActions: NSView {
     background.frame = bounds
     let w = Metrics.leftIconWidth
     let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
+                     // text-size: the mini window's title bar row stays fixed, as the top bar's; its 13 pt words fit at every size
                      height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     var x = box.minX
     done.shownSymbol = pinned ? "dew.pin.fill" : "checkmark"
@@ -1194,7 +1197,7 @@ final class MiniWindowActions: NSView {
       content.wantsLayer = true
       addSubview(content)
       for label in [lead, name] {
-        label.font = .systemFont(ofSize: 13)
+        DewType.track(label, 13)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         content.addSubview(label)
@@ -1235,6 +1238,7 @@ final class MiniWindowActions: NSView {
 
     override var fittingSize: NSSize {
       let text = (lead.intrinsicContentSize.width - 4) + 4 + iconSize.width + 4 + (name.intrinsicContentSize.width - 4)
+      // text-size: the mini window's title bar row stays fixed, as the top bar's; its 13 pt words fit at every size
       return NSSize(width: min(240, text + 12), height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     }
 
@@ -1358,8 +1362,8 @@ final class MiniWindowTip: NSView {
     wide.mask = wideMask
     layer?.insertSublayer(wide, at: 0)
     wideShape.shadowOffset = Shadow.offset(down: 4, for: wideShape)
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-    for label in [textLabel, siteLabel, keysLabel] { label.font = .systemFont(ofSize: 12) }
+    DewType.track(titleLabel, 13, weight: .semibold)
+    for label in [textLabel, siteLabel, keysLabel] { DewType.track(label, 12) }
     let shortcuts = app.commandSystem?.env.shortcuts
     // Each half only with its key: a command without a shortcut has nothing to teach.
     let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it open" },

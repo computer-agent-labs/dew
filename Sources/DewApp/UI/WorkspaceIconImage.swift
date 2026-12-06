@@ -159,6 +159,7 @@ enum WorkspaceIconImage {
     let ink = color ?? .labelColor
     switch SidebarGlyph.resolve(s) {
     case .emoji(let emoji):
+      // text-size: a workspace's glyph is an icon at the caller's size (callers grow it with `DewType.icon`).
       let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight)])
       let t = text.size()
       // The emoji at its natural size centred in the box: its frame is the text's size rounded up to whole points,

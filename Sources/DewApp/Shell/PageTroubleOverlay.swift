@@ -229,12 +229,12 @@ final class PageTroubleCard: NSView {
     super.init(frame: .zero)
     glass.cornerRadius = 14
     addSubview(glass)
-    self.title.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(self.title, 15, weight: .semibold)
     self.title.alignment = .center
     self.title.maximumNumberOfLines = 2
     self.title.stringValue = title
     addSubview(self.title)
-    self.text.font = .systemFont(ofSize: 13)
+    DewType.track(self.text, 13)
     self.text.alignment = .center
     self.text.maximumNumberOfLines = 2
     self.text.stringValue = text ?? ""
@@ -263,7 +263,7 @@ final class PageTroubleCard: NSView {
 
   private func buttonWidth(_ title: String, symbol: Bool) -> CGFloat {
     let l = Label(labelWithString: title)
-    l.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(l, 13, weight: .semibold)
     return l.intrinsicContentSize.width - 4 + 30 + (symbol ? 17 : 0)
   }
 
@@ -313,15 +313,15 @@ final class CrashedPageFallback: NSView {
     reload = ContentNavigationButton(app: app, title: "Reload", style: tab.displayInSideView ? .mainAlt : .main)
     back = goBack ? StandardButton() : nil
     super.init(frame: .zero)
-    emoji.font = .boldSystemFont(ofSize: 50)
+    DewType.track(emoji, 50, weight: .bold)
     emoji.stringValue = again ? "😵‍💫" : "😵"
     emoji.alignment = .center
     addSubview(emoji)
-    self.title.font = .systemFont(ofSize: 28, weight: .bold)
+    DewType.track(self.title, 28, weight: .bold)
     self.title.alignment = .center
     self.title.stringValue = title
     addSubview(self.title)
-    self.text.font = .systemFont(ofSize: 15, weight: .light)
+    DewType.track(self.text, 15, weight: .light)
     self.text.alignment = .center
     self.text.stringValue = text
     addSubview(self.text)
@@ -331,7 +331,7 @@ final class CrashedPageFallback: NSView {
     ViewAnchors.tag(reload, "pageTrouble.reload.\(tab.id.uuidString)")
     addSubview(reload)
     if let back {
-      backLabel.font = .systemFont(ofSize: 12, weight: .medium)
+      DewType.track(backLabel, 12, weight: .medium)
       back.content.addSubview(backLabel)
       back.radius = 7
       back.scaleAmount = 0.98

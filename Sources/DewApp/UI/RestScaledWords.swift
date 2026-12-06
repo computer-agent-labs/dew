@@ -79,6 +79,7 @@ final class RestScaledWords {
     mask.setShouldAntialias(true)
     mask.setFillColor(gray: (rgb[0] + rgb[1] + rgb[2]) / 3, alpha: alpha)
     mask.textMatrix = .identity
+    // text-size: `size` is the caller's, already at the Text size it draws at.
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]))
     var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
     _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)

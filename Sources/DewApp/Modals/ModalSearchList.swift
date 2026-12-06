@@ -120,7 +120,7 @@ final class ModalSearchList: NSView {
 
   /// A 14 pt text's height wrapped at `width` with no line limit (one line: the font's line height, rounded up).
   static func textHeight(_ string: String, width: CGFloat) -> CGFloat {
-    let font = NSFont.systemFont(ofSize: 14)
+    let font = DewType.font(14)
     let line = ceil(font.ascender - font.descender + font.leading)
     guard width < .greatestFiniteMagnitude / 2, !string.isEmpty else { return line }
     let bounds = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: wrapping])
@@ -152,7 +152,7 @@ final class ModalSearchList: NSView {
 
   /// A right text's width (14 pt, one line).
   static func rightTextWidth(_ string: String) -> CGFloat {
-    ceil(NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 14)]).size().width)
+    ceil(NSAttributedString(string: string, attributes: [.font: DewType.font(14)]).size().width)
   }
 
   /// An option's keys: the tips' glass keys (`HintGlassKey`, design rule K16: never the accent), 20 pt faces 4 pt
@@ -236,11 +236,11 @@ final class ModalSearchList: NSView {
     layer?.addSublayer(headerIcon)
     // Over the glass subview's layer (a sublayer of the view's own layer is drawn under its subviews').
     headerIcon.zPosition = 10
-    fixed.font = .systemFont(ofSize: 20)
+    DewType.track(fixed, 20)
     addSubview(fixed)
     navigable = NavigableField(config())
     addSubview(navigable.field)
-    done.font = .systemFont(ofSize: 14)
+    DewType.track(done, 14)
     done.isHidden = true
     addSubview(done)
     scroll.drawsBackground = false
@@ -279,6 +279,8 @@ final class ModalSearchList: NSView {
       self.rebuild()
     }
     rebuild()
+    // A Text size change: the rows measured and shown again at the new size.
+    DewType.observe(self) { [weak self] in self?.rebuild() }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -668,7 +670,7 @@ final class ModalSearchList: NSView {
       icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(icon)
       for label in [title, subtitle, right] {
-        label.font = .systemFont(ofSize: 14)
+        DewType.track(label, 14)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
@@ -783,10 +785,10 @@ final class ModalSearchList: NSView {
         right.isHidden = true
       }
       title.attributedStringValue = NSAttributedString(string: option.title, attributes: [
-        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: ModalSearchList.wrapping])
+        .font: DewType.font(14), .foregroundColor: NSColor.labelColor, .paragraphStyle: ModalSearchList.wrapping])
       subtitle.isHidden = option.subtitle == nil
       subtitle.attributedStringValue = NSAttributedString(string: option.subtitle ?? "", attributes: [
-        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: ModalSearchList.wrapping])
+        .font: DewType.font(14), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: ModalSearchList.wrapping])
       let wrap = ModalSearchList.textWidth(rowWidth: bounds.width, rightTextWidth: option.rightText.map(ModalSearchList.rightTextWidth),
                                                capsWidth: ModalSearchList.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
       let th = ModalSearchList.textHeight(option.title, width: wrap)
@@ -852,9 +854,15 @@ final class ModalSearchList: NSView {
       // Over the glass (a sublayer of its own can end up under the subviews' layers: the 🔒 was hidden).
       icon.zPosition = 1
       layer?.addSublayer(icon)
-      label.font = .systemFont(ofSize: 14)
+      // Its runs carry their own fonts, made again at a new Text size.
       label.attributedStringValue = Self.title(hint.title)
       addSubview(label)
+      DewType.observe(self) { [weak self] in
+        guard let self else { return }
+        self.label.attributedStringValue = Self.title(hint.title)
+        self.superview?.needsLayout = true
+        self.needsLayout = true
+      }
       layer?.opacity = 0
       DispatchQueue.main.asyncAfter(deadline: .now() + hint.showAfter) { [weak self] in
         guard let self, let layer = self.layer else { return }
@@ -876,7 +884,7 @@ final class ModalSearchList: NSView {
       let all = NSRange(location: 0, length: out.length)
       out.enumerateAttribute(.font, in: all) { value, range, _ in
         guard let font = value as? NSFont else { return }
-        out.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: 14) ?? NSFont.systemFont(ofSize: 14), range: range)
+        out.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: DewType.size(14)) ?? DewType.font(14), range: range)
       }
       out.enumerateAttribute(.link, in: all) { value, range, _ in
         if value == nil { out.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
@@ -1172,7 +1180,7 @@ final class RenameTabModal: NSView {
     outline.lineWidth = 1
     outline.zPosition = 5
     layer?.addSublayer(outline)
-    done.font = .systemFont(ofSize: 14)
+    DewType.track(done, 14)
     done.isHidden = true
     addSubview(done)
     navigable = NavigableField(config())
@@ -1327,9 +1335,9 @@ final class Spinner: NSView {
     glass = view
     layer?.addSublayer(emoji)
     emoji.zPosition = 10
-    label.font = .boldSystemFont(ofSize: 28)
+    DewType.track(label, 28, weight: .bold)
     label.alignment = .center
-    note.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
+    DewType.track(note, 15, weight: .light)
     note.textColor = .secondaryLabelColor
     note.alignment = .center
     note.alphaValue = 1

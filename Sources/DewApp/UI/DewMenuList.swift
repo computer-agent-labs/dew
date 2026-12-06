@@ -5,12 +5,14 @@ import DewCore
 /// out. The app's own lists set it.
 extension DewMenuList {
   static let hiddenWindow = NSUserInterfaceItemIdentifier("dew.menuList.hidden")
-  /// The create menu's.
-  static let rowHeight: CGFloat = 32
+  /// The create menu's, grown with Text size as the body line does.
+  static var rowHeight: CGFloat { DewType.height(32) }
   static let minWidth: CGFloat = 140
   static let maxWidth: CGFloat = 280
-  /// About eleven rows; more scroll.
-  static let maxHeight: CGFloat = 360
+  /// About eleven rows; more scroll. Taller with Text size, so a list whole at Default stays whole.
+  static var maxHeight: CGFloat { DewType.scale > 1 ? (360 * DewType.scale).rounded() : 360 }
+  /// The icon or check column beside a row's title: half the text's growth (`DewType.icon`).
+  static var glyphColumn: CGFloat { DewType.icon(16) }
   /// The sidebar's pill corners, less the 6 pt the rows sit in from the list's edge.
   static let rowRadius: CGFloat = Metrics.tabRowCornerRadius - 2
   /// A whole-rows list's widest: a corner card's width.
@@ -136,7 +138,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
         view = rowView
       case .header(let title):
         let label = Label(labelWithString: title)
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        DewType.track(label, 11, weight: .semibold)
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
@@ -155,6 +157,17 @@ final class DewMenuList: NSView, NSPopoverDelegate {
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(id)
     ViewAnchors.tag(self, id)
+    // A Text size change while it's open: measured again in place (the rows' labels took the size first), the popover
+    // with it; rows past its height stay reachable as before (a whole-rows list scrolls).
+    DewType.observe(self) { [weak self] in self?.remeasure() }
+  }
+
+  private func remeasure() {
+    for view in views { view.needsLayout = true }
+    guard popover?.isShown == true else { return }
+    frame.size = listSize
+    popover?.contentSize = frame.size
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -168,7 +181,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
     case .action:
       guard wholeRows, let row = views[index] as? RowView else { return DewMenuList.rowHeight }
       return row.height(width: width)
-    case .header: return (index == 0 ? 2 : 6) + ceil(NSFont.systemFont(ofSize: 11, weight: .semibold).boundingRectForFont.height) + 2
+    case .header: return (index == 0 ? 2 : 6) + ceil(DewType.font(11, weight: .semibold).boundingRectForFont.height) + 2
     case .divider: return 9
     }
   }
@@ -327,8 +340,8 @@ final class DewMenuList: NSView, NSPopoverDelegate {
     private var hover = HoverAfterMove()
     /// `wholeRows`: the title wraps as it needs, its check on the first line's middle.
     private let wraps: Bool
-    /// One line of the 13 pt medium title (`DewMenuList.wholeRowLine`).
-    static let line: CGFloat = 16
+    /// One line of the 13 pt medium title (`DewMenuList.wholeRowLine`), grown with Text size.
+    static var line: CGFloat { DewType.height(16) }
 
     init(item: DewMenuItem, enabled: Bool, leading: Bool, index: Int, list: DewMenuList, wraps: Bool = false) {
       self.item = item
@@ -341,7 +354,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       wantsLayer = true
       layer?.addSublayer(fill)
       layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(label, 13, weight: .medium)
       if wraps {
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
@@ -365,10 +378,10 @@ final class DewMenuList: NSView, NSPopoverDelegate {
 
     override var isFlipped: Bool { true }
 
-    var idealWidth: CGFloat { 8 + (leading ? 16 + 8 : 0) + label.intrinsicContentSize.width - 4 + 8 }
+    var idealWidth: CGFloat { 8 + (leading ? DewMenuList.glyphColumn + 8 : 0) + label.intrinsicContentSize.width - 4 + 8 }
 
     /// The words' room in a row `width` wide.
-    private func labelWidth(_ width: CGFloat) -> CGFloat { max(0, width - 8 - (leading ? 16 + 8 : 0) - 8) }
+    private func labelWidth(_ width: CGFloat) -> CGFloat { max(0, width - 8 - (leading ? DewMenuList.glyphColumn + 8 : 0) - 8) }
 
     private func labelHeight(_ width: CGFloat) -> CGFloat {
       ceil(label.sizeThatFits(NSSize(width: labelWidth(width) + 4, height: .greatestFiniteMagnitude)).height)
@@ -397,20 +410,21 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2
       if leading {
         let scale = window?.backingScaleFactor ?? 2
+        let column = DewMenuList.glyphColumn
         glyph.contents = nil
-        if item.checked, let g = SymbolImages.image("checkmark", pointSize: 12, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
+        if item.checked, let g = SymbolImages.image("checkmark", pointSize: DewType.icon(12), weight: .semibold, color: ink, appearance: appearance, scale: scale) {
           g.apply(to: glyph)
-          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
+          glyph.frame = CGRect(x: x + (column - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
         } else if let image = item.image {
           glyph.contents = image
           glyph.contentsGravity = .resizeAspect
-          glyph.frame = CGRect(x: x, y: mid - 8, width: 16, height: 16)
+          glyph.frame = CGRect(x: x, y: mid - column / 2, width: column, height: column)
         } else if let symbol = item.systemImage,
-                  let g = SymbolImages.image(symbol, pointSize: 13, color: ink, appearance: appearance, scale: scale) {
+                  let g = SymbolImages.image(symbol, pointSize: DewType.icon(13), color: ink, appearance: appearance, scale: scale) {
           g.apply(to: glyph)
-          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
+          glyph.frame = CGRect(x: x + (column - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
         }
-        x += 16 + 8
+        x += column + 8
       }
       label.textColor = ink
       if wraps {

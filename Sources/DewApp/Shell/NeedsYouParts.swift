@@ -70,9 +70,13 @@ final class CornerText: NSView, CornerPart {
   /// At most this wide (`.frame(maxWidth:)`), from the leading edge.
   var maxWidth: CGFloat = .greatestFiniteMagnitude
 
-  init(_ text: NSAttributedString, lines: Int = 0, selectable: Bool = false, middle: Bool = false) {
+  /// Its words, made again at a new Text size (`DewType.observe`): the expression it was given, read each time.
+  private var make: () -> NSAttributedString
+
+  init(_ text: @escaping @autoclosure () -> NSAttributedString, lines: Int = 0, selectable: Bool = false, middle: Bool = false) {
+    make = text
     super.init(frame: .zero)
-    label.attributedStringValue = text
+    label.attributedStringValue = text()
     label.maximumNumberOfLines = lines
     if lines > 0 {
       label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
@@ -81,15 +85,27 @@ final class CornerText: NSView, CornerPart {
     label.selectsText = selectable
     label.drawsBackground = false
     addSubview(label)
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.label.attributedStringValue = self.make()
+      self.cornerCardResized()
+    }
   }
 
-  convenience init(_ text: String, font: NSFont, color: NSColor, lines: Int = 0, lineSpacing: CGFloat = 0, selectable: Bool = false,
-                   middle: Bool = false) {
+  /// `font` is read again at each Text size change (pass `DewType.font(…)`).
+  convenience init(_ text: String, font: @escaping @autoclosure () -> NSFont, color: NSColor, lines: Int = 0, lineSpacing: CGFloat = 0,
+                   selectable: Bool = false, middle: Bool = false) {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = lineSpacing
     paragraph.lineBreakMode = lines == 1 ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byWordWrapping
-    self.init(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]),
-              lines: lines, selectable: selectable, middle: middle)
+    let make = { NSAttributedString(string: text, attributes: [.font: font(), .foregroundColor: color, .paragraphStyle: paragraph]) }
+    self.init(make(), lines: lines, selectable: selectable, middle: middle)
+  }
+
+  /// New words (the expression read again at each Text size change).
+  func set(_ text: @escaping @autoclosure () -> NSAttributedString) {
+    make = text
+    label.attributedStringValue = text()
   }
 
   @available(*, unavailable)
@@ -150,7 +166,7 @@ final class CornerWell: NSView, CornerPart {
     text = WrapLabel(wrappingLabelWithString: words)
     super.init(frame: .zero)
     addSubview(well)
-    text.font = code ? .monospacedSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12)
+    DewType.track(text, 12, design: code ? .monospaced : .default)
     text.textColor = .labelColor
     text.selectsText = true
     text.drawsBackground = false

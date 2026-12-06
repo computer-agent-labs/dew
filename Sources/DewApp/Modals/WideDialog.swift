@@ -60,9 +60,9 @@ final class WideDialog: NSView {
     layer?.addSublayer(icon)
     // Over the glass view (AppKit orders subviews' layers above layers added to the view itself).
     icon.zPosition = 10
-    self.title.font = .boldSystemFont(ofSize: 22)
+    DewType.track(self.title, 22, weight: .bold)
     self.title.alignment = .left
-    self.text.font = .systemFont(ofSize: 13)
+    DewType.track(self.text, 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .left
     self.text.attributedStringValue = Self.leading(PromptCard.markdown(rawText, link: colors.accent, strong: Self.strong))
@@ -421,7 +421,7 @@ final class LinkButton: NSButton {
     isBordered = false
     bezelStyle = .inline
     setButtonType(.momentaryChange)
-    attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: 12)])
+    attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: DewType.font(12)])
     target = self
     self.action = #selector(fire)
     if let identifier { setAccessibilityIdentifier(identifier) }

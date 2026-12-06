@@ -253,7 +253,7 @@ final class SplitHome: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let inner = bounds.insetBy(dx: 20, dy: 20)
     // "+ New Side Page": 22 pt semibold (`.title`), ⇧ Space under it.
-    let titleFont = NSFont.systemFont(ofSize: 22, weight: .semibold)
+    let titleFont = DewType.font(22, weight: .semibold)
     let text = NSMutableAttributedString()
     if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 22, weight: .semibold)) {
       let attachment = NSTextAttachment()
@@ -320,7 +320,7 @@ final class SplitHome: NSView {
       animatesHover = false
       self.action = action
       self.title.stringValue = title
-      self.title.font = .systemFont(ofSize: 15, weight: .medium)
+      DewType.track(self.title, 15, weight: .medium)
       self.title.textColor = .labelColor
       content.addSubview(self.title)
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -382,7 +382,7 @@ final class DownloadsSide: NSView {
   private let app: AppState
   private let back = DewAgentBackButton()
   private let title = Label(labelWithString: "Downloads")
-  private let clear = BasicButton(title: "Clear all", font: .systemFont(ofSize: 13))
+  private let clear = BasicButton(title: "Clear all", font: DewType.font(13))
   private let scroll = NSScrollView()
   private let list = FlippedList()
   private let empty = EmptyState()
@@ -556,7 +556,7 @@ final class DownloadsSide: NSView {
       wantsLayer = true
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(glyph)
-      line.font = .systemFont(ofSize: 13)
+      DewType.track(line, 13)
       line.textColor = .secondaryLabelColor
       addSubview(line)
       setAccessibilityIdentifier("sideView.downloads.empty")
@@ -603,8 +603,8 @@ final class DownloadsSide: NSView {
     /// Show in Finder (a finished file): the row icon button, shown on hover.
     private let reveal = TabActionButton(symbol: "magnifyingglass")
     /// Give a renamed file its first name back, and keep a flagged one: in Back's quiet words.
-    private let undo = BasicButton(title: "Undo", font: .systemFont(ofSize: 13))
-    private let keep = BasicButton(title: "Keep", font: .systemFont(ofSize: 13))
+    private let undo = BasicButton(title: "Undo", font: DewType.font(13))
+    private let keep = BasicButton(title: "Keep", font: DewType.font(13))
     /// Cancel a running download, or delete a flagged one.
     private let cancel = TabActionButton(symbol: "xmark")
     private let track = StillLayer()
@@ -765,7 +765,7 @@ final class DownloadsSide: NSView {
       // The icon and the two lines.
       let textX = pad + Self.iconSize + Self.iconGap
       let textWidth = max(0, wordsEnd - textX)
-      let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+      let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: DewType.font(13, weight: .medium),
                                                                                  .foregroundColor: NSColor.labelColor])
       if shown.state == .cancelled {
         nameText.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: nameText.length))
@@ -778,7 +778,7 @@ final class DownloadsSide: NSView {
       let cut = NSMutableParagraphStyle()
       cut.lineBreakMode = said.struck ? .byTruncatingMiddle : .byTruncatingTail
       var attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 13), .paragraphStyle: cut,
+        .font: DewType.font(13), .paragraphStyle: cut,
         .foregroundColor: said.failure ? NSColor.alert : NSColor.secondaryLabelColor,
       ]
       if said.struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }

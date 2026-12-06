@@ -113,7 +113,7 @@ final class ModalField: NSView, NSTextFieldDelegate {
   /// The person typed in it.
   var onEdit: (() -> Void)?
 
-  init(app: AppState, placeholder: String, secure: Bool = false, inset: CGSize = CGSize(width: 10, height: 8), font: NSFont = .systemFont(ofSize: 13)) {
+  init(app: AppState, placeholder: String, secure: Bool = false, inset: CGSize = CGSize(width: 10, height: 8), font: NSFont? = nil) {
     self.app = app
     self.inset = inset
     field = secure ? NSSecureTextField() : NSTextField()
@@ -124,7 +124,8 @@ final class ModalField: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = font
+    // 13 pt by default, following Text size; a font given is the caller's to keep.
+    if let font { field.font = font } else { DewType.track(field, 13) }
     field.placeholderString = placeholder
     field.cell?.isScrollable = true
     field.cell?.wraps = false
@@ -149,7 +150,7 @@ final class ModalField: NSView, NSTextFieldDelegate {
   /// The text's line: the font's line height, not the cell's measure (the sign-in code field's 15 pt monospaced medium:
   /// 18 pt, where the cell's 19 made the plate 35 pt, not 34, and put every row under it a pixel low). 16 pt for 13 pt
   /// system text either way.
-  private var lineHeight: CGFloat { NSLayoutManager().defaultLineHeight(for: field.font ?? .systemFont(ofSize: 13)) }
+  private var lineHeight: CGFloat { NSLayoutManager().defaultLineHeight(for: field.font ?? DewType.font(13)) }
 
   var height: CGFloat { lineHeight + inset.height * 2 }
 
@@ -232,14 +233,27 @@ final class VerticalStack: NSView, WidthMeasured {
   }
 }
 
-/// A wrapping label in a font and colour, at the full height of its lines.
+/// A wrapping label in a font and colour, at the full height of its lines. With no font, 13 pt following Text size;
+/// `wrappingLabel(_:size:weight:design:…)` follows it at another size. A font given is set once (the caller keeps it).
 @MainActor
-func wrappingLabel(_ text: String, font: NSFont = .systemFont(ofSize: 13), color: NSColor = .labelColor, alignment: NSTextAlignment = .left,
+func wrappingLabel(_ text: String, font: NSFont? = nil, color: NSColor = .labelColor, alignment: NSTextAlignment = .left,
                  lines: Int = 0) -> NSTextField {
+  let label = wrappingLabel(text, size: 13, color: color, alignment: alignment, lines: lines)
+  if let font {
+    DewType.untrack(label)
+    label.font = font
+  }
+  return label
+}
+
+/// A wrapping label at `size` (in `weight`, `design`), following Text size (`DewType.track`).
+@MainActor
+func wrappingLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
+                   color: NSColor = .labelColor, alignment: NSTextAlignment = .left, lines: Int = 0) -> NSTextField {
   // The kit's labels (macOS 27): one line at its cell's width (a bare NSTextField's cut "Extensions" to "Extensi…"),
   // more lines broken as `WrapLabel` breaks them.
   let label: NSTextField = lines == 1 ? Label(labelWithString: text) : WrapLabel(wrappingLabelWithString: text)
-  label.font = font
+  DewType.track(label, size, weight: weight, design: design)
   label.textColor = color
   label.alignment = alignment
   label.isSelectable = false
@@ -267,8 +281,9 @@ final class ClosureAction: NSObject {
 /// Text in a 'markdown' string (`Text(LocalizedStringKey(_))`): **bold** and *italic*, left aligned (`PromptCard`
 /// centres its own).
 @MainActor
-func markdownLabel(_ text: String, font: NSFont = .systemFont(ofSize: 13), color: NSColor = .secondaryLabelColor,
+func markdownLabel(_ text: String, font: NSFont? = nil, color: NSColor = .secondaryLabelColor,
                     alignment: NSTextAlignment = .left) -> NSAttributedString {
+  let font = font ?? DewType.font(13)
   let centred = NSMutableAttributedString(attributedString: PromptCard.markdown(text))
   let paragraph = NSMutableParagraphStyle()
   paragraph.alignment = alignment
@@ -277,7 +292,8 @@ func markdownLabel(_ text: String, font: NSFont = .systemFont(ofSize: 13), color
   centred.addAttribute(.foregroundColor, value: color, range: whole)
   centred.enumerateAttribute(.font, in: whole) { value, range, _ in
     let traits = (value as? NSFont)?.fontDescriptor.symbolicTraits ?? []
-    var resized = NSFont.systemFont(ofSize: font.pointSize, weight: traits.contains(.bold) ? .bold : .regular)
+    // `font` is already at the size (`DewType.font`): only its weight changes here.
+    var resized = NSFont.systemFont(ofSize: font.pointSize, weight: traits.contains(.bold) ? .bold : .regular)  // text-size: already scaled
     if traits.contains(.italic) { resized = NSFontManager.shared.convert(resized, toHaveTrait: .italicFontMask) }
     centred.addAttribute(.font, value: resized, range: range)
   }

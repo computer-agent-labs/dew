@@ -11,7 +11,7 @@ final class SensitiveOptionView: NSView, WidthMeasured {
 
   init(app: AppState, option: SensitiveOperation.Option) {
     let row = SwitchLine(app: app, option: option)
-    let lines = option.lines.map { wrappingLabel($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor) }
+    let lines = option.lines.map { wrappingLabel($0, size: 12, color: .secondaryLabelColor) }
     stack = VerticalStack([row] + lines, spacing: 6)
     super.init(frame: .zero)
     addSubview(stack)

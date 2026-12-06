@@ -69,11 +69,8 @@ extension TourStep {
 @MainActor
 enum HintType {
   static func titleFont(_ size: CGFloat) -> NSFont {
-    let system = NSFont.systemFont(ofSize: size, weight: .bold)
-    if HintLook.titleFace == .rounded {
-      return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
-    }
-    return DewFont.display(size, weight: .bold)
+    // A tip's title follows Text size (it isn't one of the setup's hero moments, F7).
+    DewType.font(size, weight: .bold, design: HintLook.titleFace == .rounded ? .rounded : .display)
   }
 }
 
@@ -131,10 +128,11 @@ private enum HintPiece: Hashable {
 
 @MainActor
 private enum HintCardPlanner {
-  static let mainHeight: CGFloat = 34
-  static let wideHeight: CGFloat = 40
+  /// The buttons' row, grown with Text size as the body line does.
+  static var mainHeight: CGFloat { DewType.height(34) }
+  static var wideHeight: CGFloat { DewType.height(40) }
 
-  static func wordFont(_ size: CGFloat) -> NSFont { .systemFont(ofSize: size) }
+  static func wordFont(_ size: CGFloat) -> NSFont { DewType.font(size) }
 
   /// One line of text's height: the layout manager's default line height for `font`, rounded up.
   static func lineHeight(_ font: NSFont) -> CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: font)) }
@@ -219,12 +217,15 @@ private enum HintCardPlanner {
   static func body(_ parts: [HintTextPart], ink: NSColor, emphasis: NSColor, size: CGFloat, width: CGFloat, origin: CGPoint,
                    more: Bool, into drawn: inout [HintDrawn]) -> CGFloat {
     let font = wordFont(size)
-    let emphasisFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+    let emphasisFont = DewType.font(size, weight: .semibold)
     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
     let emphasisAttributes: [NSAttributedString.Key: Any] = [.font: emphasisFont, .foregroundColor: emphasis]
     let wordHeight = lineHeight(font)
-    let space = (size * 0.25).rounded()
-    let lineHeight = (size * 1.42 * 2).rounded() / 2
+    // The words' size at Text size: their spacing and lines follow it; key caps keep theirs, icons grow half as much.
+    let text = DewType.size(size)
+    let iconSize = DewType.icon(size)
+    let space = (text * 0.25).rounded()
+    let lineHeight = (text * 1.42 * 2).rounded() / 2
     // Each run as one piece: its parts side by side (an HStack with no spacing), centred on its height.
     struct Placed { var drawn: [(HintDrawn, CGRect)]; var size: CGSize }
     var placed: [Placed] = []
@@ -246,7 +247,7 @@ private enum HintCardPlanner {
           let w = caps.map(\.width).reduce(0, +) + CGFloat(max(0, caps.count - 1)) * 3
           items.append((piece, CGSize(width: w, height: caps.map(\.height).max() ?? 0)))
         case .icon:
-          items.append((piece, CGSize(width: size + 7 + 4, height: size + 7)))
+          items.append((piece, CGSize(width: iconSize + 7 + 4, height: iconSize + 7)))
         }
       }
       let height = items.map { $0.size.height }.max() ?? 0
@@ -268,8 +269,8 @@ private enum HintCardPlanner {
             kx += cap.width + 3
           }
         case .icon(let name):
-          let box = CGRect(x: frame.minX + 2, y: frame.minY, width: size + 7, height: size + 7)
-          pieces.append((.icon(name, box, ink: ink, size: size), box))
+          let box = CGRect(x: frame.minX + 2, y: frame.minY, width: iconSize + 7, height: iconSize + 7)
+          pieces.append((.icon(name, box, ink: ink, size: iconSize), box))
         }
         x += item.size.width
       }
@@ -366,7 +367,7 @@ private enum HintCardPlanner {
       // No small line under the title; a tour picked up after a quit says so there, in the setup's grey.
       if model.resumed {
         let sub = NSAttributedString(string: "Picking up where you left off",
-                                     attributes: [.font: NSFont.systemFont(ofSize: 13),
+                                     attributes: [.font: DewType.font(13),
                                                   .foregroundColor: NSColor.labelColor.opacity(more ? 1 : 0.55)])
         let h = ceil(sub.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                       options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
@@ -378,12 +379,13 @@ private enum HintCardPlanner {
         // The step was just done: what happened, in place of what to do (`TourResultLine`: the card kept saying to do
         // what had just been done), until Next. "✓ Marked as done" in the step's colour, the buttons' height.
         let resultColour = colour.readable(on: palette.background, minimum: more ? 7 : Contrast.text)
-        let text = NSAttributedString(string: result, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium),
+        let text = NSAttributedString(string: result, attributes: [.font: DewType.font(14, weight: .medium),
                                                                    .foregroundColor: resultColour])
-        let symbol = CGRect(x: inset.x, y: y + (mainHeight - 17) / 2, width: 17, height: 17)
-        plan.drawn.append(.symbol("checkmark.circle.fill", symbol, resultColour, pointSize: 14, weight: .medium))
-        let words = CGRect(x: symbol.maxX + 6, y: y + (mainHeight - lineHeight(NSFont.systemFont(ofSize: 14))) / 2,
-                           width: width - 23, height: lineHeight(NSFont.systemFont(ofSize: 14)))
+        let mark = DewType.icon(17)
+        let symbol = CGRect(x: inset.x, y: y + (mainHeight - mark) / 2, width: mark, height: mark)
+        plan.drawn.append(.symbol("checkmark.circle.fill", symbol, resultColour, pointSize: DewType.icon(14), weight: .medium))
+        let words = CGRect(x: symbol.maxX + 6, y: y + (mainHeight - lineHeight(DewType.font(14))) / 2,
+                           width: width - 6 - mark, height: lineHeight(DewType.font(14)))
         plan.drawn.append(.text(text, words))
         plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         y += mainHeight
@@ -509,7 +511,7 @@ enum HintGlassKey {
 
   private static func metrics(_ height: CGFloat) -> Metrics {
     let glyph = (height * 0.58).rounded()
-    let shown = NSFont.systemFont(ofSize: glyph, weight: .semibold).capHeight
+    let shown = NSFont.systemFont(ofSize: glyph, weight: .semibold).capHeight  // text-size: a glass key keeps its size
     let room = ((height - shown) / 2 * 2).rounded() / 2
     return Metrics(glyph: glyph, shown: shown, room: room, radius: (height * 0.28).rounded())
   }
@@ -524,7 +526,7 @@ enum HintGlassKey {
   }
 
   static func roundedFont(_ size: CGFloat, weight: NSFont.Weight = .semibold) -> NSFont {
-    let system = NSFont.systemFont(ofSize: size, weight: weight)
+    let system = NSFont.systemFont(ofSize: size, weight: weight)  // text-size: a glass key's face keeps its size
     return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
   }
 
@@ -904,6 +906,8 @@ final class HintCardView: NSView {
   /// A hint's strip (its icon, title, ✓ and words).
   private var strip: HintStripView?
   private var plan = HintCardPlan()
+  /// The Text size it was laid out at: at another, the presenter makes the card again (`HintPresenter.card(for:)`).
+  let textScale = DewType.scale
   private(set) var stage: HintStage = .hidden
   private var increaseContrast = false
   private var reduceTransparency = false
@@ -1461,7 +1465,7 @@ final class HintMainButton: NSView {
     wantsLayer = true
     layer?.addSublayer(fill)
     label.stringValue = action.title
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(label, 13, weight: .semibold)
     label.maximumNumberOfLines = 1
     label.alignment = .center
     addSubview(label)
@@ -1584,7 +1588,7 @@ final class HintQuietButton: NSView {
     layer?.addSublayer(fill)
     label.stringValue = action.title
     label.maximumNumberOfLines = 1
-    label.font = .systemFont(ofSize: 13, weight: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .medium : .regular)
+    DewType.track(label, 13, weight: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .medium : .regular)
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -1602,7 +1606,7 @@ final class HintQuietButton: NSView {
   /// in full ink.
   func restyle(palette: Palette) {
     let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    label.font = .systemFont(ofSize: 13, weight: more ? .medium : .regular)
+    DewType.track(label, 13, weight: more ? .medium : .regular)
     label.textColor = more ? HintInk.onCard(palette, increasedContrast: true).quietLabel : NSColor.labelColor.opacity(0.6)
     look()
     needsLayout = true
@@ -1687,7 +1691,8 @@ final class HintQuietButton: NSView {
 /// it: right-click only.
 @MainActor
 final class HintStripView: NSView {
-  static let headerHeight: CGFloat = 22
+  /// The first row (the icon, the title, the ✓), grown with Text size as the body line does.
+  static var headerHeight: CGFloat { DewType.height(22) }
   /// "Turn off tips" on the strip's right-click and VoiceOver's action.
   static let turnOffTitle = "Turn off tips"
   static let turnOffIcon = "lightbulb.slash"
@@ -1726,7 +1731,7 @@ final class HintStripView: NSView {
       clutter = glyph
     }
     title.stringValue = model.title
-    title.font = DewFont.display(13.5, weight: .bold)
+    DewType.track(title, 13.5, weight: .bold, design: .display)
     title.maximumNumberOfLines = 1
     title.lineBreakMode = .byTruncatingTail
     title.cell?.truncatesLastVisibleLine = true
@@ -1736,6 +1741,8 @@ final class HintStripView: NSView {
     addSubview(check)
     check.setMastered(mastered, animated: false)
     restyle()
+    // A Text size change: the icon and the words drawn again at the new size (the title is tracked).
+    DewType.observe(self) { [weak self] in self?.restyle() }
   }
 
   /// "Turn off tips" for VoiceOver, on the strip's owner (the group it reads as one tip).
@@ -1787,7 +1794,7 @@ final class HintStripView: NSView {
       if model.icon == "dew.tidyBroom", let broom = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
         image = broom
         size = CGSize(width: 14, height: 14)
-      } else if let symbol = SymbolImages.image(model.icon, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance,
+      } else if let symbol = SymbolImages.image(model.icon, pointSize: DewType.icon(12), weight: .semibold, color: ink.discInk, appearance: appearance,
                                                 scale: scale) {
         // AppKit's bitmap of the symbol at its own size, shown 1:1.
         image = nil

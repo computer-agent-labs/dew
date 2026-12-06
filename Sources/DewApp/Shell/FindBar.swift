@@ -86,7 +86,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     fill.wantsLayer = true
     glass.contentView = fill
     addSubview(glass)
-    count.font = .systemFont(ofSize: 10, weight: .light)
+    DewType.track(count, 10, weight: .light)
     count.textColor = .secondaryLabelColor
     field.bezelStyle = .roundedBezel
     field.placeholderString = "Search"

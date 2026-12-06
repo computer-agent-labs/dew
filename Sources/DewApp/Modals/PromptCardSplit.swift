@@ -148,7 +148,7 @@ extension PromptCard {
         palette = PaletteColors(app.palette)
         super.init(frame: .zero)
         wantsLayer = true
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        DewType.track(label, 13, weight: .semibold)
         label.lineBreakMode = .byTruncatingTail
         label.stringValue = title ?? ""
         label.isHidden = title == nil

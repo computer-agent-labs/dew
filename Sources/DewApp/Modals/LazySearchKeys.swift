@@ -70,7 +70,7 @@ final class BarKeycap {
     let rgba = ink.rgba(for: appearance)
     let key = TextKey(text: string, ink: "\(rgba)", scale: scale, size: size)
     if let cached = texts[key] { return cached }
-    let base = NSFont.systemFont(ofSize: size, weight: .medium)
+    let base = NSFont.systemFont(ofSize: size, weight: .medium)  // text-size: a keycap's face keeps its size
     let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size) ?? base
     let attributed = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: ink])
     let measured = attributed.size()
@@ -374,6 +374,11 @@ extension LazySearch {
       pointer = Pointer(on: self)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      DewType.observe(self) { [weak self] in
+        guard let self, let shown = self.shownWord else { return }
+        self.setWord(shown.text, down: shown.down)
+        self.needsLayout = true
+      }
     }
 
     @available(*, unavailable)
@@ -386,12 +391,20 @@ extension LazySearch {
       return NSSize(width: 8 + keys.size.width + 7 + (w.width - 4) + 8, height: 4 + max(keys.size.height, w.height) + 4)
     }
 
-    func show(token: String, word text: String, down: Bool, tint: NSColor?, locked: Bool, appearance: NSAppearance, scale: CGFloat) {
-      keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale)
+    /// The word as last shown, made again at a new Text size (`DewType.observe`).
+    private var shownWord: (text: String, down: Bool)?
+
+    private func setWord(_ text: String, down: Bool) {
+      shownWord = (text, down)
       word.attributedStringValue = NSAttributedString(string: text, attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .kern: 0.3,
+        .font: DewType.font(13, weight: .medium), .kern: 0.3,
         .foregroundColor: down ? NSColor.labelColor : NSColor.secondaryLabelColor,
       ])
+    }
+
+    func show(token: String, word text: String, down: Bool, tint: NSColor?, locked: Bool, appearance: NSAppearance, scale: CGFloat) {
+      keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale)
+      setWord(text, down: down)
       setAccessibilityLabel(text)
       hoverFill.backgroundColor = NSColor.labelColor.opacity(hovered ? 0.06 : 0).cgColor(in: appearance)
       // `onChange(of: locked)`: only a change to locked, never the first showing.
@@ -404,9 +417,7 @@ extension LazySearch {
     /// read or clicked (`ModifierChipRoom`; the caller hides it). Its state starts over, as a chip made anew.
     func showRoom(token: String, word text: String, appearance: NSAppearance, scale: CGFloat) {
       keys.reserve([token], appearance: appearance, scale: scale)
-      word.attributedStringValue = NSAttributedString(string: text, attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .kern: 0.3, .foregroundColor: NSColor.secondaryLabelColor,
-      ])
+      setWord(text, down: false)
       shownLocked = nil
       needsLayout = true
     }
@@ -517,7 +528,7 @@ extension LazySearch {
       layer?.addSublayer(fill)
       layer?.addSublayer(emboss.light)
       layer?.addSublayer(icon)
-      label.font = .systemFont(ofSize: 15, weight: .medium)
+      DewType.track(label, 15, weight: .medium)
       label.textColor = .labelColor
       label.lineBreakMode = .byClipping
       // The button reads its words as its name: no text of their own.
@@ -544,7 +555,7 @@ extension LazySearch {
       (hasIcon ? 16 + 6 : 0) + max(0, label.intrinsicContentSize.width - 4)
     }
 
-    override var fittingSize: NSSize { NSSize(width: 8 + contentWidth + (hovering ? 16 : 0) + 8, height: 28) }
+    override var fittingSize: NSSize { NSSize(width: 8 + contentWidth + (hovering ? 16 : 0) + 8, height: DewType.height(28)) }
 
     func show(name: String, icon spec: IconSpec?, tint: NSColor, cache: CommandImageCache?, offline: Bool, appearance: NSAppearance, scale: CGFloat) {
       self.name = name
@@ -658,7 +669,7 @@ extension LazySearch {
       hoverFill.cornerCurve = .continuous
       layer?.addSublayer(hoverFill)
       layer?.addSublayer(keys.layer)
-      word.font = .systemFont(ofSize: 12)
+      DewType.track(word, 12)
       word.lineBreakMode = .byClipping
       // The button reads its words as its name: no text of their own.
       word.setAccessibilityElement(false)
@@ -763,19 +774,19 @@ extension LazySearch {
     func update(path: String, selected: Bool, accent: NSColor, maxWidth: CGFloat, appearance: NSAppearance, scale: CGFloat) -> CGSize? {
       let dark = ColorMath.isDark(appearance)
       let ink = NSColor.labelColor.opacity(selected ? 0.9 : 0.75)
-      let starImage = SymbolImages.image("star.fill", pointSize: 8, weight: .bold, color: ink, appearance: appearance, scale: scale)
+      let starImage = SymbolImages.image("star.fill", pointSize: DewType.icon(8), weight: .bold, color: ink, appearance: appearance, scale: scale)
       let starSize = starImage?.size ?? .zero
       let style = NSMutableParagraphStyle()
       style.lineBreakMode = .byTruncatingHead
       let attributed = NSAttributedString(string: path, attributes: [
-        .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink, .paragraphStyle: style,
+        .font: DewType.font(11, weight: .medium), .foregroundColor: ink, .paragraphStyle: style,
       ])
       let measured = attributed.size()
       let fixed = 6 + starSize.width + 3 + 6
       let textWidth = min(ceil(measured.width), maxWidth - fixed)
       guard textWidth >= 20 || textWidth >= ceil(measured.width) else { return nil }
       let textSize = CGSize(width: max(0, textWidth), height: ceil(measured.height))
-      size = CGSize(width: fixed + textSize.width, height: 18)
+      size = CGSize(width: fixed + textSize.width, height: DewType.height(18))
       layer.bounds = CGRect(origin: .zero, size: size)
       let rect = layer.bounds
       Shapes.fill(fill, rect, radius: 5)

@@ -21,10 +21,13 @@ import DewCore
 final class LazySearch: NSView {
   static let maxContentHeight: CGFloat = 450
   static let headerHeight: CGFloat = 60
-  static let rowHeight: CGFloat = 45
+  /// A row: 45 pt, grown with Text size as the body line does (`DewType.height`).
+  static var rowHeight: CGFloat { DewType.height(45) }
+  /// "From pages you read": two lines, 56 pt at Default.
+  static var passageHeight: CGFloat { DewType.height(56, lines: 2) }
   /// A group name's height: 12 pt medium's line, 10 above and 4 below (`LazySearchSectionHeader`).
-  static let sectionHeaderHeight: CGFloat = 14 + sectionLineHeight
-  private static let sectionLineHeight: CGFloat = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 12, weight: .medium)))
+  static var sectionHeaderHeight: CGFloat { 14 + sectionLineHeight }
+  private static var sectionLineHeight: CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: DewType.font(12, weight: .medium))) }
 
   private let system: CommandSystem
   private let app: AppState
@@ -163,7 +166,7 @@ final class LazySearch: NSView {
     // them, where the card's glass hid the magnifier (and a mode's or site's icon) in every capture.
     headerIcon.zPosition = 1
     clip.layer?.addSublayer(headerIcon)
-    ghost.font = .systemFont(ofSize: 18)
+    DewType.track(ghost, 18)
     ghost.lineBreakMode = .byClipping
     clip.addSubview(ghost)
     clip.addSubview(field.field)
@@ -176,7 +179,7 @@ final class LazySearch: NSView {
       chip.setAccessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
       clip.addSubview(chip)
     }
-    pickCount.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+    DewType.track(pickCount, 13, weight: .medium, design: .monospacedDigit)
     for view in [pickCount, removePicked, cancelPicks, viewMore, removeResults] as [NSView] { clip.addSubview(view) }
     removePicked.action = { [weak self] in self?.model.removeHistoryPicks() }
     cancelPicks.action = { [weak self] in self?.model.cancelHistoryPicks() }
@@ -219,6 +222,13 @@ final class LazySearch: NSView {
     ViewAnchors.anchor(self, "commandBar.panel")  // field and results, as tall as they are
     ViewAnchors.anchor(field.field, "commandBar.field")  // the bar's text field
     observation = StateObservation(value: { [weak self] in self?.readState() ?? Reads() }, changed: { [weak self] _ in self?.update() })
+    // A Text size change while it's open: the rows, the ghost and the header drawn again at the new size, the card's
+    // height with them (a closed kept card draws afresh at its next opening).
+    DewType.observe(self) { [weak self] in
+      guard let self, self.isShown else { return }
+      self.update()
+      self.needsLayout = true
+    }
     // The rows under a resting pointer don't take the highlight: the model rested it as it built them
     // (`LazySearchModel.restingPointer`).
     update()
@@ -433,7 +443,7 @@ final class LazySearch: NSView {
     outline.isHidden = !inPanel
     layer?.shadowOpacity = inPanel ? 0.03 : 0
     if !inPanel { drawsOwnShadow = false }
-    field.field.font = .systemFont(ofSize: fieldFontSize)
+    DewType.track(field.field, fieldFontSize)
     if spec == nil { embeddedRowBackground = nil }
     update()
     needsLayout = true
@@ -688,6 +698,8 @@ final class LazySearch: NSView {
     private var value: [Value] = []
 
     mutating func get(_ key: [AnyHashable], _ make: () -> Value) -> Value {
+      // Drawn again at another Text size (a glyph's size follows it, `DewType.icon`).
+      let key = key + [DewType.scale]
       if key == self.key, let kept = value.first { return kept }
       let made = make()
       self.key = key
@@ -723,10 +735,10 @@ final class LazySearch: NSView {
     // The ghost completion behind the field: what was typed in clear, then the rest and the hint at secondary 50 %.
     let g = model.ghostText
     let hint = model.ghostHint(fullText: g.typed + g.completion)
-    let ghostText = NSMutableAttributedString(string: g.typed, attributes: [.font: NSFont.systemFont(ofSize: fieldFontSize), .foregroundColor: NSColor.clear])
+    let ghostText = NSMutableAttributedString(string: g.typed, attributes: [.font: DewType.font(fieldFontSize), .foregroundColor: NSColor.clear])
     if !(g.completion.isEmpty && hint == nil) {
       ghostText.append(NSAttributedString(string: g.completion + (hint ?? ""),
-                                          attributes: [.font: NSFont.systemFont(ofSize: fieldFontSize), .foregroundColor: quietInk(0.5)]))
+                                          attributes: [.font: DewType.font(fieldFontSize), .foregroundColor: quietInk(0.5)]))
       s.ghost = ghostText
     }
     s.historyResultCount = model.historyResultCount
@@ -952,7 +964,7 @@ final class LazySearch: NSView {
     var above: CGFloat = 0
     for option in model.flatOptions {
       slides.append(above)
-      if model.isHistoryGapClosed(option) { above += 45 }
+      if model.isHistoryGapClosed(option) { above += Self.rowHeight }
     }
     slides.append(above)
     return slides
@@ -1238,13 +1250,13 @@ final class LazySearch: NSView {
           y += answerHeight
         case .passage:
           placed.append(ListPlace(kind: .passage, id: option.id, option: option, index: index,
-                                  frame: CGRect(x: 0, y: y, width: width, height: 56)))
-          y += 56
+                                  frame: CGRect(x: 0, y: y, width: width, height: Self.passageHeight)))
+          y += Self.passageHeight
         case .history:
           // A gone row's gap closes: the rows under it sit 45 pt up per closed row above them (`historySlides`).
           placed.append(ListPlace(kind: .history, id: option.id, option: option, index: index,
-                                  frame: CGRect(x: 0, y: y - (slides.isEmpty ? 0 : slides[index]), width: width, height: 45)))
-          y += 45
+                                  frame: CGRect(x: 0, y: y - (slides.isEmpty ? 0 : slides[index]), width: width, height: Self.rowHeight)))
+          y += Self.rowHeight
         case .standard, .command:
           placed.append(ListPlace(kind: .standard, id: option.id, option: option, index: index,
                                   label: showsHeaders ? nil : (Self.rowLabel(section.title) ?? (option.isSearchSuggestion ? "Suggestion" : nil)),
@@ -1344,7 +1356,7 @@ final class LazySearch: NSView {
         guard showing || existing == nil else { continue }
         let header = existing ?? {
           let label = Label(labelWithString: place.title)
-          label.font = .systemFont(ofSize: 12, weight: .medium)
+          DewType.track(label, 12, weight: .medium)
           list.addSubview(label)
           headers[place.id] = label
           return label
@@ -1694,13 +1706,13 @@ final class LazySearch: NSView {
       shelfChip.layer.isHidden = true
       layer?.addSublayer(shelfChip.layer)
       for label in [title, subtitle, kind, right, action] {
-        label.font = .systemFont(ofSize: 13)
+        DewType.track(label, 13)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      kind.font = .systemFont(ofSize: 12)
-      action.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(kind, 12)
+      DewType.track(action, 13, weight: .medium)
     }
 
     @available(*, unavailable)
@@ -1723,8 +1735,8 @@ final class LazySearch: NSView {
     private static func suggestionTitle(_ suggestion: String, typed: String, secondaryInk: NSColor) -> NSAttributedString {
       let style = NSMutableParagraphStyle()
       style.lineBreakMode = .byTruncatingTail
-      let regular = NSFont.systemFont(ofSize: 13, weight: .regular)
-      let semibold = NSFont.systemFont(ofSize: 13, weight: .semibold)
+      let regular = DewType.font(13)
+      let semibold = DewType.font(13, weight: .semibold)
       let prefix = typed.trimmingCharacters(in: .whitespacesAndNewlines)
       if !prefix.isEmpty,
          let match = suggestion.range(of: prefix, options: [.anchored, .caseInsensitive]),
@@ -1757,9 +1769,11 @@ final class LazySearch: NSView {
       case nil: nil
       }
       var x: CGFloat = 8 + 16
-      let iconBox = CGRect(x: x, y: (height - (glyph.isIconLike ? 17 : 20)) / 2, width: 20, height: glyph.isIconLike ? 17 : 20)
+      // The glyph's 20 pt box (17 tall for an icon-like one), grown with Text size as icons are (`DewType.icon`).
+      let box = DewType.icon(20), boxHeight = DewType.icon(glyph.isIconLike ? 17 : 20)
+      let iconBox = CGRect(x: x, y: (height - boxHeight) / 2, width: box, height: boxHeight)
       if let drawn = iconMemo.get([context.revision, glyph, option.iconTint, appearance.name, scale], {
-        IconGlyph.draw(glyph, .init(color: tint, fontSize: 16, size: 20, height: glyph.isIconLike ? 17 : 20,
+        IconGlyph.draw(glyph, .init(color: tint, fontSize: DewType.icon(16), size: box, height: boxHeight,
                                         imageCornerRadius: 3, templateRendering: true, wantsAccent: context.isMagic),
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
@@ -1776,7 +1790,7 @@ final class LazySearch: NSView {
       }
       // A near-black favicon (luminance under 0.08) on a light 20 pt plate in dark mode (`DarkFaviconPlate`), and an
       // agent's logo tile with a hairline round it (`AgentLogoRim`), both centred on the icon.
-      let tile = CGRect(x: iconBox.midX - 10, y: iconBox.midY - 10, width: 20, height: 20)
+      let tile = CGRect(x: iconBox.midX - box / 2, y: iconBox.midY - box / 2, width: box, height: box)
       plate.frame = tile
       plate.isHidden = !plateMemo.get([context.revision, glyph, appearance.name], {
         dark && glyph.imageURL.flatMap { cache.accentColor(for: $0, offline: true) }.map { Self.luminance($0, in: appearance) < 0.08 } == true
@@ -1789,7 +1803,7 @@ final class LazySearch: NSView {
       } else {
         rim.isHidden = true
       }
-      x += 20 + 12
+      x += box + 12
       // The hints on the right, 16 apart, laid out from the end (the HStack's order backwards).
       var end = width - 8 - 16
       var placed = false
@@ -1907,7 +1921,7 @@ final class LazySearch: NSView {
       if option.isSearchSuggestion, !option.disabled {
         title.attributedStringValue = Self.suggestionTitle(option.title, typed: context.searchText, secondaryInk: barSecondaryInk)
       } else {
-        title.font = .systemFont(ofSize: 13)
+        DewType.track(title, 13)
         title.stringValue = option.title
         title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .labelColor
       }
@@ -1931,14 +1945,15 @@ final class LazySearch: NSView {
         subtitleIcon.isHidden = true
         if let spec = option.subtitleIcon,
            let drawn = subtitleIconMemo.get([context.revision, spec, appearance.name, scale], {
-             IconGlyph.draw(spec, .init(color: barSecondaryInk, fontSize: 12, size: 16, height: 16),
+             IconGlyph.draw(spec, .init(color: barSecondaryInk, fontSize: DewType.icon(12), size: DewType.icon(16), height: DewType.icon(16)),
                                 cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
            }) {
-          iconRoom = 3 + 16
+          let box = DewType.icon(16)
+          iconRoom = 3 + box
           subtitleIcon.isHidden = false
           drawn.apply(to: subtitleIcon)
           let textWidth = max(0, min(ss.width - 4, end - sx - 2 - iconRoom))
-          subtitleIcon.frame = drawn.frame.offsetBy(dx: sx + 2 + textWidth + 3, dy: (height - 16) / 2)
+          subtitleIcon.frame = drawn.frame.offsetBy(dx: sx + 2 + textWidth + 3, dy: (height - box) / 2)
         }
         subtitle.frame = CGRect(x: sx, y: (height - ss.height) / 2, width: max(0, min(ss.width, end - sx + 2 - iconRoom)), height: ss.height)
       } else {
@@ -2052,8 +2067,8 @@ final class LazySearch: NSView {
       fill.cornerCurve = .continuous
       layer?.addSublayer(fill)
       layer?.addSublayer(hat)
-      name.font = .boldSystemFont(ofSize: 12)
-      note.font = .systemFont(ofSize: 12)
+      DewType.track(name, 12, weight: .bold)
+      DewType.track(note, 12)
       note.textColor = .secondaryLabelColor
       note.lineBreakMode = .byTruncatingTail
       addSubview(name)
@@ -2209,12 +2224,12 @@ final class LazySearch: NSView {
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      title.font = .systemFont(ofSize: 13)
-      site.font = .systemFont(ofSize: 13)
+      DewType.track(title, 13)
+      DewType.track(site, 13)
       site.textColor = barSecondaryInk
-      right.font = .systemFont(ofSize: 12)
+      DewType.track(right, 12)
       right.textColor = barSecondaryInk
-      action.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(action, 13, weight: .medium)
     }
 
     @available(*, unavailable)
@@ -2224,7 +2239,7 @@ final class LazySearch: NSView {
 
     /// The passage with each typed word marked where it starts a word (case and accents ignored, as Hindsight matches).
     private static func marked(_ text: String, query: String) -> NSAttributedString {
-      let out = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
+      let out = NSMutableAttributedString(string: text, attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor])
       let words = HindsightWords.query(query).allWords.filter { $0.count >= 2 }
       for word in words {
         var from = text.startIndex
@@ -2361,7 +2376,7 @@ extension LazySearch {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
     /// brings the window forward); a background test run's posted press is no such click (`ActivatingPress`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
-    static let height: CGFloat = 52
+    static var height: CGFloat { DewType.height(52) }
 
     /// Over the bar: what a click on the line, the ⓘ and the credit's link do (`LazySearchAnswerAboveBar`'s row).
     struct AboveBar {
@@ -2417,8 +2432,8 @@ extension LazySearch {
         label.setAccessibilityElement(false)
         addSubview(label)
       }
-      question.font = .systemFont(ofSize: 13)
-      action.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(question, 13)
+      DewType.track(action, 13, weight: .medium)
       info.isHidden = true
       addSubview(info)
       credit.isHidden = true
@@ -2440,7 +2455,7 @@ extension LazySearch {
 
     override var isFlipped: Bool { true }
 
-    private static func answerFont(_ size: CGFloat) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
+    private static func answerFont(_ size: CGFloat) -> NSFont { DewType.font(size, weight: .semibold, design: .monospacedDigit) }
 
     /// The credit's words for `option` (open or not) and the row's height at `width`: 52, and with the credit open its
     /// text and 10 under. Before `show`, so the list frames the row at its height. Over the bar: 45, and with the credit
@@ -2579,7 +2594,7 @@ extension LazySearch {
       // The answer first (`.layoutPriority(1)`): its whole width, shrunk (down to half its size) only past what the
       // question and its ⓘ leave it at the least (its "…" and the ⓘ).
       let questionText = option.subtitle ?? ""
-      let leastQuestion = (questionText.isEmpty ? 0 : ceil(NSAttributedString(string: "…", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width))
+      let leastQuestion = (questionText.isEmpty ? 0 : ceil(NSAttributedString(string: "…", attributes: [.font: DewType.font(13)]).size().width))
         + (hasCredit ? (questionText.isEmpty ? 18 : infoRoom) : 0)
       let room = max(0, end - textX - 12 - leastQuestion)
       let natural = NSAttributedString(string: option.title, attributes: [.font: Self.answerFont(22)]).size().width
@@ -2759,7 +2774,7 @@ extension LazySearch {
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakMode = .byWordWrapping
       paragraph.lineBreakStrategy = .standard
-      text.addAttributes([.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph],
+      text.addAttributes([.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph],
                          range: all)
       for (range, _, _) in found { text.addAttribute(.foregroundColor, value: accent, range: range) }
       storage.setAttributedString(text)
@@ -3126,13 +3141,13 @@ extension LazySearch {
       content.addSubview(lane)
       ToolTipLane.mark(lane)  // the 8 pt-inset pill is its tooltips' lane
       for label in [title, site, time, action] {
-        label.font = .systemFont(ofSize: 13)
+        DewType.track(label, 13)
         label.maximumNumberOfLines = 1
         label.lineBreakMode = .byTruncatingTail
         content.addSubview(label)
       }
-      time.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-      action.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(time, 13, design: .monospacedDigit)
+      DewType.track(action, 13, weight: .medium)
       pickBox.isHidden = true
       pickBox.app = owner.app
       pickBox.lane = lane
@@ -3409,7 +3424,7 @@ extension LazySearch {
       wantsLayer = true
       layer?.cornerRadius = style == .removeResults ? Metrics.tabActionCornerRadius : 5
       layer?.cornerCurve = .continuous
-      label.font = .systemFont(ofSize: 13, weight: style == .pick ? .medium : .regular)
+      DewType.track(label, 13, weight: style == .pick ? .medium : .regular)
       label.attributedStringValue = text(color: .secondaryLabelColor)
       addSubview(label)
       setAccessibilityRole(.button)
@@ -3426,7 +3441,7 @@ extension LazySearch {
 
     /// The title, then the suffix at 70 % 4 pt on, in `color`.
     private func text(color: NSColor) -> NSAttributedString {
-      let font = NSFont.systemFont(ofSize: 13, weight: style == .pick ? .medium : .regular)
+      let font = DewType.font(13, weight: style == .pick ? .medium : .regular)
       guard let suffix else { return NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color]) }
       // The 4 pt after the title's last letter only: on every letter it spaced "Remove" out.
       let out = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
@@ -3524,8 +3539,8 @@ enum LazySearchRow {
 @MainActor
 enum LazySearchView {
   static let layoutEveryKey = ProcessInfo.processInfo.environment["DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY"] == "1"
-  static let rowHeight = LazySearch.rowHeight
-  static let answerRowHeight = LazySearch.AnswerRow.height
+  static var rowHeight: CGFloat { LazySearch.rowHeight }
+  static var answerRowHeight: CGFloat { LazySearch.AnswerRow.height }
 
   static func showsHeaders(_ filter: LazySearchFilter?) -> Bool { LazySearch.showsHeaders(filter) }
 
@@ -3544,7 +3559,7 @@ enum LazySearchView {
     for section in sections {
       for option in section.options {
         switch option.style {
-        case .passage: height += 56
+        case .passage: height += LazySearch.passageHeight
         case .answer: height += heights[option.id] ?? answerRowHeight
         case .standard, .command, .history: height += rowHeight
         }

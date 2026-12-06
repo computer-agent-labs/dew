@@ -133,7 +133,7 @@ final class NeedsYouColumn: NSView {
   static let gap = NeedsYouPlacement.gap
   static let shownAtOnce = 3
   /// "+N more" with the gap above it.
-  static let moreRowHeight: CGFloat = 36
+  static var moreRowHeight: CGFloat { DewType.height(36) }
   /// The emboss shadow's reach past a card's trailing and bottom edges (design rule S7).
   static let shadowReach = EmbossMetrics.shadowReach
   private static let slideKey = "dew.needsYou.slide"
@@ -165,6 +165,9 @@ final class NeedsYouColumn: NSView {
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     observation = StateObservation(value: { [weak self] in self?.signature() ?? [] }, changed: { [weak self] _ in self?.relayout() })
     relayout()
+    // A Text size change: cards whose answers no longer fit are made again with Go to it only (`signature`), the rest
+    // are measured and placed again.
+    DewType.observe(self) { [weak self] in self?.relayout() }
   }
 
   @available(*, unavailable)
@@ -217,6 +220,9 @@ final class NeedsYouColumn: NSView {
     if let ask = needsYou.agentAsk(entry) { parts.append("ask \(ask.id)") }
     parts += needsYou.pageAskSignature(entry)
     parts += AppExtras.needsYouAgents?.cardSignature(entry, needsYou: needsYou) ?? []
+    // Answered on the card or Go to it only: a Text size change can flip it (its answers stop fitting), and the card is
+    // made again for it.
+    parts.append("here \(needsYou.answersInCard(entry)) \(DewType.scale)")
     return parts.joined(separator: "|")
   }
 
@@ -445,8 +451,7 @@ final class NeedsYouMoreRow: NSView {
   }
 
   private func restyle() {
-    let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    let rounded = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 12) ?? base
+    let rounded = DewType.font(12, weight: .semibold, design: .rounded)
     label.attributedStringValue = NSAttributedString(string: words, attributes: [.font: rounded,
                                                                                   .foregroundColor: NeedsYouCornerLook.accentInk(colors)])
     needsLayout = true

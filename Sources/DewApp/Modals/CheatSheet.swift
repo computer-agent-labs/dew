@@ -67,7 +67,7 @@ final class CheatSheet: NSView {
     colors = PaletteColors(palette)
     super.init(frame: .zero)
     wantsLayer = true
-    for label in [expertLabel, splitLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
+    for label in [expertLabel, splitLabel] { DewType.track(label, 13, weight: .medium) }
     // `Toggle(title, isOn:).labelsHidden()`: VoiceOver still names each switch by its title.
     expert.setAccessibilityLabel("Expert Mode")
     ViewAnchors.anchor(expert, "settings.expert-mode")  // its toggle's UI anchor (every build: Help's guides)
@@ -86,7 +86,7 @@ final class CheatSheet: NSView {
     search.isBordered = false
     search.drawsBackground = false
     search.focusRingType = .none
-    search.font = .systemFont(ofSize: 13)
+    DewType.track(search, 13)
     search.target = self
     search.action = #selector(searchChanged)
     search.delegate = self
@@ -365,7 +365,7 @@ final class CheatSheet: NSView {
       if includeSplit { rows.insert(("Side Page Shortcuts", [("Side Page Action", ["shift"])]), at: 0) }
       for (title, entries) in rows where !entries.isEmpty {
         let header = Label(labelWithString: title)
-        header.font = .systemFont(ofSize: 13, weight: .medium)
+        DewType.track(header, 13, weight: .medium)
         header.textColor = .labelColor
         // A section's title is a heading named by its words (`AXHeading desc="Key Actions"`), not a plain text.
         header.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
@@ -380,7 +380,7 @@ final class CheatSheet: NSView {
         y += hs.height + 4
         for (name, keys) in entries {
           let label = Label(labelWithString: name)
-          label.font = .systemFont(ofSize: 13)
+          DewType.track(label, 13)
           label.textColor = .secondaryLabelColor
           let ls = label.intrinsicContentSize
           gap()
@@ -398,7 +398,7 @@ final class CheatSheet: NSView {
           if name == "Side Page Action" {
             drawn = Array(drawn.prefix(1))
             let text = Label(labelWithString: " + key")
-            text.font = .systemFont(ofSize: 13)
+            DewType.track(text, 13)
             text.textColor = .secondaryLabelColor
             plusKey = text
           }

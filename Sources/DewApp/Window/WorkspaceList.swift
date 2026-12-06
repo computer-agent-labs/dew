@@ -59,7 +59,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     field.drawsBackground = false
     field.focusRingType = .none
     field.placeholderString = "Workspace"
-    field.font = .systemFont(ofSize: 13)
+    DewType.track(field, 13)
     field.delegate = self
     AccessibilityFixes.setIdentifier("miniWindow.openIn.filter", on: field)
     addSubview(field)
@@ -68,7 +68,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     scroll.documentView = rowsView
     addSubview(scroll)
     layer?.addSublayer(divider)
-    remember.font = .systemFont(ofSize: 10)
+    DewType.track(remember, 10)
     addSubview(remember)
     toggle.controlSize = .mini
     toggle.target = self
@@ -233,8 +233,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     y += M.dividerHeight + M.spacing
     // "Remember for <site>" (caption, the site medium; secondary 70 %) and its switch (60 %, the accent).
     let site = listed.site
-    let text = NSMutableAttributedString(string: "Remember for ", attributes: [.font: NSFont.systemFont(ofSize: 10)])
-    text.append(NSAttributedString(string: site, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]))
+    let text = NSMutableAttributedString(string: "Remember for ", attributes: [.font: DewType.font(10)])
+    text.append(NSAttributedString(string: site, attributes: [.font: DewType.font(10, weight: .medium)]))
     text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor.opacity(0.7), range: NSRange(location: 0, length: text.length))
     remember.attributedStringValue = text
     // `Toggle(.switch).scaleEffect(0.6)`: the scale doesn't change the layout, so the switch keeps a regular switch's
@@ -336,7 +336,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
         iconLayer.contentsScale = scale
         iconLayer.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
       }
-      let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+      let font = DewType.font(13, weight: .medium)
       let text = NSMutableAttributedString(string: title, attributes: [
         .font: font, .foregroundColor: isDefault || lit ? NSColor.labelColor : NSColor.secondaryLabelColor,
       ])
@@ -352,7 +352,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
           arrow.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         }
         goLabel.attributedStringValue = NSAttributedString(string: remember ? "Save and Go" : "Go", attributes: [
-          .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: accent.opacity(0.8),
+          .font: DewType.font(13, weight: .medium), .foregroundColor: accent.opacity(0.8),
         ])
         let gs = goLabel.intrinsicContentSize
         end -= 4 + gs.width - 4

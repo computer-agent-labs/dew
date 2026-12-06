@@ -431,9 +431,11 @@ final class MissionControlOverlayView: NSView {
     let titleFont = Self.fitted(titleText, size: m.titleSize, weight: .semibold, width: maxText)
     let titleSize = Self.measure(titleText, font: titleFont)
     let titleWidth = min(maxText, titleSize.width)
+    // text-size: sized from the window itself (its Mission Control thumbnail shrinks it), as artwork
     let titleHeight = Self.lineHeight(NSFont.systemFont(ofSize: m.titleSize, weight: .semibold))
     var row: (text: String, iconSide: CGFloat, gap: CGFloat, textWidth: CGFloat, height: CGFloat, font: NSFont)?
     if let text = lines.workspaceTitle, info.workspace != nil {
+      // text-size: sized from the window itself (its Mission Control thumbnail shrinks it), as artwork
       let font = NSFont.systemFont(ofSize: m.workspaceSize, weight: .medium)
       let gap = m.workspaceSize * 0.3
       let textWidth = min(max(0, maxText - m.workspaceSize - gap), Self.measure(text, font: font).width)
@@ -515,9 +517,11 @@ final class MissionControlOverlayView: NSView {
 
   /// `.lineLimit(1).minimumScaleFactor(0.5)`: the font shrunk to fit `width`, to half its size at most.
   private static func fitted(_ text: String, size: CGFloat, weight: NSFont.Weight, width: CGFloat) -> NSFont {
+    // text-size: sized from the window itself (its Mission Control thumbnail shrinks it), as artwork
     let font = NSFont.systemFont(ofSize: size, weight: weight)
     let natural = measure(text, font: font).width
     guard natural > width, natural > 0 else { return font }
+    // text-size: sized from the window itself (its Mission Control thumbnail shrinks it), as artwork
     return NSFont.systemFont(ofSize: max(size * 0.5, (size * width / natural).rounded(.down)), weight: weight)
   }
 

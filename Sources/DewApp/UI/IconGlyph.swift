@@ -152,6 +152,7 @@ enum IconGlyph {
     let box = CGSize(width: style.size, height: style.height)
     switch IconTextKind.classify(name) {
     case .emoji(let emoji):
+      // text-size: an icon at the caller's size (its symbols too): callers grow it with `DewType.icon`.
       let string = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: style.fontSize)])
       let s = string.size()
       let canvas = CGSize(width: max(box.width, ceil(s.width)), height: max(box.height, ceil(s.height)))

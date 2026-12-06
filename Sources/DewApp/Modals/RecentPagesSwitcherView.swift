@@ -34,7 +34,8 @@ final class RecentPagesSwitcherView: NSView {
   private var shownPages: [(page: TabSummary, workspace: WorkspaceSummary?)] = []
   private var highlighted = 0
 
-  static let rowHeight: CGFloat = 45
+  /// Lazy Search's row, grown with Text size (`DewType.height`).
+  static var rowHeight: CGFloat { DewType.height(45) }
 
   init(app: AppState, env: CommandEnvironment) {
     self.app = app
@@ -53,7 +54,7 @@ final class RecentPagesSwitcherView: NSView {
     glass.cornerRadius = 14
     glass.rimInset = 1
     clip.addSubview(glass)
-    header.font = .systemFont(ofSize: 12, weight: .medium)
+    DewType.track(header, 12, weight: .medium)
     header.textColor = .secondaryLabelColor
     clip.addSubview(header)
     scroll.drawsBackground = false
@@ -101,6 +102,8 @@ final class RecentPagesSwitcherView: NSView {
       return r
     }, changed: { [weak self] _ in self?.sync() })
     sync()
+    // A Text size change: the rows' glyphs drawn again and the card laid out at the new size.
+    DewType.observe(self) { [weak self] in self?.sync() }
   }
 
   @available(*, unavailable)
@@ -253,7 +256,7 @@ final class RecentPagesSwitcherView: NSView {
       layer?.addSublayer(plate)
       for l in [icon, workspaceIcon, camera, microphone] { layer?.addSublayer(l) }
       for label in [title, dash, workspaceTitle] {
-        label.font = .systemFont(ofSize: 13)
+        DewType.track(label, 13)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
@@ -283,12 +286,14 @@ final class RecentPagesSwitcherView: NSView {
     /// VoiceOver as a button's label: the title, the workspace part, then "Using camera" / "Using microphone".
     func take(_ page: TabSummary, workspace: WorkspaceSummary?, cache: CommandImageCache?, appearance: NSAppearance, scale: CGFloat) {
       let rowIcon = page.rowIcon
-      let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
-      iconDrawn = IconGlyph.draw(rowIcon, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true),
+      let boxHeight = DewType.icon(rowIcon.isIconLike ? 17 : 20)
+      iconDrawn = IconGlyph.draw(rowIcon, .init(color: nil, fontSize: DewType.icon(16), size: DewType.icon(20), height: boxHeight, imageCornerRadius: 3,
+                                                templateRendering: true),
                                      cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale)
       showsPlate = Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
       workspaceIconDrawn = workspace.flatMap {
-        IconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16), cache: cache, offline: page.isPrivate,
+        IconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: DewType.icon(12), size: DewType.icon(16), height: DewType.icon(16)),
+                       cache: cache, offline: page.isPrivate,
                            appearance: appearance, scale: scale)
       }
       captureGlyphs = [:]
@@ -311,8 +316,8 @@ final class RecentPagesSwitcherView: NSView {
       var x: CGFloat = 12
       // `CommandRowIcon`: 16 pt in a 20 pt box (17 pt high for a glyph), turned for the `safari` compass symbol.
       let rowIcon = page.rowIcon
-      let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
-      let box = CGRect(x: x, y: (height - boxHeight) / 2, width: 20, height: boxHeight)
+      let side = DewType.icon(20), boxHeight = DewType.icon(rowIcon.isIconLike ? 17 : 20)
+      let box = CGRect(x: x, y: (height - boxHeight) / 2, width: side, height: boxHeight)
       if let drawn = iconDrawn {
         icon.isHidden = false
         drawn.apply(to: icon)
@@ -324,11 +329,11 @@ final class RecentPagesSwitcherView: NSView {
       } else {
         icon.isHidden = true
       }
-      let plateRect = CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20)
+      let plateRect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
       plate.isHidden = !showsPlate
       Shapes.fill(plate, plateRect, radius: 5)
       plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
-      x += 20 + 12
+      x += side + 12
       // The trailing glyphs, from the end.
       var end = width - 12
       for (layer, symbol, on) in [(microphone, "mic.fill", page.isCapturingMicrophone), (camera, "video.fill", page.isCapturingCamera)] {
@@ -357,7 +362,7 @@ final class RecentPagesSwitcherView: NSView {
       var fixed: CGFloat = 0
       if let workspace {
         workspaceTitle.stringValue = workspace.title
-        fixed = (ceil(dash.intrinsicContentSize.width) - 4) + 4 + 16 + 4
+        fixed = (ceil(dash.intrinsicContentSize.width) - 4) + 4 + DewType.icon(16) + 4
         workspaceIdeal = ceil(workspaceTitle.intrinsicContentSize.width) - 4
         let suffixIdeal = fixed + workspaceIdeal
         let room = max(0, end - x - 12)
@@ -382,7 +387,7 @@ final class RecentPagesSwitcherView: NSView {
         // A truncated Text is as wide as its cut line ("Long ti…"), which can be less than it was offered: the suffix
         // follows that line, and when the title was sized first it has the room that frees (sized first itself, it keeps
         // its width and the Spacer takes it).
-        let shownTitle = titleWidth < titleIdeal ? Self.truncatedWidth(page.rowTitle, font: title.font ?? .systemFont(ofSize: 13), in: titleWidth) : titleWidth
+        let shownTitle = titleWidth < titleIdeal ? Self.truncatedWidth(page.rowTitle, font: title.font ?? DewType.font(13), in: titleWidth) : titleWidth
         if titleFirst { workspaceWidth = max(0, min(workspaceIdeal, suffix + titleWidth - shownTitle - fixed)) }
         var sx = x + shownTitle + 12
         let d = dash.intrinsicContentSize
@@ -390,12 +395,12 @@ final class RecentPagesSwitcherView: NSView {
         sx += d.width - 4 + 4
         if let drawn = workspaceIconDrawn {
           drawn.apply(to: workspaceIcon)
-          workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - 16) / 2)
+          workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - DewType.icon(16)) / 2)
         } else {
           // Nothing to draw (not loaded yet, an empty symbol): its 16 pt slot stays empty.
           workspaceIcon.contents = nil
         }
-        sx += 16 + 4
+        sx += DewType.icon(16) + 4
         let ws = workspaceTitle.intrinsicContentSize
         workspaceTitle.frame = CGRect(x: sx - 2, y: (height - ws.height) / 2, width: workspaceWidth + 4, height: ws.height)
       }

@@ -48,17 +48,17 @@ enum HindsightKeptPanel {
       super.init(frame: .zero)
       let host = page.url.host ?? page.url.absoluteString
       title.stringValue = page.title.isEmpty ? host : page.title
-      title.font = .systemFont(ofSize: 15, weight: .semibold)
+      DewType.track(title, 15, weight: .semibold)
       title.lineBreakMode = .byTruncatingTail
       site.stringValue = "\(host) · read \(page.capturedAt.formatted(date: .abbreviated, time: .shortened))"
-      site.font = .systemFont(ofSize: 12)
+      DewType.track(site, 12)
       site.textColor = .secondaryLabelColor
-      warning?.font = .systemFont(ofSize: 12)
+      if let warning { DewType.track(warning, 12) }
       warning?.textColor = .systemOrange
       box.wantsLayer = true
       box.layer?.cornerRadius = 8
       text.string = page.text
-      text.font = .systemFont(ofSize: 13)
+      DewType.track(text, 13)
       text.isEditable = false
       text.isSelectable = true
       text.drawsBackground = false
@@ -71,7 +71,7 @@ enum HindsightKeptPanel {
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
       box.addSubview(scroll)
-      note.font = .systemFont(ofSize: 12)
+      DewType.track(note, 12)
       note.textColor = .secondaryLabelColor
       forgetButton.bezelStyle = .push
       forgetButton.hasDestructiveAction = true

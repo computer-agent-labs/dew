@@ -164,13 +164,13 @@ final class AgentPointingView: NSView {
   let serial: Int
   private var built = false
 
-  static let tagFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-  static let tagHeight: CGFloat = 24
+  static var tagFont: NSFont { DewType.font(12, weight: .semibold) }
+  static var tagHeight: CGFloat { DewType.height(24) }
   static let noteWidth: CGFloat = 320
   static let notePadding: CGFloat = 10
-  static let noteFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
-  static let edgeFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-  static let edgeSignHeight: CGFloat = 22
+  static var noteFont: NSFont { DewType.font(13, weight: .semibold) }
+  static var edgeFont: NSFont { DewType.font(11.5, weight: .semibold) }
+  static var edgeSignHeight: CGFloat { DewType.height(22) }
   static let edgeMark: CGFloat = 12
   static let arrowWidth: CGFloat = 4
   static let headLength: CGFloat = 11
@@ -440,7 +440,7 @@ final class AgentPointingView: NSView {
     sign.layer?.addSublayer(dart)
     dart.zPosition = 10
     let label = Label(labelWithString: text)
-    label.font = Self.edgeFont
+    DewType.track(label, 11.5, weight: .semibold)
     label.textColor = .labelColor
     label.lineBreakMode = .byClipping
     let s = label.intrinsicContentSize
@@ -490,7 +490,7 @@ final class AgentPointLabel: NSView {
   override func layout() {
     super.layout()
     glass.frame = bounds
-    let font = label.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: 12)
+    let font = label.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? DewType.font(12)
     let textX = padding + 7 + 7
     let width = max(0, bounds.width - textX - padding)
     if lines == 1 {
@@ -637,7 +637,7 @@ enum AgentPointDrawing {
     /// in the colour by the first line, the text 7 pt after it (one line centred, or up to `lines` from the top).
     private func label(_ text: NSAttributedString, in frame: CGRect, colour: NSColor, lines: Int, padding: CGFloat, vertical: CGFloat) {
       glass(frame, colour: colour)
-      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? .systemFont(ofSize: 12)
+      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? DewType.font(12)
       let textX = frame.minX + padding + 7 + 7
       let width = max(0, frame.maxX - padding - textX)
       let dot: CGRect

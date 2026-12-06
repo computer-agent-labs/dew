@@ -161,10 +161,10 @@ final class PromptCard: NSView {
     // Over the glass subview's layer (a sublayer of the card's own layer is drawn under its subviews').
     self.icon.zPosition = 10
     self.title.stringValue = title ?? ""
-    self.title.font = .boldSystemFont(ofSize: 22)
+    DewType.track(self.title, 22, weight: .bold)
     self.title.alignment = .center
     // An icon drawn in the title where its name is (Dew Agent's card for a button's new icon); the words stay its spoken name.
-    if let titleGlyph, let title, let drawn = Self.glyphTitle(title, words: titleGlyph.words, icon: titleGlyph.icon, font: .boldSystemFont(ofSize: 22)) {
+    if let titleGlyph, let title, let drawn = Self.glyphTitle(title, words: titleGlyph.words, icon: titleGlyph.icon, font: DewType.font(22, weight: .bold)) {
       self.title.attributedStringValue = drawn
       self.title.setAccessibilityLabel(title)
     }
@@ -173,7 +173,7 @@ final class PromptCard: NSView {
     if !self.title.isHidden { ViewAnchors.tag(self.title, "contentModal.title") }
     // `ContentModalCard`'s own frame (`.e2eFrame("contentModal.card")`): where a click is on the card.
     ViewAnchors.tag(self, "contentModal.card")
-    self.text.font = .systemFont(ofSize: 13)
+    DewType.track(self.text, 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
     self.text.attributedStringValue = Self.markdown(text ?? "", link: app.palette.accent)
@@ -192,7 +192,7 @@ final class PromptCard: NSView {
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     self.titleKeysLabel.stringValue = titleKeysLabel ?? ""
-    self.titleKeysLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    DewType.track(self.titleKeysLabel, 13, weight: .medium)
     self.titleKeysLabel.textColor = .secondaryLabelColor
     self.titleKeysLabel.isHidden = titleKeys.isEmpty || (titleKeysLabel ?? "").isEmpty
     // The keys are layers: the words read as one line with them ("Command Q, Hold, or press again"), set on the cell,
@@ -220,7 +220,7 @@ final class PromptCard: NSView {
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
-      let one = ceil(NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 22)]).size().width)
+      let one = ceil(NSAttributedString(string: title, attributes: [.font: DewType.font(22, weight: .bold)]).size().width)
       let needed = one + 40 + (iconSpec != nil ? Self.inlineIconRoom : 0) + 2
       cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, needed))
     }
@@ -380,7 +380,7 @@ final class PromptCard: NSView {
     paragraph.alignment = .center
     // The standard line breaking (no word left alone on the last line).
     paragraph.lineBreakStrategy = .standard
-    let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
+    let base: [NSAttributedString.Key: Any] = [.font: DewType.font(13), .foregroundColor: NSColor.secondaryLabelColor,
                                                .paragraphStyle: paragraph]
     let out = NSMutableAttributedString()
     var rest = Substring(text)
@@ -398,10 +398,10 @@ final class PromptCard: NSView {
         rest = rest[rest.index(after: end)...]
       } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
         out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
-                                      attributes: base.merging([.font: NSFont.systemFont(ofSize: 13, weight: strong)]) { $1 }))
+                                      attributes: base.merging([.font: DewType.font(13, weight: strong)]) { $1 }))
         rest = rest[end.upperBound...]
       } else if rest.hasPrefix("*"), let end = rest.dropFirst().firstIndex(of: "*") {
-        let italic = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)
+        let italic = NSFontManager.shared.convert(DewType.font(13), toHaveTrait: .italicFontMask)
         out.append(NSAttributedString(string: String(rest[rest.index(after: rest.startIndex)..<end]), attributes: base.merging([.font: italic]) { $1 }))
         rest = rest[rest.index(after: end)...]
       } else {
@@ -458,7 +458,7 @@ final class PromptCard: NSView {
   /// One line of the 22 pt bold title, as its field measures it.
   private static let titleLineHeight: CGFloat = {
     let field = NSTextField(labelWithString: "Xg")
-    field.font = .boldSystemFont(ofSize: 22)
+    DewType.track(field, 22, weight: .bold)
     return ceil(field.intrinsicContentSize.height)
   }()
 
@@ -865,7 +865,7 @@ final class PromptCard: NSView {
       wantsLayer = true
       layer?.cornerRadius = 8
       layer?.cornerCurve = .continuous
-      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      DewType.track(label, 13, weight: .semibold)
       label.lineBreakMode = .byTruncatingTail
       label.stringValue = spec.title
       addSubview(label)
@@ -1042,8 +1042,9 @@ final class PromptCard: NSView {
         var x: CGFloat = 0
         let scale = window?.backingScaleFactor ?? 2
         func rounded(_ weight: NSFont.Weight) -> NSFont {
+          // text-size: a key's face in the button (ContentKeyCapView, 17 pt box) keeps its size, as keycaps do.
           let base = NSFont.systemFont(ofSize: 13, weight: weight)
-          return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base
+          return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base  // text-size: a key's face
         }
         // In macOS's order (⌥⌘←); shift as its symbol, ⇧.
         for key in ShortcutModifiers.menuOrdered(keys) {
@@ -1277,14 +1278,14 @@ final class PermissionRows: NSView, WidthMeasured {
   init(rows: [PromptCopy.Row], note: String?, bodyInk: NSColor? = nil) {
     self.rows = rows
     self.bodyInk = bodyInk
-    self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
+    self.note = note.map { Self.text($0, size: 12, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true
     for row in rows {
       let label = Self.text(row.label, size: bodyInk == nil ? 13 : 12, color: bodyInk ?? .secondaryLabelColor)
       addSubview(label)
       labels.append(label)
-      let detail = row.detail.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
+      let detail = row.detail.map { Self.text($0, size: 12, color: .tertiaryLabelColor) }
       if let detail { addSubview(detail) }
       details.append(detail)
       let icon = StillLayer()
@@ -1299,7 +1300,7 @@ final class PermissionRows: NSView, WidthMeasured {
 
   private static func text(_ string: String, size: CGFloat, color: NSColor) -> NSTextField {
     let label = WrapLabel(wrappingLabelWithString: string)
-    label.font = .systemFont(ofSize: size)
+    DewType.track(label, size)
     label.textColor = color
     label.isSelectable = false
     return label
@@ -1383,14 +1384,14 @@ final class ConfirmationItems: NSView, WidthMeasured {
     wantsLayer = true
     for item in items {
       let title = Label(labelWithString: item.title)
-      title.font = .systemFont(ofSize: 13)
+      DewType.track(title, 13)
       title.textColor = .secondaryLabelColor
       title.lineBreakMode = .byTruncatingTail
       addSubview(title)
       titles.append(title)
       let detail: NSTextField? = item.detail.map {
         let label = WrapLabel(wrappingLabelWithString: $0)
-        label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+        DewType.track(label, 12)
         label.textColor = .tertiaryLabelColor
         label.isSelectable = false
         return label
@@ -1402,7 +1403,7 @@ final class ConfirmationItems: NSView, WidthMeasured {
       icons.append(icon)
     }
     if let moreLabel {
-      moreLabel.font = .systemFont(ofSize: 13)
+      DewType.track(moreLabel, 13)
       moreLabel.textColor = .tertiaryLabelColor
       AccessibilityFixes.setIdentifier("modal.confirmation.more", on: moreLabel)
       addSubview(moreLabel)

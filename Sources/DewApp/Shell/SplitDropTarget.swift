@@ -279,7 +279,7 @@ final class PassiveHostingView: NSView {
     arrow.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
     layer?.addSublayer(arrow)
     arrow.zPosition = 10
-    label.font = .systemFont(ofSize: 15, weight: .semibold)
+    DewType.track(label, 15, weight: .semibold)
     label.alignment = .center
     label.lineBreakMode = .byTruncatingTail
     label.wantsLayer = true

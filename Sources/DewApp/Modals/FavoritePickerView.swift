@@ -62,8 +62,8 @@ final class FavoritePickerView: NSView {
     for l in [titleIcon, glassGlyph] { l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()] }
     layer?.addSublayer(titleIcon)
     titleIcon.zPosition = 10
-    title.font = .boldSystemFont(ofSize: 22)
-    subtitle.font = .systemFont(ofSize: 13)
+    DewType.track(title, 22, weight: .bold)
+    DewType.track(subtitle, 13)
     subtitle.textColor = .secondaryLabelColor
     addSubview(title)
     addSubview(subtitle)
@@ -236,7 +236,7 @@ final class FavoritePickerView: NSView {
     var k = 0
     for section in sections {
       let header = Label(labelWithString: section.title)
-      header.font = .systemFont(ofSize: 12.5, weight: .semibold)
+      DewType.track(header, 12.5, weight: .semibold)
       header.textColor = .secondaryLabelColor
       content.addSubview(header)
       headers.append(header)
@@ -378,7 +378,7 @@ final class FavoritePickerView: NSView {
       name.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.maximumNumberOfLines = 1
       addSubview(name)
-      pin.font = .systemFont(ofSize: address && choice.isFavorite ? 12.5 : 11.5)
+      DewType.track(pin, address && choice.isFavorite ? 12.5 : 11.5)
       pin.textColor = .secondaryLabelColor
       if address { addSubview(pin) }
       setAccessibilityRole(.button)
@@ -442,8 +442,8 @@ final class FavoritePickerView: NSView {
         shape.backgroundColor = (lit ? accent.opacity(0.25) : .clear).cgColor(in: appearance)
         shape.strokeColor = nil
         drawFavicon(size: 24, at: CGPoint(x: 14, y: (bounds.height - 24) / 2), appearance: appearance, scale: scale)
-        let text = NSMutableAttributedString(string: "Add ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
-        text.append(NSAttributedString(string: choice.name, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
+        let text = NSMutableAttributedString(string: "Add ", attributes: [.font: DewType.font(14), .foregroundColor: NSColor.labelColor])
+        text.append(NSAttributedString(string: choice.name, attributes: [.font: DewType.font(14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
         name.attributedStringValue = text
         pin.stringValue = choice.isFavorite ? "Already a favorite" : "Add ↩"
         let ps = pin.intrinsicContentSize
@@ -469,7 +469,7 @@ final class FavoritePickerView: NSView {
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.attributedStringValue = NSAttributedString(string: choice.name, attributes: [
-        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72), .paragraphStyle: paragraph,
+        .font: DewType.font(12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72), .paragraphStyle: paragraph,
       ])
       let ns = name.intrinsicContentSize
       let stack = 28 + 9 + ns.height

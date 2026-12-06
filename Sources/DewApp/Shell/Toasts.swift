@@ -772,7 +772,7 @@ final class Toasts: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      label.font = .systemFont(ofSize: 12)
+      DewType.track(label, 12)
       addSubview(label)
       setAccessibilityIdentifier(Toasts.accessibilityID)
       setAccessibilityRole(.button)
@@ -1106,23 +1106,23 @@ final class Toasts: NSView {
         }
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
-      title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+      title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: DewType.font(13, weight: .semibold),
                                                                                          .foregroundColor: NSColor.labelColor])
       text.stringValue = toast.text
-      text.font = .systemFont(ofSize: 13)
+      DewType.track(text, 13)
       text.textColor = .secondaryLabelColor
       text.isHidden = toast.text.isEmpty
       if let s = toast.struckText, !s.isEmpty {
         struck.isHidden = false
         struck.attributedStringValue = NSAttributedString(string: s, attributes: [
-          .font: NSFont.systemFont(ofSize: 12), .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.tertiaryLabelColor,
+          .font: DewType.font(12), .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.tertiaryLabelColor,
         ])
       } else {
         struck.isHidden = true
       }
       keysLabel.isHidden = toast.keysLabel == nil || toast.keys.isEmpty
       keysLabel.stringValue = toast.keysLabel ?? ""
-      keysLabel.font = .systemFont(ofSize: 13)
+      DewType.track(keysLabel, 13)
       keysLabel.textColor = .secondaryLabelColor
       // `ContentKeyCapRow`: in macOS's order (⌥⌘←). A tip's toast has the Tips cards' keys: Lazy Search's clear glass
       // keys (`HintGlassKey`, 18 pt), in the same order.
@@ -1364,8 +1364,7 @@ final class Toasts: NSView {
       titleText = title
       label.isHidden = title == nil
       if let title {
-        let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let rounded = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 12) ?? base
+        let rounded = DewType.font(12, weight: .semibold, design: .rounded)
         label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: rounded, .foregroundColor: color])
         setAccessibilityLabel(title)
       } else {

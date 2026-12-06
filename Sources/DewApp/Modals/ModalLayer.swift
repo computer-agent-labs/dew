@@ -960,7 +960,7 @@ enum CommandDialogs {
     field.value = name
     ViewAnchors.tag(field, "account.nameField")
     let errorLabel = WrapLabel(wrappingLabelWithString: "")
-    errorLabel.font = .preferredFont(forTextStyle: .callout)
+    DewType.track(errorLabel, 12)
     errorLabel.textColor = .alert
     errorLabel.isHidden = true
     let stack = VerticalStack([field, errorLabel], spacing: 6)

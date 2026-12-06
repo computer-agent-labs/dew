@@ -123,11 +123,11 @@ final class ErrorPage: NSView {
     })
     column.wantsLayer = true
     addSubview(column)
-    emoji.font = .systemFont(ofSize: 50, weight: .bold)
+    DewType.track(emoji, 50, weight: .bold)
     emoji.alignment = .center
-    title.font = .systemFont(ofSize: 28, weight: .bold)
+    DewType.track(title, 28, weight: .bold)
     title.alignment = .center
-    text.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
+    DewType.track(text, 15, weight: .light)
     text.alignment = .center
     for view in [emoji, title, text, button] as [NSView] { column.addSubview(view) }
     if local != nil {
@@ -292,7 +292,7 @@ final class ErrorPage: NSView {
     case .server:
       guard let run = app.localProjects.serverRun(for: url) else { break }
       let status = Label(labelWithString: DevServerLook.status(run, starting: true))
-      status.font = .preferredFont(forTextStyle: .callout)
+      DewType.track(status, 12)
       status.textColor = .secondaryLabelColor
       status.alignment = .center
       status.setAccessibilityIdentifier("content.errorPage.serverStatus")
@@ -458,12 +458,12 @@ final class ErrorPage: NSView {
     text.stringValue = content.text
     title.textColor = .labelColor
     text.textColor = .secondaryLabelColor
-    let emojiFont = NSFont.systemFont(ofSize: compact ? 30 : 50, weight: .bold)
+    let emojiFont = DewType.font(compact ? 30 : 50, weight: .bold)
     if emoji.font != emojiFont { emoji.font = emojiFont }
-    let titleFont = NSFont.systemFont(ofSize: compact ? 18 : 28, weight: .bold)
+    let titleFont = DewType.font(compact ? 18 : 28, weight: .bold)
     if title.font != titleFont { title.font = titleFont }
-    let textFont = compact ? NSFont.preferredFont(forTextStyle: .callout)
-      : .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
+    let textFont = compact ? DewType.font(12)
+      : DewType.font(15, weight: .light)
     if text.font != textFont { text.font = textFont }
     text.maximumNumberOfLines = compact ? 3 : 0
     text.cell?.truncatesLastVisibleLine = compact
@@ -632,7 +632,7 @@ final class IncognitoNewPage: NSView {
     style.alignment = .center
     style.lineSpacing = 3
     line.attributedStringValue = NSAttributedString(string: "Nothing here is saved. Websites and your network can still see what you visit.",
-                                                    attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: InkGlass.mutedText,
+                                                    attributes: [.font: DewType.font(12.5), .foregroundColor: InkGlass.mutedText,
                                                                  .paragraphStyle: style])
     addSubview(line)
     setAccessibilityIdentifier("content.incognitoNewPage")

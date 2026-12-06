@@ -637,7 +637,7 @@ final class AgentWordButton: NSView {
 
   init(app: AppState, title: String, size: CGFloat, color: NSColor, tip: @escaping () -> String) {
     super.init(frame: .zero)
-    label.font = .systemFont(ofSize: size, weight: .semibold)
+    DewType.track(label, size, weight: .semibold)
     label.stringValue = title
     label.textColor = color
     addSubview(label)
@@ -721,7 +721,7 @@ final class AgentMarkerLabel: NSView {
     layer?.addSublayer(dot)
     dot.zPosition = 10
     for label in [name, pausedText] {
-      label.font = .systemFont(ofSize: size, weight: .semibold)
+      DewType.track(label, size, weight: .semibold)
       label.lineBreakMode = .byClipping
       addSubview(label)
     }
@@ -889,7 +889,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
   var look: AgentLook { didSet { if look != oldValue { needsLayout = true } } }
   static let messageMaxHeight: CGFloat = 240
   /// One semibold line on the card (who needs you is its header): the message in the body's medium weight.
-  private static let messageFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+  private static var messageFont: NSFont { DewType.font(14, weight: .medium) }
 
   private var colour: NSColor { AgentPageColour.of(question.key, question.colour, else: look.accent) }
   private var ink: NSColor {
@@ -910,7 +910,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     addSubview(glass)
     layer?.addSublayer(hand)
     hand.zPosition = 10
-    header.font = .systemFont(ofSize: 12, weight: .semibold)
+    DewType.track(header, 12, weight: .semibold)
     header.stringValue = "\(question.label) needs you"
     header.lineBreakMode = .byTruncatingTail
     addSubview(header)
@@ -931,7 +931,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
       reply.isBezeled = false
       reply.drawsBackground = false
       reply.focusRingType = .none
-      reply.font = .systemFont(ofSize: 13)
+      DewType.track(reply, 13)
       replyFill.wantsLayer = true
       replyFill.layer?.cornerRadius = 7
       replyFill.layer?.cornerCurve = .continuous
@@ -940,7 +940,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
       AccessibilityFixes.setIdentifier("agent.question.reply", on: reply)
       ViewAnchors.tag(reply, "agent.question.reply")
       addSubview(reply)
-      problemLabel.font = .systemFont(ofSize: 12)
+      DewType.track(problemLabel, 12)
       problemLabel.textColor = .systemRed
       problemLabel.isSelectable = false
       problemLabel.isHidden = true
@@ -1159,7 +1159,7 @@ final class AgentBannerButton: NSView {
     fill.cornerCurve = .continuous
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(label, 13, weight: .semibold)
     label.stringValue = title
     addSubview(label)
     setAccessibilityElement(true)

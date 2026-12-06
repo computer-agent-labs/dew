@@ -26,7 +26,7 @@ final class SlowPageOverlay: NSView {
     self.tab = tab
     super.init(frame: .zero)
     wantsLayer = true
-    title.font = .systemFont(ofSize: 20, weight: .semibold)
+    DewType.track(title, 20, weight: .semibold)
     title.alignment = .center
     title.maximumNumberOfLines = 2
     // Value-compared: a write of the same (a load report rewriting the load state, a palette update with the same title
@@ -108,7 +108,7 @@ final class SlowPageOverlay: NSView {
     icon.update(stopped: stopped, dark: ColorMath.isDark(effectiveAppearance),
                 animates: app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     title.attributedStringValue = NSAttributedString(string: stopped ? SlowPage.stoppedTitle(record.url) : SlowPage.waitingTitle(record.url),
-                                                     attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .kern: -0.2])
+                                                     attributes: [.font: DewType.font(20, weight: .semibold), .kern: -0.2])
     box.addSubview(title)
     let url = record.url
     let again = PromptCard.ActionButton(app: app, spec: .init(title: SlowPage.tryAgainTitle, role: .mainAction, testID: "slowPage.tryAgain",
@@ -183,7 +183,7 @@ final class SlowPageOverlay: NSView {
     title.frame = CGRect(x: 20 - 2, y: y, width: w + 4, height: th)
     y += th + 20
     let bl = Label(labelWithString: "")
-    bl.font = .systemFont(ofSize: 13, weight: .semibold)
+    DewType.track(bl, 13, weight: .semibold)
     func width(_ s: String) -> CGFloat { bl.stringValue = s; return bl.intrinsicContentSize.width - 4 + 30 }
     let aw = width(SlowPage.tryAgainTitle)
     let sw = stop == nil ? 0 : width(SlowPage.stopTitle)

@@ -436,12 +436,12 @@ final class RaccoonOffer: NSView {
     button = RaccoonPlayButton.make(app: app, prominent: true, title: "Play in Main")
     super.init(frame: .zero)
     appearance = NSAppearance(named: .darkAqua)
-    icon.font = .systemFont(ofSize: 30, weight: .bold)
+    DewType.track(icon, 30, weight: .bold)
     icon.alignment = .center
-    title.font = .systemFont(ofSize: 18, weight: .bold)
+    DewType.track(title, 18, weight: .bold)
     title.alignment = .center
     title.textColor = .labelColor
-    text.font = .preferredFont(forTextStyle: .callout)
+    DewType.track(text, 12)
     text.alignment = .center
     text.textColor = .secondaryLabelColor
     text.maximumNumberOfLines = 3

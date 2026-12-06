@@ -1607,7 +1607,7 @@ final class PoppedOutPlaceholder: NSView {
     stack.wantsLayer = true
     addSubview(stack)
     stack.layer?.addSublayer(icon)
-    label.font = .systemFont(ofSize: 20, weight: .medium)
+    DewType.track(label, 20, weight: .medium)
     stack.addSubview(label)
     setAccessibilityIdentifier("content.poppedOutPlaceholder")
     ViewAnchors.tag(self, "content.poppedOutPlaceholder.\(tab.id.uuidString)")

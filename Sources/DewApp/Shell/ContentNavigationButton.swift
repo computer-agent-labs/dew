@@ -56,7 +56,7 @@ final class ContentNavigationButton: NSView {
     wantsLayer = true
     layer?.cornerRadius = 7
     layer?.cornerCurve = .continuous
-    label.font = .systemFont(ofSize: 12, weight: .medium)
+    DewType.track(label, 12, weight: .medium)
     label.lineBreakMode = .byTruncatingTail
     label.stringValue = title
     addSubview(label)

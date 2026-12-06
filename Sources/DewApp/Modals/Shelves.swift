@@ -82,7 +82,7 @@ final class Shelves: NSView {
   /// What ages are read against (a UI scenario would set it).
   static var clock: () -> Date = { Date() }
   /// The caption line's font (`.caption.weight(.medium)`).
-  static let captionFont = NSFont.systemFont(ofSize: 10, weight: .medium)
+  static var captionFont: NSFont { DewType.font(10, weight: .medium) }
   /// The caption line over a card ("3 pages", or a blank one on New shelf's and the placeholder): a line of the caption
   /// font (its ascender, descender and leading); its baseline the ascender down.
   static let captionLineHeight: CGFloat = ceil(captionFont.ascender - captionFont.descender + captionFont.leading)
@@ -136,8 +136,8 @@ final class Shelves: NSView {
     layer?.addSublayer(booksIcon)
     // Over the glass view (AppKit orders subviews' layers above layers added to the view itself).
     booksIcon.zPosition = 10
-    title.font = .boldSystemFont(ofSize: 22)
-    subtitle.font = .systemFont(ofSize: 13)
+    DewType.track(title, 22, weight: .bold)
+    DewType.track(subtitle, 13)
     subtitle.textColor = .secondaryLabelColor
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
     scroll.drawsBackground = false
@@ -424,7 +424,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     addSubview(card)
-    title.font = .systemFont(ofSize: 17, weight: .medium)
+    DewType.track(title, 17, weight: .medium)
     title.textColor = NSColor.labelColor.opacity(0.8)
     title.lineBreakMode = .byTruncatingTail
     title.isSelectable = false
@@ -454,7 +454,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     card.addSubview(list)
     emptyIcon.actions = ["contents": NSNull(), "frame": NSNull()]
     card.layer?.addSublayer(emptyIcon)
-    emptyText.font = .systemFont(ofSize: 12)
+    DewType.track(emptyText, 12)
     emptyText.textColor = .secondaryLabelColor
     emptyText.alignment = .center
     emptyText.isSelectable = false
@@ -697,7 +697,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     if let image = SymbolImages.image(isUnsorted ? "clock" : "doc.on.doc", pointSize: 10, weight: .semibold, color: captionColor,
                                      appearance: appearance, scale: scale) {
       image.apply(to: captionIcon)
-      let capMid = baseline - NSFont.systemFont(ofSize: 10, weight: .semibold).capHeight / 2
+      let capMid = baseline - DewType.font(10, weight: .semibold).capHeight / 2
       captionIcon.frame = CGRect(x: 0, y: capMid - image.size.height / 2, width: image.size.width, height: image.size.height)
       x = image.size.width + 4
     }
@@ -881,7 +881,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.cell?.wraps = false
-    field.font = .systemFont(ofSize: 17, weight: .medium)
+    DewType.track(field, 17, weight: .medium)
     field.textColor = .labelColor
     field.placeholderString = "Shelf name"
     field.stringValue = draft ?? shownTitle
@@ -1066,7 +1066,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     init(title: String, color: NSColor) {
       label = Label(labelWithString: title)
       super.init(frame: .zero)
-      label.font = .systemFont(ofSize: 14, weight: .medium)
+      DewType.track(label, 14, weight: .medium)
       label.textColor = color
       label.lineBreakMode = .byTruncatingHead
       label.isSelectable = false
@@ -1077,7 +1077,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override var isFlipped: Bool { true }
     /// 2 pt over a line of its font (its ascender, descender and leading).
     static let height: CGFloat = {
-      let font = NSFont.systemFont(ofSize: 14, weight: .medium)
+      let font = DewType.font(14, weight: .medium)
       return 2 + ceil(font.ascender - font.descender + font.leading)
     }()
     override func layout() {
@@ -1122,7 +1122,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.opacity = Float(opacity)
       icon.actions = ["contents": NSNull(), "frame": NSNull()]
       layer?.addSublayer(icon)
-      title.font = .systemFont(ofSize: 13)
+      DewType.track(title, 13)
       title.textColor = NSColor.secondaryLabelColor.opacity(0.8)
       title.lineBreakMode = .byTruncatingTail
       title.isSelectable = false
@@ -1203,7 +1203,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       field.usesSingleLineMode = true
       field.cell?.isScrollable = true
       field.cell?.wraps = false
-      field.font = .systemFont(ofSize: 13)
+      DewType.track(field, 13)
       field.textColor = .labelColor
       field.placeholderString = "The page's own title"
       field.stringValue = draft
@@ -1562,7 +1562,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       glyph.actions = ["contents": NSNull(), "frame": NSNull()]
       content.layer?.addSublayer(glyph)
       // `.system(.body, design: .rounded)`: the inner font wins over the label's semibold 16.
-      word.font = NSFont.systemFont(ofSize: 13).rounded(weight: .regular)
+      DewType.track(word, 13, design: .rounded)
       word.isSelectable = false
       word.wantsLayer = true
       word.layer?.opacity = 0
@@ -1688,7 +1688,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     layer?.addSublayer(dashes)
     plus.actions = ["contents": NSNull(), "frame": NSNull()]
     card.layer?.addSublayer(plus)
-    label.font = .systemFont(ofSize: 15, weight: .medium)
+    DewType.track(label, 15, weight: .medium)
     label.textColor = .secondaryLabelColor
     label.isSelectable = false
     card.addSubview(label)
@@ -1806,7 +1806,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     field.cell?.isScrollable = true
     field.cell?.wraps = false
     field.alignment = .center
-    field.font = .systemFont(ofSize: 15, weight: .medium)
+    DewType.track(field, 15, weight: .medium)
     field.textColor = .labelColor
     field.placeholderString = "Shelf name"
     field.stringValue = draft

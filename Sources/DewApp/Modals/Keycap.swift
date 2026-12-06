@@ -116,7 +116,7 @@ enum Keycap {
     let kind = kind(name)
     let fontSize = kind == .special || kind == .symbol ? size * 0.7 : size * 0.75
     let rounded: (NSFont.Weight) -> NSFont = { weight in
-      let base = NSFont.systemFont(ofSize: fontSize, weight: weight)
+      let base = NSFont.systemFont(ofSize: fontSize, weight: weight)  // text-size: a keycap's face keeps its size
       return NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: fontSize) ?? base
     }
     // The key's content, with its padding (1 pt; a word's 5 pt sides and 2 pt below on top of it).
@@ -308,7 +308,7 @@ enum Keycap {
     let key = LineKey(tokens: tokens, size: size, scale: scale, color: "\(cgColor.components ?? [])|\(appearance.name.rawValue)")
     if let cached = lineCache[key] { return cached }
     let fontSize = size * 0.72
-    let base = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+    let base = NSFont.systemFont(ofSize: fontSize, weight: .semibold)  // text-size: a keycap's line keeps its size
     let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: fontSize) ?? base
     let line = NSMutableAttributedString()
     var run = ""

@@ -173,7 +173,7 @@ final class WorkspaceOverviewSheet: NSView {
     titleIcon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
     titleIcon.zPosition = 10
     layer?.addSublayer(titleIcon)
-    title.font = .boldSystemFont(ofSize: 19)
+    DewType.track(title, 19, weight: .bold)
     title.textColor = .labelColor
     title.isSelectable = false
     addSubview(title)
@@ -218,7 +218,7 @@ final class WorkspaceOverviewSheet: NSView {
     addSubview(strip)
     stripScroller = Scroller(strip)
     ViewAnchors.tag(strip, "workspaceOverview.strip")
-    noMatch.font = .systemFont(ofSize: 13)
+    DewType.track(noMatch, 13)
     noMatch.textColor = .secondaryLabelColor
     noMatch.isSelectable = false
     noMatch.isHidden = true
@@ -838,9 +838,9 @@ final class WorkspaceOverviewSheet: NSView {
       super.init(frame: frame)
       radius = 10
       content.layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(label, 13, weight: .medium)
       label.textColor = .labelColor
-      countLabel.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(countLabel, 13, weight: .medium)
       countLabel.textColor = .secondaryLabelColor
       for l in [label, countLabel] { l.isSelectable = false; content.addSubview(l) }
     }
@@ -912,10 +912,10 @@ final class WorkspaceOverviewSheet: NSView {
       layer?.addSublayer(shape)
       layer?.addSublayer(glyph)
       layer?.addSublayer(badge)
-      title.font = .systemFont(ofSize: 13)
+      DewType.track(title, 13)
       title.textColor = .labelColor
       title.lineBreakMode = .byTruncatingTail
-      badgeLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+      DewType.track(badgeLabel, 11, weight: .semibold)
       for l in [title, badgeLabel] { l.isSelectable = false; addSubview(l) }
       ViewAnchors.tag(self, "workspaceOverview.dragPreview")
     }
@@ -1204,7 +1204,7 @@ extension WorkspaceOverviewSheet {
         l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
         footer.layer?.addSublayer(l)
       }
-      footerLabel.font = .systemFont(ofSize: 12, weight: .medium)
+      DewType.track(footerLabel, 12, weight: .medium)
       footerLabel.isSelectable = false
       footer.addSubview(footerLabel)
       overlay.addSubview(footer)
@@ -1826,7 +1826,7 @@ extension WorkspaceOverviewSheet {
       layer?.addSublayer(icon)
       name.lineBreakMode = .byTruncatingTail
       name.maximumNumberOfLines = 1
-      count.font = .systemFont(ofSize: 10, weight: .medium)
+      DewType.track(count, 10, weight: .medium)
       count.textColor = NSColor.secondaryLabelColor.opacity(0.8)
       for l in [name, count] { l.isSelectable = false; l.wantsLayer = true; addSubview(l) }
       pointer = Pointer(on: self)
@@ -1891,7 +1891,7 @@ extension WorkspaceOverviewSheet {
       }
       // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at).
       name.attributedStringValue = NSAttributedString(string: displayTitle, attributes: [
-        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+        .font: DewType.font(15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(pointed ? 1 : 0.9),
       ])
@@ -1964,7 +1964,7 @@ extension WorkspaceOverviewSheet {
       capsule.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(capsule)
       layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 10.5, weight: .medium)
+      DewType.track(label, 10.5, weight: .medium)
       label.textColor = .secondaryLabelColor
       label.isSelectable = false
       addSubview(label)
@@ -2008,10 +2008,10 @@ extension WorkspaceOverviewSheet {
       super.init(frame: frame)
       wantsLayer = true
       layer?.addSublayer(glyph)
-      title.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(title, 13, weight: .medium)
       title.textColor = NSColor.labelColor.opacity(0.7)
       title.alignment = .center
-      text.font = .systemFont(ofSize: 10)
+      DewType.track(text, 10)
       text.textColor = .secondaryLabelColor
       text.alignment = .center
       for l in [title, text] as [NSTextField] { l.isSelectable = false; addSubview(l) }
@@ -2121,7 +2121,7 @@ extension WorkspaceOverviewSheet {
       layer?.addSublayer(favicon)
       layer?.addSublayer(pip)
       layer?.addSublayer(pin)
-      emoji.font = .systemFont(ofSize: 13)
+      DewType.track(emoji, 13)
       title.lineBreakMode = .byTruncatingTail
       title.maximumNumberOfLines = 1
       for l in [emoji, title] { l.isSelectable = false; addSubview(l) }
@@ -2248,7 +2248,7 @@ extension WorkspaceOverviewSheet {
       }
       // The title.
       title.attributedStringValue = NSAttributedString(string: looks.title, attributes: [
-        .font: NSFont.systemFont(ofSize: 13),
+        .font: DewType.font(13),
         .foregroundColor: NSColor.labelColor.opacity(0.82),
       ])
       let tx = x0 + size + 8
@@ -2398,11 +2398,11 @@ extension WorkspaceOverviewSheet {
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(glyph)
-      emoji.font = .systemFont(ofSize: 12)
-      name.font = .systemFont(ofSize: 13, weight: .medium)
+      DewType.track(emoji, 12)
+      DewType.track(name, 13, weight: .medium)
       name.textColor = NSColor.labelColor.opacity(0.8)
       name.lineBreakMode = .byTruncatingTail
-      count.font = .systemFont(ofSize: 10)
+      DewType.track(count, 10)
       count.textColor = .secondaryLabelColor
       for l in [emoji, name, count] { l.isSelectable = false; addSubview(l) }
       setAccessibilityElement(true)
@@ -2489,7 +2489,7 @@ extension WorkspaceOverviewSheet {
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(glyph)
-      label.font = .systemFont(ofSize: 12, weight: .semibold)
+      DewType.track(label, 12, weight: .semibold)
       label.lineBreakMode = .byTruncatingTail
       label.isSelectable = false
       addSubview(label)
@@ -2537,7 +2537,7 @@ extension WorkspaceOverviewSheet {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
         // On the text's baseline (`HStack(alignment: .firstTextBaseline)`): its middle on the capitals' middle.
-        let font = label.font ?? .systemFont(ofSize: 12, weight: .semibold)
+        let font = label.font ?? DewType.font(12, weight: .semibold)
         let baseline = midY - label.intrinsicContentSize.height / 2 + font.ascender
         glyph.frame = Pixel.origin(CGRect(x: label.frame.maxX - 2 + 5, y: baseline - font.capHeight / 2 - image.size.height / 2,
                                           width: image.size.width, height: image.size.height), scale: image.scale)
