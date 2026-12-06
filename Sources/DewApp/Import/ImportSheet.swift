@@ -110,7 +110,7 @@ final class SyncBrowserModalView: NSView {
 
 /// The import flow (SyncBrowserViews.swift's `MigrateBrowserView`): Pick browser → Pick your profiles (two or more) →
 /// What comes over → All moved in. The step header (`import.back`, `import.steps`; no way back while it works) with the
-/// browser's pill on the right from step 2; the step's title (the brand font 32) 14 pt under it; the step's body 14 pt under that,
+/// browser's pill on the right from step 2; the step's title (display 32) 14 pt under it; the step's body 14 pt under that,
 /// taking what's left; the actions 14 pt above the bottom (the main one, then the quiet one 4 pt under it). A new step
 /// slides its body in 10 pt from the side it comes from as the old one fades (ease in-out 0.22 s, which every change made
 /// with the step's change takes).

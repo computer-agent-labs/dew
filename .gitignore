@@ -19,6 +19,8 @@ Config/backend.local.xcconfig
 Config/identity.local.xcconfig
 __pycache__/
 
-# A stale copy of the brand font from before it moved to Private/: delete it; never commit it here
-Sources/DewCore/DesignSystem/Resources/Fonts/BrandDisplay.ttf
+# Only openly licensed fonts live here (lint rule 17); the brand font is in Private/. A stale copy of it from before it
+# moved there: delete it; never commit it here
+Sources/DewCore/DesignSystem/Resources/Fonts/*.ttf
+!Sources/DewCore/DesignSystem/Resources/Fonts/PressStart2P-Regular.ttf
 /.ploy/

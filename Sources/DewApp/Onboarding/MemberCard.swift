@@ -542,7 +542,7 @@ extension MemberCard {
     DewFont.display(size, weight: .heavy)
   }
 
-  /// A line of the brand font Heavy at `size`: ascender to descender and its leading.
+  /// A line of display Heavy at `size`: ascender to descender and its leading.
   private static func lineHeight(_ size: CGFloat) -> CGFloat {
     let font = nameFont(size)
     return font.ascender - font.descender + font.leading
@@ -578,7 +578,7 @@ extension MemberCard {
     return (best, fit(widest(best)))
   }
 
-  /// One line of the name at 42 pt, the brand font Heavy's own (ascender to descender, about 48 pt), whole points.
+  /// One line of the name at 42 pt, display Heavy's own (ascender to descender, about 48 pt), whole points.
   private static let nameLine: CGFloat = ceil(lineHeight(nameSize))
 
   /// The gap between the name's two lines: baselines 1.05x the size apart, tight as a heavy display face wants.
@@ -814,7 +814,7 @@ extension MemberCard {
   }
 
   /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking; in light a deeper orange, #B5560C, about 3.5:1 on peach)
-  /// over the month and year (the brand font Bold 17, 0.6), 2 pt apart, 10 × 7 / 6 pt in, a 2 pt border (r7) and a 0.75 pt ring
+  /// over the month and year (display Bold 17, 0.6), 2 pt apart, 10 × 7 / 6 pt in, a 2 pt border (r7) and a 0.75 pt ring
   /// 2.75 pt outside it (r9.5), in mandarin ink (full in dark, 88 % in light), turned −7°; 23.5 pt in from the left
   /// (the turned ring then starts on the window's and the name's left edge) and 22 up from the bottom. The corners are
   /// continuous.
@@ -849,7 +849,7 @@ extension MemberCard {
     cg.restoreGState()
   }
 
-  /// The app icon (24 pt; in light, a black 14 % shadow, r1, 0.5 down) and "Dew" (the brand font Bold 15), 6 pt apart, 20 pt in
+  /// The app icon (24 pt; in light, a black 14 % shadow, r1, 0.5 down) and "Dew" (display Bold 15), 6 pt apart, 20 pt in
   /// from the right and 30 up from the bottom.
   private static func dewMark(_ cg: CGContext, logo: CGImage?, dark: Bool, scale: CGFloat) {
     // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)

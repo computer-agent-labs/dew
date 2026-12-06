@@ -962,11 +962,11 @@ private final class SetupBackButton: SetupButton {
 
 // MARK: - Title and actions
 
-/// A step's title (the brand font 32 bold, one line, never cut) and the line under it (13.5 pt grey, 2 pt between lines), 8 pt
+/// A step's title (display 32 bold, one line, never cut) and the line under it (13.5 pt grey, 2 pt between lines), 8 pt
 /// apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
 @MainActor
 final class SetupTitle: SetupBox {
-  // text-size: a step's hero title (the brand font 32), fixed at every size.
+  // text-size: a step's hero title (display 32), fixed at every size.
   private let titleLabel = SetupText.line("", font: DewFont.display(32, weight: .bold))
   private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .secondaryLabelColor)
   private(set) var title: String

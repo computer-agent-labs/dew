@@ -590,19 +590,22 @@ class LintTests(unittest.TestCase):
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
 
-    def test_a_tracked_brand_font_fails_in_any_form(self):
+    def test_a_tracked_font_fails_unless_it_is_an_open_one(self):
         import subprocess
         subprocess.run(["git", "init", "-q", self.root], check=True)
-        for rel in ("Sources/Fonts/PressStart2P-Regular.ttf", "assets/brand-display.woff2", "Fonts/BRANDDISPLAY-Bold.OTF",
-                    "docs/brand-display-notes.md", "Sources/Fonts/BrandDisplay.ttf", "site/assets/brand-display.woff2",
-                    "Private/Sources/Fonts/BrandDisplay.ttf"):
+        for rel in ("Sources/DewCore/DesignSystem/Resources/Fonts/PressStart2P-Regular.ttf", "assets/brand-vf.woff2",
+                    "Fonts/Display-Bold.OTF", "Sources/Fonts/PressStart2P-Regular.ttf", "docs/font-notes.md",
+                    "site/assets/brand-vf.woff2", "Private/Sources/Fonts/BrandDisplay.ttf"):
             self.write(rel, "bytes")
-        subprocess.run(["git", "-C", self.root, "add", "Sources/Fonts/PressStart2P-Regular.ttf", "assets", "Fonts", "docs",
-                        "site", "Private"], check=True)
+        self.write("Sources/DewCore/DesignSystem/Resources/Fonts/BrandDisplay.ttf", "bytes")
+        subprocess.run(["git", "-C", self.root, "add", "Sources/DewCore/DesignSystem/Resources/Fonts/PressStart2P-Regular.ttf",
+                        "Sources/Fonts", "assets", "Fonts", "docs", "site", "Private"], check=True)
         problems = lint.brand_font_tracked(self.root)
-        # Font files only, any case and form; an untracked copy, a doc about it, the copy in Private/ (never public) and
-        # the website's web font (site/, which isn't published with the app) pass.
-        self.assertEqual([p.split(" ", 1)[0] for p in problems], ["Fonts/BRANDDISPLAY-Bold.OTF", "assets/brand-display.woff2"])
+        # Any font file, any name, case and form, even an open font's copy away from its listed path; the listed open
+        # font, an untracked copy, a doc, the copy in Private/ (never public) and the website's web font (site/, which
+        # isn't published with the app) pass.
+        self.assertEqual(sorted(p.split(" ", 1)[0] for p in problems),
+                         ["Fonts/Display-Bold.OTF", "Sources/Fonts/PressStart2P-Regular.ttf", "assets/brand-vf.woff2"])
         with tempfile.TemporaryDirectory() as elsewhere:
             self.assertEqual(lint.brand_font_tracked(elsewhere), [], "not a checkout: nothing to read")
 

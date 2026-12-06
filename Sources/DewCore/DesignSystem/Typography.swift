@@ -2,10 +2,10 @@ import AppKit
 import CoreText
 import Foundation
 
-/// Bundled fonts. Dew's display type (onboarding, sign-in, "welcome home", report and tip titles) is the brand font,
-/// The brand font (variable `wght` 100–900), when the build has it; everything else is the system font (SF Pro).
-/// The brand font is licensed and not in the public repository: Dew's own builds bundle it from `Private/`, and a build without
-/// it draws its display type in the system font at the same weight. Press Start 2P (SIL Open
+/// Bundled fonts. Dew's display type (onboarding, sign-in, "welcome home", report and tip titles) is the brand font (a
+/// variable font, `wght` 100–900) when the build has it; everything else is the system font (SF Pro). The brand font is
+/// licensed and not in the public repository: Dew's own builds bundle it from `Private/`, and a build without it draws
+/// its display type in the system font at the same weight. Press Start 2P (SIL Open
 /// Font License, `Licenses/manual.json`) is the pixel font of the mascot's pet name on the Welcome member card, and
 /// always bundled.
 public enum DewFont {
@@ -45,20 +45,29 @@ public enum DewFont {
     registered[brandFontResource] == true
   }
 
-  /// Display type at `size` and `weight`: the brand font's named instance nearest the weight when the build has it, else the
-  /// system font at that weight.
+  /// The brand font's family name, as its file names it (nil when the build doesn't have it). Its named instances'
+  /// PostScript names are this family's, so nothing here spells it.
+  public static let brandFamily: String? = fontURL(brandFontResource).flatMap { url in
+    (CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])?.lazy
+      .compactMap { CTFontDescriptorCopyAttribute($0, kCTFontFamilyNameAttribute) as? String }.first
+  }
+
+  /// Display type at `size` and `weight`: the brand font's named instance nearest the weight when the build has it,
+  /// else the system font at that weight.
   public static func display(_ size: CGFloat, weight: NSFont.Weight) -> NSFont {
-    if hasBrandFont, let font = NSFont(name: brandInstance(weight), size: size) { return font }
+    if hasBrandFont, let name = brandInstance(weight), let font = NSFont(name: name, size: size) { return font }
     return .systemFont(ofSize: size, weight: weight)
   }
 
-  /// The brand font's PostScript name for `weight`: Light, Regular, Medium, Semibold, Bold or Heavy.
-  public static func brandInstance(_ weight: NSFont.Weight) -> String {
+  /// The brand font's PostScript name for `weight` (`<family>-Light`, Regular, Medium, Semibold, Bold or Heavy), or nil
+  /// when the build doesn't have it.
+  public static func brandInstance(_ weight: NSFont.Weight) -> String? {
+    guard let family = brandFamily else { return nil }
     let instances: [(NSFont.Weight, String)] = [
       (.light, "Light"), (.regular, "Regular"), (.medium, "Medium"), (.semibold, "Semibold"), (.bold, "Bold"),
       (.heavy, "Heavy"),
     ]
     let nearest = instances.min { abs($0.0.rawValue - weight.rawValue) < abs($1.0.rawValue - weight.rawValue) }
-    return "the brand font-\(nearest?.1 ?? "Regular")"
+    return "\(family)-\(nearest?.1 ?? "Regular")"
   }
 }

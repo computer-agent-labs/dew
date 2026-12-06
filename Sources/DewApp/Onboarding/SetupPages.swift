@@ -2040,7 +2040,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
 // MARK: - Welcome
 
 /// The finale (SetupPages.swift's `WelcomeColumn`), bookending the sign-in: its logo where the steps were (37 pt down),
-/// then between two equal spaces "you’re in, <first name>" (the brand font 50 bold at its own line height, down to 60 %,
+/// then between two equal spaces "you’re in, <first name>" (display 50 bold at its own line height, down to 60 %,
 /// the sign-in's three strokes after it) 40 pt down and "Welcome home." 14 pt under it; then, unless Dew is in the Dock
 /// already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above what follows; then, when an import brought pages
 /// (any) or bookmarks a setup reads (`offersSetup`, AI on or off), "Set Up with Dew" (the tick, on at
@@ -2184,12 +2184,12 @@ private final class SetupWelcomeTitle: SetupDecor {
   private var lines: [String] { ["you’re in,", firstName] }
 
   /// The text set at the size that fits `width` (`minimumScaleFactor(0.6)`), at the font's own line height. The
-  /// design's `.lineSpacing(-50 × 0.18)` isn't applied: its lines sit 57 pt apart (measured on macOS 27), the brand font 50's
+  /// design's `.lineSpacing(-50 × 0.18)` isn't applied: its lines sit 57 pt apart (measured on macOS 27), display 50's
   /// natural 56.65, so the two lines aren't drawn closer here either.
   private func apply(width: CGFloat) {
     guard width != fittedWidth else { return }
     fittedWidth = width
-    // text-size: welcome's hero (the brand font 50, fitted to the column), fixed at every size.
+    // text-size: welcome's hero (display 50, fitted to the column), fixed at every size.
     let font = SetupText.fitting(lines, font: DewFont.display(size, weight: .bold), width: width, minimumScale: 0.6)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingTail

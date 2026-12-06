@@ -8,7 +8,7 @@ import DewCore
 /// pieces (`SignInCard`'s): the logo 32 pt down and 35 in, the footer 32 above the bottom, and between them, centred,
 /// the step's column, 310 pt wide:
 ///
-/// - Sign in to Dew (the brand font 30 bold), the line under it (14, grey), Continue with Google / Apple, "or", the email and its
+/// - Sign in to Dew (display 30 bold), the line under it (14, grey), Continue with Google / Apple, "or", the email and its
 ///   arrow; what's under way or went wrong 14 pt under the email, over the space below.
 /// - Check your email, Sign in to Dew? (a link from a page or another app), What should we call you? and You're signed
 ///   in: the card's steps, the title, the text, then the step's field, buttons and status.
@@ -263,7 +263,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     }
   }
 
-  /// A step's title (the brand font 30 bold) and its line (14, grey; "**email**" in it bold), 10 apart (`SignInStepTitle`,
+  /// A step's title (display 30 bold) and its line (14, grey; "**email**" in it bold), 10 apart (`SignInStepTitle`,
   /// `SignInStepText`).
   private func step(_ title: String, _ text: String) -> [SignInColumn.Row] {
     let body = NSMutableAttributedString()
@@ -271,7 +271,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
       body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
-    // text-size: a hero title (the brand font at 30, as the setup's), fixed at every size.
+    // text-size: a hero title (display at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]

@@ -3,11 +3,11 @@ import DewCore
 
 // The cards at a window's top right (Content/Feedback/NeedsYouCornerLayer.swift's `NeedsYouCard` and `CornerPageCard`,
 // in AppKit; one look for both): the floating tip card at the toast's
-// width, reused (design rule K1). `HintA2StripBody` on the tip's own surface (`HintCardShape(side: nil, tip: nil)`, radius 14: live
-// glass over the page with the rows' emboss, design rule G7's outline), 11 x 9 in: the 12 pt icon (the accent ✋ for an agent's ask,
-// the site's favicon or the Dew mark for a page's), the title in the brand font 13.5 bold, the toast's ✕ (design rule X10), the 12 pt body
-// (up to 3 lines on a needs-you card); then the card's answers. No shadow but the emboss's, no backdrop (design rules G17, G18).
-// Every control is the person's alone.
+// width, reused (design rule K1). `HintA2StripBody` on the tip's own surface (`HintCardShape(side: nil, tip: nil)`,
+// radius 14: live glass over the page with the rows' emboss, design rule G7's outline), 11 x 9 in: the 12 pt icon (the
+// accent ✋ for an agent's ask, the site's favicon or the Dew mark for a page's), the title in display 13.5 bold, the
+// toast's ✕ (design rule X10), the 12 pt body (up to 3 lines on a needs-you card); then the card's answers. No shadow
+// but the emboss's, no backdrop (design rules G17, G18). Every control is the person's alone.
 
 /// The card's surface: Dew's Liquid Glass cut to the card's shape, tinted with the theme's background at the app's glass
 /// fill, as the tips' (`Palette.glassFillOpacity`, light, dark and Magic alike; Ink glass in incognito), the rows' emboss on

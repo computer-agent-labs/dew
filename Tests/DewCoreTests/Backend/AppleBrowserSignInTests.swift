@@ -139,7 +139,7 @@ final class AppleBrowserSignInTests: XCTestCase {
       XCTAssertTrue(page.contains("history.replaceState(null, '', '/')"))
       // The listener stops right after this page, so the brand font is in it when the build has one; without it the
       // page's stack falls back to the system font.
-      XCTAssertEqual(page.contains("@font-face{font-family:BrandDisplay"), DewFont.hasBrandFont)
+      XCTAssertEqual(page.contains("@font-face{font-family:BrandDisplay;"), DewFont.hasBrandFont)
       XCTAssertTrue(page.contains("src=\"data:image/png;base64,"))
       XCTAssertFalse(page.contains("http://"))
       XCTAssertFalse(page.contains("https://"))

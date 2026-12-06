@@ -10,7 +10,7 @@ import DewCore
 //   `palette.background` (65 % light / 85 % dark / Ink glass in incognito) and the rows' emboss on its outline, tip
 //   included. No rim. In full screen, with Reduce Transparency, or where our glass can't draw, the fill is solid
 //   `palette.background` (plus a 0.5 pt inner hairline in light mode; dark already has the emboss's white hairline).
-// - The title is the setup's face (the brand font bold), the words the system's, with Lazy Search's clear glass keys in the
+// - The title is the setup's face (display bold), the words the system's, with Lazy Search's clear glass keys in the
 //   sentence (`HintGlassKey`), the caps of one shortcut never parted (`HintBodyText`'s runs and `HintFlow`).
 // - The tour's last row is the setup's pair: the quiet action as words at the left, the main one a small flat button at
 //   the right (`HintActions`).
@@ -65,7 +65,7 @@ extension TourStep {
   }
 }
 
-/// A card's title face: the setup's (the brand font bold), as `HintType.titleNSFont` measures it.
+/// A card's title face: the setup's (display bold), as `HintType.titleNSFont` measures it.
 @MainActor
 enum HintType {
   static func titleFont(_ size: CGFloat) -> NSFont {
@@ -1683,7 +1683,7 @@ final class HintQuietButton: NSView {
 /// The tips' one interior (Hints/HintSidebarCard.swift's `HintA2StripBody`, in AppKit): shared by the card beside a
 /// control, the sidebar's footer strip, the strip in a mini-window and the card beside a Lazy Search row. Its first row,
 /// 22 pt tall (the ✓'s circle), is the hint's icon (12 pt semibold, `HintIconView`) in the card's ink, 6 pt on the title
-/// (the brand font 13.5 bold, one line, cut at its end), then the ✓ at the right, at least 16 pt past the title (the stack's 6 pt
+/// (display 13.5 bold, one line, cut at its end), then the ✓ at the right, at least 16 pt past the title (the stack's 6 pt
 /// twice and the spacer's 4); 5 pt under it, the words at 12 pt, left-aligned (`HintBodyText`, a lone last word pulled
 /// down with the one before it). No "Later": the ✓ is "Got it".
 ///

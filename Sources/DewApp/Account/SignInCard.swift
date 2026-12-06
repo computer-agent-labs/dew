@@ -337,7 +337,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
-    // text-size: a hero title (the brand font at 30, as the setup's), fixed at every size.
+    // text-size: a hero title (display at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]
@@ -715,7 +715,7 @@ final class IntroLetters {
         CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
         CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
         let attributes = CTRunGetAttributes(run) as NSDictionary
-        // The run's own font (a fallback's, for a letter the brand font lacks).
+        // The run's own font (a fallback's, for a letter the display font lacks).
         let runFont: CTFont = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? (font as CTFont)
         for k in 0..<count {
           // The font's y-up glyph, flipped onto the baseline.
@@ -750,7 +750,7 @@ final class IntroLetters {
   }
 }
 
-/// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (the brand font 25 semibold)
+/// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (display 25 semibold)
 /// 9 pt after it, its capitals centred on the tile. In the sign-in intro (`showIntro`) the mark is in place from the
 /// start (brought in by the ring, `nameByRing`) or spins and springs in, and "Dew" types in beside it a letter at a time
 /// (`dewLetterOpacity`) in the intro's ink, white on the ripple's glass turning to the text colour (`ink(glyph:)`, glyphs
@@ -915,7 +915,7 @@ final class SignInLogo: NSView {
   }
 }
 
-/// "welcome home" on two lines (the brand font 50 bold, at the font's own line height) with the brand's three-stroke spark at
+/// "welcome home" on two lines (display 50 bold, at the font's own line height) with the brand's three-stroke spark at
 /// its top right (fig, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
 /// itself in a letter at a time (`letterOpacity`) in the intro's ink (`ink(glyph:)`, glyphs 8–18), laid out as at rest
 /// from the first letter; on the glass it's one row, "home" beside "welcome", centred where the two lines are, and

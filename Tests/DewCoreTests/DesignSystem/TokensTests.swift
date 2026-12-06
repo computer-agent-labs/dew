@@ -6,16 +6,18 @@ final class TokensTests: XCTestCase {
   func testBundledFontsRegisterFromFrameworkBundle() {
     XCTAssertTrue(DewFont.registerBundledFonts())
     XCTAssertTrue(DewFont.registerBundledFonts(), "idempotent")
-    let weights: [(NSFont.Weight, String)] = [(.light, "BrandDisplay-Light"), (.regular, "BrandDisplay-Regular"),
-                                              (.medium, "BrandDisplay-Medium"), (.semibold, "BrandDisplay-Semibold"),
-                                              (.bold, "BrandDisplay-Bold"), (.heavy, "BrandDisplay-Heavy")]
+    let weights: [(NSFont.Weight, String)] = [(.light, "Light"), (.regular, "Regular"), (.medium, "Medium"),
+                                              (.semibold, "Semibold"), (.bold, "Bold"), (.heavy, "Heavy")]
     XCTAssertEqual(DewFont.hasBrandFont, DewFont.fontURL(DewFont.brandFontResource) != nil,
                    "the brand font registers whenever the build has its file")
+    XCTAssertEqual(DewFont.brandFamily != nil, DewFont.hasBrandFont, "its family is read from its file")
     for (weight, name) in weights {
       let display = DewFont.display(12, weight: weight)
-      if DewFont.hasBrandFont {
+      if DewFont.hasBrandFont, let family = DewFont.brandFamily {
         // The brand font's named instances, one per display weight.
-        XCTAssertEqual(display.fontName, name)
+        XCTAssertEqual(display.fontName, "\(family)-\(name)")
+        XCTAssertEqual(display.familyName, family)
+        XCTAssertNotEqual(display.familyName, NSFont.systemFont(ofSize: 12).familyName)
       } else {
         // A public build: the system font at the same weight and size.
         let system = NSFont.systemFont(ofSize: 12, weight: weight)

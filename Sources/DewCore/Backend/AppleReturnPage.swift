@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// What the browser shows when Apple's sign-in (in Safari) or Google's comes back to this Mac (`LoopbackSignIn`): the signed-out card's column (`SignInCard`: the logo,
-/// a brand-font line with the brand's three strokes, the card's text) on the card's colour, with the intro's sunrise low in
+/// a display line with the brand's three strokes, the card's text) on the card's colour, with the intro's sunrise low in
 /// the window. It's the listener's only answer (the listener stops right after), so the font and logo are in the page.
 enum AppleReturnPage {
   /// The browser's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.

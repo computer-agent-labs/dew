@@ -7,7 +7,7 @@ import Foundation
 // default, whatever it is launched with. Once picked, the picks are baked in and this file goes. One
 // switch changes one aspect only: how the card is tied to its control, or how it comes in.
 //
-//   -hintTitle display|rounded          the title's face: the setup's (the brand font, the default) / the toasts' rounded bold
+//   -hintTitle display|rounded         the title's face: the setup's (display, the default) / the toasts' rounded bold
 //   -hintConnector pointer|line|ring   the tooltip's soft tip on the card / a line to a ring round the control
 // /                                      the ring alone. With none: the hint card has the tip, the tour has line and
 //                                      ring.
