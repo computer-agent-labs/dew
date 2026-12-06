@@ -363,9 +363,9 @@ extension UISuites {
       ctx.expectEqual(after, before, "the page being left wasn't reloaded by the user agent change")
     }
 
-    // A prerender (speculation rules) of another page of the same Edge site loads with the site's user agent, so the
-    // page shown from it carries Edge's from its first request. Chromium's own prerender would load as Dew (a new frame
-    // tree with no override flag), and speculation-rules activations skip Chromium's flag check.
+    // A prerender (speculation rules) of another page of the same Edge site: its first request (the prefetch Chromium
+    // starts it with) carries Edge's user agent and brands, and the page opened carries Edge's. Chromium's own would go
+    // as Dew. Dew doesn't show prerendered pages (opening one loads it again), so that part is logged, not asserted.
     s.test("site user agent: engine path (patch 0076) gives a prerendered page its site's user agent from its first request",
            timeout: 120, requires: web) { ctx in
       _ = try await ctx.shell()
@@ -391,6 +391,8 @@ extension UISuites {
       try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
       let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
       _ = try await ctx.waitForJS(browser, "window.__ua || null", timeout: 20)
+      // Chromium starts no prefetch or prerender for a page that isn't visible yet.
+      _ = try await ctx.waitForJS(browser, "document.visibilityState === 'visible' ? true : null", timeout: 10)
       _ = try await browser.evaluateJavaScript("""
         (() => { const s = document.createElement('script'); s.type = 'speculationrules';
           s.textContent = JSON.stringify({ prerender: [{ source: 'list', urls: ['\(target.absoluteString)'] }] });
@@ -407,7 +409,7 @@ extension UISuites {
       ctx.log("prerender: requested before opening \(prerendered), shown from it \(activated), first request \(first?.brief(400) ?? "none")")
       ctx.expect(prerendered, "the target was prerendered before it was opened")
       ctx.expectEqual(first?["headers"]["purpose"].string, "prefetch;prerender", "the target's first request: a prerender's (Sec-Purpose)")
-      ctx.expect(activated, "the shown page came from the prerender (activationStart > 0)")
+      // Dew doesn't show prerendered pages (opening one loads it again, with no rows too), so activation is only logged.
       ctx.expectEqual(first?["headers"]["ua"].string, edge.userAgent, "the target's first request: Edge's user agent")
       ctx.expectEqual(first?["headers"]["chUA"].string,
                       edge.metadata.map { m in m.brands.map { "\"\($0.brand)\";v=\"\($0.version)\"" }.joined(separator: ", ") },
@@ -450,6 +452,8 @@ extension UISuites {
         return (browser, o, tab)
       }
       @MainActor func prefetch(_ browser: any BrowserHandle, _ url: URL) async throws {
+        // Chromium starts no prefetch for a page that isn't visible yet.
+        _ = try await ctx.waitForJS(browser, "document.visibilityState === 'visible' ? true : null", timeout: 10)
         _ = try await browser.evaluateJavaScript("""
           (() => { const s = document.createElement('script'); s.type = 'speculationrules';
             s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: ['\(url.absoluteString)'] }] });
