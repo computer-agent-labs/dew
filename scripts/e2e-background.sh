@@ -1,6 +1,6 @@
 # Sourced by the E2E / self-test / perf scripts (zsh). Background mode — while someone uses the Mac — is on when
 # DEW_E2E_BACKGROUND=1 or the marker file .e2e-background exists in the Mac's GUI folder (`DEW_GUI_HOME`,
-# scripts/gui-lock-dir.sh: ~/Developer/dew-gui, or an older folder while the Mac has it):
+# scripts/gui-lock-dir.sh: ${XDG_STATE_HOME:-~/.local/state}/dew-gui):
 #   BG_OPEN=(-g)                                   `open -g`: launch without activating
 #   BG_ARGS=(--e2e-background --e2e-space=<id>)    the app never activates itself and moves every one of its windows to
 #                                                  that desktop before it appears; PiP / fullscreen tests report ENV

@@ -141,10 +141,13 @@ check "… and leaves the queue" test "$(tickets)" = 2
 release a; release b
 
 print "the folder (scripts/gui-lock-dir.sh)"
-home="$WORK/home"; mkdir -p "$home/Developer"
-gui_dir() { env -u DEW_GUI_LOCK_DIR HOME="$home" "$@" zsh -c "source '$ROOT/scripts/gui-lock-dir.sh'; print -r -- \$GUI_LOCK_DIR" }
-check "by default it is ~/Developer/dew-gui" test "$(gui_dir)" = "$home/Developer/dew-gui"
+home="$WORK/home"; mkdir -p "$home"
+gui_dir() { env -u DEW_GUI_LOCK_DIR -u XDG_STATE_HOME HOME="$home" "$@" zsh -c "source '$ROOT/scripts/gui-lock-dir.sh'; print -r -- \$GUI_LOCK_DIR" }
+check "without XDG_STATE_HOME it is ~/.local/state/dew-gui" test "$(gui_dir)" = "$home/.local/state/dew-gui"
+check "… with XDG_STATE_HOME it is dew-gui there" test "$(gui_dir XDG_STATE_HOME=/tmp/state)" = /tmp/state/dew-gui
+check "… an empty XDG_STATE_HOME counts as unset" test "$(gui_dir XDG_STATE_HOME=)" = "$home/.local/state/dew-gui"
 check "… DEW_GUI_LOCK_DIR wins" test "$(gui_dir DEW_GUI_LOCK_DIR=/tmp/elsewhere)" = /tmp/elsewhere
+check "… also over XDG_STATE_HOME" test "$(gui_dir XDG_STATE_HOME=/tmp/state DEW_GUI_LOCK_DIR=/tmp/elsewhere)" = /tmp/elsewhere
 
 rm -rf "$DEW_GUI_LOCK_DIR" "$WORK"
 (( failures )) && { print -r -- "$failures failed"; exit 1 }

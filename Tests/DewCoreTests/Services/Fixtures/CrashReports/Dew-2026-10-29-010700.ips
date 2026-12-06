@@ -30,7 +30,7 @@
   },
   "parentProc": "launchd",
   "parentPid": 1,
-  "coalitionName": "com.example.dew",
+  "coalitionName": "com.dewbrowser.macos",
   "crashReporterKey": "00000000-0000-0000-0000-000000000000",
   "bootSessionUUID": "11111111-AAAA-4BBB-8CCC-DDDDDDDDDDDD",
   "exception": {
