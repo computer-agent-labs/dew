@@ -649,7 +649,7 @@ final class AppState {
       // Read here, after a held refresh returned above: a switch it held is still this one's.
       let activated = self.pageActivatedSinceRefresh
       self.pageActivatedSinceRefresh = nil
-      self.closePeekIfWindowMovedOn(left: left, primaryChanged: primaryChanged, activated: activated)
+      let peekClosed = self.closePeekIfWindowMovedOn(left: left, primaryChanged: primaryChanged, activated: activated)
       // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
       // panel's does when it closes (`DewAgentChatController.quotesReading`).
       let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
@@ -659,6 +659,14 @@ final class AppState {
       if primaryChanged { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.bringBackReturningPeek(activated: activated)
+      // The Peek going gives the keyboard back to the page it was opened from: a side page gone to takes it, as it does
+      // without a Peek (a new main page takes it with the switch). Next turn, once the Peek's card has gone.
+      if peekClosed, let activated, self.displayedSecondaryTab?.id == activated {
+        Task { @MainActor [weak self] in
+          guard let self, self.displayedSecondaryTab?.id == activated else { return }
+          self.setKeyboardFocus(.secondary)
+        }
+      }
       if primary?.dewPage == .findTheRaccoon || secondary?.dewPage == .findTheRaccoon {
         self.ensureOverlayLayer?(.raccoon)
       }
@@ -725,16 +733,18 @@ final class AppState {
   /// `activated`), the main page changed (⌘T's New Page), or the Peek's page gone from the panes. Not the split opening
   /// or closing around the same pages (nothing gone to), nor a Peek whose page only comes into a pane now (Undo brought
   /// it back: it wasn't over it yet). A mini-window's Peek isn't this window's (nothing switches under it).
-  private func closePeekIfWindowMovedOn(left: Set<UUID>, primaryChanged: Bool, activated: UUID?) {
-    guard let peek = cards.windowPeek else { return }
+  @discardableResult
+  private func closePeekIfWindowMovedOn(left: Set<UUID>, primaryChanged: Bool, activated: UUID?) -> Bool {
+    guard let peek = cards.windowPeek else { return false }
     let source = peek.sourceID
     let wasShown = displayedPrimaryTab?.id == source || displayedSecondaryTab?.id == source
-    guard wasShown, left.contains(source) || primaryChanged || (activated != nil && activated != source) else { return }
+    guard wasShown, left.contains(source) || primaryChanged || (activated != nil && activated != source) else { return false }
     // Its page closed: its Peek goes with it, with no Undo (`PageCards.pageClosed`).
-    guard library.tab(withID: source)?.liveState.pendingDeletion != true else { return }
+    guard library.tab(withID: source)?.liveState.pendingDeletion != true else { return false }
     modals.dismissPopup(browserID: peek.handle.id)
     runtime.closePeek(peek.handle) { [weak self] toast in self?.effects.present(toast: toast) }
     updateMouseShield()
+    return true
   }
 
   /// Undo of a Peek closed because this window moved on (`closePeekIfWindowMovedOn`), once it went back to `source`
