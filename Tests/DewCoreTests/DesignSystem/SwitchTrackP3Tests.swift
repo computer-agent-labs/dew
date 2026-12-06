@@ -63,16 +63,37 @@ final class SwitchTrackP3Tests: XCTestCase {
 
   func testAppKitsLaterFillsAreRetintedToo() throws {
     let t = try track(mandarin)
+    SwitchTrackP3.resolves = 0
     SwitchTrackP3.follow(t.toggle, tint: mandarin)
     let edge = try clipped(mandarin, NSAppearance(named: .aqua)!)
+    // A flip: AppKit sets the fill every frame on its way from grey to the clipped tint. The frames between stay
+    // AppKit's.
+    let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+    for step in 0..<30 {
+      let k = CGFloat(step) / 30
+      let frame = CGColor(colorSpace: srgb, components: [0.6 + 0.4 * k, 0.6 - 0.3 * k, 0.6 - 0.44 * k, 1])!
+      t.fill.backgroundColor = frame
+      XCTAssertEqual(t.fill.backgroundColor, frame, "frame \(step) is AppKit's")
+    }
     // A state or key change: AppKit sets the clipped tint again, or adds a fresh fill.
     t.fill.backgroundColor = edge
     XCTAssertEqual(try p3(t.fill.backgroundColor).rgb, [247, 92, 0], "a fill set again")
+    XCTAssertEqual(SwitchTrackP3.resolves, 1, "the tint is resolved once, not per fill change")
     let fresh = CALayer()
     fresh.backgroundColor = edge.copy(alpha: 0.5)
     t.host.addSublayer(fresh)
     XCTAssertEqual(try p3(fresh.backgroundColor).rgb, [247, 92, 0], "a fill added")
     XCTAssertEqual(try p3(fresh.backgroundColor).alpha, 0.5, accuracy: 0.001)
+  }
+
+  /// The tint is resolved once per appearance: a switch going dark gets the dark accent back, not the light one.
+  func testAnAppearanceChangeResolvesTheTintAgain() throws {
+    let t = try track(mandarin)
+    SwitchTrackP3.follow(t.toggle, tint: mandarin)
+    let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
+    t.toggle.appearance = dark
+    t.fill.backgroundColor = try clipped(mandarin, dark)
+    XCTAssertEqual(try p3(t.fill.backgroundColor).rgb, [255, 153, 87])
   }
 
   /// A real switch is tinted as it's built, before its first layout makes its hosting view: it's followed all the same.
