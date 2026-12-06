@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Debugger",
+  "version": "1.0",
+  "description": "Attaches chrome.debugger to the fixture page whose URL has debugger-target, as an extension controlling a page does. It writes what it heard (the detach reason, a refused attach, a reach for another page) into that page's URL hash.",
+  "permissions": ["debugger", "tabs"],
+  "background": { "service_worker": "background.js" }
+}

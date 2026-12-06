@@ -14,6 +14,14 @@ public final class MockBrowserEngine: BrowserEngine {
   public let mockExtensions = MockExtensionsController()
   public var extensions: any ExtensionsController { mockExtensions }
   public var versionDescription: String { "Mock engine" }
+  /// Patch 0076's export (off by default) and every worker table given, oldest first, with whether it's off the record.
+  public var supportsWorkerUserAgents = false
+  /// Patch 0076's page switch (off by default): the engine decides pages' user agents, the app sets no override.
+  public var decidesSiteUserAgents = false
+  public private(set) var workerUserAgentTables: [(table: WorkerUserAgentTable, offTheRecord: Bool)] = []
+  public func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    workerUserAgentTables.append((table, offTheRecord))
+  }
   /// Total simulated load time (0 = synchronous commit; tests use 0).
   public var loadDuration: Duration
   /// Loads commit and then wait for the test (`simulateMainContent()`), instead of running on `loadDuration`'s clock.
@@ -111,8 +119,10 @@ public final class MockBrowserEngine: BrowserEngine {
     if contentSetting(kind, origin: origin, profile: profile) != value { setContentSetting(kind, origin: origin, value: value, profile: profile) }
   }
 
+  /// As Chromium reads it: the site's own value, else the default (`setDefaultContentSetting`).
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
-    profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"] ?? .default
+    if let own = profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"], own != .default { return own }
+    return defaultContentSettings[kind] ?? .default
   }
   /// One-time grants (`simulateAllowOnce`), per profile: an Allow `contentSetting` reads, ended by any write there.
   private var allowedOnce: [ProfileKind: Set<String>] = [:]
@@ -415,11 +425,17 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     delegate?.browserDidUpdateState(self, changed: fields)
   }
 
-  public func goBack() { if index > 0 { index -= 1; startLoad(history[index].url) } }
-  public func goForward() { if index < history.count - 1 { index += 1; startLoad(history[index].url) } }
-  public func goToHistoryOffset(_ offset: Int) {
-    let t = index + offset
-    if history.indices.contains(t) { index = t; startLoad(history[t].url) }
+  public func goBack() { historyStep(to: index - 1) }
+  public func goForward() { historyStep(to: index + 1) }
+  public func goToHistoryOffset(_ offset: Int) { historyStep(to: index + offset) }
+  /// As Chromium does, a history step is decided as a navigation too (`isBackForward`), and goes ahead only when allowed.
+  private func historyStep(to t: Int) {
+    guard history.indices.contains(t) else { return }
+    let request = NavigationRequest(url: history[t].url, isMainFrame: true, userGesture: true, isRedirect: false,
+                                    transition: "link", isBackForward: true)
+    guard (delegate?.browser(self, decidePolicyFor: request) ?? .allow) == .allow else { return }
+    index = t
+    startLoad(history[t].url)
   }
   public func navigationHistory() async -> [NavigationEntry] {
     history.enumerated().map { NavigationEntry(offset: $0.offset - index, url: $0.element.url, title: $0.element.title) }
@@ -634,11 +650,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isAudible = audible ?? (session?.isPlaying ?? false)
     notify([.mediaSession, .audio])
   }
-  /// Last user agent override (nil = none) and every URL loaded, in order.
-  public private(set) var userAgentOverride: String?
+  /// Last user agent override (nil = none), its client hints, and every URL loaded, in order.
+  public var userAgentOverride: String? { userAgentOverrideValue?.userAgent }
+  public var userAgentMetadataOverride: UserAgentMetadata? { userAgentOverrideValue?.metadata }
+  public private(set) var userAgentOverrideValue: UserAgentOverride?
   public private(set) var loadedURLs: [URL] = []
-  public func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
-    userAgentOverride = userAgent
+  public func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void) {
+    userAgentOverrideValue = override
     completion()
   }
   /// A controlled reply to the engine switch's draw check.

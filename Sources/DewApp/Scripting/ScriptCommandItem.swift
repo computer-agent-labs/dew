@@ -51,6 +51,12 @@ final class RunCommandScriptCommand: NSScriptCommand {
         return (nil, "give run command a command's id or title (name of every command lists them)")
       }
       do {
+        // What only the person runs (`DewAgentPolicy`), whatever Full access says: the sender is any app the person let
+        // control Dew, with Let agents control Dew on or off.
+        let named = try commands.command(text)
+        if DewAgentPolicy.isPersonOnly(named) {
+          return (nil, "only the person can run \(env.row(named)?.title ?? named.rawValue) (\(named.rawValue)): ask them to, in Dew")
+        }
         let id = try DewCommands.$forAgentTool.withValue(true) { try commands.runnableCommand(text) }
         // Titles change with the state ("Open split screen" / "Close split screen"): the one that ran.
         let title = env.row(id)?.title ?? id.rawValue

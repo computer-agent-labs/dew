@@ -77,12 +77,11 @@ FILES = {
     "Tests/DewCoreTests/Backend/RecordsFixtureTests.swift": "import XCTest\nfinal class RecordsFixtureTests: XCTestCase {}\n",
     "Tests/DewCoreTests/Autofill/AutofillCoreTests.swift": (
         "import XCTest\nfinal class AutofillCoreTests: XCTestCase {}\nfinal class AutofillMatchTests: XCTestCase {}\n"),
-    "server/test/fixtures/dew-agent-show-schema.json": "{}\n",
-    # The classes the readers map names.
+    # The classes the readers map names (Private/scripts/unit_test_paths.py's included, when the checkout has it).
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
-        "SettingsSearchSourceTests", "DewAgentEngineTests", "DewAgentUITests",
-        "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
-        "SettingsSearchSourceTests", "AgentBridgeTests", "AgentRunTests", "AgentThreadsTests")},
+        "SettingsSearchSourceTests", "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
+        "AgentBridgeTests", "AgentRunTests", "AgentThreadsTests",
+        *sorted({c for _, _, cs in selector.private_paths()[0] for c in cs}))},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
     "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
     "Sources/DewApp/Sidebar/Sidebar.swift": "final class Sidebar {}\n",
@@ -327,9 +326,24 @@ class SelectorTests(unittest.TestCase):
         os.remove("Sources/DewApp/Sidebar/SidebarView.swift")
         self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
 
-    def test_server_fixtures_run_the_dew_agent_contract_tests(self):
-        self.write("server/test/fixtures/dew-agent-show-schema.json", "{\"a\": 1}\n")
-        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentEngineTests", "DewCoreTests/DewAgentUITests"})
+    def test_the_private_paths_run_their_readers(self):
+        rows = selector.private_paths()[0]
+        if not rows:
+            self.skipTest("this checkout has no Private/scripts/unit_test_paths.py")
+        for prefix, ext, classes in rows:
+            with self.subTest(prefix=prefix):
+                self.write(prefix + "x" + (ext or ".json") if prefix.endswith("/") else prefix, "{\"a\": 1}\n")
+                verdict, selected, _ = self.run_selector()
+                self.assertEqual(verdict, "SOME")
+                self.assertLessEqual({f"DewCoreTests/{c}" for c in classes}, selected)
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_private_paths_read_their_file_and_none_without_it(self):
+        self.write("unit_test_paths.py", 'READERS = [("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])]\n'
+                   'NOTHING_COMPILES = ("Elsewhere/",)\n')
+        self.assertEqual(selector.private_paths(Path("unit_test_paths.py").resolve()),
+                         ([("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])], ("Elsewhere/",)))
+        self.assertEqual(selector.private_paths(Path("missing.py").resolve()), ([], ()))
 
     def test_untracked_files_count_when_head_is_the_checkout(self):
         self.write("Somewhere/new.txt", "?\n")

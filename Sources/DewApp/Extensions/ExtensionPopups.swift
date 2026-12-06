@@ -348,6 +348,9 @@ final class ModalGlyphButton: NSView {
   var weight: NSFont.Weight
   private(set) var color: NSColor
   var style: Style = .basic { didSet { restyle(animated: false) } }
+  /// Off: the glyph isn't drawn while the button stays (its target, tooltip and VoiceOver press): an extension tile's
+  /// unpinned pin at rest.
+  var showsGlyph = true { didSet { if showsGlyph != oldValue { glyph.isHidden = !showsGlyph } } }
   private let glyph = StillLayer()
   private let press = PressBounce(scale: 0.97)
   private var hovering = false
@@ -427,6 +430,12 @@ final class ModalGlyphButton: NSView {
       let fill = (pressed ? pressedFill : hovering ? hovered : .clear).cgColor(in: effectiveAppearance)
       if layer.backgroundColor != fill { LayerMotion.replace(layer, "backgroundColor", to: fill, animation: spring) }
     }
+  }
+
+  // Its glyph is drawn for the appearance in `layout()` (`show` skips an unchanged colour): a light/dark switch draws it again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override func layout() {

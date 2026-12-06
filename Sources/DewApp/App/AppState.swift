@@ -333,7 +333,7 @@ final class AppState {
     rightPanel.temporaryWidthDropped = { [weak self] in self?.sideCardFitDropped() }
     // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
-    // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    // (`DewAgentChatPanel`'s hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
     rightPanel.onAssistantEntry = { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
@@ -641,7 +641,7 @@ final class AppState {
       let primaryChanged = self.displayedPrimaryTab !== primary
       if primaryChanged || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
       // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
-      // panel's does when it closes.
+      // panel's does when it closes (`DewAgentChatController.quotesReading`).
       let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
       let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
         .subtracting(keptThreads)
@@ -1155,6 +1155,17 @@ final class AppState {
   /// The ad blocker picked (`ExtensionDefaults`' "dew", "off" or an extension's id), whenever the extension settings
   /// change after launch: Gmail pages loaded from now on get Dew's answer to its promo request, or no longer do
   /// (`GmailPromoStandIn`; at launch the flag is set before the first list goes to the engine).
+  /// A site's or the default row's "User agent" changed: the Safari choice's script is installed while any site loads
+  /// as Safari (`SafariUserAgentData`), so pages loaded from now on have no `navigator.userAgentData` there.
+  func userAgentChoicesChanged() {
+    let safari = SafariUserAgentData.needed(in: library, engineHides: engine.supportsWorkerUserAgents)
+    let mobile = engine.decidesSiteUserAgents && MobileNavigatorPlatform.needed(in: library)
+    guard PageScripts.safariUserAgentData != safari || PageScripts.mobileNavigatorPlatform != mobile else { return }
+    PageScripts.safariUserAgentData = safari
+    PageScripts.mobileNavigatorPlatform = mobile
+    if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+  }
+
   func adBlockerChoiceChanged(_ choice: String) {
     let applies = GmailPromoStandIn.applies(adBlocker: choice)
     guard PageScripts.gmailPromoStandIn != applies else { return }
@@ -1192,7 +1203,8 @@ final class AppState {
       MissionControlOverlays.shared.settingChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
-         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts:
+         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
+         .agentsFullAccess:
       break
     case .perPageProfiles:
       // Every flip reaches the library through `Preferences.onPerPageProfilesChange` (`AppServices`), another Mac's too.
@@ -1202,10 +1214,6 @@ final class AppState {
     case .playProtectedVideoWithWebKit:
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
       runtime.webKitRouting.settingChanged()
-    case .prefer60FPS:
-      // The old switch's key moves "High refresh rate" to Always or Off (`dew settings` sets the choice itself
-      // through `setHighRefreshRate`).
-      HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
     case .shareUsageStats:
       // Turned off here: what waited goes, with one last event that says so (docs/analytics.md).
       Analytics.client?.switchChanged()
@@ -1215,6 +1223,8 @@ final class AppState {
     case .developerMode:
       // The tools start or stop (the menu bar and command bar read the switch themselves).
       services.developer.settingChanged()
+    case .fillCardsAndAddresses:
+      passwords?.autofill?.setEnabled(preferences.fillCardsAndAddresses)
     }
   }
 
@@ -1462,6 +1472,11 @@ enum PageScripts {
   nonisolated(unsafe) static var notificationFilterNeeded = false
   /// An ad blocker is picked (`GmailPromoStandIn.applies`; set by `AppState.adBlockerChoiceChanged`).
   nonisolated(unsafe) static var gmailPromoStandIn = false
+  /// A site or the default row's "User agent" is Safari, on an engine without patch 0076 (`SafariUserAgentData.needed`;
+  /// set by `AppState.userAgentChoicesChanged`).
+  nonisolated(unsafe) static var safariUserAgentData = false
+  /// A site or the default row is Mobile on an engine that decides pages' user agents (`MobileNavigatorPlatform`).
+  nonisolated(unsafe) static var mobileNavigatorPlatform = false
 
   /// Effective hardware AV1 decode flag used for `all`: conservative (`false`) on an uncached first launch so
   /// restored YouTube tabs on software-AV1 Macs never miss the script; `AppServices` refreshes once the probe finishes.
@@ -1473,6 +1488,8 @@ enum PageScripts {
     return (notificationFilterNeeded ? [WebNotificationFilter.userScript] : []) +
       [BrokenLinkRepair.userScript] +
       (gmailPromoStandIn ? [GmailPromoStandIn.userScript] : []) +
+      (safariUserAgentData ? [SafariUserAgentData.userScript] : []) +
+      (mobileNavigatorPlatform ? [MobileNavigatorPlatform.userScript] : []) +
       (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo, hardwareDecodesAV1: effectiveHardwareDecodesAV1)
        ? [YouTubeVideoCodec.userScript] : [])
   }

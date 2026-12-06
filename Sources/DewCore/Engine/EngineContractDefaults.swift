@@ -72,6 +72,9 @@ public extension BrowserEngine {
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   var supportsThirdPartyCookiesPerSite: Bool { false }
+  var supportsWorkerUserAgents: Bool { false }
+  var decidesSiteUserAgents: Bool { false }
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {}
   var supportsSignInPrompts: Bool { false }
   var keepsDevToolsInOwnWindow: Bool { false }
   @discardableResult
@@ -104,6 +107,16 @@ public extension ExtensionsController {
     get { nil }
     set {}
   }
+  var reportsDebuggerSessions: Bool { false }
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)? {
+    get { nil }
+    set {}
+  }
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)? {
+    get { nil }
+    set {}
+  }
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool { false }
   func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
     (false, "unsupported")
   }
@@ -209,7 +222,7 @@ public extension BrowserHandle {
   var focusedFrameURL: URL? { nil }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
-  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
+  func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void) { completion() }
   var supportsPageWidthFit: Bool { false }
   var canFitPageWidth: Bool { false }
   func setAutomaticPageWidthFit(_ enabled: Bool) {}

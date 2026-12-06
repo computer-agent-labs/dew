@@ -27,7 +27,7 @@ class ChatFieldBox: NSView {
   var onHeightChange: (() -> Void)?
 
   /// The field's least height: one line.
-  static let minFieldHeight: CGFloat = 17
+  static var minFieldHeight: CGFloat { DewType.height(17) }
   static let maxFieldHeight: CGFloat = 300
 
   var trimmed: String { field.string.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -51,7 +51,7 @@ class ChatFieldBox: NSView {
     scroll.documentView = field
     if addsField { addSubview(scroll) }
     ViewAnchors.tag(scroll, "dewAgent.chat.input")
-    placeholder.font = .systemFont(ofSize: NSFont.systemFontSize)
+    DewType.track(placeholder, NSFont.systemFontSize)
     // When even the last of the placeholders doesn't fit, it's one line cut with "…" at its end, not clipped
     // mid-letter.
     placeholder.lineBreakMode = .byTruncatingTail
@@ -167,7 +167,7 @@ class ChatFieldBox: NSView {
   /// none. Over the field's first line, `x` its leading edge.
   func placePlaceholder(in fieldRect: CGRect, x: CGFloat) {
     let words = placeholderOptions
-    let font = placeholder.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+    let font = placeholder.font ?? DewType.font(NSFont.systemFontSize)
     let fits = words.first { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= fieldRect.width }
     let shown = fits ?? (words.count > 1 ? "" : words.first ?? "")
     if placeholder.stringValue != shown { placeholder.stringValue = shown }

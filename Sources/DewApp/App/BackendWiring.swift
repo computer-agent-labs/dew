@@ -24,7 +24,9 @@ extension AppDelegate {
 
   /// The Mac's session store, whoever it is for (the launch reads it to choose the account folder,
   /// `AccountDataWiring`). Automated runs, other servers and copies with another bundle id keep the token in a file in
-  /// the data root, never in the Keychain.
+  /// the data root, never in the Keychain. Another server (`--dew-api`) moves this store, the history key's and the seals'
+  /// out of the Keychain, so a copy with the released app's id reads it only in a test run
+  /// (`LaunchOptions.honoursTestRunSwitches`): someone's own Dew relaunched with it keeps all three in the Keychain.
   static func tokenStore(options: LaunchOptions) -> any DewTokenStore {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent(AccountDataFolders.tokenFileName))
@@ -53,7 +55,17 @@ extension AppDelegate {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("\(name).key"))
     }
     let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
-    return KeychainDewTokenStore(profileKey: profileKey + ".\(name)")
+    // Dew's own keychain alone: a login-keychain item of the same name, which any program can add, never stands for it.
+    return KeychainDewTokenStore(profileKey: profileKey + ".\(name)", ownKeychainOnly: true)
+  }
+
+  /// The seals on Settings › AI's "Allow agents" and "Full access" (`Preferences.AgentSwitchSeals`): kept as auto mode's
+  /// are, each with its own token, per account as the switches are.
+  /// `accountFolder`: the open account's folder name (`AccountData.folderName`), nil where data isn't divided by account.
+  static func agentSwitchSeals(options: LaunchOptions, accountFolder: String?) -> Preferences.AgentSwitchSeals {
+    let suffix = accountFolder.map { "-" + $0 } ?? ""
+    return .init(commandLine: DewAgentAutoModeSeal(store: sealStore(options: options, name: "agents-command-line" + suffix), purpose: "agentsCommandLine"),
+                 fullAccess: DewAgentAutoModeSeal(store: sealStore(options: options, name: "agents-full-access" + suffix), purpose: "agentsFullAccess"))
   }
 
   /// Auto mode's default found "on" without Dew's seal (`defaults write`, another program): the person decides.

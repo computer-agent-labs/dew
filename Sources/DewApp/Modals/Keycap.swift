@@ -298,10 +298,12 @@ enum Keycap {
 
   /// `KeycapText` (`KeycapView.textKeys`): the keys as one run of text in one font, rounded semibold at 72 % of the size,
   /// no kerning added (the spacing a menu's "⌘Z" has), a key with no character as its SF Symbol in the run; primary
-  /// highlighted, else secondary; at its own size (`fixedSize`). As one `Drawn` (no 2 pt sides), so a row places it as a cap.
-  static func textLine(_ tokens: [String], size: CGFloat = 24, highlighted: Bool = false, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+  /// highlighted, else secondary, or `ink` where the caller's surface needs another grey to read (the side panel's glass);
+  /// at its own size (`fixedSize`). As one `Drawn` (no 2 pt sides), so a row places it as a cap.
+  static func textLine(_ tokens: [String], size: CGFloat = 24, highlighted: Bool = false, ink: NSColor? = nil, appearance: NSAppearance,
+                       scale: CGFloat) -> Drawn? {
     guard !tokens.isEmpty else { return nil }
-    let color = highlighted ? NSColor.labelColor : NSColor.secondaryLabelColor
+    let color = ink ?? (highlighted ? NSColor.labelColor : NSColor.secondaryLabelColor)
     // Resolved in the appearance (the cache key, and the ink: a dynamic colour drawn into a bitmap reads the current one).
     let cgColor = color.cgColor(in: appearance)
     let resolved = NSColor(cgColor: cgColor) ?? color

@@ -157,7 +157,8 @@ public enum LegacyTabList: String, Sendable, Codable, CaseIterable {
 /// A SigmaOS `BrowserTab` row.
 public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
   public var id: UUID
-  /// Current URL. History-restore wrappers (`sigmaos-history://…`) are already unwrapped.
+  /// Current URL. History-restore wrappers (`sigmaos-history://…`) are already unwrapped, and SigmaOS's New Page is
+  /// Dew's `dew://newpage` (`LegacyTabMapping`).
   public var url: String?
   /// Title from the engine.
   public var title: String?

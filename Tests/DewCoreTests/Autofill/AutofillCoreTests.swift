@@ -246,7 +246,20 @@ final class AutofillControllerTests: XCTestCase {
     controller.isActive = false
     focus(controller)
     XCTAssertNil(controller.suggestions[tab])
+    // "Fill cards and addresses with Dew" off: a new address submitted isn't asked to be saved either.
+    submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
+    XCTAssertNil(controller.pendingSaves[tab], "no save offer while off")
+    // Turned off while a save waits for its answer: it goes, unanswered (on again, the same address asks again).
     controller.isActive = true
+    submit(controller, #""name":"Carol","street":"7 Oak St","city":"Ogdenville""#)
+    XCTAssertNotNil(controller.pendingSaves[tab])
+    controller.isActive = false
+    XCTAssertNil(controller.pendingSaves[tab], "the waiting save goes when turned off")
+    XCTAssertTrue(controller.pendingCardSaves.isEmpty)
+    controller.isActive = true
+    submit(controller, #""name":"Carol","street":"7 Oak St","city":"Ogdenville""#)
+    XCTAssertNotNil(controller.pendingSaves[tab], "not declined: it asks again")
+    controller.dismissSave(tabID: tab)
     focus(controller, origin: "https://ads.other.com")
     XCTAssertNil(controller.suggestions[tab], "a frame of another site")
     focus(controller, empty: false)

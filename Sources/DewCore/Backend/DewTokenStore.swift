@@ -29,11 +29,16 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
   private let keychain: any KeychainItems
   private let lock = NSLock()
   private var dataProtection: Bool
+  /// Only Dew's own (data-protection) keychain in a build that has one, never the login keychain after it: for a seal's
+  /// token (`DewAgentAutoModeSeal`), which any program running as the person could otherwise add to the login keychain,
+  /// readable by every app, without a prompt. A build without the entitlement has only the login keychain.
+  private let ownKeychainOnly: Bool
 
-  public init(profileKey: String, keychain: any KeychainItems = SystemKeychain()) {
+  public init(profileKey: String, keychain: any KeychainItems = SystemKeychain(), ownKeychainOnly: Bool = false) {
     self.account = profileKey
     self.keychain = keychain
     self.dataProtection = keychain.hasDataProtectionKeychain
+    self.ownKeychainOnly = ownKeychainOnly && keychain.hasDataProtectionKeychain
   }
 
   /// Dew's own item when the one at `account` is another app's.
@@ -132,8 +137,14 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
     return status == errSecItemNotFound ? errSecSuccess : status
   }
 
-  private func useLoginKeychain() { lock.withLock { dataProtection = false } }
-  private func order() -> [Bool] { lock.withLock { dataProtection } ? [true, false] : [false] }
+  private func useLoginKeychain() {
+    guard !ownKeychainOnly else { return }
+    lock.withLock { dataProtection = false }
+  }
+  private func order() -> [Bool] {
+    if ownKeychainOnly { return [true] }
+    return lock.withLock { dataProtection } ? [true, false] : [false]
+  }
 }
 
 /// The Keychain wouldn't keep the session (`status`): Dew's side, not the server's.

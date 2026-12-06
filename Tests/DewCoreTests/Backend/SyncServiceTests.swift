@@ -161,36 +161,6 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertEqual(toasts.last?.title, "Sync is off")
   }
 
-  /// Earlier builds saved auto-sync as a bitmask (with a Private Browsing bit); the explainer's flag
-  /// (under both its earlier names) and what snapshot sync kept go.
-  func testEarlierBuildsKeysMoveOrGo() {
-    let defaults = SyncFixtures.defaults()
-    defaults.set(7, forKey: "autoSync")
-    defaults.set(true, forKey: "promptSyncAgreed")
-    defaults.set(true, forKey: "syncExplainerAccepted")
-    defaults.set(1.0, forKey: "sync.lastUploadTime")
-    defaults.set("x", forKey: "sync.lastUploadHash.\(UUID().uuidString)")
-    defaults.set(["a": "b"], forKey: "sync.outcomes.\(UUID().uuidString)")
-    defaults.set(["f"], forKey: "sync.knownFingerprints.\(UUID().uuidString)")
-    defaults.set(Data(), forKey: "sync.carryOver.\(UUID().uuidString)")
-    SyncService.moveLegacyKeys(in: defaults)
-    XCTAssertEqual(SyncService.storedAutoSync(in: defaults), [.session, .cookies])
-    XCTAssertNil(defaults.object(forKey: "autoSync"))
-    XCTAssertNil(defaults.object(forKey: "promptSyncAgreed"))
-    XCTAssertNil(defaults.object(forKey: "syncExplainerAccepted"))
-    XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { key in
-      ["sync.lastUploadTime", "sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver"].contains(where: key.hasPrefix)
-    })
-    XCTAssertTrue(defaults.bool(forKey: "sync.legacyKeysMoved.v1"))
-    // Once migrated, a reappearing legacy autoSync key still migrates if the new key is absent.
-    defaults.removeObject(forKey: SyncService.Keys.syncsWorkspaces)
-    defaults.removeObject(forKey: SyncService.Keys.syncsCookies)
-    defaults.set(1, forKey: "autoSync")
-    SyncService.moveLegacyKeys(in: defaults)
-    XCTAssertEqual(SyncService.storedAutoSync(in: defaults), [.session])
-    XCTAssertNil(defaults.object(forKey: "autoSync"))
-  }
-
   func testAutoSyncOptionsToggleRules() {
     XCTAssertEqual(AutoSyncOptions().toggling(.cookies), [.session, .cookies], "anything on turns the session on")
     XCTAssertEqual(AutoSyncOptions([.session, .cookies]).toggling(.session), [], "session off turns everything off")

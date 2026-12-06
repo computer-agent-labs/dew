@@ -125,6 +125,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
       u.atDocumentStart = s.injectionTime == .documentStart
       u.allFrames = s.allFrames
       u.matches = s.matches
+      u.matchAboutBlank = s.matchAboutBlank
       u.preludeName = s.prelude?.name
       u.preludeSource = s.prelude?.source
       return u
@@ -315,7 +316,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     case .default: v = .default
     case .allow: v = .allow
     case .block: v = .block
-    case .ask: v = .ask
+    // Auto-Play's "Silent only" (patch 0073); an engine without it keeps no ASK for autoplay, so it blocks, as before.
+    case .ask: v = kind == .autoplay && !DewEngineCore.autoplaySitePolicySupported ? .block : .ask
     }
     return (setting, v)
   }
@@ -323,6 +325,20 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
   var supportsThirdPartyCookiesPerSite: Bool { core.supportsThirdPartyCookiesPerSite }
+
+  var supportsWorkerUserAgents: Bool { DewEngineCore.workerUserAgentsSupported }
+
+  /// Patch 0076's page switch, on with its worker table; `DEW_SITE_USER_AGENT_CDP=1` keeps the DevTools path (a measured comparison).
+  var decidesSiteUserAgents: Bool {
+    DewEngineCore.workerUserAgentsSupported && DewEngineCore.siteUserAgentNavigationsSupported
+      && ProcessInfo.processInfo.environment["DEW_SITE_USER_AGENT_CDP"] != "1"
+  }
+
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    DewEngineCore.setWorkerUserAgentsJSON(table.json, offTheRecord: offTheRecord)
+    // The table decides pages' navigations too once it's there (patch 0076).
+    if decidesSiteUserAgents { DewEngineCore.setSiteUserAgentNavigations(true) }
+  }
 
   var supportsSignInPrompts: Bool { core.fedcmEnabled }
 
@@ -502,6 +518,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func engine(_ engine: DewEngineCore, extensionPrompt prompt: DewExtensionPrompt) {
     extensionsController.deliverExtensionPrompt(prompt)
+  }
+
+  func engine(_ engine: DewEngineCore, extensionDebuggerAttached session: DewExtensionDebuggerSession) -> Bool {
+    extensionsController.debuggerAttached(session)
+  }
+
+  func engine(_ engine: DewEngineCore, extensionDebuggerDetached sessionID: Int) {
+    extensionsController.debuggerDetached(sessionID)
   }
 
   @objc(engine:extensionPopupRequest:forTab:open:)

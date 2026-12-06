@@ -62,10 +62,10 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(try row("title", of: child, in: db), "Secret B".databaseValue)
     XCTAssertEqual(try row("overriddenTitle", of: child, in: db), "Named".databaseValue)
     XCTAssertEqual(try row("parentId", of: child, in: db), first.id.uuidString.databaseValue)
-    for column in ["faviconURL", "lockedURL", "lastAccessed", "dewAgentReport"] {
+    for column in ["faviconURL", "pinnedURL", "lastAccessed", "dewAgentReport"] {
       XCTAssertEqual(try row(column, of: child, in: db), .null, column)
     }
-    XCTAssertEqual(try row("locked", of: child, in: db), false.databaseValue)
+    XCTAssertEqual(try row("pinned", of: child, in: db), false.databaseValue)
     XCTAssertEqual(try row("createdAt", of: child, in: db), SessionStore.undated.databaseValue, "no times")
     let incognitoID = incognito.id.uuidString
     let badge = try await db.writer.read { try Bool.fetchOne($0, sql: "SELECT showBadge FROM workspace WHERE id = ?", arguments: [incognitoID]) }
@@ -143,8 +143,8 @@ final class PrivateBrowsingTests: XCTestCase {
     try db.writer.write { db in
       for (id, title, isPrivate, sortKey) in [(home, "Home", false, 0.0), (secret, "Private", true, 1.0)] {
         try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate,
-                            autoClosing: false, archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil,
-                            primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
+                            autoClosing: false, archivedAt: nil, showBadge: false, primaryTabId: nil, secondaryTabId: nil,
+                            createdAt: Date()).insert(db)
       }
       for (id, workspace, url) in [(homeTab, home, "https://home.example"), (secretTab, secret, "https://secret.example")] {
         try TabRecord(id: id.uuidString, workspaceId: workspace.uuidString, sortKey: 0, parentId: nil, url: url, title: nil,

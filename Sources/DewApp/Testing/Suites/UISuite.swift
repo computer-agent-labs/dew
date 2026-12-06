@@ -1486,6 +1486,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Agents' sessions, runs, threads and composer; dew cdp, extension frames and debugging extensions (Private/)
       s.addTests(at: "agents")
+      // An extension controlling a page: its marker and Stop (UIExtensionMarkerTests.swift)
+      addExtensionMarkerTests(s)
 
       // Drop-down lists in the page, a page's own tools (UIDewAgentPageTests.swift)
       addDewAgentPageTests(s)
@@ -1493,6 +1495,7 @@ final class UISuites: E2ESuiteProvider {
       // The agent's pointer, and the person taking a page over (UIAgentCursorTests.swift), and what agents point out
       // (UIAgentPointTests.swift)
       addAgentCursorTests(s)
+      addAgentPopupTests(s)
       addAgentPointTests(s)
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
@@ -1751,6 +1754,11 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+      addSavedSiteSettingsTests(s)
+      addSiteSettingsDefaultRowTests(s)
+      addSiteZoomResetTests(s)
+      // MARK: Websites › User agent Chrome / Edge: user agent and client hints (UISiteUserAgentTests.swift)
+      addSiteUserAgentTests(s)
       // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
       addFedCMTests(s)
 

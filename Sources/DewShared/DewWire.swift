@@ -107,10 +107,10 @@ public enum DewWire {
   /// The defaults key of Settings › AI "Allow agents" (`Preferences.allowCommandLineControl`).
   public static let commandLineControlKey = "allowCommandLineControl"
 
-  /// Whether a Dew with this saved value takes commands: off in the real app until turned on; a copy with another
-  /// bundle id registers it on (`AppDelegate`).
-  public static func commandLineControlIsOn(stored: Bool?, bundleIdentifier: String?) -> Bool {
-    stored ?? (bundleIdentifier != productionBundleIdentifier)
+  /// Whether a Dew with this saved value in its default profile takes commands: off until turned on, whatever its bundle
+  /// id. Only a test run in a profile of its own registers it on (`LaunchOptions.letsAgentsInUnasked`).
+  public static func commandLineControlIsOn(stored: Bool?) -> Bool {
+    stored ?? false
   }
 
   public static func defaultProfile(bundleIdentifier: String?) -> URL {
@@ -130,7 +130,7 @@ public struct DewRequest: Codable, Sendable, Equatable {
   /// in time to answer. Nil from a client that doesn't say.
   public var timeout: Double?
   /// Who sent it, when it isn't a shell: `agentToolClient` for a call through `dew mcp`, which the app holds to what an
-  /// agent may do (`DewCommands.refuseForAgentTool`).
+  /// agent may do (`DewCommands.refuseForAgent`).
   public var client: String?
   /// The shell's variables `dew connect` reads (`connectVariables`): where agents keep their settings, and the PATH. Only
   /// sent for `connect` and `disconnect`.

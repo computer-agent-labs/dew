@@ -41,7 +41,7 @@ final class AskDewPanel: NSView {
     ViewAnchors.tag(back, "askDew.back")
     // Design exception T1: the right panel's title, 17 pt bold, shared with Downloads and Extensions; the three move to
     // the ladder together
-    title.font = SidePanelHeader.titleFont
+    SidePanelHeader.trackTitle(title)
     title.textColor = .labelColor
     title.lineBreakMode = .byTruncatingTail
     scroll.drawsBackground = false

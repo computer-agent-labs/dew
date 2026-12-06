@@ -94,6 +94,49 @@ extension UISuites {
     }
 
     // No "Read more...": "Got it!" alone, still in the card.
+    s.test("side views: the home's New Side Page shows ⇧Space's command's keys (else New side page's), live: the default, a remap, none",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let store = try ctx.unwrap(app.commandSystem?.env.shortcuts, "shortcuts")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      ctx.onCleanup {
+        store.resetToDefault(.lazySearchInSide)
+        store.resetToDefault(.newPageInSide)
+        panel.showing = false
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      store.resetToDefault(.lazySearchInSide)
+      store.resetToDefault(.newPageInSide)
+      panel.sideViewType = .home
+      panel.showing = true
+      _ = try await ctx.visibleControl("sideView.home.newSidePage", in: w, "New Side Page")
+      // The tag is a probe inside the button (`ViewAnchors.place`): the button is its superview.
+      @MainActor func label() -> String { E2EViewFrames.tagged("sideView.home.newSidePage", in: w)?.view.superview?.accessibilityLabel() ?? "" }
+      // Each step's keys read from the command itself, not from `newSideKeys`, so a wrong fallback fails.
+      @MainActor func showing(_ command: CommandID) -> String { "New Side Page, \(Keycap.spokenKeys(app.keycaps(command)))" }
+      // The default: ⇧Space in Modern (the shortcut New Side Page shows, 2026-12-05); ⌥⌘T in Classic, where single keys
+      // are off.
+      ctx.log("Search in a new side page's default keys: \(app.keycaps(.lazySearchInSide))")
+      let first: CommandID = app.keycaps(.lazySearchInSide).isEmpty ? .newPageInSide : .lazySearchInSide
+      ctx.expect(!app.keycaps(first).isEmpty, "New Side Page has keys by default (⇧Space in Modern, ⌥⌘T in Classic)")
+      try await ctx.waitUntil("its keys are \(first)'s", timeout: 3) { label() == showing(first) }
+      let before = label()
+      store.setShortcuts([Shortcut("n", [.control, .option])], for: .lazySearchInSide)
+      try await ctx.waitUntil("a remap shows at once", timeout: 3) { label() == showing(.lazySearchInSide) && label() != before }
+      // New side page bound, so the fallback has keys to show in either mode.
+      store.setShortcuts([Shortcut("j", [.control, .option])], for: .newPageInSide)
+      store.setShortcuts([], for: .lazySearchInSide)
+      try await ctx.waitUntil("Search in a new side page unbound: New side page's keys", timeout: 3) {
+        !app.keycaps(.newPageInSide).isEmpty && label() == showing(.newPageInSide)
+      }
+      store.setShortcuts([], for: .newPageInSide)
+      try await ctx.waitUntil("no binding: no keys", timeout: 3) { label() == "New Side Page" }
+      _ = ctx.capture(w, "side-home-unbound")
+    }
+
     s.test("side views: the extensions info card opens from its ?, shows its tips with Got it! inside it, and Got it! closes it",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

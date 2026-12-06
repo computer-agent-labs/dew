@@ -81,33 +81,58 @@ constexpr char kMsgArmSubframe[] = "dew.armSubframe";
 constexpr char kMsgArmSubframeAck[] = "dew.armSubframeAck";
 constexpr char kMsgAncestorsArmed[] = "dew.ancestorsArmed";
 
-// Visible text sample (capped at 4000 chars) matching DewAgentRewriteScripts.pageText for Translator language detection
+// The translator's page-language sample (`PageLanguageSample.script` in DewCore, kept equal by `make lint`): visible
+// prose by block, `<html lang>`, the content-language meta and the page's "don't translate", as a JSON string; read
 // without attaching a DevTools session / V8 Inspector to the renderer process.
 const char kLangSampleScript[] = R"JS((function(){
   try {
-    const b = document.body;
-    if (!b) return '';
-    let out = '';
-    const w = document.createTreeWalker(b, 5, {
-      acceptNode(n) {
-        if (n.nodeType === 1) {
-          if (n.hidden) return 2;
-          const t = n.nodeName.toUpperCase();
-          if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || t === 'TEMPLATE' || t === 'SVG') return 2;
-          return 3;
+    const de = document.documentElement, body = document.body;
+    const no = n => !!n && (n.getAttribute('translate') || '').trim().toLowerCase() === 'no';
+    const marked = n => !!n && !!n.classList && n.classList.contains('notranslate');
+    let contentLanguage = null, noTranslate = no(de) || no(body) || marked(de) || marked(body);
+    if (document.head) {
+      for (const m of document.head.children) {
+        if (m.tagName !== 'META') continue;
+        const value = (m.getAttribute('content') ?? m.getAttribute('value') ?? '').trim().toLowerCase();
+        if ((m.getAttribute('name') || '').toLowerCase() === 'google' && value === 'notranslate') noTranslate = true;
+        if (contentLanguage === null && (m.getAttribute('http-equiv') || '').toLowerCase() === 'content-language') {
+          contentLanguage = m.getAttribute('content');
         }
-        return 1;
-      }
-    });
-    let n;
-    while ((n = w.nextNode())) {
-      const s = n.nodeValue.trim();
-      if (s) {
-        out += s + ' ';
-        if (out.length >= 4000) break;
       }
     }
-    return out.slice(0, 4000);
+    const CODE = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PRE', 'CODE', 'KBD', 'SAMP', 'TEXTAREA']);
+    const BLOCK = 'p,li,td,th,dd,dt,blockquote,h1,h2,h3,h4,h5,h6,figcaption,caption,summary,label,button,a,article,' +
+      'section,nav,header,footer,aside,main,div,form,body';
+    // `display: contents` draws no box (checkVisibility() is false) while its children and text show.
+    const boxless = el => getComputedStyle(el).display === 'contents';
+    const blocks = new Map();
+    let left = 4000, visited = 0;
+    if (body) {
+      const w = document.createTreeWalker(body, 5, {
+        acceptNode(n) {
+          visited++;
+          if (n.nodeType !== 1) return 1;
+          if (CODE.has(n.nodeName.toUpperCase()) || marked(n) || no(n)) return 2;
+          if (n.checkVisibility && !n.checkVisibility()) return boxless(n) ? 3 : 2;
+          return 3;
+        }
+      });
+      let n;
+      while (left > 0 && visited < 30000 && (n = w.nextNode())) {
+        const el = n.parentElement;
+        let s = n.nodeValue;
+        if (s.length > left + 200) s = s.slice(0, left + 200);
+        s = s.trim().slice(0, left);
+        if (!s || !el) continue;
+        if (el.checkVisibility && !el.checkVisibility({visibilityProperty: true}) &&
+            !(boxless(el) && getComputedStyle(el).visibility !== 'hidden')) continue;
+        const b = el.closest(BLOCK) || el;
+        blocks.set(b, (blocks.get(b) || '') + s + ' ');
+        left -= s.length + 1;
+      }
+    }
+    return JSON.stringify({blocks: [...blocks.values()].map(s => s.trim()), lang: de ? de.getAttribute('lang') : null,
+                           contentLanguage, noTranslate});
   } catch (e) {
     return null;
   }
@@ -829,6 +854,8 @@ struct UserScript {
   std::string source;
   bool start = false;
   bool all_frames = false;
+  // Also blank and srcdoc frames, matched by the origin they inherit (`UserScript.matchAboutBlank`).
+  bool match_about_blank = false;
   std::vector<ParsedMatchPattern> matches;
   // A prelude shared by name with other scripts (`UserScript.Prelude` in DewCore): evaluated once per context, on its
   // own, before the first document-start script naming it (see OnContextCreated). `source` is the script without it.
@@ -976,6 +1003,7 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
     s.source = d->GetString("source");
     s.start = d->GetBool("start");
     s.all_frames = d->GetBool("allFrames");
+    s.match_about_blank = d->GetBool("matchAboutBlank");
     if (CefRefPtr<CefListValue> m = d->GetList("matches")) {
       s.matches.reserve(m->GetSize());
       for (size_t j = 0; j < m->GetSize(); ++j) {
@@ -1088,6 +1116,17 @@ bool FieldScriptApplies(const UserScript& s,
                         bool is_http_or_https,
                         const std::string& sec_origin,
                         bool is_main) {
+  // A script that asks for blank, srcdoc and blob frames (a fresh iframe, a blob: document) runs there by the http(s)
+  // origin the frame inherits; an opaque one (sandboxed) has none and gets nothing.
+  if (s.match_about_blank && (IsAboutBlankOrSrcdocURL(url) || url.rfind("blob:", 0) == 0)) {
+    if (sec_origin.empty()) {
+      return false;
+    }
+    const std::string inherited_url = sec_origin + "/";
+    const ParsedURLParts inherited = ParseURLView(inherited_url);
+    const bool inherited_http = inherited.valid && (inherited.scheme == "http" || inherited.scheme == "https");
+    return inherited_http && ScriptApplies(s, inherited, inherited_http, is_main);
+  }
   if (s.prelude != kFieldsPrelude) {
     return ScriptApplies(s, parsed, is_http_or_https, is_main);
   }

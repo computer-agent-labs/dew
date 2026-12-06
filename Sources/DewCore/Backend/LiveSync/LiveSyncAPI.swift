@@ -60,7 +60,8 @@ extension DewAPIClient {
 
   /// `POST /v1/sync/records {deviceId, epoch, after, changes, format, build, keyId}` → the rows since `after`, after the
   /// merge. `format`: the names the changes are under (`LiveSyncFormat.wire`), which the account is raised to. A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format, or a
-  /// sealed account to a caller that doesn't seal (`426 update_required`), throws `LiveUpdateRequired`.
+  /// sealed account to a caller that doesn't seal (`426 update_required`), throws `LiveUpdateRequired`. A build below the
+  /// server's minimum (`426 app_update_required`) throws `.appUpdateRequired`: that's the build, not the account's format.
   /// `keyID`: the account key the push's sealed records are sealed with; in a
   /// sealed epoch the server takes them only under the account's. `sealing`: the caller seals and opens records (the
   /// Mac's `LiveSyncService`, the iOS app's records source), so it sends `sealingHeader`.

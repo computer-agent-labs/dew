@@ -796,7 +796,7 @@ extension DewCommands {
   static let snapshotMinChars = 100
 
   func snapshot(_ args: DewArguments) async throws -> Output {
-    let page = try tab(args[option: "tab"])
+    let page = try tab(args[option: "tab"], popups: true)
     if let warning = try readErrorCard(page) { return warning }
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
@@ -807,9 +807,10 @@ extension DewCommands {
       }
       maxChars = Int(number)
     }
-    let previous = lastSnapshots[Self.snapshotKey(page.id)]
+    let previous = lastSnapshots[Self.snapshotKey(page)]
     let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
-    return try await answering(page) { [self] in
+    // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
+    return notingOpenPopups(try await answering(page) { [self] in
       let answer = try await givingRefs { [self] start in
         try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
       }
@@ -820,7 +821,7 @@ extension DewCommands {
         lastSnapshots = lastSnapshots.filter { UUID(uuidString: String($0.key.prefix(36))).flatMap { app.tab($0) } != nil }
         engineFramesQuietUntil = engineFramesQuietUntil.filter { app.tab($0.key) != nil && $0.value.until > Date() }
       }
-      lastSnapshots[Self.snapshotKey(page.id)] = snapshot
+      lastSnapshots[Self.snapshotKey(page)] = snapshot
       if args.has("diff") {
         let (text, diff) = snapshot.diffText(against: previous, maxChars: maxChars)
         if let diff {
@@ -836,7 +837,7 @@ extension DewCommands {
       }
       let full = snapshot.text(maxChars: maxChars)
       return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
-    }
+    }, on: page)
   }
 
   // MARK: Frames from the engine
@@ -951,7 +952,7 @@ extension DewCommands {
   /// `dew wait --settled`.
   func waitSettled(_ args: DewArguments) async throws -> Output {
     let began = Date()
-    var page = try tab(args[option: "tab"])
+    var page = try tab(args[option: "tab"], popups: true)
     let limit = try timeout(args)
     // A page on an error card or certificate warning: once it's done loading (Continue anyway, Try Again, a reload or
     // the card's own retry may be loading it again, with the card up until a page commits), said, and nothing to

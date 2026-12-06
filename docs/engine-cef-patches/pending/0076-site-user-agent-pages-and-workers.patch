@@ -1,0 +1,903 @@
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index 5beda34..e8c18e7 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -948,6 +948,8 @@ source_set("browser") {
+     "devtools/worker_or_worklet_devtools_agent_host.h",
+     "devtools/worklet_devtools_agent_host.cc",
+     "devtools/worklet_devtools_agent_host.h",
++    "dew_worker_user_agent.cc",
++    "dew_worker_user_agent.h",
+     "display_cutout/display_cutout_constants.h",
+     "display_cutout/display_cutout_host_impl.cc",
+     "display_cutout/display_cutout_host_impl.h",
+diff --git a/content/browser/dew_worker_user_agent.cc b/content/browser/dew_worker_user_agent.cc
+new file mode 100644
+index 0000000..ad4d198
+--- /dev/null
++++ b/content/browser/dew_worker_user_agent.cc
+@@ -0,0 +1,278 @@
++#include "content/browser/dew_worker_user_agent.h"
++
++#include <atomic>
++#include <map>
++#include <string_view>
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/synchronization/lock.h"
++#include "base/values.h"
++#include "content/browser/renderer_host/navigation_request.h"
++#include "content/browser/web_contents/web_contents_impl.h"
++#include "content/public/browser/browser_context.h"
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++
++namespace content {
++
++namespace {
++
++struct DewWorkerUserAgentTable {
++  std::optional<DewWorkerUserAgent> every_site;
++  std::map<std::string, DewWorkerUserAgent> hosts;
++};
++
++// [0]: profiles on disk, [1]: off the record (private pages, whose own site
++// settings only they read).
++struct DewWorkerUserAgentTables {
++  base::Lock lock;
++  DewWorkerUserAgentTable tables[2];
++};
++
++DewWorkerUserAgentTables& Tables() {
++  static base::NoDestructor<DewWorkerUserAgentTables> tables;
++  return *tables;
++}
++
++// The table also decides pages' navigations once the app turns it on.
++std::atomic<bool> g_dew_site_user_agent_navigations{false};
++
++// An entry as Chromium's per-page override. No brands: a user agent that sends
++// no client hints (Safari's shapes), as an override without metadata makes
++// Chromium send none.
++blink::UserAgentOverride DewUserAgentOverride(const DewWorkerUserAgent& dew) {
++  blink::UserAgentOverride ua_override;
++  ua_override.ua_string_override = dew.user_agent;
++  if (!dew.metadata.brand_version_list.empty()) {
++    ua_override.ua_metadata_override = dew.metadata;
++  }
++  return ua_override;
++}
++
++std::string DewHost(std::string_view host) {
++  std::string out = base::ToLowerASCII(host);
++  if (base::StartsWith(out, "www.")) {
++    out.erase(0, 4);
++  }
++  return out;
++}
++
++blink::UserAgentBrandList DewBrands(const base::ListValue* list) {
++  blink::UserAgentBrandList brands;
++  if (!list) {
++    return brands;
++  }
++  for (const base::Value& item : *list) {
++    const base::DictValue* dict = item.GetIfDict();
++    const std::string* brand = dict ? dict->FindString("brand") : nullptr;
++    const std::string* version = dict ? dict->FindString("version") : nullptr;
++    if (brand && version) {
++      brands.emplace_back(*brand, *version);
++    }
++  }
++  return brands;
++}
++
++// {"userAgent": "...", "metadata": {CDP's Emulation.UserAgentMetadata}}; no
++// metadata: blank client hints.
++std::optional<DewWorkerUserAgent> DewEntry(const base::DictValue* dict) {
++  const std::string* user_agent = dict ? dict->FindString("userAgent") : nullptr;
++  if (!user_agent || user_agent->empty()) {
++    return std::nullopt;
++  }
++  DewWorkerUserAgent entry;
++  entry.user_agent = *user_agent;
++  if (const base::DictValue* m = dict->FindDict("metadata")) {
++    auto text = [m](const char* key) {
++      const std::string* value = m->FindString(key);
++      return value ? *value : std::string();
++    };
++    entry.metadata.brand_version_list = DewBrands(m->FindList("brands"));
++    entry.metadata.brand_full_version_list =
++        DewBrands(m->FindList("fullVersionList"));
++    entry.metadata.full_version = text("fullVersion");
++    entry.metadata.platform = text("platform");
++    entry.metadata.platform_version = text("platformVersion");
++    entry.metadata.architecture = text("architecture");
++    entry.metadata.model = text("model");
++    entry.metadata.mobile = m->FindBool("mobile").value_or(false);
++    entry.metadata.bitness = text("bitness");
++    entry.metadata.wow64 = m->FindBool("wow64").value_or(false);
++    if (const base::ListValue* factors = m->FindList("formFactors")) {
++      for (const base::Value& factor : *factors) {
++        if (factor.is_string()) {
++          entry.metadata.form_factors.push_back(factor.GetString());
++        }
++      }
++    }
++  }
++  return entry;
++}
++
++}  // namespace
++
++std::optional<DewWorkerUserAgent> GetDewWorkerUserAgent(BrowserContext* context,
++                                                        const GURL& url) {
++  if (!context || !url.SchemeIsHTTPOrHTTPS()) {
++    return std::nullopt;
++  }
++  DewWorkerUserAgentTables& tables = Tables();
++  base::AutoLock hold(tables.lock);
++  const DewWorkerUserAgentTable& table =
++      tables.tables[context->IsOffTheRecord() ? 1 : 0];
++  auto it = table.hosts.find(DewHost(url.host()));
++  if (it != table.hosts.end()) {
++    return it->second;
++  }
++  return table.every_site;
++}
++
++void DewApplySiteUserAgent(WebContentsImpl* contents, NavigationRequest* request) {
++  if (!g_dew_site_user_agent_navigations.load() || !contents || !request ||
++      !request->GetURL().SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  std::optional<DewWorkerUserAgent> dew =
++      GetDewWorkerUserAgent(contents->GetBrowserContext(), request->GetURL());
++  // A page coming back (back/forward cache) or a prerendered one being shown
++  // keeps the flag it loaded with, as Chromium checks at activation: only the
++  // page's override string follows its site, so a restored page reads its own.
++  // A prerender loads with its site's flag or is dropped
++  // (DewApplyPrerenderUserAgent, DewPrerenderFitsSiteUserAgent).
++  if (request->IsPageActivation()) {
++    if (dew) {
++      contents->SetUserAgentOverride(DewUserAgentOverride(*dew),
++                                     /*override_in_new_tabs=*/true);
++    }
++    return;
++  }
++  if (!dew) {
++    // Leaving a preset site for an unset one: only the flag clears. The page's
++    // override stays (unused while the flag is off) until a site with its own
++    // choice sets another.
++    request->SetIsOverridingUserAgent(false);
++    return;
++  }
++  contents->SetUserAgentOverride(DewUserAgentOverride(*dew),
++                                 /*override_in_new_tabs=*/true);
++  request->SetIsOverridingUserAgent(true);
++}
++
++void DewApplyPrerenderUserAgent(WebContentsImpl* contents,
++                                NavigationRequest* request) {
++  if (!g_dew_site_user_agent_navigations.load() || !contents || !request ||
++      !request->GetURL().SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  std::optional<DewWorkerUserAgent> dew =
++      GetDewWorkerUserAgent(contents->GetBrowserContext(), request->GetURL());
++  if (!dew) {
++    request->SetIsOverridingUserAgent(false);
++  } else if (DewUserAgentOverride(*dew) == contents->GetUserAgentOverride()) {
++    request->SetIsOverridingUserAgent(true);
++  }
++}
++
++bool DewSiteUserAgentForPreloading(BrowserContext* context,
++                                   const GURL& url,
++                                   std::optional<DewWorkerUserAgent>* entry) {
++  if (!g_dew_site_user_agent_navigations.load() || !entry) {
++    return false;
++  }
++  *entry = GetDewWorkerUserAgent(context, url);
++  return true;
++}
++
++bool DewPrefetchRedirectKeepsUserAgent(BrowserContext* context,
++                                       const GURL& from,
++                                       const GURL& to) {
++  if (!g_dew_site_user_agent_navigations.load()) {
++    return true;
++  }
++  std::optional<DewWorkerUserAgent> a = GetDewWorkerUserAgent(context, from);
++  std::optional<DewWorkerUserAgent> b = GetDewWorkerUserAgent(context, to);
++  if (!a || !b) {
++    return !a && !b;
++  }
++  return a->user_agent == b->user_agent && a->metadata == b->metadata;
++}
++
++bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request) {
++  if (!g_dew_site_user_agent_navigations.load() || !request) {
++    return true;
++  }
++  WebContentsImpl* contents =
++      WebContentsImpl::FromFrameTreeNode(request->frame_tree_node());
++  if (!contents) {
++    return true;
++  }
++  std::optional<DewWorkerUserAgent> dew =
++      GetDewWorkerUserAgent(contents->GetBrowserContext(), request->GetURL());
++  if (!dew) {
++    return !request->is_overriding_user_agent();
++  }
++  return request->is_overriding_user_agent() &&
++         DewUserAgentOverride(*dew) == contents->GetUserAgentOverride();
++}
++
++void DewRestoreSiteUserAgent(WebContentsImpl* contents) {
++  if (!g_dew_site_user_agent_navigations.load() || !contents) {
++    return;
++  }
++  const GURL committed = contents->GetLastCommittedURL();
++  if (!committed.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  if (std::optional<DewWorkerUserAgent> dew =
++          GetDewWorkerUserAgent(contents->GetBrowserContext(), committed)) {
++    contents->SetUserAgentOverride(DewUserAgentOverride(*dew),
++                                   /*override_in_new_tabs=*/true);
++  }
++}
++
++}  // namespace content
++
++// 1 makes the site table (dew_worker_user_agents_v1) decide each
++// main-frame navigation's user agent too (DewApplySiteUserAgent); 0 stops it,
++// and pages keep what their navigations had. Returns 1.
++extern "C" __attribute__((visibility("default"))) int
++dew_site_user_agent_navigations_v1(int on) {
++  content::g_dew_site_user_agent_navigations.store(on != 0);
++  return 1;
++}
++
++// Replaces the user agents Dew gives workers' sites in profiles on disk
++// (|off_the_record| 0) or off the record (1), from JSON:
++//   {"default": ENTRY or null, "hosts": {"example.com": ENTRY, ...}}
++//   ENTRY: {"userAgent": "...", "metadata": {CDP's Emulation.UserAgentMetadata}}
++// Hosts without "www.", lowercase; "default" is for every other site. Null or
++// empty JSON clears the table. Workers that run keep the values they started
++// with. 1 done, -1 refused (not JSON).
++extern "C" __attribute__((visibility("default"))) int dew_worker_user_agents_v1(
++    int off_the_record,
++    const char* json) {
++  content::DewWorkerUserAgentTable table;
++  if (json && *json) {
++    std::optional<base::DictValue> parsed =
++        base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++    if (!parsed) {
++      return -1;
++    }
++    const base::DictValue* dict = &*parsed;
++    table.every_site = content::DewEntry(dict->FindDict("default"));
++    if (const base::DictValue* hosts = dict->FindDict("hosts")) {
++      for (const auto [host, value] : *hosts) {
++        if (std::optional<content::DewWorkerUserAgent> entry =
++                content::DewEntry(value.GetIfDict())) {
++          table.hosts.emplace(content::DewHost(host), std::move(*entry));
++        }
++      }
++    }
++  }
++  content::DewWorkerUserAgentTables& tables = content::Tables();
++  base::AutoLock hold(tables.lock);
++  tables.tables[off_the_record ? 1 : 0] = std::move(table);
++  return 1;
++}
+diff --git a/content/browser/dew_worker_user_agent.h b/content/browser/dew_worker_user_agent.h
+new file mode 100644
+index 0000000..13d82cd
+--- /dev/null
++++ b/content/browser/dew_worker_user_agent.h
+@@ -0,0 +1,84 @@
++#ifndef CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
++#define CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
++
++#include <optional>
++#include <string>
++
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "url/gurl.h"
++
++namespace content {
++
++class BrowserContext;
++
++// Dew (patch 0076, a site's user agent for its pages and workers). Dew's
++// "User agent" site setting gives a site another browser's user agent and UA
++// client hints. Chromium starts service and shared workers with the
++// embedder's own, and a page's DevTools session doesn't reach them. Dew gives
++// the values per site here (dew_worker_user_agents_v1), and a service or
++// shared worker starts with its site's, its script's request included.
++struct DewWorkerUserAgent {
++  std::string user_agent;
++  // Blank (no brands) for a user agent that sends no client hints (Safari's
++  // shapes), as Chromium does for a custom user agent (kUACHOverrideBlank).
++  blink::UserAgentMetadata metadata;
++};
++
++// The user agent Dew gives |url|'s host (without "www."), else the one it
++// gives every site, in |context|'s kind of profile (off the record or not);
++// nullopt: the embedder's own. UI thread.
++std::optional<DewWorkerUserAgent> GetDewWorkerUserAgent(BrowserContext* context,
++                                                        const GURL& url);
++
++class NavigationRequest;
++class WebContentsImpl;
++
++// Dew (patch 0076): the same per-site table decides each main-frame navigation
++// of a page, once the app turns it on (dew_site_user_agent_navigations_v1):
++// the page's per-page override (WebContents::SetUserAgentOverride, Request
++// Desktop Site's path, kept for new windows) becomes the site's user agent and
++// client hints, and the navigation overrides or not, from its first request.
++// Its frames follow the page's entry, out-of-process ones included.
++// From DidStartNavigation only.
++void DewApplySiteUserAgent(WebContentsImpl* contents, NavigationRequest* request);
++
++// Dew (patch 0076): a prerender's navigation takes its site's choice the way
++// a page's does, when it can: a site with no entry loads as the embedder, and
++// one whose entry is the page's current override loads with it. Any other
++// prerender (a site with another choice than the page prerendering it) is
++// dropped by PrerenderNavigationThrottle (DewPrerenderFitsSiteUserAgent), so a
++// page shown from a prerender always carries its site's user agent. From
++// DidStartNavigation only.
++void DewApplyPrerenderUserAgent(WebContentsImpl* contents,
++                                NavigationRequest* request);
++
++// Whether the app turned the site table on for pages
++// (dew_site_user_agent_navigations_v1). If so, |entry| gets |url|'s site entry
++// in |context|'s kind of profile (nullopt: none, the embedder's own): for
++// requests made ahead of a page's navigation (a speculation-rules prefetch, a
++// prerender's prefetch), which take the same user agent it will.
++bool DewSiteUserAgentForPreloading(BrowserContext* context,
++                                   const GURL& url,
++                                   std::optional<DewWorkerUserAgent>* entry);
++
++// Whether a prefetch may follow a redirect from |from| to |to|: false when the
++// app turned the site table on for pages and the two sites' entries differ, as
++// the prefetch's headers carry the first hop's user agent on.
++// PrefetchService::OnPrefetchRedirect drops it then, and the navigation it
++// stood in for loads normally with its site's user agent.
++bool DewPrefetchRedirectKeepsUserAgent(BrowserContext* context,
++                                       const GURL& from,
++                                       const GURL& to);
++
++// Whether a prerender's navigation (its start or a redirect hop) loads with its
++// site's user agent; true while the app hasn't turned the table on for pages.
++bool DewPrerenderFitsSiteUserAgent(NavigationRequest* request);
++
++// The page's own site's override again after one of its navigations didn't
++// commit (DewApplySiteUserAgent changed it as that navigation started). From
++// DidFinishNavigation only.
++void DewRestoreSiteUserAgent(WebContentsImpl* contents);
++
++}  // namespace content
++
++#endif  // CONTENT_BROWSER_DEW_WORKER_USER_AGENT_H_
+diff --git a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
+index f2a39ad..d1f468e 100644
+--- a/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
++++ b/content/browser/preloading/prefetch/prefetch_resource_request_utils.cc
+@@ -7,6 +7,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "components/variations/net/variations_http_headers.h"
+ #include "content/browser/devtools/devtools_agent_host_impl.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
+ #include "content/browser/devtools/network_service_devtools_observer.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
+@@ -24,6 +25,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/common/content_features.h"
++#include "net/http/structured_headers.h"
+ #include "services/network/public/cpp/client_hints.h"
+ #include "services/network/public/cpp/http_request_headers_update_params.h"
+ #include "third_party/blink/public/common/client_hints/client_hints.h"
+@@ -273,6 +275,87 @@ void MaybeApplyOverrideForWebContentsUserAgentHeader(
+                             ua_override.ua_string_override);
+ }
+ 
++// Dew (patch 0076): with the page switch on, the request URL's site entry
++// decides a prefetch's User-Agent and UA client hints, as the navigation it
++// stands in for gets them (a prerender's first request, a speculation-rules
++// prefetch). The UA client hints already chosen for this request (the origin's
++// own opt-ins) take the entry's values; an entry without brands (Safari's
++// shape) sends none. No entry: the embedder's, as set before this.
++void DewApplySiteUserAgentToPrefetch(net::HttpRequestHeaders& request_headers,
++                                     const GURL& request_url,
++                                     const PrefetchRequest& prefetch_request) {
++  std::optional<DewWorkerUserAgent> dew;
++  if (!DewSiteUserAgentForPreloading(prefetch_request.browser_context(),
++                                     request_url, &dew) ||
++      !dew) {
++    return;
++  }
++  request_headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
++                            dew->user_agent);
++  const blink::UserAgentMetadata& m = dew->metadata;
++  const bool no_hints = m.brand_version_list.empty();
++  auto text = [](const std::string& value) {
++    return net::structured_headers::SerializeItem(
++               net::structured_headers::ItemView(
++                   net::structured_headers::ItemView::string, value))
++        .value_or(std::string());
++  };
++  auto boolean = [](bool value) {
++    return net::structured_headers::SerializeItem(
++               net::structured_headers::ItemView(value))
++        .value_or(std::string());
++  };
++  using Type = network::mojom::WebClientHintsType;
++  for (const auto& [type, name] : network::GetClientHintToNameMap()) {
++    std::string value;
++    switch (type) {
++      case Type::kUA:
++        value = m.SerializeBrandMajorVersionList();
++        break;
++      case Type::kUAMobile:
++        value = boolean(m.mobile);
++        break;
++      case Type::kUAFullVersion:
++        value = text(m.full_version);
++        break;
++      case Type::kUAArch:
++        value = text(m.architecture);
++        break;
++      case Type::kUAPlatform:
++        value = text(m.platform);
++        break;
++      case Type::kUAPlatformVersion:
++        value = text(m.platform_version);
++        break;
++      case Type::kUAModel:
++        value = text(m.model);
++        break;
++      case Type::kUABitness:
++        value = text(m.bitness);
++        break;
++      case Type::kUAWoW64:
++        value = boolean(m.wow64);
++        break;
++      case Type::kUAFullVersionList:
++        value = m.SerializeBrandFullVersionList();
++        break;
++      case Type::kUAFormFactors:
++        value = m.SerializeFormFactors();
++        break;
++      default:
++        continue;  // Not a user agent client hint.
++    }
++    if (!request_headers.HasHeader(name)) {
++      continue;
++    }
++    if (no_hints) {
++      request_headers.RemoveHeader(name);
++    } else {
++      request_headers.SetHeader(name, value);
++    }
++  }
++}
++
+ // ------------------------------------------------------------------------
+ // [2] Client Hints:
+ // [4] DevTools overrides (Client Hints):
+@@ -501,6 +584,8 @@ network::HttpRequestHeadersUpdateParams PrepareInitialHeadersForPrefetchPhase2(
+   // override of non-UA Client Hints.
+   AddClientHintsHeaders(headers_update_params.modified_headers,
+                         request_url_origin, prefetch_request);
++  DewApplySiteUserAgentToPrefetch(headers_update_params.modified_headers,
++                                  request_url, prefetch_request);
+ 
+   // ------------------------------------------------------------------------
+   // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
+@@ -579,6 +664,11 @@ network::HttpRequestHeadersUpdateParams PrepareRedirectHeadersForPrefetch(
+     AddClientHintsHeaders(headers_update_params.modified_headers,
+                           request_url_origin, prefetch_request);
+   }
++  // Dew (patch 0076): a redirect hop's site has the previous hop's entry
++  // (PrefetchService::OnPrefetchRedirect drops the prefetch otherwise): the
++  // client hints recomputed above take that entry's values again.
++  DewApplySiteUserAgentToPrefetch(headers_update_params.modified_headers,
++                                  request_url, prefetch_request);
+ 
+   // ------------------------------------------------------------------------
+   // [4] DevTools overrides (`User-Agent`, `Accept-Language`, non-UA Client
+diff --git a/content/browser/preloading/prefetch/prefetch_service.cc b/content/browser/preloading/prefetch/prefetch_service.cc
+index 38d98ff..b4a13ea 100644
+--- a/content/browser/preloading/prefetch/prefetch_service.cc
++++ b/content/browser/preloading/prefetch/prefetch_service.cc
+@@ -22,6 +22,7 @@
+ #include "content/browser/browser_context_impl.h"
+ #include "content/browser/connection_allowlist_utils.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/preloading/prefetch/no_vary_search_helper.h"
+ #include "content/browser/preloading/prefetch/pre_prefetch_handle_impl.h"
+ #include "content/browser/preloading/prefetch/prefetch_container.h"
+@@ -1853,6 +1854,13 @@ void PrefetchService::OnPrefetchRedirect(
+     // TODO(crbug.com/413259638): If a finer granularity of metrics is
+     // required, introduce a new type of `PrefetchRedirectResult`.
+     failure = PrefetchRedirectResult::kFailedIneligible;
++  } else if (!DewPrefetchRedirectKeepsUserAgent(
++                 prefetch_container->request().browser_context(),
++                 prefetch_container->GetCurrentURL(), redirect_info.new_url)) {
++    // Dew (patch 0076): a hop to a site with another "User agent" entry than
++    // the previous hop's would carry that hop's user agent on: the prefetch
++    // is dropped, as an ineligible redirect, and the navigation loads normally.
++    failure = PrefetchRedirectResult::kFailedIneligible;
+   }
+ 
+   if (failure) {
+diff --git a/content/browser/preloading/prerender/prerender_navigation_throttle.cc b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
+index 562995a..ed7a0a5 100644
+--- a/content/browser/preloading/prerender/prerender_navigation_throttle.cc
++++ b/content/browser/preloading/prerender/prerender_navigation_throttle.cc
+@@ -9,6 +9,7 @@
+ #include "base/memory/ptr_util.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/string_split.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/preloading/prerender/prerender_final_status.h"
+ #include "content/browser/preloading/prerender/prerender_host.h"
+ #include "content/browser/preloading/prerender/prerender_host_registry.h"
+@@ -140,6 +141,18 @@ PrerenderNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
+     return CANCEL;
+   }
+ 
++  // Dew (patch 0076): a prerender that can't load with its site's "User agent"
++  // choice (another choice than the page prerendering it) is dropped; opening
++  // the page then loads it as a navigation of its own, with its site's.
++  // The status is the one Chromium gives a prerender whose user agent flag
++  // doesn't match its activation: the same mismatch, caught before any request.
++  if (!DewPrerenderFitsSiteUserAgent(
++          NavigationRequest::From(navigation_handle()))) {
++    CancelPrerendering(
++        PrerenderFinalStatus::kActivationNavigationParameterMismatch);
++    return CANCEL;
++  }
++
+   // Disallow all pages that have an effective URL like hosted apps and NTP.
+   auto* browser_context =
+       navigation_handle()->GetStartingSiteInstance()->GetBrowserContext();
+diff --git a/content/browser/service_worker/service_worker_loader_helpers.cc b/content/browser/service_worker/service_worker_loader_helpers.cc
+index c3ed059..273d1ff 100644
+--- a/content/browser/service_worker/service_worker_loader_helpers.cc
++++ b/content/browser/service_worker/service_worker_loader_helpers.cc
+@@ -17,6 +17,7 @@
+ #include "base/time/time.h"
+ #include "components/network_session_configurator/common/network_switches.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/loader/browser_initiated_resource_request.h"
+ #include "content/browser/renderer_preferences_util.h"
+ #include "content/browser/service_worker/service_worker_consts.h"
+@@ -300,6 +301,14 @@ network::ResourceRequest CreateRequestForServiceWorkerScript(
+       &request.headers, &browser_context,
+       /*should_update_existing_headers=*/false, renderer_preferences,
+       /*is_for_worker_script=*/true);
++  // Dew (patch 0076): the script's request carries the user agent Dew gives
++  // its site, as the worker's own requests will (else the network service
++  // adds the profile's).
++  if (std::optional<DewWorkerUserAgent> dew =
++          GetDewWorkerUserAgent(&browser_context, script_url)) {
++    request.headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
++                              dew->user_agent);
++  }
+ 
+   // Set the accept header to '*/*'.
+   // https://fetch.spec.whatwg.org/#concept-fetch
+diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
+index de70e90..0115daf 100644
+--- a/content/browser/service_worker/service_worker_version.cc
++++ b/content/browser/service_worker/service_worker_version.cc
+@@ -37,6 +37,7 @@
+ #include "components/services/storage/public/mojom/cache_storage_control.mojom.h"
+ #include "components/services/storage/public/mojom/service_worker_database.mojom-forward.h"
+ #include "content/browser/back_forward_cache/back_forward_cache_can_store_document_result.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/bad_message.h"
+ #include "content/browser/connection_allowlist_utils.h"
+ #include "content/browser/renderer_host/local_network_access_util.h"
+@@ -2824,6 +2825,14 @@ void ServiceWorkerVersion::StartWorkerInternal() {
+   ContentBrowserClient* browser_client = GetContentClient()->browser();
+   params->user_agent = browser_client->GetUserAgent();
+   params->ua_metadata = browser_client->GetUserAgentMetadata();
++  // Dew (patch 0076): the user agent and client hints Dew gives the
++  // worker's site ("User agent"), as its pages have them.
++  if (std::optional<DewWorkerUserAgent> dew = GetDewWorkerUserAgent(
++          context_ ? context_->wrapper()->browser_context() : nullptr,
++          scope_)) {
++    params->user_agent = std::move(dew->user_agent);
++    params->ua_metadata = std::move(dew->metadata);
++  }
+   params->is_installed = IsInstalled(status_);
+   params->script_url_to_skip_throttling = updated_script_url_;
+   params->main_script_load_params = std::move(main_script_load_params_);
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index a2638c2..cf9af0d 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -77,6 +77,7 @@
+ #include "content/browser/declarative_performance_observer/declarative_performance_observer_coordinator.h"
+ #include "content/browser/device_posture/device_posture_provider_impl.h"
+ #include "content/browser/devtools/protocol/page_handler.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
+ #include "content/browser/display_cutout/display_cutout_host_impl.h"
+ #include "content/browser/dom_storage/dom_storage_context_wrapper.h"
+@@ -8079,6 +8080,17 @@ void WebContentsImpl::DidStartNavigation(NavigationHandle* navigation_handle) {
+   const bool is_renderer_initiated = navigation_handle->IsRendererInitiated();
+   const GURL url = navigation_handle->GetURL();
+ 
++  // Dew (patch 0076): the site's user agent for the page's own navigations
++  // (the first request, a redirect Dew loads again, back and forward), before
++  // any observer and before its headers are final.
++  if (is_in_primary_main_frame && !navigation_handle->IsSameDocument()) {
++    DewApplySiteUserAgent(this, NavigationRequest::From(navigation_handle));
++  } else if (navigation_handle->IsInPrerenderedMainFrame() &&
++             !navigation_handle->IsSameDocument()) {
++    DewApplyPrerenderUserAgent(this,
++                               NavigationRequest::From(navigation_handle));
++  }
++
+   base::ElapsedTimer duration;
+   // On Android, a WebView app can delete the NavigationRequest here, e.g. by
+   // calling stopLoading() from onNavigationStarted().
+@@ -8259,6 +8271,14 @@ void WebContentsImpl::DidFinishNavigation(NavigationHandle* navigation_handle) {
+     safe_area_insets_host_->DidFinishNavigation(navigation_handle);
+   }
+ 
++  // Dew (patch 0076): a page's navigation that didn't commit (cancelled, a
++  // download, a 204, stopped) gives the page back its own site's override.
++  if (navigation_handle->IsInPrimaryMainFrame() &&
++      !navigation_handle->HasCommitted() &&
++      !navigation_handle->IsSameDocument()) {
++    DewRestoreSiteUserAgent(this);
++  }
++
+   if (navigation_handle->HasCommitted()) {
+     // TODO(domfarolino, dmazzoni): Do this using WebContentsObserver. See
+     // https://crbug.com/981271.
+diff --git a/content/browser/worker_host/shared_worker_host.cc b/content/browser/worker_host/shared_worker_host.cc
+index 673f676..0ce6c90 100644
+--- a/content/browser/worker_host/shared_worker_host.cc
++++ b/content/browser/worker_host/shared_worker_host.cc
+@@ -16,6 +16,7 @@
+ #include "content/browser/broadcast_channel/broadcast_channel_service.h"
+ #include "content/browser/code_cache/generated_code_cache_context.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/devtools/shared_worker_devtools_manager.h"
+ #include "content/browser/loader/url_loader_factory_utils.h"
+ #include "content/browser/network/cross_origin_embedder_policy_reporter.h"
+@@ -505,6 +506,17 @@ void SharedWorkerHost::Start(
+                                    .GetWebExposedIsolationInfo()
+                                    .is_isolated();
+ 
++  // Dew (patch 0076): the user agent and client hints Dew gives the
++  // worker's site ("User agent"), as its pages have them.
++  std::string user_agent = GetContentClient()->browser()->GetUserAgent();
++  blink::UserAgentMetadata ua_metadata =
++      GetContentClient()->browser()->GetUserAgentMetadata();
++  if (std::optional<DewWorkerUserAgent> dew = GetDewWorkerUserAgent(
++          GetProcessHost()->GetBrowserContext(), instance_.url())) {
++    user_agent = std::move(dew->user_agent);
++    ua_metadata = std::move(dew->metadata);
++  }
++
+   // Send the CreateSharedWorker message.
+   factory_.Bind(std::move(factory));
+   factory_->CreateSharedWorker(
+@@ -512,9 +524,7 @@ void SharedWorkerHost::Start(
+       instance_.worker_storage_key().origin(),
+       creator_policy_container_host_ &&
+           creator_policy_container_host_->policies().is_web_secure_context,
+-      GetContentClient()->browser()->GetUserAgent(),
+-      GetContentClient()->browser()->GetUserAgentMetadata(),
+-      devtools_handle_->pause_on_start(), devtools_handle_->dev_tools_token(),
++      user_agent, ua_metadata, devtools_handle_->pause_on_start(), devtools_handle_->dev_tools_token(),
+       std::move(renderer_preferences), std::move(preference_watcher_receiver),
+       std::move(content_settings), std::move(container_info),
+       std::move(result.main_script_load_params),
+diff --git a/content/browser/worker_host/worker_script_fetcher.cc b/content/browser/worker_host/worker_script_fetcher.cc
+index 77f5160..0329295 100644
+--- a/content/browser/worker_host/worker_script_fetcher.cc
++++ b/content/browser/worker_host/worker_script_fetcher.cc
+@@ -15,6 +15,7 @@
+ #include "content/browser/devtools/devtools_instrumentation.h"
+ #include "content/browser/devtools/network_service_devtools_observer.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
++#include "content/browser/dew_worker_user_agent.h"
+ #include "content/browser/file_system/file_system_url_loader_factory.h"
+ #include "content/browser/loader/browser_initiated_resource_request.h"
+ #include "content/browser/loader/file_url_loader_factory.h"
+@@ -126,6 +127,14 @@ void AddAdditionalRequestHeaders(network::ResourceRequest* resource_request,
+       &resource_request->headers, browser_context,
+       /*should_update_existing_headers=*/false, renderer_preferences,
+       /*is_for_worker_script=*/true);
++  // Dew (patch 0076): a shared worker's script request carries the user agent
++  // Dew gives its site (a dedicated worker's also takes its page's DevTools
++  // override, which is the same).
++  if (std::optional<DewWorkerUserAgent> dew =
++          GetDewWorkerUserAgent(browser_context, resource_request->url)) {
++    resource_request->headers.SetHeaderIfMissing(
++        net::HttpRequestHeaders::kUserAgent, dew->user_agent);
++  }
+ }
+ 
+ // Build `PolicyContainerPolicies` from the worker script response headers or
+diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
+index 39601e4..e451afd 100644
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -5072,7 +5072,14 @@ bool RenderFrameImpl::ShouldUseUserAgentOverride() const {
+   // Temporarily return early and fix properly as part of
+   // https://crbug.com/426555.
+   if (web_view->MainFrame()->IsWebRemoteFrame()) {
+-    return false;
++    // Dew (patch 0076): a frame whose page is in another process (a cross-site
++    // frame) follows its own document's flag, which the browser set from the
++    // page's entry: the page's user agent override reaches it as it does the
++    // page's frames in its own process.
++    WebDocumentLoader* own_loader = frame_ ? frame_->GetDocumentLoader() : nullptr;
++    DocumentState* own =
++        own_loader ? DocumentState::FromDocumentLoader(own_loader) : nullptr;
++    return own && own->is_overriding_user_agent();
+   }
+   const WebLocalFrame* main_frame = web_view->MainFrame()->ToWebLocalFrame();
+ 
+diff --git a/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc b/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
+index 57c48e2..de311e0 100644
+--- a/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
++++ b/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
+@@ -52,6 +52,7 @@
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_client.h"
++#include "third_party/blink/renderer/core/frame/navigator_ua.h"
+ #include "third_party/blink/renderer/core/html/document_name_collection.h"
+ #include "third_party/blink/renderer/core/html/html_document.h"
+ #include "third_party/blink/renderer/core/html/html_iframe_element.h"
+@@ -309,6 +310,9 @@ void LocalWindowProxy::Initialize() {
+   }
+ 
+   InstallConditionalFeatures();
++  // Dew (patch 0076): no navigator.userAgentData where the user agent has no
++  // client hints (Safari's shape), in every frame, before its scripts run.
++  NavigatorUA::DewHideWithoutBrands(script_state_, GetFrame()->DomWindow());
+ 
+   if (World().IsMainWorld()) {
+     probe::DidCreateMainWorldContext(GetFrame());
+@@ -552,6 +556,12 @@ void LocalWindowProxy::UpdateDocument() {
+     return;
+   }
+ 
++  // Dew (patch 0076): a document committed into a window it keeps (its frame's
++  // initial empty document's, same origin: a window.open() of a same-origin
++  // page) gets the check too, before its scripts run; the context was set up
++  // under the empty document's user agent.
++  NavigatorUA::DewHideWithoutBrands(script_state_, GetFrame()->DomWindow());
++
+   if (!world_->IsMainWorld())
+     return;
+ 
+diff --git a/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc b/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
+index d499424..b887874 100644
+--- a/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
++++ b/third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc
+@@ -39,6 +39,7 @@
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_state_impl.h"
+ #include "third_party/blink/renderer/core/execution_context/agent.h"
++#include "third_party/blink/renderer/core/frame/navigator_ua.h"
+ #include "third_party/blink/renderer/core/inspector/worker_thread_debugger.h"
+ #include "third_party/blink/renderer/core/origin_trials/origin_trial_context.h"
+ #include "third_party/blink/renderer/core/workers/worker_global_scope.h"
+@@ -270,6 +271,9 @@ void WorkerOrWorkletScriptController::PrepareForEvaluation() {
+   // and V8 can extend the context with origin trial features.
+   isolate_->InstallConditionalFeatures(script_state_->GetContext());
+   ExtensionsRegistry::GetInstance().InstallExtensions(script_state_);
++  // Dew (patch 0076): a worker whose user agent has no client hints (Safari's
++  // shape) has no navigator.userAgentData either, as its page.
++  NavigatorUA::DewHideWithoutBrands(script_state_, global_scope_.Get());
+ }
+ 
+ void WorkerOrWorkletScriptController::DisableEvalInternal(
+diff --git a/third_party/blink/renderer/core/frame/navigator_ua.cc b/third_party/blink/renderer/core/frame/navigator_ua.cc
+index d334ce3..656ef19 100644
+--- a/third_party/blink/renderer/core/frame/navigator_ua.cc
++++ b/third_party/blink/renderer/core/frame/navigator_ua.cc
+@@ -4,9 +4,18 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_ua.h"
+ 
++#include <tuple>
++
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_navigator.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_worker_navigator.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/navigator_ua_data.h"
++#include "third_party/blink/renderer/platform/bindings/script_state.h"
++#include "third_party/blink/renderer/platform/bindings/v8_binding.h"
++#include "third_party/blink/renderer/platform/bindings/v8_per_context_data.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#include "v8/include/v8.h"
+ 
+ namespace blink {
+ 
+@@ -36,4 +45,34 @@ NavigatorUAData* NavigatorUA::userAgentData() {
+   return ua_data;
+ }
+ 
++// static
++void NavigatorUA::DewHideWithoutBrands(
++    ScriptState* script_state,
++    const ExecutionContext* execution_context) {
++  if (!script_state || !execution_context ||
++      !(execution_context->IsWindow() ||
++        execution_context->IsWorkerGlobalScope()) ||
++      !execution_context->GetUserAgentMetadata().brand_version_list.empty()) {
++    return;
++  }
++  v8::Isolate* isolate = script_state->GetIsolate();
++  v8::HandleScope handle_scope(isolate);
++  v8::Local<v8::Context> context = script_state->GetContext();
++  V8PerContextData* data = script_state->PerContextData();
++  if (context.IsEmpty() || !data) {
++    return;
++  }
++  v8::Context::Scope context_scope(context);
++  v8::TryCatch try_catch(isolate);
++  v8::Local<v8::Object> prototype = data->PrototypeForType(
++      execution_context->IsWindow() ? V8Navigator::GetWrapperTypeInfo()
++                                    : V8WorkerNavigator::GetWrapperTypeInfo());
++  if (!prototype.IsEmpty()) {
++    std::ignore =
++        prototype->Delete(context, V8AtomicString(isolate, "userAgentData"));
++  }
++  std::ignore = context->Global()->Delete(
++      context, V8AtomicString(isolate, "NavigatorUAData"));
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/frame/navigator_ua.h b/third_party/blink/renderer/core/frame/navigator_ua.h
+index 604e724..d43a04e 100644
+--- a/third_party/blink/renderer/core/frame/navigator_ua.h
++++ b/third_party/blink/renderer/core/frame/navigator_ua.h
+@@ -12,10 +12,23 @@
+ 
+ namespace blink {
+ 
++class ScriptState;
++
+ class CORE_EXPORT NavigatorUA {
+  public:
+   NavigatorUAData* userAgentData();
+ 
++  // Dew (patch 0076): removes navigator.userAgentData and NavigatorUAData from
++  // |script_state|'s context when |execution_context| (a window or a worker)
++  // has a user agent without client hints (no brands: an override without
++  // metadata, Dew's Safari choice), as Safari has neither. Called as each
++  // window and worker context is set up, and as a document commits into a
++  // window it keeps (an initial empty document's), before its scripts run.
++  // It reaches Navigator's prototype through the context's own data, so no
++  // page script can run.
++  static void DewHideWithoutBrands(ScriptState* script_state,
++                                   const ExecutionContext* execution_context);
++
+  protected:
+   virtual UserAgentMetadata GetUserAgentMetadata() const = 0;
+   virtual ExecutionContext* GetUAExecutionContext() const = 0;

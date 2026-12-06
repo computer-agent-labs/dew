@@ -8,8 +8,7 @@ import Observation
 /// authenticates (Touch ID / password) every time, then calls `fill(tabID:card:)`.
 ///
 /// Rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine), the passwords' own:
-/// - nothing happens unless Dew is the default password manager (`isActive`; an extension password manager brings its
-///   own autofill);
+/// - nothing happens while `isActive` is off (cards and addresses stay Dew's whichever password manager fills logins);
 /// - address suggestions / fills only for http(s) frames of the same site as the tab's main frame; a fill targets the
 ///   exact frame origin and token that reported the field and needs the person's own action: a click on a row, or ↓ then
 ///   ⏎ from their keyboard (`handleKey`, called by the app for real key presses only; the page's messages can't pick a
@@ -151,6 +150,7 @@ public final class AutofillController {
     didSet {
       if !isActive {
         deactivateManualFills()
+        dropPendingSaves()
       }
     }
   }
@@ -288,8 +288,8 @@ public final class AutofillController {
     guard name == AutofillPageScript.messageName else { return false }
     guard let message = AutofillPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
           let frameOrigin = PasswordsController.originString(origin) else { return true }
-    // Frame retirements (`reset`) always run, even while another password manager is active, so departed iframes do not
-    // leave stale card-frame or picker registrations behind when switching back.
+    // Frame retirements (`reset`) always run, even while Dew's card and address fill is off (`isActive`), so departed
+    // iframes do not leave stale card-frame or picker registrations behind when it's turned back on.
     if case let .reset(token) = message {
       handleReset(token: token, frameOrigin: frameOrigin, tabID: tabID)
       return true
@@ -926,6 +926,13 @@ public final class AutofillController {
   public func dismissCardSave(tabID: UUID) {
     if let pending = pendingCardSaves[tabID] { declinedCards[tabID, default: []].insert(pending.secret.number) }
     pendingCardSaves[tabID] = nil
+  }
+
+  /// Turned off (`isActive`): the saves waiting for an answer go unanswered, not declined (on again, the next submit
+  /// asks).
+  public func dropPendingSaves() {
+    pendingSaves.removeAll()
+    pendingCardSaves.removeAll()
   }
 
   /// "Save card?" or "Save address?" closed without an answer (Esc, a click outside): "Not now" for both the tab's card

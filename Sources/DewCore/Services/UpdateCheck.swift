@@ -20,10 +20,12 @@ public struct UpdateRetry: Sendable {
 /// The newest release in the update feed (Sparkle appcast) that Sparkle 2.10 would install on this Mac, by Sparkle's own
 /// rules (`SUAppcastDriver`): the highest `sparkle:version` (`CFBundleVersion`) among items in a feed signed with the
 /// app's key, that aren't informational, belong to no channel, need no newer macOS (`sparkle:minimumSystemVersion`), run
-/// here when they need `arm64` (`sparkle:hardwareRequirements`, the only requirement Sparkle knows) and have reached
-/// this Mac's phased rollout group. An item Sparkle would turn down would otherwise replace the waiting update with
-/// nothing, every hour. Used only to notice a newer build while a downloaded one waits for the restart; Sparkle reads
-/// (and verifies) the feed again before anything downloads.
+/// here when they need `arm64` (`sparkle:hardwareRequirements`, the only requirement Sparkle knows), take this build
+/// (`sparkle:minimumUpdateVersion`, the release's floor: older builds update through an in-between release first) and
+/// have reached this Mac's phased rollout group. An item Sparkle would turn down would otherwise replace the waiting
+/// update with nothing, every hour, or with the same in-between release downloaded again. Used only to notice a newer
+/// build while a downloaded one waits for the restart; Sparkle reads (and verifies) the feed again before anything
+/// downloads.
 public enum AppcastFeed {
   public struct Release: Equatable, Sendable {
     public var build: Int
@@ -39,7 +41,8 @@ public enum AppcastFeed {
   ///   - updateGroup: this Mac's phased rollout group, 0–6 (`updateGroup(defaults:)`).
   ///   - userInitiated: Restart or Check for updates asked. Sparkle's checks someone starts ignore phasing (it passes a
   ///     group only to background checks), so the check that follows must be one too (`AppUpdater.retryNow`).
-  ///   - hostBuild: the running build, for a critical update that names the builds it's critical for.
+  ///   - hostBuild: the running build, for a critical update that names the builds it's critical for and for a release's
+  ///     floor (none: a release with a floor is skipped, as Sparkle compares it with a build of 0).
   public static func newestRelease(in data: Data, publicKey: String?, now: Date = Date(), updateGroup: Int,
                                    userInitiated: Bool, hostBuild: Int? = nil,
                                    systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
@@ -53,10 +56,31 @@ public enum AppcastFeed {
       .filter { item in
         !item.informational && !item.inChannel && (appleSilicon || !item.needsARM64)
           && (item.minimumSystemVersion.map { !isNewer($0, than: systemVersion) } ?? true)
+          && takesBuild(floor: item.minimumUpdateVersion, hostBuild: hostBuild)
           && (userInitiated || item.isCritical(hostBuild: hostBuild) || item.reachedGroup(updateGroup, now: now))
       }
       .compactMap { item in item.build.map { Release(build: $0, version: item.version ?? String($0)) } }
       .max { $0.build < $1.build }
+  }
+
+  /// Whether a release with this floor (`sparkle:minimumUpdateVersion`) takes `hostBuild`, as Sparkle decides it
+  /// (`SPUAppcastItemStateResolver.isMinimumUpdateVersionOK`): no floor, or one at or below the build. A floor that
+  /// isn't a whole number, or no build to compare, doesn't (the publisher writes builds).
+  public static func takesBuild(floor: String?, hostBuild: Int?) -> Bool {
+    guard let floor = floor?.trimmingCharacters(in: .whitespacesAndNewlines), !floor.isEmpty else { return true }
+    guard let hostBuild, let build = Int(floor) else { return false }
+    return build <= hostBuild
+  }
+
+  /// A Mac with no way up: the feed has releases newer than `hostBuild`, every one of them has a floor above it, and no
+  /// in-between release is listed (the publisher always lists one, so this means a pulled or missing one). Sparkle then
+  /// finds nothing, as if Dew were up to date. Returns the lowest floor in the way, nil when there's a way up or
+  /// nothing newer. Items are (`sparkle:version`, `sparkle:minimumUpdateVersion`) as the loaded feed has them, before
+  /// Sparkle's other filters (macOS, phasing), which can only hold a way up back for a while.
+  public static func floorInTheWay(items: [(build: String, floor: String?)], hostBuild: Int) -> Int? {
+    let newer = items.filter { (Int($0.build) ?? 0) > hostBuild }
+    guard !newer.isEmpty, !newer.contains(where: { takesBuild(floor: $0.floor, hostBuild: hostBuild) }) else { return nil }
+    return newer.compactMap { $0.floor.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }.min()
   }
 
   /// This Mac's phased rollout group, as Sparkle works it out: its `SUUpdateGroupIdentifier` (a random number it stores
@@ -122,6 +146,8 @@ public enum AppcastFeed {
     var build: Int?
     var version: String?
     var minimumSystemVersion: String?
+    /// The release's floor: builds below it skip it.
+    var minimumUpdateVersion: String?
     var needsARM64 = false
     var informational = false
     /// `sparkle:channel`, trimmed as Sparkle reads it.
@@ -187,6 +213,7 @@ public enum AppcastFeed {
       case "sparkle:version": item?.build = Int(value)
       case "sparkle:shortVersionString": item?.version = value
       case "sparkle:minimumSystemVersion": item?.minimumSystemVersion = value
+      case "sparkle:minimumUpdateVersion": item?.minimumUpdateVersion = value
       case "sparkle:hardwareRequirements":
         item?.needsARM64 = value.lowercased().split(whereSeparator: { $0 == "," || $0.isWhitespace }).contains("arm64")
       case "sparkle:informationalUpdate": item?.informational = true

@@ -120,12 +120,12 @@ final class LegacyDumpReaderTests: XCTestCase {
         ["id": file.uuidString, "url": "file:///etc/passwd", "title": "File"],
         ["id": dataPage.uuidString, "url": "data:text/html,<script>1</script>", "title": "Data"],
         ["id": wrapped.uuidString, "url": "sigmaos-history://restore?url=javascript%3Aalert(1)", "title": "Wrapped"],
-        ["id": dew.uuidString, "url": "sigma://settings", "title": "Dew"],
+        ["id": dew.uuidString, "url": "sigma://settings", "title": "Not a page of Dew's"],
       ],
       "historyItems": [["url": "https://a.com"], ["url": "javascript:alert(1)"], ["url": "file:///etc/passwd"], ["url": "sigma://settings"]],
     ]
     let s = try LegacyDumpReader.read(data(dump)).snapshot
-    XCTAssertEqual(s.workspaces.first?.tabs.map(\.title), ["A", "Child", "Dew"])
+    XCTAssertEqual(s.workspaces.first?.tabs.map(\.title), ["A", "Child"], "a SigmaOS page other than its New Page doesn't come")
     XCTAssertNil(s.workspaces.first?.tabs.first { $0.title == "Child" }?.parentID, "its parent didn't come, so it moves up")
     XCTAssertEqual(s.history.map(\.url), ["https://a.com"])
   }

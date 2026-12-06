@@ -110,6 +110,8 @@ final class DewCaller {
     return abs(info.kp_proc.p_starttime.tv_sec - started) <= 1
   }
   private(set) var touched: [UUID] = []
+  /// The pop-ups and Peeks it acted in (`--tab popup-<id>`), by their browser: their markers (`AgentPresence.popupMarks`).
+  private(set) var touchedPopups: [BrowserID] = []
 
   init(command: String, sessionID: UUID? = nil, identity: AgentIdentity?) {
     self.command = command; self.sessionID = sessionID; self.identity = identity
@@ -129,6 +131,12 @@ final class DewCaller {
   func touch(_ tabID: UUID) -> Bool {
     guard !touched.contains(tabID) else { return false }
     touched.append(tabID)
+    return true
+  }
+
+  func touch(popup browser: BrowserID) -> Bool {
+    guard !touchedPopups.contains(browser) else { return false }
+    touchedPopups.append(browser)
     return true
   }
 }

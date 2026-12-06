@@ -21,7 +21,7 @@ final class AgentPointOverlay: NSView {
   struct Shown: Equatable {
     var entries: [AgentPresence.PointingBook.Entry] = []
     var keepClear: [String: CGRect] = [:]
-    var look = AgentLook()
+    var look = MarkerLook()
   }
 
   private var shown = Shown()
@@ -59,7 +59,7 @@ final class AgentPointOverlay: NSView {
     var s = Shown()
     s.entries = presence.markersHidden == 0 ? presence.pointings(on: tab.id).filter { !$0.item.pending } : []
     s.keepClear = presence.keepClear[tab.id] ?? [:]
-    s.look = AgentLook(app.palette)
+    s.look = MarkerLook(app.palette)
     return s
   }
 
@@ -420,7 +420,7 @@ final class AgentPointingView: NSView {
     let height = Self.edgeSignHeight
     let sign = NSView(frame: Self.edgeSignFrame(edge, text: text, along: along, viewSize: viewSize))
     sign.wantsLayer = true
-    let glass = AgentGlass(palette: palette, still: still)
+    let glass = MarkerGlass(palette: palette, still: still)
     glass.colour = colour
     glass.frame = sign.bounds
     sign.addSubview(glass)
@@ -454,7 +454,7 @@ final class AgentPointingView: NSView {
 /// A tag's or note's body: the agent's glass, a 7 pt dot in the colour by the first line, the text 7 pt after it.
 @MainActor
 final class AgentPointLabel: NSView {
-  private let glass: AgentGlass
+  private let glass: MarkerGlass
   private let dot = StillLayer()
   private let label: NSTextField
   private let padding: CGFloat
@@ -462,7 +462,7 @@ final class AgentPointLabel: NSView {
   private let lines: Int
 
   init(palette: Palette, still: Bool, colour: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
-    glass = AgentGlass(palette: palette, still: still)
+    glass = MarkerGlass(palette: palette, still: still)
     glass.colour = colour
     label = lines == 1 ? Label(labelWithAttributedString: text) : WrapLabel(wrappingLabelWithString: "")
     if lines > 1 { label.attributedStringValue = text }
@@ -526,7 +526,7 @@ enum AgentPointDrawing {
     let scale = CGFloat(image.width) / viewSize.width
     context.translateBy(x: 0, y: CGFloat(image.height))
     context.scaleBy(x: scale, y: -scale)
-    let look = AgentLook(palette)
+    let look = MarkerLook(palette)
     let appearance = look.appearance ?? NSAppearance.currentDrawing()
     let along = AgentPointPlaces.edgeSigns(entries, viewSize: viewSize)
     let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
@@ -681,7 +681,7 @@ enum AgentPointDrawing {
               options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
-    /// `AgentGlass` still: the palette's background, solid, the colour at a quarter of its alpha over it.
+    /// `MarkerGlass` still: the palette's background, solid, the colour at a quarter of its alpha over it.
     private func glass(_ frame: CGRect, colour: NSColor) {
       let path = Shapes.continuous(frame, radius: Metrics.tabRowCornerRadius)
       context.addPath(path)

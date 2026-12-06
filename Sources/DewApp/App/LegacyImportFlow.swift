@@ -118,9 +118,11 @@ enum LegacyImportFlow {
         let s = try LegacyImportService(library: app.library, database: app.database).apply(snapshot)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
         if !s.alreadyImported {
+          app.extensions?.takeSigmaOSPlaces(s.extensions.madeNow)
           // The imported default site settings, as after an edit in Preferences › Websites › Default.
           app.runtime.sitePreferenceDidChange(host: nil)
           app.enginePreferences.applyDefaultContentSettings()
+          app.runtime.savedSiteSettings.refresh()
           await historyDidChange(app)
         }
         // Cookies after the workspaces: a separate-cookies workspace's store goes to that workspace's profile.

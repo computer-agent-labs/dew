@@ -47,7 +47,7 @@ final class LiveSyncStateTests: XCTestCase {
     mac.library.defaultProfileID = profile.id
     mac.preferences.showLinksOnHover = true
     mac.preferences.colorScheme = .dark
-    mac.preferences.prefer60FPS = false
+    mac.preferences.highRefreshRate = .on
     mac.backend.dewAgentSettings.tidyInstructions = "By project."
     mac.backend.ai.set(.names, on: false)
     mac.backend.ai.set(.voice, on: false)
@@ -121,7 +121,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.library.defaultProfileID, profile.id)
     XCTAssertTrue(b.preferences.showLinksOnHover)
     XCTAssertEqual(b.preferences.colorScheme, .dark)
-    XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
+    XCTAssertEqual(b.preferences.highRefreshRate, .pluggedIn, "120 FPS is this Mac's own")
     XCTAssertEqual(b.backend.dewAgentSettings.tidyInstructions, "By project.")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.names), "Page Rename goes with the account")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.voice), "and each AI switch")
@@ -237,7 +237,7 @@ final class LiveSyncStateTests: XCTestCase {
     for gone in ["tone", "role", "instructions"] { XCTAssertNil(dewAgent.fields[gone], gone) }
     let preferences = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
     // This Mac's own, and what each Mac keeps per account (window places, 120 FPS, the download folder).
-    for perMac in ["prefer60FPS", "enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
+    for perMac in ["enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
                    "preloadTopSites",
                    "appsWithoutAsking", "enableAnimations", "highRefreshRate", "downloadsFolder", "mainWindowFrame",
                    "mainWindowInitialFullScreen", "popoutInitialFrameSize"] {

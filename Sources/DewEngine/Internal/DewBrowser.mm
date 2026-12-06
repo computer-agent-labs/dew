@@ -1190,6 +1190,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 @implementation DewBrowser {
   NSString* _policyMethod;  // the request decidePolicyForURL: is asking about (policyMethod, policyHasBody)
   BOOL _policyHasBody;
+  BOOL _policyIsBackForward;  // a history step (Back, Forward, a history menu's entry): policyIsBackForward
   id _testDraggingInfo;    // testDragFileOverPage: (tests)
   NSView* _testDragView;
   __weak DewEngineCore* _engine;
@@ -6483,7 +6484,8 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
                               isRedirect:(BOOL)redirect
                               transition:(NSString*)transition
                                   method:(NSString*)method
-                                 hasBody:(BOOL)hasBody {
+                                 hasBody:(BOOL)hasBody
+                             backForward:(BOOL)backForward {
   id<DewBrowserDelegate> d = self.delegate;
   if (!d || !url) {
     return DewNavigationPolicyAllow;
@@ -6492,6 +6494,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   // main-frame GET without a body is loaded again in another engine (WebKit routing).
   _policyMethod = method.length ? method.uppercaseString : @"GET";
   _policyHasBody = hasBody;
+  _policyIsBackForward = backForward;
   return [d browser:self
       decidePolicyForURL:DewBlockedPageShownURL(url) ?: url
              isMainFrame:main
@@ -6502,6 +6505,10 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 
 - (NSString*)policyMethod {
   return _policyMethod ?: @"GET";
+}
+
+- (BOOL)policyIsBackForward {
+  return _policyIsBackForward;
 }
 
 - (BOOL)policyHasBody {

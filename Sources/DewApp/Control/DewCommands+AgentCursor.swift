@@ -103,7 +103,8 @@ extension DewCommands {
   /// `focus`: the focused element (keys, typing). Only for a page in a window; never fails the command.
   func agentShowTarget(_ kind: AgentCursorKind, at point: (x: Double, y: Double, label: String)? = nil, find: String? = nil,
                   focus: Bool = false, in browser: any BrowserHandle, page: TabSummary) async {
-    guard Self.drawsAgentCursor, let caller = DewCaller.current, browser.view.window != nil else { return }
+    // Not in a pop-up or Peek: the pointer is drawn over its page's card, which isn't the pop-up's.
+    guard Self.drawsAgentCursor, page.popup == nil, let caller = DewCaller.current, browser.view.window != nil else { return }
     let size = browser.view.bounds.size
     guard size.width > 1, size.height > 1,
           let json = try? await evaluateInDewWorld(browser, Self.cursorTargetScript(point: point.map { ($0.x, $0.y) }, find: find, focus: focus))

@@ -14,6 +14,7 @@ final class TitleBarDoubleClickFilterTests: XCTestCase {
   private final class Frame: NSObject, NSGestureRecognizerDelegate {
     var allows = true
     @objc func _handlePossibleDoubleClickWithModifiers(_ sender: Any?) {}
+    @objc func _handleTitledFrameSingleClickGesture(_ sender: Any?) {}
     @objc func click(_ sender: Any?) {}
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool { allows }
   }
@@ -94,5 +95,20 @@ final class TitleBarDoubleClickFilterTests: XCTestCase {
     filter.prepare()
     XCTAssertTrue(again.delegate === filter)
     XCTAssertFalse(filter.gestureRecognizer(again, shouldAttemptToRecognizeWith: try down(at: button)))
+  }
+
+  func testAGestureTheFrameAddsAfterTheFirstClicksIsStillFound() throws {
+    // The frame had none of its single-click gestures at the window's first clicks.
+    let singles = TitleBarDoubleClickFilter(window: window, matches: TitleBarDoubleClickFilter.isSingleClick) { $0 is Strip }
+    singles.prepare()
+    singles.prepare()
+    XCTAssertFalse(singles.isGuarding)
+    let single = NSClickGestureRecognizer(target: target, action: #selector(Frame._handleTitledFrameSingleClickGesture(_:)))
+    titleBar.addGestureRecognizer(single)
+    singles.prepare()
+    XCTAssertTrue(single.delegate === singles, "found at the next click")
+    XCTAssertTrue(doubleClick.delegate === filter, "the double-click stays with its own filter")
+    XCTAssertFalse(singles.gestureRecognizer(single, shouldAttemptToRecognizeWith: try down(at: button)))
+    XCTAssertTrue(singles.gestureRecognizer(single, shouldAttemptToRecognizeWith: try down(at: strip)))
   }
 }

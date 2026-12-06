@@ -73,16 +73,26 @@ if [[ -f "$PRODUCTS/dew" ]]; then
   ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
 fi
-# The passwords helper (Contents/Library/PasswordsExport.app) is a signed build that isn't part of this repository. A
-# tree without Helpers/PasswordsExport/prebuilt builds without it; one that has it embeds the signed copy unchanged
-# (never re-signed, never --deep), after checking it against its source.
-if [[ -d "$ROOT/Helpers/PasswordsExport/prebuilt/PasswordsExport.app" ]]; then
-  "$ROOT/scripts/check-passwords-helper.sh" >/dev/null
+# The SigmaOS passwords helper, in Contents/Library, copied in UNTOUCHED. It is signed by SigmaOS, timestamped, and kept
+# prebuilt in Private/ (docs/public-repo.md), so never re-sign it and never --deep over it (the final app sign below is
+# not --deep, by design). The prebuilt app is checked against its source first, so a stale or tampered helper fails the
+# build. There is one helper: it trusts only the production Dew (com.dewbrowser.macos, Dew's release Developer ID). A
+# dev build embeds the same artifact but never launches it (SigmaOSPasswordImportFlow refuses a non-production
+# identity), so no dev-only helper that would trust a dev caller is ever built or shipped. Only a build with Private/
+# has it, and there it is required: the app's DewPrivateExpected (from DEW_PRIVATE_EXPECTED, Config/Backend.xcconfig,
+# which this aggregate target doesn't read itself) says which. A public build has none, and its SigmaOS import finds no
+# helper.
+rm -rf "$APP/Contents/Library/PasswordsExport.app"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :DewPrivateExpected' "$APP/Contents/Info.plist" 2>/dev/null)" == YES ]]; then
+  PASSWORDS_HELPER="$ROOT/Private/Helpers/PasswordsExport/prebuilt/PasswordsExport.app"
+  [[ -d "$PASSWORDS_HELPER" ]] || { echo "error: the SigmaOS passwords helper is missing from Private/" >&2; exit 1; }
+  "$ROOT/Private/scripts/check-passwords-helper.sh" >/dev/null
   mkdir -p "$APP/Contents/Library"
-  rm -rf "$APP/Contents/Library/PasswordsExport.app"
-  ditto "$ROOT/Helpers/PasswordsExport/prebuilt/PasswordsExport.app" "$APP/Contents/Library/PasswordsExport.app"
+  ditto "$PASSWORDS_HELPER" "$APP/Contents/Library/PasswordsExport.app"
+  # The copy kept its own signature (ditto preserves it); fail loudly if not.
   codesign --verify --strict "$APP/Contents/Library/PasswordsExport.app" >/dev/null
 fi
+rmdir "$APP/Contents/Library" 2>/dev/null || true
 # Dew ships arm64 only (`project.yml: ARCHS = arm64`); strip unused x86_64 slices from FAT embedded frameworks.
 thin_arm64_binary() {
   local bin="$1"

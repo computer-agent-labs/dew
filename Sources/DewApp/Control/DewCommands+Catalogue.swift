@@ -6,38 +6,32 @@ import DewCore
 extension DewCommands {
   /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalogue` and `skill` describe
   /// the tools themselves (and `skill` writes into the person's agent settings); `quit` and `focus` take the browser or the
-  /// screen from the person; `history` is every site's URLs, which the per-site permissions don't cover (it stays
-  /// out until it has a grant of its own); `hints` is the person's Tips (what they've learned,
-  /// and events as if they had done something).
-  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "history", "reply", "hints"]
-
-  /// First words a call through `dew mcp` can't start with: changes only a person should make (what Dew does, how its keys
-  /// work, a workspace gone with its pages), and acting in Dew's own UI, where Settings and every button are. Archiving a
-  /// workspace stays: it comes back. Reading the UI's state stays.
-  static let personOnlyVerbs: [String: [String]] = [
-    "settings": ["set", "remove"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"], "setup": ["apply", "undo"],
-    "ui": ["click", "press", "pick", "type", "key"], "dialog": ["button"],
-    "buttons": ["add", "hide", "remove", "show", "move", "reset", "icon", "reset-icons"],
-  ]
+  /// screen from the person; `connect`, `disconnect` and `reply` are for an agent's own shell.
+  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "reply"]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
   /// steps) is held to the same.
   @TaskLocal static var forAgentTool = false
 
-  /// What a call through `dew mcp` may not do (`DewRequest.agentToolClient`). Held here, in the app, and not only by the
-  /// tool: the tool's own check sees the first word, and a `run`, a `press` or a batch's step would get past it. A shell
-  /// isn't held to it: a person and an agent at a terminal look the same, and the skill asks agents to leave these alone.
-  func refuseForAgentTool(_ name: String, _ args: DewArguments) throws {
-    if Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
-    // Your buttons are the person's to change; Dew Agent changes them once they allow it on its card.
-    if let verb = args.positionals.first?.lowercased(), Self.personOnlyVerbs[name]?.contains(verb) == true,
-       !(name == "buttons" && Self.buttonsAllowedOnCard) {
-      throw Failure("only the person can use dew \(name) \(verb): ask them to, in Dew or a terminal")
-    }
-    // Dew's own UI is the person's: reading its state and scrolling, nothing else (`DewAgentPolicy.uiVerbs`).
-    if name == "ui", let verb = args.positionals.first?.lowercased(), !DewAgentPolicy.uiVerbs.contains(verb) {
-      throw Failure("only the person can use dew ui \(verb): ask them to, in Dew")
-    }
+  /// Full access (Settings › AI) is on: an agent may do what `OutsideAgentAccess.Held` holds.
+  var agentsFullAccess: Bool { delegate?.services?.preferences.agentsFullAccess ?? false }
+
+  /// Refuses `held` to an agent (`fromAgent`) while Full access is off (`OutsideAgentAccess`).
+  func refuseHeld(_ held: OutsideAgentAccess.Held) throws {
+    if let why = OutsideAgentAccess.refusal(held, fromAgent: Self.fromAgent, fullAccess: agentsFullAccess) { throw Failure(why) }
+  }
+
+  /// What an agent may not do (`fromAgent`): through `dew mcp` (`DewRequest.agentToolClient`), and in a shell under a
+  /// known agent's own process (Claude Code's, say: `AgentIdentity.isAgentsOwnProcess`). What an agent could do anyway by
+  /// going around Dew is open to it; only `OutsideAgentAccess.Held` waits for Full access. Held here, in the app, and not
+  /// only by the tool: the tool's own check sees the first word, and a `run`, a `press` or a batch's step would get past
+  /// it. A shell an app started (the person's terminal, an editor's) isn't held to it: there a person and an agent look
+  /// the same.
+  func refuseForAgent(_ name: String, _ args: DewArguments) throws {
+    if Self.forAgentTool, Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
+    if name == "settings", let verb = args.positionals.first?.lowercased(), ["set", "remove"].contains(verb) { try refuseHeld(.settings) }
+    // The rest is `dew mcp`'s alone: an agent's shell reads the clipboard and writes files anyway.
+    guard Self.forAgentTool else { return }
     // Pasting reads the person's clipboard into the page (`press` sends keys Dew doesn't use to the page too).
     if name == "key" || name == "press", let text = args.rest(from: 0),
        text.split(separator: " ").compactMap({ DewKeys.parse(String($0)) }).contains(where: DewAgentPolicy.isPaste) {
@@ -49,10 +43,8 @@ extension DewCommands {
       throw Failure("through dew mcp a screenshot goes to Dew's own folder: leave out the file")
     }
     if args[option: "output"] != nil { throw Failure("through dew mcp the output comes back in the answer: leave out -o") }
-    // Logs with their cookie and sign-in header values are the person's (`console`, `network`).
   }
 
-  /// `run` and `press` through `dew mcp`: one of the person's commands is refused (`DewAgentPolicy`).
   /// A command of an AI feature Settings › AI has off (Ask Dew, Summarize…) isn't run: it would only show the person a
   /// toast, and `dew` would say it ran. Exit 16, for the person's `dew` and an agent's alike.
   func refuseIfAIOff(_ id: CommandID) throws {
@@ -62,18 +54,39 @@ extension DewCommands {
     }
   }
 
-  func refuseForAgentTool(_ id: CommandID, title: String) throws {
-    guard Self.forAgentTool, DewAgentPolicy.isPersonOnly(id) else { return }
-    throw Failure("only the person can run \(title) (\(id.rawValue)): ask them to, in Dew")
+  /// `run` and `press` from an agent (`fromAgent`): the person's account, passwords and clipboard are refused whatever
+  /// Full access says (`DewAgentPolicy.refusedToOutsideAgents`); a command that changes a setting waits for Full access
+  /// (`OutsideAgentAccess.isSettingCommand`).
+  func refuseForAgent(_ id: CommandID, title: String) throws {
+    if Self.fromAgent, DewAgentPolicy.isRefusedToOutsideAgents(id) {
+      throw Failure("only the person can run \(title) (\(id.rawValue)): ask them to, in Dew")
+    }
+    guard OutsideAgentAccess.isSettingCommand(id) else { return }
+    try refuseHeld(.settings)
   }
 
-  /// `dialog` through `dew mcp`: an agent answers a page's own alert, confirm or prompt, and can turn down anything; what
+  /// The same rules for a command an outside agent's input reaches any other way: the command bar's Return, a shortcut
+  /// (`dew ui key`), a menu pick or a button (`CommandEnvironment.agentRefusal`, while `AgentInput.outsideAgentActive`).
+  static func installAgentCommandGate(fullAccess: @escaping @MainActor () -> Bool) {
+    CommandEnvironment.agentRefusal = { id in
+      AgentInput.outsideAgentActive ? OutsideAgentAccess.commandRefusal(id, fullAccess: fullAccess()) : nil
+    }
+  }
+
+  /// `dialog` from an agent (`fromAgent`): it answers a page's own alert, confirm or prompt, and can turn down anything; what
   /// grants something (the camera or microphone, a site permission, past a certificate error, another app) or answers
-  /// Dew's own question is the person's.
-  func refuseAnswerForAgentTool(_ verb: String?, _ question: ModalPresenter.Modal) throws {
-    guard Self.forAgentTool, let verb, ["accept", "allow", "ok", "yes", "button"].contains(verb) else { return }
-    if verb != "button", case .jsDialog = question { return }
-    throw Failure("only the person can answer this (\(Self.questionName(question))): ask them to, in Dew, or dew dialog dismiss turns it down")
+  /// Dew's own question waits for Full access (`OutsideAgentAccess.Held.permissionAnswer`): Dew's own confirmations and a
+  /// page's request to open another app. A page's camera, microphone or site permission is never allowed from here, by
+  /// anyone (`DewPermissionPrompts`, checked before this).
+  func refuseAnswerForAgent(_ verb: String?, _ question: ModalPresenter.Modal) throws {
+    guard let verb, ["accept", "allow", "ok", "yes", "button"].contains(verb) else { return }
+    if case .jsDialog = question { return }
+    // Another app's link: never opened through `dew mcp`, Full access or not (`OtherAppLinks`).
+    if case .externalProtocol = question, Self.outsideAgentTool {
+      throw Failure("through dew mcp an agent can't open another app (\(Self.questionName(question))); dew dialog dismiss turns it down")
+    }
+    guard let why = OutsideAgentAccess.refusal(.permissionAnswer, fromAgent: Self.fromAgent, fullAccess: agentsFullAccess) else { return }
+    throw Failure("\(why) (\(Self.questionName(question))); dew dialog dismiss turns it down")
   }
 
   /// Change nothing (MCP's `readOnlyHint`). A screenshot only writes its own file. Not `tab`: it renames and moves pages.
@@ -100,8 +113,8 @@ extension DewCommands {
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill
-  /// still lists it for a shell, where Ctrl-C stops it); `--output`
-  /// names a file (the answer comes back in the call). The last two are refused for an agent's call too.
+  /// still lists it for a shell, where Ctrl-C stops it); `--output` names a file (the answer comes back in the call), and
+  /// is refused for an agent's call too.
   static let notToolOptions: Set<String> = ["follow", "output"]
 
   /// Answer with a picture: `--json` names its file (`symbol draw`'s too: `symbol list` has none, and answers in words).
@@ -113,7 +126,7 @@ extension DewCommands {
                      options: DewCatalogue.options(inUsage: command.usage, valueOptions: DewArguments.valueOptions,
                                                    switchOptions: DewArguments.switchOptions).filter { !notToolOptions.contains($0.name) },
                      takesArguments: DewCatalogue.takesArguments(usage: command.usage), isTool: !notAgentTools.contains(command.name),
-                     personOnly: personOnlyVerbs[command.name] ?? [], readOnly: readOnlyCommands.contains(command.name),
+                     readOnly: readOnlyCommands.contains(command.name),
                      image: imageCommands.contains(command.name), ownBudget: commandsWithOwnBudget.contains(command.name))
     }
     return DewCatalogue(version: AppVersion.diagnostic(), commands: commands, instructions: AppExtras.commandLine?.mcpInstructions(commands) ?? "",

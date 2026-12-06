@@ -19,5 +19,5 @@ Config/backend.local.xcconfig
 Config/identity.local.xcconfig
 __pycache__/
 
-# The brand font (licensed, never in the repository): official builds add it here at build time
+# A stale copy of the brand font from before it moved to Private/: delete it; never commit it here
 Sources/DewCore/DesignSystem/Resources/Fonts/BrandDisplay.ttf

@@ -193,7 +193,6 @@ final class DewControlTests: XCTestCase {
       XCTAssertEqual(context.highRefreshRate, row.mode, row.said)
     }
     XCTAssertTrue(context.log.contains("setHighRefreshRate(pluggedIn)"), "the row's path, not the switch's preference")
-    XCTAssertNil(context.boolPreferences[.prefer60FPS], "never the old switch")
     XCTAssertThrowsError(try DewSettings.set("high-refresh-rate", to: "sometimes", env: env))
     XCTAssertNil(env.modals.modal, "followed at once: no restart")
     // An engine that can't follow it live asks to restart, as the row does.
@@ -430,11 +429,10 @@ final class DewControlTests: XCTestCase {
     XCTAssertFalse(DewWire.isDew(bundleIdentifier: nil))
   }
 
-  func testTheSwitchIsOffInTheRealAppUntilTurnedOn() {
-    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos"))
-    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true, bundleIdentifier: "com.dewbrowser.macos"))
-    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos.dev"), "registered on in dev copies")
-    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: false, bundleIdentifier: "com.dewbrowser.macos.dev"))
+  func testTheSwitchIsOffUntilTurnedOnWhateverTheBundleID() {
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil), "off with nothing saved, a copy with another id too")
+    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true))
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: false))
   }
 
   // MARK: Install

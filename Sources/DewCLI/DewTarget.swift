@@ -146,7 +146,7 @@ struct DewTarget: Sendable {
     guard appURL != nil else { return false }
     if usesDefaultProfile {
       let stored = CFPreferencesCopyAppValue(DewWire.commandLineControlKey as CFString, bundleID as CFString) as? Bool
-      return !DewWire.commandLineControlIsOn(stored: stored, bundleIdentifier: bundleID)
+      return !DewWire.commandLineControlIsOn(stored: stored)
     }
     guard let data = try? Data(contentsOf: profile.appendingPathComponent("settings.plist")),
           let settings = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return false }

@@ -25,7 +25,7 @@ enum AgentPermissionModalView {
 
   /// A button's or a row's words: what it grants, every site said out loud. Dew Agent's "this session" is Dew's own run:
   /// its main button is "Allow", with "Until Dew quits" in its tooltip (`sessionHint`), and its row says so (`inList`),
-  /// as the chat's card does.
+  /// as the chat's card does (`DewAgentAccessCard.title`).
   static func allowTitle(_ length: Length, everySite: Bool, dewAgent: Bool = false, inList: Bool = false) -> String {
     switch length {
     case .once: return "Allow once"

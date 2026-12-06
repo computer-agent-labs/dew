@@ -144,6 +144,7 @@ extension UIAnchors {
     "preload-top-sites": SettingPlace("Preload top sites while typing", .general),
     "classic-sidebar": SettingPlace(Preferences.classicSidebarTitle(), .advanced, shownWhen: "for the accounts in its test cohort"),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
+    "per-page-profiles": SettingPlace("Per-page profiles", .advanced),
     "developer-mode": SettingPlace("Developer mode", .advanced, shownWhen: "in a dev build, or for testers"),
     "ai": SettingPlace("Use AI", .dewAgent),
     "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "in Page features, with AI and Reword and translate on"),
@@ -212,6 +213,7 @@ extension UIAnchors {
       "preferences.find.hindsight-skips": "preferences.find.hindsight",
       "preferences.find.dew-command": "settings.command-line",
       "preferences.find.mcp-server": "settings.command-line",
+      "preferences.find.full-access": "settings.command-line",
     ]
     for feature in AIFeature.pageFeatures { map["settings.\(feature.settingKey)"] = "preferences.find.page-features" }
     return map

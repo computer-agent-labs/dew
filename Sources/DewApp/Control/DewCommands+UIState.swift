@@ -140,18 +140,13 @@ extension DewCommands {
   }
 
   /// The bar as `dew ui state` gives it. What Hindsight kept (`LazySearchOption.fromHindsight`) is left out for
-  /// anyone, a count in its place; History's rows are too for a call through `dew mcp` (`forAgentTool`), which `dew
-  /// history` is kept from.
-  static func commandBar(_ model: LazySearchModel, forAgentTool: Bool = DewCommands.forAgentTool) -> DewUIState.CommandBar {
+  /// anyone, a count in its place.
+  static func commandBar(_ model: LazySearchModel) -> DewUIState.CommandBar {
     let options = model.flatOptions
     let selected = options.isEmpty ? nil : min(max(model.highlightedIndex, 0), options.count - 1)
-    var history = false
-    if forAgentTool, case .history = model.filter { history = true }
     var unlisted = 0
     let rows: [DewUIState.Row] = options.prefix(DewUIState.maxRows).enumerated().compactMap { i, option in
-      // A suggestion says what the person keeps doing (c1): not for agent tools either.
-      let suggestion: Bool = if forAgentTool, case .suggestion = option.action { true } else { false }
-      if option.fromHindsight || history || suggestion {
+      if option.fromHindsight {
         unlisted += 1
         return nil
       }
@@ -160,8 +155,7 @@ extension DewCommands {
                             url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
                             disabled: option.disabled, selected: i == selected)
     }
-    let why = history ? "History is the person's (dew history isn't open to dew mcp either)"
-      : "what Hindsight kept of pages the person read, or Dew's suggestion from what they do"
+    let why = "what Hindsight kept of pages the person read"
     let completion = model.ghostText.completion
     var filter: String?
     switch model.filter {
@@ -180,8 +174,7 @@ extension DewCommands {
     }
     if let site = model.siteSearch { filter = site.name }
     return DewUIState.CommandBar(text: model.text, placeholder: model.placeholder, filter: filter,
-                                 // History's completion is an address it has.
-                                 completion: completion.isEmpty || history ? nil : model.ghostText.typed + completion, private: model.isPrivate,
+                                 completion: completion.isEmpty ? nil : model.ghostText.typed + completion, private: model.isPrivate,
                                  selected: selected.map { $0 + 1 }, rowCount: options.count, rows: rows,
                                  unlisted: unlisted > 0 ? unlisted : nil, unlistedWhy: unlisted > 0 ? why : nil)
   }

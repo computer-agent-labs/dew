@@ -18,8 +18,8 @@ import Foundation
 /// actually draws (`visibility-hidden`, `zero-size`, `tiny-text`, `clipped`, `off-page`, `transparent`, `low-contrast`).
 /// Layout facts, not guesses about intent: a heading moved off the page for screen readers is left out as surely as an
 /// injection is. Where Dew can't tell what's behind some text (an image, an overlay), it keeps it.
-enum DewPageVisibility {
-  static let script = #"""
+public enum DewPageVisibility {
+  public static let script = #"""
     const dewVisibility = () => {
       const doc = document, root = doc.documentElement, body = doc.body;
       const sx = scrollX, sy = scrollY;

@@ -1986,6 +1986,109 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // SigmaOS's extensions, from its container's `Documents/Extensions` (`SigmaOSImportScanner.extensions`): the one the
+      // store has adds itself with the copy's manifest, nothing opened or asked; one the store doesn't have drops out; one
+      // here already (the probe, off here) takes SigmaOS's places on the workspace the import made, on and pinned there
+      // only (`ExtensionsModel.takeSigmaOSPlaces`; places of one that comes in later: its unit tests).
+      s.test("import: fixture SigmaOS store → its extension added by itself, one here already on and pinned where SigmaOS had it",
+             timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let model = extensions.model
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        // An empty Home gives way to the workspace the import brings: put back at the end.
+        _ = ctx.givingBackEmptyHome(app: app)
+        let probe = try await ctx.probeExtension()
+        try await ctx.waitUntil("probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
+        let helper = FixtureChromeHome.extensionID, gone = String(repeating: "d", count: 32)
+        // SigmaOS's container in a fixture home: its store (read as below: the reader has its own tests) and its extensions.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("SigmaOSExtensions-\(UUID().uuidString)", isDirectory: true)
+        let data = home.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+        let storeFolder = data.appendingPathComponent("Library/Application Support/SigmaOS")
+        try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
+        try Data().write(to: storeFolder.appendingPathComponent("Model.sqlite"))
+        for (id, name) in [(helper, "Fixture Helper"), (probe.id, "Dew E2E Probe"), (gone, "Gone From The Store")] {
+          let folder = data.appendingPathComponent("Documents/Extensions/\(id)", isDirectory: true)
+          try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+          try JSONSerialization.data(withJSONObject: ["name": name, "version": "1.0", "manifest_version": 3])
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        }
+        let work = UUID()
+        let snapshot = LegacySnapshot(sourceStoreUUID: "E2E-SIGMAOS-EXTENSIONS", currentWorkspaceID: work, workspaces: [
+          LegacyWorkspace(id: work, title: "Dew E2E SigmaOS Work", icon: "💼", pinnedExtensionIDs: [probe.id],
+                          activeExtensionIDs: [probe.id, helper, gone], tabs: [LegacyTab(id: UUID(), url: "https://example.com/", title: "Page")]),
+        ])
+        let saved = (importer.locator, importer.readSigmaOS, importer.offersSigmaOS)
+        let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)
+        let store = E2EScriptedWebStore([gone: .notOnStore])
+        ctx.onCleanup {
+          (importer.locator, importer.readSigmaOS, importer.offersSigmaOS) = saved
+          importer.webStore = nil
+          importer.defaults.set(folderRead, forKey: SigmaOSFolderAccess.readKey)
+          model.cancelExpectedInstall(helper)
+          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishImport(flow) }
+          try? FileManager.default.removeItem(at: home)
+        }
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.offersSigmaOS = true
+        importer.webStore = store
+        SigmaOSFolderAccess.noteRead(in: importer.defaults)
+        importer.readSigmaOS = { locator in
+          let data = locator.dataDirectory(for: .sigmaOS)
+          var scan = BrowserImportScan(browser: .sigmaOS, profiles: [])
+          var counts = SigmaOSImportCounts(snapshot)
+          let found = SigmaOSImportScanner.extensions(containerDataDirectory: data, snapshot: snapshot)
+          counts.extensions = found.count
+          scan.sigmaOS = counts
+          scan.counts = counts.kinds
+          return SigmaOSImportScanner.Result(scan: scan, snapshot: snapshot, dataDirectory: data, extensions: found)
+        }
+        // Off here, so where it lands is SigmaOS's doing.
+        model.move(probe.id, to: .disabled, from: nil)
+        let elsewhere = try ctx.unwrap(extensions.currentWorkspaceID, "the current workspace")
+
+        try await ctx.step("Import from SigmaOS: Workspaces and Extensions") {
+          importer.presentImport(browser: .sigmaOS)
+          try await ctx.waitUntil("SigmaOS's page, counted", timeout: 10) {
+            importer.currentFlow.map { $0.browser == .sigmaOS && $0.stage == .confirm && !$0.scanning && $0.kind(of: .extensions)?.count != nil } ?? false
+          }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          ctx.expectEqual(flow.kind(of: .extensions)?.count, 3, "its three extension folders counted")
+          ctx.expectEqual(flow.kind(of: .extensions)?.subtitle, "Added from the Chrome Web Store, on and pinned where they were.", "its line")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-sigmaos-extensions-confirm")
+          flow.selectedTypes = [.session, .extensions]   // no logins / passwords: they'd ask
+          ctx.expect(flow.upcomingPrompts.isEmpty, "nothing asked ahead", "\(flow.upcomingPrompts)")
+          importer.startImport(flow)
+          try await ctx.waitUntil("all moved in", timeout: 20) { flow.stage == .finished }
+          ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper", "Gone From The Store"], "the ones not here install by themselves")
+          let installer = try ctx.unwrap(flow.installer, "installing by itself")
+          try await ctx.waitUntil("done, with nothing opened or asked", timeout: 10) { installer.isFinished }
+          ctx.expectEqual(installer.shown.map(\.state), [.added], "added; the one the store doesn't have drops out")
+          ctx.expectEqual(store.installed, [helper], "one store install")
+          ctx.expect(store.installedWith[helper]?.contains("Fixture Helper") == true, "with the copy's manifest")
+          ctx.expect(flow.promptLog.isEmpty, "no macOS prompt", "\(flow.promptLog)")
+          ctx.expect(!system.env.context.tabs.contains { $0.url?.host == "chromewebstore.google.com" }, "no store page opened")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-sigmaos-extensions-added")
+          importer.finishImport(flow)
+        }
+
+        try await ctx.step("the probe: on and pinned in the workspace SigmaOS's became, nowhere else") {
+          ctx.expect(d.e2eWorkspaces().contains { $0.id == work.uuidString }, "the workspace came over under its SigmaOS id")
+          ctx.expectEqual(model.scope(of: probe.id, in: work), .workspace(work), "on there")
+          ctx.expect(model.isPinned(probe.id, in: work), "pinned there")
+          ctx.expect(!model.isActive(probe.id, in: elsewhere), "still off where it was off")
+          await d.e2eSelectWorkspace(id: work.uuidString)
+          let pinnedIconID = "extension.pinned.\(work.uuidString).\(probe.id)"
+          _ = try await ctx.visibleControl(pinnedIconID, in: w, "its pinned icon in the title pill", timeout: 5)
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-sigmaos-extension-pinned")
+        }
+      }
+
       // The other browser's extensions from folders (its "Load unpacked"): the import lists one row for them, which opens
       // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every workspace), a folder gone
       // since says why, Remove takes it out; the Extensions manager has a row back to the page.

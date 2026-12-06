@@ -134,8 +134,9 @@ final class AgentPermissions {
   static let lateOnceLasts: TimeInterval = 600
 
   @ObservationIgnored let store: AgentGrantStore
-  /// Off in dev copies and test runs (`AppDelegate.startCommandLineControl`), so the suites' `dew` runs aren't asked about;
-  /// `--agent-permissions=ask` turns it on there, and the permission E2E sets it for its tests. Always on in the real app.
+  /// Off only in a test run set up to let agents in (`LaunchOptions.letsAgentsInUnasked`), so the suites' `dew` runs aren't
+  /// asked about; `--agent-permissions=ask` turns it on there, and the permission E2E sets it for its tests. On in every
+  /// other Dew, whatever its bundle id.
   @ObservationIgnored var asks: Bool
   /// Shows a question (the main window's question layer, or its thread's chat in Agents: `AgentAsk.threadID`) and takes
   /// it away (its `ending` set by then, for the thread's history).
@@ -238,7 +239,7 @@ final class AgentPermissions {
   /// closed with no question (Dew Agent's own read after a step, `DewAgentAutomaticRead`).
   func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
               thread: UUID? = nil, asksPerson: Bool = true, notice: (String) -> Void) async -> Outcome {
-    // Off (dev copies, test runs): a password manager's pages still ask.
+    // Off (a test run that lets agents in): a password manager's pages still ask.
     guard asks || AgentSite.isPasswordManager(site) else { return .allowed }
     switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed

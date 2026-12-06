@@ -4,7 +4,7 @@ import Foundation
 /// agents' past threads, and `dew://agents/live`, the agents at work. They're opened by Dew, never loaded, and a page
 /// can't open one.
 public enum NativePages {
-  /// `dew://agents…` (or SigmaOS's `sigma://`): the agents' `DewPage`.
+  /// `dew://agents…`: the agents' `DewPage`.
   public nonisolated static func isNative(_ url: URL?) -> Bool {
     guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return false }
     return host == "agents"

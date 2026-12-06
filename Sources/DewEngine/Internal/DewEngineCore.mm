@@ -1656,6 +1656,8 @@ void DewActivateApp(void) {
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
+  // Before any extension can attach chrome.debugger: every session is told from the start (patch 0075).
+  DewInstallExtensionDebuggerHandler(engine);
   // Start loading the open account's Chromium profile right after CefInitialize so its async IO overlaps with
   // AppDelegate and MainWindowController setup instead of waiting until the first tab is created.
   if (engine->_accountProfile) {
@@ -2470,6 +2472,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return dew::DevToolsOwnWindowSupported();
 }
 
++ (BOOL)autoplaySitePolicySupported {
+  return dew::AutoplaySitePolicyExported();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
@@ -3272,7 +3278,7 @@ static BOOL UserScriptsEqual(NSArray<DewUserScript*>* a, NSArray<DewUserScript*>
   for (NSUInteger i = 0; i < a.count; ++i) {
     DewUserScript* x = a[i];
     DewUserScript* y = b[i];
-    if (x.atDocumentStart != y.atDocumentStart || x.allFrames != y.allFrames ||
+    if (x.atDocumentStart != y.atDocumentStart || x.allFrames != y.allFrames || x.matchAboutBlank != y.matchAboutBlank ||
         ![(x.name ?: @"") isEqualToString:(y.name ?: @"")] ||
         ![(x.source ?: @"") isEqualToString:(y.source ?: @"")] ||
         ![(x.preludeName ?: @"") isEqualToString:(y.preludeName ?: @"")] ||
@@ -3399,6 +3405,7 @@ static NSString* const kWebStoreLabelScript =
     d->SetString("source", dew::ToStd(s.source));
     d->SetBool("start", s.atDocumentStart);
     d->SetBool("allFrames", s.allFrames);
+    d->SetBool("matchAboutBlank", s.matchAboutBlank);
     if (s.preludeName.length > 0 && s.preludeSource) {
       d->SetString("prelude", dew::ToStd(s.preludeName));
       NSString* sent = preludesSent[s.preludeName];
@@ -4575,6 +4582,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"autoplaySitePolicy" : @(dew::AutoplaySitePolicyExported()),
     @"devToolsDock" : @(dew::DevToolsDockEnabled()),
     @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),

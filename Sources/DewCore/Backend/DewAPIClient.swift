@@ -56,12 +56,6 @@ public struct DewAPIClient: Sendable {
     return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/apple", body: Body(idToken: idToken, nonce: nonce, name: name))))
   }
 
-  /// `POST /v1/auth/google {idToken, nonce}`: a Google ID token the app got itself.
-  public func signInWithGoogle(idToken: String, nonce: String) async throws -> SignIn {
-    struct Body: Encodable { let idToken: String; let nonce: String }
-    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/google", body: Body(idToken: idToken, nonce: nonce))))
-  }
-
   /// `POST /v1/auth/google/code {code, codeVerifier, nonce}`: Google's code, which the server exchanges with its own
   /// client (`GoogleSignIn`).
   public func signInWithGoogle(_ grant: GoogleSignIn.Grant) async throws -> SignIn {
@@ -80,6 +74,12 @@ public struct DewAPIClient: Sendable {
   /// `GET /v1/me`: the check-in (account, cloud session head, today's Dew Agent use).
   public func me(token: String) async throws -> DewCheckIn {
     try Self.decode(DewCheckIn.self, try await send(request("GET", "/v1/me", token: token)))
+  }
+
+  /// `GET /v1/app` → the oldest build the server answers (`minBuild`), or nil when it answers every build. Public: no token.
+  public func minimumBuild() async throws -> Int? {
+    struct Response: Decodable { let minBuild: Int? }
+    return try Self.decode(Response.self, try await send(request("GET", "/v1/app"))).minBuild
   }
 
   /// `PATCH /v1/me {name?, pictureUrl?}`.
@@ -108,9 +108,31 @@ public struct DewAPIClient: Sendable {
 
   // MARK: Plumbing
 
+  /// What every request says it is (`X-Dew-Client`): `mac/<CFBundleVersion>` from a published Mac build, `mac/dev` from
+  /// a local build or test run, `ios/<CFBundleVersion>` from the iOS app. The server refuses a Mac below its minimum build with
+  /// 426 `app_update_required` (`.appUpdateRequired`; server `lib/minBuild.ts`).
+  public static let clientHeader = "X-Dew-Client"
+  public static let client = clientName(info: Bundle.main.infoDictionary)
+
+  static func clientName(info: [String: Any]?) -> String {
+    let text = { (key: String) -> String? in
+      guard let value = (info?[key] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty, !value.hasPrefix("$(") else { return nil }
+      return value
+    }
+    let build = text("CFBundleVersion").flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+#if os(iOS)
+    return "ios/" + (build.map(String.init) ?? "dev")
+#else
+    // Published builds carry an update feed (`AppVersion.isPublished`); their build is the publisher's counter.
+    guard text("SUFeedURL") != nil, let build else { return "mac/dev" }
+    return "mac/\(build)"
+#endif
+  }
+
   public func request(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) -> URLRequest {
     var r = URLRequest(url: config.api(path))
     r.httpMethod = method
+    r.setValue(Self.client, forHTTPHeaderField: Self.clientHeader)
     if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     if body != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
     r.httpBody = body
@@ -145,20 +167,37 @@ public struct DewAPIClient: Sendable {
   }
 }
 
+/// A request was refused because this build is below the server's minimum (426 with `X-Dew-Min-Build`): posted with
+/// `minBuild` (Int) in `userInfo`, from any thread, whichever feature sent it (`MinimumBuildGate` listens).
+public enum DewMinimumBuildRefusal {
+  public static let notification = Notification.Name("DewMinimumBuildRefusal")
+  public static let header = "X-Dew-Min-Build"
+
+  static func note(_ response: HTTPURLResponse) {
+    guard response.statusCode == 426, let text = response.value(forHTTPHeaderField: header), let minBuild = Int(text) else { return }
+    NotificationCenter.default.post(name: notification, object: nil, userInfo: ["minBuild": minBuild])
+  }
+}
+
 /// The client's transport: every request passes `admit` first. One to a model (`AIModelRequestRecognizer`) must name a
-/// feature that's on, checked again here: the switch may have turned off since the request was made.
+/// feature that's on, checked again here: the switch may have turned off since the request was made. Every answer that
+/// says the build is too old is noted (`DewMinimumBuildRefusal`), streamed ones included.
 struct AIGatedTransport: DewHTTPTransport {
   let base: any DewHTTPTransport
   let gate: AIGate
 
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     try admit(request)
-    return try await base.send(request)
+    let answer = try await base.send(request)
+    DewMinimumBuildRefusal.note(answer.1)
+    return answer
   }
 
   func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {
     try admit(request)
-    return try await base.lines(request)
+    let answer = try await base.lines(request)
+    DewMinimumBuildRefusal.note(answer.0)
+    return answer
   }
 
   func admit(_ request: URLRequest) throws {

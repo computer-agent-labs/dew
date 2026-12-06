@@ -130,8 +130,20 @@ public enum SitePermissionKind: String, CaseIterable, Sendable {
     }
   }
 
-  /// Options offered in the picker.
+  /// Options offered in a site's picker.
   public var options: [PagePreference.Permission] { self == .autoPlay ? [.always, .deny, .denyWithSound] : [.always, .ask, .deny] }
+
+  /// Options offered in the default row's picker: camera and microphone can't be allowed for every site (Chrome has no
+  /// "allow" default for them; the engine turns one into Ask), so the default row offers Ask and Never only.
+  public var defaultRowOptions: [PagePreference.Permission] { asksAtMostByDefault ? [.ask, .deny] : options }
+
+  /// Camera and microphone: the default row's "Allow" acts as "Ask me first".
+  public var asksAtMostByDefault: Bool { self == .camera || self == .microphone }
+
+  /// The default row's value as it acts: a stored "Allow" for camera or microphone (an older build offered it) is Ask.
+  public func defaultRowValue(_ value: PagePreference.Permission?) -> PagePreference.Permission? {
+    asksAtMostByDefault && value == .always ? .ask : value
+  }
 
   public var contentSetting: ContentSettingKind {
     switch self {
@@ -154,17 +166,18 @@ public extension PagePreference.Permission {
     }
   }
 
-  /// Chrome content-setting value (Chrome has no "silent only" autoplay: it blocks).
+  /// Chrome content-setting value. Auto-Play's "Silent only" is ASK, which Chromium patch 0073 reads as muted autoplay
+  /// only (an engine without it gets BLOCK, `CEFBrowserEngine.coreContentSetting`).
   var contentSettingValue: ContentSettingValue {
     switch self {
     case .always: return .allow
-    case .deny, .denyWithSound: return .block
-    case .ask: return .ask
+    case .deny: return .block
+    case .ask, .denyWithSound: return .ask
     }
   }
 }
 
-/// "Load page as" presets (nil = Dew, the engine's own user agent).
+/// "User agent" presets (nil = Dew, the engine's own user agent).
 public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
 
@@ -177,8 +190,16 @@ public enum SiteUserAgent {
     return Int(engineVersion[range].dropFirst("Chromium ".count).dropLast())
   }
 
+  /// Mobile is Chrome on an Android phone: this model and Android version in its client hints (the user agent string
+  /// itself is Chrome's reduced "Linux; Android 10; K", as on every Android phone). A current Google phone on a current
+  /// Android, so sites send their ordinary mobile pages, not ones for an old or unusual device.
+  public static let mobileModel = "Pixel 9"
+  public static let mobileAndroidVersion = "16.0.0"
+  /// `navigator.platform` of Chrome on an Android phone, as Chrome reports it there with its reduced user agent.
+  public static let mobilePlatform = "Linux armv81"
+
   /// The presets' user-agent strings with this build's versions: Safari's from the installed Safari (fallback 17.2),
-  /// Chrome / Edge at this Chromium's major version.
+  /// Chrome / Edge / Mobile (Chrome on Android) at this Chromium's major version.
   public static func value(for title: String?, chromeMajorVersion: Int = fallbackChromeMajorVersion,
                            safariVersion: String = installedSafariVersion) -> String? {
     switch title {
@@ -189,10 +210,68 @@ public enum SiteUserAgent {
     case "Chrome":
       return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Safari/537.36"
     case "Mobile":
-      return "Mozilla/5.0 (iPhone; CPU iPhone OS 16_1_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Mobile/15E148 Safari/604.1"
+      return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Mobile Safari/537.36"
     default:
       return nil
     }
+  }
+
+  /// The Chromium version in the engine's `versionDescription` ("Chromium 158.0.8127.18 (CEF …)" → "158.0.8127.18").
+  public static func chromiumFullVersion(in engineVersion: String) -> String? {
+    guard let range = engineVersion.range(of: #"Chromium \d+\.\d+\.\d+\.\d+"#, options: .regularExpression) else { return nil }
+    return String(engineVersion[range].dropFirst("Chromium ".count))
+  }
+
+  /// The UA client hints a real Chrome / Edge on this Mac, or Chrome on an Android phone (Mobile), sends at this Chromium
+  /// version; nil for Safari, which sends none. Full versions are the latest real builds of the engine's major
+  /// (`SiteUserAgentVersions`): Chrome's (for Mac, or for Android) for "Chromium", "Google Chrome" and the full version,
+  /// as Chrome reports one build for both; Edge's own for "Microsoft Edge" and the full version beside the engine's
+  /// Chromium build for "Chromium", as Edge does. A major the table lacks reports the engine's build.
+  public static func metadata(for title: String?, chromiumFullVersion: String,
+                              host: UserAgentHost = .current) -> UserAgentMetadata? {
+    let major = Int(chromiumFullVersion.split(separator: ".").first ?? "") ?? fallbackChromeMajorVersion
+    let brand: String, chromium: String, product: String
+    switch title {
+    case "Chrome":
+      brand = "Google Chrome"
+      chromium = SiteUserAgentVersions.chromeMac(major: major) ?? chromiumFullVersion
+      product = chromium
+    case "Mobile":
+      brand = "Google Chrome"
+      chromium = SiteUserAgentVersions.chromeAndroid(major: major) ?? chromiumFullVersion
+      product = chromium
+    case "Edge":
+      brand = "Microsoft Edge"
+      chromium = chromiumFullVersion
+      product = SiteUserAgentVersions.edgeMac(major: major) ?? chromiumFullVersion
+    default:
+      return nil
+    }
+    let brands = UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: "\(major)", fullVersions: false)
+    let fullVersionList = UserAgentMetadata.chromiumBrands(major: major, brand: brand, version: chromium, brandVersion: product,
+                                                           fullVersions: true)
+    if title == "Mobile" {
+      // Chrome on an Android phone: mobile, Android's version and the phone's model; no architecture or bitness (Chrome
+      // reports neither on a phone).
+      return UserAgentMetadata(brands: brands, fullVersionList: fullVersionList, fullVersion: product, platform: "Android",
+                               platformVersion: mobileAndroidVersion, architecture: "", model: mobileModel, mobile: true, bitness: "",
+                               wow64: false, formFactors: ["Mobile"])
+    }
+    return UserAgentMetadata(
+      brands: brands, fullVersionList: fullVersionList,
+      fullVersion: product, platform: "macOS", platformVersion: host.macOSVersion, architecture: host.architecture,
+      model: "", mobile: false, bitness: "64", wow64: false, formFactors: ["Desktop"])
+  }
+
+  /// A preset's user agent with its client hints (nil = Dew's own), at the engine's Chromium version
+  /// (`fallbackChromeMajorVersion` when the engine doesn't say).
+  public static func override(for title: String?, engineVersion: String, host: UserAgentHost = .current,
+                              safariVersion: String = installedSafariVersion) -> UserAgentOverride? {
+    let major = chromeMajorVersion(in: engineVersion) ?? fallbackChromeMajorVersion
+    guard let agent = value(for: title, chromeMajorVersion: major, safariVersion: safariVersion) else { return nil }
+    let full = chromiumFullVersion(in: engineVersion) ?? "\(major).0.0.0"
+    return UserAgentOverride(userAgent: agent, metadata: metadata(for: title, chromiumFullVersion: full, host: host),
+                             platform: title == "Mobile" ? mobilePlatform : nil)
   }
 
   public static let installedSafariVersion: String =
@@ -226,18 +305,25 @@ public enum SitePreferenceRules {
   }
 
   /// Every field inherits or equals the reference (the default row for sites, the base
-  /// defaults for the default row). A site row's "Open in mini-window" isn't counted: nothing shows or reads it (a
-  /// SigmaOS import or an older build may have left one).
+  /// defaults for the default row). The default row is compared, and read as a site's reference, as it shows and
+  /// acts: its camera / microphone "Allow" as Ask, and without `openInWorkspace` (Waypoints' "Other links open in") and
+  /// `popOutSetting` (the link preview mode's mirror), which are Pages & Links settings kept on that row, not website
+  /// settings. A site row's "Open in mini-window" isn't counted either: nothing shows or reads it (a SigmaOS import or an
+  /// older build may have left one).
   @MainActor
   public static func matchesDefault(_ preference: PagePreference, defaultPreference: PagePreference) -> Bool {
-    let reference = preference.isDefault ? PagePreference.makeBaseDefault() : defaultPreference
+    let isDefault = preference.isDefault
+    let reference = isDefault ? PagePreference.makeBaseDefault() : defaultPreference
     func same<T: Equatable>(_ value: T?, _ ref: T?) -> Bool { value == nil || value == ref }
-    return SitePermissionKind.allCases.allSatisfy { same(permission($0, of: preference), permission($0, of: reference)) }
+    func value(_ kind: SitePermissionKind) -> PagePreference.Permission? {
+      isDefault ? kind.defaultRowValue(permission(kind, of: preference)) : permission(kind, of: preference)
+    }
+    // A site inheriting the default row's camera / microphone "Allow" gets the Ask it acts as.
+    return SitePermissionKind.allCases.allSatisfy { same(value($0), $0.defaultRowValue(permission($0, of: reference))) }
       && same(preference.adBlockSetting, reference.adBlockSetting)
       && same(preference.zoomFactor, reference.zoomFactor)
       && (preference.userAgent == nil || preference.userAgent == reference.userAgent)
-      && (!preference.isDefault || same(preference.popOutSetting, reference.popOutSetting))
-      && same(preference.openInWorkspace, reference.openInWorkspace)
+      && (isDefault || same(preference.openInWorkspace, reference.openInWorkspace))
   }
 
   /// The origins a site row's content settings go to: its host with and without "www." (`PagePreference.normalizedHost`)
@@ -323,11 +409,21 @@ public final class SitePreferenceEditor {
 
   public func permission(_ kind: SitePermissionKind) -> PagePreference.Permission {
     _ = revision
+    if isDefaultRow { return kind.defaultRowValue(rowPermission(kind)) ?? .ask }
     return answeredPermission(kind) ?? rowPermission(kind)
   }
 
+  /// What this row's picker offers (`SitePermissionKind.defaultRowOptions` on the default row).
+  public func options(_ kind: SitePermissionKind) -> [PagePreference.Permission] {
+    isDefaultRow ? kind.defaultRowOptions : kind.options
+  }
+
   private func rowPermission(_ kind: SitePermissionKind) -> PagePreference.Permission {
-    SitePreferenceRules.permission(kind, of: preference) ?? SitePreferenceRules.permission(kind, of: defaultPreference)
+    // What a site inherits from the default row is what that row acts as (its camera / microphone "Allow" is Ask). A site
+    // with no row of its own edits the default row's object until its first change (`init`): read as the default too.
+    let own = SitePreferenceRules.permission(kind, of: preference)
+    return (preference.isDefault ? kind.defaultRowValue(own) : own)
+      ?? kind.defaultRowValue(SitePreferenceRules.permission(kind, of: defaultPreference))
       ?? SitePreferenceRules.permission(kind, of: .makeBaseDefault()) ?? .ask
   }
 
@@ -450,12 +546,20 @@ public final class SitePreferenceEditor {
     let reference = isDefaultRow ? PagePreference.makeBaseDefault() : defaultPreference
     let target = host.map { store.row(forEditing: preference, host: $0) } ?? preference
     preference = target
-    for kind in SitePermissionKind.allCases { SitePreferenceRules.setPermission(kind, SitePreferenceRules.permission(kind, of: reference), on: target) }
+    for kind in SitePermissionKind.allCases {
+      // A site takes the default as it acts: a camera / microphone "Allow" an older build stored there is the Ask it
+      // acts as, never a real Allow for the site (the default row's own Reset goes to the base defaults).
+      let value = SitePreferenceRules.permission(kind, of: reference)
+      SitePreferenceRules.setPermission(kind, isDefaultRow ? value : kind.defaultRowValue(value), on: target)
+    }
     target.adBlockSetting = reference.adBlockSetting
     target.zoomFactor = reference.zoomFactor
     target.userAgent = reference.userAgent
-    target.popOutSetting = reference.popOutSetting
-    target.openInWorkspace = reference.openInWorkspace
+    // The default row keeps where links from other apps open and the link preview mode's mirror (Pages & Links').
+    if !isDefaultRow {
+      target.popOutSetting = reference.popOutSetting
+      target.openInWorkspace = reference.openInWorkspace
+    }
     finishEdit(setting: Set(ContentSettingKind.allCases))  // prompts' camera / microphone answers too
     if thirdPartyCookiesAllowed { setThirdPartyCookiesAllowed(false) }  // the site's own allow (Chromium's, not the row's)
   }

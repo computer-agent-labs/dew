@@ -538,7 +538,7 @@ public enum DewSettings {
 
   /// The Settings window's rows with no setting here, so neither Dew Agent nor `dew settings` can change them, and why, by
   /// their anchor in Settings' search (`SettingsSearch.entries`). A row added to Settings is a setting here or on this
-  /// list (a unit test checks it): Dew Agent must not miss a switch because nobody added it.
+  /// list (`DewAgentHelpTests`): Dew Agent must not miss a switch because nobody added it.
   public static let notInCatalogue: [String: String] = [
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
@@ -563,6 +563,7 @@ public enum DewSettings {
     "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
     "preferences.find.dew-command": "what other agents may do in Dew is the person's",
     "preferences.find.mcp-server": "what other agents may do in Dew is the person's",
+    "preferences.find.full-access": "what other agents may do in Dew is the person's",
     "preferences.find.agent-access": "what other agents may do in Dew is the person's",
     // Hindsight keeps what the person read: privacy.
     "preferences.find.hindsight": "Hindsight keeps what the person read: the person's",
@@ -571,6 +572,7 @@ public enum DewSettings {
     "preferences.find.hindsight-skips": "Hindsight keeps what the person read: the person's",
     // Passwords and the account.
     "preferences.find.password-manager": "passwords are the person's",
+    "preferences.find.fill-cards-addresses": "cards and addresses are the person's, as passwords are",
     "preferences.find.sign-in": "the account is the person's",
     "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",

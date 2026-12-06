@@ -44,6 +44,16 @@ enum LegacyTabMapping {
     case unresolvable
   }
 
+  /// Result of looking at an address for SigmaOS's own pages (`sigma://`).
+  enum SigmaOSPage: Equatable {
+    /// Not a `sigma://` address; use it as is.
+    case notSigmaOS
+    /// SigmaOS's New Page (`sigma://newpage…`, any query): Dew's is `dew://newpage`.
+    case newPage
+    /// Any other `sigma://` address: Dew has no such page.
+    case unknown
+  }
+
   /// Maps the `ZTAB` rows of one workspace (in `Workspace.tabs` order, i.e. `Z_FOK_WORKSPACE`)
   /// into imported tabs. Rules:
   /// 1. Fresh New Pages (`sigma://newpage…` without `reportData`) are skipped
@@ -51,6 +61,9 @@ enum LegacyTabMapping {
   ///    SigmaOS (`BrowserTab.parent`).
   /// 2. `sigmaos-history://…?urls=…&current=N` becomes `urls[N]` (the page it was showing); the
   ///    per-entry form `?url=…` becomes that URL. A wrapper with no URL is skipped.
+  /// 2a. A kept New Page becomes Dew's `dew://newpage` (its query goes), and any other `sigma://` page is skipped, its
+  ///    children moving up. The same goes for a locked address (another `sigma://` one is dropped). Only the import
+  ///    reads `sigma://`: everywhere else in Dew it's an address like any other.
   /// 3. Each tab is put in one of the lists (`LegacyTabList`). A snoozed tab is an ordinary one.
   /// 4. A parent link is kept only when the parent was imported, is in the same workspace and in the
   ///    same list; otherwise the child is detached. Cycles are broken.
@@ -80,11 +93,27 @@ enum LegacyTabMapping {
           continue
         }
       }
+      if let url = raw.url {
+        switch sigmaOSPage(url) {
+        case .notSigmaOS: break
+        case .newPage: raw.url = BrowserTab.newPageURLPrefix
+        case .unknown:
+          output.skippedUnresolvable += 1
+          continue
+        }
+      }
       if let pinnedURL = raw.pinnedURL {
         switch unwrapHistoryRestoreURL(pinnedURL) {
         case .notWrapped: break
         case .unwrapped(let target): raw.pinnedURL = target
         case .unresolvable: raw.pinnedURL = nil
+        }
+      }
+      if let pinnedURL = raw.pinnedURL {
+        switch sigmaOSPage(pinnedURL) {
+        case .notSigmaOS: break
+        case .newPage: raw.pinnedURL = BrowserTab.newPageURLPrefix
+        case .unknown: raw.pinnedURL = nil
         }
       }
       listByPK[raw.pk] = list(isShared: raw.isShared, displayInSideView: raw.displayInSideView)
@@ -176,7 +205,14 @@ enum LegacyTabMapping {
   /// `BrowserTab.isFreshNewPage`: a New Page that never received an AI report.
   static func isFreshNewPage(url: String?, hasReportData: Bool) -> Bool {
     guard let url else { return false }
-    return BrowserTab.isNewPageAddress(url) && !hasReportData
+    return sigmaOSPage(url) == .newPage && !hasReportData
+  }
+
+  /// Whether `string` is one of SigmaOS's own pages (`sigma://`; not `sigmaos://` or `sigmaos-history://`).
+  static func sigmaOSPage(_ string: String) -> SigmaOSPage {
+    let lower = string.lowercased()
+    guard lower.hasPrefix("sigma:") else { return .notSigmaOS }
+    return lower.hasPrefix("sigma://newpage") ? .newPage : .unknown
   }
 
   /// Unwraps a history-restore URL (`sigmaos-history://`, `history-restore.html`).

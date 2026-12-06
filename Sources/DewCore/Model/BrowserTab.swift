@@ -11,9 +11,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated let id: UUID
 
   // MARK: Persisted fields (each change is recorded in the change log → write-behind store)
-  /// A `sigma://` address (SigmaOS's internal pages, as a SigmaOS import or a SigmaOS Mac's records have them)
-  /// is kept as Dew's (`dew://`), and so is a Chromium page Dew shows as its own (`chrome://extensions`,
-  /// `EnginePages`).
+  /// A Chromium page Dew shows as its own (`chrome://extensions`, `EnginePages`) is kept as Dew's (`dew://`).
   public var url: URL? {
     didSet {
       if let url, Self.storedURL(url) != url { self.url = Self.storedURL(url) }
@@ -113,7 +111,6 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   @ObservationIgnored public private(set) var pinChanges = 0
   public var pinnedURL: URL? {
     didSet {
-      if pinnedURL?.scheme?.lowercased() == Self.sigmaOSPageScheme { pinnedURL = Self.internalURL(pinnedURL) }
       if oldValue != pinnedURL { touch() }
     }
   }
@@ -351,32 +348,20 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   /// Dew's own pages (a New Page), drawn natively: never loaded, never sent to the network.
   public nonisolated static let internalScheme = "dew"
-  /// SigmaOS's name for them: read as Dew's. Not `sigmaos://`, SigmaOS's link scheme.
-  public nonisolated static let sigmaOSPageScheme = "sigma"
   public nonisolated static let newPageURLPrefix = "dew://newpage"
   public nonisolated static let newPageURL = URL(string: "dew://newpage")!
 
-  /// Whether `url` is one of Dew's own pages (`dew://`, or SigmaOS's `sigma://`).
+  /// Whether `url` is one of Dew's own pages (`dew://`).
   public nonisolated static func isInternal(_ url: URL?) -> Bool {
-    guard let scheme = url?.scheme?.lowercased() else { return false }
-    return scheme == internalScheme || scheme == sigmaOSPageScheme
+    url?.scheme?.lowercased() == internalScheme
   }
 
-  /// `url` with SigmaOS's `sigma://` as Dew's `dew://` (anything else as it is).
-  public nonisolated static func internalURL(_ url: URL?) -> URL? {
-    guard let url, url.scheme?.lowercased() == sigmaOSPageScheme else { return url }
-    let string = url.absoluteString
-    return URL(string: internalScheme + string.dropFirst(sigmaOSPageScheme.count)) ?? url
-  }
+  /// A page's address as Dew keeps it: `chrome://extensions…` as `dew://extensions…` (`EnginePages`).
+  public nonisolated static func storedURL(_ url: URL?) -> URL? { EnginePages.appURL(url) }
 
-  /// A page's address as Dew keeps it: SigmaOS's `sigma://` as `dew://`, and `chrome://extensions…` as
-  /// `dew://extensions…` (`EnginePages`).
-  public nonisolated static func storedURL(_ url: URL?) -> URL? { EnginePages.appURL(internalURL(url)) }
-
-  /// Whether an address is a New Page's (`dew://newpage…`, or SigmaOS's `sigma://newpage…`).
+  /// Whether an address is a New Page's (`dew://newpage…`).
   public nonisolated static func isNewPageAddress(_ string: String) -> Bool {
-    let lower = string.lowercased()
-    return lower.hasPrefix(newPageURLPrefix) || lower.hasPrefix(sigmaOSPageScheme + "://newpage")
+    string.lowercased().hasPrefix(newPageURLPrefix)
   }
 
   // MARK: Internal (used by Workspace)

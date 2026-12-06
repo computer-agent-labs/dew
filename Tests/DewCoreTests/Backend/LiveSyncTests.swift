@@ -321,6 +321,28 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertEqual(LiveSyncRecords.all(sources)[key]?["workspace"], .string(quick.id.uuidString))
   }
 
+  /// Another Mac's switches and notification setting are named in the summary: the app re-applies what Chromium holds
+  /// (third-party cookies, sign-in prompts, the notifications default) without a relaunch.
+  func testAnotherMacsSwitchesAndNotificationSettingAreNamedInTheSummary() throws {
+    let library = BrowserLibrary()
+    let preferences = Preferences(defaults: UserDefaults(suiteName: "live-switches-\(UUID())")!)
+    preferences.allowThirdPartyCookies = false
+    preferences.allowSignInPrompts = true
+    preferences.notificationSetting = .all
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: library, preferences: preferences))
+    let key = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
+    let (_, summary) = applier.apply(LiveApplyPlan(upserts: [key: [
+      AppPreference.allowThirdPartyCookies.rawValue: .bool(true),
+      AppPreference.allowSignInPrompts.rawValue: .bool(true),
+      "notifications": .string(WebNotificationSetting.none.rawValue),
+    ]]))
+    XCTAssertTrue(preferences.allowThirdPartyCookies)
+    XCTAssertEqual(summary.changedSwitches, [.allowThirdPartyCookies], "only what changed")
+    XCTAssertTrue(summary.notificationSettingChanged)
+    let (_, again) = applier.apply(LiveApplyPlan(upserts: [key: ["notifications": .string(WebNotificationSetting.none.rawValue)]]))
+    XCTAssertFalse(again.notificationSettingChanged, "the same value again changes nothing")
+  }
+
   func testRecordsNamingTheLegacyWorkspaceCannotChangeJunkDrawerPagesOrFolders() throws {
     let library = BrowserLibrary()
     let quick = library.ensureQuick()
@@ -759,6 +781,32 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.preferences.shareUsageStats)
     XCTAssertFalse(a.preferences.shareUsageStats, "A's sharing isn't turned back on")
     XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  /// "Let agents control Dew" is turned on on each Mac by the person: another Mac's on doesn't turn it on here (a record
+  /// the sync ledger could replay forged), but its off still turns it off.
+  func testLetAgentsControlDewTakesOnlyAnOffFromSync() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.allowCommandLineControl = true
+    try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
+    try await exchange()
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "another Mac's on doesn't turn it on here")
+    XCTAssertTrue(a.preferences.allowCommandLineControl, "and A keeps its own")
+    // B's next change to another setting doesn't send its own "off" back over A's "on".
+    b.preferences.showLinksOnHover.toggle()
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    try await exchange()
+    XCTAssertTrue(a.preferences.allowCommandLineControl, "A's switch stays on after B's later change")
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "and B's stays off")
+    XCTAssertFalse(b.live.state.hasPending, "nothing left to send on B")
+    b.preferences.allowCommandLineControl = true
+    a.preferences.allowCommandLineControl = false
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    XCTAssertFalse(b.preferences.allowCommandLineControl, "another Mac's off turns it off here")
+    XCTAssertTrue(LiveSyncRecords.appliesFromSync(.showLinksOnHover, true), "other switches take an on")
   }
 
   func testANewerBuildsButtonsGoThroughThisBuildUntouched() async throws {

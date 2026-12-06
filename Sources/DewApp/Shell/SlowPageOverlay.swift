@@ -58,6 +58,19 @@ final class SlowPageOverlay: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Light or dark changed (or it moved into the window): the cover's colour and the icon's ink follow, as they do on a
+  /// refresh; the buttons redraw themselves (`PromptCard.ActionButton`). Read once, a look switched while it showed kept
+  /// the old cover and icon.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if live.slowPageKeepsAreaEmpty { layer?.backgroundColor = app.palette.titleBar.cgColor(in: effectiveAppearance) }
+    let phase = live.slowPagePhase
+    if phase.record != nil {
+      icon.update(stopped: phase.isStoppedPhase, dark: ColorMath.isDark(effectiveAppearance),
+                  animates: app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+  }
+
   /// Not taking clicks where there's nothing (the page under it gets them).
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard live.slowPageKeepsAreaEmpty else { return nil }
@@ -118,7 +131,7 @@ final class SlowPageOverlay: NSView {
                                                      attributes: [.font: DewType.font(20, weight: .semibold), .kern: -0.2])
     box.addSubview(title)
     let url = record.url
-    let again = PromptCard.ActionButton(app: app, spec: .init(title: SlowPage.tryAgainTitle, role: .mainAction, testID: "slowPage.tryAgain",
+    let again = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: SlowPage.tryAgainTitle, role: .mainAction, testID: "slowPage.tryAgain",
                                                                     shortcutEnabled: false) { [weak self] in
       guard let self else { return }
       Self.tryAgain(self.tab, url: url, app: self.app)
@@ -128,7 +141,7 @@ final class SlowPageOverlay: NSView {
     tryAgain = again
     stop = nil
     if !stopped {
-      let s = PromptCard.ActionButton(app: app, spec: .init(title: SlowPage.stopTitle, role: .cancelAction, testID: "slowPage.stop",
+      let s = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: SlowPage.stopTitle, role: .cancelAction, testID: "slowPage.stop",
                                                                   shortcutEnabled: false) { [weak self] in
         guard let self else { return }
         self.app.runtime.stop(self.tab)

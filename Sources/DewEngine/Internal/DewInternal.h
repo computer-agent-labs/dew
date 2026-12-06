@@ -46,7 +46,7 @@
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
-#define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+#define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, ok, json]: CDP-free PageLanguageSample for the translator's offer
 #define DEW_MSG_INSTALL_FIELD_SCRIPT "dew.installFieldScript"  // browser → main frame [query, name, preludeName, preludeSource, source]; frame → browser [query]: install field script via helper so native rebind handles stay helper-owned
 #define DEW_MSG_PASSWORD_STREAM "dew.pwStream"      // browser → main frame [query]; frame → browser [query, ok(bool), streamToken]: probe renderer-owned stream nonce for unreported-form Dew Agent fills
 #define DEW_MSG_PASSWORD_DISPATCH "dew.pwDispatch"  // browser → target frame [query, payloadJSON, token, frameOrigin, pageOrigin, docNonce, deadlineNs]; frame → browser [query, ok(bool), resultJSON]: private exact-frame password dispatch (no window.postMessage relay)
@@ -229,6 +229,9 @@ bool EngineIsShuttingDown();
 // Chromium patch 0042 (docs/engine-cef-patches/0042-block-hidden-autoplay.patch): blocks hidden background
 // tabs from autoplaying media/AudioContext while leaving visible foreground autoplay untouched.
 bool BlockHiddenAutoplayExported();
+// Chromium patch 0073 (docs/engine-cef-patches/0073-autoplay-site-policy.patch): the AUTOPLAY content setting
+// works: BLOCK nothing autoplays, ASK only muted media ("Silent only"), until the person interacts with the page.
+bool AutoplaySitePolicyExported();
 // Chromium patch 0057 (docs/engine-cef-patches/0057-devtools-dock-in-page.patch): DevTools may dock in the
 // inspected page's own window, as in Chrome (its ⋮ Dock side menu shows). Turned on once after CefInitialize; false with
 // an engine without it (DevTools keeps its own window) or `DEW_ENGINE_NO_DEVTOOLS_DOCK`.
@@ -850,7 +853,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
                               isRedirect:(BOOL)redirect
                               transition:(NSString*)transition
                                   method:(NSString*)method
-                                 hasBody:(BOOL)hasBody;
+                                 hasBody:(BOOL)hasBody
+                             backForward:(BOOL)backForward;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 // Patch 0053: a screen share this page runs started, switched (`running`) or ended.
 - (void)onScreenShare:(uint64_t)share
@@ -906,6 +910,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Registers Dew's handler for Chrome's extension confirmations when the engine has patch 0032, and counts Chrome's
 /// Views windows that could be a dialog (self-tests) (DewExtensionPrompts.mm). Called once, right after CefInitialize.
 void DewInstallExtensionPromptHandler(DewEngineCore* engine);
+
+/// Registers Dew's handler for extensions' chrome.debugger sessions when the engine has patch 0075
+/// (DewExtensionDebuggers.mm). Called once, right after CefInitialize.
+void DewInstallExtensionDebuggerHandler(DewEngineCore* engine);
 
 /// A confirmation Chromium asks Dew instead of making its dialog (patch 0032, DewExtensionPrompts.mm): an install
 /// ("install", or "external", "repair", "other"), a re-enable with new permissions ("reenable"), an extension's

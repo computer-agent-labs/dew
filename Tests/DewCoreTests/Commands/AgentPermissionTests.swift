@@ -60,6 +60,128 @@ final class AgentPermissionTests: XCTestCase {
 
   // MARK: The parent walk
 
+  /// What Full access holds from an agent, off and on, and the two switches no `dew` changes, whoever runs it.
+  func testFullAccessHoldsOnlyItsSetFromAgentsAndTheSwitchesAreNeverFromDew() {
+    for held in OutsideAgentAccess.Held.allCases {
+      for (fromAgent, fullAccess, refused) in [(true, false, true), (true, true, false), (false, false, false), (false, true, false)] {
+        let refusal = OutsideAgentAccess.refusal(held, fromAgent: fromAgent, fullAccess: fullAccess)
+        XCTAssertEqual(refusal != nil, refused, "\(held), from an agent: \(fromAgent), Full access: \(fullAccess)")
+        if let refusal { XCTAssertTrue(refusal.contains("Full access") && refusal.contains("tell the person"), refusal) }
+      }
+    }
+    for key in ["command-line", "full-access", "Command-Line"] { XCTAssertNotNil(OutsideAgentAccess.settingRefusal(key), key) }
+    for key in ["ai", "theme", "continue-agents"] { XCTAssertNil(OutsideAgentAccess.settingRefusal(key), key) }
+    XCTAssertNil(DewSettings.setting("full-access"), "dew settings doesn't list Full access")
+    // `run` and `press` of what changes a setting wait for Full access; the rest doesn't.
+    for id: CommandID in [.toggleQuitProtection, .toggleThirdPartyCookies, .setDefaultBrowser, .turnOffAllTweaks] {
+      XCTAssertTrue(OutsideAgentAccess.isSettingCommand(id), id.rawValue)
+    }
+    for id: CommandID in [.renameMainPage, .moveMainPage] {
+      XCTAssertFalse(OutsideAgentAccess.isSettingCommand(id), id.rawValue)
+    }
+    // The person's account, passwords and clipboard: refused to an outside agent whatever Full access says, and to
+    // AppleScript's `run command` (`isPersonOnly`).
+    for id in DewAgentPolicy.refusedToOutsideAgents {
+      XCTAssertTrue(DewAgentPolicy.isPersonOnly(id), id.rawValue)
+      XCTAssertFalse(OutsideAgentAccess.isSettingCommand(id), "\(id.rawValue): not opened by Full access")
+    }
+    XCTAssertTrue(DewAgentPolicy.refusedToOutsideAgents.isSuperset(of: [.logOut, .signIn, .viewDewPasswords, .recoveryCode, .pasteAndMatchStyle]))
+  }
+
+  /// Files on the Mac are an outside agent's own business: `file://` pages are never read through `dew`, whatever an old
+  /// answer said. `dew mcp` opens only pages Dew shows itself, never another app's link. Every import is the person's.
+  /// A command an outside agent's input reaches any way (the command bar's Return, a shortcut, a menu) is held as `dew run`
+  /// is: the person's account, passwords, clipboard and imports always, a setting's command while Full access is off.
+  /// Dew Agent's input and the person's own aren't.
+  func testCommandsAnOutsideAgentsInputReachesAreHeldAsDewRunIs() async throws {
+    for fullAccess in [false, true] {
+      for id: CommandID in [.signIn, .logOut, .viewDewPasswords, .pasteAndMatchStyle, .importExtensions, .openUnpackedExtensions] {
+        XCTAssertNotNil(OutsideAgentAccess.commandRefusal(id, fullAccess: fullAccess), "\(id.rawValue), Full access \(fullAccess)")
+      }
+      XCTAssertNil(OutsideAgentAccess.commandRefusal(.newPage, fullAccess: fullAccess))
+    }
+    XCTAssertNotNil(OutsideAgentAccess.commandRefusal(.toggleNudges, fullAccess: false), "a setting's command waits for Full access")
+    XCTAssertNil(OutsideAgentAccess.commandRefusal(.toggleNudges, fullAccess: true))
+
+    XCTAssertFalse(AgentInput.outsideAgentActive, "no agent input")
+    let outside = await AgentInput.during(outsideAgent: true) { AgentInput.outsideAgentActive }
+    XCTAssertTrue(outside, "an outside agent's input")
+    let dewAgents = await AgentInput.during(outsideAgent: false) { AgentInput.outsideAgentActive }
+    XCTAssertFalse(dewAgents, "Dew Agent's input")
+
+    // The switches' tab: AI, or in a build without AI the tab that hosts them and Hindsight's group (Advanced), which then
+    // takes no clicks or keys from dew and no window screenshot.
+    XCTAssertTrue(OutsideAgentAccess.showsSwitches(.dewAgent, agentAccessHost: .dewAgent, hindsightHost: .dewAgent))
+    XCTAssertFalse(OutsideAgentAccess.showsSwitches(.advanced, agentAccessHost: .dewAgent, hindsightHost: .dewAgent), "Advanced, with AI")
+    XCTAssertTrue(OutsideAgentAccess.showsSwitches(.advanced, agentAccessHost: .advanced, hindsightHost: .advanced), "Advanced, without AI")
+    XCTAssertFalse(OutsideAgentAccess.showsSwitches(.appearance, agentAccessHost: .advanced, hindsightHost: .advanced))
+
+    // `dew ui key` pasting into Dew's own fields: refused to an outside agent, the person's own keys go.
+    for keys in ["cmd+v", "cmd+shift+v", "cmd+opt+shift+v"] {
+      let pressed = [try XCTUnwrap(DewKeys.parse("tab")), try XCTUnwrap(DewKeys.parse(keys))]
+      XCTAssertNotNil(OutsideAgentAccess.uiKeysRefusal(pressed, outsideAgent: true), keys)
+      XCTAssertNil(OutsideAgentAccess.uiKeysRefusal(pressed, outsideAgent: false), "\(keys): the person's own")
+    }
+    XCTAssertNil(OutsideAgentAccess.uiKeysRefusal([try XCTUnwrap(DewKeys.parse("cmd+c")), try XCTUnwrap(DewKeys.parse("return"))], outsideAgent: true))
+
+    // An extension's install and an update's new permissions: never accepted from an outside agent, Full access or not.
+    for step: OutsideAgentAccess.ExtensionTrust in [.install, .newPermissions] {
+      XCTAssertNotNil(OutsideAgentAccess.extensionTrustRefusal(step, outsideAgent: true), "\(step)")
+      XCTAssertNil(OutsideAgentAccess.extensionTrustRefusal(step, outsideAgent: false), "\(step): the person's own")
+    }
+  }
+
+  func testFilesOtherAppsAndImportsStayOutOfAnOutsideAgentsReach() throws {
+    XCTAssertEqual(AgentSite.site(of: URL(string: "file:///Users/me/notes.html")), "files")
+    XCTAssertNotNil(OutsideAgentAccess.filesRefusal("files"))
+    for site in ["example.com", "localhost", "chrome://history", nil] { XCTAssertNil(OutsideAgentAccess.filesRefusal(site), site ?? "nil") }
+
+    for url in ["https://example.com/", "http://localhost:3000/", "about:blank", "data:text/html,hi", "blob:https://example.com/1",
+                "view-source:https://example.com/", "devtools://devtools/bundled/inspector.html", "chrome://settings"] {
+      XCTAssertNil(OutsideAgentAccess.otherAppRefusal(try XCTUnwrap(URL(string: url))), url)
+    }
+    for url in ["vscode://file/Users/me/x", "ssh://host", "mailto:a@example.com", "x-apple.systempreferences:com.apple.preference",
+                "zoommtg://zoom.us/join", "file:///Users/me/notes.html"] {
+      XCTAssertNotNil(OutsideAgentAccess.otherAppRefusal(try XCTUnwrap(URL(string: url))), url)
+    }
+
+    // Extension management and Extensions from folders are the person's, like Settings: opened, read and clicked by no
+    // outside agent. Other engine pages and Dew's own keep their rules.
+    for url in ["dew://extensions", "dew://extensions/?id=abc", "chrome://extensions/", "chrome://extensions/shortcuts",
+                "dew://unpacked-extensions"] {
+      let page = try XCTUnwrap(URL(string: url))
+      XCTAssertTrue(OutsideAgentAccess.isExtensionsPage(page), url)
+      XCTAssertNotNil(OutsideAgentAccess.pageRefusal(AgentSite.site(of: page)), url)
+    }
+    // Another app's address doesn't open extension management.
+    XCTAssertFalse(OutsideAgentAccess.isExtensionsPage(URL(string: "other://extensions")))
+    XCTAssertFalse(OutsideAgentAccess.isExtensionsPage(URL(string: "other://unpacked-extensions")))
+    // An extension's own pages (its options page, popup) aren't extension management: they go by the person's answer.
+    for url in ["https://chromewebstore.google.com/category/extensions", "https://extensions.example.com/", "dew://newpage",
+                "chrome://history", "devtools://devtools/bundled/inspector.html",
+                "chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh/options.html", "chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh/popup.html"] {
+      let page = try XCTUnwrap(URL(string: url))
+      XCTAssertFalse(OutsideAgentAccess.isExtensionsPage(page), url)
+      XCTAssertNil(OutsideAgentAccess.pageRefusal(AgentSite.site(of: page)), url)
+    }
+
+    for id: CommandID in [.importExtensions, .importPasswords, .importCookies, .importBookmarks, .importUnpackedExtension, .openUnpackedExtensions] {
+      XCTAssertTrue(DewAgentPolicy.isRefusedToOutsideAgents(id), id.rawValue)
+    }
+    for id: CommandID in [.newPage, .reloadPage, .createWorkspace, .developerExtensions] {
+      XCTAssertFalse(DewAgentPolicy.isRefusedToOutsideAgents(id), id.rawValue)
+    }
+
+    // A page's request to open another app asks while a dew mcp call runs and for a moment after, never at once.
+    let start = Date()
+    XCTAssertFalse(OtherAppLinks.held(now: start.addingTimeInterval(3600)), "nothing running")
+    OtherAppLinks.begin()
+    XCTAssertTrue(OtherAppLinks.held(now: start))
+    OtherAppLinks.end(now: start)
+    XCTAssertTrue(OtherAppLinks.held(now: start.addingTimeInterval(1)), "a click's request a beat later")
+    XCTAssertFalse(OtherAppLinks.held(now: start.addingTimeInterval(OtherAppLinks.grace + 1)))
+  }
+
   func testClaudeCodeNativeBinaryUnderTerminal() {
     let agent = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"], started: 1234.5)
     let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: agent), signers: [500: Self.claudeCode]))
@@ -69,6 +191,7 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(identity.session, AgentSession(pid: 500, started: 1234.5), "the agent's own process is the session")
     XCTAssertEqual(identity.signer, Self.claudeCode)
     XCTAssertFalse(identity.isUnverifiedAgent)
+    XCTAssertTrue(identity.isAgentsOwnProcess, "its shell's dew is the agent's: held to what's the person's")
   }
 
   func testNodeAgentsByTheirScript() {
@@ -103,6 +226,7 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(identity.session.pid, 300, "the process Terminal started for the tab (login)")
     XCTAssertEqual(identity.bundleIdentifier, "com.apple.Terminal")
     XCTAssertEqual(identity.signer, .apple(identifier: "com.apple.Terminal"), "the app's main process's signature")
+    XCTAssertFalse(identity.isAgentsOwnProcess, "the person's own terminal")
   }
 
   func testTheNearestAgentWins() {
@@ -128,11 +252,13 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(identity.name, "Cursor")
     XCTAssertEqual(identity.kind, .agent)
     XCTAssertEqual(identity.session.pid, 800)
+    XCTAssertFalse(identity.isAgentsOwnProcess, "a shell in an editor's terminal may be the person typing")
     // The Claude app runs `dew mcp` itself: the peer is what it started.
     let mcp = FakeTable([p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]), p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)])
     let claude = AgentIdentity.resolve(peer: 900, in: mcp)
     XCTAssertEqual(claude.key, "claude@Q6L2SF6YDW", "found by its app: with its signer's team")
     XCTAssertEqual(claude.session.pid, 900)
+    XCTAssertFalse(claude.runsInAgentProgram, "the Claude app's own `Claude` isn't Claude Code's `claude`")
   }
 
   func testAnAppleEventFromAnOsascriptAnAppStartedIsTheAppsForItsWholeRun() {
@@ -646,6 +772,19 @@ final class AgentPermissionTests: XCTestCase {
     let codexApp = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(newChatGPT, executable: "ChatGPT")))
     XCTAssertEqual(codexApp.key, "codex@2DC432GLL2")
     XCTAssertEqual(codexApp.name, "ChatGPT")
+    XCTAssertFalse(codexApp.isAgentsOwnProcess, "a shell the app itself started")
+    // Its agent's commands run in shells under its own `codex` (app-server), inside the app: held as the agent's own,
+    // while the session stays what the app started.
+    let agentShell = AgentIdentity.resolve(peer: 900, in: FakeTable([
+      p(900, 800, "/usr/local/bin/dew"), p(800, 720, "/bin/zsh"),
+      p(720, 710, newChatGPT.path + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", ["codex", "app-server"], app: newChatGPT),
+      p(710, 700, newChatGPT.path + "/Contents/Frameworks/Codex Framework.framework/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)",
+        app: newChatGPT),
+      p(700, 1, newChatGPT.path + "/Contents/MacOS/ChatGPT", app: newChatGPT),
+    ]))
+    XCTAssertEqual(agentShell.key, "codex@2DC432GLL2")
+    XCTAssertEqual(agentShell.sessionKind, .started, "the session as before")
+    XCTAssertTrue(agentShell.isAgentsOwnProcess, "its agent's shell is held")
     XCTAssertEqual(byName.name, "Codex")
     // Windsurf is Devin now, under the key its answers were given as Windsurf.
     let devin = ProcessRecord.AppBundle(path: "/Applications/Devin.app", identifier: "com.exafunction.windsurf", name: "Devin")
@@ -971,6 +1110,23 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.access(for: claude, site: "gitlab.com"), .ask, "another site asks")
     let codex = AgentIdentity(name: "Codex", key: "codex", kind: .agent, session: claude.session)
     XCTAssertEqual(store.access(for: codex, site: "github.com"), .ask, "another agent asks")
+  }
+
+  /// An extension's own pages are a site like any other for an outside agent: allowed where the person said so, asked
+  /// about elsewhere. Extension management is refused before any answer counts, one stored for it included.
+  func testAnExtensionsOwnPagesGoByThePersonsAnswerAndManagementNever() throws {
+    let store = makeStore()
+    let granted = try XCTUnwrap(AgentSite.site(of: URL(string: "chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh/options.html")))
+    let other = try XCTUnwrap(AgentSite.site(of: URL(string: "chrome-extension://ppppoooonnnnmmmmllllkkkkjjjjiiii/popup.html")))
+    store.record(grant(.always, site: granted), session: claude.session)
+    for site in [granted, other] { XCTAssertNil(OutsideAgentAccess.pageRefusal(site), site) }
+    XCTAssertEqual(store.access(for: claude, site: granted), .allowed, "the extension's pages the person allowed")
+    XCTAssertEqual(store.access(for: claude, site: other), .ask, "another extension's pages: asked about")
+    for url in ["chrome://extensions/", "dew://extensions", "dew://unpacked-extensions"] {
+      let site = try XCTUnwrap(AgentSite.site(of: URL(string: url)), url)
+      store.record(grant(.always, site: site), session: claude.session)
+      XCTAssertNotNil(OutsideAgentAccess.pageRefusal(site), "\(url): refused whatever was answered")
+    }
   }
 
   func testThisSessionEndsWithTheAgentProcess() {

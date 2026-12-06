@@ -541,6 +541,17 @@ enum RealPointer {
     try? await Task.sleep(for: .milliseconds(150))
   }
 
+  /// One click at `point` (window coordinates): pressed and let go there.
+  static func click(at point: NSPoint, in window: NSWindow) async {
+    let p = window.convertPoint(toScreen: point)
+    post(.mouseMoved, p)
+    try? await Task.sleep(for: .milliseconds(150))
+    post(.leftMouseDown, p)
+    try? await Task.sleep(for: .milliseconds(60))
+    post(.leftMouseUp, p)
+    try? await Task.sleep(for: .milliseconds(150))
+  }
+
   /// Two clicks at `point` (window coordinates), within the double-click time.
   static func doubleClick(at point: NSPoint, in window: NSWindow) async {
     let p = window.convertPoint(toScreen: point)

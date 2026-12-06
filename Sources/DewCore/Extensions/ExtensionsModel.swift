@@ -215,6 +215,7 @@ public final class ExtensionsModel {
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
+        if awaitedSigmaOSPlaces.ids.contains(info.id) { placeArrivedSigmaOS(info.id) }
       } else if let synced = settings.account[info.id], !info.isUnpacked {
         // The account's (another Mac's install, or this Mac's own back after its engine profile went): where it's on
         // and pinned there.
@@ -757,6 +758,7 @@ public final class ExtensionsModel {
       settings.defaultAdBlocker = id == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
     }
     pendingScopes[id] = nil
+    awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
     if newlyInstalledID == id { newlyInstalledID = nil }
     save()
   }
@@ -795,6 +797,82 @@ public final class ExtensionsModel {
     }
   }
 
+  /// A SigmaOS import's extension places (`LegacyImportService.Summary.extensions`), added to this Mac's: the workspaces
+  /// SigmaOS's became get SigmaOS's places, and nothing here is turned off, unpinned or moved.
+  /// - Extensions installed here, as every list here holds (`reloadInstalled` drops the others); before Chrome's first
+  ///   listing, any (that listing drops the ones not installed). `awaiting`: the ones the import is installing
+  ///   (`ImportExtensionInstaller`): theirs wait, this run, until each comes in (`placeArrivedSigmaOS`), or doesn't
+  ///   (`cancelExpectedInstall`). Any other not installed here goes nowhere.
+  /// - On: on in each of those workspaces SigmaOS had it on in (everywhere: every one of them). One on everywhere here is
+  ///   on there already; one off here, or on only in some of this Mac's other workspaces, stays so in those.
+  /// - Pinned: each pin SigmaOS showed (pinned everywhere, or in that workspace, and on there) is made as Dew's Pin makes
+  ///   one (`setPinned`), after the pins already here: in that workspace, or, for one on everywhere here, everywhere (Dew
+  ///   pins those in every workspace at once: the one change this Mac's other workspaces can see, a pin added). One
+  ///   pinned there already stays where it is.
+  /// Returns whether anything changed now.
+  @discardableResult
+  public func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces, awaiting: Set<String> = []) -> Bool {
+    let waiting = Set(awaiting.filter { info($0) == nil })
+    if !waiting.isEmpty { awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.merging(places.filtered(waiting)) }
+    guard mergeSigmaOSPlaces(places.filtered(waiting, keep: false)) else { return false }
+    save()
+    return true
+  }
+
+  /// A SigmaOS import's places waiting for their extensions' installs (`takeSigmaOSPlaces`): this run's only.
+  @ObservationIgnored private var awaitedSigmaOSPlaces = LegacyExtensionPlaces()
+  /// How many awaited extensions came in and were placed (the app follows with Chrome's enable state).
+  @ObservationIgnored public private(set) var sigmaOSArrivals = 0
+
+  /// An awaited extension came in (`reloadInstalled`, after its landing scope): it lands where SigmaOS had it. On
+  /// everywhere there, it stays on everywhere; on in workspaces the import placed, it's on only there, not everywhere as
+  /// an import's other extensions land (unless it's the default password manager or ad blocker, on everywhere). On only
+  /// in a workspace the import doesn't place (Workspaces unticked, SigmaOS's Shared with me), it stays as it landed, as
+  /// the other browsers' do: on everywhere.
+  private func placeArrivedSigmaOS(_ id: String) {
+    let places = awaitedSigmaOSPlaces.filtered([id])
+    awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
+    if !places.globalActive.contains(id), places.workspaces.contains(where: { $0.active.contains(id) }), !isDefault(id),
+       !pendingDefaults.values.contains(id), settings.globalActiveIDs.contains(id) {
+      settings.globalActiveIDs.removeAll { $0 == id }
+      settings.globalPinnedIDs.removeAll { $0 == id }
+      settings.pinStamps["*/\(id)"] = nil
+    }
+    mergeSigmaOSPlaces(places)
+    sigmaOSArrivals += 1
+  }
+
+  /// `takeSigmaOSPlaces`' merge, unsaved; whether anything changed.
+  @discardableResult
+  private func mergeSigmaOSPlaces(_ places: LegacyExtensionPlaces) -> Bool {
+    let listed = isInstalledListCurrent
+    func here(_ id: String) -> Bool { !listed || info(id) != nil }
+    let before = settings
+    for place in places.workspaces {
+      for id in places.globalActive + place.active where here(id) && !settings.globalActiveIDs.contains(id)
+        && settings.workspaceActiveIDs[key(place.id)]?.contains(id) != true {
+        settings.workspaceActiveIDs[key(place.id), default: []].append(id)
+      }
+    }
+    func pin(_ id: String, in workspace: UUID?) {
+      guard here(id), isActive(id, in: workspace), !isPinned(id, in: workspace) else { return }
+      stampPin(id, in: workspace)
+      if settings.globalActiveIDs.contains(id) {
+        settings.globalPinnedIDs.append(id)
+      } else if let workspace {
+        settings.workspacePinnedIDs[key(workspace), default: []].append(id)
+      }
+    }
+    // Pinned where SigmaOS showed it pinned: on there, and pinned everywhere or in that workspace.
+    for id in places.globalPinned where places.globalActive.contains(id) { pin(id, in: nil) }
+    for place in places.workspaces {
+      for id in places.globalPinned + place.pinned where places.globalActive.contains(id) || place.active.contains(id) {
+        pin(id, in: place.id)
+      }
+    }
+    return settings != before
+  }
+
   private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
     pendingScopes[id] = scope
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
@@ -823,6 +901,8 @@ public final class ExtensionsModel {
   public func cancelExpectedInstall(_ id: String) {
     pendingScopes[id] = nil
     quietInstalls.remove(id)
+    // A SigmaOS import's places for it go too: installed later, it's an ordinary install.
+    awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
     guard pendingDefaults.values.contains(id) else { return }
     for (kind, pending) in pendingDefaults where pending == id { pendingDefaults[kind] = nil }
     save()

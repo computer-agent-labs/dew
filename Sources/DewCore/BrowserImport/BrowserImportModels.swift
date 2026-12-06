@@ -173,11 +173,13 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .atlas: return [.session, .bookmarks, .history]
     case .safari, .firefox, .zen: return [.session, .bookmarks, .history, .cookies]
     case .orion: return [.session, .bookmarks, .history]
-    // Workspaces and their pages (session), its tags as Shelves (bookmarks), history, the sites' logins (cookies) and
-    // its saved passwords.
-    // The account's: the same, its logins only for an address SigmaOS proved and its passwords only when the helper
-    // counts some here (`SetupImport.sigmaOSAccountTypes`).
-    case .sigmaOS, .sigmaOSAccount: return [.session, .bookmarks, .history, .cookies, .passwords]
+    // Workspaces and their pages (session), its tags as Shelves (bookmarks), history, the sites' logins (cookies), its
+    // saved passwords and its extensions (from its container: `SigmaOSImportScanner.extensions`).
+    case .sigmaOS: return [.session, .bookmarks, .history, .cookies, .passwords, .extensions]
+    // The account's: the same but its extensions (the session has no copy of them for the store's install), its logins
+    // only when its listing brings them (`SigmaOSAccountListing.bringsLogins`) and its passwords only when the helper
+    // counts some here (`ImportSystem.importTypes`).
+    case .sigmaOSAccount: return [.session, .bookmarks, .history, .cookies, .passwords]
     default: return [.session, .bookmarks, .history, .cookies, .passwords, .extensions]
     }
   }
@@ -331,6 +333,12 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .bookmarks: return "On your shelves, folders and all."
     case .extensions: return "Added from the Chrome Web Store, on in every workspace."
     }
+  }
+
+  /// The subtitle for `browser`'s data: SigmaOS's extensions come on and pinned where they were.
+  public func subtitle(for browser: ImportBrowser) -> String {
+    if self == .extensions, browser.family == .sigmaOS { return "Added from the Chrome Web Store, on and pinned where they were." }
+    return subtitle
   }
 }
 

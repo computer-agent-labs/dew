@@ -5,11 +5,11 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// `dew://extensions` is Chromium's extension management page under Dew's name (`EnginePages`): typed as `dew://`,
-/// `chrome://` or SigmaOS's `sigma://`, the page is Chromium's and the page keeps (and the top bar shows) `dew://`.
+/// `dew://extensions` is Chromium's extension management page under Dew's name (`EnginePages`): typed as `dew://` or
+/// `chrome://`, the page is Chromium's and the page keeps (and the top bar shows) `dew://`.
 extension UISuites {
   func addDewPagesTests(_ s: E2ESuite) {
-    s.test("dew pages: dew://extensions, chrome://extensions and sigma://extensions open Chromium's extensions page as dew://extensions",
+    s.test("dew pages: dew://extensions and chrome://extensions open Chromium's extensions page as dew://extensions",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -23,7 +23,7 @@ extension UISuites {
       // check can't pass on the previous page. Chromium's page drops an unknown `?id=` once it loads: that last step
       // checks the address kept when it's typed.
       let steps: [(typed: String, shown: String, path: String?)] = [
-        ("dew://extensions", "dew://extensions", "/"), ("sigma://extensions/shortcuts", "dew://extensions/shortcuts", "/shortcuts"),
+        ("dew://extensions", "dew://extensions", "/"), ("dew://extensions/shortcuts", "dew://extensions/shortcuts", "/shortcuts"),
         ("chrome://extensions", "dew://extensions", "/"), ("chrome://extensions/?id=abc", "dew://extensions/?id=abc", nil),
       ]
       for step in steps {

@@ -77,13 +77,16 @@
 16. Every animation length goes through `Motion` (`AnimationPolicy`, a `Motion` helper) or says why it plays as designed
    (`// motion: <why>` on its line or the one above), and the first-launch intro's files take nothing from `Motion`. Was
    the two source scans of MotionCoverageTests (its intro-timing test stays there).
-17. No brand font in the repository. The brand font is licensed and stays out of it: `git ls-files` lists no
-   font file (.ttf, .otf, .ttc, .woff, .woff2) whose name has "branddisplay" (hyphens aside) in it, in any case, outside site/. Official
-   builds add it at build time.
+17. No brand font outside Private/. The brand font is licensed and stays out of the repository's own files:
+   `git ls-files` lists no font file (.ttf, .otf, .ttc, .woff, .woff2) whose name has "branddisplay" (hyphens aside) in it, in any case,
+   outside Private/ (which Dew's own builds bundle it from) and site/.
 18. Files outside Private/ name nothing that only Private/ declares (docs/public-repo.md): no Swift file under
    Sources/ or Tests/ names a type or top-level function declared only in Private/ (scripts/check-public-private.py). A
    checkout without the optional Private/ folder passes. Members of private extensions are left to
    `make build PUBLIC=1`.
+19. The renderer helper's page-language sample is the app's: `kLangSampleScript` (Sources/Helper/helper_app.mm) is
+   `PageLanguageSample.script` (Sources/DewCore/Engine/PageLanguageSample.swift) character for character, so the
+   translator reads the same sample whether the helper or the DevTools fallback runs it.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -91,7 +94,8 @@ tests' floors), so a wrong root can't pass by reading nothing.
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
 fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
 One entry per finding: list a repeated line once per copy. Rules 15 and 16 can't be listed there: their own lists
-here are the only way out.
+here are the only way out. Findings in Private/'s own files go in Private/scripts/lint-known.txt, read the same way
+when the checkout has it.
 
 Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
 Tests: python3 -m unittest discover -s scripts/tests
@@ -106,6 +110,7 @@ import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWN = "scripts/lint-known.txt"
+PRIVATE_KNOWN = "Private/scripts/lint-known.txt"
 
 # Swift's `.whitespaces`: tabs and the Unicode space separators, not newlines or carriage returns.
 WHITESPACES = "\t" + "".join(c for c in map(chr, range(0x3000 + 1)) if unicodedata.category(c) == "Zs")
@@ -857,10 +862,15 @@ def text_size(rel, lines):
 
 
 def load_known(root):
-    """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
-    comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
+    """Counter of (path, code line) from scripts/lint-known.txt and, when the checkout has it,
+    Private/scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a comment. Each entry covers one
+    finding: a second identical line in the same file needs its own entry."""
+    return read_known(os.path.join(root, KNOWN)) + read_known(os.path.join(root, PRIVATE_KNOWN))
+
+
+def read_known(path):
+    """One known list's entries, as load_known counts them; none when the file isn't there."""
     known = collections.Counter()
-    path = os.path.join(root, KNOWN)
     if not os.path.exists(path):
         return known
     for raw in read_lines(path):
@@ -953,15 +963,15 @@ def drm_routes(root):
 
 
 def brand_font_tracked(root):
-    """Rule 17: no tracked file is the brand font (in any form: .ttf, .woff2 and so on)."""
+    """Rule 17: no tracked file outside Private/ is the brand font (in any form: .ttf, .woff2 and so on)."""
     proc = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True)
     if proc.returncode != 0:
         return []
     tracked = [name.decode("utf-8", "replace") for name in proc.stdout.split(b"\0") if name]
     fonts = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
-    # site/ (dewbrowser.com's source) isn't published with the app, so its web font is allowed there.
-    return [f"{name} is the licensed brand font: never commit it (rule 17; official builds add it at build time)"
-            for name in tracked if not name.startswith("site/")
+    # Private/ never goes public, and site/ (dewbrowser.com's source) isn't published with the app.
+    return [f"{name} is the licensed brand font: keep it under Private/ (rule 17)"
+            for name in tracked if not name.startswith(("Private/", "site/"))
             and "branddisplay" in os.path.basename(name).lower().replace("-", "") and name.lower().endswith(fonts)]
 def private_names(root):
     """Rule 18: public files name nothing only Private/ declares."""
@@ -973,6 +983,32 @@ def private_names(root):
             for rel, line, name, where in check.findings(root)]
 
 
+LANG_SAMPLE_HELPER = "Sources/Helper/helper_app.mm"
+LANG_SAMPLE_SWIFT = "Sources/DewCore/Engine/PageLanguageSample.swift"
+
+
+def lang_sample_scripts(root):
+    """Rule 19: the helper's `kLangSampleScript` is `PageLanguageSample.script` (a Swift multi-line string, indented
+    two spaces)."""
+    try:
+        with open(os.path.join(root, LANG_SAMPLE_HELPER), encoding="utf-8") as f:
+            helper = f.read()
+        with open(os.path.join(root, LANG_SAMPLE_SWIFT), encoding="utf-8") as f:
+            swift = f.read()
+    except FileNotFoundError:
+        return []
+    h = re.search(r'kLangSampleScript\[\] = R"JS\((.*?)\)JS";', helper, re.S)
+    w = re.search(r'public static let script = """\n(.*?)\n  """', swift, re.S)
+    if not h or not w:
+        return [f"rule 19: kLangSampleScript ({LANG_SAMPLE_HELPER}) or PageLanguageSample.script ({LANG_SAMPLE_SWIFT}) "
+                "is gone: update lint.py with them"]
+    script = "\n".join(line[2:] if line.startswith("  ") else line for line in w.group(1).split("\n"))
+    if h.group(1) != script:
+        return [f"rule 19: kLangSampleScript ({LANG_SAMPLE_HELPER}) differs from PageLanguageSample.script "
+                f"({LANG_SAMPLE_SWIFT}): copy the Swift one into the helper"]
+    return []
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -980,23 +1016,30 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion, no brand font in the repository).")
+                                                 "every animation length through Motion, no brand font outside Private/).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
     for rel, line, code, why in new:
         print(f"{os.path.normpath("Sources/" + rel)}:{line}: {why}\n    {code[:120]}")
+    private_known = read_known(os.path.join(args.root, PRIVATE_KNOWN))
+
+    def where(rel, code):
+        return PRIVATE_KNOWN if (rel, code.strip()) in private_known else KNOWN
+
     for rel, line, code, _ in old:
-        print(f"known (in {KNOWN}, not counted): {os.path.normpath("Sources/" + rel)}:{line}: {code[:120]}")
+        print(f"known (in {where(rel, code)}, not counted): {os.path.normpath("Sources/" + rel)}:{line}: {code[:120]}")
     for rel, code, spare, listed in unused:
         if spare < listed:
-            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
+            print(f"note: {where(rel, code)} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
                   f"{listed - spare}: take {spare} off")
         else:
-            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
+            print(f"note: {where(rel, code)} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off "
+                  "the list")
     problems += drm_routes(args.root)
     problems += brand_font_tracked(args.root)
     problems += private_names(args.root)
+    problems += lang_sample_scripts(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

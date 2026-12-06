@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Shop checkout</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;padding:24px} .btn{display:inline-block;margin:8px 0;padding:8px 14px;border:1px solid #888;border-radius:6px;background:#f4f4f4;color:#000;text-decoration:none}</style>
+<h1>Checkout</h1>
+<p><button class="btn" id="signin">Continue with Example ID</button></p>
+<p><a class="btn" id="other-site" href="#">Delivery terms</a></p>
+<p><button class="btn" id="blank">Print receipt</button></p>
+<p id="signed">Not signed in</p>
+<script>
+// Another site of the fixture server (127.0.0.1 and localhost are two sites): a sign-in provider, as a site's pop-up is.
+function elsewhere(path) {
+  const u = new URL(path, location.href);
+  u.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  return u.href;
+}
+document.getElementById('other-site').href = elsewhere('/agent/popup-peek.html');
+document.getElementById('signin').addEventListener('click', () => {
+  window.open(elsewhere('/agent/popup-signin.html'), '_blank', 'width=420,height=520');
+});
+// A blank pop-up the page fills itself: it has the page's origin.
+document.getElementById('blank').addEventListener('click', () => {
+  const w = window.open('', '_blank', 'width=400,height=300');
+  w.document.write('<title>Receipt</title><p id="receipt">Receipt 1042</p>');
+  w.document.close();
+});
+window.addEventListener('message', e => {
+  if (e.data && e.data.signedIn) document.getElementById('signed').textContent = 'Signed in as ' + e.data.signedIn;
+});
+window.__ready = true;
+</script>

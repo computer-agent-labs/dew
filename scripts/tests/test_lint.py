@@ -555,6 +555,14 @@ class LintTests(unittest.TestCase):
         # Another unmarked handler in the same file still fails.
         self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
         self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
+        # Private/'s own list counts the same way, when the checkout has it.
+        self.write("Private/scripts/lint-known.txt", "DewApp/A.swift: .onDrop(of: types) {\n")
+        self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lint.main(["--root", self.root])
+        self.assertIn("known (in Private/scripts/lint-known.txt, not counted): Sources/DewApp/A.swift:3", out.getvalue())
+        self.assertIn("note: scripts/lint-known.txt lists Sources/DewApp/Gone.swift", out.getvalue())
 
     def test_the_known_list_doesnt_silence_rules_15_and_16(self):
         # Their own lists in lint.py are the only way out (the unit tests they replaced had none).
@@ -586,16 +594,29 @@ class LintTests(unittest.TestCase):
         import subprocess
         subprocess.run(["git", "init", "-q", self.root], check=True)
         for rel in ("Sources/Fonts/PressStart2P-Regular.ttf", "assets/brand-display.woff2", "Fonts/BRANDDISPLAY-Bold.OTF",
-                    "docs/brand-display-notes.md", "Sources/Fonts/BrandDisplay.ttf", "site/assets/brand-display.woff2"):
+                    "docs/brand-display-notes.md", "Sources/Fonts/BrandDisplay.ttf", "site/assets/brand-display.woff2",
+                    "Private/Sources/Fonts/BrandDisplay.ttf"):
             self.write(rel, "bytes")
         subprocess.run(["git", "-C", self.root, "add", "Sources/Fonts/PressStart2P-Regular.ttf", "assets", "Fonts", "docs",
-                        "site"], check=True)
+                        "site", "Private"], check=True)
         problems = lint.brand_font_tracked(self.root)
-        # Font files only, any case and form; the ignored build input (untracked here), a doc about it and the website's
-        # web font (site/, which isn't published with the app) pass.
+        # Font files only, any case and form; an untracked copy, a doc about it, the copy in Private/ (never public) and
+        # the website's web font (site/, which isn't published with the app) pass.
         self.assertEqual([p.split(" ", 1)[0] for p in problems], ["Fonts/BRANDDISPLAY-Bold.OTF", "assets/brand-display.woff2"])
         with tempfile.TemporaryDirectory() as elsewhere:
             self.assertEqual(lint.brand_font_tracked(elsewhere), [], "not a checkout: nothing to read")
+
+    def test_the_helper_and_app_language_samples_must_match(self):
+        q = '"' * 3
+        self.write(lint.LANG_SAMPLE_SWIFT,
+                   f"public struct PageLanguageSample {{\n  public static let script = {q}\n  (function(){{\n    return 1;\n"
+                   f"  }})()\n  {q}\n}}\n")
+        helper = 'const char kLangSampleScript[] = R"JS((function(){{\n  return {};\n}})())JS";\n'
+        self.write(lint.LANG_SAMPLE_HELPER, helper.format(1))
+        self.assertEqual(lint.lang_sample_scripts(self.root), [])
+        self.write(lint.LANG_SAMPLE_HELPER, helper.format(2))
+        self.assertIn("differs", lint.lang_sample_scripts(self.root)[0])
+        self.assertEqual(lint.lang_sample_scripts(lint.REPO), [], "this checkout's helper and app agree")
 
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)

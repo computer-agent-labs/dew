@@ -651,7 +651,7 @@ final class TabRuntimeTests: XCTestCase {
   /// page, so none keeps that address and loads it later.
   func testAPageCantOpenDewsOwnPages() async {
     let source = openTab("https://a.com")
-    for url in ["dew://extensions", "dew://extensions/?id=x", "sigma://extensions", "dew://newpage"] {
+    for url in ["dew://extensions", "dew://extensions/?id=x", "dew://newpage"] {
       mock(source).simulateWindowOpen(url: URL(string: url)!, disposition: .newForegroundTab)
     }
     await nextTurn()
@@ -1228,6 +1228,39 @@ final class TabRuntimeTests: XCTestCase {
       XCTAssertEqual(ws.liveState.focusedOn, focused, "inSide \(inSide): the focus stays")
       XCTAssertEqual(effects.splitScreenOpen, split, "inSide \(inSide): the split screen stays")
     }
+  }
+
+  /// What agents reach as pages of their own (`dew tabs`, `--tab popup-<id>`): a page's Peek, then its pop-ups, each with
+  /// its opener; by its browser's id; none once closed; kept as a page, its browser is that page's, which its ref then finds.
+  func testAgentsReachAPagesPeekAndPopupUntilClosedOrKept() async throws {
+    let source = pinnedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    let other = openTab("https://b.test")
+    await nextTurn()
+    let listed = runtime.agentPopups(of: source)
+    XCTAssertEqual(listed.map(\.isPeek), [true, false], "the Peek, then the pop-up")
+    XCTAssertTrue(listed.allSatisfy { $0.opener === source })
+    XCTAssertTrue(runtime.agentPopups(of: other).isEmpty, "another page's list is its own")
+    let peek = try XCTUnwrap(listed.first), popup = try XCTUnwrap(listed.last)
+    XCTAssertTrue(runtime.agentPopup(popup.id)?.handle === popup.handle)
+    XCTAssertNil(runtime.tab(forBrowser: popup.id), "a pop-up is no page")
+    XCTAssertTrue(popup.openedVia.isEmpty, "the page's own pop-up: nothing between")
+    // A pop-up the Peek's page opens acts for the Peek too: its chain has the Peek.
+    (peek.handle as! MockBrowserHandle).simulateWindowOpen(url: URL(string: "https://pay.test")!, disposition: .newPopup,
+                                                           features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let fromPeek = try XCTUnwrap(runtime.agentPopups(of: source).first { !$0.isPeek && $0.id != popup.id })
+    XCTAssertEqual(fromPeek.openedVia.map(\.id), [peek.id], "opened via the Peek")
+    XCTAssertTrue(fromPeek.opener === source)
+    (fromPeek.handle as! MockBrowserHandle).simulateWindowClose()
+    let kept = try XCTUnwrap(runtime.adoptPopup(peek.handle, inSide: false, asChildOf: source))
+    XCTAssertNil(runtime.agentPopup(peek.id), "kept: not a pop-up any more")
+    XCTAssertTrue(runtime.tab(forBrowser: peek.id) === kept, "its browser is the page it became")
+    (popup.handle as! MockBrowserHandle).simulateWindowClose()
+    XCTAssertNil(runtime.agentPopup(popup.id), "closed")
+    XCTAssertTrue(runtime.agentPopups(of: source).isEmpty)
   }
 
   func testAPeekSentToTheSideIsNoLongerAPeekAndClosingItselfDismissesIt() async throws {

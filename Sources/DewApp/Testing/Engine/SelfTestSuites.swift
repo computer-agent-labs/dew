@@ -1840,6 +1840,95 @@ extension SelfTestRunner {
           "profile=\(controller()) controllers=\(ext.passwordSavingControllers.sorted()) saving=\(saving())")
   }
 
+  /// An extension's `chrome.debugger` session (patch 0075): reported as it attaches, with the extension and its page,
+  /// whatever the silent switch; ended from Dew as Chrome's own Cancel (the extension hears "canceled_by_user") and its
+  /// end reported; an attach Dew refuses fails in the extension; one let through again is reported again; the page's
+  /// close ends it. And whether the session reaches another page through `Target.attachToTarget` (its marker shows on
+  /// the first page only).
+  func extensionDebuggerChecks() async {
+    let ext = engine.extensions
+    guard ext.reportsDebuggerSessions else {
+      envBlocked("extension-debugger-reported", "engine without patch 0075: chrome.debugger sessions aren't reported")
+      return
+    }
+    var attaches: [ExtensionDebuggerSession] = []
+    var detaches: [Int] = []
+    var refuse = false
+    ext.onDebuggerAttach = { session in
+      attaches.append(session)
+      return !refuse
+    }
+    ext.onDebuggerDetach = { detaches.append($0) }
+    defer {
+      ext.onDebuggerAttach = nil
+      ext.onDebuggerDetach = nil
+    }
+    let url = EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/debugger")
+    var loaded: String?
+    do { loaded = try await ext.loadUnpacked(at: url) } catch { notes.append("debugger loadUnpacked: \(error)") }
+    guard let id = loaded else {
+      check("extension-debugger-reported", false, "fixture not loaded")
+      return
+    }
+    // What the extension heard, from its page's hash.
+    func heard(_ h: any BrowserHandle) async -> [String: String] {
+      let raw = (await eval(h, "location.hash.slice(1)") ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+      var out: [String: String] = [:]
+      for pair in raw.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+        if kv.count == 2 { out[kv[0]] = kv[1].removingPercentEncoding ?? kv[1] }
+      }
+      return out
+    }
+    let other = harness.newTab(url: fixture("basic.html?debugger-other"), select: false)
+    _ = await waitLoaded(other.handle)
+    let page = harness.newTab(url: fixture("basic.html?debugger-target"))
+    _ = await waitLoaded(page.handle)
+    let attached = await waitUntil(8) { attaches.contains { $0.extensionID == id } }
+    let first = attaches.first { $0.extensionID == id }
+    var said = [String: String]()
+    _ = await waitUntilAsync(5) { said = await heard(page.handle); return said["other"] != nil }
+    check("extension-debugger-reported",
+          attached && first?.browser == page.handle.id && first?.name == "Dew E2E Debugger" && first?.targetKind == "page"
+            && said["attached"] == "ok",
+          "first=\(first.map { "\($0.id) \($0.targetKind) browser \(String(describing: $0.browser)) name \($0.name)" } ?? "none") "
+            + "page=\(page.handle.id) heard=\(said)")
+    // Another page (open, `debugger-other`) through the session: listed and refused, else its marker would miss that
+    // page. "none listed" fails: the probe never reached it, so it proves nothing.
+    check("extension-debugger-no-other-page", said["other"]?.hasPrefix("refused") == true,
+          "other=\(said["other"] ?? "nil") attaches=\(attaches.map { "\($0.id):\(String(describing: $0.browser))" })")
+    guard let first else { return }
+    // Dew's Stop: Chrome's cancel; its end is reported; the extension's try again is refused.
+    refuse = true
+    let before = attaches.count
+    let ended = ext.detachDebugger(first.id)
+    let reportedGone = await waitUntil(5) { detaches.contains(first.id) }
+    let retried = await waitUntil(5) { attaches.count > before }
+    _ = await waitUntilAsync(5) { said = await heard(page.handle); return said["retry"] != nil }
+    check("extension-debugger-stopped",
+          ended && reportedGone && said["detached"] == "canceled_by_user" && retried && said["retry"] != "ok" && said["retry"] != nil,
+          "detach=\(ended) reported=\(reportedGone) retried=\(retried) heard=\(said) detaches=\(detaches)")
+    check("extension-debugger-gone-twice", !ext.detachDebugger(first.id), "a second detach of the same session")
+    // Let through again: a fresh load attaches and is reported.
+    refuse = false
+    let count = attaches.count
+    page.handle.load(fixture("basic.html?debugger-target&again"))
+    let again = await waitUntil(8) { attaches.count > count }
+    let second = attaches.last
+    check("extension-debugger-resumed", again && second?.extensionID == id && second?.browser == page.handle.id && second?.id != first.id,
+          "again=\(again) second=\(second.map { "\($0.id) browser \(String(describing: $0.browser))" } ?? "none")")
+    // The page closes: the session's end is reported.
+    if let second {
+      harness.closeTab(page)
+      let closed = await waitUntil(5) { detaches.contains(second.id) }
+      check("extension-debugger-detached-on-close", closed, "detaches=\(detaches)")
+    } else {
+      harness.closeTab(page)
+    }
+    harness.closeTab(other)
+    try? await ext.setEnabled(id, enabled: false)
+  }
+
   /// Asks the probe's service worker (via its content script) for tabs.query results, from inside `tab`.
   func probeFromPage(_ h: any BrowserHandle) async -> [String: Any]? {
     _ = await eval(h, "document.documentElement.removeAttribute('data-dewprobe-probe'); window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'); true")
@@ -1969,6 +2058,7 @@ extension SelfTestRunner {
     check("extension-icon-and-popup", (info?.iconPNG?.count ?? 0) > 100 && info?.hasPopup == true, "icon=\(info?.iconPNG?.count ?? 0) bytes hasPopup=\(String(describing: info?.hasPopup))")
     check("on-change-fired", changes >= 1, "changes=\(changes)")
     await passwordSavingControllerChecks()
+    await extensionDebuggerChecks()
     guard let probeID else { return }
 
     // dew://extensions is Chromium's extension management page: loaded as chrome://extensions, reported as Dew's.

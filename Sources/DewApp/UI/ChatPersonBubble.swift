@@ -112,25 +112,26 @@ final class DewAgentPersonBubble: NSView, ListRow {
     paragraph.lineBreakStrategy = .standard
     let quiet = note != nil || fromJob || fromDew || restarted
     text = SelectableText(NSAttributedString(string: words, attributes: [
-      .font: NSFont.systemFont(ofSize: SelectableText.chatFontSize), .paragraphStyle: paragraph,
+      .font: DewType.font(SelectableText.chatFontSize), .paragraphStyle: paragraph,
       .foregroundColor: quiet ? NSColor.secondaryLabelColor : NSColor.labelColor,
     ]), openLink: { _ in })
+    text.agentRefontOnTextSize { DewType.font(SelectableText.chatFontSize) }
     captionLabel = caption.map { words in
       let label = Label(labelWithString: words)
-      label.font = .systemFont(ofSize: 10)
+      DewType.track(label, 10)
       label.textColor = .secondaryLabelColor
       return label
     }
     noteLabel = note.map { words in
       let label = WrapLabel(wrappingLabelWithString: words)
-      label.font = .systemFont(ofSize: 10)
+      DewType.track(label, 10)
       label.textColor = .secondaryLabelColor
       label.isSelectable = false
       return label
     }
     statusLabel = status.map { words in
       let label = WrapLabel(wrappingLabelWithString: words)
-      label.font = .systemFont(ofSize: 11)
+      DewType.track(label, 11)
       label.textColor = .secondaryLabelColor
       label.alignment = .right
       label.isSelectable = false
@@ -310,7 +311,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
     var inner = max(tw + markRoom, min(cw, most - 26), tilesWidth(widestRow, side: side), fw)
     var h = text.height(width: max(1, tw)) + attachedHeight(side: side)
     if let captionLabel {
-      h += TextLine.height(captionLabel.font ?? .systemFont(ofSize: 10)) + 2
+      h += TextLine.height(captionLabel.font ?? DewType.font(10)) + 2
     }
     if let noteLabel {
       noteLabel.preferredMaxLayoutWidth = max(1, inner)
@@ -366,7 +367,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
     if let captionLabel {
       let cs = captionLabel.intrinsicContentSize
       captionLabel.frame = CGRect(x: x - 2, y: y, width: min(cs.width, inner + 4), height: cs.height)
-      y += TextLine.height(captionLabel.font ?? .systemFont(ofSize: 10)) + 2
+      y += TextLine.height(captionLabel.font ?? DewType.font(10)) + 2
     }
     let side = tileSide(room: bounds.width * DewAgentChatMetrics.widthFraction - 26)
     var row = 0

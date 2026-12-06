@@ -1,0 +1,21 @@
+<!doctype html>
+<html data-fixture="media.autoplay-frame">
+<head>
+<meta charset="utf-8">
+<title>Autoplay frame</title>
+<style>body{margin:0}video{width:80px;height:45px;background:#000;margin-right:4px}</style>
+</head>
+<body>
+<video id="muted" muted playsinline autoplay loop src="/media/test-vp9.webm"></video>
+<video id="sound" playsinline autoplay loop src="/media/test-vp9.webm"></video>
+<script>
+// Tells the page above, every 200 ms, which of its two videos plays (it may be cross-site or sandboxed: postMessage only).
+(function () {
+  const name = new URLSearchParams(location.search).get('name') || 'frame';
+  const playing = (id) => { const v = document.getElementById(id); return !v.paused && v.currentTime > 0; };
+  document.getElementById('sound').volume = 0.05;
+  setInterval(() => parent.postMessage({autoplayFrame: name, muted: playing('muted'), sound: playing('sound')}, '*'), 200);
+})();
+</script>
+</body>
+</html>

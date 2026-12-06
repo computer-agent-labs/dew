@@ -76,8 +76,8 @@ public final class EnginePreferences {
 
 public extension EnginePreferences {
   /// Chromium features chosen by preferences at launch (they need a restart):
-  /// Advanced "High refresh rate" not drawing pages at full rate at launch (`HighRefreshRate.pagesAtFullRate`; Off
-  /// stores `prefer60FPS`) = `ThrottleMainFrameTo60Hz`, Chromium's equivalent of WebKit's
+  /// Advanced "High refresh rate" not drawing pages at full rate at launch (`HighRefreshRate.pagesAtFullRate`)
+  /// = `ThrottleMainFrameTo60Hz`, Chromium's equivalent of WebKit's
   /// `PreferPageRenderingUpdatesNear60FPSEnabled`: pages render (rAF, main-thread frames) at 60 Hz on a ProMotion display
   /// while scrolling stays at the display's rate. An engine with Chromium patch 0027 always gets the feature (the engine
   /// adds it, `DewEngineSettings.liveMainFrameRate`) and lifts it per renderer while pages are at full rate, so the

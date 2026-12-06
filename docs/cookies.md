@@ -169,7 +169,7 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
 
 SigmaOS kept each saved login in its own keychain access group (`com.sigmaos.shared`), which only code signed by SigmaOS
 may read, so passwords can't ride the cookie/profile import above. SigmaOS lets Dew ship a helper for this, signed by
-SigmaOS: `PasswordsExport.app`, shipped inside Dew at
+SigmaOS: `PasswordsExport.app`, kept prebuilt in `Private/` (only Dew's own builds have it) and shipped inside Dew at
 `Contents/Library/PasswordsExport.app`, reads the group and hands the logins to Dew over a private, user-only unix
 socket (`SigmaOSPasswordImporter`, parsed in `DewCore`'s `SigmaOSPasswordImport`). Both ends check the
 other's signature on the live socket before a credential moves: the helper admits only its verified caller, and Dew

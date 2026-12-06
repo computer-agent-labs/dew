@@ -117,7 +117,7 @@ extension DewCommands {
     let response = await withTaskCancellationHandler {
       await withCheckedContinuation { reply.wait($0) }
     } onCancel: { task.cancel() }
-    presence.finished(caller.startKey, id: id, pages: caller.touched)
+    presence.finished(caller.startKey, id: id, pages: caller.touched, popups: caller.touchedPopups)
     return response
   }
 
@@ -148,6 +148,13 @@ extension DewCommands {
 
   /// The page gets the caller's marker, the first time the command acts on it.
   func markTouched(_ summary: TabSummary, by caller: DewCaller, colour: AgentColour?) {
+    // A pop-up's marker is on its own card: the page under it isn't what the agent acts on.
+    if let popup = summary.popup {
+      if caller.touch(popup: popup.browser) {
+        presence.touched(popup: popup.browser, opener: summary.id, by: caller.key, label: caller.label, colour: colour)
+      }
+      return
+    }
     if caller.touch(summary.id) { presence.touched(summary.id, by: caller.key, label: caller.label, colour: colour) }
   }
 

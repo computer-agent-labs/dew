@@ -253,6 +253,13 @@ final class ExtensionsSystem {
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
+  /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`; `awaiting`: the extensions it's
+  /// installing, placed as each comes in, `installedDidChange`); Chrome's enable state follows.
+  func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces, awaiting: Set<String> = []) {
+    guard !places.isEmpty, model.takeSigmaOSPlaces(places, awaiting: awaiting) else { return }
+    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+  }
+
   /// The default password manager / ad blocker runs in every workspace; Chrome's enable state follows.
   func activateDefaultsEverywhere() {
     guard !model.activateDefaultsEverywhere().isEmpty else { return }
@@ -423,8 +430,13 @@ final class ExtensionsSystem {
 
   func installedDidChange() {
     let previousNew = model.newlyInstalledID
+    let arrivals = model.sigmaOSArrivals
     actionStateMayHaveReset()
     model.reloadInstalled()
+    // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
+    if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
+    // Judged on Chrome's list only (before its first listing, and after a failed one, it's empty, not "none installed").
+    if model.isInstalledListCurrent { ExtensionDebuggers.shared.keep(installed: Set(model.installed.map(\.id))) }
     if !actionBuckets.isEmpty {
       actionBuckets = actionBuckets.filter { model.info($0.key) != nil }
     }
@@ -806,6 +818,11 @@ final class ExtensionsSystem {
   /// "Only add to <workspace>" / "Add to all workspaces" / "Cancel".
   func answerInstall(_ scope: ExtensionScope?) {
     guard let request = pendingInstall else { return }
+    // An outside agent's click or Return accepts nothing: the prompt stays up for the person (`OutsideAgentAccess`).
+    if scope != nil, let refusal = OutsideAgentAccess.extensionTrustRefusal(.install, outsideAgent: AgentInput.outsideAgentActive) {
+      AgentInput.refused = refusal
+      return
+    }
     pendingInstall = nil
     env.modals.dismiss()
     if let scope {
@@ -853,6 +870,11 @@ final class ExtensionsSystem {
 
   /// "Allow and turn on" (`allow`) / "Remove" (`remove`) / "Not now" (neither).
   func answerNewPermissions(_ id: String, allow: Bool, remove: Bool = false) {
+    // An outside agent's Allow accepts nothing, as an install's: the prompt stays up for the person (`OutsideAgentAccess`).
+    if allow, let refusal = OutsideAgentAccess.extensionTrustRefusal(.newPermissions, outsideAgent: AgentInput.outsideAgentActive) {
+      AgentInput.refused = refusal
+      return
+    }
     if env.modals.modal == .extensionPermissionsPrompt(extensionID: id) { env.modals.dismiss() }
     guard let info = model.info(id) else { return }
     if remove {

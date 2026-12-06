@@ -1599,7 +1599,7 @@ struct ImportKindOption: Identifiable, Equatable {
   init(type: ImportDataType, browser: ImportBrowser) {
     self.type = type
     title = type.title(for: browser)
-    subtitle = type.subtitle
+    subtitle = type.subtitle(for: browser)
     permissions = browser.permissions(for: type)
   }
 }

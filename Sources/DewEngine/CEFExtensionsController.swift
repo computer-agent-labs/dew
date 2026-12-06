@@ -43,6 +43,27 @@ final class CEFExtensionsController: ExtensionsController {
     onPasswordSavingControllersChange?()
   }
 
+  // MARK: Extensions controlling pages (`chrome.debugger`, Chromium patch 0075)
+
+  var reportsDebuggerSessions: Bool { engine?.core.reportsExtensionDebuggers ?? false }
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)?
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)?
+
+  func debuggerAttached(_ session: DewExtensionDebuggerSession) -> Bool {
+    let browser = session.browserIdentifier
+    return onDebuggerAttach?(ExtensionDebuggerSession(id: session.sessionID, extensionID: session.extensionID, name: session.name,
+                                                      browser: browser == 0 ? nil : BrowserID(browser),
+                                                      targetKind: session.targetKind)) ?? true
+  }
+
+  func debuggerDetached(_ sessionID: Int) {
+    onDebuggerDetach?(sessionID)
+  }
+
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool {
+    engine?.core.detachExtensionDebugger(sessionID) ?? false
+  }
+
   /// Another account's profiles: nothing listed or synced for the last one's stays, and the new one's list is read.
   func profilesDidSwitch() {
     installed = []

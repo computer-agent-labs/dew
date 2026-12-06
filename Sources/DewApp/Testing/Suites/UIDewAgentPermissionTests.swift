@@ -226,6 +226,11 @@ extension UISuites {
       let fileOpened = await shell.run(["open", file.absoluteString, "--workspace", ws, "--wait", "--timeout", "15"])
       try ctx.require(fileOpened.status == 0, "dew open a file", fileOpened.stderr)
       let fileID = try ctx.unwrap((fileOpened.json as? [String: Any])?["id"] as? String, "the file page's id")
+      // A file on this Mac is an outside agent's own to open: Claude Code's `dew` doesn't read its page, and nothing is asked.
+      let fileText = await shell.run(["text", "--tab", fileID])
+      ctx.expect(fileText.status == DewCommands.notAllowedCode && fileText.stderr.contains("files on this Mac"),
+                 "an agent doesn't read a file page", fileText.stderr)
+      ctx.expect(!permissions.hasOpenQuestion, "and nothing is asked about it")
       shell.end()
       shell = try DewShell(tool: tool, profile: profile, folder: scratch)
       let everyKey = key

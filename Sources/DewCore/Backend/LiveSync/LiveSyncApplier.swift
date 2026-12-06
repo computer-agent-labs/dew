@@ -10,6 +10,11 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   /// Existing workspaces whose Chromium profile changed.
   public var changedWorkspaceProfiles: Set<UUID> = []
   public var sitesChanged = false
+  /// Switches another Mac changed (`LiveSyncRecords.syncedSwitches`): their side effects run here too (an engine
+  /// setting goes to Chromium, `AppState.syncedPreferenceDidChange`).
+  public var changedSwitches: Set<AppPreference> = []
+  /// "Notifications from webpages" changed: Chromium's notifications default follows ("None" blocks).
+  public var notificationSettingChanged = false
   /// History visits came in or went (the history index reloads).
   public var historyChanged = false
   /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): Quick, when another Mac
@@ -200,16 +205,12 @@ public struct LiveSyncApplier {
         // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
         // otherwise (an incognito one too) gets this Mac's back. `title` is left out of the mismatch check so Macs on
         // different builds with a renamed built-in title don't ping-pong records. Its order (its place is
-        // `specialRank`'s) and pinned extensions are taken as they come, so two Macs agree and don't send it back and forth.
+        // `specialRank`'s) is taken as it comes, so two Macs agree and don't send it back and forth.
         if id == Workspace.quickWorkspaceId {
           let quick = library.ensureQuick()
-          let before = (quick.sortKey, quick.pinnedExtensionIds)
-          defer { if before != (quick.sortKey, quick.pinnedExtensionIds) { summary.changed += 1 } }
+          let before = quick.sortKey
+          defer { if before != quick.sortKey { summary.changed += 1 } }
           if let order = f["order"]?.number { quick.sortKey = order }
-          if let v = f["pinnedExtensions"]?.array {
-            let own = quick.pinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
-            quick.pinnedExtensionIds = v.compactMap(\.string) + own
-          }
           let canonical = LiveSyncRecords.workspaceRecord(quick, in: library) ?? [:]
           if canonical.contains(where: { key, value in
             key != "title" && (f[key].map { $0 != value } ?? false)
@@ -237,11 +238,6 @@ public struct LiveSyncApplier {
         if let v = f["iconUrl"] {
           // A local icon file means nothing on the other Mac, so it never sends one: an icon of this Mac's own stays.
           if let url = v.url { workspace.iconURL = url } else if LiveSyncRecords.isRemoteImageURL(workspace.iconURL) { workspace.iconURL = nil }
-        }
-        if let v = f["pinnedExtensions"]?.array {
-          // Only the Web Store's go between Macs: one of this Mac's own (unpacked) stays.
-          let own = workspace.pinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
-          workspace.pinnedExtensionIds = v.compactMap(\.string) + own
         }
         if let v = f["profile"] {
           let profile = v.uuid
@@ -767,10 +763,6 @@ public struct LiveSyncApplier {
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)] {
         if let id = f["defaultProfile"]?.uuid, library.profiles.contains(where: { $0.id == id }) { library.defaultProfileID = id }
         if let mode = f["linkPreviewMode"]?.string.flatMap(LinkPreviewMode.init(rawValue:)) { library.linkPreviewMode = mode }
-        if let v = f["pinnedExtensions"]?.array {
-          let own = library.globalPinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
-          library.globalPinnedExtensionIds = v.compactMap(\.string) + own
-        }
         summary.changed += 1
       }
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)], let p = applier.sources.preferences {
@@ -780,12 +772,19 @@ public struct LiveSyncApplier {
         if let v = f["colorScheme"]?.string.flatMap(ColorSchemeSetting.init(rawValue:)), v != p.colorScheme { p.colorScheme = v }
         if let v = f["notifications"]?.string.flatMap(WebNotificationSetting.init(rawValue:)), v != p.notificationSetting {
           p.notificationSetting = v
+          summary.notificationSettingChanged = true
         }
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }
+        let preferencesKey = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
         for key in LiveSyncRecords.syncedSwitches {
-          if let v = f[key.rawValue]?.bool, v != p.syncedBool(key) { p.setSyncedBool(key, v) }
+          guard let v = f[key.rawValue]?.bool, v != p.syncedBool(key) else { continue }
+          // Another Mac's "on" for a switch only the person turns on here: held at this Mac's own value, so this Mac's
+          // next diff doesn't read the difference as its own change and send "off" back.
+          guard LiveSyncRecords.appliesFromSync(key, v) else { decline(preferencesKey, key.rawValue); continue }
+          p.setSyncedBool(key, v)
+          summary.changedSwitches.insert(key)
         }
         summary.changed += 1
       }

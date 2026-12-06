@@ -6,7 +6,8 @@ extension AppExtras {
 }
 
 /// The title pill's private parts: Dew Agent's summary button, Translate's button and popover, an agent's label on the
-/// page card's edge by the title. Without them (nil) the pill has no summary or Translate button and publishes no gap.
+/// page card's edge by the title. Without them (nil) the pill has no summary or Translate button, and publishes its gap
+/// only for an extension's marker.
 @MainActor
 protocol TopBarExtras: AnyObject {
   /// The summary's button before the title (`TitlePill.summaryButtonShown`).
@@ -19,10 +20,9 @@ protocol TopBarExtras: AnyObject {
   func translatorPopover(app: AppState) -> (any TranslatorPopoverHost)?
   /// Whether an outside agent's thread has a run going (its title is drawn in the thread's header then).
   func threadHasRun(_ thread: UUID) -> Bool
-  /// Whether the page has an agent's mark or Dew Agent's notice placed by its title (`setTitleGap` is read then).
+  /// Whether the page has an agent's mark or Dew Agent's notice placed by its title: the pill publishes its title's gap
+  /// then (`PageMarkerSpace`), as it does for an extension's marker.
   func agentLabelShows(on tabID: UUID) -> Bool
-  /// The row between the left-hand controls and the title (window x), for an agent's label on the card's edge.
-  func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID)
 }
 
 /// The summary's button in the title pill (`TopBarExtras.summaryButton`).

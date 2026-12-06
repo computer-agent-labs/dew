@@ -15,8 +15,9 @@ public struct WorkspaceRecord: Codable, Sendable, Equatable, FetchableRecord, Pe
   public var autoClosing: Bool
   public var archivedAt: Date?
   public var showBadge: Bool
-  public var pinnedExtensionIds: String?
-  public var activeExtensionIds: String?
+  // `pinnedExtensionIds` and `activeExtensionIds`, extension places as earlier builds kept them, stay as columns no build reads: a save
+  // leaves what earlier builds wrote there (an upsert writes only these fields). Dew's own places are in
+  // `ExtensionSettings`.
   public var primaryTabId: String?
   public var secondaryTabId: String?
   public var createdAt: Date
@@ -250,13 +251,15 @@ public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, Pers
 public enum SettingKey {
   public static let defaultProfileId = "defaultProfileId"
   public static let linkPreviewMode = "linkPreviewMode"
+  /// Pinned extensions as earlier builds kept them: written by the storage move ("v5-dew-storage"), read by no
+  /// build (Dew's pins are in `ExtensionSettings`), so not among `all`.
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
   /// `BrowserLibrary.tweaksOff`.
   public static let tweaksOff = "tweaksOff"
   /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds), and
   /// which were turned private (`privatelyRetiredAgentThreads`): `RetiredAgentThreadsSetting`.
   public static let retiredAgentThreads = "retiredAgentThreads"
-  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff, retiredAgentThreads]
+  public static let all = [defaultProfileId, linkPreviewMode, tweaksOff, retiredAgentThreads]
 }
 
 /// The setting `SettingKey.retiredAgentThreads` holds.

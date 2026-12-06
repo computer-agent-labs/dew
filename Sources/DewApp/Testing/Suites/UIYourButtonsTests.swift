@@ -1492,7 +1492,7 @@ extension UISuites {
 
     // `dew buttons` (and Dew Agent's buttons tool, which runs it after its card): the same layout Customize Buttons sets, with
     // a toast and its Undo; its refusals; a change through dew mcp is the person's, and Dew Agent's only with its card's yes.
-    s.test("your buttons: dew buttons add puts Pin page in the top bar and Undo takes it back; through dew mcp only after Dew Agent's card",
+    s.test("your buttons: dew buttons add puts Pin page in the top bar and Undo takes it back; through dew mcp too, and Dew Agent's with no toast of its own",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -1542,10 +1542,11 @@ extension UISuites {
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons back")
 
-      // Through dew mcp a change is the person's: refused, and only Dew Agent's card lets one through.
+      // Through dew mcp a change is made as the person's is (an agent could edit the layout around Dew anyway).
       let agent = await dew("buttons", "add", "Pin", "page", mcp: true)
-      ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's change is refused", agent.stderr)
-      ctx.expectEqual(app.preferences.buttonLayout, .standard, "nothing changed")
+      ctx.expect(agent.status == 0 && app.preferences.buttonLayout.topBar.last == .command(pin), "an agent's change is made", agent.stderr)
+      ctx.expectEqual(await dew("buttons", "reset", mcp: true).status, 0, "and put back")
+      ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons back")
       ctx.expectEqual(await dew("buttons", "list", mcp: true).status, 0, "an agent can list them")
       let toastsBefore = app.toasts.visibleToasts.filter { $0.title == "Added Pin page to the top bar" }.count
       let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Pin", "page", mcp: true) }

@@ -165,8 +165,8 @@ final class TopBar: NSView {
       chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
       chrome.setAlwaysShowTopBar = { [weak app] on in
         guard let app else { return }
-        app.preferences.enableAutoHideTopBar = !on
-        app.layout.autoHideTopBar = !on
+        // Every window follows (`preferenceDidChange`), not just this one.
+        app.setBoolPreference(.enableAutoHideTopbar, !on)
       }
     }
     sidebarToggle.action = { [weak app] in

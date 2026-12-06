@@ -12,6 +12,8 @@ public struct SigmaOSImportCounts: Sendable, Equatable {
   public var historyItems = 0
   /// Sites with a login in SigmaOS's cookie stores (each counted once); nil when none could be read.
   public var signedInSites: Int?
+  /// Its extensions that can come from the Chrome Web Store (`SigmaOSImportScanner.extensions`); nil when not read.
+  public var extensions: Int?
 
   public init() {}
 
@@ -39,6 +41,7 @@ public struct SigmaOSImportCounts: Sendable, Equatable {
   public var kinds: [ImportDataType: Int] {
     var counts: [ImportDataType: Int] = [.session: pages + workspaces, .bookmarks: tags, .history: historyItems]
     if let signedInSites { counts[.cookies] = signedInSites }
+    if let extensions { counts[.extensions] = extensions }
     return counts
   }
 }
@@ -57,11 +60,14 @@ public struct SigmaOSImportScanner: Sendable {
     public var snapshot: LegacySnapshot?
     /// Its container's `Data` folder, where the cookie stores are.
     public var dataDirectory: URL?
+    /// Its extensions, for the store's installs (`SigmaOSImportScanner.extensions`).
+    public var extensions: [ImportedExtension]
 
-    public init(scan: BrowserImportScan, snapshot: LegacySnapshot? = nil, dataDirectory: URL? = nil) {
+    public init(scan: BrowserImportScan, snapshot: LegacySnapshot? = nil, dataDirectory: URL? = nil, extensions: [ImportedExtension] = []) {
       self.scan = scan
       self.snapshot = snapshot
       self.dataDirectory = dataDirectory
+      self.extensions = extensions
     }
   }
 
@@ -84,9 +90,32 @@ public struct SigmaOSImportScanner: Sendable {
     guard let snapshot = try? LegacyStoreReader(storeURL: copy).read() else { return Result(scan: scan, dataDirectory: data) }
     var counts = SigmaOSImportCounts(snapshot)
     counts.signedInSites = Self.signedInSites(containerDataDirectory: data, snapshot: snapshot)
+    let extensions = Self.extensions(containerDataDirectory: data, snapshot: snapshot)
+    counts.extensions = extensions.count
     scan.sigmaOS = counts
     scan.counts = counts.kinds
-    return Result(scan: scan, snapshot: snapshot, dataDirectory: data)
+    return Result(scan: scan, snapshot: snapshot, dataDirectory: data, extensions: extensions)
+  }
+
+  /// SigmaOS's extensions, as the Chrome Web Store installs them (`ImportExtensionInstaller`): each folder of its
+  /// `Documents/Extensions` named by an id shaped like the store's (SigmaOS unzipped each there; a name with `_` is an
+  /// update it staged), with its `manifest.json` for the store's install call, its name and icon. Not a theme. On when
+  /// SigmaOS had it on anywhere (everywhere or in a workspace); where exactly comes after its install
+  /// (`ExtensionsModel.takeSigmaOSPlaces`). One the store doesn't have (an unpacked one SigmaOS copied in, whose id came
+  /// from its folder) drops out at its install, as the other browsers' do (`ImportExtensionInstaller.shown`).
+  public static func extensions(containerDataDirectory: URL, snapshot: LegacySnapshot) -> [ImportedExtension] {
+    let root = containerDataDirectory.appendingPathComponent("Documents/Extensions", isDirectory: true)
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
+    let on = Set(snapshot.globalActiveExtensionIDs + snapshot.workspaces.flatMap(\.activeExtensionIDs))
+    return names.sorted().compactMap { id in
+      guard ChromiumImportReader.isExtensionID(id) else { return nil }
+      let folder = root.appendingPathComponent(id, isDirectory: true)
+      guard let manifest = BrowserImportLocator.jsonObject(at: folder.appendingPathComponent("manifest.json")), manifest["theme"] == nil,
+            let install = ChromiumImportReader.installManifest(manifest) else { return nil }
+      let name = ChromiumImportReader.localized(manifest["name"] as? String ?? id, manifest: manifest, directory: folder)
+      return ImportedExtension(id: id, name: name, iconFile: ChromiumImportReader.iconFile(manifest: manifest, directory: folder),
+                               manifest: install, isEnabled: on.contains(id))
+    }
   }
 
   /// The sites with a cookie in the stores the import reads (`LegacyCookieImportPlan`, with each separate-cookies

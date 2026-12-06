@@ -20,6 +20,9 @@ final class SettingsSearchTests: XCTestCase {
       ("cookies", "Third-party cookies"),
       ("ÄNIMATIONS", "Animations"),
       ("profiles", "Profiles"),
+      // The site setting's name, and another name people search for it by.
+      ("user agent", "Site settings"),
+      ("load page as", "Site settings"),
       ("xyz", nil),
       ("   ", nil),
     ]
@@ -117,6 +120,13 @@ final class SettingsSearchTests: XCTestCase {
     try set("ai", "false")
     XCTAssertEqual(try landing("settings.translation-language").last, "settings.ai")
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")
+    // Full access is in Connected agents (Manage on Let agents control Dew): found by its name, it lands on the switch
+    // while agents aren't let in, and on its own row, then the switch whose Manage opens it, while they are.
+    XCTAssertEqual(SettingsSearch.search("full access", in: entries).first?.anchor, "preferences.find.full-access")
+    try set("command-line", "false")
+    XCTAssertEqual(try landing("preferences.find.full-access"), ["settings.command-line"])
+    try set("command-line", "true")
+    XCTAssertEqual(try landing("preferences.find.full-access"), ["preferences.find.full-access", "settings.command-line"])
   }
 
   /// Sign-in prompts (FedCM) exists only on an engine with Chromium patch 0055: without it, Settings' search, Lazy
@@ -157,7 +167,7 @@ final class SettingsSearchTests: XCTestCase {
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))
     for own in ["preferences.find.auto-mode", "preferences.find.auto-sign-ins", "preferences.find.coordinate-agents",
-                "preferences.find.agent-access",
+                "preferences.find.agent-access", "preferences.find.full-access",
                 "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.ai-\(AIFeature.allCases.first { !$0.syncs }?.rawValue ?? "")"] {
       XCTAssertFalse(UIAnchors.isPointable(own), own)
     }

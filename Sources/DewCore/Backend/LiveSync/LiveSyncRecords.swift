@@ -80,6 +80,8 @@ public enum LiveSyncRecords {
     // Shelves: a page's address, every row's title (shelves' and folders' names too) and whether it's the person's own,
     // its icon, and what it was imported from.
     bookmark: ["title", "url", "icon", "keepsTitle", "source", "sourceId"],
+    // `pinnedExtensions` (here and in `settings`): pins as earlier builds sent them, still sealed while they do;
+    // no build reads them (an extension's pins go in its `webext` record).
     workspace: ["title", "icon", "iconUrl", "pinnedExtensions"],
     folder: ["name", "icon"],
     divider: ["name", "icon"],
@@ -392,7 +394,6 @@ public enum LiveSyncRecords {
       "autoClosing": .bool(false),
       "archived": archived ? .number(seconds(ws.archivedTimestamp) ?? 1) : .null,
       "order": .number(ws.sortKey),
-      "pinnedExtensions": .array(webStoreExtensionIDs(ws.pinnedExtensionIds).map(LiveValue.string)),
     ]
   }
 
@@ -556,8 +557,7 @@ public enum LiveSyncRecords {
   nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff, SettingKey.retiredAgentThreads])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
-    ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue),
-     "pinnedExtensions": .array(webStoreExtensionIDs(library.globalPinnedExtensionIds).map(LiveValue.string))]
+    ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue)]
   }
 
   /// Preferences, except this Mac's own (`perMacSwitches`, where downloads go, and the apps pages open without asking:
@@ -614,11 +614,20 @@ public enum LiveSyncRecords {
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):
   /// never synced.
-  nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
+  nonisolated static let perMacSwitches: Set<AppPreference> = [.enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
-                                                                .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts]
+                                                                .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts,
+                                                                .agentsFullAccess]
+  /// Switches another Mac can only turn off here: "Let agents control Dew" is turned on on each Mac by the person, in Dew
+  /// (`Preferences.installAgentSwitchSeals`), never by a record, which the sync ledger in the data folder could replay
+  /// forged. Its "on" still goes to the account.
+  nonisolated static let offOnlySwitches: Set<AppPreference> = [.allowCommandLineControl]
+
+  /// Whether a synced `value` for `key` is applied on this Mac (`offOnlySwitches`).
+  nonisolated static func appliesFromSync(_ key: AppPreference, _ value: Bool) -> Bool { !value || !offOnlySwitches.contains(key) }
+
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 
@@ -641,7 +650,7 @@ public enum LiveSyncRecords {
 
   // MARK: Values
 
-  /// A page's address as a record has it (a New Page's is `dew://newpage`; never SigmaOS's `sigma://`); nil for one another Mac can't open.
+  /// A page's address as a record has it (a New Page's is `dew://newpage`); nil for one another Mac can't open.
   static func urlString(_ tab: BrowserTab) -> String? {
     guard let url = tab.url else { return BrowserTab.newPageURLPrefix }
     return urlString(url)
@@ -667,14 +676,6 @@ public enum LiveSyncRecords {
   static func isRemoteImageURL(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else { return false }
     return urlString(url) != nil
-  }
-
-  /// A Chrome Web Store extension's id (32 letters a–p): another's (an unpacked one's) means nothing on another Mac.
-  nonisolated static func webStoreExtensionIDs(_ ids: [String]) -> [String] {
-    var seen = Set<String>()
-    return ids.filter { id in
-      id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") } && seen.insert(id).inserted
-    }
   }
 
   nonisolated static func seconds(_ date: Date?) -> Double? {

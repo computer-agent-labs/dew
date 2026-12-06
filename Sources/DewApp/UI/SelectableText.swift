@@ -4,7 +4,9 @@ import DewCore
 /// Selectable, non-editable text with clickable links: an `NSTextView` sized to its text.
 @MainActor
 final class SelectableText: NSTextView, NSTextViewDelegate {
-  /// The size of a chat's and an ask card's text (Dew Agent's answers, `AgentDialogCard` inline).
+  /// The size of a chat's and an ask card's text (Dew Agent's answers, `AgentDialogCard` inline), a recipe at Default:
+  /// every run, heading, code block, list and table scales once from it at use (`DewType.font`), never from a
+  /// pre-scaled size.
   static let chatFontSize: CGFloat = 14
 
   private let openLink: (URL) -> Void
@@ -47,7 +49,7 @@ final class SelectableText: NSTextView, NSTextViewDelegate {
   /// The first line's baseline, from the top.
   var firstBaseline: CGFloat {
     guard let layout = layoutManager, let storage = textStorage, storage.length > 0 else { return 0 }
-    let font = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: SelectableText.chatFontSize)
+    let font = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? DewType.font(SelectableText.chatFontSize)
     let rect = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
     return rect.minY + font.ascender
   }

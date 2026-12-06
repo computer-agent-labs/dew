@@ -20,7 +20,7 @@ class StandardButton: NSView {
       guard isEnabled != oldValue else { return }
       Pointer.refresh(self)
       setAccessibilityEnabled(isEnabled)
-      if !isEnabled, pressed { pressed = false; scale(false) }
+      if !isEnabled, pressed { pressed = false; scale(false); pressChanged(false) }
       hoverUpdated()
     }
   }
@@ -145,10 +145,13 @@ class StandardButton: NSView {
   }
   /// A subclass's hover look.
   func hoverChanged() {}
+  /// A subclass's pressed look (a raised face going flat while held).
+  func pressChanged(_ pressed: Bool) {}
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     pressed = true; refill(animated: true); scale(true)
+    pressChanged(true)
   }
   // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
@@ -158,6 +161,7 @@ class StandardButton: NSView {
     pressed = inside
     refill(animated: true)
     scale(inside)
+    pressChanged(inside)
   }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
@@ -166,6 +170,7 @@ class StandardButton: NSView {
     pressed = false
     refill(animated: true)
     scale(false)
+    pressChanged(false)
     if inside { action?() }
   }
 
@@ -177,44 +182,85 @@ class StandardButton: NSView {
   }
 }
 
-/// The split screen's home (Content/SideViews/SideViews.swift's `SplitScreenHomeView`, in AppKit), 20 pt in: "+ New Side
-/// Page" (title semibold, with ⇧ Space under it 10 pt down, 30 pt above and below) on the theme's background; then the
-/// side views' rows (50 pt, 10 pt apart): their icon (title 2 semibold) and name (title 3 medium) and the shortcut's
-/// keys (18 pt text caps at 50 %): Ask Dew, Extensions, Downloads, Send page to side.
+/// The side panel's home: what the panel can show while it has no page. 15 pt in from the panel's edges at every width
+/// (Downloads' `listInset`, the Extensions view's edge), from the top: "New Side Page", the one main
+/// action, a grey button on the raised key (`NewSideButton`, 48 pt, r8, flat while held); 20 pt under it the side views'
+/// list on the panel's glass: Ask Dew (Dew Agent's mark), Extensions, Downloads and, under a hairline, Send page to side.
+/// Each row is the + menu's row (`SidebarCreateMenu`) at 120 %: 48 pt, 2 pt apart, its icon 18 pt in a 24 pt box 10 pt
+/// in, its name 16 medium at 46 pt, its keys as glass keys (`HintGlassKey`, 22 pt) 10 pt from its end; clear at rest,
+/// primary 8 % hovered and 14 % pressed. The button's keys are plain glyphs right after its words (design rule K4: a
+/// button's).
 @MainActor
 final class SplitHome: NSView {
   private let app: AppState
-  private let newSide = StandardButton()
-  private let newTitle = Label(labelWithString: "")
+  private let newSide = NewSideButton()
+  private let plus = StillLayer()
+  private let newTitle = Label(labelWithString: "New Side Page")
   private var newCaps: [CALayer] = []
   private var rows: [Row] = []
-  /// The palette's colours, stored by its observation (`layout()` reads no @Observable state).
+  private let hairline = CALayer()
+  /// What it shows, stored by its observation (`layout()` reads no @Observable state): the palette's colours, the
+  /// button's keys and whether there's a main page to send.
   private var colors = PaletteColors()
+  private var newKeys: [String] = []
+  private var canSend = true
   private var observation: StateObservation?
+
+  /// The column's room from the panel's edges (the other side views' edge, so nothing jumps between them).
+  static let inset: CGFloat = 15
+  // Design exception T1: the + menu's row 20 % larger (48 pt rows, 18 pt icons in a 24 pt box, 16 pt names, 22 pt keys),
+  // so the words sit at 16, off the type ladder (approved 2026-12-05: these elements 20 % larger).
+  /// A row's and the button's height, the rows' gap, the gap under the button.
+  static let rowHeight: CGFloat = 48
+  static let rowGap: CGFloat = 2
+  static let buttonGap: CGFloat = 20
+  /// The icon box's start and side, and where the names start.
+  static let iconX: CGFloat = 10
+  static let iconBox: CGFloat = 24
+  static let textX: CGFloat = 46
+  /// The icons' and the names' sizes, the glass keys' face height on the rows and their least width, the room at a
+  /// row's end, and the gap between the button's words and its keys.
+  static var iconSize: CGFloat { DewType.icon(18) }
+  static let textSize: CGFloat = 16
+  static let keyHeight: CGFloat = 22
+  static let keyMinWidth: CGFloat = 24
+  static let endRoom: CGFloat = 10
+  static let keysGap: CGFloat = 8
+  /// The button's keys' size (plain glyphs, design rule K4).
+  static let keysSize: CGFloat = 14
 
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    newSide.scalesContent = true
+    plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    newSide.content.layer?.addSublayer(plus)
+    DewType.track(newTitle, Self.textSize, weight: .semibold)
+    newTitle.textColor = .labelColor
+    newTitle.lineBreakMode = .byTruncatingTail
     newSide.content.addSubview(newTitle)
     newSide.action = { [weak app] in app?.actions.newPage(inSide: true) }
     newSide.setAccessibilityIdentifier("sideView.home.newSidePage")
     newSide.setAccessibilityLabel("New Side Page")
+    ViewAnchors.tag(newSide, "sideView.home.newSidePage")
     addSubview(newSide)
+    hairline.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(hairline)
     let show: (SideViewType) -> () -> Void = { type in { [weak app] in
       app?.rightPanel.sideViewType = type
       app?.rightPanel.showing = true
     } }
     rows = [
-      Row(app: app, icon: "ellipses.bubble.fill", title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
+      // Dew Agent's icon: the picked app icon's mark, in its own colours (`DewMark.drawsMark`).
+      Row(app: app, icon: DewSymbol.dewAgent.rawValue, title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
         guard let app else { return }
         // Dew Agent's chat opens itself (`ShellExtras.openAskDew`); without it, the panel with only its composer.
         if AppExtras.shell?.openAskDew(app) != true { show(.assistant)() }
       },
-      Row(app: app, icon: "puzzlepiece.extension.fill", title: "Extensions", keys: { app.keycaps(.toggleExtensionsManager) },
+      Row(app: app, icon: "puzzlepiece.extension", title: "Extensions", keys: { app.keycaps(.toggleExtensionsManager) },
           id: "sideView.home.extensions", action: show(.extensions)),
-      Row(app: app, icon: "arrow.down.circle.fill", title: "Downloads", keys: { nil }, id: "sideView.home.downloads", action: show(.downloadManager)),
+      Row(app: app, icon: "arrow.down.circle", title: "Downloads", keys: { nil }, id: "sideView.home.downloads", action: show(.downloadManager)),
+      // The command bar's own icon for it.
       Row(app: app, icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", keys: { app.keycaps(.sendToSideView) },
           id: "sideView.home.sendToSide") { [weak app] in
         guard let app, let tab = app.currentWorkspace?.primaryTab else { return }
@@ -234,17 +280,28 @@ final class SplitHome: NSView {
     }
   }
 
-  /// What it shows: the palette's colours and each row's keys (a shortcut changed in Settings).
+  /// What it shows: the palette's colours, each row's keys and the button's (a shortcut changed in Settings), and
+  /// whether this workspace has a main page to send.
   private func reads() -> Reads {
     var reads = Reads()
     reads.add(PaletteColors(app.palette))
     for row in rows { reads.add(row.currentKeys()) }
+    reads.add(app.keycaps(.lazySearchInSide))
+    reads.add(app.keycaps(.newPageInSide))
+    reads.add(app.currentWorkspace?.primaryTab != nil)
     return reads
   }
 
   private func take() {
     colors = PaletteColors(app.palette)
+    newKeys = Self.newSideKeys(app)
+    canSend = app.currentWorkspace?.primaryTab != nil
     for row in rows { row.take(colors: colors) }
+    // Nothing to send without a main page: disabled, at half, as its command bar row is (design rule K2).
+    if let send = rows.last {
+      send.isEnabled = canSend
+      send.alphaValue = canSend ? 1 : 0.5
+    }
   }
 
   @available(*, unavailable)
@@ -252,52 +309,146 @@ final class SplitHome: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// New Side Page's keys, as bound now (design rule W8): Search in a new side page's (⇧Space, the shortcut it already
+  /// has, 2026-12-05); where those don't work (Classic turns single keys off), New side page's (⌥⌘T in Classic); none,
+  /// no hint.
+  static func newSideKeys(_ app: AppState) -> [String] {
+    let search = app.keycaps(.lazySearchInSide)
+    return search.isEmpty ? app.keycaps(.newPageInSide) : search
+  }
+
+  /// A name's line's y in a container `height` tall (flipped or not), set so the middle of its lowercase letters is
+  /// `midY` down from the container's top (design rule S6). A button's content is not flipped: there `textTop` measured
+  /// from the bottom put the words 2 pt under the icon's middle (seen in a capture, 2026-12-05).
+  static func textY(_ label: NSTextField, midY: CGFloat, height: CGFloat, flipped: Bool) -> CGFloat {
+    let top = textTop(label, midY: midY)
+    return flipped ? top : height - top - label.intrinsicContentSize.height
+  }
+
+  /// The top of a name's line set so the middle of its lowercase letters (half its x-height over its baseline) is on
+  /// `midY` (design rule S6).
+  static func textTop(_ label: NSTextField, midY: CGFloat) -> CGFloat {
+    let font = label.font ?? DewType.font(13)
+    // The label's own baseline (its cell's), at its own size: a baseline worked out from the font's ascender sat a point
+    // high at 16 pt (pixel kit, 2026-12-05).
+    let size = label.intrinsicContentSize
+    if label.frame.size != size { label.setFrameSize(size) }
+    return midY + font.xHeight / 2 - label.firstBaselineOffsetFromTop
+  }
+
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let inner = bounds.insetBy(dx: 20, dy: 20)
-    // "+ New Side Page": 22 pt semibold (`.title`), ⇧ Space under it.
-    let titleFont = DewType.font(22, weight: .semibold)
-    let text = NSMutableAttributedString()
-    if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: DewType.size(22), weight: .semibold)) {
-      let attachment = NSTextAttachment()
-      attachment.image = plus
-      text.append(NSAttributedString(attachment: attachment))
-    }
-    text.append(NSAttributedString(string: " New Side Page"))
-    text.addAttributes([.font: titleFont, .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: text.length))
-    newTitle.attributedStringValue = text
-    newTitle.lineBreakMode = .byTruncatingTail
+    let column = max(0, bounds.width - 2 * Self.inset)
+    let x0 = Self.inset
+    var y = Self.inset
+    // New Side Page: the rows' grid on the raised key.
+    newSide.frame = CGRect(x: x0, y: y, width: column, height: Self.rowHeight)
+    let mid = Self.rowHeight / 2
     let ts = newTitle.intrinsicContentSize
+    // Its words' and keys' room: from the rows' title edge to its end's room.
+    let room = max(0, column - Self.endRoom - Self.textX)
+    let words = min(ts.width - 4, room)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let image = SymbolImages.image("plus", pointSize: Self.iconSize, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale) {
+      image.apply(to: plus)
+      plus.bounds = CGRect(origin: .zero, size: image.size)
+      let ink = SymbolImages.inkMiddle("plus", pointSize: Self.iconSize, weight: .semibold, of: image)
+      plus.position = CGPoint(x: Self.iconX + Self.iconBox / 2 + image.size.width / 2 - ink.x,
+                              y: Pixel.round(mid + image.size.height / 2 - ink.y, scale: scale))
+    }
     for cap in newCaps { cap.removeFromSuperlayer() }
     newCaps = []
-    let caps = ["shift", "space"].compactMap { Keycap.image($0, style: .secondary, colors: colors, appearance: appearance, scale: scale) }
-    let capsWidth = caps.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, caps.count - 1)) * 5
-    let capsHeight = caps.map(\.layout.height).max() ?? 24
-    let buttonHeight = 30 + ts.height + 10 + capsHeight + 30
-    newSide.color = colors.background
-    newSide.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: buttonHeight)
-    newTitle.frame = CGRect(x: max(0, (inner.width - ts.width) / 2), y: 30, width: min(ts.width, inner.width), height: ts.height)
-    if let host = newSide.content.layer {
-      var x = (inner.width - capsWidth) / 2
-      for drawn in caps {
-        var placed: [CALayer] = []
-        Keycap.place([drawn], in: &placed, parent: host, x: x, midY: 30 + ts.height + 10 + capsHeight / 2, scale: scale)
-        newCaps += placed
-        x += drawn.layout.width + 5
-      }
+    // Its keys right after its words, as a dialog key's ("Cancel esc"), shown only where they
+    // fit whole (design rules K4, W10: the keys give way before the words); in the panel's quiet grey, as its section
+    // titles (the secondary grey read 3.9:1 on the light key, design rule C10).
+    if let host = newSide.content.layer, let drawn = Keycap.textLine(ShortcutModifiers.menuOrdered(newKeys), size: Self.keysSize / 0.72,
+                                                                      ink: ExtensionsManager.quietInk, appearance: appearance, scale: scale),
+       words + Self.keysGap + drawn.layout.width <= room {
+      // The line's lowercase middle on the words' (design rule S6), not its box's middle: the box's middle sat 1.75 pt
+      // above "space".
+      // text-size: the keys' line is a keycap's glyphs, which stay their size.
+      let font = NSFont.systemFont(ofSize: Self.keysSize, weight: .semibold)
+      let rounded = NSFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: Self.keysSize) ?? font // text-size: keycap glyphs
+      let low = drawn.layout.height / 2 + rounded.descender - rounded.xHeight / 2
+      // Up by that much: the button's content is not flipped, so up is a larger y there.
+      let up = newSide.content.isFlipped ? -low : low
+      Keycap.place([drawn], in: &newCaps, parent: host, x: Self.textX + words + Self.keysGap, midY: mid + up, scale: scale)
     }
-    var y = newSide.frame.maxY + 10
-    for row in rows {
-      row.color = colors.background
-      row.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: 50)
+    CATransaction.commit()
+    newTitle.frame = CGRect(x: Self.textX - 2, y: Pixel.round(Self.textY(newTitle, midY: mid, height: Self.rowHeight, flipped: newSide.content.isFlipped), scale: scale),
+                            width: max(0, words + 4), height: ts.height)
+    newSide.setAccessibilityLabel(newKeys.isEmpty ? "New Side Page" : "New Side Page, \(Keycap.spokenKeys(newKeys))")
+    y += Self.rowHeight + Self.buttonGap
+    // The list, a hairline before its last row (an action; the others open a side view).
+    for (i, row) in rows.enumerated() {
+      if i == rows.count - 1 {
+        y += 5 - Self.rowGap
+        let line = 1 / scale
+        hairline.frame = CGRect(x: x0 + Self.textX, y: y, width: max(0, column - Self.textX - Self.endRoom), height: line)
+        hairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        y += line + 5
+      }
+      row.frame = CGRect(x: x0, y: y, width: column, height: Self.rowHeight)
       row.needsLayout = true
-      y += 50 + 10
+      y += Self.rowHeight + Self.rowGap
     }
   }
 
-  /// A side view's row: icon (title 2 semibold, 5 pt more after it), name (title 3 medium), the keys at 50 %; 10 pt in.
+  /// New Side Page's button: a dialog's key (`ModalKeyFace`, design rule G14: the emboss's light and shadow and the
+  /// key's side and foot), grey as the panel's controls (primary 5 %, 8 % hovered, 14 % pressed: the glass shows
+  /// through, design rule G13), r8; pressed, the key goes flat, no shrink (as `SettingsMainButton` in the accent).
+  final class NewSideButton: StandardButton {
+    private let face = ModalKeyFace()
+    private var held = false
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      radius = 8
+      scaleAmount = nil
+      // The key draws the fill: the button's own layer stays clear in every state.
+      color = .clear
+      hoveredColor = .clear
+      pressedColor = .clear
+      // An untinted face: in light the emboss's light goes to full white, so it shows on the grey (design rule G14).
+      face.neutral = true
+      addSubview(face, positioned: .below, relativeTo: content)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Unclipped: the key's shadow and side reach past the button (`ModalKeyFace`'s note).
+    override var clipsToBounds: Bool { get { false } set {} }
+
+    override func layout() {
+      super.layout()
+      layer?.masksToBounds = false
+      layer?.backgroundColor = nil
+      face.frame = bounds
+      face.fill = NSColor.labelColor.opacity(held ? 0.14 : hovering ? 0.08 : 0.05)
+    }
+
+    override func hoverChanged() { needsLayout = true }
+
+    override func pressChanged(_ pressed: Bool) {
+      held = pressed
+      face.pressed = pressed
+      needsLayout = true
+    }
+  }
+
+  /// A side view's row (`SidebarCreateMenu`'s at 120 %): its icon 18 pt in a 24 pt box 10 pt in, its name 16 medium at
+  /// 46 pt, its keys as 22 pt glass keys 10 pt from its end, 14 pt clear of the name (hidden first when the row runs
+  /// short, design rule W10); clear at rest, primary 8 % hovered, 14 % pressed, no scale.
   final class Row: StandardButton {
     private let app: AppState
     private let icon: String
@@ -322,11 +473,16 @@ final class SplitHome: NSView {
       self.icon = icon
       self.keys = keys
       super.init(frame: .zero)
-      animatesHover = false
+      radius = 8
+      scaleAmount = nil
+      color = .clear
+      hoveredColor = NSColor.labelColor.opacity(0.08)
+      pressedColor = NSColor.labelColor.opacity(0.14)
       self.action = action
       self.title.stringValue = title
-      DewType.track(self.title, 15, weight: .medium)
+      DewType.track(self.title, SplitHome.textSize, weight: .medium)
       self.title.textColor = .labelColor
+      self.title.lineBreakMode = .byTruncatingTail
       content.addSubview(self.title)
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       content.layer?.addSublayer(glyph)
@@ -339,33 +495,42 @@ final class SplitHome: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      var x: CGFloat = 10
-      if let image = SymbolImages.image(icon, pointSize: 17, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale) {
+      let mid = bounds.height / 2
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
-        glyph.position = CGPoint(x: x + image.size.width / 2, y: bounds.midY)
-        x += image.size.width + 5 + 5
+        // The ink's middle on the box's middle and on the words' (a picture, the Dew mark, by its own middle).
+        let ink = image.isPicture ? CGPoint(x: image.size.width / 2, y: image.size.height / 2)
+          : SymbolImages.inkMiddle(icon, pointSize: SplitHome.iconSize, weight: .regular, of: image)
+        glyph.position = CGPoint(x: Pixel.round(SplitHome.iconX + SplitHome.iconBox / 2 + image.size.width / 2 - ink.x, scale: scale),
+                                 y: Pixel.round(mid + image.size.height / 2 - ink.y, scale: scale))
       }
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
-      var end = bounds.width - 10
-      // VoiceOver: the title, then its keys as `KeycapText` says them ("New Side Page, shift space").
-      // (nil: no keys at all; [] an unbound command, an empty keycap text that still takes the 5 pt.)
-      let shownKeys = self.shownKeys
-      let spoken = shownKeys.map(Keycap.spokenKeys) ?? ""
+      // VoiceOver: the title, then its keys as `KeycapText` says them ("Extensions, option E").
+      let shownKeys = self.shownKeys ?? []
+      let spoken = Keycap.spokenKeys(shownKeys)
       setAccessibilityLabel(spoken.isEmpty ? title.stringValue : "\(title.stringValue), \(spoken)")
-      if let shownKeys, let host = content.layer {
-        // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
-        let drawn = Keycap.row(shownKeys, size: 18, style: .text, colors: colors, appearance: appearance, scale: scale)
-        let w = drawn.reduce(0) { $0 + $1.layout.width }
-        end -= w
-        Keycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.midY, scale: scale)
-        for cap in caps { cap.opacity = 0.5 }
-        // The HStack's 5 pt between the title and the keys.
-        end -= 5
-      }
       let ts = title.intrinsicContentSize
-      title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: max(0, min(ts.width, end - x + 4)), height: ts.height)
+      var end = bounds.width - SplitHome.endRoom
+      if !shownKeys.isEmpty, let host = content.layer {
+        // The glass keys (design rule K16: a row's key hint), 5 pt apart, in macOS's order (⌥⌘E), their face centred on
+        // the row less the side's room under it; left out when the name would need their room.
+        let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let drawn = ShortcutModifiers.menuOrdered(shownKeys).compactMap {
+          HintGlassKey.drawn($0, height: SplitHome.keyHeight, minWidth: SplitHome.keyMinWidth, more: more, appearance: appearance, scale: scale)
+        }
+        let width = drawn.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, drawn.count - 1)) * 5
+        if SplitHome.textX + ts.width - 4 + 14 + width <= end {
+          _ = Keycap.place(drawn, in: &caps, parent: host, x: end - width, midY: mid - HintGlassKey.travel / 2, scale: scale, spacing: 5)
+          end -= width + 14
+        }
+      }
+      CATransaction.commit()
+      title.frame = CGRect(x: SplitHome.textX - 2, y: Pixel.round(SplitHome.textY(title, midY: mid, height: bounds.height, flipped: content.isFlipped), scale: scale),
+                           width: max(0, min(ts.width, end - SplitHome.textX + 4)), height: ts.height)
     }
   }
 }
@@ -444,7 +609,7 @@ final class DownloadsSide: NSView {
     ViewAnchors.tag(back, "sideView.downloads.back")
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Extensions; the three move to the
     // ladder together
-    title.font = SidePanelHeader.titleFont
+    SidePanelHeader.trackTitle(title)
     title.textColor = .labelColor
     title.lineBreakMode = .byTruncatingTail
     clear.action = { [weak self] in self?.clearAll() }

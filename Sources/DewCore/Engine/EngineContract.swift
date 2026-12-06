@@ -501,10 +501,12 @@ public struct NavigationRequest: Sendable, Equatable {
   /// GET without a body may be loaded again in another engine by its URL (`EngineRouter`, WebKit routing).
   public var method: String
   public var hasBody: Bool
+  /// A history step (Back, Forward, a history menu's entry) to an entry of the page's own history.
+  public var isBackForward: Bool
   public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String, method: String = "GET",
-              hasBody: Bool = false) {
+              hasBody: Bool = false, isBackForward: Bool = false) {
     self.url = url; self.isMainFrame = isMainFrame; self.userGesture = userGesture; self.isRedirect = isRedirect; self.transition = transition
-    self.method = method; self.hasBody = hasBody
+    self.method = method; self.hasBody = hasBody; self.isBackForward = isBackForward
   }
 }
 
@@ -909,17 +911,18 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
-  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
-  /// `completion` runs once it applies (load after it so the request carries it).
-  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void)
+  /// Site "User agent": the user agent sent by this page and seen by its scripts from now on, with its UA client hints
+  /// (nil = the engine's own). `completion` runs once it applies (load after it so the request carries it).
+  func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void)
 
   /// Evaluates JS in the main frame; returns the JSON-encoded result (or nil for undefined).
   func evaluateJavaScript(_ script: String) async throws -> String?
   /// Same, optionally with transient user activation (required by e.g. requestPictureInPicture, fullscreen, clipboard).
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String?
-  /// Reads up to 4000 characters of visible page text for Translator language detection without attaching a DevTools
-  /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
-  func sampleLanguageText() async -> String?
+  /// Reads what the page says about its language (`PageLanguageSample`: visible prose by block, its declared language,
+  /// its "don't translate") for the translator's offer, without attaching a DevTools session / V8 Inspector. Default
+  /// implementation falls back to `evaluateJavaScript(PageLanguageSample.script)`.
+  func sampleLanguage() async -> PageLanguageSample?
   /// Installs a field script (with its optional prelude) in the main frame so native reset callbacks stay helper-owned.
   /// Default implementation falls back to `evaluateJavaScript(script.fullSource + "\n0")`.
   func installPasswordScript(_ script: UserScript) async
@@ -1079,11 +1082,11 @@ public struct PasskeySuggestion: Equatable, Sendable {
 }
 
 public extension BrowserHandle {
-  func sampleLanguageText() async -> String? {
-    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+  func sampleLanguage() async -> PageLanguageSample? {
+    guard let json = try? await evaluateJavaScript(PageLanguageSample.script),
           let data = json.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
-    return decoded
+    return PageLanguageSample.decode(decoded)
   }
 
   func installPasswordScript(_ script: UserScript) async {
@@ -1372,6 +1375,27 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   case unknown
 }
 
+/// An extension's `chrome.debugger` session: the extension controlling a page (or a worker) through the DevTools
+/// protocol.
+public struct ExtensionDebuggerSession: Hashable, Sendable {
+  public let id: Int
+  public let extensionID: String
+  /// The extension's name, as its manifest gives it.
+  public let name: String
+  /// The page it's on; nil for a target that isn't a page of the app's (a worker, the extension's own background page).
+  public let browser: BrowserID?
+  /// The target's DevTools type ("page", "iframe", "worker", "service_worker", "background_page", "other").
+  public let targetKind: String
+
+  public init(id: Int, extensionID: String, name: String, browser: BrowserID?, targetKind: String) {
+    self.id = id
+    self.extensionID = extensionID
+    self.name = name
+    self.browser = browser
+    self.targetKind = targetKind
+  }
+}
+
 /// An extension asking for its side panel (Chrome's own side panel never shows when the engine delivers these).
 @MainActor public struct ExtensionSidePanelRequest {
   public enum Kind: Sendable, Equatable {
@@ -1471,6 +1495,20 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   /// Called on main when `passwordSavingControllers` changed.
   var onPasswordSavingControllersChange: (@MainActor () -> Void)? { get set }
 
+  // MARK: Extensions controlling pages (`chrome.debugger`)
+
+  /// The engine reports extensions' `chrome.debugger` sessions (`onDebuggerAttach` / `onDebuggerDetach`); false: none is
+  /// reported.
+  var reportsDebuggerSessions: Bool { get }
+  /// A session attached, asked inside the engine's attach: answer at once. False refuses it (the extension's attach
+  /// fails). Unset: every session goes ahead.
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)? { get set }
+  /// A session told to `onDebuggerAttach` ended, whichever way it went.
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)? { get set }
+  /// Ends a session as the person's cancel: the extension hears `chrome.debugger.onDetach` ("canceled_by_user").
+  /// False when it's gone already.
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool
+
   // MARK: Side panels (`chrome.sidePanel`; the app shows them)
 
   /// The engine hands extension side panels to the app (`onSidePanelRequest`); false: they don't show at all.
@@ -1532,10 +1570,13 @@ public struct UserScript: Sendable, Hashable {
   /// under the login and the address / card scripts). `source` is then the script's own code alone; `fullSource` is
   /// both, as one script.
   public var prelude: Prelude?
+  /// Also runs in a blank, srcdoc or blob frame (a fresh iframe), matched by the origin it inherits from the page that
+  /// made it; else only in http(s) frames. A frame with an opaque origin (data:, sandboxed) gets nothing.
+  public var matchAboutBlank: Bool
   public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = [],
-              prelude: Prelude? = nil) {
+              prelude: Prelude? = nil, matchAboutBlank: Bool = false) {
     self.name = name; self.source = source; self.injectionTime = injectionTime; self.allFrames = allFrames; self.matches = matches
-    self.prelude = prelude
+    self.prelude = prelude; self.matchAboutBlank = matchAboutBlank
   }
 
   /// The prelude, then the script: what a frame runs for this script when no other script brought the prelude.
@@ -1674,6 +1715,16 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// A page's DevTools can be kept in a window of its own (`BrowserHandle.keepDevToolsInOwnWindow`; the pending update
   /// of Chromium patch 0057): a sign-in pop-up's page is inspected only with it.
   var keepsDevToolsInOwnWindow: Bool { get }
+  /// Service and shared workers start with their site's "User agent" setting's user agent and client hints (pending Chromium
+  /// patch 0076, export `dew_worker_user_agents_v1`): false without it, and they start with the engine's own.
+  var supportsWorkerUserAgents: Bool { get }
+  /// Pages' navigations take their site's "User agent" in the engine too (pending Chromium patch 0076, export
+  /// `dew_site_user_agent_navigations_v1`, on with the worker table): the page's per-page override from its first
+  /// request, out-of-process frames included, so the app sets no DevTools override and holds no navigation for it.
+  var decidesSiteUserAgents: Bool { get }
+  /// The user agents service and shared workers start with, per site: in profiles on disk, or off the record (private
+  /// pages). Replaces the last table; a worker that runs keeps the one it started with. Nothing without the patch.
+  func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool)
   /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
   var supportsThirdPartyCookiesPerSite: Bool { get }
   /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.

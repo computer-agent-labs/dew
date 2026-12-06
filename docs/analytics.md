@@ -59,6 +59,7 @@ the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog 
 | `app_launched` | Dew starts | Whether it's this Mac's first launch |
 | `active_day` | The first time Dew is in front each day | The "who" snapshot: counts of workspaces, pages, pinned pages, folders, favorites, extensions, tweaks, profiles and shortcuts you changed; default browser or not; search engine; theme; shortcut style; high refresh rate; link previews; and whether sync, agents, AI, Hindsight, animations, hints, page previews, suggestions and nightly updates are on |
 | `app_updated` | The first launch on another build | The build before and the build now |
+| `update_no_way_up` | An update check finds newer builds but none this build can update to | This build and the oldest build the newer ones update from |
 | `analytics_turned_off` | "Share usage stats" is turned off | Nothing; it is the last event |
 | `signed_in` | A sign-in finishes | Email, Apple or Google |
 | `signed_out` | You log out | Nothing |

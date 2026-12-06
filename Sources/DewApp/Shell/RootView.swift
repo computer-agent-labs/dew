@@ -25,6 +25,8 @@ final class RootView: NSView {
   private let agentEdges: AgentEdges?
   private var agentGlows: NSView? { agentEdges?.glows }
   private var agentLabels: NSView? { agentEdges?.labels }
+  /// Extensions controlling the shown pages, on the cards' edges after the agents' labels.
+  private let extensionMarkers: ExtensionEdgeMarkers
   private let sidebar: Sidebar
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: PageCard
@@ -120,6 +122,7 @@ final class RootView: NSView {
     topBar = TopBar(app: app)
     buttonEditor = ButtonEditorLayer(app: app)
     agentEdges = AgentEdges(app: app)
+    extensionMarkers = ExtensionEdgeMarkers(app: app)
     sidebar = Sidebar(app: app)
     sideCard = PageCard(app: app, pane: .side)
     sidePanel = PanelGlass(app: app)
@@ -170,6 +173,7 @@ final class RootView: NSView {
     addSubview(topBar)
     if let agentGlows { addSubview(agentGlows) }
     if let agentLabels { addSubview(agentLabels) }
+    addSubview(extensionMarkers)
     addSubview(splitHandle)
     addSubview(sidebar)
     // A panel docked in place hands its header over to the top bar's left segment as it lands.
@@ -490,6 +494,7 @@ final class RootView: NSView {
                                          ("sidebarDivider", sidebarDivider), ("workspaceSwitcher", workspaceSwitcher),
                                          ("extensionPopups", extensionPopups), ("themePicker", themePicker), ("shellModals", shellModals),
                                          ("toasts", toastsView), ("agentGlows", agentGlows), ("agentLabels", agentLabels),
+                                         ("extensionMarkers", extensionMarkers),
                                          ("splitHandle", splitHandle), ("splitDropTarget", splitDropTarget)]
       for (name, view) in parts {
         guard let view else { continue }
@@ -774,6 +779,10 @@ final class RootView: NSView {
       step("agentLabels") {
         agentEdges.placeLabels(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
       }
+    }
+    extensionMarkers.frame = bounds
+    step("extensionMarkers") {
+      extensionMarkers.place(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
     }
     step("sidebar") { sidebar.place(geo, motion: motion) }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
@@ -1284,7 +1293,7 @@ final class RootView: NSView {
       && !isDesktopPicture(view) {
       view.isHidden = view.isHidden || shows
       // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
-      // Self-hiding idle overlays (`sideHost`, `mainDim`, `sideDim`, `agentGlows`, `agentLabels`,
+      // Self-hiding idle overlays (`sideHost`, `mainDim`, `sideDim`, `agentGlows`, `agentLabels`, `extensionMarkers`,
       // `workspaceSwitcher`, `splitDropTarget`, `pairDropTarget`, `mainPaneDropTarget`, `sidePaneDropTarget`)
       // stay hidden when unused and un-hide themselves on active state.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar

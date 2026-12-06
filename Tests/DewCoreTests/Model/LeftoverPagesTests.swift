@@ -480,6 +480,25 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Signed in")
   }
 
+  /// The same, the opener's site set to load as Edge: the identity provider's redirect back is held for Edge's user
+  /// agent and loaded again by Dew, and it's still the provider sending the pop-up back (not the person), so the
+  /// sign-in ends the same.
+  func testASignInPopupSentBackToAPresetOpenerClosesSignedIn() async throws {
+    let preset = PagePreference(host: "app.test")
+    preset.userAgent = "Edge"
+    library.addPagePreference(preset)
+    let source = await pinnedTab("https://app.test/login")
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.google.com/o/oauth2/auth?client_id=1")!, disposition: .newForegroundTab)
+    await settle()
+    let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
+    let reloads = mock(source).reloadCount
+    popup.simulateNavigation(to: URL(string: "https://app.test/auth/callback?code=1")!)
+    XCTAssertEqual(popup.userAgentOverride, SiteUserAgent.value(for: "Edge"), "the callback loads with the opener's site's user agent")
+    await settle(0.2)
+    XCTAssertTrue(host.closedPopups.contains { $0 === popup }, "the sign-in ended: the pop-up closed")
+    XCTAssertEqual(mock(source).reloadCount, reloads + 1, "the page it started from, reloaded signed in")
+  }
+
   func testAPinnedPagesSignInLinkOnItsOwnSiteOpensInThePage() async throws {
     // Slack's favorite: its "Sign in" (target=_blank) is slack.com's own sign-in, which sends the page back to the app.
     let source = await pinnedTab("https://app.test/")

@@ -137,6 +137,11 @@ public final class AccountScopedEngine: BrowserEngine {
   }
 
   public var supportsThirdPartyCookiesPerSite: Bool { wrapped.supportsThirdPartyCookiesPerSite }
+  public var supportsWorkerUserAgents: Bool { wrapped.supportsWorkerUserAgents }
+  public var decidesSiteUserAgents: Bool { wrapped.decidesSiteUserAgents }
+  public func setWorkerUserAgents(_ table: WorkerUserAgentTable, offTheRecord: Bool) {
+    wrapped.setWorkerUserAgents(table, offTheRecord: offTheRecord)
+  }
   public var supportsSignInPrompts: Bool { wrapped.supportsSignInPrompts }
   public var keepsDevToolsInOwnWindow: Bool { wrapped.keepsDevToolsInOwnWindow }
 
@@ -231,6 +236,8 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onSidePanelRequest = nil
     wrapped.onSidePanelOptionsChange = nil
     wrapped.onPasswordSavingControllersChange = nil
+    wrapped.onDebuggerAttach = nil
+    wrapped.onDebuggerDetach = nil
   }
 
   private func open() throws {
@@ -260,6 +267,16 @@ final class AccountScopedExtensions: ExtensionsController {
     get { isOpen ? wrapped.onPasswordSavingControllersChange : nil }
     set { if isOpen { wrapped.onPasswordSavingControllersChange = newValue } }
   }
+  var reportsDebuggerSessions: Bool { wrapped.reportsDebuggerSessions }
+  var onDebuggerAttach: (@MainActor (ExtensionDebuggerSession) -> Bool)? {
+    get { isOpen ? wrapped.onDebuggerAttach : nil }
+    set { if isOpen { wrapped.onDebuggerAttach = newValue } }
+  }
+  var onDebuggerDetach: (@MainActor (_ sessionID: Int) -> Void)? {
+    get { isOpen ? wrapped.onDebuggerDetach : nil }
+    set { if isOpen { wrapped.onDebuggerDetach = newValue } }
+  }
+  @discardableResult func detachDebugger(_ sessionID: Int) -> Bool { isOpen && wrapped.detachDebugger(sessionID) }
   var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? {
     get { isOpen ? wrapped.onPopupRequest : nil }
     set { if isOpen { wrapped.onPopupRequest = newValue } }

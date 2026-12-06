@@ -33,9 +33,6 @@ public final class BrowserLibrary {
       changeLog.touch(defaultPagePreference)
     }
   }
-  public var globalPinnedExtensionIds: [String] = [] {
-    didSet { if oldValue != globalPinnedExtensionIds { changeLog.touchSetting(SettingKey.globalPinnedExtensionIds) } }
-  }
 
   /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
   /// them by id (`Workspace.profileID`), in `sortKey` order.
@@ -242,10 +239,6 @@ public final class BrowserLibrary {
     if !workspaces.contains(workspace) { detach(workspace) }
   }
 
-  /// How many quick workspaces from before Quick was one inbox this launch's load kept as ordinary workspaces
-  /// (`SessionStore.settleLegacyQuickWorkspaces`): the app says so once. Saved as ordinary, they
-  /// aren't counted again.
-  public var promotedLegacyQuickWorkspaces = 0
   /// The id an incognito External links workspace got when External links went into Junk drawer
   /// (`SessionStore.mergeLegacyExternalLinks`, saved): a window saved on External links reopens on it, else on Junk drawer.
   public var legacyExternalLinksPrivateID: UUID?

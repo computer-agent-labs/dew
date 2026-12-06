@@ -436,8 +436,6 @@ public final class SessionStore {
     case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
     case SettingKey.linkPreviewMode: DewStorageMigration.encode(library.linkPreviewMode.rawValue)
     case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
-    case SettingKey.globalPinnedExtensionIds:
-      library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     case SettingKey.retiredAgentThreads:
       library.retiredAgentThreads.isEmpty ? nil
         : DewStorageMigration.encode(RetiredAgentThreadsSetting(
@@ -594,7 +592,6 @@ public final class SessionStore {
                            isPrivate: incognito, autoClosing: ws.closesWhenEmpty,
                            archivedAt: incognito ? ws.archivedTimestamp.map { _ in undated } : ws.archivedTimestamp,
                            showBadge: incognito ? false : ws.showBadge,
-                           pinnedExtensionIds: encode(ws.pinnedExtensionIds), activeExtensionIds: encode(ws.activeExtensionIds),
                            primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
                            createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
   }
@@ -648,11 +645,6 @@ public final class SessionStore {
     p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: r.openIn)
     p.engine = r.engine.flatMap(PageEngine.init(rawValue:))
     return p
-  }
-
-  static func encode(_ ids: [String]) -> String? {
-    guard !ids.isEmpty, let data = try? JSONEncoder().encode(ids) else { return nil }
-    return String(decoding: data, as: UTF8.self)
   }
 
   nonisolated static func decode(_ s: String?) -> [String] {
@@ -787,8 +779,6 @@ public final class SessionStore {
       var autoClosing: Bool
       var archivedAt: Date?
       var showBadge: Bool
-      var pinnedExtensionIds: [String]
-      var activeExtensionIds: [String]
       var sortKey: Double
       var primaryTabRawID: String?
       var secondaryTabRawID: String?
@@ -823,7 +813,6 @@ public final class SessionStore {
     var defaultProfileID: UUID?
     var currentWorkspaceID: UUID?
     var legacyExternalLinksPrivateID: UUID?
-    var globalPinnedExtensionIds: [String]
     var linkPreviewMode: LinkPreviewMode?
     var tweaksOff: Bool
     var savedFolderKeys: [UUID: Double]
@@ -886,7 +875,7 @@ public final class SessionStore {
             title: tr.title, overriddenTitle: tr.overriddenTitle,
             overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
-            pinned: tr.pinned, pinnedURL: BrowserTab.internalURL(tr.pinnedURL.flatMap(URL.init(string:))),
+            pinned: tr.pinned, pinnedURL: tr.pinnedURL.flatMap(URL.init(string:)),
             collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
             profileID: tr.profileId.flatMap(UUID.init(uuidString:)),
             lastAccessed: tr.lastAccessed,
@@ -913,8 +902,6 @@ public final class SessionStore {
           id: id, title: r.title, icon: r.icon, iconURL: r.iconURL.flatMap(URL.init(string:)),
           isPrivate: r.isPrivate, profileID: r.profileId.flatMap(UUID.init(uuidString:)),
           autoClosing: r.autoClosing, archivedAt: r.archivedAt, showBadge: r.showBadge,
-          pinnedExtensionIds: decodeJSON([String].self, from: r.pinnedExtensionIds) ?? [],
-          activeExtensionIds: decodeJSON([String].self, from: r.activeExtensionIds) ?? [],
           sortKey: r.sortKey, primaryTabRawID: r.primaryTabId, secondaryTabRawID: r.secondaryTabId,
           createdAt: r.createdAt, tabs: preparedTabs, hasParentLinks: hasParentLinks, folders: preparedFolders))
       }
@@ -951,7 +938,7 @@ public final class SessionStore {
             title: r.title, overriddenTitle: r.overriddenTitle,
             overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
             faviconURL: r.faviconURL.flatMap(URL.init(string:)), lastAccessed: r.lastAccessed,
-            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: BrowserTab.internalURL(r.pinnedURL.flatMap(URL.init(string:))),
+            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: r.pinnedURL.flatMap(URL.init(string:)),
             dewAgentReport: r.dewAgentReport,
             sortKey: r.sortKey, origin: origin))
         }
@@ -967,7 +954,6 @@ public final class SessionStore {
       self.defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
       self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
       self.legacyExternalLinksPrivateID = state[AppStateKey.legacyExternalLinksPrivateId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
-      self.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
       self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
       self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
       self.savedFolderKeys = savedKeys
@@ -1013,7 +999,6 @@ public final class SessionStore {
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
-    var legacyQuick: [Workspace] = []
     active.reserveCapacity(prepared.workspaces.count)
     // Every workspace's folders: a page's folder moved to another workspace by another Mac, before the page's own move
     // came, stays its folder (`FolderLayout.repair(_:elsewhere:)`).
@@ -1024,14 +1009,10 @@ public final class SessionStore {
         if let iconURL = r.iconURL { ws.iconURL = iconURL }
         if r.isPrivate { ws.isPrivate = true }
         if let profileID = r.profileID { ws.profileID = profileID }
-        // Only an incognito workspace closes when emptied; SigmaOS imports' and earlier builds' quick workspaces load as
-        // ordinary ones, written back so the next save stores false.
+        // Only an incognito workspace closes when emptied.
         if r.autoClosing && r.isPrivate { ws.closesWhenEmpty = true }
-        if r.autoClosing && !r.isPrivate { legacyQuick.append(ws) }
         if let archivedAt = r.archivedAt { ws.archivedTimestamp = archivedAt }
         if r.showBadge { ws.showBadge = true }
-        if !r.pinnedExtensionIds.isEmpty { ws.pinnedExtensionIds = r.pinnedExtensionIds }
-        if !r.activeExtensionIds.isEmpty { ws.activeExtensionIds = r.activeExtensionIds }
         ws.sortKey = r.sortKey
 
         let needsByID = r.hasParentLinks || r.primaryTabRawID != nil || r.secondaryTabRawID != nil
@@ -1115,7 +1096,6 @@ public final class SessionStore {
     }
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
-      library.globalPinnedExtensionIds = prepared.globalPinnedExtensionIds
       if !prepared.favorites.isEmpty {
         let owners = Set(library.profiles.map(\.id))
         var sets: [FavoriteScope: [BrowserTab]] = [:]
@@ -1156,7 +1136,6 @@ public final class SessionStore {
     library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs)
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
-    settleLegacyQuickWorkspaces(legacyQuick, in: library)
     library.legacyExternalLinksPrivateID = mergeLegacyExternalLinks(in: library) ?? prepared.legacyExternalLinksPrivateID
     return library
   }
@@ -1211,8 +1190,6 @@ public final class SessionStore {
     ws.profileID = old.profileID
     ws.closesWhenEmpty = old.closesWhenEmpty
     ws.showBadge = old.showBadge
-    ws.pinnedExtensionIds = old.pinnedExtensionIds
-    ws.activeExtensionIds = old.activeExtensionIds
     ws.createdAt = old.createdAt
     let shown = (old.primaryTab, old.secondaryTab)
     old.primaryTab = nil
@@ -1239,30 +1216,6 @@ public final class SessionStore {
     // The app state rows go with the next save (`AppStateKey.legacyExternalLinksPrivateId` among them), current or not.
     library.changeLog.touchCurrentWorkspace()
     return ws.id
-  }
-
-  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its
-  /// pages, folders, profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding
-  /// nothing but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
-  /// showed it opens as a new window does (`BrowserWindows`). Recorded, so the rows are saved that way.
-  static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
-    guard !legacy.isEmpty else {
-      if library.promotedLegacyQuickWorkspaces != 0 { library.promotedLegacyQuickWorkspaces = 0 }
-      return
-    }
-    let prefs = library.pagePreferences + [library.defaultPagePreference]
-    library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
-    for ws in legacy {
-      ws.touch()
-      let named = library.linkRules.contains { $0.workspaceID == ws.id }
-        || prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
-      guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), ws.folders.isEmpty, !named else { continue }
-      library.removeFromWorkspaces(ws)
-      library.promotedLegacyQuickWorkspaces -= 1
-      if library.currentWorkspace === ws {
-        library.currentWorkspace = library.workspaces.first { !$0.isSpecial } ?? library.workspaces.first(where: \.isQuick)
-      }
-    }
   }
 
   /// True when every raw row id in `rawIDs` is already canonical, unique, and present in `kept`, so `tidy` would perform

@@ -871,7 +871,7 @@ final class GuideCardView: NSView {
   }
 }
 
-/// `GuideCardGlass`, the card's glass (`AgentGlass` in the card's notched shape): Liquid Glass cut to the shape through
+/// `GuideCardGlass`, the card's glass (`MarkerGlass` in the card's notched shape): Liquid Glass cut to the shape through
 /// a mask over Apple's glass view, the frame's background over it at the glass fill, Dew Agent's colour at 25 %, a 0.75 pt
 /// hairline of Dew Agent's colour (50 % dark, 35 % light) so the notch reads as the card's, and a soft shadow (black, 45 %
 /// dark / 14 % light, blur 3, 1.5 pt down) outside the shape only, reaching 4 pt past its frame. No emboss. Its bounds

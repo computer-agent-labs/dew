@@ -354,17 +354,17 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
 
-  func sampleLanguageText() async -> String? {
+  func sampleLanguage() async -> PageLanguageSample? {
     let sampled: String? = await withCheckedContinuation { c in
       core.sampleLanguageText { text in c.resume(returning: text) }
     }
-    if let sampled { return sampled }
+    if let sampled { return PageLanguageSample.decode(sampled) }
     // Fall back to CDP Runtime.evaluate only when renderer IPC eval could not run (e.g. site JS disabled).
     guard !core.isClosed, !state.isDiscarded else { return nil }
-    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+    guard let json = try? await evaluateJavaScript(PageLanguageSample.script),
           let data = json.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
-    return decoded
+    return PageLanguageSample.decode(decoded)
   }
 
   func installPasswordScript(_ script: UserScript) async {
@@ -476,9 +476,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   /// CDP `Emulation.setUserAgentOverride` on the page's own DevTools session (kept for the browser's life, so it holds
-  /// across navigations); an empty user agent removes the override.
-  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
-    let params = (try? JSONSerialization.data(withJSONObject: ["userAgent": userAgent ?? ""])).flatMap { String(data: $0, encoding: .utf8) }
+  /// across navigations); an empty user agent removes the override. With `userAgentMetadata` the page's requests send
+  /// the UA client hints and `navigator.userAgentData` reports them, in the page, its same-process frames and its
+  /// dedicated workers; without it Chromium sends none.
+  func setUserAgentOverride(_ override: UserAgentOverride?, completion: @escaping @MainActor () -> Void) {
+    var body: [String: Any] = ["userAgent": override?.userAgent ?? ""]
+    if let metadata = override?.metadata { body["userAgentMetadata"] = metadata.cdpParameter }
+    if let platform = override?.platform { body["platform"] = platform }
+    let params = (try? JSONSerialization.data(withJSONObject: body)).flatMap { String(data: $0, encoding: .utf8) }
     core.executeDevToolsMethod("Emulation.setUserAgentOverride", paramsJSON: params) { _, _ in
       MainActor.assumeIsolated { completion() }
     }
@@ -689,7 +694,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                transition: String) -> DewNavigationPolicy {
     guard let delegate else { return .allow }
     let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition,
-                                    method: browser.policyMethod, hasBody: browser.policyHasBody)
+                                    method: browser.policyMethod, hasBody: browser.policyHasBody,
+                                    isBackForward: browser.policyIsBackForward)
     switch delegate.browser(self, decidePolicyFor: request) {
     case .allow: return .allow
     case .cancel: return .cancel

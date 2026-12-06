@@ -114,7 +114,7 @@ extension AppState {
   }
 
   /// After the other Mac's changes: every window shows what's there now.
-  private func finishLiveSync(_ summary: LiveSyncApplySummary) {
+  func finishLiveSync(_ summary: LiveSyncApplySummary) {
     // Quick may have come from the other Mac with a pinned page (an earlier build): it lets go, and the other
     // Mac is told (recorded).
     actions.ensureQuick().settleQuick()
@@ -129,8 +129,11 @@ extension AppState {
     if !summary.isEmpty { actions.repairPinnedSections() }
     if summary.sitesChanged {
       runtime.sitePreferenceDidChange(host: nil)
-      enginePreferences.applyDefaultContentSettings()
+      // Sites' Location and Notifications reach Chromium only through Dew: rows that came, changed or went.
+      runtime.savedSiteSettings.refresh()
     }
+    if summary.sitesChanged || summary.notificationSettingChanged { enginePreferences.applyDefaultContentSettings() }
+    for key in AppPreference.allCases where summary.changedSwitches.contains(key) { syncedPreferenceDidChange(key) }
     let needsNotificationFilter = preferences.notificationSetting != .all
     if PageScripts.notificationFilterNeeded != needsNotificationFilter {
       PageScripts.notificationFilterNeeded = needsNotificationFilter
@@ -139,6 +142,17 @@ extension AppState {
     updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
+  }
+
+  /// A switch another Mac changed: what changing it here does (`preferenceDidChange`), less what only the Mac where it
+  /// was flipped should do. Usage stats' off is already followed (`AnalyticsClient.followSwitch`); pinned pages first
+  /// arrives with the other Mac's page order; letting agents in answers a question only a person here can.
+  func syncedPreferenceDidChange(_ key: AppPreference) {
+    switch key {
+    case .shareUsageStats, .orderedPinnedTabList: break
+    case .allowCommandLineControl: services.commandLine?.update()
+    default: preferenceDidChange(key)
+    }
   }
 
   /// Another Mac's changes take pages or workspaces away here: only the Undo steps they break go (`UndoStack.drop`). A

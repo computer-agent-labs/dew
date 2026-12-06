@@ -41,6 +41,15 @@
 //   /download/pdf?name=f.pdf&title=t   tiny valid PDF as attachment (title: its document Title metadata)
 //   /auth/basic?user=u&pass=p    HTTP Basic auth (realm "Dew E2E")
 //   /echo/headers                JSON of request headers
+//   /ua-hints                    UA client hints lab: the page, a same-origin iframe (/ua-hints/frame) and a dedicated
+//                                worker (/ua-hints/worker.js) each read navigator.userAgent / userAgentData (with
+//                                high-entropy values) and fetch /echo/headers; window.__ua is {main, frame, worker} once
+//                                all three have. Each page also holds its own navigation request's UA headers. Asks for
+//                                the high-entropy hints with Accept-CH and Critical-CH (the first request is retried with them).
+//                                ?x=1 adds a cross-site frame (the other of 127.0.0.1 / localhost): window.__ua.xframe
+//   /ua-hints/workers?as=X       the same reads in a service worker (/ua-hints/sw.js?as=X, scope /ua-hints/as-X/, its
+//                                script's own request headers included) and a shared worker (/ua-hints/shared.js?as=X):
+//                                window.__ua is {service, shared}; the page unregisters its service worker after
 //   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
 //   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and coloured top band
 //   /favicon.svg?shape=comment   the Discussion fixture's speech bubble (dewAgent/agent-comment-icon.svg)
@@ -141,6 +150,101 @@ function send(res, status, body, headers = {}) {
 const sendJSON = (res, status, obj, headers = {}) =>
   send(res, status, JSON.stringify(obj), {'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', ...headers});
 const sendHTML = (res, status, html, headers = {}) => send(res, status, html, {'Content-Type': 'text/html; charset=utf-8', ...headers});
+
+// /ua-hints: what a page, its same-origin iframe and its dedicated worker send and see of the user agent.
+const UA_HINTS = ['Sec-CH-UA-Full-Version-List', 'Sec-CH-UA-Platform-Version', 'Sec-CH-UA-Arch', 'Sec-CH-UA-Model',
+  'Sec-CH-UA-Bitness', 'Sec-CH-UA-Full-Version'];
+const uaHeaders = (headers) => Object.fromEntries(Object.entries(headers).filter(([k]) => k === 'user-agent' || k.startsWith('sec-ch-ua')));
+const UA_READ = `async function readUA() {
+  const d = navigator.userAgentData;
+  let high = null;
+  try { high = d ? await d.getHighEntropyValues(['architecture', 'bitness', 'model', 'platformVersion', 'fullVersionList', 'uaFullVersion', 'formFactors', 'wow64']) : null; } catch (e) { high = {error: String(e)}; }
+  const echo = await fetch('/echo/headers', {cache: 'no-store'}).then((r) => r.json());
+  const headers = Object.fromEntries(Object.entries(echo.headers).filter(([k]) => k === 'user-agent' || k.startsWith('sec-ch-ua')));
+  return {userAgent: navigator.userAgent, navigatorPlatform: navigator.platform, hasUserAgentData: 'userAgentData' in navigator,
+          brands: d ? d.brands : null, mobile: d ? d.mobile : null,
+          platform: d ? d.platform : null, high, fetchHeaders: headers};
+}`;
+function uaHintsRoute(req, res, p) {
+  const hints = {'Accept-CH': UA_HINTS.join(', '), 'Critical-CH': UA_HINTS.join(', ')};
+  const nav = JSON.stringify(uaHeaders(req.headers));
+  if (p === '/ua-hints/worker.js') {
+    return send(res, 200, `${UA_READ}\nreadUA().then((r) => postMessage(r), (e) => postMessage({error: String(e)}));`,
+      {'Content-Type': 'text/javascript; charset=utf-8'});
+  }
+  if (p === '/ua-hints/frame') {
+    return sendHTML(res, 200, `<!doctype html><title>UA frame</title><script>${UA_READ}
+const key = location.search.includes('x=1') ? 'uaXFrame' : 'uaFrame';
+readUA().then((r) => parent.postMessage({[key]: {...r, navigation: ${nav}}}, '*'), (e) => parent.postMessage({[key]: {error: String(e)}}, '*'));</script>`, hints);
+  }
+  return sendHTML(res, 200, `<!doctype html><title>UA hints</title><body><h1>UA hints</h1><script>${UA_READ}
+const out = {};
+const cross = location.search.includes('x=1');
+const done = () => { if (out.main && out.frame && out.worker && (!cross || out.xframe)) window.__ua = out; };
+addEventListener('message', (e) => {
+  if (e.data && e.data.uaFrame) { out.frame = e.data.uaFrame; done(); }
+  if (e.data && e.data.uaXFrame) { out.xframe = e.data.uaXFrame; done(); }
+});
+readUA().then((r) => { out.main = {...r, navigation: ${nav}}; done(); }, (e) => { out.main = {error: String(e)}; done(); });
+const w = new Worker('/ua-hints/worker.js');
+w.onmessage = (e) => { out.worker = e.data; done(); };
+w.onerror = (e) => { out.worker = {error: String(e.message || e)}; done(); };
+const f = document.createElement('iframe'); f.src = '/ua-hints/frame'; document.body.appendChild(f);
+if (cross) {
+  // ?x=1: a cross-site frame too (localhost beside 127.0.0.1: another site, its own process).
+  const host = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  const x = document.createElement('iframe'); x.src = location.protocol + '//' + host + ':' + location.port + '/ua-hints/frame?x=1';
+  document.body.appendChild(x);
+}
+</script></body>`, hints);
+}
+
+// /ua-hints/workers: the same reads in a service worker and a shared worker, one of each per `as` (a fresh start).
+function uaWorkersRoute(req, res, p, q) {
+  const as = (q.get('as') || 'dew').replace(/[^A-Za-z0-9_-]/g, '');
+  const hints = {'Accept-CH': UA_HINTS.join(', ')};
+  const script = JSON.stringify(uaHeaders(req.headers));
+  if (p === '/ua-hints/sw.js') {
+    return send(res, 200, `${UA_READ}
+const SCRIPT_HEADERS = ${script};
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('message', (e) => {
+  readUA().then((r) => e.ports[0].postMessage({...r, scriptHeaders: SCRIPT_HEADERS}),
+                (err) => e.ports[0].postMessage({error: String(err)}));
+});`, {'Content-Type': 'text/javascript; charset=utf-8', ...hints});
+  }
+  if (p === '/ua-hints/shared.js') {
+    return send(res, 200, `${UA_READ}
+const SCRIPT_HEADERS = ${script};
+onconnect = (e) => { const port = e.ports[0];
+  readUA().then((r) => port.postMessage({...r, scriptHeaders: SCRIPT_HEADERS}), (err) => port.postMessage({error: String(err)})); };`,
+      {'Content-Type': 'text/javascript; charset=utf-8', ...hints});
+  }
+  return sendHTML(res, 200, `<!doctype html><title>UA workers</title><body><h1>UA workers</h1><script>
+const out = {};
+const done = () => { if (out.service && out.shared) window.__ua = out; };
+(async () => {
+  try {
+    const scope = '/ua-hints/as-${as}/';
+    const reg = await navigator.serviceWorker.register('/ua-hints/sw.js?as=${as}', {scope});
+    const sw = reg.active || await new Promise((resolve) => {
+      const w = reg.installing || reg.waiting;
+      w.addEventListener('statechange', () => { if (w.state === 'activated') resolve(w); });
+    });
+    const channel = new MessageChannel();
+    out.service = await new Promise((resolve) => { channel.port1.onmessage = (e) => resolve(e.data); sw.postMessage('read', [channel.port2]); });
+    await reg.unregister();
+  } catch (e) { out.service = {error: String(e)}; }
+  done();
+})();
+try {
+  const shared = new SharedWorker('/ua-hints/shared.js?as=${as}', {name: 'ua-${as}-' + Date.now()});
+  shared.port.onmessage = (e) => { out.shared = e.data; done(); };
+  shared.port.start();
+} catch (e) { out.shared = {error: String(e)}; done(); }
+</script></body>`, hints);
+}
 
 function page(title, body, head = '') {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>` +
@@ -565,6 +669,8 @@ async function route(req, res, url, isAlt) {
     if (handled !== false) return handled;
   }
   if (p === '/echo/headers') return sendJSON(res, 200, {method: req.method, url: req.url, headers: req.headers});
+  if (p === '/ua-hints' || p === '/ua-hints/frame' || p === '/ua-hints/worker.js') return uaHintsRoute(req, res, p);
+  if (p === '/ua-hints/workers' || p === '/ua-hints/sw.js' || p === '/ua-hints/shared.js') return uaWorkersRoute(req, res, p, q);
   if (p === '/cookie/set') {
     const name = (q.get('name') || 'e2e').replace(/[^A-Za-z0-9_-]/g, '');
     const value = (q.get('value') || '1').replace(/[^A-Za-z0-9_.-]/g, '');
@@ -661,7 +767,7 @@ function handler(isAlt) {
     try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, 'bad url'); }
     hits.set(url.pathname, (hits.get(url.pathname) || 0) + 1);
     const lst = requestLog.get(url.pathname) || [];
-    lst.push({method: req.method, url: req.url, time: t0, alt: isAlt, headers: {ua: req.headers['user-agent'], referer: req.headers.referer, cookie: req.headers.cookie}});
+    lst.push({method: req.method, url: req.url, time: t0, alt: isAlt, headers: {ua: req.headers['user-agent'], chUA: req.headers['sec-ch-ua'], host: req.headers.host, referer: req.headers.referer, cookie: req.headers.cookie, purpose: req.headers['sec-purpose']}});
     if (lst.length > 50) lst.shift();
     requestLog.set(url.pathname, lst);
     res.on('finish', () => log(`${new Date(t0).toISOString()} ${isAlt ? 'alt ' : ''}${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`));

@@ -64,7 +64,9 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertTrue(SitePreferenceRules.matchesDefault(leftOver, defaultPreference: store.defaultPreference))
     let defaults = PagePreference.makeBaseDefault()
     defaults.popOutSetting = .off
-    XCTAssertFalse(SitePreferenceRules.matchesDefault(defaults, defaultPreference: defaults), "the default row's follows link previews")
+    // The default row's mirrors the link preview mode, a Pages & Links setting kept on that row: not a website
+    // setting, so it doesn't light the default row's Reset either.
+    XCTAssertTrue(SitePreferenceRules.matchesDefault(defaults, defaultPreference: defaults), "the default row's isn't counted")
   }
 
   func testResetOfASiteAndOfTheDefault() {
@@ -88,13 +90,71 @@ final class SitePreferenceEditorTests: XCTestCase {
     defaults.reset()
     XCTAssertEqual(store.defaultPreference.notifications, .ask)
     XCTAssertFalse(defaults.canReset)
+
+    // Where links from other apps open (Waypoints) and the link preview mode's mirror live on the default row but
+    // aren't website settings: they don't light Reset, and Reset leaves them.
+    defaults.setOpenIn(.workspace(workspaceId: "W"))
+    store.defaultPreference.popOutSetting = .off
+    XCTAssertFalse(SitePreferenceEditor(host: nil, store: store, engine: engine).canReset, "nothing in Website settings to reset")
+    defaults.setPermission(.notifications, .deny)
+    XCTAssertTrue(defaults.canReset)
+    defaults.reset()
+    XCTAssertEqual(store.defaultPreference.notifications, .ask)
+    XCTAssertEqual(store.defaultPreference.openInWorkspace, .workspace(workspaceId: "W"), "Reset keeps Other links open in")
+    XCTAssertEqual(store.defaultPreference.popOutSetting, .off, "and the link preview mode's mirror")
+    XCTAssertFalse(defaults.canReset)
+  }
+
+  func testTheDefaultRowNeverAllowsCameraOrMicrophone() {
+    let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
+    let site = SitePreferenceEditor(host: "meet.google.com", store: store, engine: engine)
+    for kind in [SitePermissionKind.camera, .microphone] {
+      XCTAssertEqual(defaults.options(kind), [.ask, .deny], "\(kind): the default row offers Ask and Never")
+      XCTAssertEqual(site.options(kind), [.always, .ask, .deny], "\(kind): a site can be allowed")
+    }
+    XCTAssertEqual(defaults.options(.location), [.always, .ask, .deny], "other permissions keep Allow on the default row")
+    // An older build stored Allow on the default row: it shows and counts as the Ask it acts as, and stays stored.
+    store.defaultPreference.camera = .always
+    let older = SitePreferenceEditor(host: nil, store: store, engine: engine)
+    XCTAssertEqual(older.permission(.camera), .ask)
+    XCTAssertFalse(older.canReset, "nothing visible to reset")
+    XCTAssertEqual(store.defaultPreference.camera, .always, "the stored value isn't rewritten")
+    // A site under it inherits the Ask it acts as: shown so, and a site set to Ask has nothing to reset.
+    let inheriting = SitePreferenceEditor(host: "zoom.us", store: store, engine: engine)
+    XCTAssertEqual(inheriting.permission(.camera), .ask)
+    XCTAssertFalse(inheriting.canReset)
+    inheriting.setPermission(.camera, .ask)
+    XCTAssertFalse(inheriting.canReset, "Ask is what it inherits")
+    XCTAssertEqual(SitePreferenceEditor(host: "zoom.us", store: store, engine: engine).permission(.camera), .ask)
+    // Reset on a site with settings of its own takes the default as it acts: never a real Allow for the site.
+    store.defaultPreference.microphone = .always
+    let call = SitePreferenceEditor(host: "call.example", store: store, engine: engine)
+    call.setPermission(.camera, .deny)
+    call.setZoomPercent(150)
+    call.reset()
+    for kind in [SitePermissionKind.camera, .microphone] {
+      XCTAssertNotEqual(store.sitePreferences.first { $0.host == "call.example" }.flatMap { SitePreferenceRules.permission(kind, of: $0) },
+                        .always, "\(kind): no Allow kept on the site's row")
+      XCTAssertNotEqual(engine.contentSetting(kind.contentSetting, origin: URL(string: "https://call.example")!, profile: .shared), .allow,
+                        "\(kind): Chromium doesn't allow it")
+      XCTAssertEqual(SitePreferenceEditor(host: "call.example", store: store, engine: engine).permission(kind), .ask)
+    }
   }
 
   func testMappings() {
     XCTAssertEqual(SitePermissionKind.autoPlay.options, [.always, .deny, .denyWithSound], "autoplay offers silent only, not ask")
     XCTAssertEqual(SitePermissionKind.camera.options, [.always, .ask, .deny])
-    XCTAssertEqual(PagePreference.Permission.denyWithSound.contentSettingValue, .block)
     let editor = SitePreferenceEditor(host: "a.com", store: store, engine: engine)
+    // Auto-Play reaches the engine as AUTOPLAY: Never BLOCK, Silent only ASK (muted autoplay only, Chromium patch 0073),
+    // for a site and for the default row (the engine's default).
+    editor.setPermission(.autoPlay, .denyWithSound)
+    XCTAssertEqual(engine.contentSettings["autoplay|https://a.com"], .ask, "Silent only")
+    editor.setPermission(.autoPlay, .deny)
+    XCTAssertEqual(engine.contentSettings["autoplay|https://a.com"], .block, "Never")
+    let silentDefault = PagePreference.makeBaseDefault()
+    silentDefault.autoPlay = .denyWithSound
+    XCTAssertTrue(EnginePreferences.defaultContentSettings(silentDefault, notifications: .all)
+      .contains { $0.0 == .autoplay && $0.1 == .ask }, "the default row's Silent only is the engine default")
     editor.setOpenIn(.workspace(workspaceId: "W"))
     XCTAssertEqual(editor.openIn, .workspace(workspaceId: "W"))
     XCTAssertNil(engine.contentSettings["ads|https://a.com"], "unchanged settings aren't rewritten")

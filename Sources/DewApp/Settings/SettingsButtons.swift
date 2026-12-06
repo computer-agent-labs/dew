@@ -75,7 +75,7 @@ final class SettingsMainButton: StandardButton {
     colors = (role.fill, role.hovered, role.ink)
     // Its words semibold before it's measured (the row sizes it from its label), in the role's ink.
     for case let label as NSTextField in content.subviews {
-      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      DewType.track(label, 13, weight: .semibold)
       label.textColor = role.ink
     }
     needsLayout = true

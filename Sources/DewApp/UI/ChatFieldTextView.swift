@@ -7,9 +7,27 @@ import DewCore
 /// the keyboard too, as Esc does (`clickRegion`).
 @MainActor
 class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
-  static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-  /// One line's height in the field (`DewAgentChatTextView.lineHeight`).
-  static let lineHeight = ceil(font.ascender - font.descender + font.leading)
+  static var font: NSFont { DewType.font(NSFont.systemFontSize) }
+  /// One line's height in the field (`DewAgentChatTextView.lineHeight`), at the person's Text size.
+  static var lineHeight: CGFloat { ceil(font.ascender - font.descender + font.leading) }
+  /// The words' size at Default (13; a composer's 14): drawn at the person's Text size, and again at each change, in
+  /// place (what's written, the selection, undo and the typing state stay).
+  var baseSize: CGFloat = NSFont.systemFontSize {
+    didSet { if baseSize != oldValue { applyTextSize() } }
+  }
+
+  /// The words and what's typed next at `baseSize` at the person's Text size.
+  private func applyTextSize() {
+    let font = DewType.font(baseSize)
+    // An input method composing keeps its marked text; only what's typed next takes the size until it's done.
+    if !hasMarkedText() { self.font = font }
+    typingAttributes[.font] = font
+    agentTextSizeRelayout()
+    onTextSize?()
+  }
+
+  /// Its words took a new Text size (the owner measures the field again).
+  var onTextSize: (() -> Void)?
   static let lineSpacing: CGFloat = 3
 
   var onSubmit: (() -> Void)?
@@ -33,12 +51,13 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
     allowsUndo = true
     isAutomaticQuoteSubstitutionEnabled = false
     isAutomaticDashSubstitutionEnabled = false
-    font = Self.font
+    font = DewType.font(baseSize)
     textColor = .labelColor
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = Self.lineSpacing
     defaultParagraphStyle = paragraph
-    typingAttributes = [.font: Self.font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    typingAttributes = [.font: DewType.font(baseSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    DewType.observe(self) { [weak self] in self?.applyTextSize() }
     textContainerInset = .zero
     textContainer?.lineFragmentPadding = 0
     textContainer?.widthTracksTextView = true

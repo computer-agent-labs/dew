@@ -622,7 +622,6 @@ extension UISuites {
       let pick: HighRefreshRate = startedFull ? .off : .on
       try ctx.unwrap(menu.first { $0.title == pick.title }, pick.title).pick()
       try await ctx.waitUntil("\(pick.title) chosen", timeout: 2) { app.preferences.highRefreshRate == pick }
-      ctx.expectEqual(app.preferences.prefer60FPS, pick != .on, "the switch's key follows (what older builds read)")
       // "Preferences changed" is asked over Settings (a sheet with Later), as for Third-party cookies.
       if DewEngineBootstrap.mainFrameRateIsLive {
         await ctx.sleep(0.5)

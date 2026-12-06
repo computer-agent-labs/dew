@@ -30,7 +30,7 @@ final class CommandIconTests: XCTestCase {
     var layout = ButtonLayout.standard
     XCTAssertTrue(layout.setIcon(.symbol("lock.fill"), for: lock))
     XCTAssertTrue(layout.setIcon(.emoji("🚀"), for: .toggleDownloadsManager))
-    XCTAssertEqual(layout.storage["icons"], ["lockMainPage symbol:lock.fill", "toggleDownloadsManager emoji:🚀"])
+    XCTAssertEqual(layout.storage["icons"], ["pinMainPage symbol:lock.fill", "toggleDownloadsManager emoji:🚀"])
     XCTAssertFalse(layout.isStandard, "kept: stored and synced")
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
     XCTAssertEqual(LiveSyncRecords.buttonLayout(LiveSyncRecords.buttonsValue(layout)), layout, "through the synced record")
@@ -42,7 +42,7 @@ final class CommandIconTests: XCTestCase {
 
   func testIconsThisBuildCantDrawAreKeptAsTheyCame() throws {
     // A drawn symbol (the custom-symbol design's), a newer build's kind, a symbol no macOS has, and a line with no id.
-    let lines = ["lockMainPage custom:4f1c0b2e", "renameMainPage shape:triangle", "reloadPage symbol:no.such.symbol.here", "stray"]
+    let lines = ["pinMainPage custom:4f1c0b2e", "renameMainPage shape:triangle", "reloadPage symbol:no.such.symbol.here", "stray"]
     let storage: [String: [String]] = ["topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen"], "titleBar": ["backForward", "reload", "copyLink"],
                                        "sidebar": ["sidebarToggle", "lazySearch"], "removed": [], "icons": lines]
     let layout = try XCTUnwrap(ButtonLayout(storage: storage))

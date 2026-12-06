@@ -144,7 +144,7 @@ if (( try )); then
   backend=dev foreground=1
 fi
 if [[ "$backend" == dev ]]; then
-  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--try and --backend dev need Dew's own build, which this checkout isn't: give --backend URL"; exit 2 }
+  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--try and --backend dev need Dew's own build (docs/public-repo.md), which this checkout isn't: give --backend URL"; exit 2 }
   backend="$(dev_app_dev_backend)" || exit 2
 fi
 if [[ -n "$backend" ]]; then
@@ -418,6 +418,10 @@ typeset -a launch_args=($behind $desktop_args -ApplePersistenceIgnoreState YES -
 (( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
 (( search_any_app )) && launch_args+=(--search-from-any-app)
 (( first )) && launch_args+=(--intro)
+# A dev copy lets agents in without asking (Settings › AI "Allow agents" on, no site asks; a Debug build only:
+# `TestLaunch.letsAgentsIn`), so its `dew` runs go on unasked. A copy someone tries (--try, --real-profile,
+# --first-launch) asks as the released app does.
+(( ! try && ! real && ! first )) && launch_args+=(--agent-permissions=off)
 if (( real )); then
   # Their pick of Dew's icon (Settings › App icon) stays behind, at every start (a snapshot from before this line has
   # it too): the app puts a pick on the Dock tile at launch, over the dev icon that tells this copy from the installed Dew.

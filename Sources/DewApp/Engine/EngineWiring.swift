@@ -112,9 +112,13 @@ enum EngineWiring {
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
     // The open account's (its folder is chosen before the engine starts; `AccountDataWiring.open`).
     let defaults = AccountDataWiring.settings(options)
-    // Dev instances and test runs take `dew` commands unless turned off (as `AppDelegate.openAccountData` registers later).
-    if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
+    // Test runs that let agents in take `dew` commands unless turned off (as `AppDelegate.openAccountData` registers later).
+    if options.letsAgentsInUnasked { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
     let preferences = Preferences(defaults: defaults)
+    // "Let agents control Dew" through its seal, as the app reads it later (`AppDelegate.openAccountData`): an unsealed
+    // "on" in the settings file doesn't turn on pages' tools for agents (`EnginePreferences.launchFeatures`).
+    preferences.installAgentSwitchSeals(AppDelegate.agentSwitchSeals(options: options, accountFolder: options.accountDirectory?.lastPathComponent),
+                                        commandLineWithoutSeal: options.letsAgentsInUnasked)
     // "High refresh rate": "When plugged in" goes by the power source of now (`--power-source` stands in for it in
     // measurements), then switches live on an engine with patch 0027 (`HighRefreshRateWatch`).
     let forcedOnBattery = PowerSourceOverride.onBattery(switchValue: options.passthroughSwitches[PowerSourceOverride.launchSwitch].flatMap { $0 },

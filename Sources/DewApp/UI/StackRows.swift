@@ -83,6 +83,16 @@ final class TextRow: NSView, ListRow {
     addSubview(label)
   }
 
+  /// Its words as `make` draws them (its runs' fonts from `DewType`), made again at each Text size.
+  convenience init(attributed make: @escaping @MainActor () -> NSAttributedString) {
+    self.init(attributed: make())
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.label.attributedStringValue = make()
+      self.agentTextSizeRelayout()
+    }
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 

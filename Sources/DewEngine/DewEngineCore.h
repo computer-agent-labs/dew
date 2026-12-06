@@ -9,6 +9,24 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class DewEngineCore;
 
+/// An extension's `chrome.debugger` session (Chromium patch 0075): which extension, and the page it's on.
+@interface DewExtensionDebuggerSession : NSObject
+@property(nonatomic, readonly) NSInteger sessionID;
+@property(nonatomic, readonly, copy) NSString* extensionID;
+/// The extension's name, as its manifest gives it.
+@property(nonatomic, readonly, copy) NSString* name;
+/// The CefBrowser id of the page the session is on; 0: none (a worker, the extension's own background page).
+@property(nonatomic, readonly) NSInteger browserIdentifier;
+/// The target's DevTools type: "page", "iframe", "worker", "service_worker", "background_page", "other".
+@property(nonatomic, readonly, copy) NSString* targetKind;
+- (instancetype)initWithID:(NSInteger)sessionID
+               extensionID:(NSString*)extensionID
+                      name:(NSString*)name
+                   browser:(NSInteger)browserIdentifier
+                targetKind:(NSString*)targetKind NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 typedef NS_ENUM(NSInteger, DewWebsiteDataClearResult) {
   DewWebsiteDataClearResultCleared,
   DewWebsiteDataClearResultPartial,
@@ -63,6 +81,13 @@ NS_SWIFT_UI_ACTOR
 /// without running the action (no activeTab), and passes it (or nil and an error) to its completion.
 /// The extensions holding Chrome's password saving off (`passwordSavingControllers`) changed.
 - (void)engine:(DewEngineCore*)engine passwordSavingControllersDidChange:(NSSet<NSString*>*)extensionIDs;
+/// An extension attached `chrome.debugger` to a target (Chromium patch 0075), whatever Chrome's silent switch says.
+/// Asked on the main thread inside Chrome's attach: answer at once. NO refuses it (the extension's attach fails as for a
+/// target it can't attach to). Unimplemented: every session goes ahead, untold.
+- (BOOL)engine:(DewEngineCore*)engine extensionDebuggerAttached:(DewExtensionDebuggerSession*)session;
+/// A session told to `engine:extensionDebuggerAttached:` ended, whichever way it went (the extension's detach, its page
+/// or the extension going, `detachExtensionDebugger:`). On a later turn of the main queue.
+- (void)engine:(DewEngineCore*)engine extensionDebuggerDetached:(NSInteger)sessionID;
 - (BOOL)engine:(DewEngineCore*)engine
     extensionPopupRequest:(NSString*)identifier
                    forTab:(DewBrowser*)tab
@@ -355,6 +380,10 @@ NS_SWIFT_UI_ACTOR
 /// A page can keep its DevTools in a window of its own, never docked (`DewBrowser.setDevToolsInOwnWindow:`; the pending
 /// update of Chromium patch 0057). NO without it: a sign-in pop-up's page has no DevTools.
 @property(class, nonatomic, readonly) BOOL devToolsInOwnWindowSupported;
+/// A site's Auto-Play setting reaches its pages (Chromium patch 0073): AUTOPLAY BLOCK lets nothing autoplay, ASK only
+/// muted media ("Silent only"), until the person interacts with the page. NO without it: Chromium never reads AUTOPLAY,
+/// so every site autoplays, and ASK isn't a value it keeps for it.
+@property(class, nonatomic, readonly) BOOL autoplaySitePolicySupported;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.
@@ -559,9 +588,28 @@ NS_SWIFT_UI_ACTOR
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
+/// Service and shared workers' user agent per site (pending Chromium patch 0076): the table as JSON
+/// (`WorkerUserAgentTable.json`), for profiles on disk or off the record. Without the export it's NO and nothing changes.
+@interface DewEngineCore (WorkerUserAgents)
+@property(class, nonatomic, readonly) BOOL workerUserAgentsSupported;
+/// Pending Chromium patch 0076 too: the same table decides pages' main-frame navigations (`dew_site_user_agent_navigations_v1`).
+@property(class, nonatomic, readonly) BOOL siteUserAgentNavigationsSupported;
++ (void)setSiteUserAgentNavigations:(BOOL)on;
++ (BOOL)setWorkerUserAgentsJSON:(NSString*)json offTheRecord:(BOOL)offTheRecord NS_SWIFT_NAME(setWorkerUserAgentsJSON(_:offTheRecord:));
+@end
+
 /// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054). Third-party cookies stay
 /// blocked by default. Without the patch's exports, `supportsThirdPartyCookiesPerSite` is NO, setters
 /// return NO and readers return nothing.
+/// Extensions' `chrome.debugger` sessions (Chromium patch 0075): reported to the delegate as they attach and go. Without
+/// the patch's exports nothing is reported and `detachExtensionDebugger:` returns NO.
+@interface DewEngineCore (ExtensionDebuggers)
+@property(nonatomic, readonly) BOOL reportsExtensionDebuggers;
+/// Ends the session as the person's cancel does in Chrome: the extension hears `chrome.debugger.onDetach` with
+/// "canceled_by_user". NO when it's gone already.
+- (BOOL)detachExtensionDebugger:(NSInteger)sessionID;
+@end
+
 @interface DewEngineCore (ThirdPartyCookies)
 @property(nonatomic, readonly) BOOL supportsThirdPartyCookiesPerSite;
 /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or resets that. A private

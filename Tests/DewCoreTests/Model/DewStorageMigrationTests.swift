@@ -121,7 +121,6 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(h.primaryTabs.map(\.id), [homeA, homeB, homeB1, sharedPage], "the shared page is a Main page")
     XCTAssertEqual(h.primaryTab?.id, homeB)
     XCTAssertEqual(h.tabs[2].parent?.id, homeB)
-    XCTAssertEqual(h.pinnedExtensionIds, ["ext.a"])
     XCTAssertEqual(library.currentWorkspace?.id, work)
 
     // Folders and dividers from the workspace's JSON.
@@ -168,7 +167,13 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(library.linkRules[4].workspaceID, work, "the Work profile's site goes to its workspace")
     XCTAssertEqual(library.profile(withID: workProfile)?.sites, [])
     XCTAssertEqual(library.linkPreviewMode, .withoutRule)
-    XCTAssertEqual(library.globalPinnedExtensionIds, ["ext.g"])
+    // Earlier builds' pins, read by no build now: moved and left where they are (Dew's pins are in `ExtensionSettings`).
+    let kept = try database.writer.read { db in
+      (try String.fetchOne(db, sql: "SELECT pinnedExtensionIds FROM workspace WHERE id = ?", arguments: [home.uuidString]),
+       try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = ?", arguments: [SettingKey.globalPinnedExtensionIds]))
+    }
+    XCTAssertEqual(kept.0, #"["ext.a"]"#)
+    XCTAssertEqual(kept.1, #"["ext.g"]"#)
 
     // Site settings by host, by name; one row per host (the first stored wins).
     let d = library.defaultPagePreference
@@ -469,7 +474,7 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(first.favorites(in: .shared).map(\.title), ["Linear"], "first launch")
     try SessionStore.deleteRowsLeftOut(by: first, in: database)
     XCTAssertEqual(try SessionStore.loadLibrary(from: database).favorites(in: .shared).map(\.title), ["Linear"], "second launch")
-    XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [id.uuidString])
+    XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM \(FavoriteRecord.databaseTableName)") }, [id.uuidString])
   }
 
   /// A rule row whose id is lowercase (as a server's uuid column prints it): kept, under the id saving writes, and a
@@ -515,7 +520,7 @@ final class ItemRowEdgeTests: XCTestCase {
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db, rows: dirtyRows)
     XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }, [lowerRule.uuidString],
                    "prefetched dirty rules still trigger canonicalization and deletion")
-    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [lowerFavorite.uuidString],
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM \(FavoriteRecord.databaseTableName)") }, [lowerFavorite.uuidString],
                    "prefetched dirty applets still trigger canonicalization and deletion")
 
     // On the next launch all rows are clean. Prove the clean fast path skips opening a SQLite write transaction by

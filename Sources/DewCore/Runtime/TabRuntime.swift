@@ -118,6 +118,10 @@ public final class TabRuntime {
   public let actions: BrowserActions
   public let preferences: Preferences
   public let history: HistoryStore?
+  /// Saved site rows' Location, Notifications and Auto-Play in every persistent profile a page loads in.
+  public private(set) lazy var savedSiteSettings = SavedSiteContentSettings(engine: engine, defaults: preferences.store) { [unowned self] in
+    self.library.pagePreferencesArray
+  }
   public weak var host: (any TabRuntimeHost)?
   /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
   /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
@@ -163,6 +167,9 @@ public final class TabRuntime {
   /// tells no host), or its browser made a page's (`adoptPopup`, a sign-in Peek moved into its page). Called as its entry
   /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
   public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
+  /// The site settings changed (`sitePreferenceDidChange`), before their pages reload: the app updates what depends on
+  /// the "User agent" choices (the Safari choice's page script).
+  public var onUserAgentChoicesChanged: (@MainActor () -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID, URL?) -> Void)?
   /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
@@ -188,6 +195,9 @@ public final class TabRuntime {
   /// A browser was registered for a tab (made, adopted, or a spare taken). Set only while developer mode's Slow motion
   /// is (`DeveloperSlowMotion`): nil otherwise.
   public var onBrowserAttached: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
+  /// A browser was registered for a tab (made, adopted, or a spare taken), always: what the engine reported for a browser
+  /// before Dew had its page finds the page here (`ExtensionDebuggers`).
+  public var onBrowserRegistered: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
 
   /// The pages with a media session now (each window's player card lists them).
   public let mediaSessionPages = MediaSessionPages()
@@ -247,6 +257,7 @@ public final class TabRuntime {
   private var cookieNudgePopups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:] {
     didSet {
+      if popupParents.keys.contains(where: { popupHandles[$0] == nil }) { popupParents = popupParents.filter { popupHandles[$0.key] != nil } }
       guard let onPopupGone else { return }
       // A pop-up or Peek that's no longer one, however it went (a Peek's handle moving to its browser's id stays one).
       for (id, handle) in oldValue where popupHandles[id] == nil && !popupHandles.values.contains(where: { $0 === handle }) {
@@ -254,6 +265,12 @@ public final class TabRuntime {
       }
     }
   }
+  /// The pop-up or Peek that opened a pop-up or Peek (`popups` has only the page under them all): what agents' site checks
+  /// go through, every page between the page and the one acted in (`AgentPopup.openedVia`).
+  private var popupParents: [BrowserID: BrowserID] = [:]
+  /// Pages asked to open another (`willOpen`, every kind): a step that started none needn't look for a pop-up after it
+  /// (`DewCommands.notingOpenedPopups`).
+  public private(set) var windowOpens = 0
   /// Extensions' popup windows shown as popups (`unparented`): their cards take the size they ask for.
   private var unparentedPopups: Set<BrowserID> = [] {
     didSet {
@@ -747,6 +764,9 @@ public final class TabRuntime {
     // WebKit routing (off: Chromium, nothing asked): a page on the DRM list opens in a WebKit page.
     let pageEngine = webKitRouting.isOn ? webKitRouting.initialEngine(for: tab, url: url) : .chromium
     let profile = expectedProfile(for: tab)
+    // Patch 0076 decides from the table as the page's first navigation starts, which is after this and before any policy
+    // check: current first (sent only when it changed). Later navigations follow site settings changes, which send it.
+    if sentWorkerUserAgents == nil || engine.decidesSiteUserAgents { syncWorkerUserAgents() }
     let customUA = pageEngine == .webkit ? nil : userAgent(for: url, isPrivate: isPrivate(tab))
     let handle: any BrowserHandle
     var adoptedSpare = false
@@ -769,6 +789,8 @@ public final class TabRuntime {
                                  initialSize: preferredBrowserSize?(tab) ?? .zero)
       handle = engine.createBrowser(config)
     }
+    // A persistent profile's first page this run: its saved rows' Location, Notifications and Auto-Play are checked first.
+    savedSiteSettings.profileWillLoad(handle.profile)
     // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
     if handle.profile.isIncognito {
       for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
@@ -836,12 +858,12 @@ public final class TabRuntime {
       tab.liveState.loadState = .loading(0)
       applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
       if pageEngine == .webkit {
-        // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
+        // A WebKit page's user agent is Safari's shape, whatever "User agent" says; the sign-in carry-over first.
         webKitRouting.willLoad(handle, in: tab, url: url)
       } else if let userAgent = customUA {
-        // "Load page as": the first request already carries the site's user agent.
-        appliedUserAgents[tab.id] = userAgent
-        handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+        // "User agent": the first request already carries the site's user agent.
+        setAppliedUserAgent(userAgent, of: handle)
+        applyUserAgentOverride(userAgent, to: handle) { [weak handle] in handle?.load(url) }
       } else {
         handle.load(url)
       }
@@ -872,6 +894,8 @@ public final class TabRuntime {
     guard !quitting, spareBrowser == nil else { return }
     let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, deferCreationUntilLoad: false,
                                initialSize: preferredSize, emptySpare: true)
+    // The page it becomes loads in this profile: its saved rows first, as for any page.
+    savedSiteSettings.profileWillLoad(profile)
     let handle = engine.createBrowser(config)
     handle.delegate = delegateProxy
     spareBrowser = SpareBrowser(profile: profile, handle: handle)
@@ -1092,6 +1116,7 @@ public final class TabRuntime {
     if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
     apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
     onBrowserAttached?(tab, handle)
+    onBrowserRegistered?(tab, handle)
   }
 
   // MARK: Profiles
@@ -1199,7 +1224,6 @@ public final class TabRuntime {
     toolbarOrigins[tab.id] = nil
     toolbarLooks[tab.id] = nil
     toolbarLookSerials[tab.id] = nil
-    appliedUserAgents[tab.id] = nil
     lastRecordedURL[tab.id] = nil
     lastRealTitle[tab.id] = nil
     historyTasks[tab.id] = nil
@@ -1521,8 +1545,6 @@ public final class TabRuntime {
 
   public func navigate(_ tab: BrowserTab, to url: URL, startsHidden: Bool? = nil) {
     defer { commandBarSubmissions.removeValue(forKey: tab.id) }
-    // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
-    let url = BrowserTab.internalURL(url) ?? url
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     // A javascript: address runs in the page that's there (a bookmarklet, `dew navigate javascript:…`, AppleScript's
     // set URL): it isn't where the page goes, and no navigation commits to correct it, so the page keeps its address.
@@ -1634,6 +1656,52 @@ public final class TabRuntime {
   // MARK: Popups (modal)
 
   public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[registeredID(of: popup)].flatMap(findTab) }
+
+  /// A page's pop-up or Peek as agents reach it (`dew tabs`, `--tab popup-<id>`): a page of its own over its opener.
+  @MainActor public struct AgentPopup {
+    /// Its browser's id when listed (`BrowserHandle.id`): what its ref and markers go by, as an extension's
+    /// (`ExtensionDebuggers`).
+    public let id: BrowserID
+    public let handle: any BrowserHandle
+    public let isPeek: Bool
+    public let opener: BrowserTab
+    /// The pop-ups and Peeks between `opener` and this one that opened it, outermost first (a Peek's page's pop-up: the
+    /// Peek): each acts for the next, so agents' site checks go through every one.
+    public let openedVia: [any BrowserHandle]
+
+    init(handle: any BrowserHandle, isPeek: Bool, opener: BrowserTab, openedVia: [any BrowserHandle] = []) {
+      id = handle.id; self.handle = handle; self.isPeek = isPeek; self.opener = opener; self.openedVia = openedVia
+    }
+  }
+
+  /// The pop-ups and Peeks between a pop-up's page and it (`AgentPopup.openedVia`), by its registered id: its parent
+  /// (`popupParents`, else the Peek it shows over), that one's, up to the page.
+  private func openedVia(_ key: BrowserID) -> [any BrowserHandle] {
+    var chain: [any BrowserHandle] = []
+    var seen: Set<BrowserID> = [key]
+    var at = key
+    while let parent = popupParents[at] ?? peekPopups[at].map(\.peek), seen.insert(parent).inserted, let handle = popupHandles[parent] {
+      chain.insert(handle, at: 0)
+      at = parent
+    }
+    return chain
+  }
+
+  /// The pop-ups and Peeks over `tab` an agent may reach: its Peeks, then its pop-ups (a Peek's own among them), each in
+  /// the order Chromium made them. Never an extension's own window shown as one (`unparentedPopups`): an extension's pages
+  /// aren't an agent's.
+  public func agentPopups(of tab: BrowserTab) -> [AgentPopup] {
+    popups.filter { $0.value == tab.id && !unparentedPopups.contains($0.key) }
+      .compactMap { id, _ in popupHandles[id].map { AgentPopup(handle: $0, isPeek: peeks.contains(id), opener: tab, openedVia: openedVia(id)) } }
+      .sorted { ($0.isPeek ? 0 : 1, $0.id.rawValue) < ($1.isPeek ? 0 : 1, $1.id.rawValue) }
+  }
+
+  /// The pop-up or Peek whose browser is `id` (its id now, or the one it was registered under), as `agentPopups` lists it.
+  public func agentPopup(_ id: BrowserID) -> AgentPopup? {
+    guard let key = popupHandles[id] != nil ? id : popupHandles.first(where: { $0.value.id == id })?.key,
+          let handle = popupHandles[key], !unparentedPopups.contains(key), let opener = popups[key].flatMap(findTab) else { return nil }
+    return AgentPopup(handle: handle, isPeek: peeks.contains(key), opener: opener, openedVia: openedVia(key))
+  }
 
   /// The size an extension's popup window asked for (`chrome.windows.create` / `update`), nil for other popups: its card
   /// takes it. Observable (the source page's `TabLiveState.popupContentSizes`).
@@ -2552,34 +2620,81 @@ public final class TabRuntime {
   /// 100 %, the site keeps the zoom Chromium remembers for it (⌘+ / ⌘−, per site on this Mac). The page's zoom level is
   /// still the last site's then (it's read again only once the page has loaded), so a zoom that's asked for is set
   /// whatever it says: compared with it, the last site's ⌘+ set the next site to 100 %.
+  ///
+  /// A level set here is recorded for the host (`siteZoomsFromSettings`, regular pages only: a private page's levels
+  /// end with it), so a site whose setting went back to 100 % while none of its pages was open is put back to 100 % on
+  /// its next visit, instead of opening at the level Chromium remembers Dew set. A person's own zoom is left alone.
   func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, arriving: Bool = false) {
     let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
     let factor = own ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
+    // Private pages aren't kept (`SiteZoomsFromSettings`): their levels end with them.
+    let host = isPrivate ? nil : url?.host()
     if arriving {
+      // A level Dew set before is taken back once the page reports it (`takeBackSettingsZoom`): here the page's level
+      // is still the last site's, and a page not yet created takes its site's level when it first loads.
       if own == nil, abs(level) <= 0.0001 { return }
       browser.setZoomLevel(level)
+      siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
     } else if abs(browser.state.zoomLevel - level) > 0.0001 {
       browser.setZoomLevel(level)
+      siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
     }
   }
 
-  /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
+  /// The page reports its zoom (Chromium gives it its site's level as it loads): a level Dew set there from settings
+  /// whose setting has gone back to 100 % is put back to 100 %. Only that exact level: anything else on the page (a
+  /// person's zoom, the last site's level before the new one is read) is left alone.
+  private func takeBackSettingsZoom(_ tab: BrowserTab, state: BrowserState) {
+    guard !isPrivate(tab), let browser = browsers[tab.id], let host = state.url?.host() ?? tab.url?.host(),
+          let recorded = siteZoomsFromSettings.level(for: host, profile: browser.profile),
+          abs(state.zoomLevel - recorded) <= 0.0001,
+          library.pagePreference(for: tab.url, isPrivate: false)?.zoomFactor == nil,
+          abs((library.defaultPagePreference.zoomFactor ?? 1) - 1) <= 0.0001 else { return }
+    _ = siteZoomsFromSettings.takeBack(host: host, profile: browser.profile)
+    browser.setZoomLevel(0)
+  }
+
+  /// The levels Dew set from Website settings, by profile and host (`SiteZoomsFromSettings`); a person's zoom drops its
+  /// host in that profile.
+  public private(set) lazy var siteZoomsFromSettings = SiteZoomsFromSettings(defaults: preferences.store)
+
+  /// A site preference changed (nil host = the default row): re-apply zoom and "User agent" to the open pages it
   /// covers; a page whose user agent changes is reloaded with it. The content settings an edit on a private
   /// page wrote (`privateContentSettings`) go to every open private page's profile (`applyPrivateContentSettings`).
   public func sitePreferenceDidChange(host: String?, privateContentSettings: [ContentSettingWrite] = []) {
     let target = PagePreference.normalizedHost(host)
     applyPrivateContentSettings(host: target, writes: privateContentSettings)
+    syncWorkerUserAgents()
+    onUserAgentChoicesChanged?()
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
       applySiteZoom(to: browser, url: tab.url, isPrivate: isPrivate(tab))
-      let wanted = userAgent(for: tab.url, isPrivate: isPrivate(tab))
-      if wanted != appliedUserAgents[id] {
-        appliedUserAgents[id] = wanted
-        browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
-      }
+      applyUserAgent(to: browser, url: tab.url, isPrivate: isPrivate(tab))
     }
+    // Pop-ups and Peeks aren't pages of their own: they follow their site's too.
+    for popup in popupHandles.values where popup.pageEngine != .webkit {
+      guard target == nil || PagePreference.normalizedHost(popup.state.url?.host()) == target else { continue }
+      applyUserAgent(to: popup, url: popup.state.url, isPrivate: isPrivateBrowser(popup))
+    }
+  }
+
+  /// `url`'s user agent for an open page or pop-up, applied and reloaded with when it isn't the one it has.
+  private func applyUserAgent(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) {
+    let wanted = userAgent(for: url, isPrivate: isPrivate)
+    guard wanted != userAgentState(of: browser).value else { return }
+    setAppliedUserAgent(wanted, of: browser)
+    applyUserAgentOverride(wanted, to: browser) { [weak browser] in browser?.reload(ignoringCache: false) }
+  }
+
+  /// The DevTools override (`setUserAgentOverride`), then `then` once it applies; with an engine that decides pages'
+  /// user agents itself (patch 0076, `decidesSiteUserAgents`) none is set: the next navigation takes the site's in the
+  /// engine, so `then` runs at once.
+  private func applyUserAgentOverride(_ wanted: UserAgentOverride?, to browser: any BrowserHandle,
+                                      then: @escaping @MainActor () -> Void) {
+    guard !engine.decidesSiteUserAgents else { return then() }
+    browser.setUserAgentOverride(wanted, completion: then)
   }
 
   // MARK: Third-party cookies per site (patch 0054)
@@ -2697,36 +2812,149 @@ public final class TabRuntime {
     }
   }
 
-  // MARK: "Load page as" (site user agent)
+  // MARK: "User agent" (site user agent)
 
-  /// User agent override in force per tab (absent = the engine's own).
-  private var appliedUserAgents: [UUID: String] = [:]
-
-  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew). Chrome / Edge carry
-  /// the engine's own Chromium major version.
-  public func userAgent(for url: URL?, isPrivate: Bool = false) -> String? {
-    SiteUserAgent.value(for: library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent,
-                        chromeMajorVersion: engineChromeMajorVersion)
+  /// Per browser, a tab's page, a pop-up's or a Peek's: the user agent override in force (nil = the engine's own) and
+  /// its latest main-frame navigation decision (`userAgentPolicy`: a held one goes on only while it's current). Held
+  /// weakly: a new browser (a page's own again after a switch or a crash) starts with the engine's own, as Chromium's does.
+  private struct UserAgentState {
+    weak var browser: AnyObject?
+    var value: UserAgentOverride?
+    var hold = 0
+    /// The navigation a hold loads again (its address, and the request as the page or the person sent it): when that
+    /// address arrives, it's that navigation, not a new one of Dew's.
+    var replay: NavigationRequest?
+    /// Redirect hops held in the current chain (back to 0 on a navigation that isn't a replay or a redirect): past
+    /// `maxHeldRedirects` the chain keeps its override, so a pair of sites that send each other's user agents back
+    /// (a desktop site set to Mobile and its own m. site) can't loop.
+    var heldRedirects = 0
   }
 
-  private lazy var engineChromeMajorVersion =
-    SiteUserAgent.chromeMajorVersion(in: engine.versionDescription) ?? SiteUserAgent.fallbackChromeMajorVersion
+  /// Site switches a redirect chain may hold before it keeps its override for the rest (`UserAgentState.heldRedirects`).
+  static let maxHeldRedirects = 4
+  private var userAgentStates: [ObjectIdentifier: UserAgentState] = [:]
 
-  /// Each main-frame navigation uses its site's user agent.
-  /// Going to a site with its own user agent, the navigation waits for the override (cancelled, then loaded again);
-  /// otherwise (back to the default, reloads, form posts, redirects) the override changes without holding it up.
-  fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
-    guard !request.isRedirect, let tab = tab(for: browser) else { return .allow }
-    let wanted = userAgent(for: request.url, isPrivate: isPrivate(tab))
-    guard wanted != appliedUserAgents[tab.id] else { return .allow }
-    appliedUserAgents[tab.id] = wanted
-    guard wanted != nil, !["form_submit", "reload"].contains(request.transition) else {
-      browser.setUserAgentOverride(wanted) {}
-      return .allow
+  private func userAgentState(of browser: any BrowserHandle) -> UserAgentState {
+    guard let state = userAgentStates[ObjectIdentifier(browser)], state.browser === browser else {
+      return UserAgentState(browser: browser)
     }
-    let url = request.url
-    browser.setUserAgentOverride(wanted) { [weak browser] in browser?.load(url) }
-    return .cancel
+    return state
+  }
+
+  private func setUserAgentState(_ state: UserAgentState, of browser: any BrowserHandle) {
+    userAgentStates = userAgentStates.filter { $0.value.browser != nil }
+    userAgentStates[ObjectIdentifier(browser)] = state
+  }
+
+  private func setAppliedUserAgent(_ value: UserAgentOverride?, of browser: any BrowserHandle) {
+    var state = userAgentState(of: browser)
+    state.value = value
+    setUserAgentState(state, of: browser)
+  }
+
+  /// A browser's pages are private: a tab's by its own rule, a pop-up's or Peek's by the page that opened it, else its
+  /// profile.
+  private func isPrivateBrowser(_ browser: any BrowserHandle) -> Bool {
+    if let tab = tab(for: browser) ?? popupSource(of: browser) { return isPrivate(tab) }
+    return browser.profile.isIncognito
+  }
+
+  /// The site's "User agent" setting: its user agent and client hints (the default row's when the site has none; nil = Dew).
+  /// Chrome / Edge carry the real full version of the engine's Chromium major (`SiteUserAgentVersions`).
+  public func userAgent(for url: URL?, isPrivate: Bool = false) -> UserAgentOverride? {
+    let title = library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent
+    guard title != nil else { return nil }
+    return SiteUserAgent.override(for: title, engineVersion: engineVersion)
+  }
+
+  private lazy var engineVersion = engine.versionDescription
+
+  /// The worker tables last given to the engine (on disk, off the record); nil before the first.
+  private var sentWorkerUserAgents: (WorkerUserAgentTable, WorkerUserAgentTable)?
+
+  /// "User agent" for service and shared workers (pending Chromium patch 0076): the engine gets every site's user
+  /// agent, the default row's for the rest, and again on a change. Private pages read their own rows first.
+  func syncWorkerUserAgents() {
+    guard engine.supportsWorkerUserAgents else { return }
+    func table(_ rows: [PagePreference]) -> WorkerUserAgentTable {
+      var hosts: [String: UserAgentOverride] = [:]
+      for row in rows.reversed() {   // the first row of a host wins, as in `pagePreference(for:)`
+        guard let host = PagePreference.normalizedHost(row.host), let title = row.userAgent,
+              let agent = SiteUserAgent.override(for: title, engineVersion: engineVersion) else { continue }
+        hosts[host] = agent
+      }
+      return WorkerUserAgentTable(everySite: SiteUserAgent.override(for: library.defaultPagePreference.userAgent,
+                                                                     engineVersion: engineVersion), hosts: hosts)
+    }
+    let onDisk = table(library.pagePreferencesArray)
+    let offTheRecord = table(library.privatePagePreferences + library.pagePreferencesArray)
+    if sentWorkerUserAgents?.0 != onDisk { engine.setWorkerUserAgents(onDisk, offTheRecord: false) }
+    if sentWorkerUserAgents?.1 != offTheRecord { engine.setWorkerUserAgents(offTheRecord, offTheRecord: true) }
+    sentWorkerUserAgents = (onDisk, offTheRecord)
+  }
+
+  /// Each main-frame navigation uses its site's user agent, in a tab's page, a pop-up or a Peek, redirect hops included.
+  /// Going to a site with another user agent than the browser has, its own or back to the default, the navigation
+  /// waits for the override (cancelled, then loaded again): Chromium works out a request's client hints before its
+  /// User-Agent header, so one let through while the override changes would send the old site's hints. A redirect hop
+  /// to such a site is loaded again the same way, from its own address. Reloads, form posts and what can't be sent
+  /// again (a POST, its redirects, its page reached by Back) change the override without holding.
+  ///
+  /// A held history step (Back, Forward) takes the same step again once the override applies, to the entry with its
+  /// address nearest the current one, so the history stays as it was. A hold goes on only while it's the browser's
+  /// latest navigation (`UserAgentState.hold`): two in flight never undo each other.
+  fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> (NavigationPolicy, NavigationRequest) {
+    var state = userAgentState(of: browser)
+    state.hold &+= 1
+    let hold = state.hold
+    // A hold's own load arriving (Dew's `load`, "typed"; or the history step it took): it's the held navigation.
+    var seen = request
+    if let replay = state.replay, !request.isRedirect, request.url == replay.url {
+      seen = replay
+      state.replay = nil
+    } else if !request.isRedirect {
+      state.replay = nil
+      state.heldRedirects = 0
+    }
+    let wanted = userAgent(for: request.url, isPrivate: isPrivateBrowser(browser))
+    // A chain past its held site switches keeps the override it has, as redirects did before they were held.
+    if request.isRedirect, state.heldRedirects >= Self.maxHeldRedirects {
+      setUserAgentState(state, of: browser)
+      return (.allow, seen)
+    }
+    let changes = wanted != state.value
+    state.value = wanted
+    // With patch 0076 the engine gives a navigation its site's user agent as it starts (back and forward included): only
+    // a redirect hop to another user agent is held, loaded again as a navigation of its own.
+    guard changes, !(engine.decidesSiteUserAgents && !request.isRedirect) else {
+      setUserAgentState(state, of: browser)
+      return (.allow, seen)
+    }
+    guard EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
+          !["form_submit", "reload"].contains(request.transition) else {
+      setUserAgentState(state, of: browser)
+      applyUserAgentOverride(wanted, to: browser) {}
+      return (.allow, seen)
+    }
+    state.replay = seen
+    if request.isRedirect { state.heldRedirects += 1 }
+    setUserAgentState(state, of: browser)
+    let url = request.url, backForward = request.isBackForward
+    applyUserAgentOverride(wanted, to: browser) { [weak self, weak browser] in
+      guard let self, let browser, self.userAgentState(of: browser).hold == hold else { return }
+      guard backForward else { return browser.load(url) }
+      Task { @MainActor [weak self, weak browser] in
+        guard let self, let browser else { return }
+        let entries = await browser.navigationHistory()
+        guard self.userAgentState(of: browser).hold == hold else { return }
+        if let step = entries.filter({ $0.offset != 0 && $0.url == url }).min(by: { abs($0.offset) < abs($1.offset) }) {
+          browser.goToHistoryOffset(step.offset)
+        } else {
+          browser.load(url)
+        }
+      }
+    }
+    return (.cancel, seen)
   }
 
   // MARK: WebKit routing (`WebKitRouting`)
@@ -2819,7 +3047,6 @@ public final class TabRuntime {
     }
     retiringCovers[tab.id] = cover
     typedTabs.remove(tab.id)
-    appliedUserAgents[tab.id] = nil
     errorRetry.forget(tab.id)
     forgetTrouble(of: tab.id)
     host?.pageQuestionsEnded(of: tab)
@@ -2849,9 +3076,9 @@ public final class TabRuntime {
         self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
       }
     } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
-      appliedUserAgents[tab.id] = userAgent
+      setAppliedUserAgent(userAgent, of: handle)
       // Only while it's still the tab's page (a switch undone meanwhile closed it).
-      handle.setUserAgentOverride(userAgent) { [weak self, weak handle, weak tab] in
+      applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
         guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
         handle.load(url)
       }
@@ -3192,6 +3419,7 @@ public final class TabRuntime {
       updateToolbar(of: tab, state: state)
     }
     if changed.contains(.zoom) {
+      takeBackSettingsZoom(tab, state: state)
       if live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
       if live.pageWidthFitFactor != state.pageWidthFitFactor { live.pageWidthFitFactor = state.pageWidthFitFactor }
     }
@@ -3600,12 +3828,14 @@ public final class TabRuntime {
       spareBrowser?.preloadTainted = true
       return .block
     }
+    windowOpens &+= 1
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
     // A page a Dew Agent step's page opens to a site the step wasn't allowed (`DewExtras.agentWatchesNavigation`).
-    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url, let source = tab(for: browser),
-       !extras.agentAllowsNavigation(source.id, opener: nil, to: url) { return .block }
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url,
+       let source = tab(for: browser)?.id ?? popups[registeredID(of: browser)],
+       !extras.agentAllowsNavigation(source, opener: nil, to: url) { return .block }
     let id = registeredID(of: browser)
     authorizationOpens.remove(id)
     if userGesture { clickedOpens.insert(id) } else { clickedOpens.remove(id) }
@@ -3692,6 +3922,7 @@ public final class TabRuntime {
       // in, its page reloaded, or, signed in on another site, its page goes there.
       followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
+      if self.tab(for: browser) == nil, popups[registeredID(of: browser)] != nil { popupParents[child.id] = registeredID(of: browser) }
       openingPeeks.insert(registeredID(of: child))
       // ⌘⌥-click (a favorite's or a pinned page's own Peeks come as `.newForegroundTab`).
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
@@ -3703,6 +3934,8 @@ public final class TabRuntime {
       popups[child.id] = source.id
       cookieNudgePopups[child.id] = source.id
       popupHandles[child.id] = child
+      // Opened by a pop-up or Peek (not the page itself): kept, for the chain agents' checks go through.
+      if self.tab(for: browser) == nil, popups[registeredID(of: browser)] != nil { popupParents[child.id] = registeredID(of: browser) }
       if let width = features.width, width > 0 { source.liveState.popupRequestedWidths[child.id] = CGFloat(width) }
       child.delegate = delegateProxy
       // A Peek's page's pop-up (or one of its pop-ups' own) shows above that Peek; the page keeps its link to the Peek.
@@ -3945,7 +4178,6 @@ public final class TabRuntime {
       toolbarOrigins[id] = nil
       toolbarLooks[id] = nil
       toolbarLookSerials[id] = nil
-      appliedUserAgents[id] = nil
       lastRecordedURL[id] = nil
       lastRealTitle[id] = nil
       historyTasks[id] = nil
@@ -4265,14 +4497,20 @@ public final class TabRuntime {
        !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
       return .cancel
     }
+    // A pop-up's or Peek's own navigations, every one (a sign-in window that opens blank and goes on): judged as its
+    // opener's page, which a step in it, or the step that opened it, watches (`DewAgentCommandHandling.guardedPage`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, tab(for: browser) == nil,
+       let opener = popups[registeredID(of: browser)], !extras.agentAllowsNavigation(opener, opener: nil, to: request.url) {
+      return .cancel
+    }
     guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
     certificatePassNavigates(browser, request)
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
-    // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
-    // Page opens Dew's in this page (as `dew://newpage`).
+    // Dew's own pages (`dew://`) are drawn natively: never loaded. A link to a New Page opens Dew's in this page.
     if BrowserTab.isInternal(request.url) {
-      if BrowserTab.isNewPageAddress(request.url.absoluteString), let tab = tab(for: browser), let url = BrowserTab.internalURL(request.url) {
+      if BrowserTab.isNewPageAddress(request.url.absoluteString), let tab = tab(for: browser) {
+        let url = request.url
         DispatchQueue.main.async { [weak self] in self?.navigate(tab, to: url) }
       }
       return .cancel
@@ -4321,12 +4559,14 @@ public final class TabRuntime {
         return .handledByApp
       }
     }
-    // A WebKit page's user agent is Safari's shape: "Load page as" doesn't change it.
-    let policy = browser.pageEngine == .webkit ? .allow : userAgentPolicy(browser, request)
-    if policy == .allow { signInPageNavigated(browser, request) }
-    // Allowed, or cancelled only to load it again with the site's "Load page as" (no user gesture then).
-    if request.userGesture, !request.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
-      source.liveState.miniWindowClickedURL = request.url
+    // A WebKit page's user agent is Safari's shape: "User agent" doesn't change it.
+    // `seen`: the navigation as the page or the person sent it (a "User agent" replay carries the held one's flags).
+    let (policy, seen): (NavigationPolicy, NavigationRequest) =
+      browser.pageEngine == .webkit ? (.allow, request) : userAgentPolicy(browser, request)
+    if policy == .allow { signInPageNavigated(browser, seen) }
+    // Allowed, or cancelled only to load it again with the site's "User agent" (no user gesture then).
+    if seen.userGesture, !seen.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
+      source.liveState.miniWindowClickedURL = seen.url
     }
     return policy
   }
@@ -4672,7 +4912,8 @@ public final class TabRuntime {
     // No app on this Mac opens it: nothing to ask (an "Open another app?" whose Open does nothing).
     guard hasAppToOpen(url) else { request.respond(open: false, remember: false); return }
     if !request.userGesture { launcherPages.insert(registeredID(of: browser)) }
-    if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID) {
+    // While a call through `dew mcp` runs (or just after), even an app always let open is asked about (`OtherAppLinks`).
+    if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID), !OtherAppLinks.held() {
       request.respond(open: false, remember: false)
       openOtherApp(url, from: browser)
       return

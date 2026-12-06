@@ -81,10 +81,11 @@ final class PasswordsSystem {
   var context: any CommandContext { commands.env.context }
 
   /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
-  /// Keychain is never touched) and no Touch ID prompt.
+  /// Keychain is never touched) and no Touch ID prompt. With the released app's id, `--passwords-test-store` counts only
+  /// in a test run (`LaunchOptions.honoursTestRunSwitches`).
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
-      || TestLaunch.isE2E() || DevLaunch.passwordsTestStore
+      || TestLaunch.isE2E() || LaunchOptions.atLaunch.passwordsTestStore
   }
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
@@ -151,10 +152,11 @@ final class PasswordsSystem {
     return extensions.currentPasswordManager == ExtensionDefaults.builtIn
   }
 
-  /// The login-form script and the address-form one, while Dew is the default password manager.
+  /// The login-form script while Dew is the default password manager, and the address and card one whatever it is: an
+  /// extension password manager takes the logins, cards and addresses stay Dew's. The address script leaves any form
+  /// with a login field alone (`AutofillPageScript`), so it never competes with the extension for a sign-in.
   var userScripts: [UserScript] {
-    guard isBuiltInDefault else { return [] }
-    return [PasswordsPageScript.userScript] + (autofill != nil ? [AutofillPageScript.userScript] : [])
+    (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + (autofill != nil ? [AutofillPageScript.userScript] : [])
   }
 
   private func observeDefaultPasswordManager() {
@@ -167,7 +169,6 @@ final class PasswordsSystem {
         if active != self.controller.isActive {
           self.controller.isActive = active
           if !active { for tabID in self.controller.suggestions.keys { self.controller.hide(tabID: tabID) } }
-          self.autofill?.setActive(active)
           self.onUserScriptsChanged()
         }
         self.observeDefaultPasswordManager()

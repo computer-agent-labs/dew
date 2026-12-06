@@ -116,6 +116,7 @@ public enum SettingsSearch {
                                keywords: "preload prerender lazy search command bar faster speed"),
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
+    "per-page-profiles": Extra(group: "Experimental", keywords: "page profile account sign in cookies separate"),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
     "ai": Extra(keywords: "dew agent \(LegacyNames.agentName.lowercased()) artificial intelligence"),
@@ -178,6 +179,11 @@ public enum SettingsSearch {
                         keywords: "cli terminal install", revealedBy: "settings.command-line"),
     SettingsSearchEntry(anchor: "preferences.find.mcp-server", label: "MCP server for all agents", tab: .dewAgent, group: "Outside agents",
                         keywords: "claude codex cursor", revealedBy: "settings.command-line"),
+    // In Connected agents (Manage on Let agents control Dew), at its top: while the sheet is closed the jump lands on the
+    // switch, whose Manage opens it.
+    SettingsSearchEntry(anchor: "preferences.find.full-access", label: "Full access", tab: .agentAccessHost, group: "Outside agents",
+                        subtitle: "Agents can change settings, answer Dew's confirmations, go past certificate warnings and read cookies.",
+                        keywords: "agents permission confirmations certificate cookies manage", revealedBy: "settings.command-line"),
     SettingsSearchEntry(anchor: "preferences.find.agent-access", label: "Agent access", tab: .agentAccessHost, group: "Outside agents",
                         subtitle: "Choose which sites each agent can use.", revealedBy: "settings.command-line", opens: .agentAccess),
     SettingsSearchEntry(anchor: "preferences.find.apps-without-asking", label: appsWithoutAskingTitle, tab: .pagesAndLinks,
@@ -189,12 +195,14 @@ public enum SettingsSearch {
     // A sheet of the sites and each one's settings (zoom, permissions).
     SettingsSearchEntry(anchor: "preferences.find.site-settings", label: "Site settings", tab: .websiteSettings(.settings), group: "Each website",
                         subtitle: "Zoom, permissions and more.",
-                        keywords: "permissions zoom location camera microphone notifications each website per site"),
+                        keywords: "permissions zoom location camera microphone notifications each website per site user agent load page as safari chrome edge mobile"),
     SettingsSearchEntry(anchor: "preferences.find.website-data", label: "Website data", tab: .websiteSettings(.settings), group: "Each website",
                         subtitle: "Cookies and storage kept on this Mac.", keywords: "cookies storage clear cache",
                         opens: .websiteSettings(.manageWebsiteData)),
     SettingsSearchEntry(anchor: "preferences.find.password-manager", label: "Password manager", tab: .passwordManager,
                         keywords: "1password bitwarden keychain autofill"),
+    SettingsSearchEntry(anchor: "preferences.find.fill-cards-addresses", label: "Fill cards and addresses with Dew", tab: .passwordManager,
+                        keywords: "autofill credit card payment address shipping 1password bitwarden"),
     SettingsSearchEntry(anchor: "preferences.find.sign-in", label: "Sign in to Dew", tab: .account,
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),

@@ -221,10 +221,10 @@ final class PageTroubleCard: NSView {
   init(app: AppState, tabID: UUID, title: String, text: String?, secondary: String?, reload: @escaping () -> Void, other: @escaping () -> Void) {
     glass = PanelGlass(app: app)
     hasText = text != nil
-    self.reload = PromptCard.ActionButton(app: app, spec: .init(title: "Reload", role: .mainAction, testID: "pageTrouble.reload",
+    self.reload = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Reload", role: .mainAction, testID: "pageTrouble.reload",
                                                                       shortcutEnabled: false, symbol: "arrow.clockwise", action: reload))
     let name = secondary == "Wait" ? "wait" : "goBack"
-    self.other = secondary.map { PromptCard.ActionButton(app: app, spec: .init(title: $0, role: .cancelAction, testID: "pageTrouble.\(name)",
+    self.other = secondary.map { PromptCard.ActionButton(app: app, raised: true, spec: .init(title: $0, role: .cancelAction, testID: "pageTrouble.\(name)",
                                                                                      shortcutEnabled: false, action: other)) }
     super.init(frame: .zero)
     glass.cornerRadius = 14

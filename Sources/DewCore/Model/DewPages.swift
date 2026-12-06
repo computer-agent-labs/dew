@@ -47,7 +47,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     return UUID(uuidString: url.lastPathComponent)
   }
 
-  /// The page `url` is (`dew://unpacked-extensions`, or SigmaOS's `sigma://` spelling); nil for any other address.
+  /// The page `url` is (`dew://unpacked-extensions`); nil for any other address.
   public static func page(_ url: URL?) -> DewPage? {
     guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return nil }
     return DewPage(rawValue: host)

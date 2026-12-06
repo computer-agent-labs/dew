@@ -35,7 +35,6 @@ final class HighRefreshRateTests: XCTestCase {
   func testNeverChosenIsWhenPluggedIn() {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(prefs.highRefreshRate, .pluggedIn, "a new Mac, or the switch never touched in an earlier build")
-    XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) is off")
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.highRefreshRateMode), "nothing written until it's changed")
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.highRefreshRate))
   }
@@ -47,56 +46,22 @@ final class HighRefreshRateTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off, "turned off in an earlier build: Off stays")
   }
 
-  func testAnEarlierBuildsStoredChoiceIsKept() {
-    defaults.set(true, forKey: "prefer60FPS")  // an earlier build's key: 60 FPS chosen
-    Preferences.moveLegacyKeys(in: defaults)
-    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off)
-  }
-
-  func testTheSwitchTurnedOffOnTheDefaultIsOff() {
-    let prefs = Preferences(defaults: defaults)
-    prefs.setBool(.prefer60FPS, true)  // `dew settings high-refresh-rate false`: 60 FPS, plugged in too
-    XCTAssertEqual(prefs.highRefreshRate, .off)
-    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off, "read back at the next launch")
-  }
-
-  func testMirroringTheSwitchKeepsWhenPluggedIn() {
-    let prefs = Preferences(defaults: defaults)
-    prefs.prefer60FPS = true  // what `highRefreshRate`'s didSet writes back: not a choice
-    XCTAssertEqual(prefs.highRefreshRate, .pluggedIn)
-    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .pluggedIn, "not read back as Off at the next launch")
-  }
-
   func testWhenPluggedInIsKeptAndTheSwitchSaysOffForOlderBuilds() {
     let prefs = Preferences(defaults: defaults)
     prefs.highRefreshRate = .pluggedIn
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.highRefreshRateMode), "pluggedIn")
-    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, false, "a build without the choice: 60")
-    XCTAssertTrue(prefs.prefer60FPS)
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, false, "the old switch's key: not Always")
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .pluggedIn, "read back at the next launch")
   }
 
   func testAlwaysAndOffMoveTheSwitchToo() {
     let prefs = Preferences(defaults: defaults)
     prefs.highRefreshRate = .on
-    XCTAssertFalse(prefs.prefer60FPS)
     XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, true)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .on)
     prefs.highRefreshRate = .off
-    XCTAssertTrue(prefs.prefer60FPS)
     XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, false)
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off)
-  }
-
-  func testTheSwitchMovesTheChoice() {
-    let prefs = Preferences(defaults: defaults)
-    prefs.highRefreshRate = .pluggedIn
-    prefs.setBool(.prefer60FPS, false)  // `dew settings high-refresh-rate true`
-    XCTAssertEqual(prefs.highRefreshRate, .on)
-    prefs.setBool(.prefer60FPS, true)
-    XCTAssertEqual(prefs.highRefreshRate, .off, "the switch off from Always is Off")
-    prefs.highRefreshRate = .pluggedIn
-    prefs.setBool(.prefer60FPS, true)  // turned off: Off, not When plugged in
-    XCTAssertEqual(prefs.highRefreshRate, .off)
   }
 
   func testASwitchTurnedOnByAnOlderBuildWinsOverAStaleChoice() {

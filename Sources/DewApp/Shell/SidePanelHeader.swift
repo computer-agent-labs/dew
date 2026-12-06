@@ -5,8 +5,10 @@ import DewCore
 /// height beside the title (`DewAgentBackButton` for ‹ Back).
 @MainActor
 enum SidePanelHeader {
-  /// The right panel's header title (Ask Dew's list, Downloads): 17 pt bold.
-  static let titleFont = NSFont.systemFont(ofSize: 17, weight: .bold)
+  /// The right panel's header title (Ask Dew's list, Downloads): 17 pt bold, at the person's Text size.
+  static var titleFont: NSFont { DewType.font(17, weight: .bold) }
+  /// A header title label in `titleFont`, again at each Text size.
+  static func trackTitle(_ label: NSControl) { DewType.track(label, 17, weight: .bold) }
 
   /// The header's two rows, a ZStack's two children, the shorter centred on the taller: the title's (`titleTop` down,
   /// then its line and 5 pt) and the buttons' (5 pt over Back, on its baseline; an icon button beside the title sits 3 pt
@@ -46,7 +48,7 @@ final class DewAgentBackButton: NSView {
     layer?.opacity = 0.7
     chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chevron)
-    label.font = .systemFont(ofSize: 13)
+    DewType.track(label, 13)
     addSubview(label)
     setAccessibilityRole(.button)
     Pointer.button(self)
@@ -62,13 +64,19 @@ final class DewAgentBackButton: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image("chevron.left", pointSize: 13, color: .labelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    SymbolImages.image("chevron.left", pointSize: DewType.icon(13), color: .labelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize
     let g = glyph?.size ?? .zero
     return NSSize(width: g.width + 3 + ls.width - 4, height: max(ls.height, g.height))
+  }
+
+  // Its chevron is drawn for the appearance in `layout()`: a light/dark switch draws it again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override func layout() {

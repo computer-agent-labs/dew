@@ -385,6 +385,13 @@ final class MainWindow: StaysClosedWindow {
     return BackgroundPress.movesWindow(from: hit)
   }
 
+  /// The frame's single-click gesture in the title-bar strip takes no press on a page marker's button there (a Peek's card
+  /// comes up into the strip, its marker on the card's edge): the button gets it. Every other press there, the strip's
+  /// drag and the window's resize stay as they were.
+  private(set) lazy var titleBarMarkerPress = TitleBarDoubleClickFilter(window: self, matches: TitleBarDoubleClickFilter.isSingleClick) {
+    !($0 is MarkerWordButton)
+  }
+
   // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view; a press on the sign-in or setup card's empty space moves the window
   override func sendEvent(_ event: NSEvent) {
     switch PageCardsLayerView.filter(event, in: self) {
@@ -392,6 +399,7 @@ final class MainWindow: StaysClosedWindow {
     case .resend(let first): return sendEvent(first)
     case .pass: break
     }
+    if event.type == .leftMouseDown { titleBarMarkerPress.prepare() }
     ExitKeyKeeper.noteInput(event, in: self)
     if movesFromBackground(event) {
       // AppKit's own handling of the press first: with Dew behind another app or the window not key, it brings Dew

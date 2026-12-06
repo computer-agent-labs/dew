@@ -61,8 +61,7 @@ public final class Preferences {
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
   /// Settings › Advanced › Experimental › "Classic sidebar": on, the sidebar stays as it was before
   /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. Its default is
-  /// `classicSidebarDefault` (off for a new account in the app). It replaces an earlier
-  /// "Workspace row" switch: a Mac that had that on comes in with this off (`moveLegacyKeys`).
+  /// `classicSidebarDefault` (off for a new account in the app).
   /// Only an account with the switch (`classicSidebarShown`) has it on; for everyone else it reads off and setting it
   /// does nothing.
   public var classicSidebar: Bool {
@@ -122,12 +121,10 @@ public final class Preferences {
     didSet { if pinnedSectionForTests != oldValue { onClassicSidebarChange?() } }
   }
   /// The same from `defaults` before a `Preferences` is made (the library loads first, and its tidy-up must know):
-  /// off without the switch (`classicSidebarShownDefault`); else the switch, else the workspace row's switch it took
-  /// over, else the default.
+  /// off without the switch (`classicSidebarShownDefault`); else the switch, else the default.
   public static func pinnedSectionEnabled(in defaults: UserDefaults) -> Bool {
     guard classicSidebarShownDefault else { return true }
     if let classic = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !classic }
-    if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }
   /// Classic sidebar's title in Settings, Settings search and Help's directions: "Classic sidebar", or the build's own
@@ -147,7 +144,7 @@ public final class Preferences {
     let flagged = flags?.contains(DewFlag.classicSidebar.rawValue)
     classicSidebarDefault = false
     classicSidebarShownDefault = flagged ?? true
-    if defaults.object(forKey: Keys.classicSidebar) == nil, defaults.object(forKey: Keys.legacyWorkspaceRow) == nil {
+    if defaults.object(forKey: Keys.classicSidebar) == nil {
       defaults.set(flagged == true || setupFinished(), forKey: Keys.classicSidebar)
     }
   }
@@ -210,27 +207,16 @@ public final class Preferences {
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// "Sign-in prompts" (Websites): sites may offer to sign you in with Google and the like on their own (FedCM's
-  /// passive prompt, One Tap). On by default, as in Chrome. A sign-in button you click works either way.
+  /// passive prompt, One Tap). On by default. A sign-in button you click works either way.
   public var allowSignInPrompts: Bool { didSet { defaults.set(allowSignInPrompts, forKey: Keys.allowSignInPrompts) } }
-  /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
-  /// setting it moves `highRefreshRate` to Always (false) or Off (true, from Always), and otherwise keeps the choice (so
-  /// the default "When plugged in" is written too, never read back as Off from the switch's key alone).
-  public var prefer60FPS: Bool {
-    didSet {
-      defaults.set(!prefer60FPS, forKey: Keys.highRefreshRate)
-      let mode: HighRefreshRate = !prefer60FPS ? .on : highRefreshRate == .on ? .off : highRefreshRate
-      if mode != highRefreshRate { highRefreshRate = mode } else { defaults.set(mode.rawValue, forKey: Keys.highRefreshRateMode) }
-    }
-  }
   /// Settings › Advanced "High refresh rate": Off, Always or When plugged in (the default for anyone who never chose,
-  /// `storedHighRefreshRate`). Kept beside the switch's own key (`Keys.highRefreshRate`, true only for Always), so a
-  /// build that knows only the switch reads "When plugged in" as off (60 FPS), and a switch changed by such a build wins
-  /// over a stale choice here.
+  /// `storedHighRefreshRate`). Kept beside the old switch's key (`Keys.highRefreshRate`, true only for Always): the
+  /// oldest supported build (the server's minimum build, `MinimumBuild`) reads the choice only while that key agrees
+  /// with it, so both are written.
   public var highRefreshRate: HighRefreshRate {
     didSet {
       defaults.set(highRefreshRate.rawValue, forKey: Keys.highRefreshRateMode)
-      defaults.set(highRefreshRate == .on, forKey: Keys.highRefreshRate)  // written even when unset: what older builds read
-      if prefer60FPS != (highRefreshRate != .on) { prefer60FPS = highRefreshRate != .on }
+      defaults.set(highRefreshRate == .on, forKey: Keys.highRefreshRate)
     }
   }
   /// Tips ("Enable / Disable tips" command).
@@ -275,9 +261,11 @@ public final class Preferences {
   /// default, so servers Dew started stop when it quits.
   public var localProjectsKeepServers: Bool { didSet { defaults.set(localProjectsKeepServers, forKey: Keys.localProjectsKeepServers) } }
   /// Settings › AI "Allow agents": the `dew` tool (and agents run with it) can use the pages,
-  /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
+  /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on. Sealed
+  /// (`installAgentSwitchSeals`).
   public var allowCommandLineControl: Bool {
-    didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
+    didSet { storeAgentSwitch(\.allowCommandLineControl, key: Keys.allowCommandLineControl, sealKey: Keys.allowCommandLineControlSeal,
+                              seal: agentSwitchSeals?.commandLine) }
   }
   /// "Continue agents after restarts" (default on; this Mac's and this account's, never synced): an agent cut off by an
   /// update, a quit or a crash carries on by itself when Dew opens again: Settings ›
@@ -285,8 +273,64 @@ public final class Preferences {
   public var continueAgentsAfterRestarts: Bool {
     didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
   }
+  /// Settings › AI "Full access" (default off; this account's, never synced): outside agents may change settings, answer
+  /// Dew's permission questions, go past certificate warnings and read cookies (`OutsideAgentAccess`). Never changed
+  /// through `dew`. Sealed (`installAgentSwitchSeals`).
+  public var agentsFullAccess: Bool {
+    didSet { storeAgentSwitch(\.agentsFullAccess, key: Keys.agentsFullAccess, sealKey: Keys.agentsFullAccessSeal, seal: agentSwitchSeals?.fullAccess) }
+  }
+
+  /// The seals on "Allow agents" and "Full access", as on auto mode's switches (`DewAgentAutoModeSeal`, each with its own
+  /// token): an "on" written outside Dew (`defaults write`, an agent's shell) reads as off, as does an on whose seal is
+  /// missing or doesn't hold. Nil until `installAgentSwitchSeals`.
+  public struct AgentSwitchSeals: Sendable {
+    public var commandLine: DewAgentAutoModeSeal
+    public var fullAccess: DewAgentAutoModeSeal
+    public init(commandLine: DewAgentAutoModeSeal, fullAccess: DewAgentAutoModeSeal) { self.commandLine = commandLine; self.fullAccess = fullAccess }
+  }
+  @ObservationIgnored public private(set) var agentSwitchSeals: AgentSwitchSeals?
+  /// Set while `installAgentSwitchSeals` reads the switches back: nothing is written or sealed then.
+  @ObservationIgnored private var readingAgentSwitches = false
+
+  /// Checks both switches' stored "on" against their seals, once the Keychain is at hand (`AppDelegate.openAccountData`).
+  /// `commandLineWithoutSeal`: the launch lets agents in unasked (`LaunchOptions.letsAgentsInUnasked`: a test run or a
+  /// dev copy in a profile of its own, in a build with the test harness), so "Let agents control Dew" reads on
+  /// without a seal unless it was turned off. Only that launch condition stands in for the seal: nothing
+  /// written to the defaults does, and Full access always needs its seal.
+  public func installAgentSwitchSeals(_ seals: AgentSwitchSeals, commandLineWithoutSeal: Bool = false) {
+    agentSwitchSeals = seals
+    readingAgentSwitches = true
+    defer { readingAgentSwitches = false }
+    let commandLineStored = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool
+    allowCommandLineControl = commandLineWithoutSeal
+      ? commandLineStored != false
+      : commandLineStored == true && seals.commandLine.holds(defaults.string(forKey: Keys.allowCommandLineControlSeal))
+    agentsFullAccess = defaults.bool(forKey: Keys.agentsFullAccess) && seals.fullAccess.holds(defaults.string(forKey: Keys.agentsFullAccessSeal))
+  }
+
+  /// A switch turned on or off in Dew: stored, and with a seal, sealed (a new token) or unsealed (its token deleted). A
+  /// Keychain that won't take the token leaves it off.
+  private func storeAgentSwitch(_ path: ReferenceWritableKeyPath<Preferences, Bool>, key: String, sealKey: String, seal: DewAgentAutoModeSeal?) {
+    guard !readingAgentSwitches else { return }
+    let on = self[keyPath: path]
+    defaults.set(on, forKey: key)
+    guard let seal else { return }
+    if on, let digest = seal.turnOn() {
+      defaults.set(digest, forKey: sealKey)
+      return
+    }
+    seal.turnOff()
+    defaults.removeObject(forKey: sealKey)
+    if on {
+      readingAgentSwitches = true
+      self[keyPath: path] = false
+      readingAgentSwitches = false
+      defaults.set(false, forKey: key)
+    }
+  }
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
+  public var fillCardsAndAddresses: Bool { didSet { defaults.set(fillCardsAndAddresses, forKey: Keys.fillCardsAndAddresses) } }
   /// Settings › General "Share usage stats" (default on): Dew tells PostHog which features are used
   /// (`AnalyticsClient`, docs/analytics.md). Off: nothing is queued or sent.
   public var shareUsageStats: Bool { didSet { defaults.set(shareUsageStats, forKey: Keys.shareUsageStats) } }
@@ -348,19 +392,8 @@ public final class Preferences {
     developerSlowMotionChoice = (defaults.string(forKey: Keys.developerSlowMotion)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     allowSignInPrompts = defaults.object(forKey: Keys.allowSignInPrompts) as? Bool ?? true
-    prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
-    // Tips (`enableNudges`) and Reduce informational hints (`reduceHints`) are two switches in Settings. Earlier builds
-    // bound Tips' row to `reduceHints`: someone who had turned that row off (`reduceHints` on) and never set Tips gets
-    // Tips off, once.
-    if let tips = defaults.object(forKey: Keys.enableNudges) as? Bool {
-      enableNudges = tips
-    } else if defaults.object(forKey: Keys.reduceHints) as? Bool ?? false {
-      enableNudges = false
-      defaults.set(false, forKey: Keys.enableNudges)
-    } else {
-      enableNudges = true
-    }
+    enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     textSize = defaults.string(forKey: Keys.textSize).flatMap(TextSize.init(rawValue:)) ?? .default
@@ -373,7 +406,9 @@ public final class Preferences {
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     continueAgentsAfterRestarts = defaults.object(forKey: Keys.continueAgentsAfterRestarts) as? Bool ?? true
+    agentsFullAccess = defaults.object(forKey: Keys.agentsFullAccess) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
+    fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
@@ -411,7 +446,6 @@ public final class Preferences {
     case .missionControlOverlay: return missionControlOverlay
     case .orderedPinnedTabList: return orderedPinnedTabList
     case .showUrlInTitleBar: return showURLInTitleBar
-    case .prefer60FPS: return prefer60FPS
     case .enableNudges: return enableNudges
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
@@ -424,7 +458,9 @@ public final class Preferences {
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
     case .continueAgentsAfterRestarts: return continueAgentsAfterRestarts
+    case .agentsFullAccess: return agentsFullAccess
     case .suggestions: return suggestions
+    case .fillCardsAndAddresses: return fillCardsAndAddresses
     case .shareUsageStats: return shareUsageStats
     case .developerMode: return developerMode
     }
@@ -445,9 +481,6 @@ public final class Preferences {
     case .missionControlOverlay: missionControlOverlay = value
     case .orderedPinnedTabList: orderedPinnedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
-    // The old switch's key: Always (false) or Off (true), whatever the choice was. `dew settings high-refresh-rate` and
-    // Dew Agent set the choice itself (`CommandContext.setHighRefreshRate`).
-    case .prefer60FPS: highRefreshRate = value ? .off : .on
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
@@ -460,7 +493,9 @@ public final class Preferences {
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .continueAgentsAfterRestarts: continueAgentsAfterRestarts = value
+    case .agentsFullAccess: agentsFullAccess = value
     case .suggestions: suggestions = value
+    case .fillCardsAndAddresses: fillCardsAndAddresses = value
     case .shareUsageStats: shareUsageStats = value
     case .developerMode: developerMode = value
     }
@@ -468,12 +503,8 @@ public final class Preferences {
 
   /// Where earlier builds kept the preferences whose names changed. The others kept their original names, stored as
   /// before.
-  static let legacyKeys: [(key: String, legacy: String)] = [
-      (Keys.colorScheme, "preferredColorScheme"),
-      (Keys.downloadsFolder, "downloadsFolderURL"),
-      // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
-      (DewAgentSettings.Keys.model, "chatBotModel"),
-  ] + LegacyNames.settingFields.map { (key: $0.value, legacy: $0.key) }  // pinned pages and favorites, before sync format 1
+  static let legacyKeys: [(key: String, legacy: String)] =
+    LegacyNames.settingFields.map { (key: $0.value, legacy: $0.key) }  // pinned pages and favorites, before sync format 1
 
   /// "High refresh rate" as stored: the choice, if the switch's key still agrees with it (true only for Always), else
   /// the switch's (on: Always; off: Off, kept for anyone who turned it off). Neither stored, so never chosen (a new
@@ -488,21 +519,12 @@ public final class Preferences {
     return switchOn ? .on : .off
   }
 
-  /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted, and so is
-  /// "enableWorkspaceRow" (its switch became Classic sidebar: the row on is Classic sidebar off).
+  /// Earlier builds' values move to Dew's keys (once: the old keys go).
   static func moveLegacyKeys(in defaults: UserDefaults) {
     for (key, legacy) in legacyKeys {
       guard let value = defaults.object(forKey: legacy) else { continue }
       if defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
       defaults.removeObject(forKey: legacy)
-    }
-    if let prefer60 = defaults.object(forKey: "prefer60FPS") as? Bool {
-      if defaults.object(forKey: Keys.highRefreshRate) == nil { defaults.set(!prefer60, forKey: Keys.highRefreshRate) }
-      defaults.removeObject(forKey: "prefer60FPS")
-    }
-    if let workspaceRow = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool {
-      if defaults.object(forKey: Keys.classicSidebar) == nil { defaults.set(!workspaceRow, forKey: Keys.classicSidebar) }
-      defaults.removeObject(forKey: Keys.legacyWorkspaceRow)
     }
   }
 
@@ -527,11 +549,9 @@ public final class Preferences {
     public static let developerMode = "developerMode"
     public static let developerAnimationSpeed = "developerAnimationSpeed"
     public static let developerSlowMotion = "developerSlowMotion"
-    /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
-    public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     public static let allowSignInPrompts = "allowSignInPrompts"
-    /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
+    /// The old "High refresh rate (120 FPS)" switch's: true only for Always (`highRefreshRate`).
     public static let highRefreshRate = "highRefreshRate"
     /// "High refresh rate"'s choice (`HighRefreshRate`'s raw value), beside the switch's key.
     public static let highRefreshRateMode = "highRefreshRateMode"
@@ -549,7 +569,11 @@ public final class Preferences {
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let continueAgentsAfterRestarts = "continueAgentsAfterRestarts"
+    public static let agentsFullAccess = "agentsFullAccess"
+    public static let allowCommandLineControlSeal = "allowCommandLineControlSeal"
+    public static let agentsFullAccessSeal = "agentsFullAccessSeal"
     public static let suggestions = "suggestions"
+    public static let fillCardsAndAddresses = "fillCardsAndAddresses"
     public static let shareUsageStats = "shareUsageStats"
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"

@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.options = options
     self.accountData = accountData
     self.precreatedWindow = precreatedWindow
-    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
+    self.pendingURLs = options.launchURLs
   }
 
   init(makeEngine: @escaping @MainActor (@escaping @MainActor () -> Void) -> any BrowserEngine, options: LaunchOptions,
@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.options = options
     self.accountData = accountData
     self.earlyWindowSavedFrame = earlyWindowSavedFrame
-    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
+    self.pendingURLs = options.launchURLs
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -220,13 +220,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     do {
       let machineDefaults = Self.profileDefaults(options)
       let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
-      // Dev instances and test runs take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
-      if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
+      // Test runs that let agents in take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
+      if options.letsAgentsInUnasked { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
       LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData, installUserScripts: false)
+      // "Allow agents" and "Full access" hold only with Dew's seal, before anything reads them. A test run set up to let
+      // agents in (`letsAgentsInUnasked`, only in a build with the test harness) goes without one: that launch condition,
+      // not the registered default above.
+      services.preferences.installAgentSwitchSeals(Self.agentSwitchSeals(options: options, accountFolder: accountData?.folderName),
+                                                   commandLineWithoutSeal: options.letsAgentsInUnasked)
       self.services = services
       // Log out always shows the sign-in card: the folder it opens (often the one no account has, reused) loses its skip.
       if nextDataShowsSignIn {
@@ -1570,6 +1575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if summary.browser.family == .sigmaOS, summary.succeeded.contains(.session) {
         app.runtime.sitePreferenceDidChange(host: nil)
         app.enginePreferences.applyDefaultContentSettings()
+        app.runtime.savedSiteSettings.refresh()
       }
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
@@ -1631,8 +1637,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let siteStore = LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
       // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
       app?.runtime.sitePreferenceDidChange(host: preference?.host)
-      // The default row is every site's default in the engine.
-      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
+      // The default row is every site's default in the engine; a site's Location and Notifications go to every profile
+      // (the edit itself wrote the shared profile and the page's).
+      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() } else { app?.runtime.savedSiteSettings.refresh() }
     }
     // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
     let privateSiteStore = PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
@@ -1650,6 +1657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func installPasswords(app: AppState, commands: CommandSystem) {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
     passwords.autofill = AutofillSystem(passwords: passwords, account: accountData?.passwordScope)
+    passwords.autofill?.setEnabled(app.preferences.fillCardsAndAddresses)
     // Address and card suggestions take their keys first, before Dew's shortcuts (bare ↓ is "Next page").
     commands.monitor.listKeys = { [weak passwords] event in passwords?.autofill?.handleWindowKey(event) ?? false }
     // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.
@@ -1689,6 +1697,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.passkeyAutofill(tabID: tabID, passkeys: passkeys, otherDevice: otherDevice)
     }
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
+    // The Safari choice's script (no `navigator.userAgentData`), from the site settings now and on each change.
+    PageScripts.safariUserAgentData = SafariUserAgentData.needed(in: app.library, engineHides: engine.supportsWorkerUserAgents)
+    PageScripts.mobileNavigatorPlatform = engine.decidesSiteUserAgents && MobileNavigatorPlatform.needed(in: app.library)
+    app.runtime.onUserAgentChoicesChanged = { [weak app] in app?.userAgentChoicesChanged() }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
     app.runtime.onScriptMessage = { [weak passwords, weak app] name, body, origin, isMainFrame, tabID in
       if name == WebNotificationFilter.messageName { app?.notificationBlocked(tabID: tabID); return }
@@ -1745,7 +1757,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Gmail's promo stand-in from the same settings, so an early browser (a restored Gmail page, a Gmail link that
     // opened Dew) has it from its first document; `installExtensionsSystem` sets it again from the loaded model.
     PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: settings?.defaultAdBlocker ?? ExtensionDefaults.builtIn)
-    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript, AutofillPageScript.userScript] : [])
+    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + [AutofillPageScript.userScript]
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
@@ -1758,6 +1770,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)
     app.extensions = extensions
+    // Extensions controlling pages (`chrome.debugger`): their page markers and Stop.
+    ExtensionDebuggers.shared.connect(app.engine.extensions) { [weak app] browser in app?.runtime.tab(forBrowser: browser)?.id }
+    // A page Chrome made (an extension's `chrome.tabs.create`) reaches Dew once Chrome's window is known, after the
+    // extension may already have attached to it: its session finds the page then.
+    app.runtime.onBrowserRegistered = { tab, handle in
+      ExtensionDebuggers.shared.browserRegistered(handle.id, tab: tab.id)
+      AgentPresence.shared.browserRegistered(handle.id, tab: tab.id)
+    }
     extensions.personOpenedExtension = { [weak pages = app.services.extensionPagesAfterTour] id in pages?.personOpened(id) ?? false }
     // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
     // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.
@@ -1879,9 +1899,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The What's new history this build carries (published builds only).
   private(set) lazy var whatsNewHistory: WhatsNewHistory? = AppUpdater.runsTestSuite() ? nil : WhatsNewHistory.load()
 
-  /// What's new for a newly installed build, then automatic updates (published builds only; `Updates/`).
+  /// "Update Dew to keep using it" when the server's minimum build is above this one (`MinimumBuildGate`): made in every
+  /// launch (an E2E run drives it), asking the server only from a published build.
+  private(set) var minimumBuild: MinimumBuildGate?
+
+  private func startMinimumBuild() {
+    guard minimumBuild == nil else { return }
+    let check = MinimumBuildCheck(fetch: { [weak self] in
+      guard let api = await MainActor.run(body: { self?.appState?.backend?.api }) else { throw DewAPIError.notSignedIn }
+      return try await api.minimumBuild()
+    })
+    let gate = MinimumBuildGate(check: check, currentBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
+    gate.client = { [weak self] in self?.appState?.backend?.api }
+    gate.readyVersion = { [weak self] in self?.updater?.readyVersion }
+    gate.canInstall = { MinimumBuildGate.canInstallHere() }
+    gate.checkForUpdates = { [weak self] in self?.appState?.checkForUpdates() }
+    gate.restart = { [weak self] in self?.updater?.restartToUpdate() }
+    minimumBuild = gate
+    gate.start()
+  }
+
+  /// What's new for a newly installed build, the minimum build's check, then automatic updates (published builds only;
+  /// `Updates/`).
   private func startUpdates(app: AppState) {
     presentWhatsNewIfNeeded(app: app)
+    startMinimumBuild()
     if let reason = AppUpdater.disabledReason() {
       AppUpdater.log.notice("updates off: \(reason, privacy: .public)")
       return
@@ -1897,7 +1939,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func attachUpdater(to app: AppState) {
     guard let updater else { return }
     let ready = updater.cardVersion
-    updater.onUpdateReady = { [weak app] version in app?.readyUpdateVersion = version }
+    updater.onUpdateReady = { [weak app, weak self] version in
+      app?.readyUpdateVersion = version
+      self?.minimumBuild?.evaluate()
+    }
     // Check for updates' answers are in the card, in the active window's sidebar, brought into sight: by this account's
     // services (an account switch lets the last ones go).
     updateCardReveal?.stop()
@@ -1916,6 +1961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let profile = options.resolvedUserDataDirectory
     updater.onUpdateLost = { [weak app, weak self] in
       app?.readyUpdateVersion = nil
+      self?.minimumBuild?.evaluate()
       if self?.isTerminating != true {
         machineDefaults.removeObject(forKey: HintSystem.restartedByUpdaterKey)
         DewWire.clearUpdating(profile: profile)
@@ -2271,13 +2317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     AppExtras.commandLineStart?.commandLineStarting(commands, services: services,
                                                     dataDirectory: { [weak self] in self?.options.dataDirectory },
                                                     dataRoot: options.resolvedUserDataDirectory)
-    // The real app always asks. Dev copies don't, nor do test runs in a profile of their own (the suites' `dew` runs),
-    // unless `--agent-permissions=ask`; a relaunch of the real app with test switches doesn't get out of asking.
-    let defaultProfile = LaunchOptions.parse([]).resolvedUserDataDirectory.resolvingSymlinksInPath().standardizedFileURL
-    let ownProfile = options.userDataDirectory.map { $0.resolvingSymlinksInPath().standardizedFileURL != defaultProfile } ?? false
-    let isTestCopy = !LaunchOptions.isProductionIdentity || (options.e2eSuite != nil && ownProfile)
-    let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
+    // Every Dew asks, whatever its bundle id. Only a test run set up to let agents in doesn't (`letsAgentsInUnasked`:
+    // the suites' `dew` runs, a dev copy), unless `--agent-permissions=ask`.
+    let permissions = AgentPermissions(store: store,
+                                       asks: !options.letsAgentsInUnasked || options.passthroughSwitches["agent-permissions"] == "ask")
     permissions.gateDefaults = services.machineDefaults
+    // What an outside agent's input runs through the command bar, a shortcut or a menu: held as `dew run` is.
+    DewCommands.installAgentCommandGate { [weak self] in self?.services?.preferences.agentsFullAccess == true }
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
     // The box, in the window in front: the agent's page may be behind another or in another workspace.
@@ -2434,8 +2480,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.mark("link.received")  // the release preflight's cold link (launch 4) checks the app got it
     // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
     notePumpActivity()
-    // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
-    let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window
     if let gate = restoredTabGate {
       gate.resumeNow(fromInput: true)

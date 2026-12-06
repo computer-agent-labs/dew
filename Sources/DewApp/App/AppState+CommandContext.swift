@@ -438,6 +438,10 @@ extension AppState: CommandContext {
     case .zoomOut, .textOut: newFactor = max(0.5, factor - 0.1)
     case .reset: newFactor = 1
     }
+    // The site's level is the person's now: Dew no longer takes back one it set from settings there (dropped first, so
+    // the zoom this reports can't be taken for Dew's).
+    runtime.siteZoomsFromSettings.drop(host: browser.state.url?.host() ?? (findTab(tabID) ?? runtime.anyTab(withID: tabID))?.url?.host(),
+                                       profile: browser.profile)
     browser.setZoomLevel(log(newFactor) / log(1.2))
     // ⌘+ / ⌘− on this Mac: suggestions may offer it for the person's other Macs (c2).
     if action != .reset, let tab = findTab(tabID) ?? runtime.anyTab(withID: tabID),

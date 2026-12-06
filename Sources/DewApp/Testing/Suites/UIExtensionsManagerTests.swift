@@ -111,6 +111,20 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: pin.midX, y: pin.midY), in: w)
         try await ctx.waitUntil("its pin toggles it", timeout: 2) { model.isPinned(first, in: system.currentWorkspaceID) != wasPinned }
         model.setPinned(first, in: system.currentWorkspaceID, pinned: wasPinned)
+
+        // Unpinned, with the pointer away from every tile: its glyph hidden, the pin still a named button VoiceOver finds
+        // and presses.
+        model.setPinned(first, in: system.currentWorkspaceID, pinned: false)
+        ctx.onCleanup { model.setPinned(first, in: system.currentWorkspaceID, pinned: wasPinned) }
+        await E2EInput.hover(to: NSPoint(x: 8, y: 8), in: w)
+        await ctx.sleep(0.4)
+        // The tag is a probe inside the pin (`ViewAnchors.place`): the pin is its superview.
+        let pinView = try ctx.unwrap(E2EViewFrames.tagged("extension.tile.pin.\(first)", in: w)?.view.superview, "the first pin's view")
+        ctx.expect(AccessibilityFixes.isDrawn(pinView) && pinView.isAccessibilityElement(), "the unpinned pin stays a VoiceOver element at rest")
+        ctx.expect(pinView.accessibilityLabel()?.hasPrefix("Pin ") == true, "named Pin", pinView.accessibilityLabel() ?? "none")
+        ctx.expect(pinView.accessibilityPerformPress(), "VoiceOver's press runs it")
+        try await ctx.waitUntil("VoiceOver's press pins it", timeout: 2) { model.isPinned(first, in: system.currentWorkspaceID) }
+        model.setPinned(first, in: system.currentWorkspaceID, pinned: wasPinned)
       }
 
       try await ctx.step("Passwords and the ad blocker on the grid's first two columns at any width with two or more, each tile the grid's size, a lone ad blocker on the first; stacked in one column") {
@@ -138,7 +152,7 @@ extension UISuites {
         @MainActor func expectTitleWhole(_ name: String, at label: String) throws -> NSRect {
           let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
           let text = try ctx.unwrap(E2EViewFrames.frame("extension.sectionTitle.\(name)", in: w), "\(name)'s text")
-          let whole = wrappingLabel(name, font: .systemFont(ofSize: 13, weight: .medium), lines: 1).intrinsicContentSize.width
+          let whole = wrappingLabel(name, font: .systemFont(ofSize: 12, weight: .semibold), lines: 1).intrinsicContentSize.width
           ctx.expect(text.width >= whole - 0.5, "\(name) isn't cut off at \(label)", "\(text.width) for \(whole)")
           // The label's cell keeps 2 pt each side of the words, which may run past the panel's content.
           ctx.expect(text.minX >= zone.minX - 2.5 && text.maxX <= zone.maxX + 2.5, "\(name) inside the panel at \(label)", "\(text), zone \(zone)")
@@ -151,7 +165,7 @@ extension UISuites {
           let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
           let (a, b) = try ctx.unwrap(tiles(), "the default tiles at \(label)")
           let first = try ctx.unwrap(row.first, "a grid tile")
-          let columns = ExtensionsManager.tileColumns(width: zone.width - 2)
+          let columns = ExtensionsManager.tileColumns(width: zone.width)
           let secondMinX = first.minX + first.width + ExtensionsManager.tileSpacing
           ctx.log("\(label): \(columns.count) columns; passwords \(a), ad blocker \(b), grid row \(row)")
           ctx.expect(abs(first.width - columns.width) < 0.5, "the grid's tiles its columns' width at \(label)", "\(first.width) vs \(columns.width)")
@@ -202,13 +216,14 @@ extension UISuites {
         _ = ctx.capture(w, "extensions-defaults-580")
         try await expectAloneOnFirst("580 pt")
 
-        // Two columns: still on them, the titles running over beside their columns.
-        panel.width = 240
-        try await ctx.waitUntil("two columns at 240 pt", timeout: 3) { (try? gridRow().count) == 2 }
+        // Two columns (two 108 pt tiles and their gap inside the panel's padding and 15 pt insets): still on them, the titles running over
+        // beside their columns.
+        panel.width = 280
+        try await ctx.waitUntil("two columns at 280 pt", timeout: 3) { (try? gridRow().count) == 2 }
         await ctx.sleep(0.3)
-        try expectOnColumns("240 pt")
-        _ = ctx.capture(w, "extensions-defaults-240")
-        try await expectAloneOnFirst("240 pt")
+        try expectOnColumns("280 pt")
+        _ = ctx.capture(w, "extensions-defaults-280")
+        try await expectAloneOnFirst("280 pt")
 
         // One column: one above the other, still a grid tile's size.
         panel.width = 220

@@ -158,7 +158,7 @@ extension EngineSuites {
       let red = try ctx.ownSiteFixture("/theme/red.html")
       let br = try await ctx.openBrowser(nil)
       let agent = "DewDiscardProbe/1.0"
-      await withCheckedContinuation { c in br.handle.setUserAgentOverride(agent) { c.resume() } }
+      await withCheckedContinuation { c in br.handle.setUserAgentOverride(UserAgentOverride(userAgent: agent)) { c.resume() } }
       br.handle.load(red)
       try await ctx.waitForOwnSiteLoad(br, red)
       func isRed(_ c: RGBA?) -> Bool { c.map { $0.r > 0.85 && $0.g < 0.2 && $0.b < 0.2 } ?? false }

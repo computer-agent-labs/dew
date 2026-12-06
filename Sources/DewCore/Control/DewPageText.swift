@@ -2,7 +2,7 @@ import Foundation
 
 /// What `dew text`, `dew text --markdown` and `dew html` say about the page text they hand over: where it came from and
 /// that it's untrusted, how much was left out as hidden, where it was cut, and
-/// passages that read like instructions to an AI. The page script that reads the text is `DewCommands.pageReadScript`.
+/// passages that read like instructions to an AI. The page script that reads the text is `DewPageRead.script`.
 public enum DewPageText {
   public enum Format: String, Sendable {
     case text, markdown, html
