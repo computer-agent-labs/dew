@@ -823,9 +823,9 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let c = columns(bounds.width)
-      // Side by side, one row: the two tiles' icons at one top (`rowNameHeight`); stacked, each its own.
-      let tallest = c.count >= 2 ? sections.map { $0.tile.drawnNameHeight(width: c.width) }.max() : nil
-      for section in sections { section.tile.rowNameHeight = tallest }
+      // Side by side, one row: the two tiles' icons at one top (`rowTextHeight`); stacked, each its own.
+      let tallest = c.count >= 2 ? sections.map { $0.tile.drawnTextHeight(width: c.width) }.max() : nil
+      for section in sections { section.tile.rowTextHeight = tallest }
       var y: CGFloat = 0
       for (column, section) in sections.enumerated() {
         let h = section.height(tileWidth: c.width)
@@ -1314,11 +1314,11 @@ final class ExtensionsManager: NSView {
       var y: CGFloat = 0
       for (row, h) in rows.enumerated() {
         let rowTiles = tiles[(row * c.count)..<min(tiles.count, (row + 1) * c.count)]
-        let tallest = rowTiles.map { $0.drawnNameHeight(width: c.width) }.max()
+        let tallest = rowTiles.map { $0.drawnTextHeight(width: c.width) }.max()
         for column in 0..<c.count {
           let index = row * c.count + column
           guard index < tiles.count else { break }
-          tiles[index].rowNameHeight = tallest
+          tiles[index].rowTextHeight = tallest
           tiles[index].frame = CGRect(x: CGFloat(column) * (c.width + gap), y: y, width: c.width, height: h)
         }
         y += h + gap
@@ -1529,20 +1529,23 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
-  /// The name's height as drawn at `width`: one line's or two lines'.
-  func drawnNameHeight(width: CGFloat) -> CGFloat {
+  /// The words' height as drawn at `width`: the name's one line or two, and its status line 6 pt under it.
+  func drawnTextHeight(width: CGFloat) -> CGFloat {
     let room = nameHeight(width)
-    return min(room, ceil(name.intrinsicContentSize.height))
+    return min(room, ceil(name.intrinsicContentSize.height)) + statusHeight
   }
 
-  /// The tallest drawn name in its row (set by its grid): every tile in a row puts its icon at the same top, so a row
-  /// where one name wraps keeps its icons in one line; nil, its own.
-  var rowNameHeight: CGFloat? { didSet { if rowNameHeight != oldValue { needsLayout = true } } }
+  /// The status line's room under the name: 6 pt and its line, or none.
+  private var statusHeight: CGFloat { statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0 }
+
+  /// The tallest drawn words in its row (set by its grid): every tile in a row puts its icon at the same top, so a row
+  /// where one name wraps, or one tile has a status line, keeps its icons in one line; nil, its own.
+  var rowTextHeight: CGFloat? { didSet { if rowTextHeight != oldValue { needsLayout = true } } }
 
   /// The padding, the 30 pt icon, 8 pt, the name's two lines, its status line ("Needs your OK" or what it does to
   /// pages) 6 pt under it, the padding.
   func height(width: CGFloat) -> CGFloat {
-    Self.padding + 30 + 8 + nameHeight(width) + (statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0) + Self.padding
+    Self.padding + 30 + 8 + nameHeight(width) + statusHeight + Self.padding
   }
 
   private var pinTip: ToolTip?
@@ -1562,13 +1565,14 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
                   scale: window?.backingScaleFactor ?? 2)
     needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
     controlling.textColor = Grayscale.color(ExtensionsManager.quietInk, amount: grayscale, appearance: appearance)
-    // The icon, the name as tall as its lines and "Needs your OK", centred in the tile (a one-line name leaves its second
-    // line's room shared above and below, so every tile reads the same), the padding at least.
+    // The icon, the name as tall as its lines and the status line, centred in the tile on the row's tallest words (a
+    // one-line name leaves its second line's room shared above and below, so every tile reads the same), the padding at
+    // least.
     let room = nameHeight(bounds.width)
     let n = min(room, ceil(name.intrinsicContentSize.height))
-    let needsHeight = statusLine.map { 6 + ceil($0.intrinsicContentSize.height) } ?? 0
-    let rowN = max(n, rowNameHeight ?? n)
-    var y = max(Self.padding, ((bounds.height - (30 + 8 + rowN + needsHeight)) / 2).rounded())
+    let text = n + statusHeight
+    let rowText = max(text, rowTextHeight ?? text)
+    var y = max(Self.padding, ((bounds.height - (30 + 8 + rowText)) / 2).rounded())
     icon.frame = CGRect(x: (bounds.width - 30) / 2, y: y, width: 30, height: 30)
     y += 30 + 8
     let inner = bounds.width - 2 * Self.padding
