@@ -551,7 +551,7 @@ extension ExtensionIconButton: AXCustomContentProvider {
 @MainActor
 final class ExtensionBadge: NSView {
   private var text = ""
-  private var font = DewType.font(8.5, weight: .semibold, design: .monospacedDigit)
+  private var font = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)  // text-size: the top-bar badge keeps its size
   private var background: RGBA?
   private var foreground: RGBA?
 
@@ -1328,7 +1328,7 @@ final class PinnedExtensionsSection: NSView {
   private let system: ExtensionsSystem
   private let workspaceID: UUID
   private let title = wrappingLabel("Extensions", size: 13, weight: .medium, lines: 1)
-  private let empty = wrappingLabel("", color: .secondaryLabelColor)
+  private let empty = wrappingLabel("", size: 13, color: .secondaryLabelColor)
   private let scroll = NSScrollView()
   private let grid = ExtensionSuggestionsFlipped()
   private var tiles: [String: ExtensionSettingsTile] = [:]

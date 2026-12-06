@@ -477,7 +477,7 @@ final class DeviceChooserModal: SizedModal {
       static var height: CGFloat { DewType.height(16 + 8) }
       private let app: AppState
       private let circle = StillLayer()
-      private let name = wrappingLabel("", lines: 1)
+      private let name = wrappingLabel("", size: 13, lines: 1)
       private let badge = wrappingLabel("", size: 10, color: .tertiaryLabelColor, lines: 1)
       var tap: (() -> Void)?
       private var picked = false

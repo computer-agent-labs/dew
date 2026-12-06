@@ -396,10 +396,10 @@ final class ImportPasswordsModal: SizedModal {
   final class Content: NSView {
     private let app: AppState
     var pick: ((Source) -> Void)?
-    private let lead = wrappingLabel("Instructions for:", color: .secondaryLabelColor, lines: 1)
+    private let lead = wrappingLabel("Instructions for:", size: 13, color: .secondaryLabelColor, lines: 1)
     private var buttons: [SourceButton] = []
     private var rows: [StepRow] = []
-    private let other = wrappingLabel(ImportPasswordsModal.otherText)
+    private let other = wrappingLabel(ImportPasswordsModal.otherText, size: 13)
     /// The theme's colours for the sources' plates and the steps' numbers (their `layout()` reads no palette).
     private var colors: PaletteColors
     private var paletteObservation: StateObservation?
@@ -529,7 +529,12 @@ final class ImportPasswordsModal: SizedModal {
           switch bit {
           case .piece(.words(let text)):
             let label = wrappingLabel("")
-            label.attributedStringValue = markdownLabel(text, color: .labelColor)
+            // 13 pt words, made again at a new Text size (the bold runs are sized with them).
+            let fill: @MainActor () -> Void = { [weak label] in
+              label?.attributedStringValue = markdownLabel(text, font: DewType.font(13), color: .labelColor)
+            }
+            fill()
+            DewType.observe(label, fill)
             bits.append(Bit(kind: .words, label: label, plate: nil, lead: lead))
           case .piece(.tag(let text)):
             let plate = CALayer()
@@ -540,7 +545,7 @@ final class ImportPasswordsModal: SizedModal {
             bits.append(Bit(kind: .tag, label: wrappingLabel(text, size: 13, weight: .medium, lines: 1), plate: plate,
                             lead: lead))
           case .chevron:
-            bits.append(Bit(kind: .chevron, label: wrappingLabel("›", color: .secondaryLabelColor, lines: 1), plate: nil, lead: lead))
+            bits.append(Bit(kind: .chevron, label: wrappingLabel("›", size: 13, color: .secondaryLabelColor, lines: 1), plate: nil, lead: lead))
           }
         }
         for bit in bits {

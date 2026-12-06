@@ -162,6 +162,7 @@ enum SetupText {
   static func set(_ label: NSTextField, _ text: String, size base: CGFloat, weight: NSFont.Weight = .regular,
                   color: NSColor, lineSpacing: CGFloat = 0) {
     if lineSpacing == 0 {
+      DewType.observe(label) {}  // drops a spaced text's rebuild from an earlier set
       DewType.track(label, base, weight: weight)
       label.textColor = color
       label.stringValue = text
@@ -341,7 +342,14 @@ final class SetupSymbol: SetupDecor {
     self.frameWidth = frameWidth
     super.init(frame: .zero)
     layer?.addSublayer(glyph)
+    // A row's icon (one with its own column) sits beside text: it grows with Text size at half the text's rate.
+    if frameWidth != nil { DewType.observe(self) { [weak self] in self?.changed() } }
   }
+
+  /// The drawn size: a row's icon (with its own column) at `DewType.icon`, any other glyph (a picture) as asked.
+  private var points: CGFloat { frameWidth == nil ? pointSize : DewType.icon(pointSize) }
+  /// The icon's column, grown by as much as the icon.
+  private var column: CGFloat? { frameWidth.map { $0 + points - pointSize } }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -352,12 +360,12 @@ final class SetupSymbol: SetupDecor {
   }
 
   private func render() -> SymbolImages.Rendered? {
-    SymbolImages.image(name, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: scale)
+    SymbolImages.image(name, pointSize: points, weight: weight, color: color, appearance: effectiveAppearance, scale: scale)
   }
 
   override var intrinsicContentSize: NSSize {
-    let size = render()?.size ?? CGSize(width: pointSize, height: pointSize)
-    return NSSize(width: frameWidth ?? size.width, height: size.height)
+    let size = render()?.size ?? CGSize(width: points, height: points)
+    return NSSize(width: column ?? size.width, height: size.height)
   }
 
   override func layout() {
