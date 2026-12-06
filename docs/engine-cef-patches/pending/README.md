@@ -82,7 +82,10 @@ engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `
     cancelled by `prerender_navigation_throttle.cc` (`DewPrerenderFitsSiteUserAgent`, at its start and each redirect),
     so a page shown from a prerender always carries its site's user agent; opening it loads it normally. The
     prerender cancel branch has no end-to-end row yet; add one before 0076 moves up (needs an https same-site fixture
-    Dew trusts in E2E).
+    Dew trusts in E2E). Dew doesn't run speculation-rules prerenders yet: only their prefetch is made (with the
+    site's user agent, below), the page itself never loads, and opening it loads it again. So the prerender flag branch
+    (`DewApplyPrerenderUserAgent`) has no end-to-end check yet; the follow-up that makes Dew run and activate prerenders
+    restores the activation assertion, checks the prerendered page's own requests and adds the cancel-branch row.
   - **Prefetches.** A request made ahead of a navigation (a plain speculation-rules prefetch, and the prefetch Chromium
     starts a prerender with) takes the request URL's site entry as well (`prefetch_resource_request_utils.cc`,
     `DewApplySiteUserAgentToPrefetch`): its User-Agent, and the UA client hints already chosen for the request take the

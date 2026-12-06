@@ -414,6 +414,20 @@ extension UISuites {
       ctx.expectEqual(first?["headers"]["chUA"].string,
                       edge.metadata.map { m in m.brands.map { "\"\($0.brand)\";v=\"\($0.version)\"" }.joined(separator: ", ") },
                       "the target's first request: Edge's brands")
+      // Every request sent for the prerender: Edge's user agent. Dew runs only the prerender's prefetch today (the page
+      // itself never loads, so its fetch and frame aren't requested); once it does, its own requests come under this
+      // check too, with the user agent the prerender's flag (DewApplyPrerenderUserAgent) gives them.
+      var prerendering: [(String, JSONValue)] = []
+      for path in ["/ua-hints", "/echo/headers", "/ua-hints/frame"] {
+        for r in await f.get("/__requests", ["path": path]).array ?? [] where r["headers"]["purpose"].string == "prefetch;prerender" {
+          prerendering.append((path, r))
+        }
+      }
+      ctx.log("prerender requests: \(prerendering.map { "\($0.0) \($0.1["headers"]["ua"].string?.suffix(24) ?? "-")" })")
+      ctx.log("the prerendered page's own requests: \(prerendering.filter { $0.0 != "/ua-hints" }.count)")
+      for (path, r) in prerendering {
+        ctx.expectEqual(r["headers"]["ua"].string, edge.userAgent, "prerender request \(path): Edge's user agent")
+      }
       ctx.expectEqual(try await ctx.js(browser, "navigator.userAgent").string, edge.userAgent, "the shown page: Edge's user agent")
     }
 
