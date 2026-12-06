@@ -439,7 +439,8 @@ final class FolderPeekBubble: NSView {
 @MainActor
 final class FolderPeekList: NSView, NSTextFieldDelegate {
   static let width: CGFloat = 290
-  static var rowHeight: CGFloat { RowSize.pill }
+  /// A page pill holding its title and the site and time under it: both lines grow with the Text size.
+  static var rowHeight: CGFloat { DewType.height(36, lines: 2) }
   static let rowGap: CGFloat = 4
   static let pillRadius: CGFloat = Metrics.tabRowCornerRadius
   static let cornerRadius: CGFloat = pillRadius + 6
@@ -767,7 +768,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       shine.endPoint = CGPoint(x: 0.5, y: 0.5)
       layer?.addSublayer(shine)
       favicon.tab = page
-      favicon.size = 16
+      favicon.size = DewType.icon(16)
       addSubview(favicon)
       for label in [title, subtitle] {
         label.lineBreakMode = .byTruncatingTail
@@ -850,7 +851,8 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       shineMask.frame = bounds
       shineMask.path = Shapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: FolderPeekList.pillRadius - 0.25)
       let lead: CGFloat = 8 + (shown.isSubPage ? 14 : 0)
-      favicon.frame = CGRect(x: lead, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      let side = favicon.size
+      favicon.frame = CGRect(x: lead, y: (bounds.height - side) / 2, width: side, height: side)
       let x = favicon.frame.maxX + 9
       let ts = title.intrinsicContentSize, ss = subtitle.intrinsicContentSize
       let h = ts.height + (subtitle.isHidden ? 0 : 1 + ss.height)
