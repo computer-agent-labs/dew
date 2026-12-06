@@ -2,8 +2,9 @@ import AppKit
 import DewCore
 import os
 
-/// The import's extension data (counts, sizes and stores, never what's in them).
-let importExtensionDataLog = Logger(subsystem: "com.dewbrowser.macos", category: "import")
+/// Dew's import log, every source's: counts, sizes and outcomes only, each marked public (never a name, address, path,
+/// what's in an extension's data or an error's text). Each import ends with its `ImportLogSummary` line.
+let importLog = Logger(subsystem: "com.dewbrowser.macos", category: "import")
 
 /// The engine and the Chrome Web Store behind an import's installs (`ImportExtensionInstaller`).
 @MainActor
@@ -153,7 +154,7 @@ extension ImportSystem {
       guard !ext.data.isEmpty else { return }
       let results = await seeder.seed(ext)
       let line = results.map { "seeded=\($0.seeded.count) skipped=\($0.skipped.count) failed=\($0.failed.count)" }.joined(separator: "; ")
-      importExtensionDataLog.info("extension data \(ext.id, privacy: .public): \(line, privacy: .public)")
+      importLog.info("extension data \(ext.id, privacy: .public): \(line, privacy: .public)")
     }
     installer.didInstall = { [weak extensions] ext in
       extensions?.importedInstalls[ext.id]?.endedAt = Date()

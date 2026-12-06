@@ -26,7 +26,7 @@ protocol SigmaOSAccountSource: AnyObject {
   var listing: SigmaOSAccountListing? { get }
   /// Brings it over: its last session, read; nil when it has none (setup then says `nothingToBring`). Throws
   /// `CancellationError` when nothing is to be merged any more (another account's data opened).
-  func bringOver() async throws -> LegacyCloudSnapshot?
+  func bringOver() async throws -> SigmaOSCloudSnapshot?
   /// What setup says when `bringOver` found no session.
   var nothingToBring: String { get }
   /// What a failed `bringOver` says.

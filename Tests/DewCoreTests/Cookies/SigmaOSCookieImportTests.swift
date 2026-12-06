@@ -2,7 +2,7 @@ import XCTest
 @testable import DewCore
 
 @MainActor
-final class LegacyCookieImportTests: XCTestCase {
+final class SigmaOSCookieImportTests: XCTestCase {
   private var container: URL!
   private let user = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
   private let separate = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000001")!
@@ -11,10 +11,10 @@ final class LegacyCookieImportTests: XCTestCase {
   private let neverUsed = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000004")!
   private let privateOne = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000005")!
   private let archivedSeparate = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000006")!
-  private let now = WebKitCookieFixtures.legacyWrittenAt + 60
+  private let now = WebKitCookieFixtures.sigmaOSWrittenAt + 60
 
   override func setUpWithError() throws {
-    container = FileManager.default.temporaryDirectory.appendingPathComponent("LegacyCookieImportTests-\(UUID().uuidString)/Data", isDirectory: true)
+    container = FileManager.default.temporaryDirectory.appendingPathComponent("SigmaOSCookieImportTests-\(UUID().uuidString)/Data", isDirectory: true)
     try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
   }
 
@@ -23,8 +23,8 @@ final class LegacyCookieImportTests: XCTestCase {
   }
 
   private func write(_ data: Data, user: UUID, workspace: UUID? = nil) throws {
-    let url = workspace.map { LegacyStoreLocator.workspaceCookieFileURL(containerDataDirectory: container, userID: user, workspaceID: $0) }
-      ?? LegacyStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: user)
+    let url = workspace.map { SigmaOSStoreLocator.workspaceCookieFileURL(containerDataDirectory: container, userID: user, workspaceID: $0) }
+      ?? SigmaOSStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: user)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: url)
   }
@@ -35,14 +35,14 @@ final class LegacyCookieImportTests: XCTestCase {
     }, now: now).data
   }
 
-  private var legacyWorkspaces: [LegacyWorkspace] {
+  private var sigmaOSWorkspaces: [SigmaOSWorkspace] {
     [
-      LegacyWorkspace(id: separate, separateCookies: true),
-      LegacyWorkspace(id: notSeparateAnymore, separateCookies: false),
-      LegacyWorkspace(id: deletedInLibrary, separateCookies: true),
-      LegacyWorkspace(id: neverUsed, separateCookies: true),
-      LegacyWorkspace(id: privateOne, isPrivate: true, separateCookies: true),
-      LegacyWorkspace(id: archivedSeparate, separateCookies: true, isArchived: true),
+      SigmaOSWorkspace(id: separate, separateCookies: true),
+      SigmaOSWorkspace(id: notSeparateAnymore, separateCookies: false),
+      SigmaOSWorkspace(id: deletedInLibrary, separateCookies: true),
+      SigmaOSWorkspace(id: neverUsed, separateCookies: true),
+      SigmaOSWorkspace(id: privateOne, isPrivate: true, separateCookies: true),
+      SigmaOSWorkspace(id: archivedSeparate, separateCookies: true, isArchived: true),
     ]
   }
 
@@ -56,7 +56,7 @@ final class LegacyCookieImportTests: XCTestCase {
   }
 
   private func populate() throws {
-    try write(WebKitCookieFixtures.legacyStore, user: user)
+    try write(WebKitCookieFixtures.sigmaOSStore, user: user)
     try write(store(["a1", "a2"]), user: user, workspace: separate)
     try write(store(["b1"]), user: user, workspace: notSeparateAnymore)
     try write(store(["c1"]), user: user, workspace: deletedInLibrary)
@@ -66,8 +66,8 @@ final class LegacyCookieImportTests: XCTestCase {
 
   func testPlanMapsStoresToProfiles() throws {
     try populate()
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user, legacyWorkspaces: legacyWorkspaces,
-                                           libraryProfiles: libraryProfiles)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user, sigmaOSWorkspaces: sigmaOSWorkspaces,
+                                            libraryProfiles: libraryProfiles)
     XCTAssertEqual(plan.userID, user)
     XCTAssertEqual(plan.sources.map(\.profile), [.shared, .isolated(id: separate.uuidString), .isolated(id: archivedSeparate.uuidString)])
     XCTAssertEqual(plan.sources.map(\.store), [.userDefault, .workspace(separate), .workspace(archivedSeparate)])
@@ -82,8 +82,8 @@ final class LegacyCookieImportTests: XCTestCase {
     try write(store(["x"]), user: other)
     let past = Date(timeIntervalSinceNow: -86_400)
     try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath:
-      LegacyStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: other).path)
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: nil, legacyWorkspaces: nil, libraryProfiles: libraryProfiles)
+      SigmaOSStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: other).path)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: nil, sigmaOSWorkspaces: nil, libraryProfiles: libraryProfiles)
     XCTAssertEqual(plan.userID, user, "the most recently written account")
     XCTAssertTrue(plan.guessedAccount)
     // Without SigmaOS's workspace list the library decides: the not-separate and the private store have no isolated
@@ -97,24 +97,24 @@ final class LegacyCookieImportTests: XCTestCase {
     let file = container.appendingPathComponent("Library/Cookies/Cookies.binarycookies")
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try store(["s"]).write(to: file)
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: nil, legacyWorkspaces: [], libraryProfiles: [:])
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: nil, sigmaOSWorkspaces: [], libraryProfiles: [:])
     XCTAssertNil(plan.userID)
-    XCTAssertEqual(plan.sources, [LegacyCookieSource(store: .userDefault, file: file, profile: .shared)])
+    XCTAssertEqual(plan.sources, [SigmaOSCookieSource(store: .userDefault, file: file, profile: .shared)])
   }
 
   func testPlanWithNothingOnDisk() {
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user, legacyWorkspaces: legacyWorkspaces, libraryProfiles: libraryProfiles)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user, sigmaOSWorkspaces: sigmaOSWorkspaces, libraryProfiles: libraryProfiles)
     XCTAssertTrue(plan.sources.isEmpty)
     XCTAssertEqual(plan.missingWorkspaceStores, 4)
   }
 
   func testImportIntoSharedAndIsolatedProfiles() async throws {
     try populate()
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user, legacyWorkspaces: legacyWorkspaces,
-                                           libraryProfiles: libraryProfiles)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user, sigmaOSWorkspaces: sigmaOSWorkspaces,
+                                            libraryProfiles: libraryProfiles)
     let engine = MockBrowserEngine(loadDuration: .zero)
     engine.rejectCookie = { $0.name == "hdr-dom-localhost" }  // e.g. Chromium refusing a domain it can't set
-    let summary = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let summary = await SigmaOSCookieImporter(engine: engine).run(plan, now: now)
 
     XCTAssertEqual(summary.stores.map(\.profile), ["shared", "workspace", "workspace"])
     let shared = summary.stores[0]
@@ -138,7 +138,7 @@ final class LegacyCookieImportTests: XCTestCase {
     XCTAssertFalse(engine.cookieStores.keys.contains { $0.isIncognito }, "nothing goes off the record (SigmaOS private stores weren't persistent)")
 
     // Running again imports nothing new: the profiles' own cookies win.
-    let again = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let again = await SigmaOSCookieImporter(engine: engine).run(plan, now: now)
     XCTAssertEqual(again.imported, 0)
     XCTAssertEqual(again.stores[0].conversion.skippedExisting, 24)
     XCTAssertEqual(again.stores[0].rejectedByEngine, 1, "only the cookie the engine refused is offered again")
@@ -149,10 +149,10 @@ final class LegacyCookieImportTests: XCTestCase {
   func testUnreadableStoreIsCountedNotFatal() async throws {
     try write(Data("not cookies".utf8), user: user)
     try write(store(["a1"]), user: user, workspace: separate)
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user, legacyWorkspaces: legacyWorkspaces,
-                                           libraryProfiles: libraryProfiles)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user, sigmaOSWorkspaces: sigmaOSWorkspaces,
+                                            libraryProfiles: libraryProfiles)
     let engine = MockBrowserEngine(loadDuration: .zero)
-    let summary = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let summary = await SigmaOSCookieImporter(engine: engine).run(plan, now: now)
     XCTAssertEqual(summary.unreadableStores, 1)
     XCTAssertEqual(summary.imported, 1)
     XCTAssertEqual(summary.profiles, 1)
@@ -161,9 +161,9 @@ final class LegacyCookieImportTests: XCTestCase {
 
   func testSummaryNeverContainsCookieData() async throws {
     try populate()
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user, legacyWorkspaces: legacyWorkspaces,
-                                           libraryProfiles: libraryProfiles)
-    let summary = await LegacyCookieImporter(engine: MockBrowserEngine(loadDuration: .zero)).run(plan, now: now)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user, sigmaOSWorkspaces: sigmaOSWorkspaces,
+                                            libraryProfiles: libraryProfiles)
+    let summary = await SigmaOSCookieImporter(engine: MockBrowserEngine(loadDuration: .zero)).run(plan, now: now)
     let json = String(decoding: try JSONEncoder().encode(summary), as: UTF8.self) + summary.description
     for secret in ["probe.test", "api-", "hdr-", "work.test", "a1", user.uuidString, separate.uuidString] {
       XCTAssertFalse(json.contains(secret), secret)

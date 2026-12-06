@@ -5,7 +5,7 @@ import GRDB
 /// SigmaOS's model: `Z<ENTITY>` tables with `Z_PK`/`Z_ENT`/`Z_OPT`, foreign keys as integer columns, `Z_FOK_*` ordering
 /// columns, the `Z_3TAGS` join table, `Z_PRIMARYKEY` and `Z_METADATA`. Column names and types are copied from a real
 /// store's `PRAGMA table_info`. Uses the SQLite C API directly so the tests don't need GRDB.
-final class LegacyStoreFixture {
+final class SigmaOSStoreFixture {
   enum Value: ExpressibleByIntegerLiteral, ExpressibleByStringLiteral, ExpressibleByFloatLiteral, ExpressibleByBooleanLiteral, ExpressibleByNilLiteral {
     case int(Int64)
     case double(Double)
@@ -110,7 +110,7 @@ final class LegacyStoreFixture {
     storeUUID: String? = "11111111-2222-3333-4444-555555555555",
     walMode: Bool = false
   ) throws {
-    directory = FileManager.default.temporaryDirectory.appendingPathComponent("LegacyStoreFixture-\(UUID().uuidString)", isDirectory: true)
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent("SigmaOSStoreFixture-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     storeURL = directory.appendingPathComponent("Model.sqlite")
     do { db = try DatabaseQueue(path: storeURL.path) } catch { throw SQLiteError(description: "open failed: \(error)") }

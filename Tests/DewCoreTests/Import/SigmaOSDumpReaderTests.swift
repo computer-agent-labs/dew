@@ -4,7 +4,7 @@ import XCTest
 
 /// A SigmaOS cloud session ("dump") read for the SigmaOS import.
 @MainActor
-final class LegacyDumpReaderTests: XCTestCase {
+final class SigmaOSDumpReaderTests: XCTestCase {
   private let work = UUID(), archived = UUID(), privateWS = UUID(), shared = UUID()
   private let root = UUID(), child = UUID(), side = UUID(), fresh = UUID(), old = UUID()
   private let tag = UUID()
@@ -57,11 +57,11 @@ final class LegacyDumpReaderTests: XCTestCase {
   private func data(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
 
   func testReadsWorkspacesPagesHistorySettingsAndCookiesAsTheImportTakesThem() throws {
-    let cloud = try LegacyDumpReader.read(data(dump()), expectedTime: 1_790_000_000.25)
+    let cloud = try SigmaOSDumpReader.read(data(dump()), expectedTime: 1_790_000_000.25)
     let s = cloud.snapshot
     XCTAssertEqual(s.sourceStoreUUID, "sigmaos-cloud:1790000000.25")
     XCTAssertEqual(s.workspaces.map(\.title), ["Work", "Shared with me", "Secret", "Old"])
-    XCTAssertEqual(s.workspaces[1].id, LegacyWorkspace.sharedWithMeID, "SigmaOS's rule: Shared with me under another id is remapped")
+    XCTAssertEqual(s.workspaces[1].id, SigmaOSWorkspace.sharedWithMeID, "SigmaOS's rule: Shared with me under another id is remapped")
     XCTAssertEqual(s.currentWorkspaceID, work)
     let ws = s.workspaces[0]
     XCTAssertEqual(ws.tabs.map(\.title), ["A", "A1", "S"], "the fresh new page is dropped")
@@ -94,8 +94,8 @@ final class LegacyDumpReaderTests: XCTestCase {
   func testTheImportMergesItLikeTheLocalDataOnce() throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
-    let service = LegacyImportService(library: library, database: db)
-    let cloud = try LegacyDumpReader.read(data(dump()))
+    let service = SigmaOSImportService(library: library, database: db)
+    let cloud = try SigmaOSDumpReader.read(data(dump()))
     let summary = try service.apply(cloud.snapshot)
     XCTAssertEqual(summary.workspaces, 2, "Work and Secret; Shared with me is empty")
     XCTAssertEqual(summary.archivedWorkspaces, 1)
@@ -104,7 +104,7 @@ final class LegacyDumpReaderTests: XCTestCase {
     XCTAssertEqual(summary.visits, 2)
     XCTAssertEqual(library.workspaces.first { $0.id == work }?.primaryTab?.title, "A1")
     XCTAssertTrue(try service.apply(cloud.snapshot).alreadyImported, "the same cloud session twice")
-    XCTAssertFalse(try service.apply(try LegacyDumpReader.read(data(dump(time: 1_790_000_100))).snapshot).alreadyImported, "a newer one is another")
+    XCTAssertFalse(try service.apply(try SigmaOSDumpReader.read(data(dump(time: 1_790_000_100))).snapshot).alreadyImported, "a newer one is another")
   }
 
   func testOnlyPagesDewOpensComeFromACloudSession() throws {
@@ -124,21 +124,21 @@ final class LegacyDumpReaderTests: XCTestCase {
       ],
       "historyItems": [["url": "https://a.com"], ["url": "javascript:alert(1)"], ["url": "file:///etc/passwd"], ["url": "sigma://settings"]],
     ]
-    let s = try LegacyDumpReader.read(data(dump)).snapshot
+    let s = try SigmaOSDumpReader.read(data(dump)).snapshot
     XCTAssertEqual(s.workspaces.first?.tabs.map(\.title), ["A", "Child"], "a SigmaOS page other than its New Page doesn't come")
     XCTAssertNil(s.workspaces.first?.tabs.first { $0.title == "Child" }?.parentID, "its parent didn't come, so it moves up")
     XCTAssertEqual(s.history.map(\.url), ["https://a.com"])
   }
 
   func testRefusesWhatIsntADumpOrChangedWhileDownloading() {
-    XCTAssertThrowsError(try LegacyDumpReader.read(Data("nope".utf8))) { XCTAssertEqual($0 as? LegacyDumpReader.ReadError, .notADump) }
-    XCTAssertThrowsError(try LegacyDumpReader.read(data(["workspaces": []]))) { XCTAssertEqual($0 as? LegacyDumpReader.ReadError, .notADump) }
-    XCTAssertThrowsError(try LegacyDumpReader.read(data(dump()), expectedTime: 1_790_000_000.5)) {
-      XCTAssertEqual($0 as? LegacyDumpReader.ReadError, .changedWhileDownloading)
+    XCTAssertThrowsError(try SigmaOSDumpReader.read(Data("nope".utf8))) { XCTAssertEqual($0 as? SigmaOSDumpReader.ReadError, .notADump) }
+    XCTAssertThrowsError(try SigmaOSDumpReader.read(data(["workspaces": []]))) { XCTAssertEqual($0 as? SigmaOSDumpReader.ReadError, .notADump) }
+    XCTAssertThrowsError(try SigmaOSDumpReader.read(data(dump()), expectedTime: 1_790_000_000.5)) {
+      XCTAssertEqual($0 as? SigmaOSDumpReader.ReadError, .changedWhileDownloading)
     }
     // Wrong shapes everywhere: skipped, never a crash.
     let hostile: [String: Any] = ["properties": ["time": 1], "userData": "x", "workspaces": [1, "a", ["id": 3]], "tabs": [NSNull()],
                                   "historyItems": [["url": 5]], "cookies": ["default": "x"], "pagePreferences": [["zoomLevel": -1]]]
-    XCTAssertNoThrow(try LegacyDumpReader.read(data(hostile)))
+    XCTAssertNoThrow(try SigmaOSDumpReader.read(data(hostile)))
   }
 }

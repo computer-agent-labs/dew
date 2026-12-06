@@ -122,8 +122,8 @@ final class CookieConversionTests: XCTestCase {
   }
 
   func testRealWebKitStoreForChromium() throws {
-    let cookies = try BinaryCookiesReader().parse(WebKitCookieFixtures.legacyStore)
-    let (out, report) = ChromiumCookieRules.prepare(cookies, now: WebKitCookieFixtures.legacyWrittenAt + 60)
+    let cookies = try BinaryCookiesReader().parse(WebKitCookieFixtures.sigmaOSStore)
+    let (out, report) = ChromiumCookieRules.prepare(cookies, now: WebKitCookieFixtures.sigmaOSWrittenAt + 60)
     XCTAssertEqual(report.input, 26)
     XCTAssertEqual(report.skippedInvalid, 1, "the value with a ';' (WebKit took it through the API)")
     XCTAssertEqual(report.accepted, 25)
@@ -131,7 +131,7 @@ final class CookieConversionTests: XCTestCase {
     XCTAssertTrue(out.allSatisfy { !($0.sameSite == .none && !$0.isSecure) })
     XCTAssertTrue(out.allSatisfy { $0.prefixViolation == nil })
     // Later: the one-day cookies have expired.
-    let (_, later) = ChromiumCookieRules.prepare(cookies, now: WebKitCookieFixtures.legacyWrittenAt + 2 * day)
+    let (_, later) = ChromiumCookieRules.prepare(cookies, now: WebKitCookieFixtures.sigmaOSWrittenAt + 2 * day)
     XCTAssertEqual(later.skippedExpired, 10)
   }
 

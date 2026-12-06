@@ -183,6 +183,3 @@ public struct CookieRecord: Sendable, Codable, Hashable {
               creationDate: created.map(Date.init(timeIntervalSinceReferenceDate:)))
   }
 }
-
-/// The browser importers' and the SigmaOS import's original name for `CookieRecord`.
-public typealias LegacyCookie = CookieRecord

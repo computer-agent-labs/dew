@@ -125,7 +125,7 @@ final class DewMagicLinkTests: XCTestCase {
 
 final class SigmaOSAppTests: XCTestCase {
   func testInstalledWhenItsContainerIsThere() throws {
-    let home = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-home-\(UUID().uuidString)")
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("sigmaos-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: home) }
     let url = SigmaOSApp.preferencesURL(bundleID: "com.sigmaos.sigmaos.macos", home: home)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -313,7 +313,7 @@ final class LiveSyncRecordsTests: XCTestCase {
     let sources = LiveSyncSources(library: library)
     let id = UUID()
     let key = LiveRecordKey(LiveSyncRecords.rule, id.uuidString)
-    let fields: LiveFields = ["text": .string("older.example"), "workspace": .string(Workspace.legacyExternalLinksID.uuidString)]
+    let fields: LiveFields = ["text": .string("older.example"), "workspace": .string(Workspace.externalLinksID.uuidString)]
 
     let (result, _) = LiveSyncApplier(sources: sources).apply(LiveApplyPlan(upserts: [key: fields]))
     XCTAssertTrue(result.failed.isEmpty)
@@ -353,7 +353,7 @@ final class LiveSyncRecordsTests: XCTestCase {
     let sources = LiveSyncSources(library: library)
     let applier = LiveSyncApplier(sources: sources)
     let previous = LiveSyncRecords.all(sources)
-    let legacy = Workspace.legacyExternalLinksID.uuidString
+    let legacy = Workspace.externalLinksID.uuidString
     let workspaceKey = LiveRecordKey(LiveSyncRecords.workspace, legacy)
     let pageKey = LiveRecordKey(LiveSyncRecords.page, page.id.uuidString)
     let folderKey = LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString)
@@ -367,7 +367,7 @@ final class LiveSyncRecordsTests: XCTestCase {
     ]))
     XCTAssertEqual(result.failed, [workspaceKey, pageKey, folderKey])
     XCTAssertTrue(summary.isEmpty)
-    XCTAssertNil(library.workspace(withID: Workspace.legacyExternalLinksID))
+    XCTAssertNil(library.workspace(withID: Workspace.externalLinksID))
     XCTAssertTrue(quick.tabs.first === page)
     XCTAssertTrue(quick.folder(withID: folder.id) === folder)
     let current = LiveSyncRecords.all(sources)

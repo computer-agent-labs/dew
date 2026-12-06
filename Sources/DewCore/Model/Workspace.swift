@@ -11,7 +11,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// older builds
   /// still name it, so a page there moves to Junk drawer at load (`SessionStore.mergeLegacyExternalLinks`) and a rule or
   /// a site row naming it opens in Junk drawer (`BrowserLibrary.resolvedLinkTarget`).
-  public nonisolated static let legacyExternalLinksID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
+  public nonisolated static let externalLinksID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
   /// Junk drawer (Quick in the code; Q opens it): one inbox for the pages that don't have a home yet, the same id on
   /// every Mac. A new id, not `EA18D4ED…`, which SigmaOS left on an ordinary workspace when it took Quick out
   /// (a SigmaOS import keeps that workspace's id). Links from other apps that match no waypoint land here too.
@@ -386,8 +386,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Move to, Move page), dropped on its tile or card, or named to `dew tab move`. Not Agents, whose pages come with its
   /// threads. `BrowserActions.canMove` still lets pages back in (Undo, a thread's pages).
   public var isMoveTarget: Bool { !isAgents }
-  /// The External links workspace an earlier build saved (`legacyExternalLinksID`): its pages go to Junk drawer at load.
-  public var isLegacyExternalLinks: Bool { id == Workspace.legacyExternalLinksID }
+  /// The External links workspace an earlier build saved (`externalLinksID`): its pages go to Junk drawer at load.
+  public var isExternalLinks: Bool { id == Workspace.externalLinksID }
   /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer and Agent hub.
   public var isSpecial: Bool { isQuick || isAgents }
   /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar,

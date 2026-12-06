@@ -12,8 +12,8 @@ private enum Expect { case full, short, skipped }
 }
 
 /// The Dew account against the mock server (`scripts/mock-dew`): sign-in flows (emailed code and link, Apple, Google),
-/// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
-/// SigmaOS profile over.
+/// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, and
+/// bringing SigmaOS over from this Mac.
 final class DewAccountSuites: E2ESuiteProvider {
   /// The window became the sign-in card and the card is laid out at its size (the card shows at the window's old size
   /// for a moment, until the window has shrunk).
@@ -1412,7 +1412,6 @@ final class DewAccountSuites: E2ESuiteProvider {
         await ctx.sleep(0.4)
         ctx.capture(w, "account-information")
         env.modals.dismiss()
-
       }
 
       s.addTests(at: "accountInformation")

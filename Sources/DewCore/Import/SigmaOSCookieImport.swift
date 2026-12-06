@@ -1,7 +1,7 @@
 import Foundation
 
 /// A WebKit cookie store of SigmaOS and the Chromium profile its cookies go to.
-public struct LegacyCookieSource: Sendable, Equatable {
+public struct SigmaOSCookieSource: Sendable, Equatable {
   public enum Store: Sendable, Hashable {
     /// The account's shared store (`Documents/DataStores/<userId>/WebsiteData/cookies.cookies`), or WebKit's default
     /// store when SigmaOS ran signed out.
@@ -23,8 +23,8 @@ public struct LegacyCookieSource: Sendable, Equatable {
 /// separate-cookies workspace's profile by that UUID (`Workspace.persistentProfile` → `.isolated(id: uuidString)`), so
 /// a store maps to the profile of the library workspace with the same id. Private workspaces have no persistent profile
 /// (nil): their stores are skipped.
-public struct LegacyCookieImportPlan: Sendable, Equatable {
-  public var sources: [LegacyCookieSource] = []
+public struct SigmaOSCookieImportPlan: Sendable, Equatable {
+  public var sources: [SigmaOSCookieSource] = []
   /// The account whose stores are read (nil: signed out, WebKit's default store).
   public var userID: UUID?
   /// Workspace stores on disk whose workspace isn't a separate-cookies workspace (anymore) in SigmaOS's store or has
@@ -39,14 +39,14 @@ public struct LegacyCookieImportPlan: Sendable, Equatable {
 
   /// - Parameters:
   ///   - containerDataDirectory: `~/Library/Containers/<SigmaOS's bundle id>/Data`.
-  ///   - userID: The account read from SigmaOS's Core Data store (`LegacySnapshot.userID`); nil to discover it.
-  ///   - legacyWorkspaces: the workspaces in SigmaOS's store, when it could be read: only their separate-cookies,
+  ///   - userID: The account read from SigmaOS's Core Data store (`SigmaOSSnapshot.userID`); nil to discover it.
+  ///   - sigmaOSWorkspaces: the workspaces in SigmaOS's store, when it could be read: only their separate-cookies,
   ///     non-private workspaces had a store in use.
   ///   - libraryProfiles: Persistent profile of every workspace (active and archived) in Dew's library; private
   ///     workspaces have none (absent).
-  public static func make(containerDataDirectory: URL, userID: UUID?, legacyWorkspaces: [LegacyWorkspace]?,
-                          libraryProfiles: [UUID: ProfileKind], fileManager: FileManager = .default) -> LegacyCookieImportPlan {
-    var plan = LegacyCookieImportPlan()
+  public static func make(containerDataDirectory: URL, userID: UUID?, sigmaOSWorkspaces: [SigmaOSWorkspace]?,
+                          libraryProfiles: [UUID: ProfileKind], fileManager: FileManager = .default) -> SigmaOSCookieImportPlan {
+    var plan = SigmaOSCookieImportPlan()
     let dataStores = containerDataDirectory.appendingPathComponent("Documents/DataStores", isDirectory: true)
     func exists(_ url: URL) -> Bool { fileManager.fileExists(atPath: url.path) }
     var user = userID
@@ -60,13 +60,13 @@ public struct LegacyCookieImportPlan: Sendable, Equatable {
     plan.userID = user
 
     if let user, exists(cookieFile(dataStores, user, nil)) {
-      plan.sources.append(LegacyCookieSource(store: .userDefault, file: cookieFile(dataStores, user, nil), profile: .shared))
-    } else if let file = WebKitCookieStores.defaultStoreFiles(home: containerDataDirectory, bundleID: LegacyStoreLocator.releaseBundleID).first(where: exists) {
-      plan.sources.append(LegacyCookieSource(store: .userDefault, file: file, profile: .shared))
+      plan.sources.append(SigmaOSCookieSource(store: .userDefault, file: cookieFile(dataStores, user, nil), profile: .shared))
+    } else if let file = WebKitCookieStores.defaultStoreFiles(home: containerDataDirectory, bundleID: SigmaOSStoreLocator.releaseBundleID).first(where: exists) {
+      plan.sources.append(SigmaOSCookieSource(store: .userDefault, file: file, profile: .shared))
     }
 
     guard let user else { return plan }
-    let separate = legacyWorkspaces.map { Set($0.filter { $0.separateCookies && !$0.isPrivate }.map(\.id)) }
+    let separate = sigmaOSWorkspaces.map { Set($0.filter { $0.separateCookies && !$0.isPrivate }.map(\.id)) }
     var seen = Set<UUID>()
     for workspaceID in uuidDirectories(in: dataStores.appendingPathComponent(user.uuidString, isDirectory: true), fileManager: fileManager) {
       let file = cookieFile(dataStores, user, workspaceID)
@@ -77,7 +77,7 @@ public struct LegacyCookieImportPlan: Sendable, Equatable {
         plan.skippedWorkspaceStores += 1
         continue
       }
-      plan.sources.append(LegacyCookieSource(store: .workspace(workspaceID), file: file, profile: expected))
+      plan.sources.append(SigmaOSCookieSource(store: .workspace(workspaceID), file: file, profile: expected))
     }
     plan.missingWorkspaceStores = separate.map { $0.subtracting(seen).count } ?? 0
     return plan
@@ -102,7 +102,7 @@ public struct LegacyCookieImportPlan: Sendable, Equatable {
 
 /// Imports SigmaOS cookies into the engine's profiles (WebKit → model → Chromium). Counts only are reported.
 @MainActor
-public struct LegacyCookieImporter {
+public struct SigmaOSCookieImporter {
   /// Per-store result. `profile` is "shared" or "workspace" (never an id, name or domain).
   public struct StoreResult: Sendable, Equatable, Codable {
     public var profile: String
@@ -147,7 +147,7 @@ public struct LegacyCookieImporter {
     self.engine = engine
   }
 
-  public func run(_ plan: LegacyCookieImportPlan, now: Date = Date()) async -> Summary {
+  public func run(_ plan: SigmaOSCookieImportPlan, now: Date = Date()) async -> Summary {
     var summary = Summary()
     summary.skippedWorkspaceStores = plan.skippedWorkspaceStores
     summary.missingWorkspaceStores = plan.missingWorkspaceStores
@@ -169,8 +169,8 @@ public struct LegacyCookieImporter {
     return summary
   }
 
-  /// Cookies already read (a SigmaOS cloud session's, `LegacyDumpReader`), by store, each into its profile.
-  public func run(records: [(store: LegacyCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])], now: Date = Date()) async -> Summary {
+  /// Cookies already read (a SigmaOS cloud session's, `SigmaOSDumpReader`), by store, each into its profile.
+  public func run(records: [(store: SigmaOSCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])], now: Date = Date()) async -> Summary {
     var summary = Summary()
     for source in records {
       var result = StoreResult(profile: source.store == .userDefault ? "shared" : "workspace")

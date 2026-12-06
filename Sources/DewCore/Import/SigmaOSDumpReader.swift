@@ -1,16 +1,16 @@
 import Foundation
 
-/// A SigmaOS cloud session ("dump") as the SigmaOS import takes it: the same `LegacySnapshot` the
-/// local store gives (`LegacyStoreReader`), merged by `LegacyImportService`, plus the cookies SigmaOS saved with it.
-public struct LegacyCloudSnapshot: Sendable {
-  public var snapshot: LegacySnapshot
+/// A SigmaOS cloud session ("dump") as the SigmaOS import takes it: the same `SigmaOSSnapshot` the
+/// local store gives (`SigmaOSStoreReader`), merged by `SigmaOSImportService`, plus the cookies SigmaOS saved with it.
+public struct SigmaOSCloudSnapshot: Sendable {
+  public var snapshot: SigmaOSSnapshot
   /// By store: SigmaOS's shared one (`"default"`) or a separate-cookies workspace's. Empty when SigmaOS synced no
   /// cookies.
-  public var cookies: [LegacyCookieSource.Store: [CookieRecord]]
+  public var cookies: [SigmaOSCookieSource.Store: [CookieRecord]]
 
   public var cookieCount: Int { cookies.values.reduce(0) { $0 + $1.count } }
 
-  public init(snapshot: LegacySnapshot, cookies: [LegacyCookieSource.Store: [CookieRecord]] = [:]) {
+  public init(snapshot: SigmaOSSnapshot, cookies: [SigmaOSCookieSource.Store: [CookieRecord]] = [:]) {
     self.snapshot = snapshot
     self.cookies = cookies
   }
@@ -18,9 +18,9 @@ public struct LegacyCloudSnapshot: Sendable {
 
 /// Reads a SigmaOS dump for the import (never for Dew's own cloud sessions, which have their own format). Lenient: a
 /// bad entry is skipped, never a crash. Pages are repaired like the local import's
-/// (`LegacyTabMapping`); SigmaOS's parts Dew doesn't have (todos, shared pages, remapped shortcuts, nudges) are left
+/// (`SigmaOSTabMapping`); SigmaOS's parts Dew doesn't have (todos, shared pages, remapped shortcuts, nudges) are left
 /// out.
-public enum LegacyDumpReader {
+public enum SigmaOSDumpReader {
   public enum ReadError: Error, Equatable, LocalizedError {
     case notADump
     /// The dump's `properties.time` isn't the `lastDump.time` the account listed: the session changed while
@@ -39,7 +39,7 @@ public enum LegacyDumpReader {
   static let userAgentTitles: Set<String> = ["Chrome", "Edge", "Safari", "Mobile"]
 
   /// `expectedTime` is `lastDump.time` from `/users` (compared exactly).
-  public static func read(_ data: Data, expectedTime: Double? = nil, now: Date = Date()) throws -> LegacyCloudSnapshot {
+  public static func read(_ data: Data, expectedTime: Double? = nil, now: Date = Date()) throws -> SigmaOSCloudSnapshot {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let properties = root["properties"] as? [String: Any], let time = number(properties["time"]) else { throw ReadError.notADump }
     if let expectedTime, expectedTime != time { throw ReadError.changedWhileDownloading }
@@ -62,7 +62,7 @@ public enum LegacyDumpReader {
   }
 
   /// A URL string with a scheme and no surrounding whitespace, `http` or `https` (a page Dew opens), or `sigma`
-  /// (SigmaOS's own pages, for `LegacyTabMapping` to map) when `sigmaOSPages`. A session from a server is never trusted
+  /// (SigmaOS's own pages, for `SigmaOSTabMapping` to map) when `sigmaOSPages`. A session from a server is never trusted
   /// with `javascript:`, `file:`, `data:` or any other scheme, whoever made it.
   static func url(_ value: Any?, sigmaOSPages: Bool = false) -> String? {
     guard let string = value as? String, !string.isEmpty, string.trimmingCharacters(in: .whitespacesAndNewlines) == string,
@@ -70,8 +70,7 @@ public enum LegacyDumpReader {
     return scheme == "http" || scheme == "https" || (sigmaOSPages && scheme == "sigma") ? string : nil
   }
 
-  /// A mapped page's address Dew opens: `http`/`https`, or Dew's New Page (`LegacyTabMapping` maps SigmaOS's
-  /// `sigma://newpage` to it).
+  /// A mapped page's address Dew opens: `http`/`https`, or Dew's New Page (`SigmaOSTabMapping`'s `sigma://newpage`).
   static func opensInDew(_ string: String) -> Bool {
     url(string) != nil || string == BrowserTab.newPageURLPrefix
   }
@@ -102,7 +101,7 @@ public enum LegacyDumpReader {
   private struct Reader {
     let root: [String: Any]
     let now: Date
-    var stats = LegacyImportStats()
+    var stats = SigmaOSImportStats()
     var warnings: [String] = []
     /// Dump workspace id → id here ("Shared with me" under another id is remapped, as SigmaOS did on load).
     var workspaceIDMap: [UUID: UUID] = [:]
@@ -117,7 +116,7 @@ public enum LegacyDumpReader {
       (root[key] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
     }
 
-    mutating func read(time: Double) -> LegacyCloudSnapshot {
+    mutating func read(time: Double) -> SigmaOSCloudSnapshot {
       let userData = root["userData"] as? [String: Any]
       let workspaces = readWorkspaces(userData: userData)
       let current = uuid(userData?["currentWorkspace"]).map { workspaceIDMap[$0] ?? $0 }
@@ -131,21 +130,21 @@ public enum LegacyDumpReader {
       stats.visits = history.reduce(0) { $0 + $1.visits.count }
       stats.tags = tags.count
       stats.pagePreferences = preferences.count
-      let snapshot = LegacySnapshot(
+      let snapshot = SigmaOSSnapshot(
         // One marker per cloud session: bringing the same one over again is "Already imported".
         sourceStoreUUID: "sigmaos-cloud:\(time)", userID: uuid(userData?["userId"]),
         currentWorkspaceID: workspaces.contains { $0.id == current && !$0.isArchived } ? current : nil,
         workspaces: workspaces, history: history, tags: tags, pagePreferences: preferences,
         globalPinnedExtensionIDs: extensionIDs(userData?["pinnedExtensionsData"]),
         globalActiveExtensionIDs: extensionIDs(userData?["activeExtensionsData"]), stats: stats, warnings: warnings)
-      return LegacyCloudSnapshot(snapshot: snapshot, cookies: cookies)
+      return SigmaOSCloudSnapshot(snapshot: snapshot, cookies: cookies)
     }
 
     // MARK: Workspaces and pages
 
-    mutating func readWorkspaces(userData: [String: Any]?) -> [LegacyWorkspace] {
+    mutating func readWorkspaces(userData: [String: Any]?) -> [SigmaOSWorkspace] {
       // Pages by id, with their parent (the last parent listing a page wins, as SigmaOS's to-one inverse).
-      var rawTabs: [UUID: LegacyRawTab] = [:]
+      var rawTabs: [UUID: SigmaOSRawTab] = [:]
       var parentOf: [UUID: UUID] = [:]
       var pkByID: [UUID: Int64] = [:]
       var skipped = 0
@@ -153,8 +152,8 @@ public enum LegacyDumpReader {
         guard let id = uuid(tab["id"]), rawTabs[id] == nil else { skipped += 1; continue }
         let pk = Int64(pkByID.count + 1)
         pkByID[id] = pk
-        rawTabs[id] = LegacyRawTab(
-          // `sigmaos-history:` wrappers are kept for `LegacyTabMapping` to unwrap; what it unwraps is checked below.
+        rawTabs[id] = SigmaOSRawTab(
+          // `sigmaos-history:` wrappers are kept for `SigmaOSTabMapping` to unwrap; what it unwraps is checked below.
           pk: pk, id: id, url: (tab["url"] as? String).flatMap { URL(string: $0)?.scheme?.lowercased() == "sigmaos-history" ? $0 : url($0, sigmaOSPages: true) },
           title: tab["title"] as? String ?? "",
           overriddenTitle: tab["overriddenTitle"] as? String, faviconURL: url(tab["favicon"]),
@@ -176,7 +175,7 @@ public enum LegacyDumpReader {
         guard var id = uuid(ws["id"]) else { continue }
         let title = ws["title"] as? String ?? ""
         let original = id
-        if title == "Shared with me", id != LegacyWorkspace.sharedWithMeID { id = LegacyWorkspace.sharedWithMeID }
+        if title == "Shared with me", id != SigmaOSWorkspace.sharedWithMeID { id = SigmaOSWorkspace.sharedWithMeID }
         workspaceIDMap[original] = id
         let tabIDs = (ws["tabs"] as? [Any] ?? []).compactMap(uuid)
         if let i = raws.firstIndex(where: { $0.id == id }) {
@@ -218,14 +217,14 @@ public enum LegacyDumpReader {
       }
 
       var claimed = Set<UUID>()
-      var result: [LegacyWorkspace] = []
+      var result: [SigmaOSWorkspace] = []
       for (raw, isArchived) in ordered {
         // A page belongs to the first workspace listing it.
-        let list = raw.tabIDs.compactMap { id -> LegacyRawTab? in claimed.insert(id).inserted ? rawTabs[id] : nil }
-        var mapping = LegacyTabMapping.map(list)
+        let list = raw.tabIDs.compactMap { id -> SigmaOSRawTab? in claimed.insert(id).inserted ? rawTabs[id] : nil }
+        var mapping = SigmaOSTabMapping.map(list)
         // A page whose address isn't one Dew opens (dropped above, or unwrapped from a `sigmaos-history:` link) doesn't
         // come; a page under it moves up.
-        let dropped = Set(mapping.tabs.filter { !($0.url.map(LegacyDumpReader.opensInDew) ?? false) }.map(\.id))
+        let dropped = Set(mapping.tabs.filter { !($0.url.map(SigmaOSDumpReader.opensInDew) ?? false) }.map(\.id))
         if !dropped.isEmpty {
           mapping.tabs = mapping.tabs.filter { !dropped.contains($0.id) }.map { tab in
             var tab = tab
@@ -242,7 +241,7 @@ public enum LegacyDumpReader {
         stats.flattenedChildren += mapping.flattenedChildren
         stats.reorderedChildren += mapping.reorderedChildren
         let shown: (UUID?) -> UUID? = { id in id.flatMap { id in mapping.tabs.first { $0.id == id }?.id } }
-        result.append(LegacyWorkspace(
+        result.append(SigmaOSWorkspace(
           id: raw.id, title: raw.title, icon: raw.icon, iconURL: raw.iconURL, isPrivate: raw.isPrivate, separateCookies: raw.separateCookies,
           autoClosing: raw.autoClosing, isArchived: isArchived, archivedTimestamp: isArchived ? (raw.archivedTimestamp ?? now) : nil,
           pinnedExtensionIDs: raw.pinned, activeExtensionIDs: raw.active, primaryTabID: shown(raw.primaryTabID),
@@ -253,13 +252,13 @@ public enum LegacyDumpReader {
 
     // MARK: Tags
 
-    func readTags(order: [UUID]) -> [LegacyTag] {
-      var byID: [UUID: LegacyTag] = [:]
+    func readTags(order: [UUID]) -> [SigmaOSTag] {
+      var byID: [UUID: SigmaOSTag] = [:]
       var arrayOrder: [UUID] = []
       for tag in objects("tags") {
         guard let id = uuid(tag["id"]), byID[id] == nil else { continue }
-        let color = (tag["color"] as? String).flatMap { LegacyDumpReader.tagColors.contains($0) ? $0 : nil }
-        byID[id] = LegacyTag(id: id, name: (tag["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Tag", color: color)
+        let color = (tag["color"] as? String).flatMap { SigmaOSDumpReader.tagColors.contains($0) ? $0 : nil }
+        byID[id] = SigmaOSTag(id: id, name: (tag["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Tag", color: color)
         arrayOrder.append(id)
       }
       var seen = Set<UUID>()
@@ -268,17 +267,17 @@ public enum LegacyDumpReader {
 
     // MARK: History
 
-    func readHistory(knownTags: Set<UUID>) -> [LegacyHistoryItem] {
-      var items: [LegacyHistoryItem] = []
+    func readHistory(knownTags: Set<UUID>) -> [SigmaOSHistoryItem] {
+      var items: [SigmaOSHistoryItem] = []
       var indexByURL: [String: Int] = [:]
       for object in objects("historyItems") {
         guard let address = url(object["url"]) else { continue }
-        let visits = (object["historyVisits"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.compactMap { visit -> LegacyVisit? in
+        let visits = (object["historyVisits"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.compactMap { visit -> SigmaOSVisit? in
           guard let time = number(visit["visitTime"]) else { return nil }
-          return LegacyVisit(time: Date(timeIntervalSince1970: time), title: visit["title"] as? String,
-                             score: number(visit["score"]) ?? AddToHistoryUseCase.visitScore)
+          return SigmaOSVisit(time: Date(timeIntervalSince1970: time), title: visit["title"] as? String,
+                              score: number(visit["score"]) ?? AddToHistoryUseCase.visitScore)
         }
-        let item = LegacyHistoryItem(
+        let item = SigmaOSHistoryItem(
           url: address, overriddenTitle: object["overriddenTitle"] as? String, faviconURL: url(object["favicon"]),
           visitCountScore: number(object["visitCountScore"]) ?? Double(visits.count) * AddToHistoryUseCase.visitScore,
           visitCount: visits.count, lastVisitTime: visits.compactMap(\.time).max(), visits: visits,
@@ -304,10 +303,10 @@ public enum LegacyDumpReader {
     // MARK: Site settings
 
     /// Per-host rows, then SigmaOS's default row (the last host-less one) at the end, as the local import gives them.
-    func readPagePreferences() -> [LegacyPagePreference] {
-      var hosts: [LegacyPagePreference] = []
+    func readPagePreferences() -> [SigmaOSPagePreference] {
+      var hosts: [SigmaOSPagePreference] = []
       var seenHosts = Set<String>()
-      var defaultRow: LegacyPagePreference?
+      var defaultRow: SigmaOSPagePreference?
       let map = workspaceIDMap
       for object in objects("pagePreferences") {
         let host = (object["host"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -319,12 +318,12 @@ public enum LegacyDumpReader {
           guard let id = UUID(uuidString: value) else { return nil }
           return (map[id] ?? id).uuidString
         }
-        let row = LegacyPagePreference(
+        let row = SigmaOSPagePreference(
           id: uuid(object["id"]), host: host, camera: int(object["enableCamera"], in: 0...3), microphone: int(object["enableMicrophone"], in: 0...3),
           location: int(object["enableLocation"], in: 0...3), notifications: int(object["enableNotifications"], in: 0...3),
           autoplay: int(object["enableAutoPlay"], in: 0...3), adBlocker: adBlocker,
           popOutsEnabled: int(object["enablePopOuts"], in: 0...1).map { $0 == 0 }, zoomFactor: zoom,
-          userAgent: (object["userAgent"] as? String).flatMap { LegacyDumpReader.userAgentTitles.contains($0) ? $0 : nil }, openIn: openIn)
+          userAgent: (object["userAgent"] as? String).flatMap { SigmaOSDumpReader.userAgentTitles.contains($0) ? $0 : nil }, openIn: openIn)
         if let host {
           if seenHosts.insert(host).inserted { hosts.append(row) }
         } else {
@@ -337,12 +336,12 @@ public enum LegacyDumpReader {
     // MARK: Cookies
 
     /// SigmaOS's cookies carry no HttpOnly or SameSite: they come in without them, as SigmaOS loaded them.
-    func readCookies(workspaces: [LegacyWorkspace]) -> [LegacyCookieSource.Store: [CookieRecord]] {
+    func readCookies(workspaces: [SigmaOSWorkspace]) -> [SigmaOSCookieSource.Store: [CookieRecord]] {
       guard let stores = root["cookies"] as? [String: Any] else { return [:] }
       let separate = Set(workspaces.filter(\.separateCookies).map(\.id))
-      var result: [LegacyCookieSource.Store: [CookieRecord]] = [:]
+      var result: [SigmaOSCookieSource.Store: [CookieRecord]] = [:]
       for (key, value) in stores {
-        let store: LegacyCookieSource.Store
+        let store: SigmaOSCookieSource.Store
         if key == "default" {
           store = .userDefault
         } else if let id = UUID(uuidString: key).map({ workspaceIDMap[$0] ?? $0 }), separate.contains(id) {

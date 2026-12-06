@@ -283,7 +283,7 @@ public struct BrowserImporter: Sendable {
       case .cookies, .passwords, .extensions: throw BrowserImportError.unsupported
       }
 
-    // Read and merged on its own (`SigmaOSImportScanner`, `LegacyImportService`), never through here.
+    // Read and merged on its own (`SigmaOSImportScanner`, `SigmaOSImportService`), never through here.
     case .sigmaOS:
       throw BrowserImportError.unsupported
     }

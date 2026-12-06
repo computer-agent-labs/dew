@@ -163,10 +163,10 @@ extension AppDelegate {
     backend.offersSigmaOSData = options.offersSigmaOSData
     backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
     backend.sigmaOSLoginsImported = { [weak app] in app?.hasImportedSigmaOSLogins ?? false }
-    backend.importSigmaOSData = { [weak app] in if let app { await LegacyImportFlow.importData(app: app) } }
+    backend.importSigmaOSData = { [weak app] in if let app { await SigmaOSImportFlow.importData(app: app) } }
     backend.allowReadingSigmaOS = { [weak app] in
       guard let app else { return false }
-      return await LegacyImportFlow.allowReadingForBringOver(app: app)
+      return await SigmaOSImportFlow.allowReadingForBringOver(app: app)
     }
     backend.importSigmaOSPasswords = { [weak app] in if let app { await SigmaOSPasswordImportFlow.bringOverIfNeeded(app: app) } }
     backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }

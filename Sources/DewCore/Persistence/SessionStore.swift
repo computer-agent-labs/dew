@@ -1150,7 +1150,7 @@ public final class SessionStore {
   /// on. Recorded, so the moved pages sync with Junk drawer.
   @discardableResult
   static func mergeLegacyExternalLinks(in library: BrowserLibrary) -> UUID? {
-    let all = (library.workspaces + library.archivedWorkspaces).filter(\.isLegacyExternalLinks)
+    let all = (library.workspaces + library.archivedWorkspaces).filter(\.isExternalLinks)
     let rekeyed = all.first(where: \.isPrivate).map { rekeyLegacyExternalLinks($0, in: library) }
     let legacy = all.filter { !$0.isPrivate }
     guard !legacy.isEmpty else { return rekeyed }

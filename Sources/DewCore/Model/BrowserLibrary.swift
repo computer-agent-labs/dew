@@ -246,7 +246,7 @@ public final class BrowserLibrary {
   /// The workspace a window saved on `id` reopens on: External links' old id is the incognito workspace it became, or
   /// Junk drawer, where its pages went.
   public func savedWindowWorkspaceID(_ id: UUID) -> UUID {
-    id == Workspace.legacyExternalLinksID ? legacyExternalLinksPrivateID ?? Workspace.quickWorkspaceId : id
+    id == Workspace.externalLinksID ? legacyExternalLinksPrivateID ?? Workspace.quickWorkspaceId : id
   }
   /// Threads that were working or waiting on the person when Dew last quit, as saved (their transcripts say whether Dew
   /// saved them on its way out): told to usage stats once the app has started, then emptied.

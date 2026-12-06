@@ -26,7 +26,7 @@ final class ExternalLinkPlanTests: XCTestCase {
   }
 
   private var junkDrawerValues: [String] {
-    ["sharedWithMe", Workspace.quickWorkspaceId.uuidString, Workspace.legacyExternalLinksID.uuidString]
+    ["sharedWithMe", Workspace.quickWorkspaceId.uuidString, Workspace.externalLinksID.uuidString]
   }
 
   func testNoRuleDefaultsToTheMiniWindowInJunkDrawer() throws {
@@ -81,7 +81,7 @@ final class ExternalLinkPlanTests: XCTestCase {
   }
 
   func testLegacyRuleTargetNormalizesOnCreationDecodingAndEdit() throws {
-    let legacy = Workspace.legacyExternalLinksID
+    let legacy = Workspace.externalLinksID
     let made = LinkRule(text: "made.example", workspaceID: legacy)
     XCTAssertEqual(made.workspaceID, quick.id)
 

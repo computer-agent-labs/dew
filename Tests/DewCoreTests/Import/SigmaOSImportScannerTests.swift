@@ -22,17 +22,17 @@ final class SigmaOSImportScannerTests: XCTestCase {
   /// `bundleID`'s container, with SigmaOS's extension folders: two from the store (one on nowhere), one with its update
   /// staged beside it, a theme and a folder not named by an id.
   private func placeStore(bundleID: String) throws -> URL {
-    let fixture = try LegacyStoreFixture()
-    try fixture.addUser(pk: 1, userID: legacyTestUUID(1), currentWorkspace: 10)
-    try fixture.addWorkspace(pk: 10, id: legacyTestUUID(10), title: "Work", user: 1, order: 1024,
+    let fixture = try SigmaOSStoreFixture()
+    try fixture.addUser(pk: 1, userID: sigmaOSTestUUID(1), currentWorkspace: 10)
+    try fixture.addWorkspace(pk: 10, id: sigmaOSTestUUID(10), title: "Work", user: 1, order: 1024,
                              extra: ["ZACTIVEEXTENSIONSDATA": .json([helper])])
-    try fixture.addWorkspace(pk: 11, id: legacyTestUUID(11), title: "Home", user: 1, order: 2048)
-    try fixture.addTab(pk: 20, id: legacyTestUUID(20), workspace: 10, order: 1, url: "https://a.com", extra: ["ZLOCKED": 1])
-    try fixture.addTab(pk: 21, id: legacyTestUUID(21), workspace: 11, order: 1, url: "https://b.com", extra: ["ZDISPLAYINSIDEVIEW": 1])
-    try fixture.addHistoryItem(pk: 30, id: legacyTestUUID(30), user: 1, url: "https://a.com")
+    try fixture.addWorkspace(pk: 11, id: sigmaOSTestUUID(11), title: "Home", user: 1, order: 2048)
+    try fixture.addTab(pk: 20, id: sigmaOSTestUUID(20), workspace: 10, order: 1, url: "https://a.com", extra: ["ZLOCKED": 1])
+    try fixture.addTab(pk: 21, id: sigmaOSTestUUID(21), workspace: 11, order: 1, url: "https://b.com", extra: ["ZDISPLAYINSIDEVIEW": 1])
+    try fixture.addHistoryItem(pk: 30, id: sigmaOSTestUUID(30), user: 1, url: "https://a.com")
     try fixture.addVisit(pk: 40, item: 30, order: 1, time: Date())
     fixture.close()
-    let data = LegacyStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: bundleID)
+    let data = SigmaOSStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: bundleID)
     let folder = data.appendingPathComponent("Library/Application Support/SigmaOS", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try FileManager.default.copyItem(at: fixture.storeURL, to: folder.appendingPathComponent("Model.sqlite"))
@@ -55,7 +55,7 @@ final class SigmaOSImportScannerTests: XCTestCase {
     XCTAssertFalse(locator.hasData(for: .sigmaOS), "no store: nothing to bring")
 
     // Only the debug build's container: that's the folder read and authorized.
-    let data = try placeStore(bundleID: LegacyStoreLocator.debugBundleID)
+    let data = try placeStore(bundleID: SigmaOSStoreLocator.debugBundleID)
     XCTAssertTrue(locator.hasData(for: .sigmaOS))
     XCTAssertEqual(locator.dataDirectory(for: .sigmaOS).standardizedFileURL, data.standardizedFileURL)
     XCTAssertEqual(locator.refusedFolder(for: .sigmaOS), nil)

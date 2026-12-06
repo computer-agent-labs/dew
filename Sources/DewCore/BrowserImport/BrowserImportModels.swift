@@ -5,8 +5,8 @@ import Foundation
 /// rule (`SetupImport.sources`).
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
   case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, ardia, sidekick
-  /// SigmaOS on this Mac: its Core Data store in its sandbox container, read by `LegacyStoreReader` and
-  /// merged by `LegacyImportService` (not `BrowserImporter`), its cookies by `LegacyCookieImporter`, its saved passwords
+  /// SigmaOS on this Mac: its Core Data store in its sandbox container, read by `SigmaOSStoreReader` and
+  /// merged by `SigmaOSImportService` (not `BrowserImporter`), its cookies by `SigmaOSCookieImporter`, its saved passwords
   /// by the passwords helper behind Touch ID (`ImportPermission.touchID`).
   case sigmaOS = "sigmaos"
   /// A source Dew's own build may add (`ImportSystem.sigmaOSAccount`); only setup's import step lists it, by its own rule
@@ -111,7 +111,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // Its nightly is a Sparkle channel of the same app, not an app of its own.
     case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac"]
-    case .sigmaOS: return [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID]
+    case .sigmaOS: return [SigmaOSStoreLocator.releaseBundleID, SigmaOSStoreLocator.debugBundleID]
     // No app: it shows SigmaOS's icon (`ImportSystem.icon`).
     case .sigmaOSAccount: return []
     }
@@ -145,8 +145,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return "Library/Application Support/com.ardia.browser/Chromium"
     case .edge: return "Library/Application Support/Microsoft Edge"
     // The release build's container `Data` folder; the debug build's when only that one is there
-    // (`BrowserImportLocator.dataDirectory`, `LegacyStoreLocator.dataDirectoryToRead`).
-    case .sigmaOS: return "Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data"
+    // (`BrowserImportLocator.dataDirectory`, `SigmaOSStoreLocator.dataDirectoryToRead`).
+    case .sigmaOS: return "Library/Containers/\(SigmaOSStoreLocator.releaseBundleID)/Data"
     // Nothing on this Mac.
     case .sigmaOSAccount: return ""
     }
@@ -549,7 +549,7 @@ public struct BrowserImportPayload: Sendable {
   public var session: [ImportedSessionWorkspace] = []
   /// Arc favorites / Zen essentials (favorites).
   public var favorites: [ImportedSessionTab] = []
-  public var cookies: [LegacyCookie] = []
+  public var cookies: [CookieRecord] = []
   public var passwords: [ImportedPassword] = []
   public var extensions: [ImportedExtension] = []
   /// The site icons of the pages above, from the browser's icon store (best effort: empty when it has none or can't

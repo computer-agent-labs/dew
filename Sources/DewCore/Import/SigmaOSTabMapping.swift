@@ -1,7 +1,7 @@
 import Foundation
 
 /// One `ZTAB` row as read from the store, with its UUID already resolved.
-struct LegacyRawTab: Sendable, Equatable {
+struct SigmaOSRawTab: Sendable, Equatable {
   var pk: Int64
   var id: UUID
   var url: String?
@@ -21,11 +21,11 @@ struct LegacyRawTab: Sendable, Equatable {
 
 /// Pure implementation of the import's tab rules for one workspace. Kept free of SQLite so the
 /// rules can be unit tested directly.
-enum LegacyTabMapping {
+enum SigmaOSTabMapping {
   struct Output: Equatable {
-    var tabs: [LegacyTab] = []
+    var tabs: [SigmaOSTab] = []
     /// `Z_PK` → imported tab, for resolving `Workspace.primaryTab`/`secondaryTab`.
-    var tabsByPK: [Int64: LegacyTab] = [:]
+    var tabsByPK: [Int64: SigmaOSTab] = [:]
     var skippedFreshNewPages = 0
     var skippedUnresolvable = 0
     var unwrappedHistoryRestoreURLs = 0
@@ -64,19 +64,19 @@ enum LegacyTabMapping {
   /// 2a. A kept New Page becomes Dew's `dew://newpage` (its query goes), and any other `sigma://` page is skipped, its
   ///    children moving up. The same goes for a locked address (another `sigma://` one is dropped). Only the import
   ///    reads `sigma://`: everywhere else in Dew it's an address like any other.
-  /// 3. Each tab is put in one of the lists (`LegacyTabList`). A snoozed tab is an ordinary one.
+  /// 3. Each tab is put in one of the lists (`SigmaOSTabList`). A snoozed tab is an ordinary one.
   /// 4. A parent link is kept only when the parent was imported, is in the same workspace and in the
   ///    same list; otherwise the child is detached. Cycles are broken.
   /// 5. Depth is at most 1: a grandchild is re-attached to its root ancestor, like `makeSubtab`
   ///    re-parents the children of a new subtab.
   /// 6. Children are placed contiguously after their parent, in their original relative order;
   ///    roots keep their original relative order.
-  static func map(_ rawTabs: [LegacyRawTab]) -> Output {
+  static func map(_ rawTabs: [SigmaOSRawTab]) -> Output {
     var output = Output()
 
     // 1–3: filter and clean.
-    var kept: [LegacyRawTab] = []
-    var listByPK: [Int64: LegacyTabList] = [:]
+    var kept: [SigmaOSRawTab] = []
+    var listByPK: [Int64: SigmaOSTabList] = [:]
     for var raw in rawTabs where listByPK[raw.pk] == nil {
       if isFreshNewPage(url: raw.url, hasReportData: raw.hasReportData) {
         output.skippedFreshNewPages += 1
@@ -182,7 +182,7 @@ enum LegacyTabMapping {
     let rawByPK = Dictionary(kept.map { ($0.pk, $0) }, uniquingKeysWith: { first, _ in first })
     for pk in orderedPKs {
       guard let raw = rawByPK[pk], let list = listByPK[pk] else { continue }
-      let tab = LegacyTab(
+      let tab = SigmaOSTab(
         id: raw.id,
         url: raw.url,
         title: raw.title,
@@ -234,7 +234,7 @@ enum LegacyTabMapping {
   }
 
   /// List membership with the precedence shared > side > primary.
-  static func list(isShared: Bool, displayInSideView: Bool) -> LegacyTabList {
+  static func list(isShared: Bool, displayInSideView: Bool) -> SigmaOSTabList {
     if isShared { return .shared }
     if displayInSideView { return .side }
     return .primary

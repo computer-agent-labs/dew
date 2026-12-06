@@ -267,7 +267,7 @@ final class ExtensionsSystem {
 
   /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`; `awaiting`: the extensions it's
   /// installing, placed as each comes in, `installedDidChange`); Chrome's enable state follows.
-  func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces, awaiting: Set<String> = []) {
+  func takeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces, awaiting: Set<String> = []) {
     guard !places.isEmpty, model.takeSigmaOSPlaces(places, awaiting: awaiting) else { return }
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }

@@ -16,7 +16,7 @@ public struct BrowserImportLocator: Sendable {
   }
 
   /// SigmaOS's containers under the same home.
-  public var sigmaOS: LegacyStoreLocator { LegacyStoreLocator(homeDirectory: homeDirectory) }
+  public var sigmaOS: SigmaOSStoreLocator { SigmaOSStoreLocator(homeDirectory: homeDirectory) }
 
   /// The browser has left data on this Mac (Safari always counts: its data may just be unreadable yet). Only looks at
   /// the folder itself, never inside it: that would bring up macOS 27's prompt for a protected browser.

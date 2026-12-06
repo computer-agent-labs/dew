@@ -73,7 +73,7 @@ public enum FirefoxImportReader {
   // MARK: Cookies
 
   /// `moz_cookies` of the default container. Expiry is seconds (milliseconds since Firefox 136).
-  public static func cookies(profile: URL, now: Date = Date()) throws -> [LegacyCookie] {
+  public static func cookies(profile: URL, now: Date = Date()) throws -> [CookieRecord] {
     try ImportFileAccess.withDatabaseCopy(of: profile.appendingPathComponent("cookies.sqlite")) { db in
       let columns = Set(try db.columns(in: "moz_cookies").map(\.name))
       let httpOnly = columns.contains("isHttpOnly") ? "isHttpOnly" : "0"
@@ -83,14 +83,14 @@ public enum FirefoxImportReader {
         SELECT host, name, value, path, expiry, isSecure, \(httpOnly) AS httponly, \(sameSite) AS samesite, creationTime
         FROM moz_cookies \(origin)
         """)
-      var cookies: [LegacyCookie] = []
+      var cookies: [CookieRecord] = []
       while let row = try rows.next() {
         guard let host: String = row["host"], !host.isEmpty, let name: String = row["name"] else { continue }
         let rawExpiry: Double = row["expiry"] ?? 0
         let expires: Date? = rawExpiry > 0 ? Date(timeIntervalSince1970: rawExpiry > 100_000_000_000 ? rawExpiry / 1000 : rawExpiry) : nil
         if let expires, expires <= now { continue }
         let isSecure = (row["isSecure"] as Int64? ?? 0) != 0
-        let policy: LegacyCookie.SameSite
+        let policy: CookieRecord.SameSite
         switch row["samesite"] as Int64? ?? 256 {
         case 0: policy = isSecure ? .none : .unspecified
         case 1: policy = .lax
@@ -98,7 +98,7 @@ public enum FirefoxImportReader {
         default: policy = .unspecified
         }
         let created: Int64 = row["creationTime"] ?? 0
-        cookies.append(LegacyCookie(domain: host, name: name, path: row["path"] ?? "/", value: row["value"] ?? "", isSecure: isSecure,
+        cookies.append(CookieRecord(domain: host, name: name, path: row["path"] ?? "/", value: row["value"] ?? "", isSecure: isSecure,
                                     isHTTPOnly: (row["httponly"] as Int64? ?? 0) != 0, sameSite: policy, expiresDate: expires,
                                     creationDate: created > 0 ? Date(timeIntervalSince1970: Double(created) / 1_000_000) : nil))
       }

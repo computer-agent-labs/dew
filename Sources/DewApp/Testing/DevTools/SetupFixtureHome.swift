@@ -176,7 +176,7 @@ enum SetupFixtureHome {
   /// the store holds is `sigmaOSSnapshot`, read through `ImportSystem.readSigmaOS` (the reader has its own tests).
   @discardableResult
   static func addSigmaOS(to home: URL) throws -> URL {
-    let data = home.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+    let data = home.appendingPathComponent("Library/Containers/\(SigmaOSStoreLocator.releaseBundleID)/Data")
     let folder = data.appendingPathComponent("Library/Application Support/SigmaOS")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Data().write(to: folder.appendingPathComponent("Model.sqlite"))
@@ -184,25 +184,25 @@ enum SetupFixtureHome {
   }
 
   /// SigmaOS's store as setup's pictures show it: three workspaces, two pinned pages, a Side Page, two tags, history.
-  static let sigmaOSSnapshot: LegacySnapshot = {
+  static let sigmaOSSnapshot: SigmaOSSnapshot = {
     let work = UUID(), read = UUID(), later = UUID()
-    func page(_ url: String, _ title: String, pinned: Bool = false, side: Bool = false) -> LegacyTab {
-      LegacyTab(id: UUID(), url: url, title: title, displayInSideView: side, pinned: pinned, pinnedURL: pinned ? url : nil, list: side ? .side : .primary)
+    func page(_ url: String, _ title: String, pinned: Bool = false, side: Bool = false) -> SigmaOSTab {
+      SigmaOSTab(id: UUID(), url: url, title: title, displayInSideView: side, pinned: pinned, pinnedURL: pinned ? url : nil, list: side ? .side : .primary)
     }
-    func visited(_ url: String, _ title: String, tags: [UUID] = []) -> LegacyHistoryItem {
-      LegacyHistoryItem(url: url, visitCount: 3, lastVisitTime: Date(), visits: [LegacyVisit(time: Date(), title: title)], tagIDs: tags)
+    func visited(_ url: String, _ title: String, tags: [UUID] = []) -> SigmaOSHistoryItem {
+      SigmaOSHistoryItem(url: url, visitCount: 3, lastVisitTime: Date(), visits: [SigmaOSVisit(time: Date(), title: title)], tagIDs: tags)
     }
-    return LegacySnapshot(sourceStoreUUID: "SETUP-SIGMAOS", currentWorkspaceID: work, workspaces: [
-      LegacyWorkspace(id: work, title: "Work", icon: "💼", tabs: [
+    return SigmaOSSnapshot(sourceStoreUUID: "SETUP-SIGMAOS", currentWorkspaceID: work, workspaces: [
+      SigmaOSWorkspace(id: work, title: "Work", icon: "💼", tabs: [
         page("https://calendar.google.com/", "Calendar", pinned: true), page("https://mail.google.com/", "Inbox", pinned: true),
         page("https://www.figma.com/", "Figma"), page("https://linear.app/", "Linear", side: true),
       ]),
-      LegacyWorkspace(id: UUID(), title: "Reading", icon: "📚", tabs: [page("https://www.theverge.com/", "The Verge")]),
-      LegacyWorkspace(id: UUID(), title: "Home", icon: "🏡", tabs: [page("https://cooking.nytimes.com/", "NYT Cooking")]),
+      SigmaOSWorkspace(id: UUID(), title: "Reading", icon: "📚", tabs: [page("https://www.theverge.com/", "The Verge")]),
+      SigmaOSWorkspace(id: UUID(), title: "Home", icon: "🏡", tabs: [page("https://cooking.nytimes.com/", "NYT Cooking")]),
     ], history: [
       visited("https://www.theverge.com/", "The Verge", tags: [read]), visited("https://www.wikipedia.org/", "Wikipedia", tags: [later]),
       visited("https://www.figma.com/", "Figma"), visited("https://linear.app/", "Linear"),
-    ], tags: [LegacyTag(id: read, name: "Read", color: "blue"), LegacyTag(id: later, name: "Later", color: "green")])
+    ], tags: [SigmaOSTag(id: read, name: "Read", color: "blue"), SigmaOSTag(id: later, name: "Later", color: "green")])
   }()
 
   /// A Dia in `home` (`setupdia`): Chrome's profile as Dia's `Default` ("Work"), and its `tabs.db` encrypted as Dia does

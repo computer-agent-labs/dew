@@ -1,10 +1,11 @@
 import Foundation
 import DewCore
+import os
 
 /// SigmaOS as a source like the other browsers (`ImportBrowser.sigmaOS`): the same pick, heads-up, Authorize panel on
 /// its container's `Data` folder and result, with its own count and import. Its store is read whole, once, by the
-/// count (`SigmaOSImportScanner`), and merged by `LegacyImportService` (workspaces with their pages and site settings,
-/// tags as Shelves, history: the ticked ones); then its cookies into the matching profiles (`LegacyCookieImporter`),
+/// count (`SigmaOSImportScanner`), and merged by `SigmaOSImportService` (workspaces with their pages and site settings,
+/// tags as Shelves, history: the ticked ones); then its cookies into the matching profiles (`SigmaOSCookieImporter`),
 /// then its saved passwords behind Touch ID (`bringOverSigmaOSPasswords`). Nothing goes to Dew's server.
 extension ImportSystem {
   /// Counts SigmaOS's store off the main actor (a private copy, read whole) and its saved passwords (no Touch ID). A
@@ -101,17 +102,17 @@ extension ImportSystem {
       // store brought whole is still marked as brought).
       var counts: [ImportDataType: Int] = [:]
       for type in [ImportDataType.session, .bookmarks, .history] { counts[type] = flow.kind(of: type)?.count }
-      let parts = LegacyImportService.Parts.forImport(ticked: types, counts: counts)
+      let parts = SigmaOSImportService.Parts.forImport(ticked: types, counts: counts)
       let merged = order.filter { [.session, .bookmarks, .history].contains($0) }
-      // SigmaOS's extension places (`LegacyImportService.extensionPlaces`): with the workspaces it makes now.
-      var places = LegacyExtensionPlaces()
+      // SigmaOS's extension places (`SigmaOSImportService.extensionPlaces`): with the workspaces it makes now.
+      var places = SigmaOSExtensionPlaces()
       if cancel.isCancelled {
         for type in merged { summary.failures[type] = .cancelled }
       } else if let first = merged.first {
         flow.handle(.reading(first))
         await Task.yield()
         do {
-          let s = try LegacyImportService(library: library, database: database).apply(snapshot, force: true, parts: parts)
+          let s = try SigmaOSImportService(library: library, database: database).apply(snapshot, force: true, parts: parts)
           if parts.contains(.workspaces) { places = s.extensions.madeNow }
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
@@ -136,14 +137,14 @@ extension ImportSystem {
       // SigmaOS ids) for the ones here already.
       if types.contains(.extensions), !stopped(.extensions) {
         flow.handle(.reading(.extensions))
-        places = places.merging(LegacyImportService.extensionPlaces(snapshot, in: library))
+        places = places.merging(SigmaOSImportService.extensionPlaces(snapshot, in: library))
         summary.extensions = read.extensions
         summary.succeeded.insert(.extensions)
         flow.handle(.read(.extensions, count: read.extensions.count))
       }
       commands.extensions?.takeSigmaOSPlaces(places, awaiting: Set(summary.extensions.map(\.id)))
 
-      // The sites' logins: each store into the profile its workspace has here now (`LegacyCookieImportPlan`).
+      // The sites' logins: each store into the profile its workspace has here now (`SigmaOSCookieImportPlan`).
       if types.contains(.cookies), !stopped(.cookies) {
         flow.handle(.reading(.cookies))
         if let engine, let data = read.dataDirectory {
@@ -153,12 +154,12 @@ extension ImportSystem {
           // or before): a store left out for want of one can still come over later.
           let allPlaced = !snapshot.workspaces.contains { $0.separateCookies && !$0.isPrivate && profiles[$0.id] == nil }
           let plan = await Task.detached(priority: .userInitiated) {
-            LegacyCookieImportPlan.make(containerDataDirectory: data, userID: snapshot.userID, legacyWorkspaces: snapshot.workspaces,
-                                        libraryProfiles: profiles)
+            SigmaOSCookieImportPlan.make(containerDataDirectory: data, userID: snapshot.userID, sigmaOSWorkspaces: snapshot.workspaces,
+                                         libraryProfiles: profiles)
           }.value
           let sites = await Task.detached(priority: .userInitiated) { SigmaOSImportScanner.signedInSites(in: plan) }.value
-          let result = await LegacyCookieImporter(engine: engine).run(plan)
-          if result.unreadableStores == 0, allPlaced { await LegacyImportService.markLoginsRead(in: database) }
+          let result = await SigmaOSCookieImporter(engine: engine).run(plan)
+          if result.unreadableStores == 0, allPlaced { await SigmaOSImportService.markLoginsRead(in: database) }
           if !plan.sources.isEmpty, result.unreadableStores == plan.sources.count {
             summary.failures[.cookies] = .unreadable("SigmaOS's logins couldn't be read")
           } else {
@@ -166,7 +167,7 @@ extension ImportSystem {
             summary.cookies = result.imported > 0 ? (sites ?? 0) : 0
             summary.succeeded.insert(.cookies)
           }
-          NSLog("SigmaOS import: logins %@", result.description)
+          importLog.notice("SigmaOS import: logins \(result.description, privacy: .public)")
         } else {
           summary.failures[.cookies] = .unreadable("No engine to keep SigmaOS's logins")
         }
@@ -238,7 +239,7 @@ extension ImportSystem {
       var summary = BrowserImportSummary(browser: .sigmaOSAccount)
       flow.handle(.reading(order.first ?? .session))
       let source = self.sigmaOSAccount
-      let session: LegacyCloudSnapshot?
+      let session: SigmaOSCloudSnapshot?
       do {
         guard let source else { throw SigmaOSAccountMissing() }
         session = try await source.bringOver()
@@ -270,13 +271,13 @@ extension ImportSystem {
       }
 
       // Workspaces, tags and history: one merge of the parts ticked.
-      let parts = LegacyImportService.Parts.forImport(ticked: types, counts: [:])
+      let parts = SigmaOSImportService.Parts.forImport(ticked: types, counts: [:])
       let merged = order.filter { [.session, .bookmarks, .history].contains($0) }
       if cancel.isCancelled {
         for type in merged { summary.failures[type] = .cancelled }
       } else if !merged.isEmpty {
         do {
-          let s = try LegacyImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
+          let s = try SigmaOSImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
           // No extensions come with the account's session: places for the ones here, on the workspaces made now.
           if parts.contains(.workspaces) { commands.extensions?.takeSigmaOSPlaces(s.extensions.madeNow) }
           if parts.contains(.workspaces) {
@@ -294,7 +295,7 @@ extension ImportSystem {
         } catch {
           // Logged, not shown: a merge's own error isn't for people (`ImportProblem` says it couldn't be read). Only
           // bringing it over carries words to show.
-          NSLog("SigmaOS account import: merge failed %@", String(describing: error))
+          importLog.error("SigmaOS account import: merge failed (\(ImportLogSummary.errorCode(error), privacy: .public))")
           for type in merged { summary.failures[type] = .unreadable("") }
         }
         for type in merged {
@@ -314,9 +315,9 @@ extension ImportSystem {
           let result = await Self.importCloudCookies(cloud, library: library, engine: engine)
           summary.cookies = result.imported > 0 ? Self.signedInSites(cloud) : 0
           summary.succeeded.insert(.cookies)
-          NSLog("SigmaOS account import: logins %@", result.description)
+          importLog.notice("SigmaOS account import: logins \(result.description, privacy: .public)")
         } else {
-          NSLog("SigmaOS account import: no engine to keep its logins")
+          importLog.notice("SigmaOS account import: no engine to keep its logins")
           summary.failures[.cookies] = .unreadable("")
         }
         flow.handle(.read(.cookies, count: summary.cookies))
@@ -346,11 +347,11 @@ extension ImportSystem {
 
   /// A SigmaOS session's cookies into this profile's matching profiles: SigmaOS's shared store into the shared
   /// one, a separate-cookies workspace's into that workspace's (private workspaces have none).
-  static func importCloudCookies(_ cloud: LegacyCloudSnapshot, library: BrowserLibrary,
-                                 engine: any BrowserEngine) async -> LegacyCookieImporter.Summary {
+  static func importCloudCookies(_ cloud: SigmaOSCloudSnapshot, library: BrowserLibrary,
+                                 engine: any BrowserEngine) async -> SigmaOSCookieImporter.Summary {
     var profiles: [UUID: ProfileKind] = [:]
     for workspace in library.workspaces + library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
-    let records = cloud.cookies.compactMap { store, cookies -> (store: LegacyCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])? in
+    let records = cloud.cookies.compactMap { store, cookies -> (store: SigmaOSCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])? in
       switch store {
       case .userDefault: return (store, .shared, cookies)
       case .workspace(let id):
@@ -358,11 +359,11 @@ extension ImportSystem {
         return (store, profile, cookies)
       }
     }
-    return await LegacyCookieImporter(engine: engine).run(records: records)
+    return await SigmaOSCookieImporter(engine: engine).run(records: records)
   }
 
   /// The distinct sites with a cookie still good in a SigmaOS session (the Logins row's count).
-  static func signedInSites(_ cloud: LegacyCloudSnapshot, now: Date = Date()) -> Int {
+  static func signedInSites(_ cloud: SigmaOSCloudSnapshot, now: Date = Date()) -> Int {
     var sites = Set<String>()
     for cookie in cloud.cookies.values.joined() where cookie.expiresDate.map({ $0 > now }) ?? true {
       sites.insert(cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased())

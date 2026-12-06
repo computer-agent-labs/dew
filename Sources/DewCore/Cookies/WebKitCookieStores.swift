@@ -13,5 +13,5 @@ public enum WebKitCookieStores {
      home.appendingPathComponent("Library/HTTPStorages/\(bundleID).binarycookies", isDirectory: false)]
   }
   // A store kept in a cookie file of its own (SigmaOS's stores) uses that file as is: see
-  // `LegacyStoreLocator.defaultCookieFileURL` / `workspaceCookieFileURL`.
+  // `SigmaOSStoreLocator.defaultCookieFileURL` / `workspaceCookieFileURL`.
 }

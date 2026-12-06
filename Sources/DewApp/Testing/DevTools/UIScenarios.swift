@@ -119,15 +119,16 @@ enum UIScenarios {
   /// `sigmaosfolder`'s stand-in home for SigmaOS's container (a folder of its own in the home folder).
   static let sigmaOSStandInHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dew Scenario", isDirectory: true)
 
-  /// The two data-step toasts that sit on screen after "Bring it over" has brought SigmaOS's data and profile across —
-  /// the state the passwords step (Touch ID, its progress and result, or a cancel) then stacks onto. Titles/icons match
-  /// the real toasts (`LegacyImportFlow`'s "Imported from SigmaOS" and the profile one Dew's own build adds,
-  /// posted via `backend.toast` as `.accent`); posted sticky here so one capture catches the whole stack.
+  /// The data-step toasts that sit on screen after "Bring it over" has brought SigmaOS's data across — the state the
+  /// passwords step (Touch ID, its progress and result, or a cancel) then stacks onto. Titles/icons match the real
+  /// toasts: `SigmaOSImportFlow`'s "Imported from SigmaOS", and in Dew's own build the profile one it adds after it
+  /// (posted via `backend.toast` as `.accent`); posted sticky here so one capture catches the whole stack.
   @MainActor static func postSigmaOSDataToasts(_ app: AppState) {
     app.isKeyWindow = true  // the toast layer shows only while the window looks key
     app.toasts.post(Toast(id: "ui.toast.sigmaos.data", title: "Imported from SigmaOS",
                           text: "9 workspaces, 142 pages, 870 history items and 58 signed-in sites.",
                           icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
+    guard DewExtras.hasPrivateFeatures else { return }
     app.toasts.post(Toast(id: "ui.toast.sigmaos.profile", title: "Brought over your SigmaOS profile", text: "",
                           icon: "person.crop.circle.badge.checkmark", iconColorRole: .accent, sticky: true))
   }
@@ -513,15 +514,15 @@ enum UIScenarios {
         let step: (index: Int, count: Int)? = self == .folderguide ? nil : (second ? 2 : 1, 2)
         var prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
         if self == .sigmaosfolder {
-          // SigmaOS's import (`LegacyImportFlow.allowReading`): its container's Data folder, here a stand-in with
+          // SigmaOS's import (`SigmaOSImportFlow.allowReading`): its container's Data folder, here a stand-in with
           // SigmaOS's layout under the home folder, so the panel's columns read like a real one (the snapshot host has
           // no SigmaOS; the reset removes it).
           let home = UIScenarios.sigmaOSStandInHome
-          folder = LegacyStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: LegacyStoreLocator.releaseBundleID)
+          folder = SigmaOSStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: SigmaOSStoreLocator.releaseBundleID)
           for sub in ["Library/Application Support/SigmaOS", "Documents/DataStores", "Library/Preferences"] {
             try? FileManager.default.createDirectory(at: folder.appendingPathComponent(sub), withIntermediateDirectories: true)
           }
-          prompt = LegacyImportFlow.folderPrompt
+          prompt = SigmaOSImportFlow.folderPrompt
         }
         Task { @MainActor in _ = await ImportFolderPanel.authorize(folder, prompt: prompt) }
         try? await Task.sleep(for: .milliseconds(1500))
@@ -745,11 +746,11 @@ enum UIScenarios {
         app.isKeyWindow = true  // the toast layer shows only while the window looks key
         switch self {
         case .sigmaosimporting:
-          // Step 2: the data import running (`LegacyImportFlow.importCopy`), before any result.
-          app.toasts.post(Toast(id: "legacy.import", title: "Importing from SigmaOS…", text: "",
+          // Step 2: the data import running (`SigmaOSImportFlow.importCopy`), before any result.
+          app.toasts.post(Toast(id: "sigmaos.import", title: "Importing from SigmaOS…", text: "",
                                 icon: "square.and.arrow.down", iconColorRole: .accent, sticky: true))
         case .sigmaosimported:
-          // Step 3a: the data import done — its counts (`LegacyImportFlow`, the "Imported from SigmaOS" toast).
+          // Step 3a: the data import done — its counts (`SigmaOSImportFlow`, the "Imported from SigmaOS" toast).
           app.toasts.post(Toast(id: "ui.toast.sigmaos.data", title: "Imported from SigmaOS",
                                 text: "9 workspaces, 142 pages, 870 history items and 58 signed-in sites.",
                                 icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))

@@ -198,7 +198,7 @@ public struct LiveSyncApplier {
       for (key, f) in upserts(LiveSyncRecords.workspace) {
         // Agents is this Mac's, the tour's Playground each Mac's, and External links is merged into Junk drawer: a
         // record under one of their ids (another build's mistake) makes and changes nothing.
-        guard let id = UUID(uuidString: key.id), id != Workspace.legacyExternalLinksID, id != Workspace.agentsWorkspaceId,
+        guard let id = UUID(uuidString: key.id), id != Workspace.externalLinksID, id != Workspace.agentsWorkspaceId,
               id != Workspace.playgroundWorkspaceID else {
           fail(key); continue
         }
@@ -287,7 +287,7 @@ public struct LiveSyncApplier {
         // A folder of a workspace kept here (Agents' too) stays where it is, whatever workspace the record names.
         if isKept(existing?.workspace) { fail(key); continue }
         // One naming External links (merged into Junk drawer) changes nothing, not even where it is now.
-        if f["workspace"]?.uuid == Workspace.legacyExternalLinksID { fail(key); continue }
+        if f["workspace"]?.uuid == Workspace.externalLinksID { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
         let folder = existing ?? PageFolder(id: id)
         if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
@@ -382,7 +382,7 @@ public struct LiveSyncApplier {
         if isKept(tab?.workspace) { fail(key); continue }
         // A page record naming External links (a workspace each Mac kept for itself, merged into Junk drawer) changes
         // nothing, not even a page of that id here: a moved page's record says Junk drawer.
-        if f["workspace"]?.uuid == Workspace.legacyExternalLinksID { fail(key); continue }
+        if f["workspace"]?.uuid == Workspace.externalLinksID { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
               !isKept(ws) else { fail(key); continue }
         if tab == nil {

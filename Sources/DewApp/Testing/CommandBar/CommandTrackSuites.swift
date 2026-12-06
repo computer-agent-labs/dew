@@ -2005,7 +2005,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let helper = FixtureChromeHome.extensionID, gone = String(repeating: "d", count: 32)
         // SigmaOS's container in a fixture home: its store (read as below: the reader has its own tests) and its extensions.
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("SigmaOSExtensions-\(UUID().uuidString)", isDirectory: true)
-        let data = home.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+        let data = home.appendingPathComponent("Library/Containers/\(SigmaOSStoreLocator.releaseBundleID)/Data")
         let storeFolder = data.appendingPathComponent("Library/Application Support/SigmaOS")
         try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
         try Data().write(to: storeFolder.appendingPathComponent("Model.sqlite"))
@@ -2016,9 +2016,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
             .write(to: folder.appendingPathComponent("manifest.json"))
         }
         let work = UUID()
-        let snapshot = LegacySnapshot(sourceStoreUUID: "E2E-SIGMAOS-EXTENSIONS", currentWorkspaceID: work, workspaces: [
-          LegacyWorkspace(id: work, title: "Dew E2E SigmaOS Work", icon: "💼", pinnedExtensionIDs: [probe.id],
-                          activeExtensionIDs: [probe.id, helper, gone], tabs: [LegacyTab(id: UUID(), url: "https://example.com/", title: "Page")]),
+        let snapshot = SigmaOSSnapshot(sourceStoreUUID: "E2E-SIGMAOS-EXTENSIONS", currentWorkspaceID: work, workspaces: [
+          SigmaOSWorkspace(id: work, title: "Dew E2E SigmaOS Work", icon: "💼", pinnedExtensionIDs: [probe.id],
+                           activeExtensionIDs: [probe.id, helper, gone], tabs: [SigmaOSTab(id: UUID(), url: "https://example.com/", title: "Page")]),
         ])
         let saved = (importer.locator, importer.readSigmaOS, importer.offersSigmaOS)
         let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)

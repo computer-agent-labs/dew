@@ -797,7 +797,7 @@ public final class ExtensionsModel {
     }
   }
 
-  /// A SigmaOS import's extension places (`LegacyImportService.Summary.extensions`), added to this Mac's: the workspaces
+  /// A SigmaOS import's extension places (`SigmaOSImportService.Summary.extensions`), added to this Mac's: the workspaces
   /// SigmaOS's became get SigmaOS's places, and nothing here is turned off, unpinned or moved.
   /// - Extensions installed here, as every list here holds (`reloadInstalled` drops the others); before Chrome's first
   ///   listing, any (that listing drops the ones not installed). `awaiting`: the ones the import is installing
@@ -811,7 +811,7 @@ public final class ExtensionsModel {
   ///   pinned there already stays where it is.
   /// Returns whether anything changed now.
   @discardableResult
-  public func takeSigmaOSPlaces(_ places: LegacyExtensionPlaces, awaiting: Set<String> = []) -> Bool {
+  public func takeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces, awaiting: Set<String> = []) -> Bool {
     let waiting = Set(awaiting.filter { info($0) == nil })
     if !waiting.isEmpty { awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.merging(places.filtered(waiting)) }
     guard mergeSigmaOSPlaces(places.filtered(waiting, keep: false)) else { return false }
@@ -820,7 +820,7 @@ public final class ExtensionsModel {
   }
 
   /// A SigmaOS import's places waiting for their extensions' installs (`takeSigmaOSPlaces`): this run's only.
-  @ObservationIgnored private var awaitedSigmaOSPlaces = LegacyExtensionPlaces()
+  @ObservationIgnored private var awaitedSigmaOSPlaces = SigmaOSExtensionPlaces()
   /// How many awaited extensions came in and were placed (the app follows with Chrome's enable state).
   @ObservationIgnored public private(set) var sigmaOSArrivals = 0
 
@@ -844,7 +844,7 @@ public final class ExtensionsModel {
 
   /// `takeSigmaOSPlaces`' merge, unsaved; whether anything changed.
   @discardableResult
-  private func mergeSigmaOSPlaces(_ places: LegacyExtensionPlaces) -> Bool {
+  private func mergeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces) -> Bool {
     let listed = isInstalledListCurrent
     func here(_ id: String) -> Bool { !listed || info(id) != nil }
     let before = settings

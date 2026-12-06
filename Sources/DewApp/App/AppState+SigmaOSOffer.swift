@@ -56,11 +56,11 @@ extension AppState {
 
   /// This profile has SigmaOS's local data: an earlier import recorded its store.
   var hasImportedSigmaOSData: Bool {
-    (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyImportMarker) }) != nil
+    (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSImportMarker) }) != nil
   }
 
-  /// That import read SigmaOS's login stores too (`LegacyImportFlow.importCookies`).
+  /// That import read SigmaOS's login stores too (`SigmaOSImportFlow.importCookies`).
   var hasImportedSigmaOSLogins: Bool {
-    (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyLoginsMarker) }) != nil
+    (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSLoginsMarker) }) != nil
   }
 }

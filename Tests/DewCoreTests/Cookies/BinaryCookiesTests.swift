@@ -9,11 +9,11 @@ enum WebKitCookieFixtures {
   }
 
   /// A store laid out as SigmaOS's (a cookie file of its own, no partitioned cookies).
-  static var legacyStore: Data { get throws { try Data(contentsOf: url("webkit-macos27-legacy-store.binarycookies")) } }
+  static var sigmaOSStore: Data { get throws { try Data(contentsOf: url("webkit-macos27-sigmaos-store.binarycookies")) } }
   /// `WKWebsiteDataStore(forIdentifier:)` store (has a partitioned cookie).
   static var identifierStore: Data { get throws { try Data(contentsOf: url("webkit-macos27-identifier-store.binarycookies")) } }
   /// When the SigmaOS-style fixture was written (all its cookies were created then, except `api-created`).
-  static let legacyWrittenAt = Date(timeIntervalSinceReferenceDate: 812_282_169)
+  static let sigmaOSWrittenAt = Date(timeIntervalSinceReferenceDate: 812_282_169)
   static let identifierWrittenAt = Date(timeIntervalSinceReferenceDate: 812_283_064)
 }
 
@@ -25,10 +25,10 @@ final class BinaryCookiesTests: XCTestCase {
   // MARK: WebKit → model (files written by WebKit on macOS 27)
 
   func testReadsWhatWebKitWroteForASigmaOSStore() throws {
-    let cookies = try BinaryCookiesReader().parse(WebKitCookieFixtures.legacyStore)
+    let cookies = try BinaryCookiesReader().parse(WebKitCookieFixtures.sigmaOSStore)
     XCTAssertEqual(cookies.count, 26, "session cookies are not persisted; the expired and the port-list cookie were refused")
     let c = byName(cookies)
-    let created = WebKitCookieFixtures.legacyWrittenAt
+    let created = WebKitCookieFixtures.sigmaOSWrittenAt
 
     let ip = try XCTUnwrap(c["127.0.0.1|api-ip"])
     XCTAssertTrue(ip.isHostOnly)
@@ -82,7 +82,7 @@ final class BinaryCookiesTests: XCTestCase {
   // MARK: model → WebKit
 
   func testWriterFlagsMatchWhatWebKitWrites() throws {
-    for data in [try WebKitCookieFixtures.legacyStore, try WebKitCookieFixtures.identifierStore] {
+    for data in [try WebKitCookieFixtures.sigmaOSStore, try WebKitCookieFixtures.identifierStore] {
       for cookie in try BinaryCookiesReader().parse(data) {
         // Bit 6 (set by JavaScript) is not part of the model.
         XCTAssertEqual(BinaryCookiesWriter.flags(for: cookie), cookie.rawFlags & ~0x40, "\(cookie.name)")
@@ -91,7 +91,7 @@ final class BinaryCookiesTests: XCTestCase {
   }
 
   func testWebKitStoreSurvivesRewrite() throws {
-    for data in [try WebKitCookieFixtures.legacyStore, try WebKitCookieFixtures.identifierStore] {
+    for data in [try WebKitCookieFixtures.sigmaOSStore, try WebKitCookieFixtures.identifierStore] {
       let original = try BinaryCookiesReader().parse(data)
       let output = BinaryCookiesWriter().encode(original)
       XCTAssertEqual(output.written, original.count)
@@ -169,7 +169,7 @@ final class BinaryCookiesTests: XCTestCase {
 
   func testAttributesPlistMatchesCFNetworkBytes() throws {
     // The plists CFNetwork appended to records of the fixtures: {AccessTime} and {StoragePartition, AccessTime}.
-    for data in [try WebKitCookieFixtures.legacyStore, try WebKitCookieFixtures.identifierStore] {
+    for data in [try WebKitCookieFixtures.sigmaOSStore, try WebKitCookieFixtures.identifierStore] {
       for cookie in try BinaryCookiesReader().parse(data) {
         let access = try XCTUnwrap(cookie.lastAccessDate, cookie.name)
         let ours = BinaryCookiesBytes.attributesPlist(partition: cookie.partitionKey, accessTime: access.timeIntervalSinceReferenceDate)

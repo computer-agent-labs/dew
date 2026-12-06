@@ -1622,27 +1622,27 @@ extension DewAccountSuites {
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       // SigmaOS's container in the fixture home, kept from Dew as macOS keeps another app's: there, but not listable.
-      let data = importer.locator.homeDirectory.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+      let data = importer.locator.homeDirectory.appendingPathComponent("Library/Containers/\(SigmaOSStoreLocator.releaseBundleID)/Data")
       let folder = data.appendingPathComponent("Library/Application Support/SigmaOS")
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try Data().write(to: folder.appendingPathComponent("Model.sqlite"))
       try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: data.path)
       // Its store as read (the reader has its own tests): two workspaces, a pinned page, a Side Page, a tag, history.
       let work = UUID(), home = UUID(), tag = UUID()
-      let snapshot = LegacySnapshot(sourceStoreUUID: "E2E-SIGMAOS", currentWorkspaceID: work, workspaces: [
-        LegacyWorkspace(id: work, title: "Dew E2E Work", icon: "💼", tabs: [
-          LegacyTab(id: UUID(), url: "https://example.com/pinned", title: "Pinned", pinned: true, pinnedURL: "https://example.com/pinned"),
-          LegacyTab(id: UUID(), url: "https://example.com/page", title: "Page"),
+      let snapshot = SigmaOSSnapshot(sourceStoreUUID: "E2E-SIGMAOS", currentWorkspaceID: work, workspaces: [
+        SigmaOSWorkspace(id: work, title: "Dew E2E Work", icon: "💼", tabs: [
+          SigmaOSTab(id: UUID(), url: "https://example.com/pinned", title: "Pinned", pinned: true, pinnedURL: "https://example.com/pinned"),
+          SigmaOSTab(id: UUID(), url: "https://example.com/page", title: "Page"),
         ]),
-        LegacyWorkspace(id: home, title: "Dew E2E Home", icon: "🏡", tabs: [
-          LegacyTab(id: UUID(), url: "https://example.org/", title: "Main"),
-          LegacyTab(id: UUID(), url: "https://example.org/side", title: "Side", displayInSideView: true, list: .side),
+        SigmaOSWorkspace(id: home, title: "Dew E2E Home", icon: "🏡", tabs: [
+          SigmaOSTab(id: UUID(), url: "https://example.org/", title: "Main"),
+          SigmaOSTab(id: UUID(), url: "https://example.org/side", title: "Side", displayInSideView: true, list: .side),
         ]),
       ], history: [
-        LegacyHistoryItem(url: "https://example.com/page", visitCount: 1, lastVisitTime: Date(), visits: [LegacyVisit(time: Date(), title: "Page")],
-                          tagIDs: [tag]),
-        LegacyHistoryItem(url: "https://example.org/", visitCount: 1, lastVisitTime: Date(), visits: [LegacyVisit(time: Date(), title: "Main")]),
-      ], tags: [LegacyTag(id: tag, name: "Dew E2E tag", color: "blue")])
+        SigmaOSHistoryItem(url: "https://example.com/page", visitCount: 1, lastVisitTime: Date(), visits: [SigmaOSVisit(time: Date(), title: "Page")],
+                           tagIDs: [tag]),
+        SigmaOSHistoryItem(url: "https://example.org/", visitCount: 1, lastVisitTime: Date(), visits: [SigmaOSVisit(time: Date(), title: "Main")]),
+      ], tags: [SigmaOSTag(id: tag, name: "Dew E2E tag", color: "blue")])
       var asked: [String] = []
       var touchID = 0
       var whileRunning: (rows: [String], waitTitle: String, headsUp: String)?

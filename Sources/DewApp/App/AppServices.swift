@@ -208,6 +208,8 @@ final class AppServices {
     LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database, rows: early?.rows)
+    // The SigmaOS import's marks under the keys earlier builds used: moved to today's (nothing to write on most Macs).
+    try? SigmaOSImportService.moveEarlierMarks(in: database, appState: initialAppState)
     LaunchMarks.mark("services.rowsTidied")
     // A Dew Agent run Dew didn't save on its way out (a crash, a force quit): back from its run journal as a quit would have
     // saved it (`DewAgentRunJournal`). A journal that can't be read never stops a launch.

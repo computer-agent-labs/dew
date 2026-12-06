@@ -106,13 +106,13 @@ public enum SafariImportReader {
   // MARK: Cookies
 
   /// `Cookies.binarycookies` (sandboxed Safari's container first, then `~/Library/Cookies`), parsed with
-  /// `LegacyCookieParser`; expired cookies dropped; SameSite=None on non-Secure cookies downgraded (Chromium rejects it).
-  public static func cookies(files: [URL], now: Date = Date()) throws -> [LegacyCookie] {
+  /// `BinaryCookiesReader`; expired cookies dropped; SameSite=None on non-Secure cookies downgraded (Chromium rejects it).
+  public static func cookies(files: [URL], now: Date = Date()) throws -> [CookieRecord] {
     var lastError: BrowserImportError = .notFound(files.first?.path ?? "Cookies.binarycookies")
     for file in files {
       do {
         let data = try ImportFileAccess.readData(file)
-        let parsed = try LegacyCookieParser().parse(data)
+        let parsed = try BinaryCookiesReader().parse(data)
         return parsed.compactMap { cookie in
           if let expires = cookie.expiresDate, expires <= now { return nil }
           var cookie = cookie

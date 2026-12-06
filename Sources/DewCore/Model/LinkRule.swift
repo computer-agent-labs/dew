@@ -27,7 +27,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
   /// External links' id (an earlier build's rule, saved here or sent by an older Mac) reads as Junk drawer's, where
   /// External links went: the rule opens there, its menu shows Junk drawer, and a save or sync writes
   /// Junk drawer's id, which older builds know too.
-  public var workspaceID: UUID { didSet { if workspaceID == Workspace.legacyExternalLinksID { workspaceID = Self.target(workspaceID) } } }
+  public var workspaceID: UUID { didSet { if workspaceID == Workspace.externalLinksID { workspaceID = Self.target(workspaceID) } } }
   /// Its place in the list (`BrowserLibrary.linkRules`), set by the library.
   public var sortKey: Double = 0
 
@@ -41,7 +41,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
 
   /// Where a rule naming `id` opens: Junk drawer for External links' old id, else `id`.
   public nonisolated static func target(_ id: UUID) -> UUID {
-    id == Workspace.legacyExternalLinksID ? Workspace.quickWorkspaceId : id
+    id == Workspace.externalLinksID ? Workspace.quickWorkspaceId : id
   }
 
   private enum CodingKeys: String, CodingKey { case id, match, text, workspaceID, sortKey }

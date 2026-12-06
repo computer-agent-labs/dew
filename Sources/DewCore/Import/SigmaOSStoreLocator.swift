@@ -1,16 +1,16 @@
 import Foundation
 
-/// Finds old SigmaOS stores and makes private copies of them to read.
+/// Finds SigmaOS's stores and makes private copies of them to read.
 ///
 /// SigmaOS is sandboxed, so its data lives in its container:
 /// `~/Library/Containers/<bundleId>/Data/Library/Application Support/SigmaOS/Model.sqlite`
 /// (+ `-wal`, `-shm`). macOS keeps another team's container from Dew (macOS 27.2: every read fails with
 /// "Operation not permitted", with no prompt); the app then asks for `dataDirectoryToRead()` in the Authorize panel
-/// (`LegacyImportFlow.allowReading`). This type only knows the paths.
+/// (`SigmaOSImportFlow.allowReading`). This type only knows the paths.
 ///
 /// Never open the live store: SigmaOS may be running. Copy it (with its WAL) first and read the
-/// copy with `LegacyStoreReader`.
-public struct LegacyStoreLocator: Sendable {
+/// copy with `SigmaOSStoreReader`.
+public struct SigmaOSStoreLocator: Sendable {
   /// Release build container.
   public static let releaseBundleID = "com.sigmaos.sigmaos.macos"
   /// Debug build container.
@@ -75,7 +75,7 @@ public struct LegacyStoreLocator: Sendable {
 
   /// Apple binarycookies file of the user's default WebKit data store
   /// (`Documents/DataStores/<userId>/WebsiteData/cookies.cookies`). Parse it with
-  /// `BinaryCookiesReader`; `LegacyCookieImportPlan` maps the stores to profiles (docs/cookies.md). Private workspaces
+  /// `BinaryCookiesReader`; `SigmaOSCookieImportPlan` maps the stores to profiles (docs/cookies.md). Private workspaces
   /// have no persisted cookies.
   public static func defaultCookieFileURL(containerDataDirectory: URL, userID: UUID) -> URL {
     dataStoreDirectory(containerDataDirectory: containerDataDirectory, userID: userID)
@@ -101,7 +101,7 @@ public struct LegacyStoreLocator: Sendable {
   /// On failure nothing is left behind. Delete the copy with `removeTemporaryCopy` when done.
   public func copyToTemporaryDirectory(_ storeURL: URL, fileManager: FileManager = .default) throws -> URL {
     let directory = fileManager.temporaryDirectory
-      .appendingPathComponent("SigmaOSLegacyImport-\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("SigmaOSImport-\(UUID().uuidString)", isDirectory: true)
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     let destination = directory.appendingPathComponent(storeURL.lastPathComponent, isDirectory: false)
     do {
@@ -121,7 +121,7 @@ public struct LegacyStoreLocator: Sendable {
   /// Deletes a copy made by `copyToTemporaryDirectory` (its whole temporary directory).
   public func removeTemporaryCopy(_ copiedStoreURL: URL, fileManager: FileManager = .default) throws {
     let directory = copiedStoreURL.deletingLastPathComponent()
-    guard directory.lastPathComponent.hasPrefix("SigmaOSLegacyImport-") else { return }
+    guard directory.lastPathComponent.hasPrefix("SigmaOSImport-") else { return }
     try fileManager.removeItem(at: directory)
   }
 

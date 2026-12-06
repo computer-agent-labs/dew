@@ -49,7 +49,7 @@ final class DewStorageMigrationTests: XCTestCase {
       try workspace(separate, 2, "Brain dump", separateCookies: true)
       try workspace(secret, 3, "Secret", isPrivate: true, separateCookies: true)
       try workspace(old, 4, "Old", archivedAt: created)
-      try workspace(Workspace.legacyExternalLinksID, 5, "Shared with me")
+      try workspace(Workspace.externalLinksID, 5, "Shared with me")
       try tab(homeA, in: home, 0, "https://a.example", folder: folder)
       try tab(homeB, in: home, 1, "https://b.example", folder: folder, divider: divider1)
       try tab(homeB1, in: home, 2, "https://b1.example", parent: homeB, folder: folder, divider: divider1)

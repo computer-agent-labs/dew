@@ -7,7 +7,7 @@ import Foundation
 /// (`setupListedDefaultsKey`). A returning account whose setup skipped that step (finished on another Mac, or skipped
 /// whole) never had it, so it's still offered.
 /// Only for SigmaOS on this Mac: its workspaces, pages, history, site settings and website logins there
-/// (`LegacyImportService`, the cookie import), and in Dew's own build the account's half
+/// (`SigmaOSImportService`, the cookie import), and in Dew's own build the account's half
 /// (`DewCoreExtras.bringOverSigmaOSProfile`).
 @MainActor
 public enum SigmaOSOffer {

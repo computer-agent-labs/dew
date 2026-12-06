@@ -624,7 +624,7 @@ struct BrowserImportFixtureHome {
     return le32(UInt32(body.count)) + body
   }
 
-  /// Minimal `binarycookies` (see `LegacyCookieParserTests`).
+  /// Minimal `binarycookies` (see `SigmaOSCookieParserTests`).
   static func binaryCookies(_ cookies: [(domain: String, name: String, value: String, flags: UInt32, expires: Date)]) -> Data {
     func be32(_ value: UInt32) -> [UInt8] { withUnsafeBytes(of: value.bigEndian, Array.init) }
     func le64(_ value: Double) -> [UInt8] { withUnsafeBytes(of: value.bitPattern.littleEndian, Array.init) }

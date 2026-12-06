@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - SigmaOS snapshot
 //
-// Plain, flat, UUID-keyed value types describing what `LegacyStoreReader` extracted from SigmaOS's
+// Plain, flat, UUID-keyed value types describing what `SigmaOSStoreReader` extracted from SigmaOS's
 // Core Data store. They hold what SigmaOS saved, already normalised by the
 // import's mapping rules, so the importer
 // that writes them into the new GRDB store does not need to know anything about Core Data.
@@ -15,7 +15,7 @@ import Foundation
 // conversion to `URL` is left to the consumer so nothing is lost on odd SigmaOS values.
 
 /// Everything imported from one SigmaOS store, for one `UserData` row (one signed-in account).
-public struct LegacySnapshot: Sendable, Codable, Equatable {
+public struct SigmaOSSnapshot: Sendable, Codable, Equatable {
   /// `NSStoreUUID` of the source store (`Z_METADATA`). Record it with the imported data so a re-run
   /// updates instead of duplicating.
   public var sourceStoreUUID: String?
@@ -25,19 +25,19 @@ public struct LegacySnapshot: Sendable, Codable, Equatable {
   /// `UserData.currentWorkspace`, if it is one of `workspaces`.
   public var currentWorkspaceID: UUID?
   /// Sidebar order: the ordered `UserData.workspaces` first, then archived workspaces
-  /// (`isArchived == true`, most recently archived first).
-  public var workspaces: [LegacyWorkspace]
-  /// Most recently visited first; capped (see `LegacyStoreReader.read`). URLs are unique.
-  public var history: [LegacyHistoryItem]
+  /// (`isArchived == true`, most recently archived first, like SigmaOS's Archived Workspaces sheet).
+  public var workspaces: [SigmaOSWorkspace]
+  /// Most recently visited first; capped (see `SigmaOSStoreReader.read`). URLs are unique.
+  public var history: [SigmaOSHistoryItem]
   /// `UserData.allTags`, in the user's tag order.
-  public var tags: [LegacyTag]
+  public var tags: [SigmaOSTag]
   /// The default preference (`host == nil`) first, then per-host preferences sorted by host.
-  public var pagePreferences: [LegacyPagePreference]
+  public var pagePreferences: [SigmaOSPagePreference]
   /// Chrome Web Store extension IDs pinned in the toolbar globally (`UserData.pinnedExtensionsData`).
   public var globalPinnedExtensionIDs: [String]
   /// Chrome Web Store extension IDs active globally (`UserData.activeExtensionsData`).
   public var globalActiveExtensionIDs: [String]
-  public var stats: LegacyImportStats
+  public var stats: SigmaOSImportStats
   /// Human-readable notes about skipped or repaired parts. Never contain user data (no URLs,
   /// titles or names), only table/column names and counts, so they are safe to log.
   public var warnings: [String]
@@ -46,13 +46,13 @@ public struct LegacySnapshot: Sendable, Codable, Equatable {
     sourceStoreUUID: String? = nil,
     userID: UUID? = nil,
     currentWorkspaceID: UUID? = nil,
-    workspaces: [LegacyWorkspace] = [],
-    history: [LegacyHistoryItem] = [],
-    tags: [LegacyTag] = [],
-    pagePreferences: [LegacyPagePreference] = [],
+    workspaces: [SigmaOSWorkspace] = [],
+    history: [SigmaOSHistoryItem] = [],
+    tags: [SigmaOSTag] = [],
+    pagePreferences: [SigmaOSPagePreference] = [],
     globalPinnedExtensionIDs: [String] = [],
     globalActiveExtensionIDs: [String] = [],
-    stats: LegacyImportStats = LegacyImportStats(),
+    stats: SigmaOSImportStats = SigmaOSImportStats(),
     warnings: [String] = []
   ) {
     self.sourceStoreUUID = sourceStoreUUID
@@ -70,7 +70,7 @@ public struct LegacySnapshot: Sendable, Codable, Equatable {
 }
 
 /// A SigmaOS `Workspace` row with its tabs.
-public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
+public struct SigmaOSWorkspace: Sendable, Codable, Equatable, Identifiable {
   /// Fixed id of the special "Shared with me" workspace (its `Workspace.id`).
   public static let sharedWithMeID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
 
@@ -98,11 +98,11 @@ public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
   public var primaryTabID: UUID?
   /// Active tab of the side pane (`Workspace.secondaryTab`), if it was imported.
   public var secondaryTabID: UUID?
-  /// `id == LegacyWorkspace.sharedWithMeID`.
+  /// `id == SigmaOSWorkspace.sharedWithMeID`.
   public var isSharedWithMe: Bool
   /// `Workspace.tabs` order (the single source of order for all four lists), repaired so every
   /// child sits contiguously after its parent.
-  public var tabs: [LegacyTab]
+  public var tabs: [SigmaOSTab]
 
   public init(
     id: UUID,
@@ -120,7 +120,7 @@ public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
     primaryTabID: UUID? = nil,
     secondaryTabID: UUID? = nil,
     isSharedWithMe: Bool? = nil,
-    tabs: [LegacyTab] = []
+    tabs: [SigmaOSTab] = []
   ) {
     self.id = id
     self.title = title
@@ -145,7 +145,7 @@ public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
 /// `Workspace.tabs` set, with flags on each page.
 /// Precedence when several flags apply: shared, then side, then primary. A snoozed SigmaOS tab is an ordinary page here
 /// (Dew has no snooze): in its list, in its place.
-public enum LegacyTabList: String, Sendable, Codable, CaseIterable {
+public enum SigmaOSTabList: String, Sendable, Codable, CaseIterable {
   /// Not in the side view, not shared.
   case primary
   /// `displayInSideView` (secondary pane).
@@ -155,10 +155,10 @@ public enum LegacyTabList: String, Sendable, Codable, CaseIterable {
 }
 
 /// A SigmaOS `BrowserTab` row.
-public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
+public struct SigmaOSTab: Sendable, Codable, Equatable, Identifiable {
   public var id: UUID
   /// Current URL. History-restore wrappers (`sigmaos-history://…`) are already unwrapped, and SigmaOS's New Page is
-  /// Dew's `dew://newpage` (`LegacyTabMapping`).
+  /// Dew's `dew://newpage` (`SigmaOSTabMapping`).
   public var url: String?
   /// Title from the engine.
   public var title: String?
@@ -174,9 +174,9 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
   /// Subtree collapsed in the sidebar.
   public var collapseChildren: Bool
   /// Parent tab in the same workspace and the same list; depth is at most 1 (a parent never has a
-  /// parent), and the parent always precedes the child in `LegacyWorkspace.tabs`.
+  /// parent), and the parent always precedes the child in `SigmaOSWorkspace.tabs`.
   public var parentID: UUID?
-  public var list: LegacyTabList
+  public var list: SigmaOSTabList
 
   public init(
     id: UUID,
@@ -190,7 +190,7 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     pinnedURL: String? = nil,
     collapseChildren: Bool = false,
     parentID: UUID? = nil,
-    list: LegacyTabList = .primary
+    list: SigmaOSTabList = .primary
   ) {
     self.id = id
     self.url = url
@@ -215,7 +215,7 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
 }
 
 /// A SigmaOS `HistoryItem` (one per URL) with its visits.
-public struct LegacyHistoryItem: Sendable, Codable, Equatable {
+public struct SigmaOSHistoryItem: Sendable, Codable, Equatable {
   public var id: UUID?
   public var url: String
   /// Title carried over from a tagged tab.
@@ -228,7 +228,7 @@ public struct LegacyHistoryItem: Sendable, Codable, Equatable {
   public var visitCount: Int
   public var lastVisitTime: Date?
   /// Chronological (oldest first); the most recent visits when capped.
-  public var visits: [LegacyVisit]
+  public var visits: [SigmaOSVisit]
   /// Tags attach to URLs, not tabs. In the item's tag order.
   public var tagIDs: [UUID]
 
@@ -240,7 +240,7 @@ public struct LegacyHistoryItem: Sendable, Codable, Equatable {
     visitCountScore: Double = 0,
     visitCount: Int = 0,
     lastVisitTime: Date? = nil,
-    visits: [LegacyVisit] = [],
+    visits: [SigmaOSVisit] = [],
     tagIDs: [UUID] = []
   ) {
     self.id = id
@@ -256,7 +256,7 @@ public struct LegacyHistoryItem: Sendable, Codable, Equatable {
 }
 
 /// A SigmaOS `HistoryVisit`.
-public struct LegacyVisit: Sendable, Codable, Equatable {
+public struct SigmaOSVisit: Sendable, Codable, Equatable {
   public var time: Date?
   /// Page title at visit time (history search matched on it).
   public var title: String?
@@ -271,7 +271,7 @@ public struct LegacyVisit: Sendable, Codable, Equatable {
 }
 
 /// A SigmaOS `Tag`.
-public struct LegacyTag: Sendable, Codable, Equatable, Identifiable {
+public struct SigmaOSTag: Sendable, Codable, Equatable, Identifiable {
   public var id: UUID
   public var name: String?
   /// One of `red, orange, yellow, green, teal, blue, purple, pink, quick`.
@@ -286,7 +286,7 @@ public struct LegacyTag: Sendable, Codable, Equatable, Identifiable {
 
 /// A SigmaOS `PagePreference` (per-host site settings) with the `-1` "inherit"
 /// sentinels translated to `nil` and the inverted pop-out encoding undone.
-public struct LegacyPagePreference: Sendable, Codable, Equatable {
+public struct SigmaOSPagePreference: Sendable, Codable, Equatable {
   /// Permission values as SigmaOS saved them.
   public enum Permission {
     public static let deny = 0
@@ -355,7 +355,7 @@ public struct LegacyPagePreference: Sendable, Codable, Equatable {
 }
 
 /// Counts describing what the reader did. Safe to log (no user data).
-public struct LegacyImportStats: Sendable, Codable, Equatable {
+public struct SigmaOSImportStats: Sendable, Codable, Equatable {
   /// `ZUSERDATA` rows in the store (one is imported).
   public var userDataRows = 0
   /// Regular (non-archived) workspaces imported.

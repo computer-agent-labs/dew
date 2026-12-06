@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-final class LegacyCookieParserTests: XCTestCase {
+final class SigmaOSCookieParserTests: XCTestCase {
   private struct RawCookie {
     var domain: String
     var name: String
@@ -49,7 +49,7 @@ final class LegacyCookieParserTests: XCTestCase {
     return Data(bytes)
   }
 
-  /// Flag words observed in files written by `HTTPCookieStorage` (see `LegacyCookieParser` docs).
+  /// Flag words observed in files written by `HTTPCookieStorage` (see `BinaryCookiesReader` docs).
   func testFlagsSameSiteAndDates() throws {
     let data = file([
       page([
@@ -64,7 +64,7 @@ final class LegacyCookieParserTests: XCTestCase {
         record(RawCookie(domain: ".example.test", name: "session", flags: 0x4210, expires: nil)),
       ]),
     ])
-    let cookies = try LegacyCookieParser().parse(data)
+    let cookies = try BinaryCookiesReader().parse(data)
     XCTAssertEqual(cookies.map(\.name), ["plain", "secure", "httponly", "lax", "strict", "none", "session"])
     XCTAssertEqual(cookies.map(\.isSecure), [false, true, false, false, true, true, false])
     XCTAssertEqual(cookies.map(\.isHTTPOnly), [false, false, true, false, true, true, false])
@@ -88,21 +88,21 @@ final class LegacyCookieParserTests: XCTestCase {
   }
 
   func testMalformedInputIsRejectedOrSkipped() throws {
-    XCTAssertThrowsError(try LegacyCookieParser().parse(Data("nope".utf8))) { error in
-      XCTAssertEqual(error as? LegacyCookieParserError, .invalidFormat)
+    XCTAssertThrowsError(try BinaryCookiesReader().parse(Data("nope".utf8))) { error in
+      XCTAssertEqual(error as? BinaryCookiesError, .invalidFormat)
     }
-    XCTAssertThrowsError(try LegacyCookieParser().parse(Data("cook".utf8) + Data([0, 0, 0, 9])))
+    XCTAssertThrowsError(try BinaryCookiesReader().parse(Data("cook".utf8) + Data([0, 0, 0, 9])))
 
     // A record whose string offsets point outside it is skipped; the good one survives.
     var broken = record(RawCookie(domain: ".bad.test", name: "bad", flags: 0))
     broken.replaceSubrange(16..<20, with: le32(10_000))
     let good = record(RawCookie(domain: ".good.test", name: "good", flags: 0x4210))
-    let cookies = try LegacyCookieParser().parse(file([page([broken, good])]))
+    let cookies = try BinaryCookiesReader().parse(file([page([broken, good])]))
     XCTAssertEqual(cookies.map(\.name), ["good"])
 
     // A truncated file keeps the pages that fit.
     var truncated = file([page([good]), page([good])])
     truncated.removeLast(20)
-    XCTAssertEqual(try LegacyCookieParser().parse(truncated).count, 1)
+    XCTAssertEqual(try BinaryCookiesReader().parse(truncated).count, 1)
   }
 }

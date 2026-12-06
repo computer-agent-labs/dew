@@ -83,7 +83,7 @@ final class QuickMigrationTests: XCTestCase {
     quick.primaryTab = quickMain
     quick.secondaryTab = quickSide
 
-    let legacy = Workspace(id: Workspace.legacyExternalLinksID, title: "External links")
+    let legacy = Workspace(id: Workspace.externalLinksID, title: "External links")
     legacy.isPrivate = isPrivate
     if archived {
       library.addToArchivedWorkspaces(legacy)
@@ -146,7 +146,7 @@ final class QuickMigrationTests: XCTestCase {
 
       XCTAssertTrue(SessionStore(database: database, library: first).flushSynchronously(), example.name)
       let removed = try database.writer.read { db in
-        try WorkspaceRecord.fetchOne(db, key: Workspace.legacyExternalLinksID.uuidString) == nil
+        try WorkspaceRecord.fetchOne(db, key: Workspace.externalLinksID.uuidString) == nil
       }
       XCTAssertTrue(removed, example.name)
       let second = try SessionStore.loadLibrary(from: database)
@@ -190,26 +190,26 @@ final class QuickMigrationTests: XCTestCase {
 
   /// SigmaOS's quick workspaces brought in by the import: ordinary workspaces, but the unused "+" no site names.
   func testImportedQuickWorkspacesAreOrdinaryButAnUnusedPlusIsSkipped() throws {
-    func workspace(_ title: String, autoClosing: Bool, private isPrivate: Bool = false, url: String) -> LegacyWorkspace {
-      LegacyWorkspace(id: UUID(), title: title, icon: "⚡️", iconURL: nil, isPrivate: isPrivate, separateCookies: false,
-                      autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
-                      pinnedExtensionIDs: [], activeExtensionIDs: [], primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false,
-                      tabs: [LegacyTab(id: UUID(), url: url, title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: false,
-                                       isShared: false, pinned: false, pinnedURL: nil, collapseChildren: false,
-                                       parentID: nil, list: .primary)])
+    func workspace(_ title: String, autoClosing: Bool, private isPrivate: Bool = false, url: String) -> SigmaOSWorkspace {
+      SigmaOSWorkspace(id: UUID(), title: title, icon: "⚡️", iconURL: nil, isPrivate: isPrivate, separateCookies: false,
+                       autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
+                       pinnedExtensionIDs: [], activeExtensionIDs: [], primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false,
+                       tabs: [SigmaOSTab(id: UUID(), url: url, title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: false,
+                                         isShared: false, pinned: false, pinnedURL: nil, collapseChildren: false,
+                                         parentID: nil, list: .primary)])
     }
     let used = workspace("Rebel Rhythm", autoClosing: true, url: "https://lisbon.example")
     let unused = workspace("Ninja Notes", autoClosing: true, url: BrowserTab.newPageURLPrefix)
     let named = workspace("Figma Fiesta", autoClosing: true, url: BrowserTab.newPageURLPrefix)
     let secret = workspace("Quiet Quokka", autoClosing: true, private: true, url: "https://secret.example")
-    var snapshot = LegacySnapshot(sourceStoreUUID: "STORE-QUICK", userID: nil, currentWorkspaceID: used.id,
-                                  workspaces: [used, unused, named, secret], history: [], tags: [], pagePreferences: [],
-                                  globalPinnedExtensionIDs: [], globalActiveExtensionIDs: [], stats: LegacyImportStats(), warnings: [])
-    snapshot.pagePreferences = [LegacyPagePreference(id: nil, host: "figma.com", camera: nil, microphone: nil, location: nil,
-                                                     notifications: nil, autoplay: nil, adBlocker: nil, popOutsEnabled: false,
-                                                     zoomFactor: nil, userAgent: nil, openIn: named.id.uuidString)]
+    var snapshot = SigmaOSSnapshot(sourceStoreUUID: "STORE-QUICK", userID: nil, currentWorkspaceID: used.id,
+                                   workspaces: [used, unused, named, secret], history: [], tags: [], pagePreferences: [],
+                                   globalPinnedExtensionIDs: [], globalActiveExtensionIDs: [], stats: SigmaOSImportStats(), warnings: [])
+    snapshot.pagePreferences = [SigmaOSPagePreference(id: nil, host: "figma.com", camera: nil, microphone: nil, location: nil,
+                                                      notifications: nil, autoplay: nil, adBlocker: nil, popOutsEnabled: false,
+                                                      zoomFactor: nil, userAgent: nil, openIn: named.id.uuidString)]
     let library = BrowserLibrary()
-    _ = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(snapshot)
+    _ = try SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(snapshot)
     XCTAssertEqual(library.workspace(withID: used.id)?.closesWhenEmpty, false, "used: an ordinary workspace")
     XCTAssertNil(library.workspace(withID: unused.id), "the unused \"+\" isn't brought in")
     XCTAssertEqual(library.workspace(withID: named.id)?.closesWhenEmpty, false, "a site opens in it: kept")

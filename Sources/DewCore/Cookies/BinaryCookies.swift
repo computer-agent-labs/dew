@@ -269,7 +269,3 @@ enum BinaryCookiesBytes {
   static func be32(_ value: UInt32) -> [UInt8] { withUnsafeBytes(of: value.bigEndian, Array.init) }
   static func le64(_ value: Double) -> [UInt8] { withUnsafeBytes(of: value.bitPattern.littleEndian, Array.init) }
 }
-
-/// Original names (the SigmaOS and Safari importers).
-public typealias LegacyCookieParser = BinaryCookiesReader
-public typealias LegacyCookieParserError = BinaryCookiesError

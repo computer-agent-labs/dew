@@ -272,14 +272,14 @@ public enum ChromiumImportReader {
   /// Reads and decrypts the cookie store: the `Network/Cookies` location, the Chrome 130+ domain-hash prefix for every
   /// browser, session cookies kept as session cookies (not arriving expired), and HttpOnly / SameSite / host-only
   /// preserved.
-  public static func cookies(profile: URL, decryptor: ChromiumCookieDecryptor, now: Date = Date()) throws -> (cookies: [LegacyCookie], undecryptable: Int) {
+  public static func cookies(profile: URL, decryptor: ChromiumCookieDecryptor, now: Date = Date()) throws -> (cookies: [CookieRecord], undecryptable: Int) {
     try cookies(profile: profile, makeDecryptor: { decryptor }, now: now)
   }
 
   /// `makeDecryptor` is called once, at the first encrypted value (it asks the Keychain): a store without any
   /// encrypted value never brings the prompt up.
   public static func cookies(profile: URL, makeDecryptor: () throws -> ChromiumCookieDecryptor,
-                             now: Date = Date()) throws -> (cookies: [LegacyCookie], undecryptable: Int) {
+                             now: Date = Date()) throws -> (cookies: [CookieRecord], undecryptable: Int) {
     try ImportFileAccess.withDatabaseCopy(of: BrowserImportLocator.chromiumCookieDatabase(in: profile)) { db in
       var version: Int?
       if try db.tableExists("meta") {
@@ -298,7 +298,7 @@ public enum ChromiumImportReader {
                \(secure) AS secure, \(httpOnly) AS httponly, \(persistent) AS persistent, \(sameSite) AS samesite
         FROM cookies
         """)
-      var cookies: [LegacyCookie] = []
+      var cookies: [CookieRecord] = []
       var undecryptable = 0
       while let row = try rows.next() {
         let host: String = row["host_key"] ?? ""
@@ -318,14 +318,14 @@ public enum ChromiumImportReader {
           value = decrypted
         }
         let isSecure = (row["secure"] as Int64? ?? 0) != 0
-        let sameSitePolicy: LegacyCookie.SameSite
+        let sameSitePolicy: CookieRecord.SameSite
         switch row["samesite"] as Int64? ?? -1 {
         case 0: sameSitePolicy = isSecure ? .none : .unspecified // Chromium rejects SameSite=None without Secure
         case 1: sameSitePolicy = .lax
         case 2: sameSitePolicy = .strict
         default: sameSitePolicy = .unspecified
         }
-        cookies.append(LegacyCookie(domain: host, name: name, path: row["path"] ?? "/", value: value, isSecure: isSecure,
+        cookies.append(CookieRecord(domain: host, name: name, path: row["path"] ?? "/", value: value, isSecure: isSecure,
                                     isHTTPOnly: (row["httponly"] as Int64? ?? 0) != 0, sameSite: sameSitePolicy,
                                     expiresDate: expires, creationDate: date(chromeTime: row["creation"] ?? 0)))
       }

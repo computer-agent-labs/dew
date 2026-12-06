@@ -3,20 +3,20 @@ import Foundation
 import GRDB
 
 /// Errors that stop a SigmaOS import entirely. Anything less (a missing table or column, an
-/// undecodable blob) is reported through `LegacySnapshot.warnings` instead.
-public enum LegacyStoreReaderError: Error, Equatable, Sendable {
+/// undecodable blob) is reported through `SigmaOSSnapshot.warnings` instead.
+public enum SigmaOSStoreReaderError: Error, Equatable, Sendable {
   /// No file at the given URL.
   case storeNotFound
   /// SQLite could not open or read the file (message from SQLite, no user data).
   case cannotOpen(String)
   /// A readable SQLite file without any of the SigmaOS Core Data tables.
-  case notALegacyStore
+  case notASigmaOSStore
 }
 
-/// Reads an old SigmaOS Core Data store with raw SQLite and maps it into a `LegacySnapshot`.
+/// Reads SigmaOS's Core Data store with raw SQLite and maps it into a `SigmaOSSnapshot`.
 ///
 /// - Important: Only ever point this at a **copy** of the store (see
-///   `LegacyStoreLocator.copyToTemporaryDirectory`), with its `-wal`/`-shm` next to it. The
+///   `SigmaOSStoreLocator.copyToTemporaryDirectory`), with its `-wal`/`-shm` next to it. The
 ///   database is opened read-only; SigmaOS may still be running on the original.
 ///
 /// Physical layout it relies on: one `Z<ENTITY>` table per entity, `Z_PK` primary
@@ -27,7 +27,7 @@ public enum LegacyStoreReaderError: Error, Equatable, Sendable {
 /// attributes inline blobs (JSON for extension-ID lists). Every optional column is discovered with
 /// `PRAGMA table_info` first, so stores from older SigmaOS versions (without e.g. `ZREPORTDATA`,
 /// `ZAUTOCLOSING`, `ZCOLLAPSECHILDREN`) read fine.
-public struct LegacyStoreReader: Sendable {
+public struct SigmaOSStoreReader: Sendable {
   public let storeURL: URL
 
   public init(storeURL: URL) {
@@ -47,32 +47,32 @@ public struct LegacyStoreReader: Sendable {
     maxHistoryItems: Int = 20_000,
     maxVisitsPerItem: Int = 100,
     preferredUserID: UUID? = nil
-  ) throws -> LegacySnapshot {
-    guard FileManager.default.fileExists(atPath: storeURL.path) else { throw LegacyStoreReaderError.storeNotFound }
+  ) throws -> SigmaOSSnapshot {
+    guard FileManager.default.fileExists(atPath: storeURL.path) else { throw SigmaOSStoreReaderError.storeNotFound }
     var configuration = Configuration()
     configuration.readonly = true
-    configuration.label = "LegacyStoreReader"
+    configuration.label = "SigmaOSStoreReader"
     let queue: DatabaseQueue
     do {
       queue = try DatabaseQueue(path: storeURL.path, configuration: configuration)
     } catch {
-      throw LegacyStoreReaderError.cannotOpen(Self.describe(error))
+      throw SigmaOSStoreReaderError.cannotOpen(Self.describe(error))
     }
     defer { try? queue.close() }
-    let options = LegacyExtraction.Options(
+    let options = SigmaOSExtraction.Options(
       maxHistoryItems: max(0, maxHistoryItems),
       maxVisitsPerItem: max(0, maxVisitsPerItem),
       preferredUserID: preferredUserID
     )
     do {
       return try queue.read { db in
-        var extraction = try LegacyExtraction(db: db, options: options)
+        var extraction = try SigmaOSExtraction(db: db, options: options)
         return extraction.run()
       }
-    } catch let error as LegacyStoreReaderError {
+    } catch let error as SigmaOSStoreReaderError {
       throw error
     } catch {
-      throw LegacyStoreReaderError.cannotOpen(Self.describe(error))
+      throw SigmaOSStoreReaderError.cannotOpen(Self.describe(error))
     }
   }
 
@@ -89,7 +89,7 @@ public struct LegacyStoreReader: Sendable {
 /// One read pass over an open SigmaOS database. Every part (workspaces, tabs, history, tags,
 /// preferences) is read independently; a failure in one part becomes a warning and the others still
 /// run.
-struct LegacyExtraction {
+struct SigmaOSExtraction {
   struct Options: Sendable {
     var maxHistoryItems: Int
     var maxVisitsPerItem: Int
@@ -137,7 +137,7 @@ struct LegacyExtraction {
   /// Upper-cased table name → upper-cased column names.
   private let schema: [String: Set<String>]
   private var warnings: [String] = []
-  private var stats = LegacyImportStats()
+  private var stats = SigmaOSImportStats()
   private var storeUUID: String?
   private var entityNumbers: [String: Int] = [:]
   private var usedIDs: Set<UUID> = []
@@ -153,16 +153,16 @@ struct LegacyExtraction {
       schema[table.uppercased()] = Set(columns)
     }
     guard ["ZWORKSPACE", "ZTAB", "ZHISTORYITEM", "ZUSERDATA"].contains(where: { schema[$0] != nil }) else {
-      throw LegacyStoreReaderError.notALegacyStore
+      throw SigmaOSStoreReaderError.notASigmaOSStore
     }
     self.schema = schema
   }
 
-  mutating func run() -> LegacySnapshot {
+  mutating func run() -> SigmaOSSnapshot {
     readMetadata()
     let workspaceRows = attempt("workspaces") { try $0.fetchWorkspaceRows() } ?? []
     let user = attempt("user data") { try $0.selectUser(workspaceRows: workspaceRows) } ?? nil
-    var snapshot = LegacySnapshot(sourceStoreUUID: storeUUID, userID: user?.userID)
+    var snapshot = SigmaOSSnapshot(sourceStoreUUID: storeUUID, userID: user?.userID)
     if let user {
       snapshot.globalPinnedExtensionIDs = decodeExtensionIDs(user.pinnedExtensions, what: "ZUSERDATA.ZPINNEDEXTENSIONSDATA")
       snapshot.globalActiveExtensionIDs = decodeExtensionIDs(user.activeExtensions, what: "ZUSERDATA.ZACTIVEEXTENSIONSDATA")
@@ -306,7 +306,7 @@ struct LegacyExtraction {
   /// Workspaces: the ordered `UserData.workspaces` (`Z_FOK_USERDATA`), then
   /// `UserData.archivedWorkspaces` (unordered in the model; sorted most recently archived first).
   /// Workspaces in neither relationship are dropped: SigmaOS didn't show them.
-  private mutating func buildWorkspaces(rows: [WorkspaceRow], user: UserRow?) -> ([LegacyWorkspace], UUID?) {
+  private mutating func buildWorkspaces(rows: [WorkspaceRow], user: UserRow?) -> ([SigmaOSWorkspace], UUID?) {
     guard has("ZWORKSPACE") else {
       warn("Table ZWORKSPACE missing; no workspaces imported")
       return ([], nil)
@@ -339,12 +339,12 @@ struct LegacyExtraction {
 
     let rawTabsByWorkspace = attempt("tabs") { try $0.fetchRawTabs(workspacePKs: Set(included.map(\.0.pk))) } ?? [:]
 
-    var workspaces: [LegacyWorkspace] = []
+    var workspaces: [SigmaOSWorkspace] = []
     var idByPK: [Int64: UUID] = [:]
     for (row, archivedFlag) in included {
       let id = resolveID(row.id, entity: "Workspace", pk: row.pk)
       idByPK[row.pk] = id
-      let mapping = LegacyTabMapping.map(rawTabsByWorkspace[row.pk]?.tabs ?? [])
+      let mapping = SigmaOSTabMapping.map(rawTabsByWorkspace[row.pk]?.tabs ?? [])
       stats.tabs += mapping.tabs.count
       stats.skippedFreshNewPages += mapping.skippedFreshNewPages
       stats.skippedUnresolvableTabs += mapping.skippedUnresolvable
@@ -359,7 +359,7 @@ struct LegacyExtraction {
         ((pk.flatMap { mapping.tabsByPK[$0] }) ?? (fallback.flatMap { mapping.tabsByPK[$0] }))?.id
       }
       let tabs = rawTabsByWorkspace[row.pk]
-      workspaces.append(LegacyWorkspace(
+      workspaces.append(SigmaOSWorkspace(
         id: id,
         title: row.title,
         icon: row.icon,
@@ -388,7 +388,7 @@ struct LegacyExtraction {
   }
 
   private struct WorkspaceTabs {
-    var tabs: [LegacyRawTab] = []
+    var tabs: [SigmaOSRawTab] = []
     var primaryInPK: Int64?
     var secondaryInPK: Int64?
   }
@@ -419,7 +419,7 @@ struct LegacyExtraction {
     while let row = try cursor.next() {
       guard let pk = row.dbValue("Z_PK").int64, let workspacePK = row.dbValue("ZWORKSPACE").int64,
             workspacePKs.contains(workspacePK) else { continue }
-      let raw = LegacyRawTab(
+      let raw = SigmaOSRawTab(
         pk: pk,
         id: resolveID(row.dbValue("ZID").uuid, entity: "Tab", pk: pk),
         url: row.dbValue("ZURL").string,
@@ -443,7 +443,7 @@ struct LegacyExtraction {
 
   // MARK: Tags
 
-  private mutating func readTags(userPK: Int64?) throws -> ([LegacyTag], [Int64: UUID]) {
+  private mutating func readTags(userPK: Int64?) throws -> ([SigmaOSTag], [Int64: UUID]) {
     guard has("ZTAG") else {
       warn("Table ZTAG missing; no tags imported")
       return ([], [:])
@@ -451,13 +451,13 @@ struct LegacyExtraction {
     let filter = ownerFilter(table: "ZTAG", column: "ZUSERDATA", userPK: userPK)
     let order = has("ZTAG", "Z_FOK_USERDATA") ? "Z_FOK_USERDATA, Z_PK" : "Z_PK"
     let sql = "SELECT \(columns("ZTAG", ["Z_PK", "ZID", "ZNAME", "ZCOLOR"])) FROM ZTAG WHERE \(filter.sql) ORDER BY \(order)"
-    var tags: [LegacyTag] = []
+    var tags: [SigmaOSTag] = []
     var idsByPK: [Int64: UUID] = [:]
     for row in try Row.fetchAll(db, sql: sql, arguments: filter.arguments) {
       guard let pk = row.dbValue("Z_PK").int64 else { continue }
       let id = resolveID(row.dbValue("ZID").uuid, entity: "Tag", pk: pk)
       idsByPK[pk] = id
-      tags.append(LegacyTag(id: id, name: row.dbValue("ZNAME").string, color: row.dbValue("ZCOLOR").string))
+      tags.append(SigmaOSTag(id: id, name: row.dbValue("ZNAME").string, color: row.dbValue("ZCOLOR").string))
     }
     return (tags, idsByPK)
   }
@@ -485,7 +485,7 @@ struct LegacyExtraction {
   /// visited plus every tagged item, visits in chronological order (`HistoryItem.historyVisits` is ordered
   /// chronologically), `visitCountScore` recomputed as 100 × visits when there are visits. Items sharing a URL (no
   /// uniqueness constraint in the model) are merged.
-  private mutating func readHistory(userPK: Int64?, tagIDsByPK: [Int64: UUID]) throws -> [LegacyHistoryItem] {
+  private mutating func readHistory(userPK: Int64?, tagIDsByPK: [Int64: UUID]) throws -> [SigmaOSHistoryItem] {
     guard has("ZHISTORYITEM") else {
       warn("Table ZHISTORYITEM missing; no history imported")
       return []
@@ -552,7 +552,7 @@ struct LegacyExtraction {
     }
 
     // Visits: newest `maxVisitsPerItem` per item, returned oldest first.
-    var visitsByItem: [Int64: [LegacyVisit]] = [:]
+    var visitsByItem: [Int64: [SigmaOSVisit]] = [:]
     if visitsUsable, options.maxVisitsPerItem > 0 {
       let visitColumns = columns("ZHISTORYVISIT", ["ZHISTORYITEM", "ZVISITTIME", "ZTITLE", "ZSCORE"])
       let order = ["ZHISTORYITEM"] + (has("ZHISTORYVISIT", "ZVISITTIME") ? ["ZVISITTIME DESC"] : [])
@@ -562,7 +562,7 @@ struct LegacyExtraction {
         let cursor = try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(chunk))
         while let row = try cursor.next() {
           guard let item = row.dbValue("ZHISTORYITEM").int64, visitsByItem[item, default: []].count < options.maxVisitsPerItem else { continue }
-          visitsByItem[item, default: []].append(LegacyVisit(
+          visitsByItem[item, default: []].append(SigmaOSVisit(
             time: row.dbValue("ZVISITTIME").referenceDate,
             title: row.dbValue("ZTITLE").string,
             score: row.dbValue("ZSCORE").double ?? 0
@@ -571,7 +571,7 @@ struct LegacyExtraction {
       }
     }
 
-    var items: [LegacyHistoryItem] = []
+    var items: [SigmaOSHistoryItem] = []
     var indexByURL: [String: Int] = [:]
     for candidate in selected {
       guard let row = details[candidate.pk], let url = row.dbValue("ZURL").string, !url.isEmpty else { continue }
@@ -591,7 +591,7 @@ struct LegacyExtraction {
       }
       let storedScore = row.dbValue("ZVISITCOUNTSCORE").double ?? 0
       indexByURL[url] = items.count
-      items.append(LegacyHistoryItem(
+      items.append(SigmaOSHistoryItem(
         id: row.dbValue("ZID").uuid,
         url: url,
         overriddenTitle: row.dbValue("ZOVERRIDDENTITLE").string,
@@ -613,7 +613,7 @@ struct LegacyExtraction {
   /// Page preferences: the user's default preference (`host == nil`) plus
   /// per-host ones; `-1` → nil ("inherit"), `enablePopOuts` un-inverted, `quickSearch` → `sharedWithMe`.
   /// Rows sharing a host (case-insensitive) keep the newest.
-  private mutating func readPagePreferences(user: UserRow?) throws -> [LegacyPagePreference] {
+  private mutating func readPagePreferences(user: UserRow?) throws -> [SigmaOSPagePreference] {
     guard has("ZPAGEPREFERENCE") else {
       warn("Table ZPAGEPREFERENCE missing; no site settings imported")
       return []
@@ -623,8 +623,8 @@ struct LegacyExtraction {
       "ZENABLEADBLOCKER", "ZENABLEPOPOUTS", "ZZOOMLEVEL", "ZUSERAGENT", "ZOPENIN", "ZUSERDATA", "ZUSERDATAFORDEFAULT",
     ]
     let rows = try Row.fetchAll(db, sql: "SELECT \(columns("ZPAGEPREFERENCE", names)) FROM ZPAGEPREFERENCE ORDER BY Z_PK")
-    var defaultPreference: LegacyPagePreference?
-    var byHost: [String: LegacyPagePreference] = [:]
+    var defaultPreference: SigmaOSPagePreference?
+    var byHost: [String: SigmaOSPagePreference] = [:]
     for row in rows {
       guard let pk = row.dbValue("Z_PK").int64 else { continue }
       let owner = row.dbValue("ZUSERDATA").int64
@@ -639,7 +639,7 @@ struct LegacyExtraction {
         belongs = isDefault || owner != nil
       }
       guard belongs else { continue }
-      var preference = LegacyPagePreference(
+      var preference = SigmaOSPagePreference(
         id: row.dbValue("ZID").uuid,
         host: nil,
         camera: Self.permission(row.dbValue("ZENABLECAMERA")),
@@ -698,7 +698,7 @@ struct LegacyExtraction {
   }
 
   /// Runs one part of the import; an SQLite error becomes a warning instead of aborting everything.
-  private mutating func attempt<T>(_ part: String, _ body: (inout LegacyExtraction) throws -> T) -> T? {
+  private mutating func attempt<T>(_ part: String, _ body: (inout SigmaOSExtraction) throws -> T) -> T? {
     do {
       return try body(&self)
     } catch let error as DatabaseError {
@@ -710,11 +710,12 @@ struct LegacyExtraction {
   }
 
   /// The stored UUID when present and not already used, otherwise a deterministic one derived from
-  /// the store UUID, entity and `Z_PK` (so re-imports stay idempotent).
+  /// the store UUID, entity and `Z_PK` (so re-imports stay idempotent). Changing the derivation changes these ids: a
+  /// later import of the same store would add such rows again.
   private mutating func resolveID(_ stored: UUID?, entity: String, pk: Int64) -> UUID {
     if let stored, usedIDs.insert(stored).inserted { return stored }
     stats.synthesizedIDs += 1
-    let digest = SHA256.hash(data: Data("sigmaos-legacy|\(storeUUID ?? "")|\(entity)|\(pk)".utf8))
+    let digest = SHA256.hash(data: Data("sigmaos|\(storeUUID ?? "")|\(entity)|\(pk)".utf8))
     var bytes = Array(digest.prefix(16))
     bytes[6] = (bytes[6] & 0x0F) | 0x50
     bytes[8] = (bytes[8] & 0x3F) | 0x80

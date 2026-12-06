@@ -98,7 +98,7 @@ BUILD_FILES = (
 BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
 BUILD_SUFFIXES = (".xcconfig", ".xctestplan", ".xcscheme")
 
-# Test support by name (Fixtures.swift, SyncTestSupport.swift, FakeDewTransport.swift, LegacyStoreFixture.swift, …).
+# Test support by name (Fixtures.swift, SyncTestSupport.swift, FakeDewTransport.swift, SigmaOSStoreFixture.swift, …).
 # A FooTests.swift is a test file whatever its name says (a FooFixtureTests: no other test names it).
 TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*)\.swift$")
 

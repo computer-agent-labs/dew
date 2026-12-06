@@ -1004,7 +1004,7 @@ final class ImportSystem {
       reader.extensionData = BrowserImporter.ExtensionDataStaging(
         folder: ImportExtensionDataSeeder.stagingRoot(in: root).appendingPathComponent(UUID().uuidString, isDirectory: true),
         skip: Set(extensions.model.installed.map(\.id)), engineMajor: engineMajor,
-        report: { report in importExtensionDataLog.info("extension data staged: \(report.line, privacy: .public)") })
+        report: { report in importLog.info("extension data staged: \(report.line, privacy: .public)") })
     }
     let importer = reader
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
@@ -1130,6 +1130,8 @@ final class ImportSystem {
     let browser = summary.browser
     // Which browser and how much came over, nothing of what (docs/analytics.md).
     Analytics.capture(.importFinished(summary))
+    let counts = Dictionary(flow.kinds.map { ($0.type, $0.count ?? 0) }, uniquingKeysWith: { first, _ in first })
+    importLog.notice("\(ImportLogSummary(summary, counts: counts).line, privacy: .public)")
     if !summary.succeeded.isEmpty {
       // The spaces this import made workspaces of: importing one again adds to its workspace (`earlierSpaces` above).
       if let dataDirectory { ImportSpacesStore(userDataDirectory: dataDirectory).add(summary.spaceSources) }
@@ -1513,7 +1515,7 @@ final class ImportFlow {
 
   func kind(of type: ImportDataType) -> ImportKindOption? { kinds.first { $0.type == type } }
 
-  /// Legacy inline error (onboarding's page).
+  /// The problem's message, as onboarding's page shows it inline.
   var errorMessage: String? { problem?.message }
   var needsFullDiskAccess: Bool { access == .needsFullDiskAccess || access == .waitingForFullDiskAccess }
 

@@ -1,13 +1,13 @@
 import Foundation
 import GRDB
 
-/// Maps a `LegacySnapshot` (a SigmaOS Core Data store) into Dew's model + history.
+/// Maps a `SigmaOSSnapshot` (a SigmaOS Core Data store) into Dew's model + history.
 ///
 /// Best-effort and idempotent: UUIDs are preserved, workspaces/tabs that already exist are skipped, and the source
 /// store UUID is recorded so a re-run doesn't duplicate. The special "Shared with me" workspace is imported only when it
 /// has pages (as Dew's inbox). Cookies are handled separately (engine `setCookies`).
 @MainActor
-public struct LegacyImportService {
+public struct SigmaOSImportService {
   /// What an import brings (setup's rows tick them apart): the workspaces with their pages and SigmaOS's site settings,
   /// its tags as Shelves, its history.
   public struct Parts: OptionSet, Sendable {
@@ -44,7 +44,7 @@ public struct LegacyImportService {
     public var alreadyImported = false
     /// Where SigmaOS had its extensions on and pinned, for this Mac's extensions to take
     /// (`ExtensionsModel.takeSigmaOSPlaces`): with the workspaces, under the ids this import gave them.
-    public var extensions = LegacyExtensionPlaces()
+    public var extensions = SigmaOSExtensionPlaces()
 
     /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 signed-in site." `logins`: the count
     /// of signed-in sites (the cookie import), nil when there were none to bring. Saved passwords are a separate step
@@ -68,7 +68,7 @@ public struct LegacyImportService {
 
   /// A SigmaOS workspace's pages not already here, in its order, with their subpages under them (not yet in a
   /// workspace).
-  private static func tabs(of lw: LegacyWorkspace, skipping existing: Set<UUID>) -> (all: [BrowserTab], byID: [UUID: BrowserTab]) {
+  private static func tabs(of lw: SigmaOSWorkspace, skipping existing: Set<UUID>) -> (all: [BrowserTab], byID: [UUID: BrowserTab]) {
     var all: [BrowserTab] = []
     var byID: [UUID: BrowserTab] = [:]
     for lt in lw.tabs where !existing.contains(lt.id) {
@@ -87,20 +87,43 @@ public struct LegacyImportService {
     return (all, byID)
   }
 
-  /// Records that a login import read every SigmaOS login store it found (`AppStateKey.legacyLoginsMarker`).
-  public static func markLoginsRead(in database: AppDatabase) async {
-    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacyLoginsMarker, value: "1").upsert(db) }
+  /// The keys earlier builds kept the SigmaOS import's marks under in `appState`, each with the key that holds it now.
+  static let earlierMarks: [(earlier: String, now: String)] = [
+    ("legacyImport.sourceStoreUUID", AppStateKey.sigmaOSImportMarker),
+    ("legacyImport.loginsRead", AppStateKey.sigmaOSLoginsMarker),
+    ("legacyImport.dewPasswordsRead", AppStateKey.sigmaOSPasswordsMarker),
+  ]
+
+  /// Moves the SigmaOS import's marks from the keys earlier builds used to today's (`earlierMarks`), at a launch: a Mac
+  /// that imported before still finds them, so Set Up doesn't offer the import again, "Bring it over" doesn't read the
+  /// logins again and the passwords helper doesn't ask for Touch ID again. A mark already under today's key stays; the
+  /// earlier key goes, so it runs once. `appState`: the rows the launch already read, if it did; with none of the earlier
+  /// keys among them, nothing is written.
+  public static func moveEarlierMarks(in database: AppDatabase, appState: [String: String?]? = nil) throws {
+    if let appState, !earlierMarks.contains(where: { appState.keys.contains($0.earlier) }) { return }
+    try database.writer.write { db in
+      for mark in earlierMarks {
+        try db.execute(sql: "INSERT OR IGNORE INTO appState (key, value) SELECT ?, value FROM appState WHERE key = ?",
+                       arguments: [mark.now, mark.earlier])
+        try db.execute(sql: "DELETE FROM appState WHERE key = ?", arguments: [mark.earlier])
+      }
+    }
   }
 
-  /// Records that this profile has brought SigmaOS's saved passwords over (`AppStateKey.legacySigmaOSPasswordsMarker`), so
+  /// Records that a login import read every SigmaOS login store it found (`AppStateKey.sigmaOSLoginsMarker`).
+  public static func markLoginsRead(in database: AppDatabase) async {
+    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.sigmaOSLoginsMarker, value: "1").upsert(db) }
+  }
+
+  /// Records that this profile has brought SigmaOS's saved passwords over (`AppStateKey.sigmaOSPasswordsMarker`), so
   /// the auto path (riding "Bring it over") doesn't ask for Touch ID again on a later bring-over.
   public static func markSigmaOSPasswordsBroughtOver(in database: AppDatabase) async {
-    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacySigmaOSPasswordsMarker, value: "1").upsert(db) }
+    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.sigmaOSPasswordsMarker, value: "1").upsert(db) }
   }
 
   /// SigmaOS's quick workspaces are ordinary workspaces now, except an unused one no site names: the "+" a window was
   /// left on, which goes.
-  nonisolated static func dropsUnusedQuickWorkspace(_ lw: LegacyWorkspace, snapshot: LegacySnapshot) -> Bool {
+  nonisolated static func dropsUnusedQuickWorkspace(_ lw: SigmaOSWorkspace, snapshot: SigmaOSSnapshot) -> Bool {
     lw.autoClosing && !lw.isPrivate && !lw.isArchived && lw.tabs.allSatisfy { ($0.url ?? "").hasPrefix(BrowserTab.newPageURLPrefix) }
       && !snapshot.pagePreferences.contains { $0.openIn == lw.id.uuidString }
   }
@@ -108,10 +131,10 @@ public struct LegacyImportService {
   /// Applies the snapshot. `force` re-imports even when this source store was imported before. `parts`: what to bring
   /// (all of it by default); the store is marked as imported only when all of it came.
   @discardableResult
-  public func apply(_ snapshot: LegacySnapshot, force: Bool = false, parts: Parts = .all) throws -> Summary {
+  public func apply(_ snapshot: SigmaOSSnapshot, force: Bool = false, parts: Parts = .all) throws -> Summary {
     var summary = Summary()
     if !force, let marker = snapshot.sourceStoreUUID,
-       let existing = try database.writer.read({ db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyImportMarker)?.value }),
+       let existing = try database.writer.read({ db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSImportMarker)?.value }),
        existing == marker {
       summary.alreadyImported = true
       return summary
@@ -121,7 +144,7 @@ public struct LegacyImportService {
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
     var sharedWithMeWentTo = Workspace.quickWorkspaceId
     // The workspaces this import made, with their extension places (`extensionPlaces` adds the ones already here).
-    var extensionPlaces: [LegacyExtensionPlaces.Workspace] = []
+    var extensionPlaces: [SigmaOSExtensionPlaces.Workspace] = []
     for lw in parts.contains(.workspaces) ? snapshot.workspaces : [] {
       // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
       // incognito one (it can't go there) comes in as an ordinary incognito workspace, below.
@@ -175,7 +198,7 @@ public struct LegacyImportService {
     }
     summary.extensions = Self.extensionPlaces(snapshot, made: extensionPlaces, in: library)
     // SigmaOS left on Shared with me: where its pages went.
-    if parts.contains(.workspaces), let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
+    if parts.contains(.workspaces), let saved = snapshot.currentWorkspaceID, case let currentID = saved == SigmaOSWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
        let current = library.workspaces.first(where: { $0.id == currentID }),
        library.currentWorkspace == nil || library.currentWorkspace?.tabs.isEmpty == true {
       library.currentWorkspace = current
@@ -249,7 +272,7 @@ public struct LegacyImportService {
           visits += 1
         }
       }
-      if let marker { try AppStateRecord(key: AppStateKey.legacyImportMarker, value: marker).upsert(db) }
+      if let marker { try AppStateRecord(key: AppStateKey.sigmaOSImportMarker, value: marker).upsert(db) }
       return (items, visits)
     }
     summary.historyItems = counts.0
@@ -262,19 +285,19 @@ public struct LegacyImportService {
   /// SigmaOS's extension places (`Summary.extensions`): `made`, the workspaces this import made, then each one an
   /// earlier import made that's still here under its SigmaOS id (archived too). Not SigmaOS's Shared with me: its pages
   /// went to Junk drawer, or, incognito, to a workspace with a new id each time.
-  public static func extensionPlaces(_ snapshot: LegacySnapshot, made: [LegacyExtensionPlaces.Workspace] = [],
-                                     in library: BrowserLibrary) -> LegacyExtensionPlaces {
+  public static func extensionPlaces(_ snapshot: SigmaOSSnapshot, made: [SigmaOSExtensionPlaces.Workspace] = [],
+                                     in library: BrowserLibrary) -> SigmaOSExtensionPlaces {
     var workspaces = made
     let madeIDs = Set(made.map(\.id))
     for lw in snapshot.workspaces where !lw.isSharedWithMe && !madeIDs.contains(lw.id) && library.workspace(withID: lw.id) != nil {
       workspaces.append(.init(id: lw.id, active: lw.activeExtensionIDs, pinned: lw.pinnedExtensionIDs, made: false))
     }
-    return LegacyExtensionPlaces(globalActive: snapshot.globalActiveExtensionIDs, globalPinned: snapshot.globalPinnedExtensionIDs,
-                                 workspaces: workspaces)
+    return SigmaOSExtensionPlaces(globalActive: snapshot.globalActiveExtensionIDs, globalPinned: snapshot.globalPinnedExtensionIDs,
+                                  workspaces: workspaces)
   }
 
   /// SigmaOS's tags and tagged pages for `BrowserLibrary.shelveTags`.
-  nonisolated static func tagShelfSource(tags: [LegacyTag], history: [LegacyHistoryItem]) -> TagShelves.Source {
+  nonisolated static func tagShelfSource(tags: [SigmaOSTag], history: [SigmaOSHistoryItem]) -> TagShelves.Source {
     let known = Set(tags.map(\.id))
     return TagShelves.Source(
       tags: tags.enumerated().map { index, tag in
@@ -290,7 +313,7 @@ public struct LegacyImportService {
 
   /// The imported default row onto the library's: the settings it sets replace the base defaults, the ones it leaves
   /// unset ("inherit", i.e. the base default) stay.
-  private static func applyDefault(_ lp: LegacyPagePreference, to p: PagePreference) {
+  private static func applyDefault(_ lp: SigmaOSPagePreference, to p: PagePreference) {
     if let v = lp.camera.flatMap(PagePreference.Permission.init(rawValue:)) { p.camera = v }
     if let v = lp.microphone.flatMap(PagePreference.Permission.init(rawValue:)) { p.microphone = v }
     if let v = lp.location.flatMap(PagePreference.Permission.init(rawValue:)) { p.location = v }
@@ -305,12 +328,12 @@ public struct LegacyImportService {
 }
 
 /// Where SigmaOS had its extensions on and pinned (its `UserData`'s and each workspace's active and pinned lists), as an
-/// import brings them (`LegacyImportService.extensionPlaces`): each workspace under the id it has in Dew, the ones this
+/// import brings them (`SigmaOSImportService.extensionPlaces`): each workspace under the id it has in Dew, the ones this
 /// import made and the ones an earlier import made (`made` false). SigmaOS kept the ids Chrome gives (a Web Store
 /// extension's, the same in Dew; an unpacked one's from its key or its folder). SigmaOS's rule, as Dew's: one on
 /// everywhere is pinned in the everywhere list, else in the workspace's; one pinned everywhere showed pinned in every
 /// workspace it was on in.
-public struct LegacyExtensionPlaces: Equatable, Sendable {
+public struct SigmaOSExtensionPlaces: Equatable, Sendable {
   public struct Workspace: Equatable, Sendable {
     public var id: UUID
     public var active: [String]
@@ -347,23 +370,23 @@ public struct LegacyExtensionPlaces: Equatable, Sendable {
   }
 
   /// Only the workspaces this import made (the global lists with them).
-  public var madeNow: LegacyExtensionPlaces {
-    LegacyExtensionPlaces(globalActive: globalActive, globalPinned: globalPinned, workspaces: workspaces.filter(\.made))
+  public var madeNow: SigmaOSExtensionPlaces {
+    SigmaOSExtensionPlaces(globalActive: globalActive, globalPinned: globalPinned, workspaces: workspaces.filter(\.made))
   }
 
   /// Only what names `ids` (`keep`), or all but it.
-  public func filtered(_ ids: Set<String>, keep: Bool = true) -> LegacyExtensionPlaces {
+  public func filtered(_ ids: Set<String>, keep: Bool = true) -> SigmaOSExtensionPlaces {
     func pick(_ list: [String]) -> [String] { list.filter { ids.contains($0) == keep } }
-    return LegacyExtensionPlaces(globalActive: pick(globalActive), globalPinned: pick(globalPinned), workspaces: workspaces.map {
+    return SigmaOSExtensionPlaces(globalActive: pick(globalActive), globalPinned: pick(globalPinned), workspaces: workspaces.map {
       Workspace(id: $0.id, active: pick($0.active), pinned: pick($0.pinned), made: $0.made)
     })
   }
 
   /// `other`'s added: its lists after these, a workspace in both once.
-  public func merging(_ other: LegacyExtensionPlaces) -> LegacyExtensionPlaces {
+  public func merging(_ other: SigmaOSExtensionPlaces) -> SigmaOSExtensionPlaces {
     func add(_ a: [String], _ b: [String]) -> [String] { a + b.filter { !a.contains($0) } }
-    var result = LegacyExtensionPlaces(globalActive: add(globalActive, other.globalActive), globalPinned: add(globalPinned, other.globalPinned),
-                                       workspaces: workspaces)
+    var result = SigmaOSExtensionPlaces(globalActive: add(globalActive, other.globalActive), globalPinned: add(globalPinned, other.globalPinned),
+                                        workspaces: workspaces)
     for place in other.workspaces {
       if let i = result.workspaces.firstIndex(where: { $0.id == place.id }) {
         result.workspaces[i].active = add(result.workspaces[i].active, place.active)

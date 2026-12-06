@@ -42,10 +42,13 @@ Config/Backend.xcconfig, which the Info.plist carries (`DewBackendConfig.Server.
 runs.
 
 A build without a server has no account: no sign-in card, account menu or log out, no sync, encrypted sync, version
-history or cloud sessions, no SigmaOS account import, no Report a problem (it needs the server's tickets), no
+history or cloud sessions, no Report a problem (it needs the server's tickets), no
 currency rates and no developer-mode or Classic sidebar flags from the account. Updates need a feed of their own
 (`DEW_UPDATE_FEED_URL`), and usage stats are sent only by a build that names a PostHog project (`DEW_POSTHOG_KEY`,
 docs/analytics.md).
+
+A build without `Private/`, with a server or without, brings SigmaOS over from this Mac's own files only: setup's
+"SigmaOS account" source and the account's half of "Bring it over" are Dew's own build's.
 
 ## The `dew` command
 

@@ -141,7 +141,7 @@ public final class DewBackend {
     if let allowReadingSigmaOS, !(await allowReadingSigmaOS()) { return false }
     // The data half runs again, once, for an import that came without the logins (macOS kept their stores, and the
     // account's half failed too): until a login import has read its stores (`sigmaOSLoginsImported`), so
-    // a login removed in Dew since isn't brought back on every try. The store isn't merged twice (`LegacyImportService`'s
+    // a login removed in Dew since isn't brought back on every try. The store isn't merged twice (`SigmaOSImportService`'s
     // marker) and logins Dew has win (`ChromiumCookieRules`).
     if !sigmaOSDataImported() || (wantsProfile() && !sigmaOSLoginsImported()) { await importSigmaOSData?() }
     if wantsProfile() { await DewExtras.core?.bringOverSigmaOSProfile(self) }

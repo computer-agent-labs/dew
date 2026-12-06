@@ -3304,7 +3304,7 @@ extension SelfTestRunner {
   // MARK: cookieimport (docs/cookies.md: WebKit store → model → Chromium, shared + isolated profile, read back)
 
   /// Synthetic SigmaOS container (one account store + one separate-cookies workspace store, written with
-  /// `BinaryCookiesWriter`, the format WebKit reads) imported with the app's own `LegacyCookieImporter`; then pages on
+  /// `BinaryCookiesWriter`, the format WebKit reads) imported with the app's own `SigmaOSCookieImporter`; then pages on
   /// the fixture hosts must receive exactly the right cookies per profile, and `allCookies` must return them with
   /// their attributes.
   func suiteCookieImport() async {
@@ -3345,15 +3345,15 @@ extension SelfTestRunner {
       try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       try? BinaryCookiesWriter().encode(cookies, now: now).data.write(to: url)
     }
-    install(sharedStore, LegacyStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: user))
-    install(workspaceStore, LegacyStoreLocator.workspaceCookieFileURL(containerDataDirectory: container, userID: user, workspaceID: workspace))
+    install(sharedStore, SigmaOSStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: user))
+    install(workspaceStore, SigmaOSStoreLocator.workspaceCookieFileURL(containerDataDirectory: container, userID: user, workspaceID: workspace))
 
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user,
-                                           legacyWorkspaces: [LegacyWorkspace(id: workspace, separateCookies: true)],
-                                           libraryProfiles: [workspace: isolated])
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: container, userID: user,
+                                            sigmaOSWorkspaces: [SigmaOSWorkspace(id: workspace, separateCookies: true)],
+                                            libraryProfiles: [workspace: isolated])
     check("plan-profiles", plan.sources.map(\.profile) == [.shared, isolated], "\(plan.sources.map(\.profile))")
     let importStart = Date()
-    let summary = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let summary = await SigmaOSCookieImporter(engine: engine).run(plan, now: now)
     let importEnd = Date()
     let shared = summary.stores.first, iso = summary.stores.dropFirst().first
     check("import-counts", shared?.found == 15 && shared?.conversion.skippedExpired == 1 && shared?.conversion.skippedInvalid == 1
@@ -3428,7 +3428,7 @@ extension SelfTestRunner {
     check("domain-vs-host-only", Set(sub) == ["s-domain"] && Set(apex) == ["s-domain", "s-hostonly"], "sub=\(sub.sorted()) apex=\(apex.sorted())")
 
     // Idempotent: a second run keeps the profiles' cookies.
-    let again = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let again = await SigmaOSCookieImporter(engine: engine).run(plan, now: now)
     check("reimport-skips-existing", again.imported == 0 && again.stores.first?.conversion.skippedExisting == 13, again.description)
 
     // Source scheme: which scheme the import URL uses matters only if Chromium binds cookies to it.

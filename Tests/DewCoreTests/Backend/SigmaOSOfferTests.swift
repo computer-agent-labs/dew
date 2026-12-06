@@ -94,6 +94,53 @@ final class SigmaOSOfferTests: XCTestCase {
     XCTAssertTrue(SigmaOSOffer.shouldOffer(b, defaults: defaults))
   }
 
+  // MARK: "Bring it over", this Mac's data
+
+  // Signed out, so only this Mac's data comes over in either build (Dew's own adds the account's half while signed in).
+
+  func testBringItOverBringsThisMacsDataOnceThenItsPasswords() async {
+    let b = await backend(signedIn: false)
+    var steps: [String] = []
+    b.importSigmaOSData = { steps.append("data") }
+    b.importSigmaOSPasswords = { steps.append("passwords") }
+    await b.bringOverSigmaOS()
+    XCTAssertEqual(steps, ["data", "passwords"])
+
+    let done = await backend(signedIn: false, dataImported: true)
+    done.importSigmaOSData = { steps.append("data again") }
+    done.importSigmaOSPasswords = { steps.append("passwords again") }
+    await done.bringOverSigmaOS()
+    XCTAssertEqual(steps, ["data", "passwords", "passwords again"], "the data isn't brought twice; its passwords can still come")
+
+    let gone = await backend(signedIn: false, installed: false)
+    gone.importSigmaOSData = { steps.append("data without SigmaOS") }
+    await gone.bringOverSigmaOS()
+    XCTAssertEqual(steps.count, 3, "without SigmaOS here, nothing")
+  }
+
+  /// macOS 27 keeps SigmaOS's container from Dew: "Bring it over" asks for it before the data import reads it.
+  func testBringItOverAsksForSigmaOSsFolderFirst() async {
+    let b = await backend(signedIn: false)
+    var steps: [String] = []
+    b.allowReadingSigmaOS = { steps.append("allow"); return true }
+    b.importSigmaOSData = { steps.append("data") }
+    await b.bringOverSigmaOS()
+    XCTAssertEqual(steps, ["allow", "data"])
+  }
+
+  func testClosingSigmaOSsFolderPanelBringsNothingAndSaysNothingWrong() async {
+    let b = await backend(signedIn: false)
+    var steps: [String] = []
+    var toasts: [String] = []
+    b.toast = { title, _, _, _ in toasts.append(title) }
+    b.allowReadingSigmaOS = { false }
+    b.importSigmaOSData = { steps.append("data") }
+    b.importSigmaOSPasswords = { steps.append("passwords") }
+    await b.bringOverSigmaOS()
+    XCTAssertEqual(steps, [], "no data, no passwords")
+    XCTAssertEqual(toasts, [])
+  }
+
   func testOfferNamesSavedPasswordsOnlyWhenThereAreSome() {
     XCTAssertEqual(SigmaOSOffer.message(hasPasswords: true),
                    "Your workspaces, pages, history, signed-in sites and saved passwords from SigmaOS on this Mac.")
@@ -128,7 +175,7 @@ final class SigmaOSOfferTests: XCTestCase {
   func testStoreLastChangedIsTheLaterOfTheStoreAndItsLog() throws {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("sigmaos-date-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: home) }
-    let locator = LegacyStoreLocator(homeDirectory: home)
+    let locator = SigmaOSStoreLocator(homeDirectory: home)
     XCTAssertNil(locator.storeLastChanged(), "no store")
     let store = locator.candidateStoreURLs()[0]
     try FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)

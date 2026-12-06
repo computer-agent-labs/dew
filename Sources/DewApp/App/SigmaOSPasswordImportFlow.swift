@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import GRDB
+import os
 
 /// Brings SigmaOS's saved passwords into Dew: Touch ID, then the helper (`SigmaOSPasswordImporter`), then Dew's store
 /// (`PasswordStore.importLogins(keepingSaved: true)`), then a summary. Two ways in:
@@ -64,7 +65,7 @@ enum SigmaOSPasswordImportFlow {
     guard !outcome.failed else { return .failed }
     var result = PasswordImportResult()
     if !outcome.rows.isEmpty { result = await passwords.importLogins(outcome.rows, keepingSaved: true) }
-    if result.failed > 0 { NSLog("SigmaOS import: %d passwords not saved (%@)", result.failed, result.firstFailure ?? "") }
+    if result.failed > 0 { importLog.error("SigmaOS import: \(result.failed, privacy: .public) passwords not saved") }
     // None of them saved: the row says they weren't brought over (Try again), not a count of 0. Some saved: the count
     // says how many came, as every browser's import does.
     guard result.saved + result.kept > 0 || result.failed == 0 else { return .failed }
@@ -148,12 +149,12 @@ enum SigmaOSPasswordImportFlow {
 
   private static let progressToastID = "sigmaos.passwords"
 
-  /// This profile has brought SigmaOS's passwords over already (`AppStateKey.legacySigmaOSPasswordsMarker`).
+  /// This profile has brought SigmaOS's passwords over already (`AppStateKey.sigmaOSPasswordsMarker`).
   private static func broughtOver(_ app: AppState) -> Bool {
-    (try? app.database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacySigmaOSPasswordsMarker) }) != nil
+    (try? app.database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSPasswordsMarker) }) != nil
   }
 
   private static func markBroughtOver(_ app: AppState) async {
-    await LegacyImportService.markSigmaOSPasswordsBroughtOver(in: app.database)
+    await SigmaOSImportService.markSigmaOSPasswordsBroughtOver(in: app.database)
   }
 }

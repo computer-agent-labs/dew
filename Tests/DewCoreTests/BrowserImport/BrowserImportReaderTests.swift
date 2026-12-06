@@ -243,7 +243,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertTrue(http.isSessionOnly, file: file, line: line)
 
     XCTAssertEqual(byName["none_insecure"]?.sameSite, .unspecified, file: file, line: line)
-    XCTAssertEqual(byName["none_secure"]?.sameSite, LegacyCookie.SameSite.none, file: file, line: line)
+    XCTAssertEqual(byName["none_secure"]?.sameSite, CookieRecord.SameSite.none, file: file, line: line)
     XCTAssertEqual(byName["unencrypted"]?.value, "plain-value", file: file, line: line)
   }
 
@@ -1172,6 +1172,30 @@ final class BrowserImportReaderTests: XCTestCase {
     totalFailure.failures = [.session: .keychainDenied]
     XCTAssertEqual(BrowserImportSummary.doneHeading(summary: totalFailure, hasProblem: true), "Nothing came over")
     XCTAssertEqual(totalFailure.toastTitle(hasProblem: true), "Nothing imported from Dia")
+  }
+
+  /// Every import's last log line, one shape for each source: found counts the kinds asked for (came in or failed),
+  /// brought what came in (SigmaOS's workspaces with their pages, as its count has them), skipped the kinds that failed.
+  func testImportLogSummaryCountsFoundBroughtAndSkipped() {
+    var chrome = BrowserImportSummary(browser: .chrome)
+    chrome.succeeded = [.history, .bookmarks]
+    chrome.historyItems = 1_200
+    chrome.bookmarks = 40
+    chrome.failures = [.passwords: .keychainDenied, .cookies: .notFound("no cookies file")]
+    let counts: [ImportDataType: Int] = [.history: 1_204, .bookmarks: 40, .passwords: 30, .extensions: 5]
+    XCTAssertEqual(ImportLogSummary(chrome, counts: counts),
+                   ImportLogSummary(source: "chrome", found: 1_274, brought: 1_240, skipped: 30),
+                   "unticked extensions aren't found; a kind it doesn't have isn't skipped")
+    XCTAssertEqual(ImportLogSummary(chrome, counts: counts).line,
+                   "import finished: source=chrome found=1274 brought=1240 skipped=30")
+
+    var sigmaOS = BrowserImportSummary(browser: .sigmaOS)
+    sigmaOS.succeeded = [.session]
+    sigmaOS.workspaces = 3
+    sigmaOS.tabs = 20
+    sigmaOS.failures = [.passwords: .cancelled]
+    XCTAssertEqual(ImportLogSummary(sigmaOS, counts: [.session: 23, .passwords: 8]),
+                   ImportLogSummary(source: "sigmaos", found: 31, brought: 23, skipped: 8))
   }
 
   /// Shared row-state decision for Setup and the Import window: mixed rows keep their landed counts with a partial state,

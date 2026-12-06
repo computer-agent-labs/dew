@@ -355,7 +355,7 @@ public enum LiveSyncRecords {
     return (library.workspaces + archived).filter(isSynced)
   }
 
-  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isLegacyExternalLinks && !ws.isAgents && !ws.isPlayground }
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isExternalLinks && !ws.isAgents && !ws.isPlayground }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
     library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)

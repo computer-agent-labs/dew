@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a SigmaOS import of this Mac's store would bring, counted the way `LegacyImportService.apply` brings it: the
+/// What a SigmaOS import of this Mac's store would bring, counted the way `SigmaOSImportService.apply` brings it: the
 /// workspaces it makes (Shared with me goes to Junk drawer; an unused "+" workspace no site names goes), their pages, the
 /// pinned ones and the Side Pages, the tags that become Shelves, history, and the sites signed in.
 public struct SigmaOSImportCounts: Sendable, Equatable {
@@ -18,7 +18,7 @@ public struct SigmaOSImportCounts: Sendable, Equatable {
   public init() {}
 
   /// Counts `snapshot` (no cookies: `signedInSites` stays nil).
-  public init(_ snapshot: LegacySnapshot) {
+  public init(_ snapshot: SigmaOSSnapshot) {
     for workspace in snapshot.workspaces {
       let pages = workspace.tabs
       if workspace.isSharedWithMe, !workspace.isPrivate {
@@ -27,13 +27,13 @@ public struct SigmaOSImportCounts: Sendable, Equatable {
         continue
       }
       if workspace.isSharedWithMe && pages.isEmpty { continue }
-      if LegacyImportService.dropsUnusedQuickWorkspace(workspace, snapshot: snapshot) { continue }
+      if SigmaOSImportService.dropsUnusedQuickWorkspace(workspace, snapshot: snapshot) { continue }
       workspaces += 1
       self.pages += pages.count
       pinnedPages += pages.filter { $0.pinned && !$0.displayInSideView }.count
       sidePages += pages.filter(\.displayInSideView).count
     }
-    tags = LegacyImportService.tagShelfSource(tags: snapshot.tags, history: snapshot.history).tags.count
+    tags = SigmaOSImportService.tagShelfSource(tags: snapshot.tags, history: snapshot.history).tags.count
     historyItems = snapshot.history.count
   }
 
@@ -57,13 +57,13 @@ public struct SigmaOSImportScanner: Sendable {
   public struct Result: Sendable {
     public var scan: BrowserImportScan
     /// The store as read: the import merges this one (nil: nothing read).
-    public var snapshot: LegacySnapshot?
+    public var snapshot: SigmaOSSnapshot?
     /// Its container's `Data` folder, where the cookie stores are.
     public var dataDirectory: URL?
     /// Its extensions, for the store's installs (`SigmaOSImportScanner.extensions`).
     public var extensions: [ImportedExtension]
 
-    public init(scan: BrowserImportScan, snapshot: LegacySnapshot? = nil, dataDirectory: URL? = nil, extensions: [ImportedExtension] = []) {
+    public init(scan: BrowserImportScan, snapshot: SigmaOSSnapshot? = nil, dataDirectory: URL? = nil, extensions: [ImportedExtension] = []) {
       self.scan = scan
       self.snapshot = snapshot
       self.dataDirectory = dataDirectory
@@ -73,21 +73,21 @@ public struct SigmaOSImportScanner: Sendable {
 
   public func scan() -> Result {
     var scan = BrowserImportScan(browser: .sigmaOS, profiles: [])
-    let legacy = locator.sigmaOS
-    guard let store = legacy.candidateStoreURLs().first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+    let sigmaOS = locator.sigmaOS
+    guard let store = sigmaOS.candidateStoreURLs().first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
       return Result(scan: scan)
     }
-    let data = LegacyStoreLocator.containerDataDirectory(forStoreURL: store)
+    let data = SigmaOSStoreLocator.containerDataDirectory(forStoreURL: store)
     if ImportFileAccess.listingRefused(data) {
       scan.blocked = true
       return Result(scan: scan, dataDirectory: data)
     }
-    guard let copy = try? legacy.copyToTemporaryDirectory(store) else {
+    guard let copy = try? sigmaOS.copyToTemporaryDirectory(store) else {
       scan.blocked = !ImportFileAccess.canList(data)
       return Result(scan: scan, dataDirectory: data)
     }
-    defer { try? legacy.removeTemporaryCopy(copy) }
-    guard let snapshot = try? LegacyStoreReader(storeURL: copy).read() else { return Result(scan: scan, dataDirectory: data) }
+    defer { try? sigmaOS.removeTemporaryCopy(copy) }
+    guard let snapshot = try? SigmaOSStoreReader(storeURL: copy).read() else { return Result(scan: scan, dataDirectory: data) }
     var counts = SigmaOSImportCounts(snapshot)
     counts.signedInSites = Self.signedInSites(containerDataDirectory: data, snapshot: snapshot)
     let extensions = Self.extensions(containerDataDirectory: data, snapshot: snapshot)
@@ -103,7 +103,7 @@ public struct SigmaOSImportScanner: Sendable {
   /// SigmaOS had it on anywhere (everywhere or in a workspace); where exactly comes after its install
   /// (`ExtensionsModel.takeSigmaOSPlaces`). One the store doesn't have (an unpacked one SigmaOS copied in, whose id came
   /// from its folder) drops out at its install, as the other browsers' do (`ImportExtensionInstaller.shown`).
-  public static func extensions(containerDataDirectory: URL, snapshot: LegacySnapshot) -> [ImportedExtension] {
+  public static func extensions(containerDataDirectory: URL, snapshot: SigmaOSSnapshot) -> [ImportedExtension] {
     let root = containerDataDirectory.appendingPathComponent("Documents/Extensions", isDirectory: true)
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
     let on = Set(snapshot.globalActiveExtensionIDs + snapshot.workspaces.flatMap(\.activeExtensionIDs))
@@ -118,20 +118,20 @@ public struct SigmaOSImportScanner: Sendable {
     }
   }
 
-  /// The sites with a cookie in the stores the import reads (`LegacyCookieImportPlan`, with each separate-cookies
+  /// The sites with a cookie in the stores the import reads (`SigmaOSCookieImportPlan`, with each separate-cookies
   /// workspace's profile as the import will make it), each counted once; nil when no store could be read.
-  static func signedInSites(containerDataDirectory: URL, snapshot: LegacySnapshot, now: Date = Date()) -> Int? {
+  static func signedInSites(containerDataDirectory: URL, snapshot: SigmaOSSnapshot, now: Date = Date()) -> Int? {
     var profiles: [UUID: ProfileKind] = [:]
     for workspace in snapshot.workspaces where workspace.separateCookies && !workspace.isPrivate {
       profiles[workspace.id] = .isolated(id: workspace.id.uuidString)
     }
-    let plan = LegacyCookieImportPlan.make(containerDataDirectory: containerDataDirectory, userID: snapshot.userID,
-                                           legacyWorkspaces: snapshot.workspaces, libraryProfiles: profiles)
+    let plan = SigmaOSCookieImportPlan.make(containerDataDirectory: containerDataDirectory, userID: snapshot.userID,
+                                            sigmaOSWorkspaces: snapshot.workspaces, libraryProfiles: profiles)
     return signedInSites(in: plan, now: now)
   }
 
   /// The distinct sites with a cookie still good in `plan`'s stores (nil: none of them could be read).
-  public static func signedInSites(in plan: LegacyCookieImportPlan, now: Date = Date()) -> Int? {
+  public static func signedInSites(in plan: SigmaOSCookieImportPlan, now: Date = Date()) -> Int? {
     var sites = Set<String>()
     var read = false
     for source in plan.sources {

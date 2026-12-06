@@ -539,14 +539,16 @@ public enum AppStateKey {
   /// The id an incognito External links workspace got when External links went into Junk drawer
   /// (`SessionStore.mergeLegacyExternalLinks`): a window saved on External links reopens on it.
   public static let legacyExternalLinksPrivateId = "legacyExternalLinks.privateWorkspaceId"
-  public static let legacyImportMarker = "legacyImport.sourceStoreUUID"
-  /// Set once a SigmaOS import read every login store it found (`LegacyImportFlow.importCookies`): "Bring it over"
+  /// The SigmaOS store a SigmaOS import read (its UUID): the next import of the same store says "Already imported".
+  /// Earlier builds kept these three marks under other keys (`SigmaOSImportService.moveEarlierMarks`).
+  public static let sigmaOSImportMarker = "sigmaOSImport.sourceStoreUUID"
+  /// Set once a SigmaOS import read every login store it found (`SigmaOSImportFlow.importCookies`): "Bring it over"
   /// then doesn't run the data half again for the logins (`DewBackend.sigmaOSLoginsImported`).
-  public static let legacyLoginsMarker = "legacyImport.loginsRead"
+  public static let sigmaOSLoginsMarker = "sigmaOSImport.loginsRead"
   /// Set once SigmaOS's saved passwords have been brought over through its keychain helper (`SigmaOSPasswordImport`), so
   /// "Bring it over" doesn't launch the helper and ask for Touch ID again on a later run; the import sheet's SigmaOS
   /// source still runs it on demand.
-  public static let legacySigmaOSPasswordsMarker = "legacyImport.dewPasswordsRead"
+  public static let sigmaOSPasswordsMarker = "sigmaOSImport.passwordsRead"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Pinned section (`BrowserActions.repairPinnedSections`).
   public static let didMigratePinnedSection = "didMigrateLockedSection"

@@ -1433,14 +1433,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The launch's scripted imports (`ui-import-*` switches, test and dev runs only).
   private func runScriptedImports(app: AppState) {
 #if DEW_E2E
-    if let path = TestLaunch.value("ui-import-legacy") {
-      LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+    if let path = TestLaunch.value("ui-import-sigmaos") {
+      SigmaOSImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
     } else if let spec = TestLaunch.value("ui-import-browser"), let importer {
       Harness.hooks?.runScriptedImport(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory)
-    } else if let path = TestLaunch.value("ui-import-legacy-cookies") {
-      LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
-                                      app: app, userDataDirectory: options.dataDirectory,
-                                      quitWhenDone: TestLaunch.has("ui-import-legacy-cookies-quit"))
+    } else if let path = TestLaunch.value("ui-import-sigmaos-cookies") {
+      SigmaOSImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
+                                       app: app, userDataDirectory: options.dataDirectory,
+                                       quitWhenDone: TestLaunch.has("ui-import-sigmaos-cookies-quit"))
     }
 #endif
   }
