@@ -1,0 +1,843 @@
+diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media_access_query.cc
+--- a/cef/libcef/browser/media_access_query.cc
++++ b/cef/libcef/browser/media_access_query.cc
+@@ -4,24 +4,47 @@
+ 
+ #include "cef/libcef/browser/media_access_query.h"
+ 
++#include <cstring>
++#include <map>
++#include <optional>
++#include <string>
++
+ #include "base/command_line.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted.h"
++#include "base/no_destructor.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/bind_post_task.h"
++#include "base/values.h"
++#include "build/build_config.h"
+ #include "cef/include/cef_permission_handler.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/media_stream_registrar.h"
+ #include "cef/libcef/browser/thread_util.h"
+ #include "cef/libcef/common/cef_switches.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/media/webrtc/desktop_capture_devices_util.h"
+ #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/content_settings/core/browser/content_settings_utils.h"
+ #include "components/content_settings/core/browser/host_content_settings_map.h"
+ #include "components/content_settings/core/common/content_settings_constraints.h"
+ #include "components/permissions/permission_context_base.h"
++#include "content/public/browser/browser_task_traits.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/desktop_capture.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "media/base/media_switches.h"
+ #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+ #include "url/gurl.h"
+ 
++#if BUILDFLAG(IS_MAC)
++#include "base/mac/mac_util.h"
++#endif
++
+ namespace media_access_query {
+ 
+ namespace {
+@@ -75,6 +98,228 @@ void GetRequestedDevice(const std::string& requested_device_id,
+   }
+ }
+ 
++// Dew (patch 0053, screen sharing picked in the app). With the app's
++// handler set (dew_display_capture_set_handler_v1), a getDisplayMedia
++// request is answered with the source the person picked in the app: one of
++// the app's pages (tab capture), or a window or a screen picked in macOS's own
++// picker (SCContentSharingPicker, through Chromium's native picker; the app
++// turns on UseSCContentSharingPicker). Devices are built by Chrome's
++// GetDevicesForDesktopCapture, without its notification UI (the app shows its
++// own), and each share reports to the handler: started, switched to another
++// page, ended. UI thread only.
++using DewDisplayHandler = void (*)(void* context,
++                                       uint64_t share_id,
++                                       int capturer_browser_id,
++                                       int kind,
++                                       int shared_browser_id,
++                                       int can_switch,
++                                       int state);
++
++// Source kinds, as the exports take and report them.
++constexpr int kDewPage = 1;
++constexpr int kDewWindow = 2;
++constexpr int kDewScreen = 3;
++
++// macOS can give the picked window's app sound: CoreAudio's app tap (14.2) and
++// the picker naming the window's app (primary_audio_capture_id, 15.2).
++bool DewAppAudioSupported() {
++#if BUILDFLAG(IS_MAC)
++  return media::IsApplicationLoopbackCaptureSupported() &&
++         base::mac::MacOSVersion() >= 15'02'00;
++#else
++  return false;
++#endif
++}
++
++// The sound a window share of |request| carries: always the window's app's,
++// never the Mac's, whatever windowAudio asked ("system" included); none where
++// the page asked for no sound, excluded the window's, or macOS can't give it.
++// Without the app's sound the window is shared silent: never the Mac's instead.
++std::optional<content::DesktopMediaID::AudioType> DewWindowAudio(
++    const content::MediaStreamRequest& request) {
++  if (request.audio_type == blink::mojom::MediaStreamType::NO_SERVICE ||
++      request.window_audio_preference ==
++          blink::mojom::WindowAudioPreference::kExclude ||
++      !DewAppAudioSupported()) {
++    return std::nullopt;
++  }
++  return content::DesktopMediaID::AudioType::kApplication;
++}
++
++DewDisplayHandler g_dew_display_handler = nullptr;
++void* g_dew_display_context = nullptr;
++// The request the client is being asked about right now (inside its
++// OnRequestMediaAccessPermission), or 0.
++uint64_t g_dew_display_current = 0;
++uint64_t g_dew_display_next_id = 0;
++
++bool DewDisplayEnabled() {
++  return g_dew_display_handler != nullptr;
++}
++
++struct DewShare {
++  int capturer_browser_id = 0;
++  int kind = 0;
++  int shared_browser_id = 0;
++  bool disable_local_echo = false;
++  // The source's sound as the person picked it: a page switch keeps it.
++  bool audio = false;
++  // Live MediaStreamUIs for the share: a page switch makes a new one before
++  // the old one goes. The share ends with the last.
++  int live_uis = 0;
++  base::RepeatingClosure stop;
++  content::MediaStreamUI::SourceCallback source;
++  // macOS's picker session to let go of when the share ends.
++  content::DesktopMediaID picker_source;
++};
++
++std::map<uint64_t, DewShare>& DewShares() {
++  static base::NoDestructor<std::map<uint64_t, DewShare>> shares;
++  return *shares;
++}
++
++// Page switches asked for through dew_display_capture_switch_v1, by the
++// target page's main frame (render process id, routing id): share id and the
++// target's browser id. Answered without asking the client.
++struct DewPendingSwitch {
++  uint64_t share_id = 0;
++  int browser_id = 0;
++};
++std::map<std::pair<int, int>, DewPendingSwitch>& DewSwitches() {
++  static base::NoDestructor<
++      std::map<std::pair<int, int>, DewPendingSwitch>>
++      switches;
++  return *switches;
++}
++
++void DewNotify(uint64_t share_id, const DewShare& share, int state) {
++  if (g_dew_display_handler) {
++    g_dew_display_handler(g_dew_display_context, share_id,
++                              share.capturer_browser_id, share.kind,
++                              share.shared_browser_id,
++                              share.source.is_null() ? 0 : 1, state);
++  }
++}
++
++void DewClosePicker(const content::DesktopMediaID& source);
++
++// macOS's picker session of |media_id| (a window or a screen it gave), if any.
++void DewClosePickerOf(const content::DesktopMediaID& media_id) {
++  if (media_id.id_type ==
++      content::DesktopMediaID::IdType::kNativePickerSession) {
++    DewClosePicker(content::DesktopMediaID(media_id.type, media_id.id));
++  }
++}
++
++void DewClosePicker(const content::DesktopMediaID& source) {
++  if (source.is_null()) {
++    return;
++  }
++  content::GetIOThreadTaskRunner({})->PostTask(
++      FROM_HERE,
++      base::BindOnce(&content::desktop_capture::CloseNativeScreenCapturePicker,
++                     source));
++}
++
++// The stream's UI: CEF's own (which reports capture to the client) and the
++// one Chrome's device helper registered (its capture indicator), and the
++// share's report to the app. Focus stays where it is: no SetFocus.
++class DewShareUI : public content::MediaStreamUI {
++ public:
++  DewShareUI(uint64_t share_id,
++                 std::unique_ptr<content::MediaStreamUI> cef_ui,
++                 std::unique_ptr<content::MediaStreamUI> chrome_ui)
++      : share_id_(share_id),
++        cef_ui_(std::move(cef_ui)),
++        chrome_ui_(std::move(chrome_ui)) {
++    auto it = DewShares().find(share_id_);
++    if (it != DewShares().end()) {
++      it->second.live_uis++;
++    }
++  }
++
++  DewShareUI(const DewShareUI&) = delete;
++  DewShareUI& operator=(const DewShareUI&) = delete;
++
++  ~DewShareUI() override {
++    auto it = DewShares().find(share_id_);
++    if (it == DewShares().end() || --it->second.live_uis > 0) {
++      return;
++    }
++    DewShare share = std::move(it->second);
++    DewShares().erase(it);
++    DewClosePicker(share.picker_source);
++    share.source.Reset();
++    DewNotify(share_id_, share, 0);
++  }
++
++  gfx::NativeViewId OnStarted(
++      base::RepeatingClosure stop,
++      SourceCallback source,
++      const std::string& label,
++      std::vector<content::DesktopMediaID> screen_capture_ids,
++      StateChangeCallback state_change) override {
++    gfx::NativeViewId id = 0;
++    if (cef_ui_) {
++      id = cef_ui_->OnStarted(stop, source, label, screen_capture_ids,
++                              state_change);
++    }
++    if (chrome_ui_) {
++      const gfx::NativeViewId chrome_id = chrome_ui_->OnStarted(
++          stop, source, label, screen_capture_ids, state_change);
++      if (!id) {
++        id = chrome_id;
++      }
++    }
++    auto it = DewShares().find(share_id_);
++    if (it != DewShares().end()) {
++      it->second.stop = stop;
++      // Only a page can be switched to another page (Chrome's "Share this
++      // tab instead").
++      it->second.source =
++          it->second.kind == kDewPage ? source : SourceCallback();
++      DewNotify(share_id_, it->second, 1);
++    }
++    return id;
++  }
++
++  void OnDeviceStoppedForSourceChange(
++      const std::string& label,
++      const content::DesktopMediaID& old_media_id,
++      const content::DesktopMediaID& new_media_id,
++      bool captured_surface_control_active) override {
++    for (auto* ui : {cef_ui_.get(), chrome_ui_.get()}) {
++      if (ui) {
++        ui->OnDeviceStoppedForSourceChange(label, old_media_id, new_media_id,
++                                           captured_surface_control_active);
++      }
++    }
++  }
++
++  void OnDeviceStopped(const std::string& label,
++                       const content::DesktopMediaID& media_id) override {
++    for (auto* ui : {cef_ui_.get(), chrome_ui_.get()}) {
++      if (ui) {
++        ui->OnDeviceStopped(label, media_id);
++      }
++    }
++  }
++
++  void OnRegionCaptureRectChanged(
++      const std::optional<gfx::Rect>& region_capture_rect) override {
++    for (auto* ui : {cef_ui_.get(), chrome_ui_.get()}) {
++      if (ui) {
++        ui->OnRegionCaptureRectChanged(region_capture_rect);
++      }
++    }
++  }
++
++ private:
++  const uint64_t share_id_;
++  std::unique_ptr<content::MediaStreamUI> cef_ui_;
++  std::unique_ptr<content::MediaStreamUI> chrome_ui_;
++};
++
+ class CefMediaAccessQuery {
+  public:
+   using CallbackType = content::MediaResponseCallback;
+@@ -121,6 +366,79 @@ class CefMediaAccessQuery {
+     return std::move(callback_);
+   }
+ 
++  // Dew (patch 0053).
++  const content::MediaStreamRequest& request() const { return request_; }
++  CefBrowserHostBase* browser() const { return browser_.get(); }
++
++  bool is_display_request() const {
++    return request_.video_type ==
++               blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE ||
++           request_.video_type ==
++               blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB;
++  }
++
++  void Reject(blink::mojom::MediaStreamRequestResult result) {
++    CEF_REQUIRE_UIT();
++    if (callback_.is_null()) {
++      return;
++    }
++    std::move(callback_).Run(blink::mojom::StreamDevicesSet(), result,
++                             /*ui=*/nullptr);
++  }
++
++  // Answers with |devices| for the share |share_id| (a new one, or a page
++  // switch of an existing one).
++  void ExecuteWithDevices(uint64_t share_id,
++                          int kind,
++                          int shared_browser_id,
++                          const content::DesktopMediaID& media_id,
++                          blink::mojom::StreamDevices devices,
++                          std::unique_ptr<content::MediaStreamUI> chrome_ui) {
++    CEF_REQUIRE_UIT();
++    if (callback_.is_null()) {
++      return;
++    }
++    if (!devices.video_device.has_value()) {
++      DewClosePickerOf(media_id);
++      Reject(blink::mojom::MediaStreamRequestResult::INVALID_STATE);
++      return;
++    }
++    // A page switch of a running share: reported once answered (content may
++    // not start its UI again).
++    const bool is_switch = DewShares().count(share_id) > 0;
++    DewShare& share = DewShares()[share_id];
++    share.capturer_browser_id = browser_->GetIdentifier();
++    share.kind = kind;
++    share.shared_browser_id = shared_browser_id;
++    share.disable_local_echo =
++        media_id.type == content::DesktopMediaID::TYPE_WEB_CONTENTS &&
++        media_id.web_contents_id.disable_local_echo;
++    if (!is_switch) {
++      share.audio = media_id.audio_share;
++    }
++    if (media_id.id_type ==
++        content::DesktopMediaID::IdType::kNativePickerSession) {
++      share.picker_source = content::DesktopMediaID(media_id.type, media_id.id);
++    }
++
++    auto cef_ui = browser_->GetMediaStreamRegistrar()->MaybeCreateMediaStreamUI(
++        devices.video_device.has_value(), devices.audio_device.has_value());
++    auto ui = std::make_unique<DewShareUI>(share_id, std::move(cef_ui),
++                                               std::move(chrome_ui));
++
++    blink::mojom::StreamDevicesSet stream_devices_set;
++    stream_devices_set.stream_devices.emplace_back(
++        blink::mojom::StreamDevices::New());
++    *stream_devices_set.stream_devices[0] = std::move(devices);
++    std::move(callback_).Run(stream_devices_set,
++                             blink::mojom::MediaStreamRequestResult::OK,
++                             std::move(ui));
++    auto it = DewShares().find(share_id);
++    if (is_switch && it != DewShares().end()) {
++      DewNotify(share_id, it->second, 1);
++    }
++  }
++
+   void ExecuteCallback(uint32_t allowed_permissions) {
+     CEF_REQUIRE_UIT();
+ 
+@@ -179,7 +497,11 @@ class CefMediaAccessQuery {
+     return (request_.video_type ==
+             blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE) ||
+            (request_.video_type ==
+-            blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE);
++            blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE) ||
++           // Dew (patch 0053): preferCurrentTab asks the client too.
++           (DewDisplayEnabled() &&
++            request_.video_type ==
++                blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB);
+   }
+ 
+   blink::mojom::StreamDevicesSetPtr GetRequestedMediaDevices() const {
+@@ -303,13 +625,42 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+   using CallbackType = CefMediaAccessQuery;
+ 
+   explicit CefMediaAccessCallbackImpl(CallbackType&& callback)
+-      : callback_(std::move(callback)) {}
++      : callback_(std::move(callback)) {
++    // Dew (patch 0053): a display request the app may answer with a
++    // source, by id.
++    if (DewDisplayEnabled() && callback_.is_display_request()) {
++      display_id_ = ++g_dew_display_next_id;
++      Requests()[display_id_] = this;
++    }
++  }
+ 
+   CefMediaAccessCallbackImpl(const CefMediaAccessCallbackImpl&) = delete;
+   CefMediaAccessCallbackImpl& operator=(const CefMediaAccessCallbackImpl&) =
+       delete;
+ 
++  // Dew (patch 0053).
++  uint64_t display_id() const { return display_id_; }
++  static CefMediaAccessCallbackImpl* FromDisplayId(uint64_t id) {
++    auto it = Requests().find(id);
++    return it == Requests().end() ? nullptr : it->second;
++  }
++  const content::MediaStreamRequest& request() const {
++    return callback_.request();
++  }
++  // Takes the request to answer it with a source (UI thread). Null when it
++  // was answered already.
++  [[nodiscard]] CallbackType TakeForSource() { return std::move(callback_); }
++
+   ~CefMediaAccessCallbackImpl() override {
++    if (display_id_) {
++      if (CEF_CURRENTLY_ON_UIT()) {
++        Requests().erase(display_id_);
++      } else {
++        CEF_POST_TASK(CEF_UIT, base::BindOnce(
++                                   [](uint64_t id) { Requests().erase(id); },
++                                   display_id_));
++      }
++    }
+     if (!callback_.is_null()) {
+       // The callback is still pending. Cancel it now.
+       if (CEF_CURRENTLY_ON_UIT()) {
+@@ -345,7 +696,14 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+     callback.ExecuteCallback(allowed_permissions);
+   }
+ 
++  static std::map<uint64_t, CefMediaAccessCallbackImpl*>& Requests() {
++    static base::NoDestructor<std::map<uint64_t, CefMediaAccessCallbackImpl*>>
++        requests;
++    return *requests;
++  }
++
+   CallbackType callback_;
++  uint64_t display_id_ = 0;
+ 
+   IMPLEMENT_REFCOUNTING(CefMediaAccessCallbackImpl);
+ };
+@@ -356,6 +714,174 @@ bool CheckCommandLinePermission() {
+   return command_line->HasSwitch(switches::kEnableMediaStream);
+ }
+ 
++// Dew (patch 0053). The page |browser_id| shows, as a capture source.
++std::optional<content::DesktopMediaID> DewPageSource(int browser_id) {
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = browser ? browser->GetWebContents() : nullptr;
++  content::RenderFrameHost* main_frame =
++      contents ? contents->GetPrimaryMainFrame() : nullptr;
++  if (!main_frame) {
++    return std::nullopt;
++  }
++  return content::DesktopMediaID(
++      content::DesktopMediaID::TYPE_WEB_CONTENTS,
++      content::DesktopMediaID::kNullId,
++      content::WebContentsMediaCaptureId(
++          main_frame->GetProcess()->GetDeprecatedID(),
++          main_frame->GetRoutingID()));
++}
++
++void DewOnDevices(CefMediaAccessQuery query,
++                      uint64_t share_id,
++                      int kind,
++                      int shared_browser_id,
++                      content::DesktopMediaID media_id,
++                      blink::mojom::StreamDevices devices,
++                      std::unique_ptr<content::MediaStreamUI> chrome_ui) {
++  CEF_REQUIRE_UIT();
++  query.ExecuteWithDevices(share_id, kind, shared_browser_id, media_id,
++                           std::move(devices), std::move(chrome_ui));
++}
++
++// Builds the devices for |media_id| the way Chrome's display-media handler
++// does, without its notification UI, and answers |query| with them.
++void DewAnswer(CefMediaAccessQuery query,
++                   uint64_t share_id,
++                   int kind,
++                   int shared_browser_id,
++                   content::DesktopMediaID media_id) {
++  CEF_REQUIRE_UIT();
++  content::WebContents* contents =
++      query.browser() ? query.browser()->GetWebContents() : nullptr;
++  if (!contents) {
++    DewClosePickerOf(media_id);
++    query.Reject(blink::mojom::MediaStreamRequestResult::INVALID_STATE);
++    return;
++  }
++  const content::MediaStreamRequest request = query.request();
++  const bool capture_audio =
++      media_id.audio_share &&
++      request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE;
++  const bool disable_local_echo =
++      media_id.type == content::DesktopMediaID::TYPE_WEB_CONTENTS &&
++      media_id.web_contents_id.disable_local_echo;
++  const std::u16string title =
++      base::UTF8ToUTF16(request.url_origin.Serialize());
++  GetDevicesForDesktopCapture(
++      contents, media_id, request.video_type, request.audio_type,
++      request.security_origin, capture_audio, disable_local_echo,
++      request.suppress_local_audio_playback, request.restrict_own_audio,
++      /*display_notification=*/false, title,
++      request.captured_surface_control_active,
++      base::BindOnce(&DewOnDevices, std::move(query), share_id, kind,
++                     shared_browser_id, media_id));
++}
++
++// macOS's picker for a window or a screen: one of its three answers runs.
++class DewPick : public base::RefCounted<DewPick> {
++ public:
++  DewPick(CefMediaAccessQuery query, uint64_t share_id, int kind,
++              bool audio)
++      : query_(std::move(query)),
++        share_id_(share_id),
++        kind_(kind),
++        audio_(audio) {}
++
++  content::DesktopMediaID::Type type() const {
++    return kind_ == kDewWindow ? content::DesktopMediaID::TYPE_WINDOW
++                                   : content::DesktopMediaID::TYPE_SCREEN;
++  }
++
++  void Open() {
++    scoped_refptr<DewPick> self(this);
++    auto ui = content::GetUIThreadTaskRunner({});
++    content::GetIOThreadTaskRunner({})->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            &content::desktop_capture::OpenNativeScreenCapturePicker, type(),
++            base::BindPostTask(ui,
++                               base::BindOnce(&DewPick::OnCreated, self)),
++            base::BindPostTask(ui,
++                               base::BindOnce(&DewPick::OnPicked, self)),
++            base::BindPostTask(ui,
++                               base::BindOnce(&DewPick::OnCancelled, self)),
++            base::BindPostTask(ui, base::BindOnce(&DewPick::OnCancelled,
++                                                  self))));
++  }
++
++ private:
++  friend class base::RefCounted<DewPick>;
++  ~DewPick() = default;
++
++  void OnCreated(content::DesktopMediaID::Id source_id) {
++    source_id_ = source_id;
++  }
++
++  void OnPicked(webrtc::DesktopCapturer::Source source) {
++    if (query_.is_null()) {
++      return;
++    }
++    content::DesktopMediaID media_id(type(), source.id);
++    media_id.id_type = content::DesktopMediaID::IdType::kNativePickerSession;
++    media_id.audio_share = audio_;
++    if (kind_ == kDewWindow) {
++      const auto window_audio = DewWindowAudio(query_.request());
++      media_id.audio_share = audio_ && window_audio.has_value();
++      if (media_id.audio_share) {
++        media_id.window_audio_type = *window_audio;
++      }
++    }
++    DewAnswer(std::move(query_), share_id_, kind_, 0, media_id);
++  }
++
++  void OnCancelled() {
++    DewClosePicker(content::DesktopMediaID(type(), source_id_));
++    query_.Reject(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED);
++  }
++
++  CefMediaAccessQuery query_;
++  const uint64_t share_id_;
++  const int kind_;
++  const bool audio_;
++  content::DesktopMediaID::Id source_id_ = content::DesktopMediaID::kNullId;
++};
++
++// A page switch the app asked for comes back as a MEDIA_DEVICE_UPDATE request
++// for the new page: answered here, never asked.
++bool DewAnswerSwitch(CefMediaAccessQuery& query) {
++  const content::MediaStreamRequest& request = query.request();
++  if (request.request_type != blink::MEDIA_DEVICE_UPDATE ||
++      !query.is_display_request() ||
++      request.requested_video_device_ids.empty()) {
++    return false;
++  }
++  content::DesktopMediaID media_id =
++      content::DesktopMediaID::Parse(request.requested_video_device_ids.front());
++  if (media_id.type != content::DesktopMediaID::TYPE_WEB_CONTENTS) {
++    return false;
++  }
++  auto it = DewSwitches().find(
++      {media_id.web_contents_id.render_process_id,
++       media_id.web_contents_id.main_render_frame_id});
++  if (it == DewSwitches().end()) {
++    return false;
++  }
++  const DewPendingSwitch pending = it->second;
++  DewSwitches().erase(it);
++  auto share = DewShares().find(pending.share_id);
++  if (share == DewShares().end()) {
++    return false;
++  }
++  // The new page's sound only where the person shared sound (content asks again with the stream's audio type, whatever
++  // the person picked).
++  media_id.audio_share =
++      share->second.audio &&
++      request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE;
++  DewAnswer(std::move(query), pending.share_id, kDewPage,
++                pending.browser_id, media_id);
++  return true;
++}
++
+ }  // namespace
+ 
+ bool CheckMediaAccessPermission(CefBrowserHostBase* browser,
+@@ -381,6 +907,11 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+     return base::NullCallback();
+   }
+ 
++  // Dew (patch 0053): a page switch the app asked for.
++  if (DewDisplayEnabled() && DewAnswerSwitch(query)) {
++    return base::NullCallback();
++  }
++
+   bool handled = false;
+ 
+   if (auto client = browser->GetClient()) {
+@@ -395,9 +926,14 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+       if (!frame) {
+         frame = browser->GetMainFrame();
+       }
++      // Dew (patch 0053): dew_display_capture_current_v1() names
++      // this request while the client is asked.
++      const uint64_t previous_display = g_dew_display_current;
++      g_dew_display_current = callbackImpl->display_id();
+       handled = handler->OnRequestMediaAccessPermission(
+           browser, frame, request.security_origin.spec(), requested_permissions,
+           callbackImpl.get());
++      g_dew_display_current = previous_display;
+       if (!handled) {
+         LOG_IF(ERROR, callbackImpl->IsDisconnected())
+             << "Should return true from OnRequestMediaAccessPermission when "
+@@ -513,3 +1049,208 @@ dew_media_allowed_once_v1(int browser_id, const char* site_url) {
+   }
+   return once;
+ }
++
++// Dew (patch 0053, screen sharing picked in the app). See DewShareUI
++// above. UI thread only; every export returns -1 (or 0) off it.
++
++// Sets the app's handler (null: none, and display requests go back to CEF's
++// own answer: the whole first screen). With a handler, preferCurrentTab
++// requests reach the client too, and a display request can be answered with
++// a source. Returns 1.
++extern "C" __attribute__((visibility("default"))) int
++dew_display_capture_set_handler_v1(
++    void (*handler)(void* context,
++                    uint64_t share_id,
++                    int capturer_browser_id,
++                    int kind,
++                    int shared_browser_id,
++                    int can_switch,
++                    int state),
++    void* context) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return -1;
++  }
++  media_access_query::g_dew_display_handler = handler;
++  media_access_query::g_dew_display_context = context;
++  return 1;
++}
++
++// While the client's OnRequestMediaAccessPermission runs: the id of the
++// getDisplayMedia request it is asked about, or 0 (not one, or no handler).
++extern "C" __attribute__((visibility("default"))) uint64_t
++dew_display_capture_current_v1() {
++  return CEF_CURRENTLY_ON_UIT() ? media_access_query::g_dew_display_current
++                                : 0;
++}
++
++// What the page asked for, as JSON in |buffer| (|size| bytes, with the
++// terminating NUL): {"thisTab", "audio", "surface" ("browser", "window",
++// "monitor" or ""), "excludeSelf", "excludeMonitor", "excludeSystemAudio",
++// "windowAudio" ("exclude", "window", "system"), "windowSound" (what a window
++// share's sound would be: "app" or "none"; never the Mac's),
++// "systemAudioSupported"}. Returns the JSON's length, -1 for an unknown request
++// or a buffer too small.
++extern "C" __attribute__((visibility("default"))) int
++dew_display_capture_hints_v1(uint64_t request_id,
++                                 char* buffer,
++                                 size_t size) {
++  if (!CEF_CURRENTLY_ON_UIT() || !buffer) {
++    return -1;
++  }
++  auto* impl =
++      media_access_query::CefMediaAccessCallbackImpl::FromDisplayId(request_id);
++  if (!impl) {
++    return -1;
++  }
++  const content::MediaStreamRequest& request = impl->request();
++  const char* surface = "";
++  switch (request.preferred_display_surface) {
++    case blink::mojom::PreferredDisplaySurface::BROWSER:
++      surface = "browser";
++      break;
++    case blink::mojom::PreferredDisplaySurface::WINDOW:
++      surface = "window";
++      break;
++    case blink::mojom::PreferredDisplaySurface::MONITOR:
++      surface = "monitor";
++      break;
++    case blink::mojom::PreferredDisplaySurface::NO_PREFERENCE:
++      break;
++  }
++  const char* window_audio = "exclude";
++  switch (request.window_audio_preference) {
++    case blink::mojom::WindowAudioPreference::kWindow:
++      window_audio = "window";
++      break;
++    case blink::mojom::WindowAudioPreference::kSystem:
++      window_audio = "system";
++      break;
++    case blink::mojom::WindowAudioPreference::kExclude:
++      break;
++  }
++  base::DictValue dict;
++  dict.Set("thisTab",
++           request.video_type ==
++               blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB);
++  dict.Set("audio",
++           request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE);
++  dict.Set("surface", surface);
++  dict.Set("excludeSelf", request.exclude_self_browser_surface);
++  dict.Set("excludeMonitor", request.exclude_monitor_type_surfaces);
++  dict.Set("excludeSystemAudio", request.exclude_system_audio);
++  dict.Set("windowAudio", window_audio);
++  dict.Set("systemAudioSupported", media::IsSystemLoopbackCaptureSupported());
++  dict.Set("windowSound",
++           media_access_query::DewWindowAudio(request).has_value() ? "app"
++                                                                       : "none");
++  std::string json;
++  base::JSONWriter::Write(dict, &json);
++  if (json.size() + 1 > size) {
++    return -1;
++  }
++  memcpy(buffer, json.c_str(), json.size() + 1);
++  return static_cast<int>(json.size());
++}
++
++// Answers request |request_id| with a source instead of the client's
++// CefMediaAccessCallback (whose Continue then does nothing): |kind| 1 the
++// page of browser |page_browser_id| (for preferCurrentTab, only the page that
++// asked), 2 a window or 3 a screen, picked next in macOS's picker (its Cancel
++// refuses: NotAllowedError). |audio|: the source's sound (the page's, the
++// window's app or the Mac's), where the page asked for sound. Returns the
++// share's id (it reports as that id to the handler once it starts), 0 when
++// the request is gone or answered, -1 for a bad argument.
++extern "C" __attribute__((visibility("default"))) int64_t
++dew_display_capture_choose_v1(uint64_t request_id,
++                                  int kind,
++                                  int page_browser_id,
++                                  int audio) {
++  using namespace media_access_query;
++  if (!CEF_CURRENTLY_ON_UIT() || kind < kDewPage || kind > kDewScreen) {
++    return -1;
++  }
++  auto* impl = CefMediaAccessCallbackImpl::FromDisplayId(request_id);
++  if (!impl) {
++    return 0;
++  }
++  std::optional<content::DesktopMediaID> page;
++  if (kind == kDewPage) {
++    page = DewPageSource(page_browser_id);
++    if (!page) {
++      return -1;
++    }
++  } else if (!base::FeatureList::IsEnabled(media::kUseSCContentSharingPicker)) {
++    // Chromium's native picker is off (the app passes
++    // --enable-features=UseSCContentSharingPicker): opening it would crash.
++    return -1;
++  }
++  CefMediaAccessQuery query = impl->TakeForSource();
++  if (query.is_null()) {
++    return 0;
++  }
++  const uint64_t share_id = request_id;
++  if (kind == kDewPage) {
++    const bool this_tab =
++        query.request().video_type ==
++        blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB;
++    if (this_tab && (!query.browser() ||
++                     query.browser()->GetIdentifier() != page_browser_id)) {
++      query.Reject(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED);
++      return 0;
++    }
++    page->audio_share = audio != 0;
++    page->web_contents_id.disable_local_echo =
++        query.request().disable_local_echo ||
++        query.request().suppress_local_audio_playback;
++    DewAnswer(std::move(query), share_id, kDewPage, page_browser_id,
++                  *page);
++  } else {
++    base::MakeRefCounted<DewPick>(std::move(query), share_id, kind,
++                                      audio != 0)
++        ->Open();
++  }
++  return static_cast<int64_t>(share_id);
++}
++
++// Ends share |share_id| (the page gets its track's "ended"). Returns 1, or 0
++// for a share that isn't running.
++extern "C" __attribute__((visibility("default"))) int
++dew_display_capture_stop_v1(uint64_t share_id) {
++  using namespace media_access_query;
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return -1;
++  }
++  auto it = DewShares().find(share_id);
++  if (it == DewShares().end() || it->second.stop.is_null()) {
++    return 0;
++  }
++  it->second.stop.Run();
++  return 1;
++}
++
++// Shares the page of browser |page_browser_id| instead in page share
++// |share_id| (Chrome's "Share this tab instead"; the handler reports it once
++// the new page is captured). Returns 1, 0 when the share can't switch (not a
++// page, or the page that asked turned switching off), -1 for an unknown page.
++extern "C" __attribute__((visibility("default"))) int
++dew_display_capture_switch_v1(uint64_t share_id, int page_browser_id) {
++  using namespace media_access_query;
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return -1;
++  }
++  auto it = DewShares().find(share_id);
++  if (it == DewShares().end() || it->second.source.is_null()) {
++    return 0;
++  }
++  std::optional<content::DesktopMediaID> page =
++      DewPageSource(page_browser_id);
++  if (!page) {
++    return -1;
++  }
++  page->web_contents_id.disable_local_echo = it->second.disable_local_echo;
++  DewSwitches()[{page->web_contents_id.render_process_id,
++                     page->web_contents_id.main_render_frame_id}] = {
++      share_id, page_browser_id};
++  it->second.source.Run(*page, /*captured_surface_control_active=*/false);
++  return 1;
++}
