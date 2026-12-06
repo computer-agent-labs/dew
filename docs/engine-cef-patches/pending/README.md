@@ -88,7 +88,10 @@ holds them (`4C4C4482-5555-3144-A199-B203A2B6FFE2`); their stories are in `../RE
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).
 
-The 156 draft of `0026-native-form-signal.patch` that waited here is gone: the refitted patch is at the top level since the move to CEF 158, and the engine train would have taken a pending patch of the same name as an update of it. The 156 copy, built only into the measurement engine E26, is kept in `../8078/pending/`; `0026-COVERAGE.md` stays here (the code links to it).
+The 156 draft of `0026-native-form-signal.patch` that waited here is gone: the refitted patch is at the top level since
+the move to CEF 158, and the official engine build would have taken a pending patch of the same name as an update of it.
+The 156 copy, built only into the measurement engine E26, is no longer kept in this tree; `0026-COVERAGE.md` stays here
+(the code links to it).
 
 Dew's side: the helper looks the export up in
 the renderer and turns the signal on while a page there runs the field scripts, sets `window.dew.nativeFormSignal = 1`
@@ -100,7 +103,7 @@ scripts get a no-op script run per batch of form changes. The `passwords (0026 n
 are its gate; they are ENV-blocked on an engine without 0026.
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
-to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
+to the top level together on 2026-11-11, with the official 156 engine that holds them (the 156 set, no longer kept in this tree). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30
 until the release engine switched to the official build.
 

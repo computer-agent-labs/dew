@@ -2,7 +2,7 @@
 
 The patches in this folder are Dew's Chromium/CEF patches fitted to CEF branch 8127, Chromium 158.0.8127.18, the release
 engine since the move from CEF 156.0.15 (branch 8078, Chromium 156.0.8078.80). Chrome stable was 157 then, and CEF
-never made a 157 branch. The 156 set is in `8078/`.
+never made a 157 branch. The 156 set is no longer kept in this tree.
 
 Same file names as the 156 set, applied the same way (name order, `git apply -p1` from `chromium/src`, CEF's files under
 `cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156), 0026 (native form signal) and
@@ -106,6 +106,7 @@ the page is discarded in place (0009).
 6. The patches' exports that Dew looks up with dlsym keep their names and signatures. The JSON questions of 0018 keep
    their schema. No change in `DewBrowser`/`DewEngineCore` lookups.
 
-Tooling, changed with the move: `scripts/build-codec-cef.sh` builds branch 8127 by default (CEF version, commit
-`8c29be2`, tree `cef-chromium-build-158`, this folder's patches) and keeps `--branch 8078` for the 156 set in `8078/`.
+Tooling, changed with the move: `scripts/build-codec-cef.sh` builds branch 8127 (CEF version, commit `8c29be2`, tree
+`cef-chromium-build-158`, this folder's patches); the 156 set and its `--branch 8078` build are no longer kept in this
+tree.
 `scripts/bootstrap-cef.sh` names CEF 158 and takes the CDN's `_beta` file while CEF hasn't marked 158.0.3 stable.

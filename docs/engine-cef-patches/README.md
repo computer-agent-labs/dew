@@ -28,9 +28,13 @@ the next official engine is built with it and that engine's change writes it ove
 (`pending/README.md`). Earlier changes were new patches on top of the old one (0044 and 0047 on 0022) or edits here
 with the release engine rebuilt by hand (0026's v2).
 
-The 156 set (CEF 156.0.15, branch 8078, the release engine until this move) is in `8078/`, as it was on main
-before the move: `scripts/build-codec-cef.sh --branch 8078` still builds it, so going back is a revert, not a refit
-(see `8078/README.md`).
+The patches' names are `dew_…` (exports), `dew-…` (switches), `Dew…` (types, `DewExtensionLease`) and
+`-dew_add/removeChromiumNotificationDelegate:` (0038's selectors on the embedder): the app looks each export up as
+`dew_NAME` (`dew::EngineExport`, the helper's `PatchExport`). Every engine in use (the release engine, the test Macs' and
+the dev dists) has these names.
+
+The 156 set (CEF 156.0.15, branch 8078, the release engine until this move) is no longer kept in this tree, nor
+`scripts/build-codec-cef.sh --branch 8078`, which built it.
 
 What the move from 156 changed, patch by patch: `REFIT.md` has the full story. In short:
 
@@ -117,7 +121,7 @@ a 158 engine without 0035.
 
 | Patch | On 158 | Why |
 |---|---|---|
-| 0006 webauthn-embedder-window | as written for 156 | System passkeys (waiting for Apple's browser passkey capability): Chrome's WebAuthn delegate finds no Views widget for a page in Dew's own NSWindow, and without a window it skips the iCloud Keychain discovery. The patch gives it the window that holds the page now (none for a hidden page's modal request, so a sheet never opens over another page). Three files, `chrome/browser/webauthn/chrome_authenticator_request_delegate{.cc,_mac.h,_mac.mm}`; no export. Applies to 158 unchanged; the 156 copy is in `8078/pending/`. |
+| 0006 webauthn-embedder-window | as written for 156 | System passkeys (waiting for Apple's browser passkey capability): Chrome's WebAuthn delegate finds no Views widget for a page in Dew's own NSWindow, and without a window it skips the iCloud Keychain discovery. The patch gives it the window that holds the page now (none for a hidden page's modal request, so a sheet never opens over another page). Three files, `chrome/browser/webauthn/chrome_authenticator_request_delegate{.cc,_mac.h,_mac.mm}`; no export. Applies to 158 unchanged; the 156 copy is no longer kept in this tree. |
 | 0029 webauthn-dialog-in-embedder | written for 156, carried unchanged | Passkeys from a phone or a security key in Dew's own card: Chromium's WebAuthn dialog's steps go to the app (exports `dew_webauthn_set_handler`, `_state`, `_action`, `_pin`) instead of Chrome's tab-modal widget, and the app sets `DEW_ENGINE_PASSKEY_DIALOG` so Dew's passkey gate lets modal sign-ins and creates through; without the exports the gate keeps every WebAuthn flow in the page. Edits `chrome_authenticator_request_delegate.cc` in a different place from 0006 (they apply in name order, in the other order, and 0029 comes off with 0006 on; checked 2026-11-18); this engine is the first build with both (its dev engine, `e20261118-120220-passkey-158-10832`, had it without 0006; two duplicate `using Step` lines that build warned about were dropped after it). Moved with 0031, which a phone sign-in needs. |
 | 0030 find-scroll-to-match | new here | Find in page scrolls to its match again. Chromium 158 added `scroll_to_match` to `FindTabHelper::StartFinding` ahead of `run_synchronously_for_testing`; CEF 158.0.3's `CefBrowserHostBase::Find` still passes five arguments, so its `false` for the test flag turned scrolling off. One line in `cef/libcef/browser/browser_host_base.cc` (after 0009's hunk there); no export: without it find steps and counts but doesn't scroll. On a refit, drop it once CEF passes the parameter itself. |
 | 0031 bluetooth-permission-prompt-continue-on-shutdown | new here | Quitting while macOS's first "Dew would like to use Bluetooth" alert is up no longer waits for it. A phone sign-in (0029) runs `BluetoothAdapterMac::TriggerSystemPermissionPrompt`, which posts `[IOBluetoothDevice pairedDevices]` to the thread pool, blocking until the alert is answered; posted SKIP_ON_SHUTDOWN, it held `CefShutdown` until Dew's 10 s quit watchdog. The patch posts it CONTINUE_ON_SHUTDOWN (it touches no Chromium object). One task trait in `device/bluetooth/bluetooth_adapter_mac.mm`, no file another patch touches. Checked on a 158 dev engine with 0029 and 0031 (`e20261118-224712-bt-quit-hang-25585`): quit with the alert unanswered, 692 ms in `CefShutdown`, no forced exit. Upstream and Chrome 157 wait the same way. |
