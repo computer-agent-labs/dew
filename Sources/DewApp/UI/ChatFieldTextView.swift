@@ -170,17 +170,13 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
     // `DewAgentFieldFocus.focused` stays true with nothing focused. The input box usually gives it up first (its own
     // `viewWillMove`); this covers the field leaving on its own.
     if newWindow == nil, window?.firstResponder === self { onFocus?(false) }
-    if newWindow == nil {
-      letGoForClick = false
-      stopWatchingClicks()
-    }
+    if newWindow == nil { stopWatchingClicks() }
     super.viewWillMove(toWindow: newWindow)
   }
 
   override func becomeFirstResponder() -> Bool {
     let became = super.becomeFirstResponder()
     if became {
-      letGoForClick = false
       watchClicksAway()
       onFocus?(true)
     }
@@ -190,8 +186,7 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   override func resignFirstResponder() -> Bool {
     let resigned = super.resignFirstResponder()
     if resigned {
-      // Given up for a click: watching on until the next mouse-down, which ends `letGoForClick`.
-      if !letGoForClick { stopWatchingClicks() }
+      stopWatchingClicks()
       onFocus?(false)
     }
     return resigned
@@ -200,23 +195,13 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   /// Where a click keeps the keyboard in the field (the box around it, its chip and Send too: `DewAgentInputBox`); a click
   /// anywhere else in its window gives it up. Nil: no click-away.
   weak var clickRegion: NSView?
-  /// True when the field gave up the keyboard for a mouse-down, false at the next mouse-down (or once it has the
-  /// keyboard again, or leaves the window): that click's own action can still see it as focused
-  /// (`DewAgentFieldFocus.letGoForClick`).
-  var onLetGoForClick: ((Bool) -> Void)?
   private var clickAwayMonitor: Any?
-  /// Gave up the keyboard for the mouse-down being handled, until the next mouse-down (`onLetGoForClick`).
-  private var letGoForClick = false {
-    didSet { if letGoForClick != oldValue { onLetGoForClick?(letGoForClick) } }
-  }
 
   /// While the field has the keyboard, a mouse-down in its window outside `clickRegion` (the page, the sidebar, the
   /// panel around it, the window's empty background) gives it up first, as Esc does; the click itself goes on as usual,
   /// so a page or a field it lands on takes the keyboard next, and what's written stays (`DewAgentChatTextView
   /// .FieldTextView.watchClicksAway`). Clicks in other windows leave it, and so do another agent's
-  /// (`dew ui click`, `WindowInput.isAgents`). The click's own action still sees the field as focused (`letGoForClick`):
-  /// the top bar's Dew Agent button closes the panel as before (`DewAgentFieldFocus.focusedForCommand`). Lives only
-  /// while the field has the keyboard (or until the next mouse-down after a click gave it up); per event it compares a
+  /// (`dew ui click`, `WindowInput.isAgents`). Lives only while the field has the keyboard; per event it compares a
   /// responder and a window and converts one point: no layout, nothing observed.
   private func watchClicksAway() {
     guard clickAwayMonitor == nil, clickRegion != nil else { return }
@@ -225,17 +210,11 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
         guard let self, let window = self.window else { self?.stopWatchingClicks(); return }
-        guard window.firstResponder === self else {
-          // A new click after the one the field gave the keyboard up for.
-          self.letGoForClick = false
-          self.stopWatchingClicks()
-          return
-        }
+        guard window.firstResponder === self else { self.stopWatchingClicks(); return }
         guard e.window === window, !WindowInput.isAgents(e) else { return }
         let area: NSView = self.clickRegion.flatMap { $0.window === window ? $0 : nil } ?? self.enclosingScrollView ?? self
         guard !area.bounds.contains(area.convert(e.locationInWindow, from: nil)) else { return }
-        self.letGoForClick = true
-        if !window.makeFirstResponder(nil) { self.letGoForClick = false }
+        _ = window.makeFirstResponder(nil)
       }
       return event
     }
