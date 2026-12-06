@@ -2510,6 +2510,74 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.log.contains("handlePopup(close)"))
   }
 
+  /// Over a Peek, the app's keys that leave the page or open something run (a bug: ⌃Tab and ⌘T did
+  /// nothing): ⌘T, ⌃Tab and ⌃⇧Tab before its page, also while one of its fields is typed in, in both styles. ⌘R (it would
+  /// reload the page under it) and single keys stay its page's; D still closes it. A sign-in pop-up keeps its own keys; a
+  /// Peek in a mini-window gets the mini-window's (⌘N, never ⌘T); Close Peek put on ⌘T wins there.
+  func testAppKeysThatLeaveThePageRunOverAPeek() {
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    func controlTab(_ flags: NSEvent.ModifierFlags) -> KeyEvent { event(.keyDown, keyCode: 48, characters: "\t", flags: flags) }
+    for style in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(style)
+      XCTAssertEqual(env.guaranteedMappingState(page), .peek, "\(style)")
+      for snapshot in [page, typingInPage] {
+        let name = "\(style), typing: \(snapshot.editableFocused)"
+        context.clearLog()
+        XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: snapshot), .consume, "\(name): ⌘T")
+        XCTAssertTrue(context.log.contains { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }, "\(name): a New Page")
+        if env.modals.modal != nil { env.modals.dismiss() }
+        for flags: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
+          XCTAssertEqual(pipeline.handleKeyDown(controlTab(flags), snapshot: snapshot), .consume, "\(name) \(flags)")
+          XCTAssertTrue(env.recentPages.isOpen, "\(name) \(flags): the recent pages switcher")
+          env.recentPages.cancel()
+        }
+      }
+      context.clearLog()
+      let reload = down("r", .command)
+      XCTAssertEqual(pipeline.handleKeyDown(reload, snapshot: page), .passThrough, "\(style): ⌘R")
+      XCTAssertFalse(pipeline.handleUnconsumedKeyDown(reload, snapshot: page), "\(style): ⌘R isn't Dew's over a Peek")
+      let j = down("j")
+      XCTAssertEqual(pipeline.handleKeyDown(j, snapshot: page), .passThrough, "\(style): J is the Peek page's")
+      XCTAssertFalse(pipeline.handleUnconsumedKeyDown(j, snapshot: page), "\(style): J")
+      XCTAssertFalse(context.log.contains { $0.hasPrefix("reload") || $0.hasPrefix("goToNextTab") }, "\(style): \(context.log)")
+    }
+    env.setMappingMode(.modern)
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .consume)
+    XCTAssertTrue(context.log.contains("handlePopup(close)"), "D closes the Peek")
+
+    // A sign-in pop-up: ⌘T is its page's (going to another page would close the Peek under one, and the sign-in with it).
+    context.popupModalIsPeek = false
+    XCTAssertEqual(env.guaranteedMappingState(page), .popup)
+    context.clearLog()
+    let t = down("t", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(t, snapshot: page), .passThrough)
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(t, snapshot: page))
+    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+
+    // A Peek in a mini-window: the mini-window's keys that leave it.
+    context.popupModalIsPeek = true
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    let inMini = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))
+    XCTAssertEqual(env.guaranteedMappingState(inMini), .miniWindowPeek)
+    context.clearLog()
+    XCTAssertEqual(pipeline.handleKeyDown(down("n", .command), snapshot: inMini), .consume, "⌘N")
+    XCTAssertTrue(context.log.contains("openNewWindow"))
+    let miniT = down("t", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(miniT, snapshot: inMini), .passThrough, "⌘T")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(miniT, snapshot: inMini))
+    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+    context.miniWindowTabID = nil
+
+    // Close Peek put on ⌘T: the Peek's ⌘T.
+    env.shortcuts.setShortcuts([Shortcut("t", .command)], for: .closePeek)
+    context.clearLog()
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: page), .consume)
+    XCTAssertTrue(context.log.contains("handlePopup(close)"))
+    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+  }
+
   func testPopupModalUsesPopupMapping() {
     let popup = UUID()
     env.modals.present(.popup(tabID: popup))

@@ -817,4 +817,14 @@ extension BrowserWindows: TabRuntimeHost {
     app.flushShellUpdates?()
     app.window?.contentView?.layoutSubtreeIfNeeded()
   }
+  /// The window `goToTab` took `source` to (it may not be the active one yet) shows its pages at once; the Peek comes back
+  /// there once `source` shows (`AppState.reopenPeek`).
+  func reopenPeek(over source: BrowserTab, _ reopen: @escaping @MainActor () -> Void) {
+    guard let app = entries.first(where: { $0.app.activeFavorite === source })?.app ?? source.workspace.flatMap(window(showing:)) ?? active
+    else { return }
+    app.refreshDisplayedTabs(immediately: true)
+    app.flushShellUpdates?()
+    app.window?.contentView?.layoutSubtreeIfNeeded()
+    app.reopenPeek(over: source, reopen)
+  }
 }

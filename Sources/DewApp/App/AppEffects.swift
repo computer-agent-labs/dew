@@ -668,7 +668,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// A page the user went to shows on the next main-loop turn (not after the 100 ms debounce of background refreshes).
-  func didActivate(_ tab: BrowserTab) { app.refreshDisplayedTabs(nextTurn: true) }
+  func didActivate(_ tab: BrowserTab) {
+    // The window went to this page: a Peek over another page here closes on the refresh (`closePeekIfWindowMovedOn`).
+    app.pageActivatedSinceRefresh = tab.id
+    app.refreshDisplayedTabs(nextTurn: true)
+  }
 
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {
     SwitchCost.count("switch")

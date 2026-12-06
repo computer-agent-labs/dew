@@ -78,7 +78,7 @@ final class ShortcutModeResolutionTests: XCTestCase {
     for preference in ShortcutModePreference.allCases {
       for focus in [false, true] {
         for editable in [false, true] {
-          for state in [ShortcutMappingState.app, .popup, .popout] {
+          for state in [ShortcutMappingState.app, .popup, .popout, .peek, .miniWindowPeek] {
             XCTAssertEqual(mode(preference, override: true, focus: focus, state: state, editable: editable), .preferDew,
                            "\(preference) focus \(focus) editable \(editable) \(state)")
           }

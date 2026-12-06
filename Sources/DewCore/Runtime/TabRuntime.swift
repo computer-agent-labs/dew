@@ -74,6 +74,11 @@ public protocol TabRuntimeHost: AnyObject {
   /// An engine-driven activation or foreground foreign tab (`Target.activateTarget`, `window.focus()`, `Target.createTarget`)
   /// already hopped off the engine callback; flush displayed tabs now instead of waiting another turn or hitting burst debounce.
   func flushDisplayedTabsImmediately()
+  /// Undo of a Peek closed because its window went to another page (`TabRuntime.closePeek(_:windowMovedOn:)`), once it
+  /// went back to `source`: `reopen` (the Peek again) runs once the window showing `source` shows it in a pane, now
+  /// (after showing the window's pages at once) or when its side pane, still opening, does; not at all if another page is
+  /// gone to first, the page goes, or the pane's open is called off.
+  func reopenPeek(over source: BrowserTab, _ reopen: @escaping @MainActor () -> Void)
 }
 
 public extension TabRuntimeHost {
@@ -107,6 +112,7 @@ public extension TabRuntimeHost {
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {}
   func pageQuestionsEnded(of tab: BrowserTab) {}
   func flushDisplayedTabsImmediately() {}
+  func reopenPeek(over source: BrowserTab, _ reopen: @escaping @MainActor () -> Void) { reopen() }
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -1923,7 +1929,12 @@ public final class TabRuntime {
 
   /// Closes the Peek `popup` (✓, D / ⌘W, Esc, a click beside it; the host dismisses its card). Undo shows its page in
   /// Peek again.
-  public func closePeek(_ popup: any BrowserHandle) {
+  ///
+  /// `windowMovedOn`: closed because its window went to another page (⌃Tab, ⌘T, a workspace…,
+  /// `AppState.closePeekIfWindowMovedOn`), which gets its toast and shows it in that window (it may not be the active
+  /// one). Its Undo goes back to the page first and opens the Peek once the page shows (`TabRuntimeHost.reopenPeek`); a
+  /// Peek closed in place reopens where its page is, as before.
+  public func closePeek(_ popup: any BrowserHandle, windowMovedOn toast: ((ActionToast) -> Void)? = nil) {
     let source = popupSource(of: popup)
     let url = popup.state.url
     let signIn = signInTrails[registeredID(of: popup)]
@@ -1932,13 +1943,21 @@ public final class TabRuntime {
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
     if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
+    let movedOn = toast != nil
     // Peek again over its page (nothing if that page went).
     actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, scope: .pages([source]),
                             undo: { [weak self, weak source] in
-      guard let self, let source else { return }
-      self.showInPeek(url, over: source, signIn: signIn)
+      guard let self, let source, !source.liveState.pendingDeletion, source.workspace != nil || source.isFavorite else { return }
+      // In a mini-window it never moved on (nothing switches under it): reopened there, as a Peek closed in place.
+      guard movedOn, source.liveState.miniWindowID == nil else { return self.showInPeek(url, over: source, signIn: signIn) }
+      self.actions.goToTab(source, userInitiated: false)
+      self.host?.reopenPeek(over: source) { [weak self, weak source] in
+        guard let self, let source else { return }
+        self.showInPeek(url, over: source, signIn: signIn)
+      }
     }, cleanup: nil)
-    actions.fx.present(toast: ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true))
+    let closed = ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true)
+    if let toast { toast(closed) } else { actions.fx.present(toast: closed) }
   }
 
   /// Peek's browser is made at once, before its card shows, as before (`DEW_PEEK_OPEN_OLD=1`; kill switch).

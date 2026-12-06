@@ -586,6 +586,30 @@ public enum DefaultShortcuts {
   public static let popupOnlyOrder: [CommandID] = [.closePeek, .keepPopupAsPage]
   public static let popupOnly: Set<CommandID> = Set(popupOnlyOrder)
 
+  /// The app's commands whose keys also work over a Peek (`ShortcutStore.peekMapping`): the ones that leave the page or
+  /// open something new (a New Page, another page, a workspace, a window), or act on the window or the app. None acts on
+  /// "the page": under a Peek that's the page hidden behind it, so their keys stay the Peek's page's, as before. Left
+  /// out on purpose: Undo (⌘Z stays the field's), Mute, Focus, a side page (it would open beside the Peek's page), the
+  /// extensions' launcher and the password manager (they act on the page under the Peek). Only their keys with a
+  /// modifier other than ⇧: single keys keep reaching the Peek's page.
+  public static let overPeekCommands: Set<CommandID> = {
+    var ids: Set<CommandID> = [
+      .newPage, .pasteLinkAsNewPage, .reopenClosedPage,
+      .recentPageNext, .recentPagePrevious, .nextPageInActive, .previousPageInActive, .nextPage, .previousPage,
+      .nextLastAccessedPage, .previousLastAccessedPage,
+      .goToQuick, .previousWorkspace, .nextWorkspace, .createWorkspace, .createPrivateWorkspace, .showAllWorkspaces,
+      .newWindow, .newPrivateWindow, .closeWindow, .windowFullscreen,
+      .accountPreferences, .toggleLeftPanel, .toggleDownloadsManager, .toggleExtensionsManager, .toggleCheatSheet,
+      .lazySearch, .lazySearchCommands, .lazySearchHistory, .searchFromAnyApp, .showShelves,
+      // Print prints what's in front: the Peek (`AppState.printTarget`).
+      .printPage,
+    ]
+    ids.formUnion((0..<9).map(CommandID.goToPage))
+    ids.formUnion((0..<9).map(CommandID.goToWorkspace))
+    ids.formUnion((0..<BrowserLibrary.maxFavorites).map(CommandID.goToFavorite))
+    return ids
+  }()
+
   /// Commands whose default keys came after people had remapped theirs: a key the person added to
   /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict. Modern's New Window
   /// took ⌘N, which only New Workspace's classic alias had held: a key someone put there keeps it.

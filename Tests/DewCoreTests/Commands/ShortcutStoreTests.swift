@@ -812,6 +812,35 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes a Peek")
     XCTAssertEqual(store.popupMapping[.findInPeek], store.standardMapping[.findText], "⌘F finds in a Peek, as in a page")
     XCTAssertEqual(store.popupMapping[.zoomResetInPeek], store.standardMapping[.zoomReset], "Actual Size works in Peek")
+
+    // A Peek in front: its own keys, then the app's that leave the page or open something (a bug:
+    // ⌘T and ⌃Tab did nothing over a Peek). None that acts on the page hidden under it, and no single key.
+    let peek = store.mapping(for: .peek)
+    XCTAssertEqual(peek[.closePopup], store.popupMapping[.closePopup], "D still closes it")
+    XCTAssertEqual(peek[.newPage], store.appMapping[.newPage])
+    XCTAssertEqual(peek[.recentPageNext], [Shortcut(.tab, .control)])
+    XCTAssertEqual(peek[.recentPagePrevious], [Shortcut(.tab, [.control, .shift])])
+    for id: CommandID in [.newWindow, .goToWorkspace(0), .printPage] { XCTAssertNotNil(peek[id], "\(id) works over a Peek") }
+    for id: CommandID in [.doneActivePage, .reloadPage, .goBackInActive, .editActivePageLink, .zoomIn, .copyLinkMainPage, .savePage,
+                          .undoLastAction] {
+      XCTAssertNil(peek[id], "\(id) would act on the page under the Peek")
+    }
+    let ownIDs = Set(store.popupMapping.ids)
+    XCTAssertFalse(peek.entries.filter { !ownIDs.contains($0.id) }.contains { $0.shortcuts.contains(where: \.isSingleKey) },
+                   "no single key passes through (J, Space scroll the Peek's page)")
+    XCTAssertNil(peek[.nextPage]?.first { $0 == Shortcut("j") }, "Modern's J is the Peek page's")
+    // In a mini-window: only the mini-window's own keys that leave it; no Keep as page (it refuses there).
+    let miniPeek = store.mapping(for: .miniWindowPeek)
+    XCTAssertNotNil(miniPeek[.newWindow])
+    XCTAssertNotNil(miniPeek[.closeWindow])
+    for id: CommandID in [.newPage, .recentPageNext, .keepPopupAsPage, .sendPopupToSideView] { XCTAssertNil(miniPeek[id], "\(id)") }
+    // A sign-in pop-up's keys stay its own.
+    XCTAssertNil(store.mapping(for: .popup)[.newPage])
+    XCTAssertNil(store.mapping(for: .popup)[.printPage])
+    // Print put on a single key: not over a Peek.
+    store.setShortcuts([Shortcut("p")], for: .printPage)
+    XCTAssertNil(store.mapping(for: .peek)[.printPage])
+    XCTAssertNil(store.mapping(for: .miniWindowPeek)[.printPage])
   }
 
   func testClassicPopupMappingKeepsAPeekWithCommandO() {
@@ -834,6 +863,48 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(store.conflictingCommandIDs.contains(.keepPopupAsPage))
     XCTAssertFalse(store.conflictingCommandIDs.contains(.editActivePageLink))
     XCTAssertEqual(store.commands(sharing: Shortcut("l", .command), with: .editActivePageLink), [])
+    // Close Peek on ⌘T takes New Page's ⌘T over a Peek (taken out there, not ordered behind: the reserved pass runs the
+    // first reserved key it matches). Its row says so; New Page's doesn't, as ⌘T is New Page's everywhere else.
+    store.setShortcuts([], for: .keepPopupAsPage)
+    store.setShortcuts([Shortcut("t", .command)], for: .closePeek)
+    XCTAssertNil(store.mapping(for: .peek)[.newPage]?.first { $0 == Shortcut("t", .command) })
+    XCTAssertEqual(store.mapping(for: .peek)[.closePeek], [Shortcut("t", .command)])
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.newPage))
+    XCTAssertEqual(store.commands(sharing: Shortcut("t", .command), with: .closePeek), [.newPage])
+    XCTAssertEqual(store.commands(sharing: Shortcut("t", .command), with: .newPage), [])
+  }
+
+  /// A Peek key takes an app key over a Peek only where the pipeline can't tell them apart: the app's key as the layout
+  /// table moves it, the Peek's as stored, an arrow's fn as the override key has it.
+  func testAPeekKeyTakesAnAppKeyOnlyAsTheyAreDispatched() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .classic
+    let (store, _) = makeStore(settings)
+    store.customLayoutTables = [KeyboardLayoutTable(layoutKeys: "always", map: [(from: "t", to: "g")])]
+    store.rebuild()
+    XCTAssertEqual(store.appMapping[.newPage]?.first, Shortcut("g", .command), "New Page is on the key typing T: ⌘G here")
+    store.setShortcuts([Shortcut("t", .command)], for: .closePeek)
+    XCTAssertEqual(store.mapping(for: .peek)[.newPage]?.first, Shortcut("g", .command), "⌘G still opens a New Page over a Peek")
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.closePeek))
+    store.setShortcuts([Shortcut("g", .command)], for: .closePeek)
+    XCTAssertNil(store.mapping(for: .peek)[.newPage]?.first { $0 == Shortcut("g", .command) })
+    XCTAssertEqual(store.commands(sharing: Shortcut("g", .command), with: .closePeek), [.newPage])
+    store.customLayoutTables = []
+    store.rebuild()
+
+    // ⌥⌘→ (next page) and Close Peek on ⌥⌘fn→: one key while fn is added to arrows (Control the override key), two while
+    // fn is the override key. Changing it rebuilds no mapping: the Peek's follows it.
+    let fnArrow = Shortcut(.rightArrow, [.command, .option, .function])
+    XCTAssertEqual(store.appMapping[.nextPageInActive]?.contains(Shortcut(.rightArrow, [.command, .option])), true)
+    store.setShortcuts([fnArrow], for: .closePeek)
+    XCTAssertEqual(store.settings.settings.overrideModifier, .function)
+    XCTAssertEqual(store.mapping(for: .peek)[.nextPageInActive]?.contains(Shortcut(.rightArrow, [.command, .option])), true)
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.closePeek))
+    store.settings.settings.overrideModifier = .control
+    XCTAssertEqual(store.mapping(for: .peek)[.nextPageInActive]?.contains(Shortcut(.rightArrow, [.command, .option])), false)
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertEqual(store.commands(sharing: fnArrow, with: .closePeek), [.nextPageInActive])
   }
 
   func testMiniWindowMappingIsSubset() {

@@ -274,10 +274,13 @@ public final class ShortcutStore {
       return all.filter { conflicting.contains($0) }
     }
     let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
-    return duplicates(in: appEntries) + duplicates(in: popupMapping.entries)
+    // A Peek-only key on a key that works over a Peek (`appCommandsTaken`): the Peek's row says so, once per key.
+    let overPeek = popupOnlyEntries.flatMap(\.shortcuts).filter { !appCommandsTaken(by: $0).isEmpty }
+    return duplicates(in: appEntries) + duplicates(in: popupMapping.entries) + overPeek
   }
 
-  /// Commands whose shortcuts conflict with another command's in the same context (app or popup).
+  /// Commands whose shortcuts conflict with another command's in the same context (app or popup), and the Peek-only ones
+  /// whose keys take an app command's over a Peek (`appCommandsTaken`).
   public var conflictingCommandIDs: Set<CommandID> {
     let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
     func ids(in entries: [ShortcutMapping.Entry]) -> Set<CommandID> {
@@ -286,20 +289,86 @@ public final class ShortcutStore {
       for s in entries.flatMap(\.shortcuts) where !seen.insert(s).inserted { dupes.insert(s) }
       return Set(entries.filter { $0.shortcuts.contains { dupes.contains($0) } }.map(\.id))
     }
-    return ids(in: appEntries).union(ids(in: popupMapping.entries).intersection(DefaultShortcuts.popupOnly))
+    let overPeek = Set(popupOnlyEntries.filter { $0.shortcuts.contains { !appCommandsTaken(by: $0).isEmpty } }.map(\.id))
+    return ids(in: appEntries).union(ids(in: popupMapping.entries).intersection(DefaultShortcuts.popupOnly)).union(overPeek)
   }
 
   /// The other commands that have `shortcut` too, in mapping order (Preferences › Shortcuts names them on a clashing
-  /// row, whatever the search shows). Peek-only keys check popup peers.
+  /// row, whatever the search shows). Peek-only keys check popup peers, then the app commands they take over a Peek.
   public func commands(sharing shortcut: Shortcut, with id: CommandID) -> [CommandID] {
     if DefaultShortcuts.popupOnly.contains(id) {
-      return popupMapping.entries
+      let peers = popupMapping.entries
         .filter { $0.id != id && $0.shortcuts.contains(shortcut) }
         .map { entry in DefaultShortcuts.popupBorrowing.first { $0.0 == entry.id }?.1 ?? entry.id }
+      return peers + appCommandsTaken(by: shortcut).filter { !peers.contains($0) }
     }
     return standardMapping.entries
       .filter { $0.id != id && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut) }
       .map(\.id)
+  }
+
+  // MARK: Over a Peek
+
+  /// The Peek-only commands' entries (`closePeek`, `keepPopupAsPage`) as `popupMapping` holds them.
+  private var popupOnlyEntries: [ShortcutMapping.Entry] {
+    popupMapping.entries.filter { DefaultShortcuts.popupOnly.contains($0.id) }
+  }
+
+  /// The app commands whose keys work over a Peek (`DefaultShortcuts.overPeekCommands`) that a Peek-only key `shortcut`
+  /// takes there (`peekMapping` leaves them out), compared as they're dispatched. `.peek` keeps both Peek-only commands
+  /// and every command `.miniWindowPeek` lets through, so it alone is checked.
+  private func appCommandsTaken(by shortcut: Shortcut) -> [CommandID] {
+    let overrideFlag = settings.settings.overrideModifier.flag
+    return overPeekEntries.entries
+      .filter { entry in entry.shortcuts.contains { Self.dispatchesAlike($0, shortcut, overrideFlag: overrideFlag) } }
+      .map(\.id)
+  }
+
+  /// The app's keys that work over a Peek, as the main window dispatches them (`appMapping`, through the layout table),
+  /// before a Peek key takes any: no single key (none or ⇧ only), which stays the Peek's page's (it scrolls, it types).
+  private var overPeekEntries: ShortcutMapping {
+    var mapping = ShortcutMapping()
+    for entry in appMapping.entries where DefaultShortcuts.overPeekCommands.contains(entry.id) {
+      let keys = entry.shortcuts.filter { !$0.isSingleKey }
+      if !keys.isEmpty { mapping.set(keys, for: entry.id) }
+    }
+    return mapping
+  }
+
+  /// A Peek in front: its own keys (`popupMapping`; in a mini-window without Keep as page and Open as side page, which
+  /// refuse there), then the app's that work over it (`overPeekEntries`; in a mini-window only the mini-window's
+  /// commands), less any a Peek key takes. Taken out, not ordered behind: the reserved pass runs the first reserved key a
+  /// tier matches (`KeyEventPipeline.reservedCommand`), so ⌘T kept on New Page would beat Close Peek put on ⌘T. Kept per
+  /// mapping revision and override key (it changes how arrows and Page Up / Down match).
+  public func peekMapping(inMiniWindow: Bool) -> ShortcutMapping {
+    let overrideFlag = settings.settings.overrideModifier.flag
+    if let cached = peekMappings, cached.revision == revision, cached.overrideFlag == overrideFlag {
+      return inMiniWindow ? cached.miniWindow : cached.main
+    }
+    let passThrough = overPeekEntries
+    let main = Self.peekMapping(own: popupMapping, passThrough: passThrough, overrideFlag: overrideFlag)
+    let miniWindow = Self.peekMapping(
+      own: popupMapping.filter { $0.id != .keepPopupAsPage && $0.id != .sendPopupToSideView },
+      passThrough: passThrough.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }, overrideFlag: overrideFlag)
+    peekMappings = (revision, overrideFlag, main, miniWindow)
+    return inMiniWindow ? miniWindow : main
+  }
+  @ObservationIgnored private var peekMappings: (revision: Int, overrideFlag: ShortcutModifiers, main: ShortcutMapping, miniWindow: ShortcutMapping)?
+
+  private static func peekMapping(own: ShortcutMapping, passThrough: ShortcutMapping, overrideFlag: ShortcutModifiers) -> ShortcutMapping {
+    let taken = own.entries.flatMap(\.shortcuts)
+    var mapping = own
+    for entry in passThrough.entries {
+      let keys = entry.shortcuts.filter { key in !taken.contains { dispatchesAlike(key, $0, overrideFlag: overrideFlag) } }
+      if !keys.isEmpty { mapping.set(keys, for: entry.id) }
+    }
+    return mapping
+  }
+
+  /// Two keys the pipeline can't tell apart: the same key with the same modifiers as matched (arrows and Page Up / Down
+  /// carry fn unless fn is the override key, `matchingModifiers`).
+  static func dispatchesAlike(_ a: Shortcut, _ b: Shortcut, overrideFlag: ShortcutModifiers) -> Bool {
+    a.key == b.key && a.matchingModifiers(overrideFlag: overrideFlag) == b.matchingModifiers(overrideFlag: overrideFlag)
   }
 
   /// Popup-modal mapping: borrowed commands and Peek's own editable keys (`popupOnlyOrder`).
@@ -325,6 +394,8 @@ public final class ShortcutStore {
     case .app: return appMapping
     case .popup: return popupMapping
     case .popout: return miniWindowMapping
+    case .peek: return peekMapping(inMiniWindow: false)
+    case .miniWindowPeek: return peekMapping(inMiniWindow: true)
     }
   }
 

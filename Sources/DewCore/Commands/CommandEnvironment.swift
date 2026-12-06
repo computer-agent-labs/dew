@@ -361,13 +361,13 @@ public final class CommandEnvironment {
     let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
       || (snapshot.responder == .findField && !overPageTyping)
     if case .miniWindow(let tabID) = snapshot.window {
-      // A sign-in popup over the mini-window's page: its own commands, like the main window's.
-      if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }
+      // A sign-in popup or a Peek over the mini-window's page: its own commands, like the main window's.
+      if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? popupState(inMiniWindow: true) : nil }
       let modalInMiniWindow = modals.showingInMiniWindowTabID == tabID || context.isMiniWindowPrompting(tabID)
       return (!webViewFocused || override) && !appFieldFocused && !modalInMiniWindow ? .popout : nil
     }
     if modals.modal?.isPopup == true || context.popupModalTabID != nil {
-      return (!webViewFocused || override) && !appFieldFocused ? .popup : nil
+      return (!webViewFocused || override) && !appFieldFocused ? popupState(inMiniWindow: false) : nil
     }
     let extensionPopupFocused = snapshot.responder == .extensionPopup
     let noBlockingModal = (modals.modal == nil || modals.showingInMiniWindow) && !context.isShowingUIModal
@@ -376,9 +376,17 @@ public final class CommandEnvironment {
   }
 
   public func guaranteedMappingState(_ snapshot: KeyboardFocusSnapshot) -> ShortcutMappingState {
-    if case .miniWindow = snapshot.window { return context.popupModalTabID != nil ? .popup : .popout }
-    if modals.modal?.isPopup == true || context.popupModalTabID != nil { return .popup }
+    if case .miniWindow = snapshot.window { return context.popupModalTabID != nil ? popupState(inMiniWindow: true) : .popout }
+    if modals.modal?.isPopup == true || context.popupModalTabID != nil { return popupState(inMiniWindow: false) }
     return .app
+  }
+
+  /// The mapping of the pop-up in front: a Peek's (its own keys, then the app's that work over a Peek: ⌘T, ⌃Tab, a
+  /// workspace…, `ShortcutStore.peekMapping`), or another pop-up's (a sign-in's, one over a Peek), which keeps its own
+  /// keys only: a page switch would close the Peek under it, and the sign-in with it.
+  private func popupState(inMiniWindow: Bool) -> ShortcutMappingState {
+    guard modals.modal?.isPopup != true, context.popupModalIsPeek else { return .popup }
+    return inMiniWindow ? .miniWindowPeek : .peek
   }
 
   /// `ignoringOverride`: as if the override key were up.

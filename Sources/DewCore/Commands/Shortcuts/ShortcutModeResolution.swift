@@ -15,8 +15,10 @@ public extension ShortcutMode.Preference {
   }
 }
 
-/// Which mapping applies for the key window.
-public enum ShortcutMappingState: Sendable, Equatable { case app, popup, popout }
+/// Which mapping applies for the key window: the main window's, a pop-up's in front (a sign-in's, one over a Peek), a
+/// mini-window's, or a Peek's in front in the main window or in a mini-window (its own keys, then the app's that work
+/// over it: `ShortcutStore.peekMapping`).
+public enum ShortcutMappingState: Sendable, Equatable { case app, popup, popout, peek, miniWindowPeek }
 
 /// Inputs of the shortcut-mode computation, gathered by the caller.
 public struct ShortcutModeInputs: Sendable {
