@@ -11,7 +11,7 @@ import DewCore
 /// page as before.
 extension UISuites {
   func addPeekTests(_ s: E2ESuite) {
-    s.test("peek: a locked page's link shows in Peek, a plain click to another site too; Esc / D / a click beside close it, Undo brings it back; ⌥→ and ⌘O keep it as a subpage; ⌘W closes it in Classic; ⌘⌥-click peeks any page (not Chromium's split view); ⌘-click and the off switch open a page",
+    s.test("peek: a locked page's link shows in Peek, a plain click to another site too; Esc / D / a click beside close it, Undo brings it back; ⌥→ and ⌘O keep it as a subpage; ⌘W closes it in Classic; ⌘⌥-click peeks any page (not Chromium's split view); ⌘-click and the off switch open a page; ⌃Tab and ⌘T work over it, going to another page closes it, and Undo goes back to its page and opens it there",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -213,6 +213,39 @@ extension UISuites {
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) }
 
+      // 8b. The keys that leave the page work over a Peek (a user's report, 4 Dec 2026: ⌃Tab and ⌘T did nothing there).
+      // The switcher called off keeps it; ⌃Tab let go on another page closes it with Undo, and that page has the
+      // keyboard; Undo goes back to the locked page and opens it there again, for good; ⌘T closes it for a New Page.
+      let resolver = try ctx.unwrap(system.resolver, "the key resolver")
+      let switched = try await open("#blank", "⌃Tab")
+      system.env.run(.recentPageNext, keyboardShortcut: true)
+      try await ctx.waitUntil("⌃Tab: the switcher shows", timeout: 3) { system.env.recentPages.isOpen }
+      system.env.recentPages.cancel()
+      await ctx.sleep(0.3)
+      ctx.expect(peek() === switched && ctx.isDisplayed(d, w, page), "the switcher called off: the Peek stays over its page")
+      await E2EInput.press(.tab, modifiers: .control, in: w)
+      try await ctx.waitUntil("⌃Tab: another page shows", timeout: 4) { d.e2eActiveTabID() != page }
+      let other = try ctx.unwrap(d.e2eActiveTabID(), "the page gone to")
+      try await ctx.waitUntil("⌃Tab: the Peek closed", timeout: 3) { peek() == nil && app.cards.top == nil }
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "⌃Tab: “Peek closed” with Undo")
+      try await ctx.waitUntil("⌃Tab: the page gone to has the keyboard", timeout: 3) {
+        app.focusedTab?.id.uuidString == other && resolver.snapshot(for: w).isWebContent
+      }
+      await E2EInput.press("z", in: w)
+      try await ctx.waitUntil("Undo: back on the locked page", timeout: 4) { d.e2eActiveTabID() == page && ctx.isDisplayed(d, w, page) }
+      try await ctx.waitUntil("Undo: the Peek is back over it", timeout: 6) { peek()?.state.url?.path == "/popup/child.html" }
+      await ctx.sleep(0.6)
+      ctx.expect(peek() != nil && app.focusedTab?.id.uuidString == page, "Undo: the Peek stays over its page, which has the keyboard")
+      await E2EInput.press("t", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘T: the Peek closed", timeout: 4) { peek() == nil && app.cards.top == nil }
+      try await ctx.waitUntil("⌘T: a New Page's search takes typing", timeout: 4) {
+        if case .textField(true, _) = resolver.snapshot(for: w).responder { return true }
+        return false
+      }
+      ctx.capture(w, "peek-command-t-new-page")
+      await d.e2eSelectTab(id: page)
+      try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) }
+
       // 9. Unlocked, ⌘⌥-click peeks it; its split-screen button sends it to the side.
       tab.pinned = false
       @MainActor func sidePagesCount() -> Int { d.e2eWorkspaces().first { $0.id == ws }?.tabs.filter { $0.area == .side }.count ?? 0 }
@@ -225,6 +258,40 @@ extension UISuites {
       try await ctx.waitUntil("sent to the split screen, with the Peek's browser", timeout: 4) {
         peek() == nil && sidePages().count == sideBefore + 1 && sidePages().contains { d.e2eBrowser(tabID: $0) === anyPage }
       }
+
+      // 10. Going to the side page closes a Peek over the main page, though the main page still shows; Undo brings it back
+      // there. A Peek over the side page: the split closing closes it; Undo opens the split and the Peek once the side page
+      // shows; with the split's open called off first, it doesn't come back, then or later.
+      let sidePage = try ctx.unwrap(sidePages().first { d.e2eBrowser(tabID: $0) === anyPage }, "the side page")
+      try await ctx.waitUntil("the side page shows", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
+      await d.e2eSelectTab(id: page)
+      _ = try await open("#plain", modifiers: [.command, .option], "a Peek over the main page, the split open")
+      await d.e2eSelectTab(id: sidePage)
+      try await ctx.waitUntil("the side page gone to: the Peek closed", timeout: 3) { peek() == nil && app.cards.top == nil }
+      ctx.expect(ctx.isDisplayed(d, w, page) && app.focusedTab?.id.uuidString == sidePage, "the main page still shows, the side page has the keyboard")
+      app.undo()
+      try await ctx.waitUntil("Undo: the Peek is back over the main page", timeout: 6) { peek() != nil }
+      try await ctx.waitUntil("Undo: the main page has the keyboard", timeout: 3) { app.focusedTab?.id.uuidString == page }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc: closed", timeout: 3) { peek() == nil && app.cards.top == nil }
+
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#next", handle: anyPage), in: w, modifiers: [.command, .option])
+      try await ctx.waitUntil("a Peek over the side page", timeout: 6) { peek() != nil }
+      app.effects.setSplitScreen(open: false)
+      try await ctx.waitUntil("the split closed: the Peek over its page closed", timeout: 4) { peek() == nil && app.displayedSecondaryTab == nil }
+      app.undo()
+      try await ctx.waitUntil("Undo: the split shows the side page again", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
+      try await ctx.waitUntil("Undo: the Peek is back over it", timeout: 6) { peek() != nil }
+      app.effects.setSplitScreen(open: false)
+      try await ctx.waitUntil("the split closed again: the Peek closed", timeout: 4) { peek() == nil && app.displayedSecondaryTab == nil }
+      app.undo()
+      app.effects.setSplitScreen(open: false)   // the open called off before its step
+      await ctx.sleep(1.5)
+      ctx.expect(peek() == nil, "the split's open called off: the Peek doesn't come back")
+      app.effects.setSplitScreen(open: true)
+      try await ctx.waitUntil("the split opens again", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
+      await ctx.sleep(0.5)
+      ctx.expect(peek() == nil, "nor later, when the side page shows")
     }
 
     s.test("peek open: a plain click to another site shows its card before Chromium makes its browser (DEW_PEEK_OPEN_OLD=1: made first), its page loads in it where it opened, and Undo brings it back the same way",

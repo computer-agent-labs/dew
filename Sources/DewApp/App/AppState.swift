@@ -755,15 +755,15 @@ final class AppState {
   /// page went, the pane's open was called off or it didn't come in time.
   private func bringBackReturningPeek(activated: UUID?) {
     guard let returning = peekReturning else { return }
+    // Too late (no refresh came while it waited): it never comes back unasked, when the page shows later on.
+    guard ProcessInfo.processInfo.systemUptime <= returning.until else { peekReturning = nil; return }
     if displayedPrimaryTab?.id == returning.sourceID || displayedSecondaryTab?.id == returning.sourceID {
       peekReturning = nil
       return returning.reopen()
     }
     let goneElsewhere = activated != nil && activated != returning.sourceID
     let pageGone = library.tab(withID: returning.sourceID).map { $0.liveState.pendingDeletion } ?? true
-    if goneElsewhere || pageGone || !rightPanel.isShowingOrOpening || ProcessInfo.processInfo.systemUptime > returning.until {
-      peekReturning = nil
-    }
+    if goneElsewhere || pageGone || !rightPanel.isShowingOrOpening { peekReturning = nil }
   }
 
   /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
