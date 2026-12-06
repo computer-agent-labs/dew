@@ -235,8 +235,8 @@ final class CornerButtonRow: NSView, CornerPart {
   private(set) var views: [NSView] = []
   private var tips: [ToolTip] = []
 
-  /// Each button a raised key on its role's own fill, as a modal's (design rule G14, `ModalKeyFace`; the way out too, grey),
-  /// flat while pressed; one with a ⌄ list stays the flat split button, as a modal's.
+  /// Each button a raised key on its role's own fill, as a modal's (design rule G14, `ModalKeyFace`; the way out too,
+  /// grey), flat while pressed; one with a ⌄ list a raised split key, as a modal's.
   init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false) {
     self.sharesRow = sharesRow
     super.init(frame: .zero)
@@ -249,8 +249,7 @@ final class CornerButtonRow: NSView, CornerPart {
       // Only the one main action wears the accent (design rule C2): a secondary one beside it takes the way out's
       // neutral fill.
       if spec.role == .secondaryAction { spec.role = .cancelAction }
-      let view: any PromptCardButtonView = spec.more.isEmpty ? PromptCard.ActionButton(app: app, raised: true, spec: spec)
-        : PromptCard.makeButton(app: app, spec: spec)
+      let view = PromptCard.makeButton(app: app, spec: spec, raised: true)
       view.showsKeys = false
       addSubview(view)
       views.append(view)

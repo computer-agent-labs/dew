@@ -1048,8 +1048,8 @@ final class CornerAgentBox: NSView, CornerPart {
     if let footnote {
       add(CornerText(footnote, font: DewType.font(12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
     }
-    // Raised keys, as every corner card's (`CornerButtonRow`): the way out grey, the main one on its fill; a split one
-    // (its ⌄ list) stays flat, as a modal's.
+    // Raised keys, as every corner card's (`CornerButtonRow`): the way out grey, the main one on its fill, a split one
+    // (its ⌄ list) too, as a modal's.
     if let way = buttons.first(where: { $0.role == .cancelAction }) {
       let view = PromptCard.ActionButton(app: app, raised: true, spec: way)
       view.showsKeys = false
@@ -1059,8 +1059,7 @@ final class CornerAgentBox: NSView, CornerPart {
       decline = nil
     }
     if let spec = buttons.first(where: { $0.role == .mainAction }) {
-      let view: any PromptCardButtonView = spec.more.isEmpty ? PromptCard.ActionButton(app: app, raised: true, spec: spec)
-        : PromptCard.makeButton(app: app, spec: spec, splitPadding: NeedsYouPlacement.splitPadding)
+      let view = PromptCard.makeButton(app: app, spec: spec, splitPadding: NeedsYouPlacement.splitPadding, raised: true)
       view.showsKeys = false
       addSubview(view)
       main = view

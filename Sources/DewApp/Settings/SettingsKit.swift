@@ -792,15 +792,19 @@ final class SettingsRowView: NSView {
   /// The colour the button was last given, before `opacity` (which makes a new dynamic colour each time, never equal), so
   /// the button is recoloured (and laid out) only when its colour really changed.
   private var buttonTint: NSColor?
+  /// Its words' colour as last given (`HintInk.onAccentFill`): Magic on or off with the same accent recolours them too.
+  private var buttonInk: NSColor?
 
   /// `.simple(…, slim: true)`: the pop-ups' fill, a step lighter hovered; a prominent button is the main action
   /// (`SettingsMainButton`) in the accent, so a new accent recolours it in place (`refresh`).
   private func tintButton(_ button: StandardButton, prominent: Bool) {
     let color = prominent ? app.palette.accent : NSColor.secondaryLabelColor
-    guard buttonTint.map({ $0 === color || $0 == color }) != true else { return }
+    let ink = HintInk.onAccentFill(app.palette)
+    guard buttonTint.map({ $0 === color || $0 == color }) != true || buttonInk.map({ $0 === ink || $0 == ink }) != true else { return }
     buttonTint = color
+    buttonInk = ink
     if let main = button as? SettingsMainButton {
-      main.tint(accent: color, background: app.palette.background, onAccent: HintInk.onAccentFill(app.palette))
+      main.tint(accent: color, background: app.palette.background, onAccent: ink)
       return
     }
     button.color = Settings.buttonFill

@@ -879,7 +879,7 @@ final class AgentDialogDropdown: NSView {
 
   /// Raised: `.secondaryAction`'s fill and words, as a modal's other way.
   private var keyColors: (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
-    ActionColors.colors(for: .secondaryAction, background: palette.background, accent: palette.accent)
+    ActionColors.colors(for: .secondaryAction, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
   }
 
   private var glyph: SymbolImages.Rendered? {
