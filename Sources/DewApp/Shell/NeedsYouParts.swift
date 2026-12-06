@@ -235,9 +235,9 @@ final class CornerButtonRow: NSView, CornerPart {
   private(set) var views: [NSView] = []
   private var tips: [ToolTip] = []
 
-  /// `raised`: a modal's buttons, each a raised key on its role's own fill (design rule G14, `ModalKeyFace`; the way out
-  /// too, grey), flat while pressed.
-  init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false, raised: Bool = false) {
+  /// Each button a raised key on its role's own fill, as a modal's (design rule G14, `ModalKeyFace`; the way out too, grey),
+  /// flat while pressed; one with a ⌄ list stays the flat split button, as a modal's.
+  init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false) {
     self.sharesRow = sharesRow
     super.init(frame: .zero)
     // macOS's order in a row: the way out first, the main one last, the others between in their own order.
@@ -246,18 +246,9 @@ final class CornerButtonRow: NSView, CornerPart {
     for spec in ordered {
       var spec = spec
       spec.shortcutEnabled = false
-      let view: NSView
-      if raised, spec.more.isEmpty {
-        let button = PromptCard.ActionButton(app: app, raised: true, spec: spec)
-        button.showsKeys = false
-        view = button
-      } else if spec.role == .mainAction || !spec.more.isEmpty {
-        let button = PromptCard.makeButton(app: app, spec: spec)
-        button.showsKeys = false
-        view = button
-      } else {
-        view = AgentDialogDecline(app: app, spec: spec)
-      }
+      let view: any PromptCardButtonView = spec.more.isEmpty ? PromptCard.ActionButton(app: app, raised: true, spec: spec)
+        : PromptCard.makeButton(app: app, spec: spec)
+      view.showsKeys = false
       addSubview(view)
       views.append(view)
       if let text = spec.toolTip {

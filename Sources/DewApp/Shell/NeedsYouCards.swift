@@ -9,9 +9,8 @@ import DewCore
 // (up to 3 lines on a needs-you card); then the card's answers. No shadow but the emboss's, no backdrop (design rules G17, G18).
 // Every control is the person's alone.
 
-/// The card's surface (`HintCardSurface(shape:outline:lightFillOpacity:lightTintDarken:lightTintHueShift:darkOutline:)`):
-/// Dew's Liquid Glass cut to the card's shape, tinted with the theme's background (light: 92 %, three HSLuv levels under
-/// the theme's and its hue turned 8° toward cream, design rule C11; dark: the app's 85 %; Ink glass in incognito), the rows' emboss on
+/// The card's surface: Dew's Liquid Glass cut to the card's shape, tinted with the theme's background at the app's glass
+/// fill, as the tips' (`Palette.glassFillOpacity`, light, dark and Magic alike; Ink glass in incognito), the rows' emboss on
 /// its outline, design rule G7's outline (1 pt primary 5 %) in light and as dark's hairline. In full screen, with
 /// Reduce Transparency, or where our glass can't draw: the theme's solid background with the tips' hairline (light 0.5
 /// pt at 30 %).
@@ -106,14 +105,8 @@ final class CornerSurface: NSView {
     let reach = HintArt.surfaceReach
     let cardRect = CGRect(origin: .zero, size: size)
     let outlinePath = shape.path(in: cardRect)
-    let alpha: Double = liveGlass
-      ? (colors.incognito ? InkGlass.glassFillOpacity : dark ? Palette.glassFillOpacity(dark: true) : NeedsYouCornerLook.lightFillOpacity)
-      : 1
-    let tint = liveGlass && !dark && !colors.incognito
-      ? colors.background.darken(by: NeedsYouCornerLook.lightTintDarken, invertInDarkMode: false)
-        .rotateHue(by: NeedsYouPlacement.lightTintHueShift(on: colors.background.rgba(for: NSAppearance(named: .aqua)!), NeedsYouCornerLook.lightTintHueShift))
-      : colors.background
-    let fill = tint.opacity(alpha).cgColor(in: appearance)
+    let alpha: Double = liveGlass ? (colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)) : 1
+    let fill = colors.background.opacity(alpha).cgColor(in: appearance)
     let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
     let outline: CGColor? = liveGlass && !dark ? NSColor.labelColor.opacity(0.05).cgColor(in: appearance) : nil
     let rim: (opacity: CGFloat, width: CGFloat) = liveGlass ? (0.05, 2) : (0.16, 1.5)
@@ -156,17 +149,11 @@ final class CornerSurface: NSView {
   }
 }
 
-/// The corner cards' look (`NeedsYouCard`'s statics): the light glass's tint and the accent ink's contrast.
+/// The corner cards' look (`NeedsYouCard`'s statics): the insets, the ink and the accent ink's contrast.
 @MainActor
 enum NeedsYouCornerLook {
   /// Insets (design rule K11's, verbatim).
   static let insets = CGSize(width: 11, height: 9)
-  /// The glass's light-mode tint: the theme's tint at 0.92, as a raised face on a floating panel (design rule G13; design rule C11).
-  static let lightFillOpacity = 0.92
-  /// The tint's step under the theme's in light mode (design rule C11).
-  static let lightTintDarken = 4.0
-  /// The tint's hue turned toward cream with that step.
-  static let lightTintHueShift = 8.0
   /// The accent ink's contrast on the theme's background (the ✋, Go to it, +N more; design rule C10, fixed in the ink:
   /// design rule C11).
   static let accentInkContrast = 5.0
@@ -780,8 +767,7 @@ final class NeedsYouBelow: NSView, CornerPart {
       ])
     }
     if entry.kind == .passwordApp, let card = app.services.extensions?.passwordAppCard {
-      // Connect's steps as a breadcrumb, then Done or Not now and Open or Get <name>: the main one on the right, raised
-      // keys as a modal's buttons.
+      // Connect's steps as a breadcrumb, then Done or Not now and Open or Get <name>: the main one on the right.
       typealias Text = ExtensionsSystem.PasswordAppCardText
       let row = CornerButtonRow(app: app, buttons: [
         PromptCard.Button(title: Text.quiet(card.stage), role: .cancelAction, testID: "needsYou.passwordApp.quiet", shortcutEnabled: false) { [weak needsYou] in
@@ -790,7 +776,7 @@ final class NeedsYouBelow: NSView, CornerPart {
         PromptCard.Button(title: Text.main(card.name, card.stage), role: .mainAction, testID: "needsYou.passwordApp.main", shortcutEnabled: false) { [weak needsYou] in
           needsYou?.answerPasswordApp(entry, main: true, in: host)
         },
-      ], raised: true)
+      ])
       guard card.stage == .connect else { return row }
       let steps = CornerSteps.make(Text.steps(card.name), ink: NeedsYouCornerLook.ink(PaletteColors(app.palette)), id: "needsYou.passwordApp.steps")
       return CornerStack([steps, row], spacing: 12, top: 0)
@@ -933,7 +919,7 @@ final class CornerAgentBox: NSView, CornerPart {
   private let settle: () -> Bool
   private var everySite = false
   private var parts: [NSView] = []
-  private var decline: AgentDialogDecline?
+  private var decline: PromptCard.ActionButton?
   private var main: (any PromptCardButtonView)?
   private var tips: [ToolTip] = []
   /// Gaps above each shown part, in order.
@@ -1062,15 +1048,19 @@ final class CornerAgentBox: NSView, CornerPart {
     if let footnote {
       add(CornerText(footnote, font: DewType.font(12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
     }
+    // Raised keys, as every corner card's (`CornerButtonRow`): the way out grey, the main one on its fill; a split one
+    // (its ⌄ list) stays flat, as a modal's.
     if let way = buttons.first(where: { $0.role == .cancelAction }) {
-      let view = AgentDialogDecline(app: app, spec: way)
+      let view = PromptCard.ActionButton(app: app, raised: true, spec: way)
+      view.showsKeys = false
       addSubview(view)
       decline = view
     } else {
       decline = nil
     }
     if let spec = buttons.first(where: { $0.role == .mainAction }) {
-      let view = PromptCard.makeButton(app: app, spec: spec, splitPadding: NeedsYouPlacement.splitPadding)
+      let view: any PromptCardButtonView = spec.more.isEmpty ? PromptCard.ActionButton(app: app, raised: true, spec: spec)
+        : PromptCard.makeButton(app: app, spec: spec, splitPadding: NeedsYouPlacement.splitPadding)
       view.showsKeys = false
       addSubview(view)
       main = view
@@ -1107,7 +1097,7 @@ final class CornerAgentBox: NSView, CornerPart {
     let bh = rowHeight
     if apply {
       // One width filling the row, at least 128 each, 8 apart, its ⌄ inside the main answer.
-      let widths = NeedsYouPlacement.pairWidths(decline: decline.map { $0.fittingSize.width }, main: main.map { $0.idealWidth }, in: width)
+      let widths = NeedsYouPlacement.pairWidths(decline: decline.map { $0.idealWidth }, main: main.map { $0.idealWidth }, in: width)
       var right = width
       if let main {
         main.frame = CGRect(x: right - widths.main, y: y, width: widths.main, height: bh)

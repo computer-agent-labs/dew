@@ -106,10 +106,6 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 600, height: 400)),
                    CGRect(x: 600 - 12 - 350, y: 42, width: 350, height: 376))
     XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 300, height: 400)).width, 276)
-    // The light glass's tint turns toward cream only on a near-neutral background: the light theme's
-    // warm white turns, a Magic or coloured theme's tint keeps its hue.
-    XCTAssertEqual(NeedsYouPlacement.lightTintHueShift(on: RGBA(r: 1, g: 0.988, b: 0.980), 8), 8)
-    XCTAssertEqual(NeedsYouPlacement.lightTintHueShift(on: RGBA(r: 0.90, g: 0.94, b: 1), 8), 0)
     // Opened past the room there is (G): clicks land only on what the column shows; a card scrolled out takes none, so
     // a click below the clamped stack reaches the page.
     let viewport = CGRect(x: 1030, y: 56, width: 350, height: 300)
