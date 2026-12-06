@@ -1093,9 +1093,8 @@ final class Toasts: NSView {
           icon.backgroundColor = nil
           symbol.apply(to: icon)
         } else {
-          // Its colour on the layer, cut to the glyph. A Display P3 accent (mandarin: red 1.066 in extended sRGB) then
-          // blends unclamped at the glyph's edges; the glyph's own bitmap is 8-bit sRGB, its red clamped (Focus mode's
-          // toast: 178 px, edges 3-8 levels).
+          // Its colour on the layer, cut to the glyph: a Display P3 accent (mandarin: red 1.066 in extended sRGB) blends
+          // unclamped at the glyph's edges.
           icon.contents = nil
           icon.backgroundColor = iconColor.cgColor(in: appearance)
           let cut = icon.mask ?? StillLayer()

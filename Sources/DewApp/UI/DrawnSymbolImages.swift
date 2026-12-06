@@ -42,7 +42,7 @@ extension SymbolImages {
     guard let placed = outline.copy(using: &place),
           let fill = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!,
                              components: [resolved.redComponent, resolved.greenComponent, resolved.blueComponent, resolved.alphaComponent]),
-          let picture = Raster.draw(size: size, scale: scale, appearance: appearance, {
+          let picture = Raster.draw(size: size, scale: scale, appearance: appearance, inks: [resolved], {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return }
             ctx.addPath(placed)
             ctx.setFillColor(fill)

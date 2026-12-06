@@ -279,19 +279,13 @@ enum SymbolImages {
     // size was resampled twice.
     let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
     let pixelSize = CGSize(width: pixels.width / scale, height: pixels.height / scale)
-    guard pixels.width > 0, pixels.height > 0,
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = pixelSize
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    appearance.performAsCurrentDrawingAppearance {
+    // In Display P3 when the ink is past sRGB (mandarin and the other brand colours), else sRGB as before (`TintBitmap`).
+    let drawn = TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: pixelSize, inks: [resolved],
+                                 appearance: appearance) {
       // The template's coverage at the colour's alpha, then the colour over it (`Tint`).
       Tint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved)
     }
-    NSGraphicsContext.restoreGraphicsState()
-    guard let cg = rep.cgImage else { return nil }
+    guard let cg = drawn else { return nil }
     return Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)
   }
 }

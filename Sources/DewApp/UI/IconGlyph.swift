@@ -90,7 +90,7 @@ enum IconGlyph {
     guard let symbol = SymbolImages.drawn(uuid, pointSize: style.fontSize, weight: style.weight, color: style.color ?? .labelColor,
                                           appearance: appearance, scale: scale) else { return nil }
     return natural(NSImage(cgImage: symbol.image, size: symbol.size), box: box, tint: nil,
-                   appearance: appearance, scale: scale, symbol: symbol)
+                   appearance: appearance, scale: scale, symbol: symbol, ink: style.color ?? .labelColor)
   }
 
   /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centred, in the
@@ -99,7 +99,7 @@ enum IconGlyph {
     let side = min(style.size, style.height)
     let ink = style.color ?? .labelColor
     let square = CGSize(width: side, height: side)
-    return render(square, box: square, appearance: appearance, scale: scale) { rect in
+    return render(square, box: square, appearance: appearance, scale: scale, ink: ink) { rect in
       guard let c = NSGraphicsContext.current?.cgContext else { return }
       c.saveGState()
       // `SpringGlyph`'s canvas: points, y down.
@@ -198,8 +198,9 @@ enum IconGlyph {
   /// A glyph at its own size, centred on the box (overflowing it when wider), its origin on a pixel, a half going right
   /// and down (drawn on the half, the glyph came out blurred a pixel left).
   /// `symbol`: the same SF Symbol from `SymbolImages`, drawn in its own frame.
+  /// `ink`: the colour `symbol` is already drawn in, when `tint` is nil.
   private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
-                              symbol: SymbolImages.Rendered? = nil) -> Drawn? {
+                              symbol: SymbolImages.Rendered? = nil, ink: NSColor? = nil) -> Drawn? {
     // The symbol's own frame when there is one.
     let s = symbol?.size ?? image.size
     // From the box's top left, y down.
@@ -207,7 +208,7 @@ enum IconGlyph {
     let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box.width, at.x + s.width) - min(0, at.x),
                        height: max(box.height, at.y + s.height) - min(0, at.y))
     guard frame.width > 0, frame.height > 0,
-          let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
+          let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, ink: tint ?? ink, { rect in
             // The picture's y runs up.
             let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
             if let symbol, let ctx = NSGraphicsContext.current?.cgContext {
@@ -228,7 +229,7 @@ enum IconGlyph {
     let whole = CGRect(x: (box.width - s.width * k) / 2, y: (box.height - s.height * k) / 2, width: s.width * k, height: s.height * k)
     let dx = max(0, -whole.minX, whole.maxX - box.width), dy = max(0, -whole.minY, whole.maxY - box.height)
     let canvas = CGSize(width: box.width + 2 * ceil(dx), height: box.height + 2 * ceil(dy))
-    return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
+    return render(canvas, box: box, appearance: appearance, scale: scale, ink: tint) { rect in
       draw(image, in: whole.offsetBy(dx: rect.minX, dy: rect.minY), tint: tint)
     }
   }
@@ -333,20 +334,15 @@ enum IconGlyph {
   }
 
   /// Draws into a `canvas`-sized image (y up), `body` given the box centred in it.
-  private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat,
+  /// `ink`: the colour it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
+  /// (`TintBitmap`); none, sRGB.
+  private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, ink: NSColor? = nil,
                              _ body: (CGRect) -> Void) -> Drawn? {
     guard canvas.width > 0, canvas.height > 0,
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = canvas
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    appearance.performAsCurrentDrawingAppearance {
+          let image = TintBitmap.image(pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
+                                       points: canvas, inks: ink.map { [$0] } ?? [], appearance: appearance, draw: {
       body(CGRect(x: (canvas.width - box.width) / 2, y: (canvas.height - box.height) / 2, width: box.width, height: box.height))
-    }
-    NSGraphicsContext.restoreGraphicsState()
-    guard let image = rep.cgImage else { return nil }
+    }) else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
                                              width: canvas.width, height: canvas.height), scale: scale)
   }

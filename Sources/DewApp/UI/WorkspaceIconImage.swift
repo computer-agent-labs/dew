@@ -137,7 +137,7 @@ enum WorkspaceIconImage {
   private static func still(_ glyph: SpecialWorkspaceGlyph, color: NSColor?, side: CGFloat, box: CGFloat, appearance: NSAppearance,
                             scale: CGFloat) -> Drawn? {
     let ink = color ?? .labelColor
-    return render(CGSize(width: side, height: side), box: CGSize(width: side, height: side), appearance: appearance, scale: scale) { rect in
+    return render(CGSize(width: side, height: side), box: CGSize(width: side, height: side), appearance: appearance, scale: scale, ink: ink) { rect in
       guard let c = NSGraphicsContext.current?.cgContext else { return }
       c.saveGState()
       // Points, y down.
@@ -197,7 +197,7 @@ enum WorkspaceIconImage {
                                             y: IconGlyph.halfUp(whole.midY - symbol.size.height / 2, scale: scale)), size: symbol.size)
         let frame = CGRect(x: min(0, placed.minX), y: min(0, placed.minY), width: 0, height: 0)
         let canvas = CGSize(width: max(box, placed.maxX) - frame.minX, height: max(box, placed.maxY) - frame.minY)
-        guard let drawn = render(canvas, box: canvas, appearance: appearance, scale: scale, { rect in
+        guard let drawn = render(canvas, box: canvas, appearance: appearance, scale: scale, ink: ink, { rect in
           // The picture's y runs up.
           NSGraphicsContext.current?.cgContext.draw(symbol.image, in: CGRect(x: rect.minX + placed.minX - frame.minX,
                                                                               y: rect.maxY - (placed.minY - frame.minY) - placed.height,
@@ -216,7 +216,7 @@ enum WorkspaceIconImage {
       let at = CGPoint(x: IconGlyph.halfUp(box / 2 - middle.x, scale: scale), y: IconGlyph.halfUp(box / 2 - middle.y, scale: scale))
       let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + s.width) - min(0, at.x),
                          height: max(box, at.y + s.height) - min(0, at.y))
-      guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
+      guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, ink: ink, { rect in
         // The picture's y runs up.
         let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
         if let symbol, let ctx = NSGraphicsContext.current?.cgContext {
@@ -238,7 +238,7 @@ enum WorkspaceIconImage {
         let at = CGPoint(x: IconGlyph.halfUp((box - drawn.size.width) / 2, scale: scale), y: IconGlyph.halfUp((box - drawn.size.height) / 2, scale: scale))
         let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + drawn.size.width) - min(0, at.x),
                            height: max(box, at.y + drawn.size.height) - min(0, at.y))
-        return render(frame.size, box: frame.size, appearance: appearance, scale: scale) { rect in
+        return render(frame.size, box: frame.size, appearance: appearance, scale: scale, ink: ink) { rect in
           // The picture's y runs up.
           NSGraphicsContext.current?.cgContext.draw(drawn.image, in: CGRect(x: rect.minX + at.x - frame.minX,
                                                                            y: rect.maxY - (at.y - frame.minY) - drawn.size.height,
@@ -247,25 +247,21 @@ enum WorkspaceIconImage {
       }
       let size = CGSize(width: image.size.width * height / max(1, image.size.height), height: height)
       return render(CGSize(width: max(box, ceil(size.width)), height: max(box, ceil(size.height))), box: boxSize, appearance: appearance,
-                    scale: scale) { rect in
+                    scale: scale, ink: ink) { rect in
         let target = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
         Tint.draw(image, in: target, color: ink)
       }
     }
   }
 
-  private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, _ body: (CGRect) -> Void) -> Drawn? {
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = canvas
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    appearance.performAsCurrentDrawingAppearance {
+  /// `ink`: the colour it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
+  /// (`TintBitmap`); none, sRGB.
+  private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, ink: NSColor? = nil,
+                             _ body: (CGRect) -> Void) -> Drawn? {
+    guard let image = TintBitmap.image(pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
+                                       points: canvas, inks: ink.map { [$0] } ?? [], appearance: appearance, draw: {
       body(CGRect(x: (canvas.width - box.width) / 2, y: (canvas.height - box.height) / 2, width: box.width, height: box.height))
-    }
-    NSGraphicsContext.restoreGraphicsState()
-    guard let image = rep.cgImage else { return nil }
+    }) else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
                                              width: canvas.width, height: canvas.height), scale: scale)
   }

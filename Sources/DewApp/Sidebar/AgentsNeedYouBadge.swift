@@ -12,7 +12,7 @@ enum AgentsNeedYouBadge {
           let ringGlyph = SymbolImages.image("hand.raised.fill", pointSize: size, weight: .semibold, color: ring, appearance: appearance, scale: scale)
     else { return nil }
     let canvas = CGSize(width: glyph.size.width + 3, height: glyph.size.height + 3)
-    guard let image = Raster.draw(size: canvas, scale: scale, appearance: appearance, {
+    guard let image = Raster.draw(size: canvas, scale: scale, appearance: appearance, inks: [accent, ring], {
       guard let context = NSGraphicsContext.current?.cgContext else { return }
       let base = CGRect(x: 1.5, y: 1.5, width: glyph.size.width, height: glyph.size.height)
       for i in 0..<8 {
