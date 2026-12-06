@@ -652,14 +652,14 @@ final class GuideCardView: NSView {
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
     dot.zPosition = 6
-    DewType.track(header, 11, weight: .semibold)
+    header.font = DewType.font(11, weight: .semibold)  // its runs are set by `apply`, again at each Text size
     header.textColor = .dewAgent
     header.lineBreakMode = .byTruncatingTail
     header.maximumNumberOfLines = 1
     note.textColor = .labelColor
     DewType.track(doneLabel, 13, weight: .semibold)
     doneLabel.textColor = .labelColor
-    DewType.track(step, 11, design: .monospacedDigit)
+    step.font = DewType.font(11, design: .monospacedDigit)  // its runs are set by `apply`, again at each Text size
     step.textColor = .secondaryLabelColor
     check.zPosition = 6
     layer?.addSublayer(check)
