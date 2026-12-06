@@ -220,7 +220,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       needsLayout = true
     }
     guard let account else {
-      setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: DewType.font(14),
+      setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", size: 14,
                                                                           color: .secondaryLabelColor), 0)]))
       return
     }
@@ -289,7 +289,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
         status = SignInModalLabel(message, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
-          TextRow($0, font: DewType.font(12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, size: 12.5, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -352,7 +352,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     } else if let error = account.codeError {
       rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", font: DewType.font(12.5), color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .secondaryLabelColor)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
@@ -383,7 +383,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
     var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
     if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
-      rows.append(.init(TextRow(line, font: DewType.font(14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, size: 14, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
       guard let self, self.confirmEnabled else { return }

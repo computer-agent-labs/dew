@@ -61,6 +61,12 @@ final class VStack: NSView, ListRow {
 final class TextRow: NSView, ListRow {
   let label: NSTextField
 
+  /// Its words at `size` (at Default) in `weight`, following the person's Text size.
+  convenience init(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, lines: Int = 0) {
+    self.init(text, font: DewType.font(size, weight: weight), color: color, lines: lines)
+    DewType.track(label, size, weight: weight)
+  }
+
   init(_ text: String, font: NSFont, color: NSColor = .labelColor, lines: Int = 0) {
     label = WrapLabel(wrappingLabelWithString: text)
     label.font = font

@@ -250,7 +250,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
 
   private func makeColumn() -> SignInColumn {
     guard let account else {
-      return SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: DewType.font(14),
+      return SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", size: 14,
                                                        color: .secondaryLabelColor), 0)])
     }
     switch account.signInStep {
@@ -309,7 +309,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
       case .failed(let message): status = errorRow(message)
       default:
         status = account.signedOutReason.map {
-          TextRow($0, font: DewType.font(12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, size: 12.5, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -325,7 +325,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     } else if let error = account.codeError {
       rows.append(.init(errorRow(error), 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", font: DewType.font(12.5), color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .secondaryLabelColor)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") { [weak self] in self?.openMail() }
@@ -368,7 +368,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     }
     var rows = step("Sign in to Dew?", text)
     if let line = downloadsStop(for: address) {
-      rows.append(.init(TextRow(line, font: DewType.font(14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, size: 14, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
