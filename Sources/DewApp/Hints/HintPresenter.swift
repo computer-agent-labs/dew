@@ -677,7 +677,7 @@ final class HintPresenter {
   private static func clearHeight(beside rail: CGRect, in window: NSWindow, nearest: Bool = false) -> CGFloat? {
     guard let broom = HintAnchors.visibleFrame(.tidyBroom, in: window), let height = window.contentView?.bounds.height else { return nil }
     let actions = CGRect(x: broom.minX, y: height - broom.maxY, width: broom.width, height: broom.height)
-    let titleTop = actions.minY - Sidebar.titleToActions - Metrics.tabPillHeight
+    let titleTop = actions.minY - Sidebar.titleToActions - RowSize.title
     let bands = [titleTop - Sidebar.favoritesToTitle / 2 + 5.5, actions.maxY + Sidebar.actionsToFirstPage / 2]
     if nearest { return bands.min { abs($0 - rail.midY) < abs($1 - rail.midY) } }
     return bands.first { $0 >= rail.minY + 16 && $0 <= rail.maxY - 16 }
@@ -693,10 +693,10 @@ final class HintPresenter {
     guard let visible = HintAnchors.visibleFrame(id, in: window), let height = window.contentView?.bounds.height else { return nil }
     let workspaceRow = rowIsOn(in: window)
     let usual: CGFloat = switch id {
-    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton: Metrics.tabPillHeight
+    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton: RowSize.pill
     case .workspaceRow: workspaceRow ? WorkspaceGridPlan.slotHeight : Metrics.workspaceTilePitch
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
-    case .practiceDoneButton: Metrics.leftIconWidth
+    case .practiceDoneButton: RowSize.iconSlot
     case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
     case .dewAgentSetupPrompt: 27
     // (Dew Agent's New chat, in its panel's header.)

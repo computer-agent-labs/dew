@@ -827,20 +827,21 @@ final class PreviewWindow: NSView {
   /// semibold), 5 pt in, in a pill's height across the column.
   private func title(_ d: PreviewDraw, _ t: PreviewTheme) {
     if row {
-      let frame = CGRect(x: 60 + dx + sx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)
+      let frame = CGRect(x: 60 + dx + sx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)  // text-size: intro
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
       var x = Metrics.tabPadding
       if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .labelColor, d: d) }) {
+        // text-size: intro (plays at Default)
         d.ink("title.icon", icon, in: g, origin: CGPoint(x: x + (Metrics.leftIconWidth - icon.size.width) / 2, y: (frame.height - icon.size.height) / 2))
-        x += Metrics.leftIconWidth + 8
+        x += Metrics.leftIconWidth + 8  // text-size: intro
       }
       if let text = d.text(spec.title, size: 15, weight: .semibold, color: t.text, maxWidth: max(0, frame.width - x)) {
         d.ink("title.text", text, in: g, origin: CGPoint(x: x, y: (frame.height - text.size.height) / 2))
       }
       return
     }
-    let frame = CGRect(x: 69 + sx, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)
+    let frame = CGRect(x: 69 + sx, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)  // text-size: intro
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
     let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .labelColor, d: d) }
@@ -860,7 +861,7 @@ final class PreviewWindow: NSView {
   private func pages(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
     let width = columnWidth
-    let pitch = Metrics.tabRowPitch
+    let pitch = Metrics.tabRowPitch  // text-size: intro
     let fill = accent(t)
     let x0 = 60 + dx + sx
     var y: CGFloat = 198.5 + dy
@@ -934,9 +935,9 @@ final class PreviewWindow: NSView {
       x += 7
       // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
       if let pin = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
-        d.ink("line.lock", pin, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
+        d.ink("line.lock", pin, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))  // text-size: intro
       }
-      x += Metrics.faviconSize
+      x += Metrics.faviconSize  // text-size: intro
     }
     let lineStart = x + (spec.pinsAboveLine ? 6 : 7)
     // The end: Clear (7 pt either side of its words), 4 pt after the broom's 26 pt box, `tabContentInset - 10` from the edge.
@@ -1363,9 +1364,10 @@ private extension SetupPreviewSpec {
 @MainActor
 enum PreviewPageRow {
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, theme t: PreviewTheme, favicon: SetupPreviewSpec.Icon, title: String,
+                   // text-size: intro (plays at Default)
                    pinned: Bool = false, selected: Bool = false, iconX: CGFloat = Metrics.tabContentInset + Metrics.faviconSize / 2,
                    child: Bool = false, selectedFill: NSColor, d: PreviewDraw) {
-    let pillHeight = Metrics.tabPillHeight
+    let pillHeight = Metrics.tabPillHeight  // text-size: intro
     let pill = d.group(key, in: parent, frame: CGRect(x: frame.minX, y: frame.minY + (frame.height - pillHeight) / 2, width: frame.width,
                                                       height: pillHeight))
     let width = frame.width
@@ -1375,7 +1377,7 @@ enum PreviewPageRow {
     if child, let dots = d.text("⁚", size: 13, weight: .bold, color: t.muted) {
       d.ink("\(key).dots", dots, in: pill, origin: CGPoint(x: iconX - 3, y: middle - dots.size.height / 2))
     }
-    let size = Metrics.faviconSize
+    let size = Metrics.faviconSize  // text-size: intro
     PreviewFavicon.draw("\(key).icon", favicon, in: pill, origin: CGPoint(x: iconX + indent - size / 2, y: middle - size / 2), d: d)
     let x = iconX + indent + 17.5
     if let label = d.text(title, size: 15, color: t.text, maxWidth: max(0, width - x - (pinned ? 34 : 10))) {
@@ -1418,12 +1420,13 @@ enum PreviewFavicon {
   }
 
   @discardableResult
+  // text-size: intro (plays at Default)
   static func draw(_ key: String, _ icon: SetupPreviewSpec.Icon, size: CGFloat = Metrics.faviconSize, in parent: CALayer, origin: CGPoint,
                    d: PreviewDraw) -> CALayer {
     let plate = d.dark && needsPlate(icon)
     let box = d.group(key, in: parent, frame: CGRect(origin: origin, size: CGSize(width: size, height: size)))
     box.masksToBounds = true
-    box.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize
+    box.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize  // text-size: intro
     box.cornerCurve = .continuous
     d.layers.color(box, "backgroundColor", plate ? NSColor.white.cgColor : nil)
     let inner = plate ? size * plateInset : size
