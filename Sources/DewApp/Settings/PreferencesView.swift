@@ -136,10 +136,13 @@ final class PreferencesView: NSView {
                                       changed: { [weak self] _ in self?.tabsChanged() })
     showPage()
     // A Text size change from outside the slider (`dew settings`, a Dew Agent card): the shown page is made again at
-    // the new size. Appearance only builds its rows again in place, so the slider (its stop read again) keeps a drag.
+    // the new size. Appearance only builds its rows again in place, so the slider (its stop read again) keeps a drag;
+    // a page with a field being typed in is left as it is (what's typed stays), and takes the size when shown next.
     DewType.observe(self) { [weak self] in
-      guard let self else { return }
-      if self.selected == .appearance, let page = self.page as? SettingsPage { page.reload() } else { self.showPage() }
+      guard let self, let page = self.page else { return }
+      if self.selected == .appearance, let settings = page as? SettingsPage { settings.reload(); return }
+      if let editor = self.window?.firstResponder as? NSView, editor.isDescendant(of: page) { return }
+      self.showPage()
     }
   }
 

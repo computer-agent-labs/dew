@@ -845,7 +845,8 @@ def text_size(rel, lines):
                  "but this line takes the person's Text size (`DewType.`, or a shared piece without `fixed: true`)")
                 for i, line in enumerate(lines)
                 if "DewType." in line.split("//")[0]
-                or ("WorkspaceRowTile.tint(" in line.split("//")[0] and "fixed: true" not in line)]
+                or ("WorkspaceRowTile.tint(" in line.split("//")[0]
+                    and "fixed: true" not in " ".join(l.split("//")[0] for l in lines[i:i + 4]))]
     if not rel.startswith(TEXT_SIZE_FOLDERS) or rel.startswith(TEXT_SIZE_SKIPPED):
         return []
     found = []
