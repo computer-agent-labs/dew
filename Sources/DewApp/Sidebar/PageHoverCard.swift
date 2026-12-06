@@ -405,7 +405,7 @@ final class PageHoverCardBody: NSView {
     var y = y
     text.isHidden = false
     text.stringValue = shown.text
-    let image = SymbolImages.image(shown.symbol, pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+    let image = SymbolImages.image(shown.symbol, pointSize: DewType.icon(12), color: .secondaryLabelColor, appearance: appearance, scale: scale)
     let iconSize = image?.size ?? .zero
     let textSize = text.intrinsicContentSize
     let rowHeight = max(ceil(textSize.height), iconSize.height)

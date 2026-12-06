@@ -291,6 +291,11 @@ final class TitlePill: NSView {
     summary = AppExtras.topBar?.summaryButton(app: app, side: side)
     project = LocalProjectChip(app: app, side: side)
     super.init(frame: .zero)
+    // A new Text size: the title made and measured again at it (the row's height stays: `Metrics.topBarRowHeight`).
+    DewType.observe(self) { [weak self] in
+      self?.measuredTitle = nil
+      self?.needsLayout = true
+    }
     wantsLayer = true
     titleGroup.wantsLayer = true
     // What's in it shows only inside it: its width moves on the shell's curve, so the words are cut where it is on each
@@ -1103,7 +1108,7 @@ final class TitlePill: NSView {
   /// A label's inset before and after its words (NSTextField's cell).
   static let textInset: CGFloat = 2
   /// The title's ellipsis at 13 pt medium: less room than this shows no words.
-  static let ellipsisWidth = ceil(("…" as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width)
+  static var ellipsisWidth: CGFloat { ceil(("…" as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width) }
   /// Until when (system uptime) a narrowing title keeps its wider label (`layout`).
   private var titleHeldUntil: TimeInterval = 0
 
@@ -1510,7 +1515,7 @@ final class TitlePill: NSView {
       if words {
         // The label's own words, as measured (`measuredWords`): a thread not asked anything yet reads "New chat" there, not
         // its agent's name (`AgentThreadTitle.shown`); drawn from `s.title`, "Dew Agent" was cut to the width of "New chat".
-        restTitle.update(title.attributedStringValue.string, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
+        restTitle.update(title.attributedStringValue.string, size: DewType.size(13), weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
                          frame: wordsFrame, centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
                          animation: layoutMotion)
       } else {
@@ -2708,7 +2713,7 @@ final class Breadcrumb: NSView {
     name.alphaValue = words ? 0 : 1
     slash.alphaValue = words ? 0 : 1
     let scale = window?.backingScaleFactor ?? 2
-    for (rest, (label, size)) in zip(restWords, [(name, CGFloat(13)), (slash, CGFloat(15))]) {
+    for (rest, (label, size)) in zip(restWords, [(name, DewType.size(13)), (slash, DewType.size(15))]) {
       rest.layer.isHidden = !words
       guard words else { continue }
       rest.update(label.stringValue, size: size, weight: .medium, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
@@ -2754,7 +2759,7 @@ final class IncognitoTag: NSView {
   private static func upward(_ y: CGFloat, scale: CGFloat) -> CGFloat { (y * scale - 0.5).rounded(.up) / scale }
 
   /// The word's own width (unrounded).
-  static let wordWidth: CGFloat = ("Incognito" as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width
+  static var wordWidth: CGFloat { ("Incognito" as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width }
   static let width: CGFloat = 7 + symbolWidth + 5 + ceil(wordWidth) + 7
   private let symbol = StillLayer()
   private let label = Label(labelWithString: "Incognito")

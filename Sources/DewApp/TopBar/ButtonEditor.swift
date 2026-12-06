@@ -371,7 +371,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     search.placeholderString = "Add a command"
     search.bezelStyle = .roundedBezel
     search.isBezeled = true
-    DewType.track(search, NSFont.systemFontSize)
+    DewType.track(search, 13)
     search.delegate = self
     search.focusChanged = { [weak app] focused in app?.buttonEditing.searchHasKeyboard = focused }
     AccessibilityFixes.setIdentifier("buttonEditor.search", on: search)

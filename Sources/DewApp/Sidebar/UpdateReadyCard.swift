@@ -419,7 +419,8 @@ final class UpdateReadyCard: NSView {
   private var observation: StateObservation?
   private var accentObservation: StateObservation?
   static let buttonSize: CGFloat = 24
-  static let height: CGFloat = 41
+  /// One line of words in it: taller at a bigger Text size (`DewType.height`).
+  static var height: CGFloat { DewType.height(41) }
 
   init(app: AppState) {
     self.app = app

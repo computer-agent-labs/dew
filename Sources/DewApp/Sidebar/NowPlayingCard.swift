@@ -61,15 +61,16 @@ final class NowPlayingCard: NSView {
   /// layout pass with no motion right after the shrink's must not end it (it snapped back to its "…" as the card closed).
   private var titleRunsShrunk = false
 
-  static let captionHeight: CGFloat = 14
-  static let titleRowHeight: CGFloat = 20
-  static let controlsRowHeight: CGFloat = 26
-  static let iconSize: CGFloat = 16
+  // Its rows grow with the person's Text size (`DewType`), as their words do; the icon half as much.
+  static var captionHeight: CGFloat { DewType.height(14) }
+  static var titleRowHeight: CGFloat { DewType.height(20) }
+  static var controlsRowHeight: CGFloat { DewType.height(26) }
+  static var iconSize: CGFloat { DewType.icon(16) }
   static let controlWidth: CGFloat = 24
   static let sideInset: CGFloat = 7
-  static let restHeight: CGFloat = 38
+  static var restHeight: CGFloat { DewType.height(38) }
   /// Grown, with its caption: 6 + 14 + 20 + 26 + 6.
-  static let height: CGFloat = 6 + captionHeight + titleRowHeight + controlsRowHeight + 6
+  static var height: CGFloat { 6 + captionHeight + titleRowHeight + controlsRowHeight + 6 }
 
   init(app: AppState, tab: BrowserTab, cardID: UUID) {
     let launchTally = LaunchTally.begin()
@@ -483,6 +484,7 @@ final class NowPlayingCard: NSView {
     override func layout() {
       super.layout()
       let side = NowPlayingCard.iconSize
+      if favicon.size != side { favicon.size = side }
       favicon.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     }
 
@@ -593,6 +595,7 @@ final class NowPlayingCard: NSView {
         y = NowPlayingCard.captionHeight
       }
       let side = NowPlayingCard.iconSize
+      if favicon.size != side { favicon.size = side }
       let row = NowPlayingCard.titleRowHeight
       favicon.frame = CGRect(x: (w - side) / 2, y: y + (row - side) / 2, width: side, height: side)
       // The title: from 5 pt after the icon's column to ✕'s room.

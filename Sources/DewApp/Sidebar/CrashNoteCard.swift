@@ -18,7 +18,7 @@ final class CrashNoteCard: NSView {
   private let close = CloseButton()
   private var buttons: [NoteButton] = []
 
-  private static let emojiWidth: CGFloat = 19
+  private static var emojiWidth: CGFloat { DewType.size(19) }
   private static let gap: CGFloat = 6
 
   init(app: AppState, note: CrashNote) {
@@ -88,7 +88,7 @@ final class CrashNoteCard: NSView {
     let ts = title.sizeThatFits(NSSize(width: titleRoom + 4, height: .greatestFiniteMagnitude))
     let rowHeight = max(ceil(ts.height), 18)
     let es = emoji.intrinsicContentSize
-    DewType.track(detail, 12)
+    detail.font = DewType.font(12)  // set at each measure (the card is measured and laid out by this, at the size now)
     detail.textColor = .secondaryLabelColor
     detail.maximumNumberOfLines = wraps ? 2 : 1
     let detailRoom = max(0, inner.maxX - lead)

@@ -12,7 +12,7 @@ import DewCore
 final class ArchivedWorkspaces: NSView {
   static let cardWidth: CGFloat = 300
   static let cardHeight: CGFloat = 500
-  static let buttonHeight: CGFloat = 36
+  static var buttonHeight: CGFloat { DewType.height(36) }
   static let archiveButtonWidth: CGFloat = 170
   static let width: CGFloat = 840
 
@@ -514,7 +514,7 @@ final class ArchivedWorkspaceCard: NSView {
     list.frame = listFrame
     var y: CGFloat = 0
     for row in rowViews {
-      let h: CGFloat = row is SectionLabel ? 22 : 36
+      let h: CGFloat = DewType.height(row is SectionLabel ? 22 : 36)
       row.frame = CGRect(x: 0, y: y, width: listFrame.width, height: h)
       y += h + 5
     }

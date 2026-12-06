@@ -104,7 +104,7 @@ final class ButtonListRow: NSView {
     layer?.addSublayer(fill)
     layer?.addSublayer(iconLayer)
     layer?.addSublayer(trailing)
-    DewType.track(label, NSFont.systemFontSize)
+    DewType.track(label, 13)
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
     label.stringValue = title

@@ -19,7 +19,7 @@ enum WorkspaceRowSlots {
   static let iconSize: CGFloat = 15
   /// The list look's icon and name (10-15 % bigger than the grid's 15 pt icon and the page rows'
   /// 13 pt titles).
-  static let listIconSize: CGFloat = 17
+  static var listIconSize: CGFloat { DewType.icon(17) }
   static let listNameSize: CGFloat = 14.5
 
   /// The regular workspaces in the row's order (a dragged tile at its projected place).
