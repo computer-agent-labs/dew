@@ -86,14 +86,24 @@ final class SwitchTrackP3Tests: XCTestCase {
     XCTAssertEqual(try p3(fresh.backgroundColor).alpha, 0.5, accuracy: 0.001)
   }
 
-  /// The tint is resolved once per appearance: a switch going dark gets the dark accent back, not the light one.
+  /// The tint is resolved once per appearance: a switch going dark gets the dark accent back, not the light one, whether
+  /// its own appearance changes or, as in the app when the Mac goes dark, its window's.
   func testAnAppearanceChangeResolvesTheTintAgain() throws {
-    let t = try track(mandarin)
-    SwitchTrackP3.follow(t.toggle, tint: mandarin)
     let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
-    t.toggle.appearance = dark
-    t.fill.backgroundColor = try clipped(mandarin, dark)
-    XCTAssertEqual(try p3(t.fill.backgroundColor).rgb, [255, 153, 87])
+    for viaWindow in [false, true] {
+      let t = try track(mandarin)
+      let window = NSWindow(contentRect: t.toggle.frame, styleMask: .borderless, backing: .buffered, defer: true)
+      window.isReleasedWhenClosed = false
+      if viaWindow {
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView?.addSubview(t.toggle)
+        t.toggle.appearance = nil
+      }
+      SwitchTrackP3.follow(t.toggle, tint: mandarin)
+      if viaWindow { window.appearance = dark } else { t.toggle.appearance = dark }
+      t.fill.backgroundColor = try clipped(mandarin, dark)
+      XCTAssertEqual(try p3(t.fill.backgroundColor).rgb, [255, 153, 87], viaWindow ? "its window goes dark" : "the switch goes dark")
+    }
   }
 
   /// A real switch is tinted as it's built, before its first layout makes its hosting view: it's followed all the same.

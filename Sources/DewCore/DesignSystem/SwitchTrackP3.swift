@@ -9,22 +9,27 @@ import AppKit
 /// shading, knob, motion and every grey stay AppKit's. A tint inside sRGB (greys, the system's colours), or none, is
 /// left alone. If AppKit draws the track some other way, nothing matches and the switch keeps AppKit's colour.
 ///
-/// AppKit sets a fill's colour on every frame of a flip, so a change costs a compare and nothing more: the tint is
-/// resolved and clipped once per tint and appearance, a change looks only at its own fill, and the clipped tint's
-/// components are kept per colour space the fills come in, so a frame compares numbers without converting or
-/// allocating. All the fills are looked at only when they come and go, the tint changes or the appearance does.
+/// AppKit sets a fill's colour on every frame of a flip, a few hundred times a flip, so a change costs a compare and
+/// little more: the tint is resolved and clipped once per tint and appearance, a change looks only at its own fill, the
+/// clipped tint's components are kept per colour space the fills come in, and the P3 colour per alpha, so a frame
+/// compares numbers and allocates nothing of ours. Each fill is observed with a plain `observeValue` override, which
+/// costs Foundation less per change than a block observation. All the fills are looked at only when they come and go,
+/// the tint changes or the appearance does.
 @MainActor
 public final class SwitchTrackP3: NSObject {
   private static var key: UInt8 = 0
+  #if DEBUG
   /// Tint resolves so far, for tests: one per tint and appearance, none per fill change.
   static var resolves = 0
+  #endif
 
   private weak var toggle: NSView?
   private var tint: NSColor?
   private weak var root: CALayer?
   private var rootObservation: NSKeyValueObservation?
   private var appearanceObservation: NSKeyValueObservation?
-  private var fillObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+  /// One per fill on the track, each holding its fill until the fill leaves.
+  private var fills: [FillObserver] = []
   /// The tint as the toggle's appearance draws it; nil until a fill needs it, and again when the tint or appearance
   /// changes.
   private var resolved: Resolved?
@@ -38,6 +43,38 @@ public final class SwitchTrackP3: NSObject {
     let clipped: CGColor
     /// `clipped`'s red, green and blue in each colour space a fill has come in, found by identity: a few at most.
     var rgb: [(space: CGColorSpace, r: CGFloat, g: CGFloat, b: CGFloat)] = []
+    /// `wanted` at the alphas fills have held it (a full fill and its 75 % twin): AppKit sets the same ones each frame.
+    var atAlpha: [(alpha: CGFloat, color: CGColor)] = []
+  }
+
+  /// Observes one fill's colour for its follower, and stops when it goes.
+  private final class FillObserver: NSObject, @unchecked Sendable {
+    nonisolated(unsafe) static var context: UInt8 = 0
+    let fill: CALayer
+    weak var follower: SwitchTrackP3?
+
+    init(_ fill: CALayer, for follower: SwitchTrackP3) {
+      self.fill = fill
+      self.follower = follower
+      super.init()
+      fill.addObserver(self, forKeyPath: "backgroundColor", options: [], context: &Self.context)
+    }
+
+    deinit { fill.removeObserver(self, forKeyPath: "backgroundColor", context: &Self.context) }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+                               context: UnsafeMutableRawPointer?) {
+      guard context == &Self.context else {
+        super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+        return
+      }
+      // AppKit sets fills on the main thread, every frame of a flip: this one fill, at once.
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { follower?.retint(fill) }
+      } else {
+        DispatchQueue.main.async { [weak self] in self?.follower?.watchFills() }
+      }
+    }
   }
 
   private init(_ toggle: NSView) { self.toggle = toggle }
@@ -62,7 +99,7 @@ public final class SwitchTrackP3: NSObject {
     resolved = nil
     rootObservation = nil
     appearanceObservation = nil
-    fillObservations = [:]
+    fills = []
     root = nil
   }
 
@@ -92,30 +129,21 @@ public final class SwitchTrackP3: NSObject {
   }
 
   /// Every fill: observed, and retinted if it holds the clipped tint.
-  private func watchFills() {
+  fileprivate func watchFills() {
     guard let root, !busy else { return }
-    var kept: [ObjectIdentifier: NSKeyValueObservation] = [:]
-    for fill in root.sublayers ?? [] {
-      let id = ObjectIdentifier(fill)
-      kept[id] = fillObservations[id] ?? fill.observe(\.backgroundColor) { [weak self] fill, _ in
-        // AppKit sets fills on the main thread, every frame of a flip: this one fill, at once, with nothing allocated.
-        if Thread.isMainThread {
-          // On the main thread already: the layer stays where it is.
-          nonisolated(unsafe) let changed = fill
-          MainActor.assumeIsolated { self?.retint(changed) }
-        } else {
-          SwitchTrackP3.onMain { self?.watchFills() }
-        }
-      }
+    let layers = root.sublayers ?? []
+    // A handful each: kept by identity, a fill that left stops being observed.
+    fills.removeAll { observer in !layers.contains { $0 === observer.fill } }
+    for fill in layers {
+      if !fills.contains(where: { $0.fill === fill }) { fills.append(FillObserver(fill, for: self)) }
       retint(fill)
     }
-    fillObservations = kept
   }
 
   /// `fill` in the tint, at its alpha, when it holds the tint clipped to sRGB.
-  private func retint(_ fill: CALayer) {
-    guard !busy, let current = fill.backgroundColor, holdsClipped(current), let wanted = resolved?.wanted else { return }
-    let replacement = wanted.copy(alpha: current.alpha) ?? wanted
+  fileprivate func retint(_ fill: CALayer) {
+    guard !busy, let current = fill.backgroundColor, holdsClipped(current) else { return }
+    guard let replacement = wanted(at: current.alpha) else { return }
     busy = true
     defer { busy = false }
     CATransaction.begin()
@@ -145,10 +173,23 @@ public final class SwitchTrackP3: NSObject {
     return (c[0], c[1], c[2])
   }
 
+  /// The tint at `alpha`, made once per alpha.
+  private func wanted(at alpha: CGFloat) -> CGColor? {
+    guard var r = resolved else { return nil }
+    if let known = r.atAlpha.first(where: { $0.alpha == alpha }) { return known.color }
+    let color = r.wanted.copy(alpha: alpha) ?? r.wanted
+    if r.atAlpha.count >= 4 { r.atAlpha.removeFirst() }
+    r.atAlpha.append((alpha, color))
+    resolved = r
+    return color
+  }
+
   private func resolve() {
     guard let toggle, let tint, let wanted = Self.resolved(tint, in: toggle.effectiveAppearance),
           let clipped = Self.clipped(wanted) else { return }
+    #if DEBUG
     Self.resolves += 1
+    #endif
     resolved = Resolved(wanted: wanted, clipped: clipped)
   }
 
