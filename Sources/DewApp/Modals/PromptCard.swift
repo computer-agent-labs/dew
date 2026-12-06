@@ -165,6 +165,8 @@ final class PromptCard: NSView {
     self.title.alignment = .center
     // An icon drawn in the title where its name is (Dew Agent's card for a button's new icon); the words stay its spoken name.
     if let titleGlyph, let title, let drawn = Self.glyphTitle(title, words: titleGlyph.words, icon: titleGlyph.icon, font: DewType.font(22, weight: .bold)) {
+      // Its own runs (made again at a new Text size, below): not tracked.
+      DewType.untrack(self.title)
       self.title.attributedStringValue = drawn
       self.title.setAccessibilityLabel(title)
     }
@@ -173,21 +175,40 @@ final class PromptCard: NSView {
     if !self.title.isHidden { ViewAnchors.tag(self.title, "contentModal.title") }
     // `ContentModalCard`'s own frame (`.e2eFrame("contentModal.card")`): where a click is on the card.
     ViewAnchors.tag(self, "contentModal.card")
-    DewType.track(self.text, 13)
+    // Its markdown's runs carry their own fonts (made again at a new Text size, below): not tracked.
+    self.text.font = DewType.font(13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
-    self.text.attributedStringValue = Self.markdown(text ?? "", link: app.palette.accent)
     if !fillsWidth {
       // Read from the left (`leading`).
       self.title.alignment = .left
       self.text.alignment = .left
-      let left = NSMutableAttributedString(attributedString: self.text.attributedStringValue)
-      left.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: left.length)) { value, range, _ in
-        guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle else { return }
-        style.alignment = .left
-        left.addAttribute(.paragraphStyle, value: style, range: range)
+    }
+    let words = { [weak self] in
+      guard let self else { return }
+      self.text.attributedStringValue = Self.markdown(text ?? "", link: self.colors.accent)
+      if !fillsWidth {
+        let left = NSMutableAttributedString(attributedString: self.text.attributedStringValue)
+        left.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: left.length)) { value, range, _ in
+          guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle else { return }
+          style.alignment = .left
+          left.addAttribute(.paragraphStyle, value: style, range: range)
+        }
+        self.text.attributedStringValue = left
       }
-      self.text.attributedStringValue = left
+    }
+    words()
+    // A Text size change: the markdown and a title with an icon in it made again at the new size, the card measured
+    // again by its holder.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      words()
+      if let titleGlyph, let title,
+         let drawn = Self.glyphTitle(title, words: titleGlyph.words, icon: titleGlyph.icon, font: DewType.font(22, weight: .bold)) {
+        self.title.attributedStringValue = drawn
+      }
+      self.needsLayout = true
+      self.superview?.needsLayout = true
     }
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
@@ -456,11 +477,11 @@ final class PromptCard: NSView {
   /// The icon's 30 pt and the 10 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 40
   /// One line of the 22 pt bold title, as its field measures it.
-  private static let titleLineHeight: CGFloat = {
+  private static var titleLineHeight: CGFloat {
     let field = NSTextField(labelWithString: "Xg")
-    DewType.track(field, 22, weight: .bold)
+    field.font = DewType.font(22, weight: .bold)
     return ceil(field.intrinsicContentSize.height)
-  }()
+  }
 
   /// The icon's and title's row, read from the left: the title's first line and the 30 pt icon centred on each other,
   /// so a title on two lines keeps its icon beside its first line, not between the two. Tops and height from the row's

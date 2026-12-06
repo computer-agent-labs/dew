@@ -28,6 +28,8 @@ final class MoveLinkRulesModal: NSView {
       self.rebuild()
     }
     rebuild()
+    // A Text size change: the rows' words made again at the new size.
+    DewType.observe(self) { [weak self] in self?.rebuild() }
   }
 
   @available(*, unavailable)

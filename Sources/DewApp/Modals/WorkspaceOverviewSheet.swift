@@ -1128,6 +1128,13 @@ extension WorkspaceOverviewSheet {
         self?.lookMayHaveChanged()
       })
       observe()
+      // A Text size change: its rows placed again at their new heights and each drawn again (their words are set in
+      // their layout).
+      DewType.observe(self) { [weak self] in
+        guard let self else { return }
+        for view in self.rowViews.values { view.needsLayout = true }
+        self.needsLayout = true
+      }
     }
 
     private struct RaiseRead: Equatable {
@@ -1529,9 +1536,10 @@ extension WorkspaceOverviewSheet {
 
     private static func height(of row: WorkspaceOverview.Row) -> CGFloat {
       switch row.kind {
-      case .page: return 32
-      case .folder: return 4 + 30
-      case .divider, .label: return 4 + 24
+      // Grown with Text size as the body line does (`DewType.height`).
+      case .page: return DewType.height(32)
+      case .folder: return 4 + DewType.height(30)
+      case .divider, .label: return 4 + DewType.height(24)
       }
     }
 
@@ -2224,7 +2232,7 @@ extension WorkspaceOverviewSheet {
         highlight.backgroundColor = colors.accent.opacity(0.25).cgColor(in: appearance)
       }
       let midY = bounds.height / 2
-      let size = Metrics.faviconSize
+      let size = DewType.icon(Metrics.faviconSize)  // text-size: the favicon grows half as much as the words
       let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
       layoutFavicon(CGRect(x: x0, y: midY - size / 2, width: size, height: size), appearance: appearance, scale: scale)
       // From the end: the pin, the mini-window's mark, 8 pt apart (and 8 before the Spacer).
@@ -2449,7 +2457,7 @@ extension WorkspaceOverviewSheet {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let midY: CGFloat = 4 + 30 / 2
-      let size = Metrics.faviconSize
+      let size = DewType.icon(Metrics.faviconSize)  // text-size: the favicon grows half as much as the words
       let box = CGRect(x: 8, y: midY - size / 2, width: size, height: size)
       if let icon = folder.icon, icon.isSingleEmoji {
         glyph.isHidden = true

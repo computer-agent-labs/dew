@@ -413,6 +413,8 @@ final class WrappingLabel: NSTextField, DialogContent {
 @MainActor
 final class LinkButton: NSButton {
   private let run: () -> Void
+  /// Makes its words again at the Text size now.
+  private var rewords: () -> Void = {}
 
   init(_ title: String, identifier: String? = nil, action: @escaping () -> Void) {
     run = action
@@ -421,7 +423,14 @@ final class LinkButton: NSButton {
     isBordered = false
     bezelStyle = .inline
     setButtonType(.momentaryChange)
-    attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: DewType.font(12)])
+    let words = { [weak self] in
+      self?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: DewType.font(12)])
+      self?.invalidateIntrinsicContentSize()
+    }
+    words()
+    // A Text size change: its words made again at the new size.
+    rewords = words
+    DewType.observe(self) { [weak self] in self?.rewords() }
     target = self
     self.action = #selector(fire)
     if let identifier { setAccessibilityIdentifier(identifier) }

@@ -284,7 +284,7 @@ final class AgentPointer: NSView {
     name.stringValue = label
     name.textColor = .labelColor
     let ns = name.intrinsicContentSize
-    let tagSize = CGSize(width: 8 + 6 + 5 + ns.width - 4 + 8, height: 20)
+    let tagSize = CGSize(width: 8 + 6 + 5 + ns.width - 4 + 8, height: DewType.height(20))
     tagGlass.frame = CGRect(origin: .zero, size: tagSize)
     tagGlass.backgroundColor = background.cgColor(in: appearance)
     tagTint.frame = tagGlass.frame

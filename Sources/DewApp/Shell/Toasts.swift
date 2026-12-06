@@ -136,6 +136,11 @@ final class Toasts: NSView {
         self.update(animated: true)
       }
     })
+    // A Text size change: every card shown again at the new size and the stack placed for their heights, at once.
+    DewType.observe(self) { [weak self] in
+      guard let self, !self.toasts.isEmpty else { return }
+      self.update(animated: false)
+    }
   }
 
   /// Told when the toast stack transitions between idle-hidden (no toasts) and visible.

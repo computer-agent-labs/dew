@@ -85,9 +85,9 @@ final class Shelves: NSView {
   static var captionFont: NSFont { DewType.font(10, weight: .medium) }
   /// The caption line over a card ("3 pages", or a blank one on New shelf's and the placeholder): a line of the caption
   /// font (its ascender, descender and leading); its baseline the ascender down.
-  static let captionLineHeight: CGFloat = ceil(captionFont.ascender - captionFont.descender + captionFont.leading)
+  static var captionLineHeight: CGFloat { ceil(captionFont.ascender - captionFont.descender + captionFont.leading) }
   /// The caption line and the 5 pt under it.
-  static let headHeight: CGFloat = captionLineHeight + 5
+  static var headHeight: CGFloat { captionLineHeight + 5 }
   static var totalCardHeight: CGFloat { headHeight + cardHeight }
 
   /// The field has the keyboard again by the time its end of editing is handled. A focused field that is resized
@@ -569,7 +569,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     var ordered: [NSView] = []
     if isNear, !list.isHidden {
       // From the scroll's offset and the list's height (the clip may not be sized yet on the first pass).
-      let margin = max(list.frame.height, 36 * 10)
+      let margin = max(list.frame.height, DewType.height(36) * 10)
       let near = CGRect(x: 0, y: clip.bounds.minY - margin, width: max(1, list.frame.width), height: list.frame.height + 2 * margin)
       let accent = colors.accent
       for (item, frame) in zip(items, itemFrames) {
@@ -756,7 +756,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       var y: CGFloat = 0
       itemFrames = items.map { item -> CGRect in
         let h: CGFloat
-        if case .divider = item { h = Divider.height } else { h = 36 }
+        if case .divider = item { h = Divider.height } else { h = DewType.height(36) }
         defer { y += h + 5 }
         return CGRect(x: 0, y: y, width: listFrame.width, height: h)
       }
@@ -1076,10 +1076,10 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     /// 2 pt over a line of its font (its ascender, descender and leading).
-    static let height: CGFloat = {
+    static var height: CGFloat {
       let font = DewType.font(14, weight: .medium)
       return 2 + ceil(font.ascender - font.descender + font.leading)
-    }()
+    }
     override func layout() {
       super.layout()
       let s = label.intrinsicContentSize

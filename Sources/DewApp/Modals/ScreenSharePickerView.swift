@@ -293,12 +293,14 @@ final class ScreenSharePickerView: NSView {
     let pageRows = rows.filter { if case .page = $0.choice { true } else { false } }
     let systemRows = rows.filter { if case .page = $0.choice { false } else { true } }
     // From the well's bottom up: the system rows (6 in), then a divider 4 above them, then the pages' scroll.
-    var y = Self.bodyHeight - 6 - CGFloat(systemRows.count) * 38 + 2
+    // A row: 36 pt, grown with Text size, 2 apart.
+    let rowHeight = DewType.height(36), pitch = rowHeight + 2
+    var y = Self.bodyHeight - 6 - CGFloat(systemRows.count) * pitch + 2
     for row in systemRows {
-      row.frame = CGRect(x: 6, y: y, width: inner, height: 36)
-      y += 38
+      row.frame = CGRect(x: 6, y: y, width: inner, height: rowHeight)
+      y += pitch
     }
-    let systemTop = Self.bodyHeight - 6 - CGFloat(systemRows.count) * 38 + 2
+    let systemTop = Self.bodyHeight - 6 - CGFloat(systemRows.count) * pitch + 2
     divider.isHidden = pageRows.isEmpty || systemRows.isEmpty
     divider.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
     divider.frame = CGRect(x: 14, y: systemTop - 5, width: inner - 16, height: 1)
@@ -312,8 +314,8 @@ final class ScreenSharePickerView: NSView {
       py += section.frame.height + 2
     }
     for row in pageRows {
-      row.frame = CGRect(x: 6, y: py, width: inner, height: 36)
-      py += 36 + 2
+      row.frame = CGRect(x: 6, y: py, width: inner, height: rowHeight)
+      py += pitch
     }
     rowsView.frame = CGRect(x: 0, y: 0, width: listWidth, height: max(py + 2, listHeight))
   }

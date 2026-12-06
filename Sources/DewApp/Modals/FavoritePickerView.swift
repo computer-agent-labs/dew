@@ -94,6 +94,8 @@ final class FavoritePickerView: NSView {
     }, changed: { [weak self] _ in self?.rebuild() })
     accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
+    // A Text size change: the choices made again at the new size.
+    DewType.observe(self) { [weak self] in self?.rebuild() }
   }
 
   override func viewDidChangeEffectiveAppearance() {

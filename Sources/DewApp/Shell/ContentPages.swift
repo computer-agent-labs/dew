@@ -123,12 +123,14 @@ final class ErrorPage: NSView {
     })
     column.wantsLayer = true
     addSubview(column)
-    DewType.track(emoji, 50, weight: .bold)
+    // Their fonts are set in `layout` (compact or not), at the Text size then; a change lays it out again.
+    emoji.font = NSFont.systemFont(ofSize: DewType.icon(50), weight: .bold)  // text-size: the emoji is the page's icon
     emoji.alignment = .center
-    DewType.track(title, 28, weight: .bold)
+    title.font = DewType.font(28, weight: .bold)
     title.alignment = .center
-    DewType.track(text, 15, weight: .light)
+    text.font = DewType.font(15, weight: .light)
     text.alignment = .center
+    DewType.observe(self) { [weak self] in self?.needsLayout = true }
     for view in [emoji, title, text, button] as [NSView] { column.addSubview(view) }
     if local != nil {
       localMode = readLocalMode()
@@ -458,7 +460,7 @@ final class ErrorPage: NSView {
     text.stringValue = content.text
     title.textColor = .labelColor
     text.textColor = .secondaryLabelColor
-    let emojiFont = DewType.font(compact ? 30 : 50, weight: .bold)
+    let emojiFont = NSFont.systemFont(ofSize: DewType.icon(compact ? 30 : 50), weight: .bold)  // text-size: the page's icon
     if emoji.font != emojiFont { emoji.font = emojiFont }
     let titleFont = DewType.font(compact ? 18 : 28, weight: .bold)
     if title.font != titleFont { title.font = titleFont }
@@ -613,6 +615,8 @@ final class IncognitoNewPage: NSView {
   private let glass = GlassView()
   private let hat = StillLayer()
   private let line = WrapLabel(wrappingLabelWithString: "")
+  /// Makes its line again at the Text size now.
+  private var rewords: () -> Void = {}
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   override init(frame: NSRect) {
@@ -628,12 +632,19 @@ final class IncognitoNewPage: NSView {
     // and the glass hid the hat.
     hat.zPosition = 1
     layer?.addSublayer(hat)
-    let style = NSMutableParagraphStyle()
-    style.alignment = .center
-    style.lineSpacing = 3
-    line.attributedStringValue = NSAttributedString(string: "Nothing here is saved. Websites and your network can still see what you visit.",
-                                                    attributes: [.font: DewType.font(12.5), .foregroundColor: InkGlass.mutedText,
-                                                                 .paragraphStyle: style])
+    let words = { [weak self] in
+      let style = NSMutableParagraphStyle()
+      style.alignment = .center
+      style.lineSpacing = 3
+      self?.line.attributedStringValue = NSAttributedString(string: "Nothing here is saved. Websites and your network can still see what you visit.",
+                                                            attributes: [.font: DewType.font(12.5), .foregroundColor: InkGlass.mutedText,
+                                                                         .paragraphStyle: style])
+      self?.needsLayout = true
+    }
+    words()
+    // A Text size change: the line made again at the new size.
+    rewords = words
+    DewType.observe(self) { [weak self] in self?.rewords() }
     addSubview(line)
     setAccessibilityIdentifier("content.incognitoNewPage")
   }

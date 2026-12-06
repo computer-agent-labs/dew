@@ -79,6 +79,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     ViewAnchors.tag(self, "miniWindow.openIn.popover")
     observation = StateObservation(value: { [weak self] in self?.read() ?? Reads() }, changed: { [weak self] _ in self?.update() })
     update()
+    // A Text size change: "Remember for <site>" and the rows made again at the new size.
+    DewType.observe(self) { [weak self] in self?.update() }
   }
 
   @available(*, unavailable)

@@ -914,7 +914,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     header.stringValue = "\(question.label) needs you"
     header.lineBreakMode = .byTruncatingTail
     addSubview(header)
-    message.font = Self.messageFont
+    DewType.track(message, 14, weight: .medium)
     message.stringValue = question.message
     message.isSelectable = false
     scroll.drawsBackground = false
@@ -1043,12 +1043,12 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     return measured + max(0, Self.messageLabelLine - ceil(font.ascender - font.descender + font.leading))
   }
 
-  /// A one-line label's height in the message's font.
-  private static let messageLabelLine: CGFloat = {
+  /// A one-line label's height in the message's font (at the Text size now).
+  private static var messageLabelLine: CGFloat {
     let label = NSTextField(labelWithString: "Ag")
     label.font = messageFont
     return ceil(label.intrinsicContentSize.height)
-  }()
+  }
 
   /// The header row's height: the hand (12 pt semibold) and the label side by side, as tall as the taller.
   private func headerHeight(scale: CGFloat) -> CGFloat {

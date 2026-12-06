@@ -227,6 +227,11 @@ final class SplitHome: NSView {
       self?.take()
       self?.needsLayout = true
     })
+    // A Text size change: its words made again and laid out at the new size.
+    DewType.observe(self) { [weak self] in
+      self?.take()
+      self?.needsLayout = true
+    }
   }
 
   /// What it shows: the palette's colours and each row's keys (a shortcut changed in Settings).
@@ -255,7 +260,7 @@ final class SplitHome: NSView {
     // "+ New Side Page": 22 pt semibold (`.title`), ⇧ Space under it.
     let titleFont = DewType.font(22, weight: .semibold)
     let text = NSMutableAttributedString()
-    if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 22, weight: .semibold)) {
+    if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: DewType.size(22), weight: .semibold)) {
       let attachment = NSTextAttachment()
       attachment.image = plus
       text.append(NSAttributedString(attachment: attachment))
@@ -456,6 +461,11 @@ final class DownloadsSide: NSView {
       self?.take()
       self?.needsLayout = true
     })
+    // A Text size change: its words made again and laid out at the new size.
+    DewType.observe(self) { [weak self] in
+      self?.take()
+      self?.needsLayout = true
+    }
   }
 
   /// Each download (by identity) as its row shows it, and the palette's colours: a progress tick that moves no bar

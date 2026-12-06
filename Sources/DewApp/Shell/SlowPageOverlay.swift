@@ -35,6 +35,13 @@ final class SlowPageOverlay: NSView {
       self?.refresh(animated: true)
     })
     refresh(animated: false)
+    // A Text size change: the message made again at the new size, at once.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.message?.removeFromSuperview()
+      self.message = nil
+      self.refresh(animated: false)
+    }
   }
 
   @available(*, unavailable)

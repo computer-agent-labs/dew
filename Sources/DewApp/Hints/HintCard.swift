@@ -222,10 +222,10 @@ private enum HintCardPlanner {
     let emphasisAttributes: [NSAttributedString.Key: Any] = [.font: emphasisFont, .foregroundColor: emphasis]
     let wordHeight = lineHeight(font)
     // The words' size at Text size: their spacing and lines follow it; key caps keep theirs, icons grow half as much.
-    let text = DewType.size(size)
+    let textSize = DewType.size(size)
     let iconSize = DewType.icon(size)
-    let space = (text * 0.25).rounded()
-    let lineHeight = (text * 1.42 * 2).rounded() / 2
+    let space = (textSize * 0.25).rounded()
+    let lineHeight = (textSize * 1.42 * 2).rounded() / 2
     // Each run as one piece: its parts side by side (an HStack with no spacing), centred on its height.
     struct Placed { var drawn: [(HintDrawn, CGRect)]; var size: CGSize }
     var placed: [Placed] = []

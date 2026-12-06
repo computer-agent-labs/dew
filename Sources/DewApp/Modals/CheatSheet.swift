@@ -119,6 +119,11 @@ final class CheatSheet: NSView {
       return r
     }, changed: { [weak self] _ in self?.takeState() })
     takeState()
+    // A Text size change: the rows laid out again at the new size (the kept sheet's too, as a theme change does).
+    DewType.observe(self) { [weak self] in
+      self?.rowsChanged = true
+      self?.needsLayout = true
+    }
   }
 
   /// The sheet shows again (`SideViews.prepare`): its rows worked out again now, as a new sheet's were, and redrawn
