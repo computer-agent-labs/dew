@@ -1443,6 +1443,10 @@ extension DewCommands {
     case "get":
       guard let key = args.positionals.dropFirst().first else { throw Failure("usage: dew settings get <key>", code: 2) }
       guard let setting = DewSettings.setting(key) else { throw Failure(DewSettingError.unknownKey(key).description) }
+      // A switch this copy doesn't have (`DewSettings.isHidden`) reads as it refuses a change.
+      if DewSettings.isHidden(setting.key, env: env), let reason = DewSettings.unavailableReason(setting.key, env: env) {
+        throw Failure(DewSettingError.unavailable(key: setting.key, reason: reason).description, code: 2)
+      }
       if let list = setting.list {
         // One item's value, or every item on a line of its own.
         if let name = args.positionals.dropFirst(2).first {
@@ -1497,7 +1501,8 @@ extension DewCommands {
       var rows: [[String]] = []
       var data: [[String: Any]] = []
       var section = ""
-      for setting in DewSettings.all {
+      // Not the switches this copy doesn't have (`DewSettings.isHidden`), as Settings and Lazy Search leave them out.
+      for setting in DewSettings.all where !DewSettings.isHidden(setting.key, env: env) {
         guard query.map({ setting.key.contains($0) || setting.title.lowercased().contains($0) || setting.section.lowercased() == $0 }) ?? true else { continue }
         if setting.section != section, query == nil { section = setting.section; rows.append(["", "", ""]); rows.append([section.uppercased(), "", ""]) }
         let value = setting.get(env)

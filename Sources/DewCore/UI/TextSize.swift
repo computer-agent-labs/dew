@@ -54,26 +54,35 @@ public enum TextSize: String, Sendable, CaseIterable, Codable {
 /// Views that measure or draw text themselves `observe` the change and redo it, in the same frame.
 @MainActor
 public enum DewType {
-  /// The system font's designs Dew uses (design rule T5).
+  /// The designs Dew's text uses (design rules T4, T5): the system font, SF Mono, tabular digits (still SF Pro),
+  /// rounded, and the brand display face (`DewFont.display`, for reading-surface titles; hero moments keep fixed
+  /// sizes).
   public enum Design: Sendable {
-    case `default`, monospaced, monospacedDigit, rounded
+    case `default`, monospaced, monospacedDigit, rounded, display
   }
 
-  /// The chosen size's scale (`TextSize.scale`). Set through `apply`.
-  public private(set) static var scale: CGFloat = 1
+  /// The chosen size's scale (`TextSize.scale`). Set through `apply`, on the main thread only; read anywhere (a font
+  /// made off the main thread, a constant's initializer), so sizing never needs the main actor.
+  public nonisolated(unsafe) private(set) static var scale: CGFloat = 1
 
   /// Posted after the size changed, every tracked label took it and every observer ran.
   public static let didChange = Notification.Name("DewType.didChange")
 
   /// `base` at the chosen size.
-  public static func size(_ base: CGFloat) -> CGFloat {
+  public nonisolated static func size(_ base: CGFloat) -> CGFloat {
     guard scale != 1 else { return base }
     return max(min(11, base), (base * scale).rounded())
   }
 
-  /// The system font (in `design`) at `size(base)`.
-  public static func font(_ base: CGFloat, weight: NSFont.Weight = .regular, design: Design = .default) -> NSFont {
-    let points = size(base)
+  /// The font (in `design`, italic when asked) at `size(base)`.
+  public nonisolated static func font(_ base: CGFloat, weight: NSFont.Weight = .regular, design: Design = .default,
+                                      italic: Bool = false) -> NSFont {
+    let made = upright(size(base), weight: weight, design: design)
+    guard italic else { return made }
+    return NSFontManager.shared.convert(made, toHaveTrait: .italicFontMask)
+  }
+
+  private nonisolated static func upright(_ points: CGFloat, weight: NSFont.Weight, design: Design) -> NSFont {
     switch design {
     case .default: return .systemFont(ofSize: points, weight: weight)
     case .monospaced: return .monospacedSystemFont(ofSize: points, weight: weight)
@@ -82,33 +91,52 @@ public enum DewType {
       let system = NSFont.systemFont(ofSize: points, weight: weight)
       guard let rounded = system.fontDescriptor.withDesign(.rounded) else { return system }
       return NSFont(descriptor: rounded, size: points) ?? system
+    case .display: return DewFont.display(points, weight: weight)
     }
   }
 
   /// A row's height that holds `lines` lines of body text: `base` plus each line's growth, the whole points the body
   /// line (13 pt) grows by at this size. Never less than `base`: Smaller keeps today's rows and hit targets.
-  public static func height(_ base: CGFloat, lines: Int = 1) -> CGFloat {
+  public nonisolated static func height(_ base: CGFloat, lines: Int = 1) -> CGFloat {
     guard scale > 1 else { return base }
     return base + CGFloat(max(1, lines)) * lineGain
   }
 
   /// An icon beside text (an SF Symbol's point size, a favicon's side) at the chosen size: half the text's growth, in
   /// whole points, never smaller than `base` (15 → 17 at Largest).
-  public static func icon(_ base: CGFloat) -> CGFloat {
+  public nonisolated static func icon(_ base: CGFloat) -> CGFloat {
     guard scale > 1 else { return base }
     return max(base, (base * (1 + (scale - 1) / 2)).rounded())
   }
 
-  /// `control`'s font at `size(base)` now, and again each time the size changes.
-  public static func track(_ control: NSControl, _ base: CGFloat, weight: NSFont.Weight = .regular, design: Design = .default) {
+  /// `control`'s font at `size(base)` now, and again each time the size changes. Call it again when its recipe changes
+  /// (a row rebound to an italic title). Not for a control showing an attributed string with fonts of its own: setting
+  /// its font would flatten them; its owner rebuilds the string in an `observe` block instead (and `untrack`s it).
+  public static func track(_ control: NSControl, _ base: CGFloat, weight: NSFont.Weight = .regular, design: Design = .default,
+                           italic: Bool = false) {
+    keep(control, Tracked(view: control, base: base, weight: weight, design: design, italic: italic))
+  }
+
+  /// A text view's font at `size(base)`, as `track` for a control (plain text views: an editor, a field's own view).
+  public static func track(_ textView: NSTextView, _ base: CGFloat, weight: NSFont.Weight = .regular, design: Design = .default,
+                           italic: Bool = false) {
+    keep(textView, Tracked(view: textView, base: base, weight: weight, design: design, italic: italic))
+  }
+
+  /// Stops following the size for `view` (it now shows an attributed string its owner sizes).
+  public static func untrack(_ view: NSView) {
+    tracked[ObjectIdentifier(view)] = nil
+  }
+
+  private static func keep(_ view: NSView, _ entry: Tracked) {
     // Labels of closed pages drop out now and then (a new label at a freed one's address replaces its entry anyway).
     if tracked.count >= pruneAt {
-      tracked = tracked.filter { $0.value.control != nil }
+      tracked = tracked.filter { $0.value.view != nil }
       observers = observers.filter { $0.value.owner != nil }
       pruneAt = max(512, (tracked.count + observers.count) * 2)
     }
-    tracked[ObjectIdentifier(control)] = Tracked(control: control, base: base, weight: weight, design: design)
-    control.font = font(base, weight: weight, design: design)
+    tracked[ObjectIdentifier(view)] = entry
+    entry.refont()
   }
 
   /// `redo` runs each time the size changes, while `owner` lives: for a view that measures or draws its own text
@@ -129,8 +157,8 @@ public enum DewType {
     defer { CATransaction.commit() }
     var gone: [ObjectIdentifier] = []
     for (key, entry) in tracked {
-      guard let control = entry.control else { gone.append(key); continue }
-      control.font = font(entry.base, weight: entry.weight, design: entry.design)
+      guard let control = entry.view else { gone.append(key); continue }
+      entry.refont()
       control.invalidateIntrinsicContentSize()
       var view: NSView? = control
       while let v = view {
@@ -149,7 +177,7 @@ public enum DewType {
   }
 
   /// Whole points the 13 pt body line grows by at this size (0 at Default and Smaller).
-  private static func measuredLineGain() -> CGFloat {
+  private nonisolated static func measuredLineGain() -> CGFloat {
     func line(_ points: CGFloat) -> CGFloat {
       let f = NSFont.systemFont(ofSize: points)
       return ceil(f.ascender - f.descender + f.leading)
@@ -158,10 +186,16 @@ public enum DewType {
   }
 
   private struct Tracked {
-    weak var control: NSControl?
+    weak var view: NSView?
     var base: CGFloat
     var weight: NSFont.Weight
     var design: Design
+    var italic: Bool
+
+    @MainActor func refont() {
+      let made = DewType.font(base, weight: weight, design: design, italic: italic)
+      if let control = view as? NSControl { control.font = made } else if let text = view as? NSTextView { text.font = made }
+    }
   }
 
   private struct Observer {
@@ -172,5 +206,5 @@ public enum DewType {
   private static var tracked: [ObjectIdentifier: Tracked] = [:]
   private static var observers: [ObjectIdentifier: Observer] = [:]
   private static var pruneAt = 512
-  private static var lineGain: CGFloat = 0
+  private nonisolated(unsafe) static var lineGain: CGFloat = 0
 }
