@@ -216,6 +216,25 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .workspaceOverview)
   }
 
+  /// Classic's ⌥⌘A runs Ask Dew from its own field (closing the panel), though a native field's keys otherwise go on to the
+  /// menus, which have no Ask Dew. Its single key A is typed there, in both styles; another native field keeps ⌥⌘A.
+  func testAskDewsCommandKeyRunsFromItsOwnFieldAndItsSingleKeyIsTyped() {
+    let chatField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false), isChatField: true)
+    let otherField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    let asked = { self.context.log.filter { $0 == "ai(toggleAssistant)" }.count }
+    env.setMappingMode(.classic)
+    XCTAssertEqual(press("a", [.command, .option], chatField).down, .consume)
+    XCTAssertEqual(asked(), 1, "⌥⌘A from Ask Dew's field")
+    XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .option], repeat: true), snapshot: chatField), .consume)
+    XCTAssertEqual(asked(), 1, "held, it acts once")
+    XCTAssertEqual(press("a", [.command, .option], otherField).down, .passThrough, "another field keeps it")
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      XCTAssertEqual(press("a", [], chatField).down, .passThrough, "A is typed in the field (\(mode))")
+    }
+    XCTAssertEqual(asked(), 1)
+  }
+
   func testCommandAStillSelectsAllPagesInSelectModeAndShiftCommandAIsNotIt() {
     context.selectedTabIDs = [context.primaryTabID!]
     XCTAssertEqual(press("a", .command, appChrome).down, .consume)

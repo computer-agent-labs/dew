@@ -351,6 +351,15 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 9c. A Dew Agent chat's field (Ask Dew's box): Ask Dew's keys with ⌘ (Classic's ⌥⌘A) close the panel they opened,
+    // though its field has the keyboard: a native field's keys go on to the menus, and no menu item has them. Only keys
+    // with ⌘, as for the Workspaces sheet: a single key (A) types its letter there. Held, they act once.
+    if case .textField(false, _) = snapshot.responder, snapshot.isChatField, flags.contains(.command),
+       isShortcut(event, keys: keys, of: .toggleAssistant) {
+      if !event.isARepeat { env.run(.toggleAssistant, keyboardShortcut: true) }
+      return consumed(event)
+    }
+
     // 10. ⌃H/J/K/L: move focus to main (⇧: split) web area first; the page's smooth scroller does the scrolling. Not
     // with ⌃ as the override key: held, it is the override key for these four as for any other key (⌃J in a page's
     // field is J, next page). They stopped here before and never reached Dew's shortcuts.
