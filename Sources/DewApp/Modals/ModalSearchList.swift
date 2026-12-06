@@ -859,7 +859,7 @@ final class ModalSearchList: NSView {
       addSubview(label)
       DewType.observe(self) { [weak self] in
         guard let self else { return }
-        self.label.attributedStringValue = Self.title(hint.title)
+        self.label.attributedStringValue = Self.title(self.hint.title)
         self.superview?.needsLayout = true
         self.needsLayout = true
       }
