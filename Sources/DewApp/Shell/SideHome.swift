@@ -387,7 +387,7 @@ final class DownloadsSide: NSView {
   private let app: AppState
   private let back = DewAgentBackButton()
   private let title = Label(labelWithString: "Downloads")
-  private let clear = BasicButton(title: "Clear all", font: DewType.font(13))
+  private let clear = BasicButton(title: "Clear all", size: 13)
   private let scroll = NSScrollView()
   private let list = FlippedList()
   private let empty = EmptyState()
@@ -613,8 +613,8 @@ final class DownloadsSide: NSView {
     /// Show in Finder (a finished file): the row icon button, shown on hover.
     private let reveal = TabActionButton(symbol: "magnifyingglass")
     /// Give a renamed file its first name back, and keep a flagged one: in Back's quiet words.
-    private let undo = BasicButton(title: "Undo", font: DewType.font(13))
-    private let keep = BasicButton(title: "Keep", font: DewType.font(13))
+    private let undo = BasicButton(title: "Undo", size: 13)
+    private let keep = BasicButton(title: "Keep", size: 13)
     /// Cancel a running download, or delete a flagged one.
     private let cancel = TabActionButton(symbol: "xmark")
     private let track = StillLayer()

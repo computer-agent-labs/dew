@@ -818,7 +818,8 @@ def motion(rel, lines):
 # one above: keycaps, the slider's A marks). The first-launch intro never takes the size (it plays as designed): its
 # files never mention `DewType.`. Folders join TEXT_SIZE_FOLDERS as they move; all of Sources/DewApp by the last PR.
 TEXT_SIZE_FOLDERS = (
-    "DewApp/Settings/",
+    "DewApp/Settings/", "DewApp/UI/", "DewApp/Modals/", "DewApp/Shell/", "DewApp/Window/", "DewApp/Hints/",
+    "DewApp/Hindsight/",
 )
 TEXT_SIZE_INTRO_FILES = MOTION_INTRO_FILES + (
     "DewApp/Onboarding/SignInIntro.swift", "DewApp/Onboarding/SignInAppPreview.swift",
@@ -841,7 +842,8 @@ def text_size(rel, lines):
         return []
     found = []
     for i, line in enumerate(lines):
-        code = line.split("//")[0]
+        # A base size handed to DewType (`DewType.height(Metrics.tabPillHeight)`) already follows the size.
+        code = re.sub(r"DewType\.(height|icon|size|font)\(\s*Metrics\.\w+", "", line.split("//")[0])
         if not TEXT_SIZE_RAW.search(code):
             continue
         above = lines[i - 1] if i > 0 else ""

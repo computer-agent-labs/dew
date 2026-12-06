@@ -659,6 +659,12 @@ final class BasicButton: NSView {
     commonInit()
   }
 
+  /// Words at `size` that follow Text size live (`DewType.track`).
+  convenience init(title: String, size: CGFloat, weight: NSFont.Weight = .regular) {
+    self.init(title: title, font: DewType.font(size, weight: weight))
+    DewType.track(label, size, weight: weight)
+  }
+
   init(title: String, font: NSFont) {
     symbol = nil
     pointSize = font.pointSize
@@ -880,7 +886,7 @@ final class ShortcutRemapRow: NSView {
   private let clashLine: String?
   private var clash: Label?
   private var clashTip: ToolTip?
-  private let revert = BasicButton(title: "Revert to Default", font: Settings.subtitleFont)
+  private let revert = BasicButton(title: "Revert to Default", size: 12)
   private var boxes: [KeyBox] = []
   /// "or" between two boxes: `ors[k]` sits between box k and box k + 1.
   private var ors: [Label] = []
