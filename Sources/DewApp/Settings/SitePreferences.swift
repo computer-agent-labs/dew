@@ -107,11 +107,16 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   static let columnRadius: CGFloat = 14
   static let columnInset: CGFloat = 4
 
-  static let rowHeight: CGFloat = {
+  /// Measured once per Text size.
+  static var rowHeight: CGFloat {
+    if let kept = rowHeightKept, kept.scale == DewType.scale { return kept.height }
     let probe = Label(labelWithString: "Default")
     probe.font = Settings.titleFont
-    return max(15, ceil(probe.intrinsicContentSize.height)) + 20 + 4
-  }()
+    let height = max(15, ceil(probe.intrinsicContentSize.height)) + 20 + 4
+    rowHeightKept = (DewType.scale, height)
+    return height
+  }
+  private static var rowHeightKept: (scale: CGFloat, height: CGFloat)?
 
   private let sites: SitePreferencesHost
   private let env: CommandEnvironment

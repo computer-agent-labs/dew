@@ -842,8 +842,10 @@ def text_size(rel, lines):
     """A fixed-size font in a folder that follows Text size, or the intro taking it."""
     if rel in TEXT_SIZE_INTRO_FILES:
         return [(rel, i + 1, line.strip(WHITESPACES), "the first-launch intro keeps its own sizes (it plays as designed), "
-                 "but this line takes the person's Text size (`DewType.`)")
-                for i, line in enumerate(lines) if "DewType." in line.split("//")[0]]
+                 "but this line takes the person's Text size (`DewType.`, or a shared piece without `fixed: true`)")
+                for i, line in enumerate(lines)
+                if "DewType." in line.split("//")[0]
+                or ("WorkspaceRowTile.tint(" in line.split("//")[0] and "fixed: true" not in line)]
     if not rel.startswith(TEXT_SIZE_FOLDERS) or rel.startswith(TEXT_SIZE_SKIPPED):
         return []
     found = []

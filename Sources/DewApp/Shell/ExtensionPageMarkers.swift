@@ -267,6 +267,8 @@ final class ExtensionEdgeMarkers: NSView {
       self.refresh(motion: motion)
     })
     shown = read()
+    // A Text size change: the labels' room measured again and placed again.
+    DewType.observe(self) { [weak self] in self?.refresh(motion: nil) }
   }
 
   @available(*, unavailable)
@@ -426,6 +428,8 @@ final class ExtensionPageMarkers: NSView {
     })
     shown = read()
     refresh(motion: nil)
+    // A Text size change: the labels' room measured again and placed again.
+    DewType.observe(self) { [weak self] in self?.refresh(motion: nil) }
   }
 
   @available(*, unavailable)

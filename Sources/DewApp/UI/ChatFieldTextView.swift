@@ -19,11 +19,33 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   /// The words and what's typed next at `baseSize` at the person's Text size.
   private func applyTextSize() {
     let font = DewType.font(baseSize)
-    // An input method composing keeps its marked text; only what's typed next takes the size until it's done.
-    if !hasMarkedText() { self.font = font }
+    // An input method composing keeps its marked text; what's typed next takes the size, and the rest once it's done
+    // (`unmarkText`, `didChangeText`).
+    if hasMarkedText() { sizePending = true } else { self.font = font }
     typingAttributes[.font] = font
     agentTextSizeRelayout()
     onTextSize?()
+  }
+
+  /// A Text size change came while an input method was composing: the words take it once the composing ends.
+  private var sizePending = false
+
+  private func applyPendingSize() {
+    guard sizePending, !hasMarkedText() else { return }
+    sizePending = false
+    font = DewType.font(baseSize)
+    agentTextSizeRelayout()
+    onTextSize?()
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    applyPendingSize()
+  }
+
+  override func didChangeText() {
+    super.didChangeText()
+    applyPendingSize()
   }
 
   /// Its words took a new Text size (the owner measures the field again).

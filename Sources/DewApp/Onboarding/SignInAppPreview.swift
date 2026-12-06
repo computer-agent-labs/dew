@@ -949,7 +949,7 @@ final class PreviewWindow: NSView {
     }
     end -= 4 + 26
     if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-       let broom = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink) {
+       let broom = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink, fixed: true) {
       let layer = d.group("line.broom", in: g, frame: CGRect(x: end + 13 - broom.size.width / 2, y: mid - 7.5, width: broom.size.width, height: 15))
       d.layers.contents(layer, broom.image)
       layer.contentsScale = d.ink

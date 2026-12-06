@@ -165,7 +165,6 @@ final class NeedsYouColumn: NSView {
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     observation = StateObservation(value: { [weak self] in self?.signature() ?? [] }, changed: { [weak self] _ in self?.relayout() })
     // A Text size change: a Dew Agent ask that no longer fits its card is made again as Go to it only.
-    DewType.observe(self) { [weak self] in self?.relayout() }
     relayout()
     // A Text size change: cards whose answers no longer fit are made again with Go to it only (`signature`), the rest
     // are measured and placed again.

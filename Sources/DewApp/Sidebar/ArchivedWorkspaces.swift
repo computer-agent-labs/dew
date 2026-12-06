@@ -812,7 +812,7 @@ final class ArchivedWorkspaceCard: NSView {
       for l in [empty, filled] { l.actions = ["contents": NSNull(), "frame": NSNull()]; content.layer?.addSublayer(l) }
       filled.opacity = 0
       // `.system(.body, design: .rounded)`: the inner font wins over the label's semibold 16.
-      word.font = DewType.font(13).rounded(weight: .regular)
+      DewType.track(word, 13, design: .rounded)
       word.wantsLayer = true
       word.layer?.opacity = 0
       // `Text(hoveringCard ? "Revive" : "")`: the word's room grows from nothing, its letters revealed as it does (a mask that
@@ -1066,14 +1066,5 @@ final class ArchivedWorkspacePlaceholder: NSView {
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
     let out = CIImage(cgImage: drawn).applyingGaussianBlur(sigma: Double(2 * scale))
     return blurContext.createCGImage(out.cropped(to: extent), from: extent)
-  }
-}
-
-extension NSFont {
-  /// The rounded design of this font at `weight` (`.system(design: .rounded)`).
-  func rounded(weight: NSFont.Weight) -> NSFont {
-    let base = DewType.font(pointSize, weight: weight)
-    guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
-    return NSFont(descriptor: descriptor, size: pointSize) ?? base
   }
 }

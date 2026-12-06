@@ -172,12 +172,12 @@ final class TitlePill: NSView {
   func openProjectCard(from anchor: NSView) { project.toggleCard(from: anchor) }
   var titleWordsWidth: CGFloat {
     let text = shown.title
-    if let cached = titleWidthCache, cached.text == text { return cached.width }
+    if let cached = titleWidthCache, cached.text == text, cached.scale == DewType.scale { return cached.width }
     let width = ceil((text as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width)
-    titleWidthCache = (text, width)
+    titleWidthCache = (text, DewType.scale, width)
     return width
   }
-  private var titleWidthCache: (text: String, width: CGFloat)?
+  private var titleWidthCache: (text: String, scale: CGFloat, width: CGFloat)?
   /// The side row's `.transition(.opacity)` (the top bar shows and hides the side page's pill with it).
   let rowFade = OpacityTransition()
   /// "Your buttons"' views beyond the pill's own: the top bar's built-ins moved here, the person's own commands, the spaces
@@ -2590,12 +2590,16 @@ final class Breadcrumb: NSView {
   /// over the labels, which keep their sizes and a cut name.
   private let restWords = RestScaledWords.enabled ? [RestScaledWords(), RestScaledWords()] : []
   private var ink: NSColor = .labelColor
-  /// "/" as the breadcrumb draws it (15 pt medium), measured once.
-  private static let slashWidth: CGFloat = {
+  /// "/" as the breadcrumb draws it (15 pt medium), measured once per Text size.
+  private static var slashWidth: CGFloat {
+    if let kept = slashWidthKept, kept.scale == DewType.scale { return kept.width }
     let label = Label(labelWithString: "/")
-    DewType.track(label, 15, weight: .medium)
-    return label.intrinsicContentSize.width
-  }()
+    label.font = DewType.font(15, weight: .medium)
+    let width = label.intrinsicContentSize.width
+    slashWidthKept = (DewType.scale, width)
+    return width
+  }
+  private static var slashWidthKept: (scale: CGFloat, width: CGFloat)?
 
   /// Its width with no room for the name: the icon's box, the 4 pt gaps, and "/" with 1 pt each side (as `naturalWidth`).
   static func fixedWidth(icon: WorkspaceIcon) -> CGFloat {
@@ -2646,7 +2650,7 @@ final class Breadcrumb: NSView {
   /// The workspace `id` with its icon and title (read by the pill's observation, not here).
   func show(id: UUID, icon workspaceIcon: WorkspaceIcon, glyph: SpecialWorkspaceGlyph?, title: String?, opacity: Double,
             appearance: NSAppearance, scale: CGFloat) {
-    let key = "\(id)|\(String(describing: workspaceIcon))|\(glyph?.rawValue ?? "")|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
+    let key = "\(id)|\(String(describing: workspaceIcon))|\(glyph?.rawValue ?? "")|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)|\(DewType.scale)"
     guard key != drawnFor else { return }
     drawnFor = key
     let shown = workspaceIcon
@@ -2761,7 +2765,7 @@ final class IncognitoTag: NSView {
 
   /// The word's own width (unrounded).
   static var wordWidth: CGFloat { ("Incognito" as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width }
-  static let width: CGFloat = 7 + symbolWidth + 5 + ceil(wordWidth) + 7
+  static var width: CGFloat { 7 + symbolWidth + 5 + ceil(wordWidth) + 7 }
   private let symbol = StillLayer()
   private let label = Label(labelWithString: "Incognito")
 

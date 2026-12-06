@@ -78,7 +78,8 @@ public enum DewType {
                                       italic: Bool = false) -> NSFont {
     let made = upright(size(base), weight: weight, design: design)
     guard italic else { return made }
-    return NSFontManager.shared.convert(made, toHaveTrait: .italicFontMask)
+    // The upright face's descriptor with the italic trait, its weight kept (Medium stays Medium Italic).
+    return NSFont(descriptor: made.fontDescriptor.withSymbolicTraits(.italic), size: made.pointSize) ?? made
   }
 
   private nonisolated static func upright(_ points: CGFloat, weight: NSFont.Weight, design: Design) -> NSFont {

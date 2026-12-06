@@ -1067,7 +1067,7 @@ final class CardLinkButton: NSView {
   private var icon: NSImageView?
   private let action: () -> Void
   /// Monospaced (a file and line).
-  var mono = false { didSet { words.font = mono ? DewType.font(11.5, design: .monospaced) : DewType.font(11.5) } }
+  var mono = false { didSet { DewType.track(words, 11.5, design: mono ? .monospaced : .default) } }
   /// Cut at its head rather than its tail when it doesn't fit (a file's `:line:col` stays).
   var cutsHead = false { didSet { words.lineBreakMode = cutsHead ? .byTruncatingHead : .byTruncatingTail } }
   /// Its tooltip, kept while it shows.

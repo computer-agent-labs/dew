@@ -34,7 +34,7 @@ final class SettingsSlider: NSView {
     AccessibilityFixes.setIdentifier("preferences.slider.\(id).value", on: name)
     addSubview(name)
     for (glyph, size) in [(small, CGFloat(11)), (big, CGFloat(15))] {
-      DewType.track(glyph, size)
+      glyph.font = .systemFont(ofSize: size) // text-size: the A's show the scale, so they keep their sizes
       glyph.setAccessibilityElement(false)
       addSubview(glyph)
     }

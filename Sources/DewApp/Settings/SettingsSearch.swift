@@ -173,11 +173,17 @@ final class SettingsSearchRow: NSView {
     layer?.addSublayer(emboss.light)
     layer?.addSublayer(icon)
     label.attributedStringValue = Self.label(entry.label, query: query)
+    // Its bold runs are its own: made again at each Text size, never tracked.
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.label.attributedStringValue = Self.label(entry.label, query: query)
+      self.needsLayout = true
+    }
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
     label.setAccessibilityElement(false)
     addSubview(label)
-    path.font = Settings.subtitleFont
+    DewType.track(path, 12)
     path.textColor = Settings.secondaryText
     path.stringValue = entry.path
     path.lineBreakMode = .byTruncatingTail
@@ -201,7 +207,7 @@ final class SettingsSearchRow: NSView {
   /// The label with each word's start that a typed word begins in bold (`SettingsSearch.matchedRanges`).
   static func label(_ text: String, query: String) -> NSAttributedString {
     let out = NSMutableAttributedString(string: text, attributes: [.font: Settings.titleFont, .foregroundColor: NSColor.labelColor])
-    let bold = DewType.font(Settings.titleFont.pointSize, weight: .bold)
+    let bold = DewType.font(13, weight: .bold)
     for range in SettingsSearch.matchedRanges(in: text, for: query) {
       out.addAttribute(.font, value: bold, range: NSRange(range, in: text))
     }

@@ -41,6 +41,23 @@ final class TextSizeTests: XCTestCase {
     XCTAssertEqual(label.font?.pointSize, 13)
   }
 
+  /// Italic at Default is the face each view drew before Text size: the upright weight's descriptor with the italic trait
+  /// (a quote's 15 medium stays Medium Italic), and a page row's plain 13 as `NSFontManager` made it.
+  func testItalicAtDefaultIsTheFaceDrawnBefore() {
+    func described(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+      let upright = NSFont.systemFont(ofSize: size, weight: weight)
+      return NSFont(descriptor: upright.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? upright
+    }
+    for (size, weight) in [(15, NSFont.Weight.medium), (13, .regular), (11, .regular)] as [(CGFloat, NSFont.Weight)] {
+      let made = DewType.font(size, weight: weight, italic: true)
+      XCTAssertEqual(made.fontName, described(size, weight).fontName, "\(size) \(weight.rawValue)")
+      XCTAssertEqual(made.pointSize, size)
+      XCTAssertTrue(made.fontDescriptor.symbolicTraits.contains(.italic))
+    }
+    let managed = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)
+    XCTAssertEqual(DewType.font(13, italic: true).fontName, managed.fontName, "a page row's italic title")
+  }
+
   /// Rows and icons beside text: unchanged at Default and Smaller (today's rows and hit targets), growing above it.
   func testRowsAndIconsGrowOnlyAboveDefault() {
     for stop in [TextSize.default, .smaller] {

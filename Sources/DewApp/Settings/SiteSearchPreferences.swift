@@ -17,14 +17,19 @@ import DewCore
 final class SiteSearchPreferences: NSView {
   /// The keyword column: as wide as the longest built-in keyword's chip, at least 76 pt, so every keyword shows whole and
   /// its site's name starts 16 pt after it. One width for the whole list, so the names don't move as it's narrowed.
-  static let keywordWidth: CGFloat = {
+  /// Measured once per Text size.
+  static var keywordWidth: CGFloat {
+    if let kept = keywordWidthKept, kept.scale == DewType.scale { return kept.width }
     let label = Label(labelWithString: "")
     label.font = BuiltInRow.chipFont
-    return SiteSearch.builtIn.reduce(76) { widest, site in
+    let width = SiteSearch.builtIn.reduce(76) { widest, site in
       label.stringValue = site.keyword
       return max(widest, BuiltInRow.chipWidth(label))
     }
-  }()
+    keywordWidthKept = (DewType.scale, width)
+    return width
+  }
+  private static var keywordWidthKept: (scale: CGFloat, width: CGFloat)?
   static let addressPlaceholder = "https://example.com/search?q=%s"
 
   private let app: AppState
