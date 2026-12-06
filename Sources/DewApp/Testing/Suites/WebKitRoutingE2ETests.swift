@@ -467,6 +467,73 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the sandboxed frame's video is reported", timeout: 15) { b.state.hasVideo }
       }
 
+      s.test("Show inspector opens WebKit's Web Inspector for a WebKit page and Show console its Console, typing there is the inspector's, ⌥⌘I closes it docked, and a page never inspected keeps developer extras off",
+             timeout: 90, requires: web) { ctx in
+        // WebKit keeps whether its inspector opens docked in the app's own defaults, not the profile, and this test
+        // undocks it: start docked, and leave the setting as it found it for the next launch.
+        let startsAttachedKey = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached"
+        let startsAttached = UserDefaults.standard.object(forKey: startsAttachedKey)
+        UserDefaults.standard.set(true, forKey: startsAttachedKey)
+        defer { UserDefaults.standard.set(startsAttached, forKey: startsAttachedKey) }
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let system = try ctx.unwrap(app.commandSystem, "commands")
+        let (_, first) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        let other = try ctx.unwrap(first as? WebKitBrowserHandle, "a WebKit page")
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        ctx.expect(!page.inspectingAllowed, "developer extras off before it's inspected")
+        system.env.run(.showInspectorMain)
+        try await ctx.waitUntil("its Web Inspector shows", timeout: 10) { page.inspectorShown }
+        ctx.expect(page.inspectingAllowed, "its developer extras on")
+        ctx.expect(!other.inspectingAllowed, "a page never inspected keeps them off")
+        // The inspector's own web view, under `v`.
+        @MainActor func inspectorView(in v: NSView) -> WKWebView? {
+          if let web = v as? WKWebView, NSStringFromClass(type(of: web)).hasPrefix("WKInspector") { return web }
+          return v.subviews.lazy.compactMap { inspectorView(in: $0) }.first
+        }
+        // Docked in the page's view: the test starts it docked.
+        try await ctx.waitUntil("its front end loaded, docked in the page's view", timeout: 10) {
+          inspectorView(in: page.view) != nil
+        }
+        let inspector = try ctx.unwrap(inspectorView(in: page.view), "the inspector's view")
+        await ctx.sleep(1)
+        ctx.capture(try ctx.unwrap(inspector.window, "its window"), "webkit-inspector")
+        // Typing in it is the inspector's: Dew's single keys and shortcuts don't run there.
+        let window = try ctx.unwrap(inspector.window, "its window")
+        window.makeFirstResponder(inspector)
+        ctx.expectEqual(system.resolver.snapshot(for: window).responder, .devTools, "the inspector has the keyboard as DevTools")
+        ctx.expect(page.dockedDevToolsContains(inspector), "docked in the page's view as it says")
+        // Show console: its Console.
+        system.env.run(.showConsoleMain)
+        try await ctx.waitUntil("its Console is the tab shown", timeout: 10) {
+          (try? await inspector.evaluateJavaScript("WI.tabBrowser.selectedTabContentView.type")) as? String == "console"
+        }
+        await ctx.sleep(0.5)
+        ctx.capture(window, "webkit-inspector-console")
+        // ⌥⌘I closes it docked (Chrome's).
+        system.env.run(.showInspectorMain)
+        try await ctx.waitUntil("⌥⌘I closed the docked inspector", timeout: 5) { !page.inspectorShown }
+        // Undocked, then the page goes in an engine switch: its inspector's window goes with it.
+        system.env.run(.showInspectorMain)
+        try await ctx.waitUntil("its Web Inspector shows again", timeout: 10) { page.inspectorShown }
+        let wkInspector = try ctx.unwrap(page.webView.perform(NSSelectorFromString("_inspector"))?.takeUnretainedValue() as? NSObject,
+                                         "WebKit's inspector")
+        if wkInspector.responds(to: NSSelectorFromString("detach")) { wkInspector.perform(NSSelectorFromString("detach")) }
+        @MainActor func undockedWindow() -> NSWindow? {
+          NSApp.windows.first { $0.isVisible && $0.contentView.flatMap { inspectorView(in: $0) } != nil }
+        }
+        try await ctx.waitUntil("its inspector in a window of its own", timeout: 10) {
+          inspectorView(in: page.view) == nil && undockedWindow() != nil
+        }
+        let undocked = try ctx.unwrap(undockedWindow(), "the inspector's window")
+        let unlisted = try ctx.unwrap(ctx.fixtures, "fixtures").url("/nav/a.html", ["n": "inspector-switch"], alt: true)
+        app.runtime.switchEngine(tab, to: .chromium, url: unlisted)
+        try await ctx.waitUntil("the tab's page is Chromium's", timeout: 15) {
+          app.runtime.browser(for: tab)?.pageEngine == .chromium
+        }
+        try await ctx.waitUntil("the WebKit page's inspector window went with it", timeout: 10) { !undocked.isVisible }
+      }
+
       s.test("an engine switch to WebKit keeps the old page until the new one drew: released by the draw, not the 3 s backstop", timeout: 90, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, c) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)

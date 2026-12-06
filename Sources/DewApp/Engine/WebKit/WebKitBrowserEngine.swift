@@ -172,6 +172,10 @@ final class WebKitBrowserEngine: BrowserEngine {
     // A popup's configuration is its opener's copy, with the opener's content controller: the page's own scripts and
     // message handlers go on a controller of its own (adding a handler name twice throws).
     if opener != nil { configuration.userContentController = WKUserContentController() }
+    // And on preferences of its own: what's turned on for one page (developer extras when it's inspected) stays its own.
+    if opener != nil, let own = configuration.preferences.copy() as? WKPreferences { configuration.preferences = own }
+    // An inspected opener's extras aren't the popup's: it gets them when it's inspected itself.
+    if opener != nil { Self.setPrivatePreference("developerExtrasEnabled", false, in: configuration.preferences) }
     configuration.applicationNameForUserAgent = applicationName
     configuration.mediaTypesRequiringUserActionForPlayback = []
     configuration.preferences.isElementFullscreenEnabled = true

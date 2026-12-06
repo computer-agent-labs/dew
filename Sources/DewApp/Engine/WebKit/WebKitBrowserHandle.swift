@@ -10,8 +10,9 @@ import WebKit
 /// (`WebKitFocusScript`), its keyboard focus (the web view becoming first responder) and its links clicked with ⌘, ⇧ or
 /// the middle button (`OpenDisposition.forLinkClick`: WebKit asks them as navigations of the page, Chromium opens them
 /// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). A site's notifications go through
-/// Dew (`WebKitNotifications`). DevTools, view source and printing
-/// do nothing (`capabilities` says so). A hidden page can be freed in place (`discard`): its web view goes, its
+/// Dew (`WebKitNotifications`). Show inspector opens WebKit's own Web Inspector (`showDevTools`); `capabilities` says
+/// it has no DevTools only because there's no Chrome DevTools protocol. View source and printing do nothing. A hidden
+/// page can be freed in place (`discard`): its web view goes, its
 /// back/forward list kept (`interactionState`), and a new one restores it when it shows or navigates. No snapshot is
 /// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's color
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
@@ -351,11 +352,13 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// nothing else uses it) goes, and a new, empty one takes its place; its back/forward list stays (`interactionState`, as
   /// Safari keeps a tab it unloads) and its page loads again when it shows. What was typed
   /// and not sent is lost, as with a Chromium page's discard. False when it's shown, loading, in fullscreen or Picture in
-  /// Picture, or waiting on an answer (a dialog, a prompt, a download's question): nothing changed.
+  /// Picture, showing its Web Inspector (as Chrome keeps a tab with DevTools open) or waiting on an answer (a dialog, a
+  /// prompt, a download's question, a leave-page ask): nothing changed.
   func discard() -> Bool {
     guard !closed, !state.isDiscarded, !hasOpener, !webView.isLoading, view.window == nil || view.isHiddenOrHasHiddenAncestor,
           webView.fullscreenState == .notInFullscreen, !state.isInPictureInPicture, dialogs.isEmpty, waitingPrompts.isEmpty,
-          notificationQuestions.isEmpty, downloadQuestion == nil, leaveAsk == nil, let interaction = webView.interactionState else { return false }
+          notificationQuestions.isEmpty, downloadQuestion == nil, leaveAsk == nil,
+          !inspectorShown, let interaction = webView.interactionState else { return false }
     discardedInteraction = interaction
     // The new web view's document is one nobody has used yet.
     personInteracted = false
@@ -542,7 +545,69 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     return value as? String
   }
 
-  func showDevTools() {}
+  // MARK: Web Inspector
+
+  /// WebKit's own Web Inspector for the page (Show inspector, Show console), through WebKit's private `_inspector`, as
+  /// Safari's Develop menu opens it. WebKit shows it where it last was: docked in the page's view (beside the web view,
+  /// `dockedDevToolsContains`) or in a window of its own. Each call is checked first: a WebKit without it does nothing.
+  private var inspector: NSObject? {
+    let get = NSSelectorFromString("_inspector")
+    guard !closed, webView.responds(to: get) else { return nil }
+    return webView.perform(get)?.takeUnretainedValue() as? NSObject
+  }
+
+  /// Opens the inspector (`show`, or `showConsole` on its Console). Its developer extras go on first, for this page
+  /// only (its own preferences, `WebKitBrowserEngine.makePage`): WebKit opens no inspector without them, and a page
+  /// never inspected keeps them off, with no Inspect Element in its menu.
+  private func openInspector(_ action: String) {
+    guard let inspector, inspector.responds(to: NSSelectorFromString(action)) else { return }
+    WebKitBrowserEngine.setPrivatePreference("developerExtrasEnabled", true, in: configuration.preferences)
+    inspector.perform(NSSelectorFromString(action))
+  }
+
+  /// The inspector is open (`isVisible`).
+  var inspectorShown: Bool {
+    guard let inspector, inspector.responds(to: NSSelectorFromString("isVisible")) else { return false }
+    return inspector.value(forKey: "visible") as? Bool == true
+  }
+
+  /// Its developer extras are on (it was asked for an inspector).
+  var inspectingAllowed: Bool {
+    guard configuration.preferences.responds(to: NSSelectorFromString("_developerExtrasEnabled")) else { return false }
+    return configuration.preferences.value(forKey: "developerExtrasEnabled") as? Bool == true
+  }
+
+  func showDevTools() { openInspector("show") }
+
+  /// Chrome's ⌥⌘I: closes an inspector docked in the page's view; else opens it, or brings its window forward.
+  func toggleDevTools() {
+    if inspectorShown, view.subviews.contains(where: Self.isInspectorView), let inspector,
+       inspector.responds(to: NSSelectorFromString("close")) {
+      inspector.perform(NSSelectorFromString("close"))
+      return
+    }
+    showDevTools()
+  }
+
+  func showDevToolsConsole() { openInspector("showConsole") }
+
+  /// `responder` is in the page's inspector docked in its view: keys typed there are the inspector's.
+  func dockedDevToolsContains(_ responder: NSResponder) -> Bool {
+    guard let responder = responder as? NSView, responder.isDescendant(of: view) else { return false }
+    return Self.isInspectorView(responder)
+  }
+
+  /// `responder` is, or is in, WebKit's Web Inspector (its own web view, `WKInspectorWKWebView`, and the views around
+  /// it).
+  static func isInspectorView(_ responder: NSResponder) -> Bool {
+    var current = responder as? NSView
+    while let v = current {
+      if NSStringFromClass(type(of: v)).hasPrefix("WKInspector") { return true }
+      current = v.superview
+    }
+    return false
+  }
+
   func printPage() {}
   func viewSource() {}
 
@@ -556,6 +621,10 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   func close(force: Bool) {
     guard !closed else { return }
+    // Its Web Inspector goes with it: undocked, it's a window of its own, which would stay on a page that's gone.
+    if inspectorShown, let inspector, inspector.responds(to: NSSelectorFromString("close")) {
+      inspector.perform(NSSelectorFromString("close"))
+    }
     // Its fullscreen window or Picture in Picture goes with it (WebKit's own windows, which hold the web view).
     if webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture { webView.closeAllMediaPresentations(completionHandler: nil) }
     closed = true
@@ -731,7 +800,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// before then gets the keyboard now; an automatic one only if nobody moved the keyboard since (`RevealFocus`).
   fileprivate func revealIfUncovered(removing leaving: NSView? = nil) {
     guard paintAnswered, !webView.revealed, !closed else { return }
-    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving }) else { return }
+    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving && !Self.isInspectorView($0) }) else { return }
     webView.revealed = true
     if let ask = focusAtReveal, let window = webView.window {
       switch ask {
