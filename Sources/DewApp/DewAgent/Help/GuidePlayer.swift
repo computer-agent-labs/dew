@@ -674,7 +674,7 @@ final class GuideCardView: NSView {
     }
     DewType.track(nextButton, NSFont.systemFontSize(for: .small))
     // "End" and a grey "  esc" (its own runs: made again at each Text size, never tracked).
-    let endTitle = { () -> NSAttributedString in
+    let endTitle: @MainActor () -> NSAttributedString = {
       let small = DewType.font(NSFont.systemFontSize(for: .small))
       let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
       end.append(NSAttributedString(string: "  esc", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
