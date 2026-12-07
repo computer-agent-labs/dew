@@ -2983,11 +2983,12 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
         for (const v of playingVideos) if (!v.isConnected) { schedule(); return; }
       });
     }
+    // Its root, and each shadow host's root out to the document: a host taken out takes the video with it.
     for (const v of playing) {
-      const root = v.getRootNode();
-      if (watchedRoots.has(root)) continue;
-      watchedRoots.add(root);
-      removalWatch.observe(root, { childList: true, subtree: true });
+      for (let root = v.getRootNode(); root && !watchedRoots.has(root); root = root.host ? root.host.getRootNode() : null) {
+        watchedRoots.add(root);
+        removalWatch.observe(root, { childList: true, subtree: true });
+      }
     }
   };
   // What keeps a song or a video from playing goes to the engine's log, a few times per document at most: the
