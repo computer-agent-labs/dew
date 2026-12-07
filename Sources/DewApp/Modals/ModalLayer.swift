@@ -38,22 +38,10 @@ final class ModalLayer: NSView {
   /// Lazy Search's answer over the bar (LazySearchView's `LazySearchAnswerAboveBar` overlay): for the bar shown now, its
   /// model and opening; not while the tour's line has that place.
   private var answerAboveBar: LazySearchAnswerAboveBar?
-  /// The contextual tip beside a Lazy Search row (CommandModalLayer's `LazySearchSideTipModifier`): what its observation
-  /// last read (the tip and the option it's about), the bar and model it reads them from, the card and the row's spot.
-  private struct SideTipWanted: Equatable {
-    var model: HintCardModel
-    var optionID: String
-  }
-  private var wantedSideTip: SideTipWanted?
-  private var sideTipObservation: StateObservation?
-  private weak var sideTipBar: LazySearch?
-  private weak var sideTipLazyModel: LazySearchModel?
-  private var sideTip: LazySearchSideTip?
-  /// The row the tip is about (`lazySearch.tipTargetRow`, the measured row's E2E frame).
-  private let sideTipRow = HintAnchorSpot()
-  /// Where the bar was last placed and how far down the window its top is (`barTopOffset`).
+  /// The contextual tip beside a Lazy Search row, or over the bar (`LazySearchSideTips`, shared with a New Page's own
+  /// search), and where the bar was last placed (nil: no bar shown).
+  private lazy var sideTips = LazySearchSideTips(app: app, holder: self) { [weak self] in self?.placeSideTip() }
   private var sideTipBarFrame: CGRect?
-  private var sideTipBarTop: CGFloat = 0
   private var keepsCommandBar: Bool { miniWindowTabID == nil && !CommandModalLayer.rebuildsCommandBar }
   /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
   private weak var placedContent: NSView?
@@ -415,107 +403,15 @@ final class ModalLayer: NSView {
 
   // MARK: The side tip
 
-  /// Follows the bar shown now (and its model: a kept bar reopens with another): which tip it has, read under observation.
-  private func watchSideTip() {
-    let bar = content as? LazySearch
-    guard bar !== sideTipBar || bar?.model !== sideTipLazyModel else { return }
-    sideTipBar?.onListMoved = nil
-    sideTipBar = bar
-    sideTipLazyModel = bar?.model
-    bar?.onListMoved = { [weak self] in self?.placeSideTip() }
-    sideTipObservation = bar == nil ? nil : StateObservation(value: { [weak self] in self?.readSideTip() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.wantedSideTip = self.readSideTip()
-      self.placeSideTip()
-    })
-    wantedSideTip = readSideTip()
-  }
+  /// The bar shown now, beside whose rows the tip goes (`LazySearchSideTips.follow`).
+  private func watchSideTip() { sideTips.follow(content as? LazySearch) }
 
-  /// Site Search's tip while a site search is offered on Tab (beside the row Tab targets), else Ask Hindsight's while a
-  /// Hindsight row shows (beside the first); none while the tour's line is over the bar (`hints.lazySearchLine`).
-  private func readSideTip() -> SideTipWanted? {
-    guard let bar = sideTipBar, let hints = app.hints, hints.lazySearchLine == nil else { return nil }
-    let model = bar.model
-    guard let tip = hints.lazySearchSideTip(for: model) else { return nil }
-    let optionID: String?
-    switch tip.hint {
-    case .siteSearch:
-      optionID = model.tabTargetIndex.flatMap { i in model.flatOptions.indices.contains(i) ? model.flatOptions[i].id : nil }
-    case .hindsight:
-      optionID = model.flatOptions.first(where: \.fromHindsight)?.id
-    default:
-      optionID = nil
-    }
-    return optionID.map { SideTipWanted(model: tip, optionID: $0) }
-  }
-
-  private static let sideTipGap: CGFloat = 10
-  private static let sideTipEstimatedHeight: CGFloat = 96
-  private static let sideTipDefaultY: CGFloat = 22
-  private static let sideTipMaxY: CGFloat = 54
-
-  /// The tip beside its row when the window has room on the bar's right (the whole card, 10 pt from the bar, 8 pt to
-  /// spare) and its tip can reach the row's middle without being pushed past it; else centred over the bar (92 pt up,
-  /// never above the window's top). Only while the row is in the list's visible part. Its ✓ retires it.
+  /// The tip beside its row or over the bar, in the window (`LazySearchSideTips.place`): only while the bar shows; over
+  /// the bar it waits for the on-Mac answer to go (the answer's view lays this layer out again as it comes and goes).
   private func placeSideTip() {
-    guard shown, let barFrame = sideTipBarFrame, let bar = sideTipBar, bar === content, let wanted = wantedSideTip, let hints = app.hints,
-          let target = bar.tipTarget(optionID: wanted.optionID), !target.row.isEmpty, !target.viewport.isEmpty,
-          target.row.midY >= target.viewport.minY, target.row.midY <= target.viewport.maxY else {
-      removeSideTip()
-      return
-    }
-    let row = target.row
-    let rightSpace = (bounds.width - barFrame.width) / 2
-    let fitsWidth = rightSpace >= LazySearchSideTip.sideWidth + Self.sideTipGap + 8
-    var side: (cardY: CGFloat, tipY: CGFloat)?
-    if fitsWidth {
-      let maxCardY = max(0, bounds.height - sideTipBarTop - Self.sideTipEstimatedHeight - 12)
-      let cardY = max(0, min(row.midY - Self.sideTipDefaultY, maxCardY))
-      let ideal = row.midY - cardY
-      if ideal >= Self.sideTipDefaultY - 1, ideal <= Self.sideTipMaxY + 1 {
-        side = (cardY, min(max(ideal, Self.sideTipDefaultY), Self.sideTipMaxY))
-      }
-    }
-    // Over the bar, unless the answer is there: it waits for the answer to go (`model.answerAboveBar == nil`; the answer's
-    // view lays this layer out again as it comes and goes).
-    if side == nil, answerAboveBar?.hasAnswer == true, answerAboveBar?.model === bar.model {
-      removeSideTip()
-      return
-    }
-    let card: LazySearchSideTip
-    if let shownTip = sideTip, shownTip.model == wanted.model {
-      shownTip.set(side: side == nil ? nil : .leading, tipY: side?.tipY ?? Self.sideTipDefaultY)
-      card = shownTip
-    } else {
-      sideTip?.removeFromSuperview()
-      let hint = wanted.model.hint
-      card = LazySearchSideTip(app: app, model: wanted.model, side: side == nil ? nil : .leading,
-                                   tipY: side?.tipY ?? Self.sideTipDefaultY, gotIt: { [weak hints] in
-        hints?.retireContextualTip(hint, mastered: false)
-      }, turnOffTips: { [weak hints, weak app] in hints?.turnOffTips(in: app) })
-      addSubview(card)
-      sideTip = card
-    }
-    let size = card.size
-    if let side {
-      card.frame = CGRect(x: barFrame.maxX + Self.sideTipGap, y: barFrame.minY + side.cardY, width: size.width, height: size.height)
-    } else {
-      card.frame = CGRect(x: (barFrame.midX - size.width / 2).rounded(), y: barFrame.minY + max(-92, -sideTipBarTop + 8),
-                          width: size.width, height: size.height)
-    }
-    // The measured row, for the E2E suites.
-    if sideTipRow.superview !== self { addSubview(sideTipRow) }
-    sideTipRow.frame = row.offsetBy(dx: barFrame.minX, dy: barFrame.minY)
-    ViewAnchors.tag(sideTipRow, "lazySearch.tipTargetRow")
-  }
-
-  private func removeSideTip() {
-    sideTip?.removeFromSuperview()
-    sideTip = nil
-    if sideTipRow.superview != nil {
-      ViewAnchors.untag(sideTipRow)
-      sideTipRow.removeFromSuperview()
-    }
+    guard shown, let barFrame = sideTipBarFrame, let bar = content as? LazySearch else { return sideTips.place(nil) }
+    let answerOver = answerAboveBar?.hasAnswer == true && answerAboveBar?.model === bar.model
+    sideTips.place(.init(bar: barFrame, glassEdge: barFrame.maxX, room: bounds, over: .floating, overTaken: answerOver))
   }
 
   /// A modal leaving with the keyboard gives it up first, as its field goes. AppKit leaves a removed field's editor as
@@ -543,7 +439,7 @@ final class ModalLayer: NSView {
       placeTourLine(over: nil)
       placeAnswerAboveBar(over: nil, top: 0)
       sideTipBarFrame = nil
-      removeSideTip()
+      sideTips.place(nil)
       panelShadow.isHidden = true
       panelShadowFrame.isHidden = true
       return
@@ -631,7 +527,6 @@ final class ModalLayer: NSView {
     // The side tip beside the bar's row, or over the bar (`.lazySearchSideTip(…)`, only while the bar shows).
     watchSideTip()
     sideTipBarFrame = content is LazySearch ? frame : nil
-    sideTipBarTop = top
     placeSideTip()
     // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
     // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`): placed here, on the card's motion, and none of the layer's.

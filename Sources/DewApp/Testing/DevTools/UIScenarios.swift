@@ -380,6 +380,7 @@ enum UIScenarios {
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
       bookmarksempty, bookmarksemptyunbound,
+      sidetipbar, sidetipbardark, sidetipbarnarrow, sidetipnewpage, sidetipnewpagedark, sidetipnewpagewide, sidetipside, sidetipprivate,
       hintcard, hintcarddark, hintrow, hintrowdark, hintlong, hintnarrow, hintmastered, hintclick, hintchecks, hintrealclick, hintentrance, tourdraw,
       tourstep1, tourstep1dark, tourstep2, tourstep2dark, tourstep3, tourstep3dark, tourstep4, tourstep5, tourstep5dark, toursidebar, toursidebar2, toursidebar3, toursidebar4, tourrow, tourhop, tourhopback,
       tourfinale, tourfinaledark
@@ -440,7 +441,8 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
-      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+      case .sidetipbar, .sidetipbardark, .sidetipbarnarrow, .sidetipnewpage, .sidetipnewpagedark, .sidetipnewpagewide, .sidetipside, .sidetipprivate,
+           .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
            .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
            .tourfinale, .tourfinaledark:
         // The Tips cards over the demo data (`HintScenarios`): the hint card beside the New Page row and beside the
@@ -2549,7 +2551,8 @@ enum UIScenarios {
         app.toasts.clearAll()
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+      case .sidetipbar, .sidetipbardark, .sidetipbarnarrow, .sidetipnewpage, .sidetipnewpagedark, .sidetipnewpagewide, .sidetipside, .sidetipprivate,
+           .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
            .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
            .tourfinale, .tourfinaledark:
         await HintScenarios.reset(rawValue, app: app, window: app.window)

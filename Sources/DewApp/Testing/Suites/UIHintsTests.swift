@@ -856,9 +856,13 @@ extension UISuites {
     }
 
     // Contextual Lazy Search side tips (Site Search & Hindsight) align their actual beak with the measured visible row
-    // on wide windows (>= 1404 pt), switch to the above-bar fallback on narrow windows, and retire on clicking ✓.
+    // on wide windows (>= 1404 pt), switch to the above-bar fallback on narrow windows, and retire on clicking ✓. A New
+    // Page's own search shows them too (`LazySearchSideTips`, the same code): over the field's card, or beside the rows'
+    // card where the pane has room.
     s.test("tips: contextual Lazy Search side tips align with matching rows in bounds and retire on click", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1): the captures.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let (app, hints) = try tips(ctx)
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let env = system.env
@@ -919,6 +923,7 @@ extension UISuites {
               && E2EViewFrames.frame("hint.card.gotIt", in: w) != nil
           }
           try verifySideLayout("Site Search", in: w)
+          ctx.capture(w, "side tip: floating bar beside its row")
         }
         // Narrow below the 1404 pt side threshold: must switch cleanly to above-bar fallback.
         resizeWindow(width: 1000)
@@ -980,6 +985,98 @@ extension UISuites {
         ctx.expectEqual(hints.ledger.records["hindsight"]?.retired, .gotIt, "Hindsight retired in ledger")
         env.modals.dismiss()
         try await ctx.waitUntil("Lazy Search closed after Hindsight", timeout: 3) { env.modals.modal == nil }
+      }
+
+      // 3. A New Page's own search (⌘T): the same tip, over the field's card in an ordinary window, beside the rows' card
+      // where the pane has room; it follows what's typed, goes when the search is left, keeps the search on a click, and
+      // its ✓ retires it.
+      try await ctx.step("a New Page's own search shows the Site Search tip over its field, or beside its row in a wide pane") {
+        hints.startOverForTests()
+        resizeWindow(width: 1280, height: 820)
+        env.run(.newPage, keyboardShortcut: true)
+        try await ctx.waitUntil("the New Page's own search is up", timeout: 3) {
+          env.isEmbeddedNewPageSearch(env.modals.modal) && system.currentLazySearchModel != nil
+        }
+        ctx.onCleanup {
+          env.modals.dismiss()
+          if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
+        let model = try ctx.unwrap(system.currentLazySearchModel, "the New Page's search model")
+        model.searchText = "yt"
+        // Settled (the rows, their suggestions and the typing frost in) before the capture, which comes before the wait
+        // so a build without the tip still has one.
+        await ctx.sleep(1.6)
+        ctx.capture(w, "side tip: New Page")
+        try await ctx.waitUntil("the Site Search tip over the New Page's field", timeout: 3) {
+          hints.lazySearchSideTip(for: model)?.hint == .siteSearch && E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil
+        }
+        let bar = try ctx.unwrap(E2EViewFrames.frame("newPageSearch.bar", in: w), "the New Page's bar")
+        let tip = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: w), "the tip")
+        let content = w.contentView?.bounds ?? .zero
+        ctx.expect(tip.minY >= bar.maxY + 4, "over the field's card", "tip \(tip), bar \(bar)")
+        ctx.expect(abs(tip.midX - bar.midX) <= 2, "centred on the field", "tip \(tip), bar \(bar)")
+        ctx.expect(content.contains(tip), "inside the window", "tip \(tip), window \(content)")
+        ctx.expect(E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) == nil, "no beak over the field")
+        app.preferences.colorScheme = .dark
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        ctx.capture(w, "side tip: New Page dark")
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+        // A third letter takes it away (no site search on Tab), back to "yt" brings it back.
+        model.searchText = "ytz"
+        try await ctx.waitUntil("a third letter takes the tip away", timeout: 3) { E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil }
+        model.searchText = "yt"
+        try await ctx.waitUntil("\"yt\" brings it back", timeout: 3) { E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil }
+        // A click on the tip is a click on the search: it stays up, and so does the tip.
+        let shown = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: w), "the tip")
+        await E2EInput.click(at: NSPoint(x: shown.minX + 40, y: shown.minY + 14), in: w)
+        await ctx.sleep(0.3)
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal), "a click on the tip keeps the New Page's search")
+        ctx.expect(E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil, "and the tip")
+        // Left (Modern's click out keeps what's typed): the tip goes with the session; brought back, it's back.
+        if env.shortcuts.mappingMode == .modern {
+          _ = env.leaveNewPagesOwnSearchOnClickOut()
+          try await ctx.waitUntil("the search left: no tip", timeout: 3) {
+            !env.isEmbeddedNewPageSearch(env.modals.modal) && E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil
+          }
+          _ = env.openEmbeddedNewPageSearch(inSide: false)
+          try await ctx.waitUntil("brought back with \"yt\": the tip again", timeout: 3) {
+            env.isEmbeddedNewPageSearch(env.modals.modal) && E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil
+          }
+        }
+        // Wide: the pane has room right of the rows' card (sidebar hidden): beside the row, its beak at the row.
+        app.layout.showLeftPanel = false
+        resizeWindow(width: 1600, height: 820)
+        await ctx.sleep(0.5)
+        let wideModel = try ctx.unwrap(system.currentLazySearchModel, "the New Page's search model")
+        if wideModel.searchText != "yt" { wideModel.searchText = "yt" }
+        if let pane = E2EViewFrames.frame("newPageSearch.host", in: w), let wideBar = E2EViewFrames.frame("newPageSearch.bar", in: w),
+           pane.maxX - (wideBar.maxX + 8) >= LazySearchSideTip.sideWidth + 18 {
+          try await ctx.waitUntil("beside the row in a wide pane", timeout: 3) {
+            E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) != nil && E2EViewFrames.frame("lazySearch.tipTargetRow", in: w) != nil
+          }
+          let row = try ctx.unwrap(E2EViewFrames.frame("lazySearch.tipTargetRow", in: w), "the row")
+          let beak = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTipBeak", in: w), "the beak")
+          let side = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: w), "the tip")
+          let barNow = try ctx.unwrap(E2EViewFrames.frame("newPageSearch.bar", in: w), "the bar")
+          ctx.expect(side.minX >= barNow.maxX + 8, "right of the rows' card", "tip \(side), bar \(barNow)")
+          ctx.expect(abs(beak.midY - row.midY) <= 6, "its beak at the row", "beak \(beak.midY), row \(row.midY)")
+          ctx.expect(pane.contains(side), "inside the pane", "tip \(side), pane \(pane)")
+          ctx.capture(w, "side tip: New Page wide beside its row")
+        } else {
+          ctx.log("the screen is too narrow for a pane with room beside the rows: wide check not run")
+        }
+        // Its ✓ retires it, as on the floating bar.
+        let gotIt = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: w), "the tip's ✓")
+        await E2EInput.click(at: NSPoint(x: gotIt.midX, y: gotIt.midY), in: w)
+        try await ctx.waitUntil("✓ retires it", timeout: 3) {
+          hints.lazySearchSideTip(for: wideModel)?.hint != .siteSearch && E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil
+        }
+        ctx.expectEqual(hints.ledger.records["site-search"]?.retired, .gotIt, "Site Search retired in the ledger")
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal), "the New Page's search stays up")
       }
     }
 

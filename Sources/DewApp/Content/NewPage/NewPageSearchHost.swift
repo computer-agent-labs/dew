@@ -54,6 +54,11 @@ final class NewPageSearchHost: NSView {
   /// as over the floating bar (`CommandModalLayer.placeTourLine`), while this page's session is shown; and what it says.
   private var tourLine: ModalSearchList.HintPill?
   private var tourLineText: String?
+  /// Lazy Search's contextual tip (Site Search's, Ask Hindsight's) for this page's session, as the floating bar has it
+  /// (`LazySearchSideTips`, the same code): beside its row where the pane has room right of the rows' card, else over
+  /// the field's card where it fits whole. Where it was last placed (nil: no session shown).
+  private lazy var sideTips = LazySearchSideTips(app: app, holder: self) { [weak self] in self?.placeSideTip() }
+  private var sideTipPlace: LazySearchSideTips.Place?
   /// The field before any session (the Side Page not focused yet, the first frame of a click): the field with its
   /// placeholder, which a click turns into the search, and its two chips, ⇥ Every command and ⇧ Side Page, which bring
   /// the search in and act there as the bar's own (`restChip`). No model before a session: a New Page restored at launch
@@ -204,6 +209,9 @@ final class NewPageSearchHost: NSView {
     tourLine?.removeFromSuperview()
     tourLine = nil
     tourLineText = nil
+    sideTipPlace = nil
+    sideTips.follow(nil)
+    sideTips.place(nil)
     typing = false
     laidOut = false
   }
@@ -342,7 +350,7 @@ final class NewPageSearchHost: NSView {
 
   /// `point` (in this view) is on the search's glass: the field's card, the rows' card, the answer's, or the bar itself.
   private func onSearch(_ point: NSPoint) -> Bool {
-    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine]
+    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine, sideTips.card]
     return parts.contains { view in view.map { $0.superview === self && !$0.isHidden && $0.frame.contains(point) } ?? false }
   }
 
@@ -508,13 +516,23 @@ final class NewPageSearchHost: NSView {
       answerCard = place(card: answerCard, at: nil, radius: 14, motion: nil)
     }
     placeTourLine(line, over: cards.field)
+    // The side tip, for the session shown: beside its row, or over the field's card where the answer isn't.
+    sideTips.follow(sessionID == nil ? nil : search)
+    sideTipPlace = sessionID == nil || search == nil ? nil
+      : .init(bar: barFrame, glassEdge: (cards.rows ?? cards.field).maxX, room: area, over: .clear(of: cards.field),
+              overTaken: answerHeight > 0)
+    sideTips.place(sideTipPlace)
     updateTypingFrost()
     applyGlass(pending: pending, appearance: appearance, dark: dark)
     // Order: the glass, the well, then the bar, the answer and the tour's line over them.
     if let search { addSubview(search, positioned: .above, relativeTo: nil) }
     if let answer { addSubview(answer, positioned: .above, relativeTo: search) }
     if let tourLine { addSubview(tourLine, positioned: .above, relativeTo: nil) }
+    sideTips.bringToFront()
   }
+
+  /// The side tip again where it was last placed (the tip wanted changed, or its row moved).
+  private func placeSideTip() { sideTips.place(sideTipPlace) }
 
   /// The tour's line's height and its gap over the field's card (`ModalHintPill.lineHeight`, as over the floating bar).
   static let tourLineHeight: CGFloat = 40

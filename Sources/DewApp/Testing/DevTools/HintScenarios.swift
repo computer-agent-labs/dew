@@ -20,6 +20,9 @@ enum HintScenarios {
   /// The window's frame before `hintnarrow` made it as narrow as it goes (its reset puts it back).
   private static var frameBefore: NSRect?
   private static var token = 9000
+  /// What a side tip scenario changes, as it was before it: the pages there were (it opens a New Page, a Side one or an
+  /// incognito workspace's), the sidebar shown and the Side Page's panel.
+  private static var sideTipBefore: (tabs: Set<UUID>, sidebar: Bool, sidePanel: Bool)?
   /// The workspace the window was on before a tour scenario took it to the Playground.
   private static weak var home: Workspace?
 
@@ -65,6 +68,38 @@ enum HintScenarios {
       } else {
         hints.showForScenario(card: hints.cardModel(hint, token: token, window: number))
       }
+    case "sidetipbar", "sidetipbarnarrow", "sidetipnewpage", "sidetipnewpagewide", "sidetipside", "sidetipprivate":
+      // Lazy Search's Site Search tip ("yt", then Tab): over a page on the floating bar (wide: beside the row; narrow:
+      // over the bar), and on a New Page's own search (main, wide, Side Page, incognito). Tips' pacing is off in a
+      // scenario run; the side tip is contextual, so it only needs Tips on (`--hints`).
+      guard let env = app.commandSystem?.env else { return }
+      sideTipBefore = (Set(app.library.workspaces.flatMap { $0.tabs.map(\.id) }), app.layout.showLeftPanel, app.rightPanel.showing)
+      let screen = window.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+      let width: CGFloat = switch scene {
+      case "sidetipbar": 1500
+      case "sidetipnewpagewide": 1760
+      case "sidetipbarnarrow": 1180
+      default: 1280
+      }
+      frameBefore = window.frame
+      let size = NSSize(width: min(width, screen.width), height: min(820, screen.height))
+      window.setFrame(NSRect(x: screen.minX, y: screen.maxY - size.height, width: size.width, height: size.height), display: true)
+      try? await Task.sleep(for: .milliseconds(500))
+      // Wide: the pane has room right of the rows' card with the sidebar hidden (the test Mac's screen is 1600 pt).
+      if scene == "sidetipnewpagewide" { app.layout.showLeftPanel = false }
+      try? await Task.sleep(for: .milliseconds(400))
+      switch scene {
+      case "sidetipbar", "sidetipbarnarrow": env.run(.lazySearch)
+      case "sidetipside": env.run(.newPageInSide, keyboardShortcut: true)
+      case "sidetipprivate": env.run(.createPrivateWorkspace)
+      default: env.run(.newPage, keyboardShortcut: true)
+      }
+      try? await Task.sleep(for: .milliseconds(900))
+      let policy = AnimationPolicy.app
+      AnimationPolicy.app = .disabled
+      env.currentLazySearchModel()?.searchText = "yt"
+      try? await Task.sleep(for: .milliseconds(1200))
+      AnimationPolicy.app = policy
     case "hintrow":
       hints.showForScenario(card: hints.cardModel(.folder, token: token, window: number))
     case "hintmastered":
@@ -265,6 +300,18 @@ enum HintScenarios {
 
   static func reset(_ name: String, app: AppState, window: NSWindow?) async {
     guard HintChecks.scenarios else { return }
+    // A side tip scenario's search closed, its New Page (main or Side) and incognito workspace gone, the sidebar and the
+    // Side Page's panel as they were.
+    if let before = sideTipBefore {
+      sideTipBefore = nil
+      app.commandSystem?.env.modals.dismiss()
+      for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+      for tab in app.library.workspaces.flatMap(\.tabs) where !before.tabs.contains(tab.id) {
+        app.actions.removeTab(tab, userInitiated: false, canUndo: false)
+      }
+      app.rightPanel.showing = before.sidePanel
+      app.layout.showLeftPanel = before.sidebar
+    }
     app.hints?.showForScenario(card: nil)
     app.hints?.showForScenario(compact: nil, in: app)
     app.hints?.showForScenario(tour: nil)
