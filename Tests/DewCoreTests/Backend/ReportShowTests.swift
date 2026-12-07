@@ -77,15 +77,20 @@ final class ReportShowTests: XCTestCase {
       let c = String(UnicodeScalar(UInt8(i + 32)))
       XCTAssertLessThanOrEqual(width(c), advance + 0.05, "\(c) is wider than its advance")
     }
-    XCTAssertEqual(ReportShow.otherAdvance, ReportShow.advances.max())
+    // Any other character, an emoji among them, takes no more than `otherAdvance`.
+    XCTAssertGreaterThanOrEqual(ReportShow.otherAdvance, ReportShow.advances.max() ?? 0)
+    for other in ["😀", "👍🏽", "é", "’", "漢"] {
+      XCTAssertLessThanOrEqual(width(other), ReportShow.otherAdvance * Double(other.unicodeScalars.count), other)
+    }
     for title in ["Show me", "Link address", "New workspace", "Pinned pages first", "AVAWATToYo", "Let's try it"] {
       XCTAssertLessThanOrEqual(width(title), ReportShow.titleWidth(title) + 0.05, title)
     }
-    // About 17 letters of ordinary words fit; 9 of the widest do.
+    // About 16 letters of ordinary words fit; 8 of the widest do.
     XCTAssertLessThanOrEqual(ReportShow.titleWidth("Pinned pages"), ReportShow.titleRoom)
     XCTAssertLessThanOrEqual(ReportShow.titleWidth("Hover addresses"), ReportShow.titleRoom)
     XCTAssertGreaterThan(ReportShow.titleWidth("Workspace settings"), ReportShow.titleRoom)
     XCTAssertGreaterThan(ReportShow.titleWidth(String(repeating: "m", count: 10)), ReportShow.titleRoom)
+    XCTAssertGreaterThan(ReportShow.titleWidth("Link address 😀😀"), ReportShow.titleRoom)
   }
 
   /// Every target can be found where it's said to be: an anchor guides know, opened by a command that only shows.

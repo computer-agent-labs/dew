@@ -77,15 +77,18 @@ public enum ReportShow {
   public static let noteLimit = Guide.noteLimit
 
   // A button's title fits it (design rule K3: a reply's buttons side by side at one width, never wrapped or cut). The
-  // narrowest a button gets is a third of the thread (510 pt, `WideDialog`'s content, less two 8 pt gaps: 164 pt); less
-  // its padding (15 each side) and its scope symbol (17 pt and 5 after it), 116 pt is left for the title, 115 here for
-  // a point of slack. The server and the mock refuse a title wider than that, measured by `advances`.
+  // narrowest a button gets is a third of the thread (510 pt, `WideDialog`'s content, less two 8 pt gaps: 164 pt). A
+  // button is its title's width and 52 pt (`PromptCard.ActionButton.idealWidth`: its label's 2 pt inset each side, less
+  // the 4 it takes back, 15 pt padding each side, the scope symbol's 17 pt and 5 after it), so 112 pt is left for the
+  // title; 111 here, as the label rounds its width up to a point. The server and the mock refuse a title wider than
+  // that, measured by `advances`.
 
   /// The widest a title may be, in points.
-  public static let titleRoom: Double = 115
+  public static let titleRoom: Double = 111
   /// What each character from space (32) to ~ (126) takes in the buttons' font (13 pt semibold, the system font),
-  /// rounded up to a tenth; any other character takes `otherAdvance`, the widest of them. Summing them comes out at or
-  /// over what the text takes (kerning only narrows it), so a title that fits by them fits on screen.
+  /// rounded up to a tenth; any other character takes `otherAdvance`, more than an emoji takes there (19). Summing
+  /// them comes out at or over what the text takes (kerning only narrows it), so a title that fits by them fits on
+  /// screen.
   public static let advances: [Double] = [
     3.4, 4.4, 6.9, 8.5, 8.5, 12.9, 9.5, 4.3, 5.3, 5.3, 6.2, 8.5, 4.3, 6.2, 4.3, 4.2,
     8.6, 6.4, 8.1, 8.5, 8.7, 8.4, 8.6, 7.7, 8.7, 8.6, 4.3, 4.3, 8.5, 8.5, 8.5, 7.0,
@@ -94,7 +97,7 @@ public enum ReportShow {
     6.5, 7.5, 8.3, 7.5, 8.3, 7.6, 5.1, 8.2, 8.0, 3.5, 3.5, 7.5, 3.6, 11.8, 7.9, 7.9,
     8.2, 8.2, 5.4, 7.1, 5.1, 7.9, 7.4, 10.6, 7.3, 7.5, 7.2, 5.3, 3.7, 5.3, 8.5
   ]
-  public static let otherAdvance: Double = 12.9
+  public static let otherAdvance: Double = 20
 
   /// `title`'s width by `advances`.
   public static func titleWidth(_ title: String) -> Double {
@@ -150,7 +153,7 @@ public enum ReportShow {
   }
 
   /// Every control the team may point at: each row and section of Settings (`SettingsSearch.entries`), Dew's other fixed
-  /// controls, and the row of the page in front. The person's own settings included (2026-12-04): a point only
+  /// controls, and the row of the page in front. The person's own settings included: a point only
   /// shows where, and what only the person answers is never an anchor. `server/convex/lib/showTargets.json` is written
   /// from this (`ReportShowTests`).
   @MainActor

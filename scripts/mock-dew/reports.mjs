@@ -54,8 +54,8 @@ function checkShow(items, unchecked) {
     const room = SHOW_TARGETS.titleFit.room;
     if (!unchecked && title !== undefined && titleWidth(title) > room) {
       return {error: label.value !== undefined
-        ? `A button's \`label\` "${label.value}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 17 letters). Shorten it.`
-        : `With more than one button, each says its name, and "${name}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 17 letters). Give it a shorter \`label\`.`};
+        ? `A button's \`label\` "${label.value}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 16 letters). Shorten it.`
+        : `With more than one button, each says its name, and "${name}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 16 letters). Give it a shorter \`label\`.`};
     }
     out.push({...(anchor !== undefined ? {anchor} : {guide}), ...(label.value ? {label: label.value} : {}), ...(note.value ? {note: note.value} : {})});
   }
