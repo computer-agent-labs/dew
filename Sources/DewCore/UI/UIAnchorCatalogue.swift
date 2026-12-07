@@ -307,10 +307,15 @@ extension UIAnchors {
       if row.tab.isSameTab(as: .dewAgent) || row.opens == .agentAccess || isAgentsAccess(row) {
         return "only the person changes AI and what agents may do"
       }
+      // Hindsight's row and the rows in its sheet, which a build without AI has on Advanced (`hindsightHost`).
+      if [row.anchor, row.revealedBy].contains(Self.hindsightRow) { return "Hindsight keeps what the person read" }
     }
     if personOnlyPrefixes.contains(where: { id.hasPrefix($0) }) { return "only the person answers it" }
     return nil
   }
+
+  /// Settings' search's Hindsight row, whose sheet holds Keep pages for, Export and Sites you skip.
+  private static let hindsightRow = "preferences.find.hindsight"
 
   /// Whether Settings' search's `row` is one of the switches no `dew` changes (`OutsideAgentAccess.neverFromDew`), or shows
   /// only under one.

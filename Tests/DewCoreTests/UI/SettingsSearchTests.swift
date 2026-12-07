@@ -163,11 +163,14 @@ final class SettingsSearchTests: XCTestCase {
     XCTAssertEqual(SettingsSearch.search("reset icons", in: entries).first?.anchor, "preferences.find.reset-icons")
   }
 
-  /// Agents can point at Settings' search's rows except the person's own: Account, Passwords, AI and agents' rows.
+  /// Agents can point at Settings' search's rows except the person's own: Account, Passwords, AI, agents' and Hindsight's
+  /// rows, on whichever tab the build has them.
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))
     for own in ["preferences.find.auto-mode", "preferences.find.auto-sign-ins", "preferences.find.coordinate-agents",
                 "preferences.find.agent-access", "preferences.find.full-access",
+                "preferences.find.hindsight", "preferences.find.hindsight-keep", "preferences.find.hindsight-export",
+                "preferences.find.hindsight-skips",
                 "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.ai-\(AIFeature.allCases.first { !$0.syncs }?.rawValue ?? "")"] {
       XCTAssertFalse(UIAnchors.isPointable(own), own)
     }
