@@ -22,8 +22,8 @@ when the net diff has it unchanged: a stale origin/main can put the base before 
 then reverts, and that revert must still run the file's tests.
 
 What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
-- DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared
-  and the iOS app's PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
+- DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore and Sources/DewShared), with
+  no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
   (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI or Helper into a
   test.
 - READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
@@ -46,16 +46,15 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
 It runs everything (ALL) when it can't tell:
 - the base (or head) can't be resolved, the diff or the class discovery fails, or --xcodebuild is asked for a HEAD
   the checkout doesn't have out;
-- a file inside a unit target's sources (DewCore, DewShared, the iOS app's PublicSuffixList,
-  Tests/DewCoreTests, Tests/DewEngineTests) is new, deleted or renamed, or no test maps to it;
+- a file inside a unit target's sources (DewCore, DewShared, Tests/DewCoreTests, Tests/DewEngineTests) is new,
+  deleted or renamed, or no test maps to it;
 - test support: Fixtures*, *TestSupport*, Fake*, *Fixture* (other than a FooTests.swift), a test file with no test
   class, a base test class others subclass (ShellTestCase), a file that extends a type for other tests, any file in a
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
 - the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
-- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, DewCore's top
-  level, and any DewCore file
-  whose top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
+- shared code: SHARED_DEWCORE, Sources/DewShared, DewCore.swift, DewCore's top level, and any DewCore file whose
+  top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
 - a selected class no test declares (a reader renamed);
 - any path no rule knows.
 Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the iOS app) select
@@ -156,10 +155,6 @@ def private_paths(path=Path(__file__).resolve().parent.parent / "Private/scripts
 _readers, _nothing = private_paths()
 READERS += _readers
 NOTHING_COMPILES += _nothing
-
-# The iOS app is not built by the Mac tests, except these two files compiled into DewCore (project.yml).
-IOS_IN_DEWCORE = ("Sources/DewCore/Passwords/PublicSuffixList.swift",
-                   "Sources/DewCore/Passwords/Resources/public_suffix_list.dat")
 
 CORE_TESTS = "Tests/DewCoreTests/"
 ENGINE_TESTS = "Tests/DewEngineTests/"
@@ -319,7 +314,7 @@ def in_unit_target(p):
 
 
 def is_dewcore_source(p):
-    return p.startswith(("Sources/DewCore/", "Sources/DewShared/")) or p in IOS_IN_DEWCORE
+    return p.startswith(("Sources/DewCore/", "Sources/DewShared/"))
 
 
 def top_level_names(text):
