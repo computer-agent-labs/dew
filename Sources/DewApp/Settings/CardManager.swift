@@ -58,7 +58,7 @@ final class CardManager: NSView {
     newTip = ToolTip(on: newButton, app: app, text: { "New card" })
     lockView.unlock = { [weak self] in self?.unlock() }
     lockView.reason = "access your saved cards"
-    lockView.touchID = { [weak system] in system?.passwords?.authenticator.embeddedTouchID() }
+    lockView.authenticator = { [weak system] in system?.passwords?.authenticator }
     lockView.touchIDUnlocked = { [weak self] in self?.unlockedByTouchID() }
     addSubview(lockView)
     DewType.track(caption, 11)

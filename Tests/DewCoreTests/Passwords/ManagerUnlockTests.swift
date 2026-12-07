@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import XCTest
 @testable import DewCore
 
@@ -115,5 +116,20 @@ final class ManagerUnlockTests: XCTestCase {
     let results = await (passwords.value, cards.value)
     XCTAssertTrue(results.0 && results.1)
     XCTAssertEqual(prompts, 1)
+  }
+
+  /// The lock's Touch ID glyph: Touch ID's own failures leave the password; a cancel by the system (Dew in the
+  /// background) or by the lock only ends the wait, which starts again when the lock is in front.
+  func testEmbeddedTouchIDOutcomeOfEachError() {
+    let rows: [(LAError.Code?, EmbeddedTouchIDResult)] = [
+      (.authenticationFailed, .usePassword), (.biometryLockout, .usePassword), (.biometryNotAvailable, .usePassword),
+      (.biometryNotEnrolled, .usePassword), (.biometryDisconnected, .usePassword), (.biometryNotPaired, .usePassword),
+      (.passcodeNotSet, .usePassword), (.userFallback, .usePassword),
+      (.systemCancel, .stopped), (.appCancel, .stopped), (.userCancel, .stopped), (.invalidContext, .stopped),
+      (.notInteractive, .stopped), (nil, .stopped),
+    ]
+    for (code, expected) in rows {
+      XCTAssertEqual(EmbeddedTouchIDResult.outcome(of: code), expected, "\(String(describing: code))")
+    }
   }
 }

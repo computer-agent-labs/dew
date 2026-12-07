@@ -1587,19 +1587,31 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "passwords-lock-touch-id")
         }
 
+        try await ctx.step("another tab hides the lock and ends its wait; back on Passwords, a new wait") {
+          let first = try ctx.unwrap(touchID.current, "the first wait")
+          let addresses = try await ctx.visibleControl("autofill.section.addresses", in: w, "the Addresses tab")
+          await E2EInput.click(at: NSPoint(x: addresses.midX, y: addresses.midY), in: w)
+          try await ctx.waitUntil("the wait ended", timeout: 5) { !first.isWaiting && !shown("passwords.lock.touchID") }
+          let passwordsTab = try await ctx.visibleControl("autofill.section.passwords", in: w, "the Passwords tab")
+          await E2EInput.click(at: NSPoint(x: passwordsTab.midX, y: passwordsTab.midY), in: w)
+          _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph again", timeout: 5)
+          try await ctx.waitUntil("a new Touch ID wait", timeout: 5) { touchID.started == 2 && touchID.current?.isWaiting == true }
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
+        }
+
         try await ctx.step("a recognised finger opens the list, still no sheet") {
           touchID.touch(recognised: true)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
           ctx.expect(passwords.managerUnlocked, "the shared unlock is open")
           ctx.expect(!shown("passwords.lock.touchID"), "the lock is gone")
-          ctx.expectEqual(touchID.started, 1, "one wait")
+          ctx.expectEqual(touchID.started, 2, "no other wait")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
         }
 
         try await ctx.step("the lock comes back (5 idle minutes, sleep): Touch ID waits again, no sheet") {
           passwords.managerUnlock.lock()
           _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph again", timeout: 5)
-          try await ctx.waitUntil("a second Touch ID wait", timeout: 5) { touchID.started == 2 && touchID.current?.isWaiting == true }
+          try await ctx.waitUntil("a second Touch ID wait", timeout: 5) { touchID.started == 3 && touchID.current?.isWaiting == true }
           ctx.expect(!shown("passwords.row"), "the list is hidden")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
         }
@@ -1613,7 +1625,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           // Dew back in front doesn't bring the glyph back while the lock shows: Touch ID gave up.
           NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
           await ctx.sleep(0.3)
-          ctx.expectEqual(touchID.started, 2, "no new wait while Touch ID has given up")
+          ctx.expectEqual(touchID.started, 3, "no new wait while Touch ID has given up")
           await ctx.sleep(0.5)
           ctx.capture(w, "passwords-lock-touch-id-failed")
         }
@@ -1635,13 +1647,30 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("Use password while Touch ID waits: the wait ends and the sheet asks") {
           passwords.managerUnlock.lock()
           _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Touch ID glyph", timeout: 5)
-          try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.started == 3 && touchID.current?.isWaiting == true }
+          try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.started == 4 && touchID.current?.isWaiting == true }
           let waiting = try ctx.unwrap(touchID.current, "the wait")
           let use = try await ctx.visibleControl("passwords.lock.usePassword", in: w, "Use password")
           await E2EInput.click(at: NSPoint(x: use.midX, y: use.midY), in: w)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
           ctx.expect(!waiting.isWaiting, "the Touch ID wait ended")
           ctx.expectEqual(touchID.sheetReasons.count, 3, "the sheet asked")
+        }
+
+        try await ctx.step("the Cards lock's glyph: a recognised finger opens both lists") {
+          // On Cards (open) first, then the lock comes back: the wait is the Cards lock's.
+          let cardsTab = try await ctx.visibleControl("autofill.section.cards", in: w, "the Cards tab")
+          await E2EInput.click(at: NSPoint(x: cardsTab.midX, y: cardsTab.midY), in: w)
+          try await ctx.waitUntil("the Passwords list hidden", timeout: 5) { !shown("passwords.row") }
+          passwords.managerUnlock.lock()
+          _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Cards lock's Touch ID glyph", timeout: 5)
+          try await ctx.waitUntil("a Touch ID wait on Cards", timeout: 5) { touchID.started == 5 && touchID.current?.isWaiting == true }
+          touchID.touch(recognised: true)
+          try await ctx.waitUntil("the Cards lock gone", timeout: 5) { passwords.managerUnlocked && !shown("passwords.lock.touchID") }
+          let passwordsTab = try await ctx.visibleControl("autofill.section.passwords", in: w, "the Passwords tab")
+          await E2EInput.click(at: NSPoint(x: passwordsTab.midX, y: passwordsTab.midY), in: w)
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expectEqual(touchID.started, 5, "Passwords opened on the Cards unlock")
+          ctx.expectEqual(touchID.sheetReasons.count, 3, "no sheet")
         }
 
         try await ctx.step("a Mac without Touch ID (or a closed lid): the sheet asks at once, as before") {
@@ -1655,7 +1684,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
           try await ctx.waitUntil("the sheet asked on opening", timeout: 5) { touchID.sheetReasons.count == 4 }
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
-          ctx.expectEqual(touchID.started, 3, "no Touch ID wait")
+          ctx.expectEqual(touchID.started, 5, "no Touch ID wait")
         }
       }
 

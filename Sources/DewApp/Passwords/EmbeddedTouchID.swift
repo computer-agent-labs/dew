@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
+import DewCore
 
 /// Touch ID inside Dew's own view, with no macOS sheet: the lock of Settings › Passwords & AutoFill's lists shows the
 /// sensor's glyph (`view`) and waits for a touch (`evaluate`). macOS asks through the glyph because the evaluation runs on
@@ -18,15 +19,6 @@ protocol EmbeddedTouchID: AnyObject, Sendable {
   func stop()
 }
 
-enum EmbeddedTouchIDResult: Equatable {
-  /// A finger the Mac knows.
-  case unlocked
-  /// Touch ID gave up (too many unknown fingers, locked out, or the sensor went away): the account password is the way in.
-  case usePassword
-  /// Ended without an answer (Dew went to the background, the lock was hidden): the lock waits again when it shows.
-  case stopped
-}
-
 /// The system's: `LAPolicy.deviceOwnerAuthenticationWithBiometrics` on the context of an `LAAuthenticationView`.
 @MainActor
 final class SystemEmbeddedTouchID: EmbeddedTouchID {
@@ -37,6 +29,8 @@ final class SystemEmbeddedTouchID: EmbeddedTouchID {
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return nil }
     return SystemEmbeddedTouchID(context: context)
   }
+
+  static var isAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
 
   private let context: LAContext
   let view: NSView
@@ -53,19 +47,7 @@ final class SystemEmbeddedTouchID: EmbeddedTouchID {
       }
     }
     if result.0 { return .unlocked }
-    return Self.outcome(of: result.1)
-  }
-
-  /// What an error means for the lock. Touch ID's own failures send the person to the password; the rest (Dew went to
-  /// the background, the context was invalidated, a cancel) only end this wait.
-  nonisolated static func outcome(of code: LAError.Code?) -> EmbeddedTouchIDResult {
-    switch code {
-    case .authenticationFailed?, .biometryLockout?, .biometryNotAvailable?, .biometryNotEnrolled?, .passcodeNotSet?,
-         .biometryDisconnected?, .biometryNotPaired?, .userFallback?:
-      return .usePassword
-    default:
-      return .stopped
-    }
+    return EmbeddedTouchIDResult.outcome(of: result.1)
   }
 
   func stop() { context.invalidate() }
@@ -87,8 +69,7 @@ final class TouchIDGlyph: NSView {
     super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
     wantsLayer = true
     layerUsesCoreImageFilters = true
-    // Design exception R4: the system's Touch ID glyph is round; the clip keeps its view's square edge out (platform
-    // owner: LocalAuthenticationEmbeddedUI).
+    // Design exception R4: the system's Touch ID glyph is round, and so is its clip (design rule X17, 2026-12-06).
     layer?.cornerRadius = Self.size / 2
     layer?.masksToBounds = true
     addSubview(content)
@@ -103,7 +84,12 @@ final class TouchIDGlyph: NSView {
 
   override func layout() {
     super.layout()
-    content.frame = bounds
+    // The system's view keeps its own size (64 pt at `.regular`; its constraints undo a smaller frame): centred, the
+    // slot's round clip keeps its middle. The stand-in fills the slot.
+    let natural = content is LAAuthenticationView ? content.fittingSize : .zero
+    let size = natural.width > 0 && natural.height > 0 ? natural : bounds.size
+    content.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width,
+                           height: size.height)
     let appearance = effectiveAppearance
     guard shownTint?.0 != tint || shownTint?.1 != appearance.name else { return }
     shownTint = (tint, appearance.name)

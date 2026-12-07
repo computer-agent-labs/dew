@@ -68,7 +68,8 @@ struct LaunchOptions: Sendable {
   /// someone's own published Dew sends (`AppDelegate.installAnalytics`, docs/analytics.md). A test-run switch, as
   /// `useMockKeychain`.
   var analytics = false
-  /// Passwords, passkeys and AutoFill in memory, with no Touch ID (`--passwords-test-store`, `PasswordsSystem.usesTestStore`).
+  /// Passwords, passkeys and AutoFill in memory (`--passwords-test-store`, `PasswordsSystem.usesTestStore`); Touch ID still
+  /// asks outside automated runs.
   /// A test-run switch, as `useMockKeychain`.
   var passwordsTestStore = false
   /// The test-run switches this launch gave and left out (`ReleaseSwitches.testRunOnly`): a copy with the released app's

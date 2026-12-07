@@ -82,8 +82,8 @@ final class PasswordsSystem {
 
   /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
   /// Keychain is never touched). With the released app's id, `--passwords-test-store` counts only in a test run
-  /// (`LaunchOptions.honoursTestRunSwitches`). Only E2E runs skip Touch ID (`AllowingAuthenticator`): a copy with another
-  /// bundle id (a try copy) asks as a release build does, as its passkeys do.
+  /// (`LaunchOptions.honoursTestRunSwitches`). Only automated runs (`--e2e…`, `--ui-…`) skip Touch ID (`AllowingAuthenticator`): a copy
+  /// with another bundle id (a try copy) asks as a release build does, as its passkeys do.
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
       || TestLaunch.isE2E() || LaunchOptions.atLaunch.passwordsTestStore
@@ -91,7 +91,7 @@ final class PasswordsSystem {
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
   init(commands: CommandSystem, store: any PasswordStore? = nil, passkeyStore: (any PasskeyStore)? = nil,
-       authenticator: any PasswordsAuthenticating = TestLaunch.isE2E() ? AllowingAuthenticator() : LocalAuthenticator(),
+       authenticator: any PasswordsAuthenticating = TestLaunch.isAutomated() ? AllowingAuthenticator() : LocalAuthenticator(),
        userDataDirectory: URL, account: PasswordAccountScope? = nil) {
     self.commands = commands
     self.authenticator = authenticator
@@ -498,13 +498,20 @@ final class PasswordsSystem {
 protocol PasswordsAuthenticating {
   /// The system's sheet: fills, copies, export, and the lists' lock where Touch ID can't answer in it.
   func authenticate(reason: String) async -> Bool
-  /// Touch ID in the Settings lists' lock itself, no sheet (`EmbeddedTouchID`): a new wait each call, or nil where Touch
-  /// ID can't answer (no sensor, a closed lid, no finger enrolled, locked out). Default nil: the lock asks with the sheet.
+  /// Touch ID can answer in the Settings lists' lock itself, no sheet (a sensor, not a closed lid, a finger enrolled, not
+  /// locked out). Default false: the lock asks with the sheet.
+  var canUseEmbeddedTouchID: Bool { get }
+  /// A new Touch ID wait in the lock (`EmbeddedTouchID`), or nil where Touch ID can't answer.
   func embeddedTouchID() -> (any EmbeddedTouchID)?
+  /// macOS answers Touch ID only for the app in front: the lock starts a wait only while Dew is active and its window
+  /// shows. E2E's stand-in answers in background runs.
+  var embeddedTouchIDNeedsFront: Bool { get }
 }
 
 extension PasswordsAuthenticating {
+  var canUseEmbeddedTouchID: Bool { false }
   func embeddedTouchID() -> (any EmbeddedTouchID)? { nil }
+  var embeddedTouchIDNeedsFront: Bool { true }
 }
 
 /// `LAContext` `.deviceOwnerAuthentication` (Touch ID, Apple Watch or the account password). Macs that can't evaluate
@@ -517,6 +524,7 @@ struct LocalAuthenticator: PasswordsAuthenticating {
     return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
   }
 
+  var canUseEmbeddedTouchID: Bool { SystemEmbeddedTouchID.isAvailable }
   func embeddedTouchID() -> (any EmbeddedTouchID)? { SystemEmbeddedTouchID.make() }
 }
 

@@ -2,6 +2,7 @@
 @testable import Dew
 #endif
 import AppKit
+import DewCore
 
 /// E2E's Touch ID: the glyph is the `touchid` symbol (no sensor on a test Mac), and the test answers each wait itself
 /// (`touch`), or sees it stopped. `available` false stands in for a Mac without Touch ID.
@@ -19,6 +20,10 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     sheetReasons.append(reason)
     return passwordAnswer
   }
+
+  var canUseEmbeddedTouchID: Bool { available }
+  /// Background runs: the stand-in answers whether or not Dew is in front.
+  var embeddedTouchIDNeedsFront: Bool { false }
 
   func embeddedTouchID() -> (any EmbeddedTouchID)? {
     guard available else { return nil }

@@ -312,7 +312,7 @@ final class PasswordManager: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     lockView.unlock = { [weak self] in self?.unlock() }
-    lockView.touchID = { [weak system] in system?.authenticator.embeddedTouchID() }
+    lockView.authenticator = { [weak system] in system?.authenticator }
     lockView.touchIDUnlocked = { [weak self] in self?.unlockedByTouchID() }
     addSubview(lockView)
     search.changed = { [weak self] in self?.rebuildList() }
@@ -762,8 +762,8 @@ final class PasswordsLock: NSView {
   private var paletteObservation: StateObservation?
   /// The system's sheet (Unlock, Use password); its owner sets `authenticating` while it shows.
   var unlock: (() -> Void)?
-  /// A new Touch ID wait in the lock, or nil where Touch ID can't answer in it (`PasswordsAuthenticating.embeddedTouchID`).
-  var touchID: () -> (any EmbeddedTouchID)? = { nil }
+  /// Who answers Touch ID in the lock (`PasswordsAuthenticating.embeddedTouchID`); nil: the sheet only.
+  var authenticator: () -> (any PasswordsAuthenticating)? = { nil }
   /// A finger was recognised in the lock's glyph.
   var touchIDUnlocked: (() -> Void)?
   /// The words Touch ID is asked with (macOS keeps them; the glyph shows none).
@@ -787,6 +787,9 @@ final class PasswordsLock: NSView {
   private var shownGlyph: NSView?
   /// Touch ID gave up while the lock showed (too many unknown fingers, locked out): the password until it shows anew.
   private var passwordOnly = false
+  /// New waits after one macOS stopped while Dew was in front, until Dew next comes to the front: a stop that answers
+  /// after a quick switch away and back starts the wait again once, never in a loop.
+  private var restartsLeft = 1
   private let observers = LockObservers()
 
   /// The cards' lock says "Cards are locked" with a card (26 pt).
@@ -854,17 +857,20 @@ final class PasswordsLock: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard let window else { return }
-    // Back in front (Touch ID stops while Dew is in the background), or its window shown again: wait again. Its window
-    // put away: the wait ends.
+    // Back in front (Touch ID stops while Dew is in the background), or its window shown again: wait again. Dew in the
+    // background, or its window covered or put away: the wait ends.
     let center = NotificationCenter.default
     let watched: [(NSNotification.Name, AnyObject?)] = [(NSApplication.didBecomeActiveNotification, nil),
+                                                         (NSApplication.didResignActiveNotification, nil),
                                                          (NSWindow.didBecomeKeyNotification, window),
                                                          (NSWindow.didChangeOcclusionStateNotification, window)]
     for (name, object) in watched {
+      let cameToFront = name == NSApplication.didBecomeActiveNotification || name == NSWindow.didBecomeKeyNotification
       observers.list.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
-          if self.window?.isVisible == true { self.armTouchID() } else { self.stopTouchID() }
+          if cameToFront { self.restartsLeft = 1 }
+          if self.canWait { self.armTouchID() } else { self.stopTouchID() }
         }
       })
     }
@@ -882,12 +888,30 @@ final class PasswordsLock: NSView {
     armTouchID()
   }
 
-  /// Starts a Touch ID wait while the lock shows, unless one is going, the sheet is up, or Touch ID gave up.
+  /// A wait can run: the lock shows in a visible window and, where macOS answers only the app in front, Dew is active
+  /// and its window isn't covered.
+  private var canWait: Bool {
+    guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return false }
+    guard authenticator()?.embeddedTouchIDNeedsFront ?? true else { return true }
+    return NSApp.isActive && window.occlusionState.contains(.visible)
+  }
+
+  /// Starts a Touch ID wait while the lock shows, unless one is going, the sheet is up, or Touch ID gave up. In the
+  /// background the glyph rests until Dew comes to the front.
   func armTouchID() {
     guard session == nil, !authenticating, let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return }
     let first = promptsOnFirstShow
     promptsOnFirstShow = false
-    guard !passwordOnly, let session = touchID() else {
+    guard !passwordOnly, let authenticator = authenticator(), authenticator.canUseEmbeddedTouchID else {
+      usesTouchID = false
+      showWayIn()
+      if first { askWithSheet() }
+      return
+    }
+    usesTouchID = true
+    guard canWait else { return showWayIn() }
+    guard let session = authenticator.embeddedTouchID() else {
+      // Gone between the check and the wait (a Touch ID keyboard unplugged): the password.
       usesTouchID = false
       showWayIn()
       if first { askWithSheet() }
@@ -909,9 +933,13 @@ final class PasswordsLock: NSView {
         self.usesTouchID = false
         self.showWayIn()
       case .stopped:
-        // Waits again when Dew is back in front or the lock shows again (not at once: a wait the system stops while
-        // Dew is in the background would stop again).
         self.showWayIn()
+        // Waits again when Dew comes back to the front or the lock shows again. A stop that answers after Dew is back in
+        // front (a quick switch away and back) starts one new wait now.
+        if self.restartsLeft > 0, self.canWait {
+          self.restartsLeft -= 1
+          self.armTouchID()
+        }
       }
     }
   }
