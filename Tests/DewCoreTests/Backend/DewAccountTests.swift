@@ -511,7 +511,7 @@ final class DewAccountTests: XCTestCase {
   /// A token in the store that isn't a Dew session: signed out, never sent, and a sign-in replaces it.
   func testAStoredTokenThatIsntDewsIsSignedOut() async {
     defaults.set(try? JSONEncoder().encode(DewAccount.Profile(email: "ann@x.com", name: "Ann")), forKey: DewAccount.profileDefaultsKey)
-    let store = MemoryDewTokenStore(token: "dew-token")
+    let store = MemoryDewTokenStore(token: "older-token")
     let a = account(store: store)
     XCTAssertFalse(a.isSignedIn)
     XCTAssertNil(a.token)
@@ -537,7 +537,7 @@ final class DewAccountTests: XCTestCase {
     keychain.entitled = false
     keychain.foreignAccounts = ["com.dewbrowser.macos"]
     keychain.seed([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: KeychainDewTokenStore.service,
-                   kSecAttrAccount as String: "com.dewbrowser.macos", kSecValueData as String: Data("dew-token".utf8)], login: true)
+                   kSecAttrAccount as String: "com.dewbrowser.macos", kSecValueData as String: Data("older-token".utf8)], login: true)
     let launch = { self.account(store: KeychainDewTokenStore(profileKey: "com.dewbrowser.macos", keychain: keychain)) }
 
     let a = launch()

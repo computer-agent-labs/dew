@@ -18,6 +18,26 @@ final class DewAPIClientTests: XCTestCase {
     XCTAssertNil(r.httpBody)
   }
 
+  func testCheckInDecodesTheAccountItsHeadAndDewAgentUse() async throws {
+    let t = FakeDewTransport()
+    t.set("GET", "/v1/me", .json(DewTestConfig.me(user: DewTestConfig.user(providers: ["google", "email", "weird"], picture: "https://p.example/a.png", marks: ["hasSecondMac": true]),
+                                                    head: DewTestConfig.head(version: 3), used: 0.25)))
+    let checkIn = try await client(t).me(token: "t")
+    XCTAssertEqual(checkIn.user.id, "u_1")
+    XCTAssertEqual(checkIn.user.providers, [.google, .email], "unknown providers are dropped")
+    XCTAssertEqual(checkIn.user.pictureURL?.absoluteString, "https://p.example/a.png")
+    XCTAssertEqual(checkIn.user.accountMarks, ["hasSecondMac": true], "a yes/no the app has no field for is kept by its key")
+    XCTAssertEqual(checkIn.user.createdAt, Date(timeIntervalSince1970: 1_790_000_000))
+    XCTAssertEqual(checkIn.user.syncHead?.version, 3)
+    XCTAssertEqual(checkIn.user.lastDump, DewDumpProperties(appBuild: "0.0.0", time: 1_790_706_821.5, deviceName: "Other Mac · Dew",
+                                                              options: .init(includeCookies: true, includePrivate: false)))
+    XCTAssertEqual(checkIn.ai, DewAgentUsage(requests: 0, used: 0.25))
+    t.set("GET", "/v1/me", .json(DewTestConfig.me(user: DewTestConfig.user(picture: ""))))
+    let noPicture = try await client(t).me(token: "t")
+    XCTAssertNil(noPicture.user.pictureURL, "an empty picture is none")
+    XCTAssertNil(noPicture.user.syncHead)
+  }
+
   func testSignInEndpoints() async throws {
     let t = FakeDewTransport()
     let signIn: [String: Any] = ["token": "dew_new", "user": DewTestConfig.user(), "isNew": true]
