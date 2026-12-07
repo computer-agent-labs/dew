@@ -615,21 +615,24 @@ extension UISuites {
     }
 
     // Print preview is Chromium's chrome://print in its own sheet, with its preview in a chrome-untrusted://print frame:
-    // both are on the allow-list, so the preview renders (the fixture prints one red square).
+    // both are on the allow-list, so the preview renders (the fixture prints one red square). The sheet is a child of
+    // the page's ghost window, which rests below Dew's window: it must come in front of it, or the page dims (Chromium's
+    // scrim), the window goes inactive and nothing answers until Esc, with no sheet to see. Printed from Dew (⌘P) and
+    // from the page's own Print button (`window.print()`); left open while another page and another workspace show, it
+    // comes back in front with its page; Esc closes it and gives the window back; so does the page going elsewhere.
     // Foreground: its windows must be on a shown desktop (on a hidden one, no preview opens).
     s.test("dew pages: print preview renders its preview with every other Chromium page blocked", timeout: 90,
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let page = try ctx.fixture("/dew/print-preview.html")
-      let tree = try await ctx.workspace(d, "Print preview", tree: [("page", [])], urls: [page])
+      let away = try await ctx.workspace(d, "Print preview away", tree: [("away", [])])
+      let tree = try await ctx.workspace(d, "Print preview", tree: [("page", []), ("other", [])], urls: [page])
       let id = tree["page"]
       try await ctx.clickRow(d, w, id)
       let b = try await ctx.readyBrowser(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
       try await ctx.waitUntil("the page", timeout: 10) { b.state.url == page && !b.state.isLoading }
-      let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
-      b.printPage()
       // The sheet is a window of its own; its preview shows red once rendered.
       @MainActor func redPoints(_ image: CGImage?, _ window: NSWindow) -> Int {
         guard let image else { return -1 }
@@ -643,27 +646,103 @@ extension UISuites {
         }
         return count
       }
-      var sheet: NSWindow?
-      var red = 0
-      do {
-        try await ctx.waitUntil("print preview's sheet with its preview", timeout: 20, poll: 0.5) {
-          sheet = NSApp.windows.first { $0.isVisible && !windows.contains(ObjectIdentifier($0)) && $0.frame.width > 200 }
-          guard let sheet else { return false }
-          red = redPoints(E2ECapture.windowImage(sheet), sheet)
-          return red > 200
-        }
-      } catch {
-        ctx.log("print preview: \(sheet.map { "\(type(of: $0)) \($0.frame)" } ?? "no sheet"), \(red) red points")
-        if let sheet { ctx.capture(sheet, "print preview not rendered") }
-        throw error
+      // Dew's windows on screen, front to back, as the window server stacks them.
+      @MainActor func stacked() -> [Int] {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }.compactMap { $0[kCGWindowNumber as String] as? Int }
       }
-      ctx.log("print preview: \(red) red points")
+      @MainActor func openSheet(_ how: String, _ start: () async throws -> Void) async throws -> NSWindow {
+        let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try await start()
+        var sheet: NSWindow?
+        var red = 0
+        do {
+          try await ctx.waitUntil("\(how): print preview's sheet with its preview", timeout: 20, poll: 0.5) {
+            sheet = NSApp.windows.first { $0.isVisible && !windows.contains(ObjectIdentifier($0)) && $0.frame.width > 200 }
+            guard let sheet else { return false }
+            red = redPoints(E2ECapture.windowImage(sheet), sheet)
+            return red > 200
+          }
+        } catch {
+          ctx.log("\(how): \(sheet.map { "\(type(of: $0)) \($0.frame)" } ?? "no sheet"), \(red) red points")
+          if let sheet { ctx.capture(sheet, "\(how) print preview not rendered") }
+          throw error
+        }
+        let shown = try ctx.unwrap(sheet, "sheet")
+        ctx.log("\(how): print preview \(red) red points")
+        await expectInFront(shown, how)
+        return shown
+      }
+      // In front of Dew's window, with the keyboard: what the person sees and types into.
+      @MainActor func expectInFront(_ shown: NSWindow, _ how: String) async {
+        var order: [Int] = []
+        let inFront = await ctx.poll(timeout: 3) {
+          order = stacked()
+          guard let s = order.firstIndex(of: shown.windowNumber), let h = order.firstIndex(of: w.windowNumber) else { return false }
+          return s < h && shown.isKeyWindow
+        }
+        if let screen = w.screen { ctx.captureScreen(screen, "\(how) print preview") }
+        ctx.expect(inFront, "\(how): print preview's sheet is in front of Dew's window, with the keyboard",
+                   "front to back: \(order.map { $0 == shown.windowNumber ? "sheet" : $0 == w.windowNumber ? "Dew's window" : "\($0)" }); sheet key \(shown.isKeyWindow)")
+      }
+      // With no sheet the page's ghost is below Dew's window (kept above, it would be composited over playing video for
+      // good).
+      @MainActor func expectGhostBelow(_ when: String) async {
+        let ghosts = (w.childWindows ?? []).filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible }
+        var restOrder: [Int] = []
+        let backBelow = await ctx.poll(timeout: 3) {
+          restOrder = stacked()
+          guard !ghosts.isEmpty, let h = restOrder.firstIndex(of: w.windowNumber) else { return false }
+          return ghosts.allSatisfy { g in restOrder.firstIndex(of: g.windowNumber).map { $0 > h } ?? false }
+        }
+        ctx.expect(backBelow, "\(when) the page's ghost is back below Dew's window",
+                   "front to back: \(restOrder.map { n in n == w.windowNumber ? "Dew's window" : ghosts.contains { $0.windowNumber == n } ? "ghost" : "\(n)" }); ghosts \(ghosts.count)")
+      }
+      // Esc closes it and gives the window back: the page answers again, and its ghost goes back below.
+      @MainActor func escape(_ sheet: NSWindow, _ how: String) async throws {
+        await E2EInput.press(.escape, in: sheet)
+        try await ctx.waitUntil("\(how): Esc closed the preview", timeout: 10) { !sheet.isVisible }
+        try await ctx.waitUntil("\(how): Dew's window has the keyboard again", timeout: 5) { w.isKeyWindow }
+        let answers = try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
+        ctx.expect(answers == .bool(true), "\(how): after Esc the page answers", "\(answers)")
+        await expectGhostBelow("\(how): after Esc")
+      }
+
+      let fromDew = try await openSheet("⌘P") { b.printPage() }
       await ctx.sleep(0.5)
-      ctx.capture(try ctx.unwrap(sheet, "sheet"), "print preview")
+      ctx.capture(fromDew, "print preview")
+      // Left open while another page shows (a click in the sidebar) and another workspace: it hides with its page and
+      // comes back with it, in front again. The clicks go to the sidebar's row as they are, with the sheet holding the
+      // keyboard (`clickRow` would first make Dew's window key).
+      @MainActor func clickRowAsIs(_ row: String) async throws {
+        let f = try ctx.unwrap(await ctx.rowFrame(d, row), "row frame for \(row)")
+        await E2EInput.click(at: NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY), in: w)
+      }
+      try await clickRowAsIs(tree["other"])
+      try await ctx.waitUntil("another page: the preview hides with its page", timeout: 10) {
+        d.e2eActiveTabID() == tree["other"] && !fromDew.isVisible
+      }
+      try await clickRowAsIs(id)
+      try await ctx.waitUntil("back on the page: its preview shows again", timeout: 10) { d.e2eActiveTabID() == id && fromDew.isVisible }
+      await expectInFront(fromDew, "back from another page")
+      await d.e2eSelectWorkspace(id: away.ws)
+      try await ctx.waitUntil("another workspace: the preview hides with its page", timeout: 10) {
+        d.e2eCurrentWorkspaceID() == away.ws && !fromDew.isVisible
+      }
+      await d.e2eSelectWorkspace(id: tree.ws)
+      try await ctx.waitUntil("back in the workspace: the preview shows again", timeout: 10) {
+        d.e2eCurrentWorkspaceID() == tree.ws && fromDew.isVisible
+      }
+      await expectInFront(fromDew, "back from another workspace")
+      try await escape(fromDew, "⌘P")
+
+      // The page's own Print button: window.print().
+      let fromPage = try await openSheet("Print button") { try await clickInPage(ctx, b, w, "document.getElementById('print')") }
       // The preview closes with the page going elsewhere.
       let after = try ctx.fixture("/tab", ["n": "after-print"])
       app.runtime.navigate(tab, to: after)
-      try await ctx.waitUntil("the preview closed", timeout: 10) { sheet?.isVisible != true && b.state.url == after }
+      try await ctx.waitUntil("the preview closed", timeout: 10) { !fromPage.isVisible && b.state.url == after }
     }
 
     // Every profile but Personal is its own Chromium profile, with the blocklist and allow-list too: its extension

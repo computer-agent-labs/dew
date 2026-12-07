@@ -357,6 +357,13 @@ static void SyncGhostWindowOrder(NSWindow* ghost, NSWindow* host) {
   objc_setAssociatedObject(ghost, kGhostOrderSyncingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   objc_setAssociatedObject(ghost, kGhostAppliedOrderKey, @(desired), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   SetGhostOrderingAllowed(ghost, YES);
+  // AppKit keeps the order a child window was added with: adding it again to the same parent doesn't change it, and
+  // AppKit puts it back after an -orderWindow:relativeTo:. So the ghost comes off its host first. Without that it stayed
+  // below with a dialog on it: print preview's sheet sat behind Dew's window with the keyboard, the page dimmed by
+  // Chromium's scrim and nothing to see or click until Esc.
+  if (ghost.parentWindow == host) {
+    [host removeChildWindow:ghost];
+  }
   [host addChildWindow:ghost ordered:desired];
   if (host.isVisible) {
     [ghost orderWindow:desired relativeTo:host.windowNumber];
@@ -3115,6 +3122,11 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
       [host addChildWindow:_ghostNSWindow ordered:ghostOrder];
       SetGhostOrderingAllowed(_ghostNSWindow, NO);
       _parentWindow = host;
+      // Ordering the ghost in shows the page to Chromium, which puts back a dialog it hid with the page (print preview
+      // left open while another page showed) inside that -orderWindow:, before the ghost has a parent for the
+      // addChildWindow: hook to raise it from. So the order chosen above can be out of date: asked again now (nothing
+      // happens when it still holds).
+      SyncGhostWindowOrder(_ghostNSWindow, host);
       id d = _ghostNSWindow.delegate;
       if ([d respondsToSelector:NSSelectorFromString(@"onWindowOrderChanged:")]) {
         ((void (*)(id, SEL, id))objc_msgSend)(d, NSSelectorFromString(@"onWindowOrderChanged:"), nil);

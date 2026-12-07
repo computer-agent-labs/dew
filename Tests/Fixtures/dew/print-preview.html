@@ -5,10 +5,13 @@
 <title>Print preview fixture</title>
 <!-- dew pages E2E: a page whose print is one big red square, so print preview's sheet shows red once its preview
      renders (Chromium's blocklist leaves chrome://print and chrome-untrusted://print to it), and none while it's still
-     "Loading preview…" or blocked. An SVG fill, which prints without "Background graphics". -->
-<style>html, body { margin: 0; font: 16px -apple-system, sans-serif; } svg { display: block; width: 100%; height: 90vh; }</style>
+     "Loading preview…" or blocked. An SVG fill, which prints without "Background graphics". Its own Print button
+     (window.print()) is left out of the print. -->
+<style>html, body { margin: 0; font: 16px -apple-system, sans-serif; } svg { display: block; width: 100%; height: 90vh; }
+  @media print { button { display: none; } }</style>
 </head>
 <body>
+<button id="print" onclick="window.print()">Print</button>
 <svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect width="100" height="100" fill="#e01010"/></svg>
 <script>window.__ready = true;</script>
 </body>
