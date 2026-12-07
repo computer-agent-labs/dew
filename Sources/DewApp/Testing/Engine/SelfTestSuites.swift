@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import CoreBluetooth
+import CoreLocation
 import DewCore
 import DewEngine
 import Security
@@ -748,6 +749,7 @@ extension SelfTestRunner {
     check("getusermedia-late-answer-loses-to-edit", edited == "\"err:NotAllowedError\"" && elsewhere == "\"ok:video\"",
           "edited here → \(edited ?? "nil"); edited in another profile → \(elsewhere ?? "nil")")
     await checkAllowOnce(t)
+    await checkLocationAsksMacOS(t)
     forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
@@ -5081,6 +5083,48 @@ extension SelfTestRunner {
             + "page \(regularPage ?? "nil"); private after leaving \(privateAfter ?? "nil"), next \(privateNext ?? "nil"), asked \(privateAsked)")
     harness.mediaHandler = nil
     harness.closeTab(p)
+  }
+
+  /// Location's Always allow while macOS hasn't decided Location for Dew: Chromium reads the site's Allow as "ask" until it
+  /// has (GeolocationPermissionContextSystem), so the site would ask at every load, and Dew asks macOS then, as Chrome's
+  /// address bar does. An Allow asks it, a Never allow doesn't. macOS's answer is the test's here, so nothing pops up; the
+  /// reload after shows what this Mac's own answer does to the site (a note).
+  func checkLocationAsksMacOS(_ t: HarnessTab) async {
+    let home = fixture("permissions.html")
+    t.handle.load(home)
+    _ = await waitLoaded(t.handle)
+    guard let site = mediaSite(t.handle) else { return check("geolocation-allow-asks-macos", false, "no site for \(home)") }
+    let macOS = DewEngineBootstrap.siteLocationStatus
+    DewEngineBootstrap.siteLocationStatusOverride = .notDetermined
+    defer { DewEngineBootstrap.siteLocationStatusOverride = nil }
+    let profile = t.handle.profile
+    engine.setContentSetting(.geolocation, origin: site, value: .default, profile: profile)
+    var prompts = 0
+    var answer: (decision: PermissionDecision, remember: Bool) = (.deny, true)
+    harness.permissionHandler = { r in
+      if r.kinds.contains(.geolocation) { prompts += 1 }
+      r.respond(answer.decision, remember: answer.remember)
+    }
+    let start = DewEngineBootstrap.siteLocationAsked
+    let refused = await eval(t.handle, "geo()")
+    let askedAfterNever = DewEngineBootstrap.siteLocationAsked - start
+    engine.setContentSetting(.geolocation, origin: site, value: .default, profile: profile)
+    answer = (.allow, true)
+    _ = await eval(t.handle, "geo()")
+    let askedAfterAllow = DewEngineBootstrap.siteLocationAsked - start
+    let kept = engine.contentSetting(.geolocation, origin: site, profile: profile)
+    let promptsBefore = prompts
+    t.handle.reload(ignoringCache: false)
+    _ = await evalWait(t.handle, "typeof geo", equals: "\"function\"", timeout: 8)
+    _ = await eval(t.handle, "geo()")
+    notes.append("location: macOS's answer for this app \(macOS.rawValue) (0 undecided); the site asked again after a reload: "
+                 + "\(prompts > promptsBefore)")
+    harness.permissionHandler = nil
+    engine.setContentSetting(.geolocation, origin: site, value: .default, profile: profile)
+    check("geolocation-allow-asks-macos", refused == "\"err:1\"" && askedAfterNever == 0 && promptsBefore == 2
+          && askedAfterAllow == 1 && kept == .allow,
+          "Never allow: \(refused ?? "nil"), macOS asked \(askedAfterNever); Always allow: kept \(kept), macOS asked "
+            + "\(askedAfterAllow); site prompts \(promptsBefore)")
   }
 
   static let mediaPermissionStateJS = """

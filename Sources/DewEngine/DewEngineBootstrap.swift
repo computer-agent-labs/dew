@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreLocation
 import DewCore
 import UserNotifications
 
@@ -30,6 +31,9 @@ public struct EngineOptions: Sendable {
   /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification centre's delegate
   /// before Chromium starts, and Dew asks macOS at launch while it hasn't been asked (`SiteNotificationsAuthorization`).
   public var systemNotifications = false
+  /// An Allow of a site's location asks macOS for Location while it hasn't decided for Dew (`SiteLocationAuthorization`).
+  /// Off for automation (E2E runs, the engine self-tests), whose Macs nobody answers: the ask is counted, not raised.
+  public var asksMacOSForLocation = true
   /// The app keeps its own passkeys (Chromium patch 0067, docs/passkeys-dew-store.md): Dew answers sites' WebAuthn as
   /// this Mac's passkey authenticator, and passkey autofill goes to its list. The app installs the store
   /// (`BrowserEngine.setPasskeyStore`); a harness that doesn't (the engine self-tests) leaves it off.
@@ -110,6 +114,7 @@ public enum DewEngineBootstrap {
     }
     CEFMediaCaptureRequest.usesFakeDevices = options.extraSwitches["use-fake-device-for-media-stream"] != nil
     SiteNotificationsAuthorization.askAtLaunchIfUndecided()
+    SiteLocationAuthorization.raisesQuestion = options.asksMacOSForLocation
     return CEFBrowserEngine(core: core)
   }
 
@@ -195,6 +200,15 @@ public enum DewEngineBootstrap {
   /// Tests: macOS's answer for this Dew as read at launch (nil without patch 0038), and whether Dew asked then.
   @MainActor public static var siteNotificationsLaunchStatus: UNAuthorizationStatus? { SiteNotificationsAuthorization.launchStatus }
   @MainActor public static var siteNotificationsAskedAtLaunch: Bool { SiteNotificationsAuthorization.askedAtLaunch }
+  /// macOS's Location answer for this Dew (CoreLocation's, or a test's `siteLocationStatusOverride`).
+  @MainActor public static var siteLocationStatus: CLAuthorizationStatus { SiteLocationAuthorization.status }
+  /// Tests: macOS's Location answer as Dew reads it; macOS's dialog isn't raised while it's set.
+  @MainActor public static var siteLocationStatusOverride: CLAuthorizationStatus? {
+    get { SiteLocationAuthorization.statusOverride }
+    set { SiteLocationAuthorization.statusOverride = newValue }
+  }
+  /// Tests: how many times Dew asked macOS for Location after a site was allowed it, this run.
+  @MainActor public static var siteLocationAsked: Int { SiteLocationAuthorization.asked }
   /// Tests: writes `line` to dew-engine.log.
   @MainActor public static func engineLogForTesting(_ line: String) { DewEngineCore.logLine(forTesting: line) }
   /// Tests: `address` as dew-engine.log writes it, in a published build's form (site only) or a development build's.

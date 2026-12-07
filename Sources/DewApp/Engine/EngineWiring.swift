@@ -171,6 +171,8 @@ enum EngineWiring {
     // Dew's own passkeys (patch 0067): the password manager installs the store (`PasswordsSystem.installPasskeyStore`);
     // the engine harness (self-tests) has none, so Chromium's own answers stay (its passkey checks).
     engineOptions.passkeyStore = !options.engineHarness
+    // macOS's Location question after a site's Allow: not raised in automation, whose Macs nobody answers.
+    engineOptions.asksMacOSForLocation = options.e2eSuite == nil && !options.engineHarness
     // Keep the external CEF message pump running right after `CefInitialize()` so account profile init (`accountContext`),
     // GPU/NetworkService bootstrap, and first-tab renderer creation overlap with AppDelegate and MainWindowController setup.
     engineOptions.deferMessagePumpStart = false

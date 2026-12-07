@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreGraphics
+import CoreLocation
 import DewCore
 import UserNotifications
 
@@ -41,10 +42,38 @@ final class CEFPermissionRequest: PermissionRequest {
     case .deny: core.respond(with: .deny, remember: remember)
     case .dismiss: core.respond(with: .dismiss, remember: remember)
     }
+    if decision == .allow, kinds.contains(.geolocation) { SiteLocationAuthorization.siteAllowed() }
   }
   func dismissUnseen() { core.dismissUnseen() }
   var onClose: (@MainActor () -> Void)? {
     didSet { core.onEngineClose = onClose.map { close in { close() } } }
+  }
+}
+
+/// macOS's Location question for Dew, asked once a site is allowed location (Always allow or Allow once) while macOS
+/// hasn't decided for this Dew. Chromium reads a site's Allow as "ask" until macOS has (GeolocationPermissionContextSystem),
+/// so without it the site asks again at every load. Chrome asks macOS then from its address bar's location icon, which
+/// Dew doesn't have. macOS's answer reaches Chromium through its own location manager; System Settings changes it later.
+@MainActor
+enum SiteLocationAuthorization {
+  /// Tests: macOS's answer instead of CoreLocation's. macOS's dialog isn't raised while it's set; `asked` still counts.
+  static var statusOverride: CLAuthorizationStatus?
+  /// Off for automation (`EngineOptions.asksMacOSForLocation`: E2E runs and the engine self-tests, whose Macs nobody
+  /// answers): the ask is counted and logged, macOS's dialog isn't raised.
+  static var raisesQuestion = true
+  /// How many times Dew asked macOS in this run.
+  static private(set) var asked = 0
+  /// Kept for the run: macOS's question goes away with the manager that asked it.
+  private static let manager = CLLocationManager()
+
+  static var status: CLAuthorizationStatus { statusOverride ?? manager.authorizationStatus }
+
+  static func siteAllowed() {
+    guard status == .notDetermined else { return }
+    asked += 1
+    DewEngineCore.logLine("location: a site was allowed and macOS hasn't decided for Dew; asking")
+    guard statusOverride == nil, raisesQuestion else { return }
+    manager.requestWhenInUseAuthorization()
   }
 }
 
