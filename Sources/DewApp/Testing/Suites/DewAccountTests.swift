@@ -1379,6 +1379,15 @@ final class DewAccountSuites: E2ESuiteProvider {
           w.contentView?.layoutSubtreeIfNeeded()
           return (E2EViewFrames.frame("account.name", in: w), email.convert(email.bounds, to: nil))
         }
+        // The clipboard: a drawn layer of the field's own (not its words' view) at its trailing edge. A long email beside
+        // the member card keeps to its room, so it shortens for the clipboard rather than growing.
+        @MainActor func clipboardShows() -> Bool {
+          let views = Set(email.subviews.compactMap { $0.layer.map(ObjectIdentifier.init) })
+          return email.layer?.sublayers?.contains { layer in
+            !views.contains(ObjectIdentifier(layer)) && !layer.isHidden && layer.contents != nil && layer.frame.maxX >= email.bounds.maxX - 0.5
+          } == true
+        }
+        ctx.expect(!clipboardShows(), "no clipboard at rest")
         let rest = frames()
         ctx.capture(w, "account-email-rest")
         email.mouseEntered(with: event)
@@ -1386,7 +1395,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let hovered = frames()
         ctx.capture(w, "account-email-hovered")
         ctx.log("name at rest \(String(describing: rest.name)), hovered \(String(describing: hovered.name)); email at rest \(rest.email), hovered \(hovered.email)")
-        ctx.expect(hovered.email.width > rest.email.width, "the clipboard shows after the email")
+        ctx.expect(clipboardShows(), "the clipboard shows after the email")
         ctx.expectEqual(hovered.name, rest.name, "the name stays where it was")
         ctx.expectEqual(hovered.email.minY, rest.email.minY, "the email's line stays")
         ctx.expectEqual(hovered.email.height, rest.email.height, "the email's field keeps its height")

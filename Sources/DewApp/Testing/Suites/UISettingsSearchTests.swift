@@ -111,15 +111,15 @@ extension UISuites {
         await still("3-jump-protected-video/\(look)")
         SettingsJump.clear()
 
-        // Enter on a row of the tab that's open (General's Theme): the row under the results is marked at once, and
-        // the search's own clearing doesn't take the mark away.
+        // Enter on a row of the tab that's open (General's Ask before quitting): the row under the results is marked at
+        // once, and the search's own clearing doesn't take the mark away.
         try await openPlain()
-        await E2EInput.type("theme", in: w)
-        try await ctx.waitUntil("Theme is listed", timeout: 3) {
-          E2EViewFrames.frame("preferences.search.result.settings.theme", in: w) != nil
+        await E2EInput.type("before quitting", in: w)
+        try await ctx.waitUntil("Ask before quitting is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.quit-protection", in: w) != nil
         }
         await E2EInput.press(.returnKey, in: w)
-        try await ctx.waitUntil("Theme is marked on General", timeout: 3) { mark() != nil }
+        try await ctx.waitUntil("Ask before quitting is marked on General", timeout: 3) { mark() != nil }
         await ctx.sleep(0.3)
         ctx.expect(mark() != nil, "the mark stays after the jump")
         ctx.expect(env.modals.shownPreferencesCategory == .general, "still General")
