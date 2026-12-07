@@ -662,7 +662,7 @@ class LintTests(unittest.TestCase):
              "Private/Config/Server.xcconfig", "Private/Helpers", "Private/Helpers/PasswordsExport/prebuilt/PasswordsExport.app",
              "Private/scripts/", "Private/scripts/lint-known.txt", "Private/scripts/unit_test_paths.py",
              "Private/scripts/check-passwords-helper.sh", "Private/scripts/dev-app-production-hosts",
-             "Private/scripts/dev-app-server.zsh", "Private/scripts/mock-dew",
+             "Private/scripts/dev-app-server.zsh", "Private/scripts/internal-docs.txt", "Private/scripts/mock-dew",
              "Private/scripts/mock-dew/billing.mjs", "Private/server", "Private/server/.env.local",
              "Private/server/convex/live.ts", "Private/private.mk", "Private/ios", "Private/gate/internal-docs.txt",
              "Private/.git"]  # whether Private/ is a checkout of its own (unit-tests-for-change.py)
@@ -687,8 +687,8 @@ class LintTests(unittest.TestCase):
         self.write("Sources/DewApp/Home.swift", "".join(f"// see {path}\n" for path in refused))
         subprocess.run(["git", "-C", self.root, "add", "Sources"], check=True)
         # A new file counts before it's added; Private/'s own files, the checker's tests and ignored files don't. The
-        # internal docs are the ones listed in the optional private file.
-        self.write("Private/gate/internal-docs.txt", "# its docs\ndocs/[\\w-]*-notes\\.md\n\\bLOG\\.md\ndocs/diary/\n")
+        # internal docs are the private repository's list.
+        self.write("Private/scripts/internal-docs.txt", "# its docs\ndocs/[\\w-]*-notes\\.md\n\\bLOG\\.md\ndocs/diary/\n")
         self.write("scripts/new.sh", "# docs/sync-notes.md, LOG.md and docs/diary/today.md say why\n")
         self.write("Private/docs/notes.md", "Private/Sources/DewApp/DewAgent/Chat/X.swift\n")
         self.write("scripts/tests/test_x.py", "# Private/Sources/DewApp/DewAgent/Chat/X.swift\n")
