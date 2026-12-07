@@ -664,7 +664,8 @@ class LintTests(unittest.TestCase):
              "Private/scripts/check-passwords-helper.sh", "Private/scripts/dev-app-production-hosts",
              "Private/scripts/dev-app-server.zsh", "Private/scripts/mock-dew",
              "Private/scripts/mock-dew/billing.mjs", "Private/server", "Private/server/.env.local",
-             "Private/server/convex/live.ts", "Private/private.mk", "Private/ios", "Private/gate/internal-docs.txt"]
+             "Private/server/convex/live.ts", "Private/private.mk", "Private/ios", "Private/gate/internal-docs.txt",
+             "Private/.git"]  # whether Private/ is a checkout of its own (unit-tests-for-change.py)
 
     def pointers(self):
         return [(rel, line, what) for rel, line, what in self.check().pointer_findings(self.root)]

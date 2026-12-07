@@ -71,8 +71,8 @@ def findings(root):
 
 
 # Rule 20: files outside Private/ point into it only at the hooks they build on (the folders project.yml adds, the
-# server settings, the optional scripts, helpers and fixtures), and never at the internal docs
-# listed in the optional private file.
+# server settings, the optional scripts, helpers and fixtures, and Private/.git, which says Private/ is a checkout of
+# its own), and never at the internal docs listed in the optional private file.
 # Everything else there is the private repository's own business: naming a file of it (a chat controller, a prompt) says
 # what is in it.
 # A hook point ends the path: the end of the line, a space, a quote or bracket, or a sentence's last dot or comma.
@@ -86,7 +86,7 @@ PRIVATE_POINTS = re.compile(r'Private/(?:' + PATH_END[3:-1] + r'|(?:'
     r'|Helpers(?:/PasswordsExport/prebuilt/PasswordsExport\.app)?'
     r'|scripts(?:/(?:lint-known\.txt|unit_test_paths\.py|check-passwords-helper\.sh|dev-app-production-hosts'
     r'|dev-app-server\.zsh|mock-dew(?:/billing\.mjs)?))?'
-    r'|gate/internal-docs\.txt|server(?:/\.env\.local|/convex/live\.ts)?|private\.mk|ios)/?' + PATH_END + ')')
+    r'|gate/internal-docs\.txt|server(?:/\.env\.local|/convex/live\.ts)?|private\.mk|\.git|ios)/?' + PATH_END + ')')
 # A path into Private/: from the root (`Private/…`) or relative (`../Private/…`), not a folder of that name elsewhere.
 PRIVATE_PATH = re.compile(r'(?:(?<![\w/.-])|(?<=\.\./))Private/[\w./+<>-]*')
 # Internal docs, listed in the optional private file: one regular expression a line ('#' starts a comment). A checkout

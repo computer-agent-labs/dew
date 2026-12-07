@@ -34,7 +34,8 @@ that opens or syncs the same profile keeps that data as it is.
   build/DerivedData-public. `make test PUBLIC=1` runs the unit tests in that build.
 - `make lint` checks that no public file names a type declared only in `Private/`.
 - `make lint` checks that public files name a `Private/` path only at a hook point (the folders the build adds, the
-  server settings, the optional scripts, helpers and fixtures), and no internal doc (rule 20).
+  server settings, the optional scripts, helpers and fixtures, and `Private/.git`, which says whether `Private/` is a
+  checkout of its own), and no internal doc (rule 20).
 
 ## What a build without a server lacks
 
