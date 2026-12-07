@@ -246,6 +246,18 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     let content = NSView(frame: window.contentLayoutRect)
     content.wantsLayer = true
     window.contentView = content
+    window.orderFrontRegardless()
+    window.displayIfNeeded()
+    // AppKit's unfiltered titlebar backdrop; where this run's AppKit draws none (a window of a test host), one like it
+    // in the titlebar view, so turning it off and back on is really exercised.
+    func titlebarView(_ view: NSView) -> NSView? {
+      NSStringFromClass(type(of: view)) == "NSTitlebarView" ? view : view.subviews.lazy.compactMap(titlebarView).first
+    }
+    let titlebar = try XCTUnwrap(window.contentView?.superview.flatMap(titlebarView), "the titlebar view")
+    if MiniWindowVideoGlass.liveBackdrops(in: window) == 0 {
+      titlebar.wantsLayer = true
+      titlebar.layer?.addSublayer(MaxGlassRecipe.makeBackdrop())
+    }
     let titlebarBackdrops = { MiniWindowVideoGlass.liveBackdrops(in: window) }
     let liveBefore = titlebarBackdrops()
     XCTAssertGreaterThan(liveBefore, 0, "AppKit's titlebar backdrop, live in the see-through window")
