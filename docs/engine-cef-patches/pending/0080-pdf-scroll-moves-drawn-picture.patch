@@ -1,0 +1,255 @@
+pdf: a scroll moves the PDF's drawn picture on the frame it lands in
+
+Chromium's PDF viewer (OOPIF) draws the PDF in a position:fixed <embed>
+over a scrolling sizer, so the compositor can scroll the page but not the
+PDF's pixels: each scroll reaches PdfViewWebPlugin in the main frame's
+geometry update (UpdateScroll -> PDFiumEngine::ScrolledToYPosition ->
+DidScroll), PaintManager only posts its paint for after that frame, and
+the frame paints the old snapshot where it was. The moved picture shows a
+frame later at best, and not at all while PDFium paints slowly, so a wheel
+flick over a heavy PDF stutters where WebKit's PDF glides (2026-12-07).
+
+PdfViewWebPlugin now keeps the scroll since its snapshot was drawn
+(DidScroll's offsets, device pixels) and Paint() draws the snapshot moved
+by it, with the background colour under it, so the drawn picture moves on
+the frame the scroll lands in and what it uncovers shows the background
+until PaintManager's next snapshot fills it in (a briefly plain edge on a
+fast flick, never stale pixels). A new snapshot (UpdateSnapshot) has every
+scroll so far and starts at zero again. Anything else that moves the
+document (zoom from the toolbar, Ctrl+wheel or a pinch, a resize, a new
+layout: rotate, two-up, presentation mode, print preview's pages, a new
+buffer) stops the slide until the next snapshot, so those draw exactly as
+before; so does a jump of a viewport or more. Selection and find
+highlights come with the snapshots as before. While Ink strokes are drawn over the
+snapshot (one being drawn, or ones the next snapshot doesn't hold yet)
+there is no slide, so they stay on their page; print preview replacing
+its document stops it too. Pinch zoom's own snapshot transform
+(total_translate_) is not reused: PaintManager owns it for the pinch and
+clears it at the pinch's end, and the slide must not survive either.
+
+In steady scrolling each frame still paints and uploads one snapshot (the
+previous one, moved), as before; a slow PDFium paint now repaints the old
+snapshot moved instead of leaving the frame alone.
+
+PaintManager::DoPaint drew the whole previous frame unmoved and then the
+scrolled part of it again, moved. The unmoved copy now leaves out the part
+the moved one covers. It also called clipRegion() with no save(), so its
+restore() did nothing and the clip stayed on the surface's canvas, for
+the moved copy (which the new exclusion would have hidden) and for the
+next paint on the same surface (one that ended with pending rects).
+
+No export, no switch, PDF renderer processes only. Upstreamable with a
+pdf_view_web_plugin_unittest case (a scroll repaints with the moved
+snapshot before the next DoPaint).
+
+--- a/pdf/paint_manager.cc
++++ b/pdf/paint_manager.cc
+@@ -311,6 +311,14 @@
+   surface_->getCanvas()->drawRect(SkRect::Make(bottom_buffer_area), paint);
+   surface_->getCanvas()->drawRect(SkRect::Make(right_buffer_area), paint);
+ 
++  // Dew: whether this paint draws the scroll below (from `previous_frame_`,
++  // moved). The part of the frame it covers needs no unmoved copy first.
++  const bool draws_scroll =
++      previous_frame_.has_value() && pending_rects.empty() &&
++      update.has_scroll &&
++      std::abs(update.scroll_delta.x()) < surface_->width() &&
++      std::abs(update.scroll_delta.y()) < surface_->height();
++
+   // Draw the parts of the frame which weren't updated from the previous one.
+   if (previous_frame_.has_value()) {
+     std::vector<SkIRect> all_draws;
+@@ -321,10 +329,18 @@
+     // been drawn into.
+     all_draws.push_back(right_buffer_area);
+     all_draws.push_back(bottom_buffer_area);
++    if (draws_scroll) {
++      all_draws.push_back(gfx::RectToSkIRect(gfx::IntersectRects(
++          update.scroll_rect + update.scroll_delta, update.scroll_rect)));
++    }
+ 
+     SkRegion draw_region;
+     draw_region.setRects(all_draws.data(), all_draws.size());
+ 
++    // Dew: save() first, so restore() takes the clip off again. Without it the
++    // clip stayed on this surface's canvas, which a paint that ends without a
++    // flush (pending rects) keeps for the next one.
++    surface_->getCanvas()->save();
+     surface_->getCanvas()->clipRegion(draw_region, SkClipOp::kDifference);
+     surface_->getCanvas()->drawImage(*previous_frame_, 0, 0);
+     surface_->getCanvas()->restore();
+--- a/pdf/pdf_view_web_plugin.cc
++++ b/pdf/pdf_view_web_plugin.cc
+@@ -8,6 +8,7 @@
+ #include <stdint.h>
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <memory>
+ #include <string>
+ #include <string_view>
+@@ -716,6 +717,28 @@
+     return;
+   }
+ 
++  // Dew: the document scrolled since `snapshot_` was drawn, so the picture
++  // moves now, on the frame the scroll lands in. What it uncovers shows the
++  // background until PaintManager's next snapshot fills it in.
++  bool slide = scroll_slide_ok_ && !scroll_slide_.IsZero() &&
++               total_translate_.IsZero() && snapshot_scale_ == 1.0f;
++#if BUILDFLAG(ENABLE_PDF_INK2)
++  // Ink's strokes drawn over the snapshot (one being drawn, or ones the next
++  // snapshot doesn't hold yet) don't move with it: no slide while there are
++  // any, so they stay on their page.
++  if (slide && ink_module_ &&
++      (ink_module_->HasInputsToDraw() ||
++       snapshot_needs_update_for_ink_input_)) {
++    slide = false;
++  }
++#endif  // BUILDFLAG(ENABLE_PDF_INK2)
++  if (slide) {
++    cc::PaintFlags flags;
++    flags.setBlendMode(SkBlendMode::kSrc);
++    flags.setColor(GetBackgroundColor());
++    canvas->drawRect(invalidate_rect, flags);
++  }
++
+   // Layer translate is independent of scaling, so apply first.
+   if (!total_translate_.IsZero()) {
+     canvas->translate(total_translate_.x(), total_translate_.y());
+@@ -730,7 +753,14 @@
+     canvas->scale(snapshot_scale_, snapshot_scale_);
+   }
+ 
+-  canvas->drawImage(snapshot_, 0, 0);
++  if (slide) {
++    canvas->save();
++    canvas->translate(scroll_slide_.x(), scroll_slide_.y());
++    canvas->drawImage(snapshot_, 0, 0);
++    canvas->restore();
++  } else {
++    canvas->drawImage(snapshot_, 0, 0);
++  }
+ 
+ #if BUILDFLAG(ENABLE_PDF_INK2)
+   if (!ink_module_) {
+@@ -1185,6 +1215,20 @@
+ void PdfViewWebPlugin::DidScroll(const gfx::Vector2d& offset) {
+   if (!image_data_.drawsNothing()) {
+     paint_manager_.ScrollRect(available_area_, offset);
++
++    // Dew: move the drawn picture with the scroll now (Paint()), rather than
++    // wait for PaintManager's next snapshot, which shows a frame later at
++    // best. A jump of a viewport or more leaves nothing of the old picture to
++    // show, so the old picture stays where it is until then, as upstream.
++    if (scroll_slide_ok_ && !offset.IsZero()) {
++      scroll_slide_ += offset;
++      if (std::abs(scroll_slide_.x()) >= plugin_rect_.width() ||
++          std::abs(scroll_slide_.y()) >= plugin_rect_.height()) {
++        StopScrollSlide();
++      } else {
++        InvalidatePluginContainer();
++      }
++    }
+   }
+ }
+ 
+@@ -2574,6 +2618,9 @@
+ 
+ void PdfViewWebPlugin::OnGeometryChanged(double old_zoom,
+                                          float old_device_scale) {
++  // Dew: the snapshot no longer matches the document's new place or zoom.
++  StopScrollSlide();
++
+   RecalculateAreas(old_zoom, old_device_scale);
+ 
+   if (accessibility_state_ == AccessibilityState::kLoaded) {
+@@ -2587,6 +2634,15 @@
+ #endif
+ }
+ 
++void PdfViewWebPlugin::StopScrollSlide() {
++  const bool was_sliding = scroll_slide_ok_ && !scroll_slide_.IsZero();
++  scroll_slide_ = gfx::Vector2d();
++  scroll_slide_ok_ = false;
++  if (was_sliding && !plugin_rect_.IsEmpty()) {
++    InvalidatePluginContainer();
++  }
++}
++
+ void PdfViewWebPlugin::RecalculateAreas(double old_zoom,
+                                         float old_device_scale) {
+   if (zoom_ != old_zoom || device_scale_ != old_device_scale) {
+@@ -2676,6 +2732,7 @@
+   CHECK_GE(data.size(), image_info.computeMinByteSize());
+   image_data_.installPixels(image_info, data.data(), image_info.minRowBytes());
+   first_paint_ = true;
++  StopScrollSlide();
+   return &image_data_;
+ }
+ 
+@@ -2697,6 +2754,11 @@
+           .set_no_cache(true)
+           .TakePaintImage();
+ 
++  // Dew: PaintManager drew this snapshot with every scroll so far, so it is
++  // where the document is: start moving it with the scrolls after it.
++  scroll_slide_ = gfx::Vector2d();
++  scroll_slide_ok_ = true;
++
+ #if BUILDFLAG(ENABLE_PDF_INK2)
+   // `paint_manager_` updates the snapshot after it has completed painting,
+   // which uses `engine_` in `DoPaint()`.  Any newly added Ink stroke will now
+@@ -2725,6 +2787,12 @@
+ 
+ void PdfViewWebPlugin::UpdateLayerTransform(float scale,
+                                             const gfx::Vector2dF& translate) {
++  // Dew: a pinch zoom moves and scales the snapshot itself; no slide with it,
++  // nor with the stale picture left when the pinch ends.
++  if (scale != 1.0f || !translate.IsZero() || snapshot_scale_ != 1.0f ||
++      !snapshot_translate_.IsZero()) {
++    StopScrollSlide();
++  }
+   snapshot_translate_ = translate;
+   snapshot_scale_ = scale;
+   UpdateScaledValues();
+@@ -3080,6 +3148,9 @@
+     DCHECK_GE(page_index, 0);
+   }
+ 
++  // Dew: the snapshot shows the document being replaced.
++  StopScrollSlide();
++
+   print_preview_page_count_ = print_preview_page_count;
+   print_preview_loaded_page_count_ = 0;
+   url_ = url;
+--- a/pdf/pdf_view_web_plugin.h
++++ b/pdf/pdf_view_web_plugin.h
+@@ -700,6 +700,9 @@
+   // engine, and updates the accessibility information.
+   void OnGeometryChanged(double old_zoom, float old_device_scale);
+ 
++  // Dew: stops moving `snapshot_` with scrolls until the next snapshot.
++  void StopScrollSlide();
++
+   // A helper of OnGeometryChanged() which updates the available area and
+   // the background parts, and notifies the PDF engine of geometry changes.
+   void RecalculateAreas(double old_zoom, float old_device_scale);
+@@ -901,6 +904,17 @@
+   // Combined translate from snapshot to device to CSS pixels.
+   gfx::Vector2dF total_translate_;
+ 
++  // Dew: how far the document has scrolled (device pixels, as DidScroll()
++  // reports it) since `snapshot_` was drawn. Paint() draws `snapshot_` moved
++  // by it, so the drawn picture moves on the frame the scroll lands in rather
++  // than one frame later, once PaintManager has drawn the new one. Only while
++  // `scroll_slide_ok_`: set by each new snapshot, cleared by anything that
++  // changes where the document sits other than a scroll (zoom, resize, a new
++  // layout, a pinch transform, a new buffer) and by a jump of a viewport or
++  // more; Paint() then draws `snapshot_` where it is, as upstream does.
++  gfx::Vector2d scroll_slide_;
++  bool scroll_slide_ok_ = false;
++
+   // The plugin rect in CSS pixels.
+   gfx::Rect css_plugin_rect_;
+ 

@@ -20,7 +20,9 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now:
+Waiting now: 0079 (below), and 0080, 0081 and 0082, a Chromium PDF scrolled with a mouse wheel as smoothly as a WebKit one (2026-12-07).
+None has an export or a switch, and the app needs none: without them Chromium PDFs scroll as before.
+`0026-COVERAGE.md` stays here, which code links to.
 
 - `0079-extension-update-checks-without-usage-data.patch` (extension update checks carry no usage data). With `--dew-strip-extension-update-data`, which `DewEngineCore.mm` passes, a Web Store
   extension's update check (`update.googleapis.com/service/update2/json`, `@updater: chromiumcrx`) keeps what the
@@ -35,8 +37,37 @@ Waiting now:
   patch ignores the switch and sends Chrome's checks, so nothing on the app side needs a fallback. Still to see:
   a real extension update end to end on an engine with 0079 (the dev engine's checks got `noupdate`; the update offer
   was seen on a stripped body sent by hand): the first engine-train build with it should see one succeed.
+- `0080-pdf-scroll-moves-drawn-picture.patch` (the PDF's picture moves on the frame the scroll lands in). The PDF
+  viewer draws the PDF in a position:fixed `<embed>` that PDFium paints on the PDF renderer's main thread, and its
+  `PaintManager` paints after the frame that brought the scroll, so the moved picture showed a frame late at best, and
+  not at all while PDFium painted. `PdfViewWebPlugin` now keeps the scroll since its snapshot (`DidScroll`) and
+  `Paint()` draws the snapshot moved by it over the background colour, so the uncovered strip shows the background until
+  the next snapshot; a new snapshot starts at zero, and zoom, a pinch, a resize, a new layout (rotate, two-up,
+  presentation mode, print preview's pages or a replaced preview document) or a jump of a viewport or more stop it
+  until the next snapshot, so those draw as upstream; while Ink strokes are drawn over the snapshot there is no slide, so
+  they stay on their page. `PaintManager::DoPaint` no longer copies the whole previous frame unmoved under the moved copy, and
+  takes its clip off again (`save()` before `clipRegion()`). Files `pdf/paint_manager.cc` and
+  `pdf/pdf_view_web_plugin.{h,cc}`; PDF renderers only.
+- `0081-pdf-plain-wheel-does-not-block.patch` (a flick over a PDF starts without waiting for it). The viewer's
+  non-passive wheel listener on the `<embed>` (for its Ctrl+wheel zoom) made the first wheel event of every flick wait for
+  the PDF renderer's main thread, about 15 ms on a heavy PDF. In a process launched with `--pdf-renderer` (read once),
+  `InputHandlerProxy::HandleMouseWheel` sends a wheel with neither Ctrl nor Cmd to the main thread without blocking, as
+  for a passive listener: presentation mode's page turns still hear it, Ctrl and Cmd wheels, trackpad pinches and pointer
+  lock block as before. Here rather than in the viewer's TypeScript: a listener is passive for every event or none, and
+  the Ctrl wheel must stay cancelable. One file, `third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc`.
+- `0082-notch-like-continuous-wheel-animates.patch` (mice that send notches as continuous events glide). Chromium takes
+  every continuous scroll event as precise pixels and never animates them; some mice and drivers (Logitech's
+  high-resolution wheels with Logi Options+) send each notch so, with no phase. Such an event now animates as a plain
+  wheel's notch when it moves a line or more (10 points). Phase-less events are one scroll gesture to cc until a 500 ms
+  gap, and an animation's next tick overwrites a precise update mixed into it, so within a gesture the mode only goes
+  from precise to animated, and a run (events under 25 ms apart) keeps its first event's mode. Wheel-smoothing utilities
+  (Mos, SmoothScroll, Mac Mouse Fix) post phase-less events 8 to 17 ms apart: a glide starting under a line stays precise,
+  one starting at a line or more is eased by cc too (later, same distance); trackpads and the Magic Mouse
+  carry a phase and are untouched, as is a wheel with Control or Command held (zoom). Every page; one file, `components/input/web_input_event_builders_mac.mm`, browser UI thread,
+  no timer.
 
-`0026-COVERAGE.md` stays here, which code links to.
+Dew's side, already on main without these patches: a PDF renderer always runs at the display's full rate (the helper's
+`DewMainFrameRate.h`), since its PDF moves only on main frames.
 
 On 2026-12-06: 0049's and 0053's updates (0049 comment only, 0053 one hunk header only) replaced their top-level
 patches, with the official 158 engine that holds them (`4C4C4418-5555-3144-A1DE-A3278867F0B0`); see `../README.md`.

@@ -20,7 +20,8 @@ inline int RendererLaunchMainFrameRate(bool has_launch_switch, bool launch_switc
   return launch_switch_full ? 1 : 0;
 }
 
-// The rate after the browser's live change to `full` (kMsgMainFrameRate): a PDF renderer stays at full rate.
+// The rate after the browser's live change to `full` (kMsgMainFrameRate): a PDF renderer stays at full rate. Defensive:
+// CEF sends no frame message to a PDF renderer today (see above), so this only matters if that ever changes.
 inline bool RendererMainFrameFullRate(bool full, bool pdf_renderer) {
   return full || pdf_renderer;
 }

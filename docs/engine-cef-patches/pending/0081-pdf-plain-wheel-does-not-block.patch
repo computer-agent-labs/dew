@@ -1,0 +1,61 @@
+blink: a plain wheel over a PDF doesn't wait for the PDF renderer's main thread
+
+Chromium's PDF viewer adds a non-passive wheel listener to the PDF's
+<embed> in the PDF content frame (gesture_detector.ts, for its own
+Ctrl+wheel zoom anchored at the pointer; it calls preventDefault() only
+for Ctrl). That makes the whole embed a blocking wheel region, so the
+first wheel event of every flick waits for the PDF renderer's main thread,
+which is also where PDFium paints: about 15 ms measured on a heavy PDF
+(2026-12-06), longer behind a slow paint, before the scroll starts
+(2026-12-07).
+
+InputHandlerProxy::HandleMouseWheel now answers DID_NOT_HANDLE_NON_BLOCKING
+for a wheel with neither Ctrl nor Cmd in a process launched with
+--pdf-renderer (read once). The event still goes to the main thread, as
+for a passive listener, so presentation mode's page turns (which only
+listen) work as now; it just can't cancel the scroll, which no listener
+there does. Ctrl and Cmd wheels, trackpad pinches (sent as Ctrl wheels)
+and pointer lock block as before.
+
+Why here and not in the viewer's TypeScript: a listener is passive or not
+for every event, and the Ctrl wheel must stay cancelable, so the viewer
+can't say "only Ctrl blocks"; the renderer's input handler is the one
+place that sees the modifiers before deciding. The resources are also
+built into the resource pak, not the framework. Gated to PDF renderer
+processes, so no page anywhere else changes; no export.
+
+--- a/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc
++++ b/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc
+@@ -298,6 +298,21 @@
+   return frame_time_delta > deadline_delta;
+ }
+ 
++// Dew: Chromium's PDF viewer puts a non-passive wheel listener on the PDF's
++// <embed> (chrome/browser/resources/pdf/gesture_detector.ts) for its own
++// Ctrl+wheel zoom; it cancels nothing else. So in a PDF renderer process a
++// wheel without Ctrl or Cmd goes to the main thread without blocking: the
++// browser gets its answer now and the scroll starts, instead of waiting for
++// that thread, which paints the PDF, at the start of every flick. Presentation
++// mode's page turns still get the event (they never cancel it).
++bool DewPdfWheelNeedNotBlock(const WebMouseWheelEvent& wheel_event) {
++  static const bool pdf_renderer =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("pdf-renderer");
++  return pdf_renderer &&
++         !(wheel_event.GetModifiers() &
++           (WebInputEvent::kControlKey | WebInputEvent::kMetaKey));
++}
++
+ }  // namespace
+ 
+ InputHandlerProxy::InputHandlerProxy(cc::InputHandler& input_handler,
+@@ -1171,7 +1186,9 @@
+   if (is_pointer_locked_ ||
+       input_handler_->HasBlockingWheelEventHandlerAt(
+           gfx::Point(position_in_widget.x(), position_in_widget.y()))) {
+-    result = DID_NOT_HANDLE;
++    result = !is_pointer_locked_ && DewPdfWheelNeedNotBlock(wheel_event)
++                 ? DID_NOT_HANDLE_NON_BLOCKING
++                 : DID_NOT_HANDLE;
+   } else {
+     cc::EventListenerProperties properties =
+         input_handler_->GetEventListenerProperties(

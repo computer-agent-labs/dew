@@ -1,0 +1,105 @@
+input: a mouse notch sent as a continuous scroll event animates like a plain wheel's
+
+On macOS Chromium takes every scroll event with
+kCGScrollWheelEventIsContinuous set as precise pixels
+(web_input_event_builders_mac.mm), and cc never animates those
+(cc::InputHandler::ShouldAnimateScroll), as is right for trackpads. Some
+mice and drivers (Logitech's high-resolution wheels with Logi Options+,
+for one) send each notch of an ordinary wheel that way, with no scroll
+phase and no momentum phase, so in Chromium those wheels jumped a notch at
+a time, about 10 to 120 points each, where a plain wheel glides
+(measured with synthetic events, 2026-12-06; 2026-12-07).
+
+Such an event is now sent as kScrollByPixel, as a plain wheel's notch,
+when it looks like a notch: at least one line's move (10 points, the
+point delta Quartz gives one line of a line-unit wheel) on either axis.
+Phase-less events are one scroll gesture to cc until a 500 ms gap
+(MouseWheelPhaseHandler), and a running animation's next tick overwrites
+a precise update mixed into it, so deciding per event lost distance
+(review, 2026-12-07): within a gesture the mode only goes from precise to
+animated, never back, and a run (events each under 25 ms after the one
+before) keeps the mode its first event chose. Utilities that smooth a
+wheel themselves (Mos, SmoothScroll, Mac Mouse Fix) post phase-less
+continuous events at the display's rate, 8 to 17 ms apart: a glide that
+starts under a line stays precise pixels, one that starts at a line or
+more is eased by cc too (it ends later, same distance). Trackpads and the
+Magic Mouse always carry a phase or a momentum phase and are untouched,
+and so is a wheel with Control or Command held (zoom), which leaves
+the rule's state alone (review, 2026-12-07).
+The same event built twice (same timestamp) gets the same answer. Browser
+UI thread only, two statics, no timer.
+
+Every page (it is the browser's event builder), no export, no switch.
+
+--- a/components/input/web_input_event_builders_mac.mm
++++ b/components/input/web_input_event_builders_mac.mm
+@@ -264,6 +264,57 @@
+   }
+ }
+ 
++// Dew: whether a continuous scroll event with no phase and no momentum phase
++// is one notch of a wheel. Some mice and their drivers (Logitech's
++// high-resolution wheels with Logi Options+, for one) send each notch so, and
++// Chromium takes every continuous event as precise pixels, which it never
++// animates (cc::InputHandler::ShouldAnimateScroll), so those wheels jumped a
++// notch at a time where a plain wheel glides. A notch moves at least one line
++// (10 points, the point delta Quartz gives one line of a line-unit wheel).
++// Phase-less events are one scroll gesture to cc until a 500 ms gap
++// (MouseWheelPhaseHandler's latching transaction), and a precise update under
++// a running animation is overwritten by the animation's next tick, so within
++// a gesture the mode only ever goes from precise to animated, never back. A
++// run (events each under 25 ms after the one before) keeps its mode: its
++// first event decides. Utilities that smooth a wheel themselves (Mos,
++// SmoothScroll, Mac Mouse Fix) send continuous phase-less events at the
++// display's rate, 8 to 17 ms apart, so a glide that starts under a line stays
++// precise pixels; one that starts at a line or more is eased by cc as well
++// (later, same distance). Trackpads and the Magic Mouse always carry a phase.
++// A wheel with Control or Command held (zoom) stays as upstream builds it and
++// leaves the state alone, so it neither turns the rule on nor, in another
++// window's gesture, back off. The state is per process, not per window: a
++// notch in one window can only ease, never cost distance, in another within
++// 500 ms. Browser UI thread only; O(1), no timer.
++bool IsNotchLikeContinuousWheel(NSEvent* event, CGEventRef cg_event) {
++  static NSTimeInterval last_timestamp = -1;
++  static bool notch_like = false;
++  if (event.modifierFlags &
++      (NSEventModifierFlagControl | NSEventModifierFlagCommand)) {
++    return false;
++  }
++  if (event.phase != NSEventPhaseNone ||
++      event.momentumPhase != NSEventPhaseNone) {
++    return false;
++  }
++  if (event.timestamp == last_timestamp) {
++    return notch_like;  // The same event built again.
++  }
++  const NSTimeInterval gap =
++      last_timestamp < 0 ? 1 : event.timestamp - last_timestamp;
++  last_timestamp = event.timestamp;
++  if (gap >= 0.025) {
++    const int64_t dx = CGEventGetIntegerValueField(
++        cg_event, kCGScrollWheelEventPointDeltaAxis2);
++    const int64_t dy = CGEventGetIntegerValueField(
++        cg_event, kCGScrollWheelEventPointDeltaAxis1);
++    const bool a_line = dx >= 10 || dx <= -10 || dy >= 10 || dy <= -10;
++    // A new gesture decides afresh; a new run in the same one only goes up.
++    notch_like = a_line || (notch_like && gap < 0.5);
++  }
++  return notch_like;
++}
++
+ }  // namespace
+ 
+ blink::WebKeyboardEvent WebKeyboardEventBuilder::Build(NSEvent* event,
+@@ -599,7 +650,10 @@
+   // from data from any other continuous device.
+ 
+   if (CGEventGetIntegerValueField(cg_event, kCGScrollWheelEventIsContinuous)) {
+-    result.delta_units = ui::ScrollGranularity::kScrollByPrecisePixel;
++    // Dew: a notch sent as a continuous event animates as a plain wheel's.
++    result.delta_units = IsNotchLikeContinuousWheel(event, cg_event)
++                             ? ui::ScrollGranularity::kScrollByPixel
++                             : ui::ScrollGranularity::kScrollByPrecisePixel;
+     result.delta_x = CGEventGetIntegerValueField(
+         cg_event, kCGScrollWheelEventPointDeltaAxis2);
+     result.delta_y = CGEventGetIntegerValueField(
