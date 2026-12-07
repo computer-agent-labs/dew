@@ -226,7 +226,8 @@ extension UISuites {
               continue
             }
             ctx.expect(ws.primaryTab?.isFreshNewPage == true && app.displayedPrimaryTab === ws.primaryTab, "\(mode) \(arm) r\(round): the New Page shows")
-            ctx.expect(CommandBarFieldRegistry.field?.tookKeyboard == true, "\(mode) \(arm) r\(round): the bar's field has the keyboard")
+            // The old arm is kept for its frames only: the keyboard is the new arm's, the one Dew runs.
+            if !old { ctx.expect(CommandBarFieldRegistry.field?.tookKeyboard == true, "\(mode) \(arm) r\(round): the bar's field has the keyboard") }
 
             let (first, still) = Self.changes(samples, since: up.timestamp)
             let card = box.cardPass ?? (false, false)
