@@ -659,12 +659,17 @@ final class AppState {
       if primaryChanged { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.bringBackReturningPeek(activated: activated)
-      // The Peek going gives the keyboard back to the page it was opened from: a side page gone to takes it, as it does
-      // without a Peek (a new main page takes it with the switch). Next turn, once the Peek's card has gone.
-      if peekClosed, let activated, self.displayedSecondaryTab?.id == activated {
-        Task { @MainActor [weak self] in
-          guard let self, self.displayedSecondaryTab?.id == activated else { return }
-          self.setKeyboardFocus(.secondary)
+      // The Peek going gives the keyboard back to the page it was opened from: the page gone to takes it, as it does
+      // without a Peek, when it's a pane's page already (a new main page takes it with the switch). Next turn, once the
+      // Peek's card has gone.
+      if peekClosed, let activated {
+        let pane: FocusArea? = self.displayedSecondaryTab?.id == activated ? .secondary
+          : !primaryChanged && self.displayedPrimaryTab?.id == activated ? .primary : nil
+        if let pane {
+          Task { @MainActor [weak self] in
+            guard let self, (pane == .secondary ? self.displayedSecondaryTab : self.displayedPrimaryTab)?.id == activated else { return }
+            self.setKeyboardFocus(pane)
+          }
         }
       }
       if primary?.dewPage == .findTheRaccoon || secondary?.dewPage == .findTheRaccoon {
@@ -767,13 +772,14 @@ final class AppState {
     guard let returning = peekReturning else { return }
     // Too late (no refresh came while it waited): it never comes back unasked, when the page shows later on.
     guard ProcessInfo.processInfo.systemUptime <= returning.until else { peekReturning = nil; return }
+    // Another page gone to first, even one this refresh shows beside it: the window moved on again.
+    guard activated == nil || activated == returning.sourceID else { peekReturning = nil; return }
     if displayedPrimaryTab?.id == returning.sourceID || displayedSecondaryTab?.id == returning.sourceID {
       peekReturning = nil
       return returning.reopen()
     }
-    let goneElsewhere = activated != nil && activated != returning.sourceID
     let pageGone = library.tab(withID: returning.sourceID).map { $0.liveState.pendingDeletion } ?? true
-    if goneElsewhere || pageGone || !rightPanel.isShowingOrOpening { peekReturning = nil }
+    if pageGone || !rightPanel.isShowingOrOpening { peekReturning = nil }
   }
 
   /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
