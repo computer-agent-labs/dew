@@ -102,7 +102,8 @@ public struct AgentErrorCard: Equatable, Sendable {
   /// asking can't go past a certificate warning (`dew mcp`'s agent tool), so Continue anyway is the person's, with no
   /// command.
   public func readout(canGoBack: Bool, noWayPast: Bool, personOnly: Bool = false, extras: Extras = Extras()) -> Readout {
-    let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast)
+    let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast,
+                                        clock: ServerClock.shared.skew())
     if isCertificate { return certificateReadout(content, noWayPast: noWayPast, personOnly: personOnly) }
     let local = extras.local
     let title = local?.title ?? content?.title ?? "Something is going on…"

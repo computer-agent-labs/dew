@@ -212,11 +212,13 @@ final class ErrorPage: NSView {
                               seed: UInt64) -> ErrorPageContent? {
     if let popup {
       return ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
-                                   noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL))
+                                   noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL),
+                                   clock: ServerClock.shared.skew())
     }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
-                                 noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
+                                 noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url),
+                                 clock: ServerClock.shared.skew())
   }
 
   /// A refused local page's card: the project it names.

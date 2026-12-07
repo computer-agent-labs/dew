@@ -10,9 +10,12 @@ public protocol DewHTTPTransport: Sendable {
 
 public struct URLSessionDewTransport: DewHTTPTransport {
   let session: URLSession
+  /// Where the server's answers tell the time (Dew's server only, `DewBackend`'s): the certificate card's clock check.
+  let clock: ServerClock?
 
-  public init(session: URLSession = URLSessionDewTransport.makeSession()) {
+  public init(session: URLSession = URLSessionDewTransport.makeSession(), clock: ServerClock? = nil) {
     self.session = session
+    self.clock = clock
   }
 
   /// Own session (not `URLSession.shared`): default cookie storage, 60 s idle timeout.
@@ -24,14 +27,18 @@ public struct URLSessionDewTransport: DewHTTPTransport {
   }
 
   public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    let sent = clock?.mark()
     let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse else { throw DewAPIError.transport("No HTTP response") }
+    if let clock, let sent { clock.record(http, sent: sent) }
     return (data, http)
   }
 
   public func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {
+    let sent = clock?.mark()
     let (bytes, response) = try await session.bytes(for: request)
     guard let http = response as? HTTPURLResponse else { throw DewAPIError.transport("No HTTP response") }
+    if let clock, let sent { clock.record(http, sent: sent) }
     let stream = AsyncThrowingStream<String, any Error> { continuation in
       let task = Task {
         do {

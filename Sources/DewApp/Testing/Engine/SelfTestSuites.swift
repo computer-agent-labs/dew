@@ -1021,9 +1021,9 @@ extension SelfTestRunner {
     check("cef-disabled-features-kept",
           !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
           "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
-    // Google-only calls: AI Mode's eligibility check (www.google.com/async/folae) and the search preconnect are off,
-    // on the list Chromium uses (the last --disable-features).
-    let googleOff = ["AimEnabled", "PreconnectToSearch"]
+    // Google-only calls: AI Mode's eligibility check (www.google.com/async/folae), the search preconnect and the network
+    // time check (clients2.google.com/time) are off, on the list Chromium uses (the last --disable-features).
+    let googleOff = ["AimEnabled", "PreconnectToSearch", "NetworkTimeServiceQuerying"]
     check("google-features-off", features.isSuperset(of: googleOff),
           "missing=\(googleOff.filter { !features.contains($0) }) disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
@@ -1036,7 +1036,16 @@ extension SelfTestRunner {
     }
     await pdfSaveToDriveChecks()
 
+    // Certificate Transparency is enforced (Chromium does that only in Google Chrome builds).
+    let enabledNames = names(DewEngineBootstrap.chromiumSwitch("enable-features") ?? "")
+    check("certificate-transparency-on", enabledNames.contains("CertificateTransparencyAskBeforeEnabling") &&
+            !features.contains("CertificateTransparencyAskBeforeEnabling"),
+          "enable-features=\(DewEngineBootstrap.chromiumSwitch("enable-features") ?? "")")
+
     let t = await openTab(fixture("chromium-ui.html"))
+    // Speech recognition isn't in pages (it sends the microphone to Google's speech service); speech synthesis stays.
+    let speech = await eval(t.handle, "[typeof webkitSpeechRecognition, typeof SpeechRecognition, typeof speechSynthesis].join(',')") ?? "nil"
+    check("speech-recognition-off", speech == "\"undefined,undefined,object\"", "speech=\(speech) disable-blink-features=\(blinkDisabled)")
     let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login, "
                          + "typeof (window.IdentityProvider && IdentityProvider.register)].join(',')") ?? "nil"
     // Without FedCM the identity member is unknown and the request ends at once; with it, the config (missing here)
@@ -5937,6 +5946,8 @@ extension SelfTestRunner {
       "credentials_enable_service": false, "credentials_enable_autosignin": false,
       "profile.password_manager_leak_detection": false, "autofill.profile_enabled": false,
       "autofill.credit_card_enabled": false, "translate.enabled": false,
+      // Off, except in a run that names its own flagged downloads (the `prompts` suite's), which keeps it on.
+      "safebrowsing.enabled": DewEngineBootstrap.chromiumSwitch("safebrowsing-manual-download-blacklist") != nil,
     ]
     let isolatedID = "dew-chromium-ui-\(UUID().uuidString.prefix(8))"
     let kinds: [(String, ProfileKind)] = [

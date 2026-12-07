@@ -61,7 +61,7 @@ public final class DewBackend {
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
-  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), tokenStore: any DewTokenStore,
+  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(clock: .shared), tokenStore: any DewTokenStore,
               defaults: UserDefaults, accountDefaults: UserDefaults? = nil, preloadedToken: String?? = nil) {
     self.config = config
     self.accountDefaults = accountDefaults ?? defaults

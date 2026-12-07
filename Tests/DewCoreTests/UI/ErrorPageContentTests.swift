@@ -109,6 +109,26 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(page(-6, canGoBack: true)).action, .goBack)
   }
 
+  /// A certificate's date error while Dew's server says the Mac's clock is off: the clock is the reason, and setting it
+  /// the fix. Any other certificate error, or a date error on a clock that's right (or not known), keeps the usual text.
+  func testACertificateDateErrorOnAWrongClockSaysTheClockIsTheReason() throws {
+    let url = URL(string: "https://www.example.com/a")!
+    for (clock, way) in [(ServerClock.Skew.ahead, "ahead"), (.behind, "behind")] {
+      for noWayPast in [false, true] {
+        let p = try XCTUnwrap(ErrorPageContent.make(code: -201, url: url, canGoBack: true, seed: 1, noWayPast: noWayPast, clock: clock))
+        XCTAssertEqual(p.text, "Your Mac's clock is \(way), so Dew can't check www.example.com's certificate: "
+                       + "set the right date and time in System Settings.")
+        XCTAssertEqual(p.title, "This connection isn't private")
+        XCTAssertEqual(p.proceed, noWayPast ? nil : .continueAnyway, "the buttons stay as they were")
+      }
+      let other = try XCTUnwrap(ErrorPageContent.make(code: -202, url: url, canGoBack: true, seed: 1, clock: clock))
+      XCTAssertEqual(other.text, "www.example.com's certificate isn't valid, so someone could be pretending to be it.",
+                     "not a date error: the clock isn't the reason")
+    }
+    let rightClock = try XCTUnwrap(ErrorPageContent.make(code: -201, url: url, canGoBack: true, seed: 1, clock: nil))
+    XCTAssertEqual(rightClock.text, "www.example.com's certificate isn't valid, so someone could be pretending to be it.")
+  }
+
   func testSSLAndCertificates() throws {
     let ssl = try XCTUnwrap(page(-107))
     XCTAssertEqual(ssl.title, "This connection is not secure.")

@@ -338,7 +338,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, certdate, certdatedark, certdateclock, certdateclockdark, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, downloadsstates, downloadsstatesdark, downloadshover, downloadshoverdark, downloadsempty, downloadsemptydark, flaggeddownload, flaggeddownloaddark, quitdownloads, extensions, extensionsdark, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupsigmaos, setupprofiles, setupblocker,
@@ -655,6 +655,15 @@ enum UIScenarios {
         UIScenarios.holdDrag(app: app, window: window, in: ws)
       case .error:
         if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-105")!, switchToTab: true) {
+          app.runtime.ensureBrowser(for: t)
+        }
+      case .certdate, .certdatedark, .certdateclock, .certdateclockdark:
+        // A certificate's date error (ERR_CERT_DATE_INVALID); `…clock`: Dew's server says the Mac's clock is 3 days ahead.
+        app.preferences.colorScheme = self == .certdatedark || self == .certdateclockdark ? .dark : .light
+        app.updatePalette()
+        let clockOff = self == .certdateclock || self == .certdateclockdark
+        ServerClock.shared.setReadingForTesting(serverOffset: clockOff ? -3 * 86_400 : nil)
+        if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-201")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
         }
       case .popup, .popupdark:
@@ -2751,6 +2760,10 @@ enum UIScenarios {
         app.cards.dismissAllInWindow()
       case .popupdark:
         app.cards.dismissAllInWindow()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .certdate, .certdatedark, .certdateclock, .certdateclockdark:
+        ServerClock.shared.setReadingForTesting(serverOffset: nil)
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:

@@ -63,6 +63,8 @@ public struct ErrorPageContent: Equatable, Sendable {
     public static let badSSLClientAuthCert = -117
     public static let connectionTimedOut = -118
     public static let certErrors = -299 ... -200
+    /// ERR_CERT_DATE_INVALID: the certificate has expired or isn't valid yet, by the Mac's clock.
+    public static let certDateInvalid = -201
     public static let invalidURL = -300
     public static let disallowedURLScheme = -301
     public static let unknownURLScheme = -302
@@ -81,8 +83,10 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// A certificate error is the warning (Chrome's committed interstitial): Go back (Edit Link with
   /// nowhere to go) and Continue anyway. `noWayPast`: a host that only allows secure connections (HSTS,
   /// `CertificateErrorRequest.canProceed` false, `TabRuntime.certificateErrorHasNoWayPast`): no Continue anyway, and the
-  /// line saying why.
-  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false) -> ErrorPageContent? {
+  /// line saying why. `clock`: which way the Mac's clock is off (`ServerClock.skew()`); a certificate's date error then
+  /// says the clock is the cause.
+  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false,
+                          clock: ServerClock.Skew? = nil) -> ErrorPageContent? {
     guard code != NetError.aborted else { return nil }
     var random = SeededRandom(seed: seed)
     let confused = confusedIcons[random.index(confusedIcons.count)]
@@ -129,7 +133,9 @@ public struct ErrorPageContent: Equatable, Sendable {
                    text: "We can't connect safely to \(site) due to something called an \"SSL error\".", action: .reload)
     case NetError.certErrors:
       return .init(icon: "✋", title: "This connection isn't private",
-                   text: certificateDescription(host: url?.host(), noWayPast: noWayPast), action: canGoBack ? .backToSafety : .editURL,
+                   text: certificateDescription(host: url?.host(), noWayPast: noWayPast,
+                                                clock: code == NetError.certDateInvalid ? clock : nil),
+                   action: canGoBack ? .backToSafety : .editURL,
                    proceed: noWayPast ? nil : .continueAnyway)
     case NetError.badSSLClientAuthCert, NetError.sslClientAuthCertNeeded:
       return .init(icon: "🌸", title: "Oopsy Daisy",
@@ -149,9 +155,15 @@ public struct ErrorPageContent: Equatable, Sendable {
   }
 
   /// A certificate warning's text. `noWayPast` (a host that only allows secure connections, HSTS): the short reason
-  /// there's no way past it instead.
-  public static func certificateDescription(host: String?, noWayPast: Bool = false) -> String {
+  /// there's no way past it instead. `clock` (a date error while the Mac's clock is off): the clock is the reason, and
+  /// setting it the fix.
+  public static func certificateDescription(host: String?, noWayPast: Bool = false, clock: ServerClock.Skew? = nil) -> String {
     let named = host.flatMap { $0.isEmpty ? nil : $0 }
+    if let clock {
+      let way = clock == .ahead ? "ahead" : "behind"
+      return "Your Mac's clock is \(way), so Dew can't check \(named.map { "\($0)'s" } ?? "this site's") certificate: "
+        + "set the right date and time in System Settings."
+    }
     if noWayPast {
       return "\(named ?? "This site") only allows secure connections, and its certificate isn't valid, so Dew can't open it."
     }

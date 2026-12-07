@@ -263,6 +263,11 @@ namespace {
 // self-test `cef-disabled-features-kept` checks that each of its entries is still on the final list.
 std::string g_cef_own_disabled_features;
 
+// Safe Browsing stays on only in a run that names its own flagged downloads (`--safebrowsing-manual-download-blacklist`,
+// the `prompts` self-test's; a Release build never passes it on): set in OnBeforeCommandLineProcessing, read by
+// ApplyChromiumUIOff.
+bool g_keepSafeBrowsing = false;
+
 CefScopedLibraryLoader* g_library_loader = nullptr;
 bool g_library_loaded = false;
 
@@ -566,6 +571,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and Chromium's picture-in-picture rules for choosers stay on. The one feature covers both checks
     // (file_select_helper.cc and file_system_chooser.cc), and the cancel when a window shrinks under that size while
     // the chooser is open.
+    // NetworkTimeServiceQuerying: Chromium's clock check, which asks http://clients2.google.com/time/1/current at every
+    // launch and then at random. Dew's certificate card has its own clock check, against Dew's server
+    // (`ServerClock`).
     // AutofillAiWalletPrivatePasses: skips Chromium's synchronous LocalAuthentication XPC check on every new tab
     // (Dew manages autofill and passwords itself). OptimizationHints, OptimizationGuideModelDownloading,
     // SegmentationPlatform, AutofillServerCommunication: unused Google ML/autofill services Dew never hosts.
@@ -584,7 +592,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
                            "ReadAnythingReadAloud,Compose,TabOrganization,TabGroupsSaveV2,"
                            "TabGroupSyncServiceDesktopMigration,PlusAddressesEnabled,"
                            "AutofillPredictionImprovements,SegmentationPlatformUkmEngine,"
-                           "OptimizationGuideOnDeviceModel,PdfSaveToDrive";
+                           "OptimizationGuideOnDeviceModel,PdfSaveToDrive,NetworkTimeServiceQuerying";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
@@ -672,8 +680,11 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
     // FedCM's page side follows the same rule (dew::FedCmDisabledBlinkFeatures): without patch 0055 there's no
     // IdentityCredential or navigator.credentials.get({identity}), so sites see no FedCM.
+    // Speech recognition (`webkitSpeechRecognition`, `SpeechRecognition`) isn't in pages: Chromium sends what the
+    // microphone hears to Google's speech service. Speech synthesis (`speechSynthesis`, the Mac's voices) stays.
     std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement," +
-                                dew::FedCmDisabledBlinkFeatures(fedcmInEmbedder);
+                                dew::FedCmDisabledBlinkFeatures(fedcmInEmbedder) +
+                                ",ScriptedSpeechRecognition,UnprefixedSpeechRecognition";
     std::string blinkEnabled;  // none of Dew's own; tests may add some (extraSwitches)
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
     // ExtensionServiceWorkerVoter, off by default in 154 and 156). Without it Chromium's process priority policy leaves an
@@ -1047,6 +1058,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
         !listed(enabled, "UseSCContentSharingPicker") && !listed(cefEnabled, "UseSCContentSharingPicker")) {
       enabled += std::string(enabled.empty() ? "" : ",") + "UseSCContentSharingPicker";
     }
+    // Certificate Transparency is enforced, as in Chrome: a publicly trusted certificate must be logged. Chromium turns
+    // the check on only in Google Chrome builds; the log list comes with the engine and the component updater keeps it
+    // current (Chromium stops enforcing on its own if the list gets old).
+    if (!isDisabled("CertificateTransparencyAskBeforeEnabling") && !listed(enabled, "CertificateTransparencyAskBeforeEnabling") &&
+        !listed(cefEnabled, "CertificateTransparencyAskBeforeEnabling")) {
+      enabled += std::string(enabled.empty() ? "" : ",") + "CertificateTransparencyAskBeforeEnabling";
+    }
+    g_keepSafeBrowsing = command_line->HasSwitch("safebrowsing-manual-download-blacklist");
     // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
     // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
     // 158 adds AperitifHelpers, whose helper apps Dew doesn't build, so no child process starts). Chromium keeps a
@@ -2137,6 +2156,10 @@ static const char* const kChromiumUIOffPrefs[] = {
     "autofill.profile_enabled",              // addresses and the dropdown of earlier entries under text fields
     "autofill.credit_card_enabled",          // cards: the dropdown, "Save card?" and its other payment bubbles
     "translate.enabled",                     // "Translate this page?"
+    // Safe Browsing: without a Google API key nothing comes back (list updates and download checks are refused), while
+    // each download check still sent Google the file's address, referrer chain and name. On only in a run that names its
+    // own flagged downloads (`g_keepSafeBrowsing`).
+    "safebrowsing.enabled",
 };
 
 static NSArray<NSString*>* ChromiumUIOffPrefNames() {
@@ -2185,7 +2208,7 @@ static void ApplyChromiumUIOff(CefRefPtr<CefRequestContext> context) {
     }
   };
   for (const char* name : kChromiumUIOffPrefs) {
-    set(name, false);
+    set(name, dew::g_keepSafeBrowsing && strcmp(name, "safebrowsing.enabled") == 0);
   }
 }
 

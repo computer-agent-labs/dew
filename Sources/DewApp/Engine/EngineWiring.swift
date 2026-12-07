@@ -74,7 +74,12 @@ enum EngineWiring {
         switches["use-fake-device-for-media-stream"] = .some(nil)
       }
       // Safe Browsing calls the `prompts` suite's flagged download dangerous, as if Google's server had (no network).
-      switches["safebrowsing-manual-download-blacklist"] = .some(FixtureServer.flaggedDownloadSHA256)
+      // Only for runs with that suite: the switch also keeps Safe Browsing on, which Dew otherwise turns off in every
+      // profile (`DewEngineCore.mm`, kChromiumUIOffPrefs).
+      if case let .some(.some(suite)) = options.passthroughSwitches["engine-selftest"],
+         suite == "all" || suite.split(separator: ",").contains("prompts") {
+        switches["safebrowsing-manual-download-blacklist"] = .some(FixtureServer.flaggedDownloadSHA256)
+      }
     }
     // Chromium's own DNS client sends its queries straight to the network's DNS server. When that server is on the local
     // network (a home router, often by its IPv6 address), macOS counts every query as local-network access and shows
