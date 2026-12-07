@@ -285,7 +285,9 @@ extension UISuites {
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("the main page gone to: the Peek over the side page closed", timeout: 3) { peek() == nil && app.cards.top == nil }
       await ctx.sleep(0.5)
-      ctx.expect(app.focusedTab?.id.uuidString == page, "the main page gone to has the keyboard",
+      let mainHasKeys = app.focusedTab?.id.uuidString == page
+        && app.browserHandle(containing: w.firstResponder ?? w).map { $0 === d.e2eBrowser(tabID: page) } == true
+      ctx.expect(mainHasKeys, "the main page gone to has the keyboard",
                  "focused \(app.focusedTab?.id.uuidString ?? "none"), main \(page), on \(String(describing: app.currentWorkspace?.liveState.focusedOn))")
       await E2EInput.click(at: try await ctx.windowPoint(for: "#next", handle: anyPage), in: w, modifiers: [.command, .option])
       try await ctx.waitUntil("a Peek over the side page again", timeout: 6) { peek() != nil }
