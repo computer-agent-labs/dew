@@ -318,6 +318,20 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 9d. A floating Lazy Search bar's field (the quick search, incognito's ⌘T): a page's number (⌘1…⌘9 in Classic) goes
+    // to that page and the bar goes, as from a page's field. The field types no ⌘ or ⌃ digit, and no menu item has them.
+    // Not ⌥⌘N's bar over another app, nor in a mini-window. Held, it acts once.
+    if case .textField(true, _) = snapshot.responder, env.floatingLazySearchShown, env.modals.modal?.isQuickSearch != true,
+       snapshot.miniWindowTabID == nil, !flags.isDisjoint(with: [.command, .control]),
+       let place = (0..<9).first(where: { isShortcut(event, keys: keys, of: .goToPage($0)) }) {
+      if !event.isARepeat {
+        // An action, not a cancel: a bar opened from a mini-window leaves the keyboard in the browser window.
+        env.modals.dismiss()
+        env.run(.goToPage(place), keyboardShortcut: true, eventCharacters: event.characters)
+      }
+      return consumed(event)
+    }
+
     // 9. Lazy Search field: only ⌥A (voice) and Space on an empty field (closes it) are shortcuts.
     var overrideMapping: ShortcutMappingState?
     if case .textField(true, let isEmpty) = snapshot.responder {
@@ -470,6 +484,20 @@ public final class KeyEventPipeline {
     secondPassMatch(event, snapshot: snapshot)?.id
   }
 
+  /// A number command (Go to workspace N, Go to page N) on ⌃ + a digit (⇧ too): the key types nothing in a field and is
+  /// none of its editing keys (macOS gives ⌃2 a control character), so a page's field passes it on to Dew as it does ⌘
+  /// keys: Classic's workspace numbers (⌃1…⌃9). Other commands someone put on a ⌃ digit stay the field's.
+  private static func isControlDigit(_ shortcut: Shortcut, flags: ShortcutModifiers, of id: CommandID) -> Bool {
+    flags.subtracting(.shift) == .control && ("0"..."9").contains(shortcut.key.character) && numberCommands.contains(id)
+  }
+
+  private static let numberCommands = Set((0..<9).map(CommandID.goToWorkspace) + (0..<9).map(CommandID.goToPage))
+
+  /// A number-row key, by what it prints or the digit it is (AZERTY's & key is 1).
+  private static func isDigitKey(_ keys: ShortcutKeyCharacters) -> Bool {
+    keys.digit != nil || keys.label.map { ("0"..."9").contains($0) } == true
+  }
+
   private func secondPassMatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> (id: CommandID, shortcut: Shortcut)? {
     // 英数 / かな a page passed on are still not Space, as before the page (`keyDownDispatch`).
     if event.switchesInputSource { return nil }
@@ -481,11 +509,12 @@ public final class KeyEventPipeline {
     let flags = env.overrideFlag == .function || keyboard.overrideMode
       ? event.relevantModifiers.subtracting(env.overrideFlag)
       : event.relevantModifiers
-    // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut may run after the page (the field rule
-    // below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for a key typed
-    // with ⇧). So no shortcut does, and the walk over every shortcut is skipped: it ran for each key typed into a page,
-    // before the page had it and again after.
-    if usesKeyFastPaths, snapshot.editableFocused, !keyboard.overrideMode, !flags.contains(.command) { return nil }
+    // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut or a number on ⌃ + a digit may run after the
+    // page (the field rule below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for
+    // a key typed with ⇧), a ⌃ digit only a ⌃ key on the number row. So no shortcut does, and the walk over every
+    // shortcut is skipped: it ran for each key typed into a page, before the page had it and again after.
+    if usesKeyFastPaths, snapshot.editableFocused, !keyboard.overrideMode, !flags.contains(.command),
+       !(flags.subtracting(.shift) == .control && Self.isDigitKey(shortcutCharacters(event))) { return nil }
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
@@ -504,12 +533,13 @@ public final class KeyEventPipeline {
                 || (!snapshot.editableFocused && env.commandZMayUndo(snapshot)) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
-        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode. Dew's
-        // own rule, also under "Always the website": Chrome offers that key-down to the browser too, but has no Mac
-        // shortcut on a letter or an ⌥ letter for it to run. Checked before the layer-behind test: it is the cheap one,
-        // and for every key typed into a page's field it ends the pair.
+        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts and ⌃ digits
+        // (`isControlDigit`), or override mode. Dew's own rule, also under "Always the website": Chrome offers that
+        // key-down to the browser too, but has no Mac shortcut on a letter or an ⌥ letter for it to run. Checked before
+        // the layer-behind test: it is the cheap one, and for every key typed into a page's field it ends the pair.
         guard !shortcut.isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { continue }
-        guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
+        guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode
+                || Self.isControlDigit(shortcut, flags: shortcutFlags, of: pair.id) else { continue }
         // The one rule for what runs after the page; `ShortcutStore.isOffOverPages` reads it too, so a key that never runs
         // over a page shows as off.
         guard shortcut.runsAfterPage(everyKey: everyKey, commandLayerBehind: env.isLayerBehind(pair.id)) else { continue }

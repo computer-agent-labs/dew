@@ -87,6 +87,30 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertNil(pipeline.secondPassCommand(down("l"), snapshot: typingInPage))
     XCTAssertNil(pipeline.secondPassCommand(event(.keyDown, keyCode: 47, characters: ">", flags: .shift), snapshot: typingInPage))
     XCTAssertEqual(pipeline.secondPassCommand(down("l", .command), snapshot: typingInPage), .editActivePageLink)
+    // ⌃ + a digit types nothing (macOS gives ⌃2 a control character): Classic's workspace numbers run from a field, as ⌘
+    // keys do, with or without the fast path. Not a ⌃ letter (Modern's ⌃W), a field's own key, nor another command on
+    // a ⌃ digit.
+    env.setMappingMode(.classic)
+    for (character, typed) in [("1", "1"), ("2", "\u{0}"), ("3", "\u{1B}")] as [(Character, String)] {
+      time += 0.05
+      let ns = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: time, windowNumber: 0, context: nil,
+                                characters: typed, charactersIgnoringModifiers: String(character), isARepeat: false,
+                                keyCode: USKeyLayout.keyCode(for: character)!)!
+      let index = Int(String(character))! - 1
+      pipeline.usesKeyFastPaths = false
+      XCTAssertEqual(pipeline.secondPassCommand(KeyEvent(ns), snapshot: typingInPage), .goToWorkspace(index), "⌃\(character), walked")
+      pipeline.usesKeyFastPaths = true
+      XCTAssertEqual(pipeline.secondPassCommand(KeyEvent(ns), snapshot: typingInPage), .goToWorkspace(index), "⌃\(character)")
+    }
+    // Only the number commands: another command someone put on ⌃ + a digit stays the field's.
+    env.shortcuts.update(Shortcut("0", .control), replacing: nil, for: .reloadPage)
+    XCTAssertEqual(pipeline.secondPassCommand(down("0", .control), snapshot: page), .reloadPage, "a page passed on ⌃0")
+    XCTAssertNil(pipeline.secondPassCommand(down("0", .control), snapshot: typingInPage), "⌃0 Reload stays the field's")
+    env.shortcuts.resetAll()
+    env.setMappingMode(.modern)
+    env.settings.settings.shortcutPreference = .preferWebsite
+    XCTAssertEqual(pipeline.secondPassCommand(controlKey("w"), snapshot: page), .createPrivateWorkspace, "a page passed on ⌃W")
+    XCTAssertNil(pipeline.secondPassCommand(controlKey("w"), snapshot: typingInPage), "⌃W stays the field's")
     env.keyboard.overrideMode = true
     for character: Character in ["l", "d", "t", "/", " "] {
       let key = down(character)
@@ -1948,6 +1972,35 @@ final class KeyEventPipelineTests: XCTestCase {
       env.modals.dismiss()
       context.focusedArea = .primary
     }
+  }
+
+  /// A floating Lazy Search bar (the quick search, incognito's ⌘T) with its field typing: a page's number goes to that
+  /// page and the bar goes, as from a page's field (the New Page's own search runs them as its page's, above). A digit
+  /// without ⌘ is typed.
+  func testAPagesNumberOverAFloatingBarGoesToThePageAndTheBarGoes() {
+    env.setMappingMode(.classic)
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    let pages = context.visiblePageIDs(inWorkspace: context.currentWorkspaceID!, side: false)
+    XCTAssertGreaterThan(pages.count, 2)
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    XCTAssertTrue(env.floatingLazySearchShown)
+    XCTAssertEqual(press("3", .command, field).down, .consume)
+    XCTAssertNil(env.modals.modal, "the bar goes")
+    XCTAssertEqual(context.primaryTabID, pages[2], "⌘3: the third page")
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    XCTAssertEqual(press("3", [], field).down, .passThrough, "3 is typed")
+    XCTAssertNotNil(env.modals.modal)
+    // Opened from a mini-window: going to a page is an action, not a cancel, so the keyboard stays in the browser window.
+    let mini = UUID()
+    env.modals.dismiss()
+    context.miniWindowTabID = mini
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    context.clearLog()
+    XCTAssertEqual(press("2", .command, field).down, .consume)
+    XCTAssertEqual(context.primaryTabID, pages[1], "⌘2: the second page")
+    XCTAssertFalse(context.log.contains("returnToMiniWindow(\(mini))"), "the mini-window doesn't take the keyboard back")
+    context.miniWindowTabID = nil
+    env.modals.dismiss()
   }
 
   /// Split screen: the New Page's own search in main, the keyboard in the Side Page's page. Esc and Dew's keys there are

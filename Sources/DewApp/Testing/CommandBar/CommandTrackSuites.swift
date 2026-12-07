@@ -3348,6 +3348,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       Self.keyboardTests(s)
+      Self.numberShortcutTests(s)
       Self.keyboardLayoutTests(s)
       Self.inlineMenuTests(s)
       Self.commandBarFieldTests(s)
