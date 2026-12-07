@@ -137,11 +137,13 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     }
     let video = open("https://video.test/"), other = open("https://other.test/")
     let mock = { (tab: BrowserTab) in runtime.browser(for: tab) as! MockBrowserHandle }
-    var told = 0
+    final class Count: @unchecked Sendable { var value = 0 }
+    let count = Count()
     let token = NotificationCenter.default.addObserver(forName: TabRuntime.shownVideoDidChange, object: runtime, queue: nil) { _ in
-      told += 1
+      count.value += 1   // posted on the main thread, synchronously
     }
     defer { NotificationCenter.default.removeObserver(token) }
+    var told: Int { count.value }
 
     runtime.setVisibleTabs([video])
     XCTAssertEqual(told, 0, "nothing plays")
