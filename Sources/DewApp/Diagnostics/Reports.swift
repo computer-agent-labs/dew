@@ -738,10 +738,20 @@ final class ReportSheet: NSView {
     override var isFlipped: Bool { true }
     override var clipsToBounds: Bool { get { false } set {} }
 
-    private var legacy: Bool { NSScroller.preferredScrollerStyle == .legacy }
+    /// E2E: always-shown scrollers without a mouse (the system's setting is the whole Mac's); read when a sheet opens.
+    static var forcedLegacy: Bool?
+    private var legacy: Bool { Self.forcedLegacy ?? (NSScroller.preferredScrollerStyle == .legacy) }
+
+    /// The rows' width in `width`: an always-shown scroller takes its own width at the right, so the rows end before it
+    /// (laid out at the whole width, their right ends went under it: "See everyth").
+    private func rowsWidth(_ width: CGFloat) -> CGFloat {
+      guard legacy else { return width }
+      return max(0, width - NSScroller.scrollerWidth(for: scroll.verticalScroller?.controlSize ?? .regular, scrollerStyle: .legacy))
+    }
 
     private func updateScrollers() {
       // Always-shown scrollers (a mouse) stay, so they can be dragged; overlay ones are replaced by the thumb.
+      scroll.scrollerStyle = legacy ? .legacy : .overlay
       scroll.hasVerticalScroller = legacy
     }
 
@@ -757,20 +767,21 @@ final class ReportSheet: NSView {
       needsLayout = true
     }
 
-    func rowsHeight(width: CGFloat) -> CGFloat { stack.height(for: width) }
+    func rowsHeight(width: CGFloat) -> CGFloat { stack.height(for: rowsWidth(width)) }
 
     override func layout() {
       super.layout()
       scroll.frame = bounds
-      let h = stack.height(for: bounds.width)
-      stack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
-      rowsFrame.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+      let width = rowsWidth(bounds.width)
+      let h = stack.height(for: width)
+      stack.frame = CGRect(x: 0, y: 0, width: width, height: max(h, bounds.height))
+      rowsFrame.frame = CGRect(x: 0, y: 0, width: width, height: h)
       updateEdges()
     }
 
     private func updateEdges() {
       let clip = scroll.contentView.bounds
-      let rows = stack.height(for: bounds.width)
+      let rows = stack.height(for: rowsWidth(bounds.width))
       let above = clip.minY > 1
       let below = rows > clip.maxY + 1
       CATransaction.begin()
@@ -1414,33 +1425,36 @@ final class Reports: NSView {
       content.message = label
     }
     let env = self.env
+    // Report a problem is the card's one filled action; Suggest an idea the neutral key beside it (no esc cap: Esc closes
+    // the card, it doesn't suggest an idea). Design rule K3: side by side, one width, trailing.
+    let idea = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Suggest an idea", role: .cancelAction, testID: "reports.suggestIdea",
+                                                                          shortcutEnabled: false) {
+      env.modals.present(.report(ReportRequest(kind: .idea)))
+    })
+    idea.showsKeys = false
     content.buttons = [
-      PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Report a problem", role: .secondaryAction, shortcutEnabled: false) {
+      idea,
+      PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Report a problem", role: .mainAction, testID: "reports.reportProblem",
+                                                                 shortcutEnabled: false) {
         env.modals.present(.report(ReportRequest(kind: .problem)))
       }),
-      PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Suggest an idea", role: .secondaryAction, shortcutEnabled: false) {
-        env.modals.present(.report(ReportRequest(kind: .idea)))
-      }),
     ]
-    let done = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
-    // A plain `ActionButtonStyle(.cancelAction)` button, not `ModalActionButtonView`: no "esc" after its title.
-    done.showsKeys = false
-    content.trailing = done
     let dialog = WideDialog(app: app, title: "Your reports", iconSpec: .symbol("tray.full.fill"),
                                 text: "What you've sent, and what the Dew team says. Open one to read it or answer.",
                                 content: content, identifier: "reports.list")
+    // The card closes with its ✕ (and Esc, and a click outside): no Done beside its two actions.
+    dialog.onClose(identifier: "reports.close") { env.modals.dismiss() }
     content.escape = { env.modals.dismiss() }
     return dialog
   }
 
-  /// The list's content: a message or the rows (14 pt apart), then the buttons (Report a problem, Suggest an idea; Done at
-  /// the right, Esc).
+  /// The list's content: a message or the rows (14 pt apart), then the buttons (Report a problem, Suggest an idea). Esc
+  /// closes it, as its ✕ does.
   final class ListContent: NSView, DialogContent {
     var message: WrappingLabel? { didSet { if let message { addSubview(message) } } }
     var list: CappedScroll? { didSet { if let list { addSubview(list) } } }
     var buttons: [PromptCard.ActionButton] = [] { didSet { buttons.forEach(addSubview) } }
-    var trailing: PromptCard.ActionButton? { didSet { if let trailing { addSubview(trailing) } } }
-    /// Esc: Done (`.keyboardShortcut(.cancelAction)`).
+    /// Esc: the card's ✕.
     var escape: (() -> Void)?
     private var monitor: Any?
     override var isFlipped: Bool { true }
@@ -1477,17 +1491,12 @@ final class Reports: NSView {
         y += h
       }
       y += 14
-      // The modals' row (`ModalButtonRow`) for the two report buttons, against the right; Done stays beside them,
-      // `cancelGap` before, not on the left edge as other rows of two actions put Cancel (decided 2026-12-06: it reads as
-      // part of this sheet's row).
-      let doneRoom = trailing.map { $0.naturalWidth + ModalButtonRow.cancelGap } ?? 0
-      if let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: buttons.map(\.role), x: doneRoom,
-                                            inner: width - doneRoom, y: y, height: PromptCard.ActionButton.height) {
+      // The modals' row (`ModalButtonRow`), by role, each as wide as the widest (at least 128 pt in a card,
+      // design rule K3).
+      let one = max(128, buttons.map(\.naturalWidth).max() ?? 0)
+      if let frames = ModalButtonRow.frames(widths: buttons.map { _ in one }, roles: buttons.map(\.role), x: 0, inner: width,
+                                                              y: y, height: PromptCard.ActionButton.height) {
         for (button, frame) in zip(buttons, frames) { button.frame = frame }
-        if let trailing, let first = frames.min(by: { $0.minX < $1.minX }) {
-          let w = trailing.naturalWidth
-          trailing.frame = CGRect(x: first.minX - ModalButtonRow.cancelGap - w, y: y, width: w, height: PromptCard.ActionButton.height)
-        }
         return
       }
       var x: CGFloat = 0
@@ -1495,10 +1504,6 @@ final class Reports: NSView {
         let w = button.naturalWidth
         button.frame = CGRect(x: x, y: y, width: w, height: PromptCard.ActionButton.height)
         x += w + 8
-      }
-      if let trailing {
-        let w = trailing.naturalWidth
-        trailing.frame = CGRect(x: width - w, y: y, width: w, height: PromptCard.ActionButton.height)
       }
     }
   }
@@ -1691,6 +1696,11 @@ final class ReportThread: NSView {
                             iconSpec: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                             content: content, identifier: "report.thread")
     dialog.handsIdentifier = true
+    // A way back to the list above the title, and the card's ✕ on its line (Esc and a click outside close it too).
+    let backLink = LinkButton("Your reports", identifier: "report.thread.back", symbol: "chevron.left", neutral: true) { [weak self] in self?.goBack() }
+    ViewAnchors.tag(backLink, "report.thread.back")
+    dialog.backLink = backLink
+    dialog.onClose(identifier: "report.thread.close") { [weak self] in self?.done() }
     addSubview(dialog)
     content.build(report: report, messages: thread?.messages ?? [], error: error, sending: sending)
     content.field.stringValue = reply
@@ -1810,10 +1820,11 @@ final class ReportThread: NSView {
     weak var owner: ReportThread?
     private var parts: [NSView] = []
     let field = NSTextField()
-    private var sendButton: PromptCard.ActionButton?
+    private var sendButton: BasicButton?
+    private var sendTip: ToolTip?
     private var clipTip: ToolTip?
-    private var backButton: PromptCard.ActionButton?
-    private var doneButton: PromptCard.ActionButton?
+    /// "Sending…" under the box while an answer goes (how far its pictures and recordings have got is the strip's bar).
+    private let sendingLine = reportLabel("Sending…", size: 12, color: Settings.secondaryText)
     private var scroll: CappedScroll?
     private var monitor: Any?
 
@@ -1826,7 +1837,8 @@ final class ReportThread: NSView {
       field.usesSingleLineMode = false
       field.cell?.wraps = true
       field.cell?.isScrollable = false
-      field.maximumNumberOfLines = 4
+      // As many lines as it has: the box grows to `Answer.maxLines`, then the field scrolls while it's edited.
+      field.maximumNumberOfLines = 0
       field.delegate = self
       AccessibilityFixes.setIdentifier("report.thread.reply", on: field)
       ViewAnchors.tag(field, "report.thread.reply")
@@ -1848,6 +1860,11 @@ final class ReportThread: NSView {
           self.owner?.done()
           return nil
         }
+        // ⌘↩ in the answer field sends, as ↩ does.
+        if event.matches(keyCapTokens: ["command", "return"]), self.field.currentEditor() != nil {
+          self.owner?.sendReply()
+          return nil
+        }
         // ⌘V in the answer field with pictures or files on the clipboard adds them (words paste as words).
         if event.matches(keyCapTokens: ["command", "v"]), self.field.currentEditor() != nil, let owner = self.owner,
            ReportMediaDraft.accepts(.general) {
@@ -1867,19 +1884,27 @@ final class ReportThread: NSView {
       let media = owner?.media
       let nothing = trimmed.isEmpty && (media?.items.isEmpty ?? true)
       let off = sending || nothing || (media?.preparing ?? 0) > 0 || DewReportLimits.length(trimmed) > DewReportLimits.reply
-      sendButton?.alphaValue = off ? 0.5 : 1
-      sendButton?.isEnabled = !off
+      guard let sendButton, let owner else { return }
+      // Dew Agent's send: the accent when there's something to send, the secondary colour (and deaf) when not.
+      sendButton.setColor(off ? .secondaryLabelColor : owner.app.palette.accent)
+      sendButton.isEnabled = !off
     }
 
-    /// How much of the pictures and recordings has gone while they upload: the strip's bar over the answer
-    /// (design rule K26); Send keeps "Sending…", so nothing beside it moves.
+    /// How much of the pictures and recordings has gone while they upload: the strip's bar over the answer (design rule
+    /// K26). The line under the box keeps saying "Sending…", so nothing moves.
     func showProgress(_ part: Double) {
       owner?.mediaStrip.progress = part < 1 ? part : nil
     }
 
-    private func makeSend(app: AppState, title: String, owner: ReportThread) -> PromptCard.ActionButton {
-      PromptCard.ActionButton(app: app, raised: true, spec: .init(title: title, role: .mainAction, testID: "report.thread.send",
-                                                                 shortcutEnabled: false) { [weak owner] in owner?.sendReply() })
+    /// Send at the box's end (Dew Agent's composer send, `paperplane.fill` at 15 pt): ↩ and ⌘↩ in the field do the same.
+    private func makeSend(app: AppState, owner: ReportThread) -> BasicButton {
+      let send = BasicButton(symbol: "paperplane.fill", pointSize: DewType.icon(15), color: .secondaryLabelColor)
+      send.action = { [weak owner] in owner?.sendReply() }
+      AccessibilityFixes.setLabel("Send", on: send)
+      send.setAccessibilityIdentifier("report.thread.send")
+      ViewAnchors.tag(send, "report.thread.send")
+      sendTip = ToolTip(on: send, app: app, text: { "Send" })
+      return send
     }
 
     /// The card and the layer lay out again (the field grew, a chip came or went).
@@ -1954,19 +1979,25 @@ final class ReportThread: NSView {
         // Over the answer: nothing (and no gap) until a picture or recording is added.
         parts.append(owner.mediaStrip)
         field.placeholderString = report.status == .needsInfo ? "Answer the Dew team" : "Add to it"
+        // One message box: the field, then the paperclip and Send on its last line.
         let answer = Answer(field: field)
-        let send = makeSend(app: app, title: sending ? "Sending…" : "Send", owner: owner)
+        let send = makeSend(app: app, owner: owner)
         owner.mediaStrip.progress = sending ? owner.uploaded.flatMap { $0 < 1 ? $0 : nil } : nil
         answer.send = send
-        let clip = BasicButton(symbol: "paperclip", pointSize: 15, color: .secondaryLabelColor)
+        let clip = BasicButton(symbol: "paperclip", pointSize: DewType.icon(15), color: .secondaryLabelColor)
         clip.action = { [weak owner] in owner?.chooseMedia() }
         clip.isEnabled = !sending
         clip.setAccessibilityLabel("Add a screenshot or recording")
         clip.setAccessibilityIdentifier("report.thread.media.add")
+        ViewAnchors.tag(clip, "report.thread.media.add")
         clipTip = ToolTip(on: clip, app: app, text: { "Add a screenshot or recording" })
         answer.clip = clip
         sendButton = send
         parts.append(answer)
+        if sending {
+          AccessibilityFixes.setIdentifier("report.thread.sending", on: sendingLine)
+          parts.append(sendingLine)
+        }
       } else {
         parts.append(reportLabel("Looking…", size: 13, color: .secondaryLabelColor))
       }
@@ -1975,14 +2006,6 @@ final class ReportThread: NSView {
         AccessibilityFixes.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
-      let back = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
-                                                                  shortcutEnabled: false) { [weak owner] in owner?.goBack() })
-      let done = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
-      done.showsKeys = false  // a plain `ActionButtonStyle` button: no "esc" after its title
-      backButton = back
-      doneButton = done
-      let row = ButtonRow(leading: back, trailing: done)
-      parts.append(row)
       parts.forEach(addSubview)
       needsLayout = true
     }
@@ -2095,8 +2118,8 @@ final class ReportThread: NSView {
 
   /// A Dew team reply's Show me buttons (design rule K3): side by side, 8 apart, at one width (the widest title's, at
   /// least 128 pt, at most a share of the row), at the row's trailing end; never stacked or wrapped. A quiet line for a
-  /// button this version can't do, or one that couldn't play, goes above them, trailing too (design rule W4: no caption under a
-  /// button).
+  /// button this version can't do, or one that couldn't play, goes above them, trailing too (design rule W4: no caption
+  /// under a button).
   final class ShowRow: NSView, DialogContent {
     static let minWidth: CGFloat = 128
     static let gap: CGFloat = 8
@@ -2231,14 +2254,29 @@ final class ReportThread: NSView {
   }
 
   /// The answer field (1 to 4 lines, 8 pt in, on primary at 5 %, r8) and Send, bottoms level.
+  /// The message box (primary 5 %, r8): the field, then the paperclip and Send at its end. The field grows with its
+  /// lines up to `maxLines`, then scrolls while it's edited; the paperclip and Send stay on its last line.
   final class Answer: NSView, DialogContent {
     private let field: NSTextField
     private let box = NSView()
-    var send: PromptCard.ActionButton? { didSet { oldValue?.removeFromSuperview(); if let send { addSubview(send) } } }
-    /// The paperclip between the field and Send (pictures and recordings for the answer).
-    var clip: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let clip { addSubview(clip) } } }
-    private static let clipSide: CGFloat = 28
-    private var clipRoom: CGFloat { clip == nil ? 0 : Self.clipSide + 4 }
+    var send: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let send { box.addSubview(send) } } }
+    /// The paperclip before Send (pictures and recordings for the answer).
+    var clip: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let clip { box.addSubview(clip) } } }
+    static let maxLines = 6
+    private static let iconSide: CGFloat = 28
+    /// The field's lines at its font (it follows Text size): one line as the field draws it, its cell's padding with it,
+    /// and each line after that.
+    static func lines(_ font: NSFont?) -> (first: CGFloat, next: CGFloat) {
+      let font = font ?? DewType.font(13)
+      let cell = NSTextFieldCell(textCell: "Ag")
+      cell.font = font
+      cell.wraps = true
+      return (ceil(cell.cellSize(forBounds: CGRect(x: 0, y: 0, width: 10_000, height: 10_000)).height), NSLayoutManager().defaultLineHeight(for: font))
+    }
+    private var lines: (first: CGFloat, next: CGFloat) { Self.lines(field.font) }
+    /// The room above and below the field in the box: one line is as tall as the icons and 4 pt each side.
+    private var inset: CGFloat { max(6, (Self.iconSide + 8 - lines.first) / 2) }
+    private var iconsWidth: CGFloat { CGFloat([clip, send].compactMap { $0 }.count) * Self.iconSide }
     init(field: NSTextField) {
       self.field = field
       super.init(frame: .zero)
@@ -2252,47 +2290,31 @@ final class ReportThread: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    private var sendWidth: CGFloat { send?.naturalWidth ?? 0 }
+    private func fieldWidth(_ width: CGFloat) -> CGFloat { max(0, width - 10 - iconsWidth - 4) }
     private func fieldHeight(_ width: CGFloat) -> CGFloat {
-      let w = width - sendWidth - 8 - clipRoom - 16
-      let size = field.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: w, height: 1000)) ?? CGSize(width: w, height: 17)
-      return min(max(17, ceil(size.height)), 17 * 4)
+      let w = fieldWidth(width)
+      let lines = self.lines
+      let size = field.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: w, height: 10_000)) ?? CGSize(width: w, height: lines.first)
+      return min(max(lines.first, ceil(size.height)), ceil(lines.first + lines.next * CGFloat(Self.maxLines - 1)))
     }
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { max(fieldHeight(width) + 16, PromptCard.ActionButton.height) }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { fieldHeight(width) + 2 * inset }
     override func layout() {
       super.layout()
       box.layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+      box.frame = bounds
       let fh = fieldHeight(bounds.width)
-      let bw = bounds.width - sendWidth - 8 - clipRoom
-      box.frame = CGRect(x: 0, y: bounds.height - fh - 16, width: bw, height: fh + 16)
-      field.frame = CGRect(x: 8, y: 8, width: bw - 16, height: fh)
-      let side = Self.clipSide, buttonHeight = PromptCard.ActionButton.height
-      clip?.frame = CGRect(x: bw + 4, y: bounds.height - buttonHeight + (buttonHeight - side) / 2, width: side, height: side)
-      send?.frame = CGRect(x: bounds.width - sendWidth, y: bounds.height - PromptCard.ActionButton.height, width: sendWidth,
-                           height: PromptCard.ActionButton.height)
+      field.frame = CGRect(x: 8, y: bounds.height - inset - fh, width: fieldWidth(bounds.width), height: fh)
+      // On the field's last line, at the box's end: Send last, the paperclip before it. The box isn't flipped: its last line
+      // is the field's bottom, at its lowest y.
+      let y = field.frame.minY + lines.first / 2 - Self.iconSide / 2
+      var x = bounds.width - 4 - Self.iconSide
+      for icon in [send, clip].compactMap({ $0 }) {
+        icon.frame = CGRect(x: x, y: y, width: Self.iconSide, height: Self.iconSide)
+        x -= Self.iconSide
+      }
     }
   }
 
-  /// ‹ Your reports at the left, Done at the right.
-  final class ButtonRow: NSView, DialogContent {
-    private let leading: PromptCard.ActionButton, trailing: PromptCard.ActionButton
-    init(leading: PromptCard.ActionButton, trailing: PromptCard.ActionButton) {
-      self.leading = leading; self.trailing = trailing
-      super.init(frame: .zero)
-      addSubview(leading)
-      addSubview(trailing)
-    }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { PromptCard.ActionButton.height }
-    override func layout() {
-      super.layout()
-      let lw = leading.naturalWidth, tw = trailing.naturalWidth
-      leading.frame = CGRect(x: 0, y: 0, width: lw, height: bounds.height)
-      trailing.frame = CGRect(x: bounds.width - tw, y: 0, width: tw, height: bounds.height)
-    }
-  }
 }
 
 /// A report or an answer that didn't go after its card was taken away: its failure toast ("Report not sent", what went

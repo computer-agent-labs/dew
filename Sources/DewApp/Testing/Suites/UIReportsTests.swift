@@ -178,7 +178,8 @@ extension UISuites {
         await ctx.sleep(0.4)
       }
       try await openThread()
-      // Design rule K3: each reply's buttons side by side at one width (128 pt at least), at the row's trailing end, their titles whole.
+      // Design rule K3: each reply's buttons side by side at one width (128 pt at least), at the row's trailing end,
+      // their titles whole.
       @MainActor func button(_ id: String) throws -> PromptCard.ActionButton {
         // The id is on a probe the button holds (`ViewAnchors.tag`).
         try ctx.unwrap(E2EViewFrames.taggedView(id, in: w)?.superview as? PromptCard.ActionButton, id)
@@ -682,6 +683,9 @@ extension UISuites {
       let backend = try E2EDew.backend(ctx)
       try await E2EDew.resetMock(ctx)
       try await E2EDew.signIn(ctx, email: "short@example.com", name: "Short")
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing
+      // otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let frame = w.frame
       let scheme = app.preferences.colorScheme
       ctx.onCleanup {
@@ -802,6 +806,37 @@ extension UISuites {
       env.modals.dismiss()
       await ctx.sleep(0.5)
 
+      // Scroll bars always shown (a mouse, or System Settings): the rows end before the system's scroller, so See
+      // everything and each row's right end are whole ("See everyth" when they were laid out under it).
+      ReportSheet.SentScroll.forcedLegacy = true
+      ctx.onCleanup { ReportSheet.SentScroll.forcedLegacy = nil }
+      backend.reports.drafts[.problem] = "Everything stutters when I switch workspaces."
+      env.modals.present(.report(ReportRequest(kind: .problem)))
+      @MainActor func views(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(views) }
+      @MainActor func everything() -> [NSView] { views(w.contentView) + (w.childWindows ?? []).flatMap { views($0.contentView) } }
+      try await ctx.waitUntil("the sheet with See everything", timeout: 10) { everything().contains { $0 is ReportSheet.SentHeader } }
+      await ctx.sleep(0.8)
+      let all = everything()
+      let sentScroll = try ctx.unwrap(all.lazy.compactMap { $0 as? ReportSheet.SentScroll }.first, "Sent with it")
+      let scrollView = try ctx.unwrap(sentScroll.subviews.lazy.compactMap { $0 as? NSScrollView }.first, "its scroll view")
+      ctx.expect(scrollView.scrollerStyle == .legacy && scrollView.verticalScroller.map { !$0.isHidden } == true, "an always-shown scroller")
+      let visible = scrollView.contentView.convert(scrollView.contentView.bounds, to: nil)
+      let header = try ctx.unwrap(all.lazy.compactMap { $0 as? ReportSheet.SentHeader }.first, "Sent with it's heading")
+      let link = header.seeAll.convert(header.seeAll.bounds, to: nil)
+      // The link's words end 10 pt inside its frame (`SentHeader.layout`).
+      ctx.expect(link.maxX - 10 <= visible.maxX + 0.5, "See everything ends before the scroller (\(Int(link.maxX - 10)) ≤ \(Int(visible.maxX)))")
+      let rowEnds = all.filter { $0 is ReportSheet.SentRow || $0 is ReportSheet.Check || $0 is ReportSheet.SentHeader }.map { $0.convert($0.bounds, to: nil).maxX }
+      ctx.expect(!rowEnds.isEmpty && rowEnds.allSatisfy { $0 <= visible.maxX + 0.5 }, "every row ends before it", "\(rowEnds.map { Int($0) }) ≤ \(Int(visible.maxX))")
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        ctx.capture(w, "reports-send-sheet-legacy-scroller-\(scheme.rawValue)")
+      }
+      app.colorScheme = .light
+      env.modals.dismiss()
+      ReportSheet.SentScroll.forcedLegacy = nil
+      await ctx.sleep(0.5)
+
       // An idea: two rows, no scrolling, the sheet its own height.
       env.run(.suggestIdea)
       try await ctx.waitUntil("the idea sheet", timeout: 5) { E2EViewFrames.frame("report.sentScroll", in: w) != nil }
@@ -858,6 +893,11 @@ extension UISuites {
         CGImageDestinationAddImage(destination, try ctx.unwrap(context.makeImage(), "the image"), [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
         _ = CGImageDestinationFinalize(destination)
         return url
+      }
+      @MainActor func windowViews() -> [NSView] {
+        func all(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(all) }
+        func windows(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []).flatMap(windows) }
+        return windows(w).flatMap { all($0.contentView) }
       }
       @MainActor func strips() -> [ReportMediaStrip] {
         func all(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(all) }
@@ -1031,6 +1071,61 @@ extension UISuites {
       try await ctx.waitUntil("the thread's answer field", timeout: 5) { E2EViewFrames.frame("report.thread.reply", in: w) != nil }
       await ctx.sleep(0.6)
       await captureBoth("reports-media-thread", around: { identified("report.thread") })
+
+      // An answer across several lines: the box grows with it, and the paperclip and Send stay on its last line.
+      let replyField = try ctx.unwrap(windowViews().lazy.compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "report.thread.reply" },
+                                      "the answer field")
+      replyField.window?.makeFirstResponder(replyField)
+      let editor = try ctx.unwrap(replyField.currentEditor() as? NSTextView, "the field's editor")
+      editor.insertText("It went blank again this morning after I dragged a page from Work to Home. The sidebar came back once I switched "
+                        + "workspaces twice, but the page I dragged was gone from both of them.", replacementRange: NSRange(location: NSNotFound, length: 0))
+      await ctx.sleep(0.6)
+      let lines = try ctx.unwrap(E2EViewFrames.frame("report.thread.reply", in: w), "the answer field")
+      // At the field's own font (it follows Text size): one line as the field draws it, and each line after.
+      let metrics = ReportThread.Answer.lines(replyField.font)
+      ctx.expect(lines.height >= metrics.first + metrics.next - 0.5, "the field grows to its lines (\(Int(lines.height)) pt)")
+      for id in ["report.thread.send", "report.thread.media.add"] {
+        let icon = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
+        // Window coordinates grow upward: the last line is the field's bottom one.
+        ctx.expect(abs(icon.midY - (lines.minY + metrics.first / 2)) < 1.5, "\(id) on the field's last line", "\(icon) by \(lines)")
+        ctx.expect(icon.minX > lines.maxX, "\(id) after the field, in its box")
+      }
+      // A card with a back link: the ✕ is on the link's row, level with it, and the title (three lines here) has the
+      // whole width.
+      @MainActor func onScreen(_ view: NSView) -> CGRect { view.window?.convertToScreen(view.convert(view.bounds, to: nil)) ?? .zero }
+      let titleText = try ctx.unwrap(backend.reports.reports.first { $0.code == code }?.title, "the report's title")
+      let titleLabel = try ctx.unwrap(windowViews().lazy.compactMap { $0 as? NSTextField }.first { $0.stringValue == titleText && ($0.font?.pointSize ?? 0) >= 20 },
+                                      "the title")
+      let closeButton = try ctx.unwrap(windowViews().first { $0 is DewCloseButton && $0.accessibilityIdentifier() == "report.thread.close" }, "the ✕")
+      let titleFrame = onScreen(titleLabel), closeFrame = onScreen(closeButton)
+      let titleLine = NSLayoutManager().defaultLineHeight(for: try ctx.unwrap(titleLabel.font, "the title's font"))
+      ctx.expect(titleFrame.height > titleLine * 1.5, "the title wraps (\(Int(titleFrame.height)) pt, \(Int(titleLine)) a line)")
+      let backLink = try ctx.unwrap(windowViews().first { $0 is LinkButton && $0.accessibilityIdentifier() == "report.thread.back" }, "Your reports")
+      let backFrame = onScreen(backLink)
+      ctx.expect(abs(closeFrame.midY - backFrame.midY) < 1.5, "the ✕ level with Your reports", "✕ \(closeFrame) by \(backFrame)")
+      ctx.expect(titleFrame.maxX > closeFrame.minX, "the title runs under the ✕'s column", "\(titleFrame) by \(closeFrame)")
+      await captureBoth("reports-thread-multiline", around: { identified("report.thread") })
+      // Past six lines the box stops growing and the field scrolls: the caret, at the end, is still in view.
+      editor.insertText(String(repeating: " Then it happened again on the next drag.", count: 12), replacementRange: NSRange(location: NSNotFound, length: 0))
+      await ctx.sleep(0.6)
+      let capped = try ctx.unwrap(E2EViewFrames.frame("report.thread.reply", in: w), "the answer field")
+      ctx.expect(capped.height <= ceil(metrics.first + metrics.next * 5) + 0.5, "six lines at most (\(Int(capped.height)) pt)")
+      let end = (editor.string as NSString).length
+      editor.setSelectedRange(NSRange(location: end, length: 0))
+      editor.scrollRangeToVisible(NSRange(location: end, length: 0))
+      if let layout = editor.layoutManager, let container = editor.textContainer {
+        let glyph = layout.glyphIndexForCharacter(at: max(0, end - 1))
+        let last = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+          .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        ctx.expect(editor.visibleRect.intersects(last), "the last line is in view", "\(last) in \(editor.visibleRect)")
+        ctx.expect(editor.frame.height > editor.visibleRect.height + 17, "and the first ones scrolled out of it")
+      }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "reports-thread-answer-scrolls")
+      editor.selectAll(nil)
+      editor.delete(nil)
+      await ctx.sleep(0.4)
+
       let threadDraft = try ctx.unwrap(strips().first?.draft, "the thread's pictures")
       threadDraft.add([.file(try picture("Still blank.png", width: 1280, height: 800, hue: 0.75))])
       try await ctx.waitUntil("its chip", timeout: 10) { E2EViewFrames.frame("report.thread.media.chip.0", in: w) != nil }
@@ -1094,6 +1189,31 @@ extension UISuites {
       try await ctx.waitUntil("Files deleted in the thread", timeout: 5) { windowsLabels().contains("Files deleted") }
       await ctx.sleep(0.4)
       await captureBoth("reports-media-files-deleted", around: { identified("report.thread") })
+
+      // The card's ways out: Your reports above the title goes back to the list, and the ✕ on its row closes it (no
+      // Done, no button row).
+      let back = try ctx.unwrap(E2EViewFrames.frame("report.thread.back", in: w), "Your reports")
+      let threadClose = try ctx.unwrap(E2EViewFrames.frame("report.thread.close", in: w), "the thread's ✕")
+      let reply = try ctx.unwrap(E2EViewFrames.frame("report.thread.reply", in: w), "the answer field")
+      ctx.expect(abs(back.midY - threadClose.midY) < 1.5 && back.minX < threadClose.minX, "Your reports at the top left, the ✕ on its row")
+      ctx.expect(threadClose.minY > reply.maxY, "the ✕ at the top, over the thread")
+      try click("report.thread.back")
+      try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(code)", in: w) != nil }
+      try await ctx.waitUntil("the list's ✕", timeout: 5) { E2EViewFrames.frame("reports.close", in: w) != nil }
+      await ctx.sleep(0.4)
+      // Its two buttons (design rule K3): side by side, one width, trailing; Report a problem the filled one, last.
+      let idea = try ctx.unwrap(E2EViewFrames.frame("reports.suggestIdea", in: w), "Suggest an idea")
+      let problem = try ctx.unwrap(E2EViewFrames.frame("reports.reportProblem", in: w), "Report a problem")
+      ctx.expect(abs(idea.width - problem.width) < 0.5 && idea.width >= 128, "one width, at least 128 pt", "\(idea.width) and \(problem.width)")
+      ctx.expect(abs(idea.minY - problem.minY) < 0.5 && idea.maxX < problem.minX, "side by side, Suggest an idea first")
+      await captureBoth("reports-list-close", around: { identified("reports.list") })
+      try click("reports.close")
+      try await ctx.waitUntil("the list closes", timeout: 5) { env.modals.modal == nil }
+      env.modals.present(.reports(code: code))
+      try await ctx.waitUntil("the thread's ✕", timeout: 5) { E2EViewFrames.frame("report.thread.close", in: w) != nil }
+      await ctx.sleep(0.4)
+      try click("report.thread.close")
+      try await ctx.waitUntil("the thread closes", timeout: 5) { env.modals.modal == nil }
 
       // A report that doesn't go after its sheet was taken away (another modal over it): "Report not sent" with Try again,
       // which opens the sheet again with its words and its picture; their copy is kept meanwhile.

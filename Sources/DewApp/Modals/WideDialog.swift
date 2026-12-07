@@ -39,6 +39,25 @@ final class WideDialog: NSView {
   private var paletteObservation: StateObservation?
   private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
   var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
+  /// A link above the title at the top left (a report's "Your reports"): a way back, not one of the card's actions.
+  var backLink: NSView? {
+    didSet {
+      oldValue?.removeFromSuperview()
+      if let backLink { addSubview(backLink) }
+      needsLayout = true
+    }
+  }
+  /// The card's ✕ (`DewCloseButton`, design rule K25) at the top right, on the title's line; none unless `onClose` is
+  /// set.
+  private var closeButton: DewCloseButton?
+  /// What the ✕ does (the card's Esc and a click outside do the same, through its modal).
+  func onClose(identifier: String, _ action: @escaping () -> Void) {
+    let close = closeButton ?? DewCloseButton(identifier: identifier)
+    close.action = action
+    if closeButton == nil { addSubview(close) }
+    closeButton = close
+    needsLayout = true
+  }
 
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, text: String? = nil,
        buttons: [PromptCard.Button] = [], content: NSView? = nil, identifier: String) {
@@ -204,8 +223,14 @@ final class WideDialog: NSView {
   /// The icon's 40 pt box and the 12 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 52
 
+  /// The ✕'s square and the 12 pt before it, at the title's right.
+  /// On the title's line, the ✕ takes this much of it (none on a card with a back link: the ✕ is on the link's row).
+  private var closeRoom: CGFloat { closeButton == nil || backLink != nil ? 0 : DewCloseButton.side + 12 - 6 }
+  /// The back link's line and the 8 pt under it, above the title.
+  private var backRoom: CGFloat { backLink.map { ceil($0.fittingSize.height) + 8 } ?? 0 }
+
   private func measure() -> Measure {
-    title.preferredMaxLayoutWidth = inner - (inlineIcon ? Self.inlineIconRoom : 0)
+    title.preferredMaxLayoutWidth = inner - (inlineIcon ? Self.inlineIconRoom : 0) - closeRoom
     text.preferredMaxLayoutWidth = inner
     return Measure(icon: iconSpec == nil || inlineIcon ? 0 : 10 + 40, title: title.isHidden ? 0 : ceil(title.intrinsicContentSize.height),
                    text: (text.stringValue.isEmpty) ? 0 : ceil(text.intrinsicContentSize.height),
@@ -214,7 +239,7 @@ final class WideDialog: NSView {
 
   /// Everything above the content, and below it.
   private func chrome(_ m: Measure) -> (above: CGFloat, below: CGFloat) {
-    var above: CGFloat = 35 + m.icon + 12 + (inlineIcon ? max(40, m.title) : m.title)
+    var above: CGFloat = 35 + backRoom + m.icon + 12 + (inlineIcon ? max(40, m.title) : m.title)
     if m.text > 0 { above += 18 + m.text + 18 }
     let below: CGFloat = (m.buttons > 0 ? 20 + m.buttons : 0) + 35
     return (above, below)
@@ -245,6 +270,11 @@ final class WideDialog: NSView {
     let m = measure()
     var y: CGFloat = 35
     let x: CGFloat = 40
+    if let backLink {
+      let size = backLink.fittingSize
+      backLink.frame = CGRect(x: x - 2, y: y, width: ceil(size.width), height: ceil(size.height))
+      y += backRoom
+    }
     if iconSpec != nil {
       let box = inlineIcon ? CGRect(x: x - 2, y: y + 12 + (max(40, m.title) - 40) / 2, width: 40, height: 40)
         : CGRect(x: x - 2, y: y + 10, width: 40, height: 40)
@@ -270,12 +300,24 @@ final class WideDialog: NSView {
     if !title.isHidden {
       if inlineIcon {
         let row = max(40, m.title)
-        title.frame = CGRect(x: x - 2 + Self.inlineIconRoom, y: y + (row - m.title) / 2, width: inner + 4 - Self.inlineIconRoom, height: m.title)
+        title.frame = CGRect(x: x - 2 + Self.inlineIconRoom, y: y + (row - m.title) / 2, width: inner + 4 - Self.inlineIconRoom - closeRoom,
+                             height: m.title)
         y += row
       } else {
-        title.frame = CGRect(x: x - 2, y: y, width: inner + 4, height: m.title)
+        title.frame = CGRect(x: x - 2, y: y, width: inner + 4 - closeRoom, height: m.title)
         y += m.title
       }
+    }
+    // With a back link, on its row, level with it, at the top right (the title has the whole width). Else on the title's
+    // line: the middle of its first line of words, however many it wraps to. The plate 6 pt out past the padding so the ×
+    // lines up with the content's right edge (Settings' ✕).
+    if let closeButton {
+      let line = min(m.title, ceil(NSLayoutManager().defaultLineHeight(for: title.font ?? DewType.font(22, weight: .bold))))
+      // No title: the icon's middle, or the top padding.
+      let middle = backLink.map { $0.frame.midY } ?? (!title.isHidden ? title.frame.minY + line / 2
+        : iconSpec != nil ? icon.frame.midY : 35 + DewCloseButton.side / 2)
+      closeButton.frame = CGRect(x: x + inner + 6 - DewCloseButton.side, y: middle - DewCloseButton.side / 2,
+                                 width: DewCloseButton.side, height: DewCloseButton.side)
     }
     text.isHidden = m.text == 0
     if m.text > 0 {
@@ -416,10 +458,17 @@ final class LinkButton: NSButton {
   private let run: () -> Void
   /// Makes its words again at the Text size now.
   private var rewords: () -> Void = {}
+  /// The quiet look: its words (and symbol) in the secondary colour on glass (`Settings.secondaryText`), primary under the
+  /// pointer: a way back, not a link out (a report's "‹ Your reports"). Off: the link colour, as always.
+  private let neutral: Bool
+  private var hovering = false { didSet { if hovering != oldValue { rewords() } } }
+  private var tracking: NSTrackingArea?
 
-  /// `symbol`: an SF Symbol before the words, in the link's colour (the report sheet's paperclip); none by default.
-  init(_ title: String, identifier: String? = nil, symbol: String? = nil, action: @escaping () -> Void) {
+  /// `symbol`: an SF Symbol before the words, in the words' colour (the report sheet's paperclip); none by default.
+  /// `neutral`: the quiet look above.
+  init(_ title: String, identifier: String? = nil, symbol: String? = nil, neutral: Bool = false, action: @escaping () -> Void) {
     run = action
+    self.neutral = neutral
     super.init(frame: .zero)
     self.title = title
     isBordered = false
@@ -428,17 +477,19 @@ final class LinkButton: NSButton {
     if symbol != nil {
       imagePosition = .imageLeading
       imageHugsTitle = true
-      contentTintColor = .linkColor
     }
     // Its words, and its symbol at the icon size beside them (`DewType.icon`), so it stays on their middle
     // (design rule S6).
     let words = { [weak self] in
-      self?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: DewType.font(12)])
+      guard let self else { return }
+      let color = !self.neutral ? NSColor.linkColor : self.hovering ? NSColor.labelColor : Settings.secondaryText
+      self.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: DewType.font(12)])
+      if symbol != nil { self.contentTintColor = color }
       if let symbol {
-        self?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        self.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
           .withSymbolConfiguration(.init(pointSize: DewType.icon(11), weight: .regular))
       }
-      self?.invalidateIntrinsicContentSize()
+      self.invalidateIntrinsicContentSize()
     }
     words()
     // A Text size change: its words made again at the new size.
@@ -454,6 +505,21 @@ final class LinkButton: NSButton {
   required init?(coder: NSCoder) { fatalError() }
 
   @objc private func fire() { run() }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    guard neutral else { return }
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { if neutral { hovering = true } }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { if neutral { hovering = false } }
 
   override var isEnabled: Bool {
     didSet {
