@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>DRM framed video</title></head>
+<body style="background:#123456;color:#fff;font:16px system-ui"><h1>A page on the DRM list with a sandboxed frame playing a video (E2E)</h1>
+<!-- Sandboxed without allow-same-origin: the frame's origin is opaque (an empty protocol). Its video autoplays muted, so
+     the page's media watcher reports from that frame with no input. -->
+<iframe id="framed" sandbox="allow-scripts" width="320" height="180"
+  srcdoc="<video muted autoplay loop playsinline src='/media/test-h264.mp4' style='width:100%'></video>"></iframe>
+</body></html>

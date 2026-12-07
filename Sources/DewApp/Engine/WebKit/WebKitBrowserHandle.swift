@@ -514,11 +514,18 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     delegate?.browser(self, didChangeFocus: focused)
   }
 
+  /// A frame's origin as a URL, nil for an opaque one (a sandboxed frame's, a `data:` document's), whose protocol is
+  /// empty. `URLComponents` traps on a scheme that isn't one (RFC 3986: a letter, then letters, digits, `+`, `-`, `.`)
+  /// and on a negative port, so neither is handed to it.
   static func url(of origin: WKSecurityOrigin) -> URL? {
+    let scheme = origin.protocol
+    guard let first = scheme.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first),
+          scheme.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "+-.".unicodeScalars.contains($0)) })
+    else { return nil }
     var c = URLComponents()
-    c.scheme = origin.protocol
+    c.scheme = scheme
     c.host = origin.host
-    if origin.port != 0 { c.port = origin.port }
+    if origin.port > 0 { c.port = origin.port }
     return c.url
   }
 

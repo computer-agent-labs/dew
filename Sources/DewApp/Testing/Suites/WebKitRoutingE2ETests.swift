@@ -157,6 +157,16 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(check.drew, "the first load's paint check saw two frames drawn, not its 1.5 s timeout", "\(check.ms) ms")
       }
 
+      // A message from a frame with an opaque origin (sandboxed, an empty protocol) made the app trap building the
+      // frame's origin URL (`WebKitBrowserHandle.url(of:)`): here the media watcher's report of the frame's playing video.
+      s.test("a WebKit page whose sandboxed frame plays a video: the frame's report arrives, and the app stays up", timeout: 60,
+             requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (_, b) = try await Self.open(ctx, app, d, w, "/drm/framed-video.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        try await ctx.waitUntil("the sandboxed frame's video is reported", timeout: 15) { b.state.hasVideo }
+      }
+
       s.test("an engine switch to WebKit keeps the old page until the new one drew: released by the draw, not the 3 s backstop", timeout: 90, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, c) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
