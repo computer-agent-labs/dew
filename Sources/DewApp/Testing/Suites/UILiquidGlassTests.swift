@@ -241,6 +241,80 @@ extension UISuites {
       }
     }
 
+    // A mini-window over a video playing in the browser window lies on the desktop picture (`MiniWindowVideoGlass`): the
+    // window opaque, its glass clear, no backdrop left live for WindowServer to redo at every video frame; live glass
+    // again once the video pauses. Captured light and dark on the picture (its corners rounded), and after.
+    s.test("liquid glass: a mini-window over a playing video lies on the desktop picture with no live backdrop, live again once it pauses",
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here: no live glass to spare") }
+      if MaxGlassBackdrop.shared.backdrop != .wallpaper { try ctx.skip("the desktop-picture backdrop only") }
+      if ProcessInfo.processInfo.environment[MiniWindowVideoGlass.optOutVariable] == "1" {
+        try ctx.skip("\(MiniWindowVideoGlass.optOutVariable)=1: live glass kept (the A/B)")
+      }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme
+      defer { app.colorScheme = previousScheme }
+      let t = try await ctx.workspace(d, "Mini video glass", tree: [("mini", []), ("video", [])],
+                                      urls: [try ctx.fixture("/text/article.html"), try ctx.fixture("/media/video.html", ["src": "webm"])])
+      let mini = t["mini"], video = t["video"]
+      let miniID = try ctx.unwrap(UUID(uuidString: mini), "page id")
+      try await ctx.clickRow(d, w, mini)
+      _ = try await ctx.readyBrowser(d, w, mini, fixtureReady: false)
+      await d.e2eOpenMiniWindow(tabID: mini)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: mini) != nil }
+      let window = try ctx.unwrap(d.e2eMiniWindow(tabID: mini), "mini-window")
+      ctx.env.registerOwnWindow(window)
+      ctx.onCleanup { if d.e2eMiniWindow(tabID: mini) != nil { app.effects.miniWindows.close(tabID: miniID) } }
+      try await ctx.clickRow(d, w, video)
+      let player = try await ctx.readyBrowser(d, w, video)
+      let videoTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: video), "video id")), "video page")
+      try await ctx.waitUntil("the video plays", timeout: 10) { videoTab.liveState.isPlayingVideo }
+      // Over the browser window's middle, in front.
+      window.setFrameOrigin(NSPoint(x: w.frame.midX - window.frame.width / 2, y: w.frame.midY - window.frame.height / 2))
+      window.orderFront(nil)
+      ctx.expect(window.frame.intersects(w.frame), "the mini-window lies over the browser window")
+
+      try await ctx.waitUntil("the mini-window lies on the desktop picture", timeout: 3) {
+        MaxGlassWallpaperView.shown[window.windowNumber] != nil
+      }
+      let shown = try ctx.unwrap(MaxGlassWallpaperView.shown[window.windowNumber], "what the mini-window shows")
+      ctx.log("mini-window \(window.windowNumber) backdrop=\(shown.shows) (\(shown.brief))")
+      if shown.shows != "wallpaper" { try ctx.skip("this desktop can't be drawn (\(shown.shows)): the window stays live, rightly") }
+      try await ctx.waitUntil("its glass clear on the picture", timeout: 2) { MaxGlassWindows.clearsOverDesktop(window) }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        let live = MiniWindowVideoGlass.liveBackdrops(in: window)
+        ctx.log("\(scheme.title) on the picture: opaque \(window.isOpaque), live backdrops \(live), shadow \(window.hasShadow)")
+        ctx.expect(window.isOpaque, "\(scheme.title): opaque on the picture")
+        ctx.expectEqual(live, 0, "\(scheme.title): no backdrop left live over the video")
+        if let image = ctx.capture(window, "mini-video-glass-picture-\(scheme.rawValue)") {
+          let corner = UISuites.alpha(image, x: 0, y: 0), middle = UISuites.alpha(image, x: image.width / 2, y: 2)
+          ctx.log("\(scheme.title): corner alpha \(corner), top edge alpha \(middle)")
+          ctx.expect(corner < 255 && middle == 255, "\(scheme.title): the window's corners stay rounded on the picture")
+        }
+      }
+
+      // Paused: live glass again, see-through, after the hold.
+      _ = try await ctx.js(player, "(document.getElementById('main').pause(), true)")
+      try await ctx.waitUntil("live glass again once the video pauses", timeout: 3) {
+        !window.isOpaque && MaxGlassWallpaperView.shown[window.windowNumber] == nil
+      }
+      ctx.expect(window.backgroundColor == .clear, "see-through again")
+      let live = MiniWindowVideoGlass.liveBackdrops(in: window)
+      ctx.log("paused: live backdrops \(live)")
+      ctx.expect(live > 0, "its glass is live again")
+      _ = ctx.capture(window, "mini-video-glass-live-after-pause")
+
+      // Playing again: back on the picture.
+      _ = try await ctx.js(player, "(document.getElementById('main').play(), true)")
+      try await ctx.waitUntil("on the picture again as it plays", timeout: 5) {
+        window.isOpaque && MaxGlassWindows.clearsOverDesktop(window)
+      }
+    }
+
     // Dew's glass is ours alone. No layer in the window runs Apple's glass filter (`glassBackground`, what
     // SwiftUI's `glassEffect` and AppKit's glass views put on their backdrop), and the frame draws ours: the desktop
     // picture or our live backdrop, or, where ours can't draw, our flat colour (the next test).
@@ -541,6 +615,18 @@ extension UISuites {
     } else {
       ctx.log("F: the desktop picture is \(Int(apart)) levels apart under the left and right margins: not compared")
     }
+  }
+}
+
+extension UISuites {
+  /// The alpha (0–255) of a capture's pixel, row 0 the top.
+  static func alpha(_ image: CGImage, x: Int, y: Int) -> Int {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return -1 }
+    ctx.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+    return Int(pixel[3])
   }
 }
 
