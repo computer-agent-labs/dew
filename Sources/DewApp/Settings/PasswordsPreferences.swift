@@ -4,7 +4,8 @@ import DewCore
 /// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
 /// 20 pt over the tab strip (Passwords, Addresses, Cards), 10 pt over the chosen list (whose search field is 10 pt over
 /// its card: one gap down the strip, the field and the card), which ends 10 pt above the panel's bottom, level with the
-/// page list's card beside it, so the panel's corners never cut it.
+/// page list's card beside it, so the panel's corners never cut it. In a page too short for that (a short window), the
+/// list keeps `minContentHeight` and the page scrolls, as a `SettingsPage` does.
 ///
 /// Tooltips: the toolbar's buttons; each field's name on its icon and "Copy …" on its copy button; the generator.
 @MainActor
@@ -17,6 +18,10 @@ final class PasswordsPage: NSView {
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
+  /// The page's own scroll view and column, as a `SettingsPage`'s: only a page too short for its list scrolls.
+  private let scroll = NSScrollView()
+  private let column = SettingsPage.Flipped()
+  private let fade = StillGradientLayer()
 
   init(app: AppState, env: CommandEnvironment) {
     self.app = app
@@ -25,6 +30,15 @@ final class PasswordsPage: NSView {
     section = app.passwords?.autofill == nil ? .passwords : env.autofillSection
     super.init(frame: .zero)
     wantsLayer = true
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.verticalScrollElasticity = .none
+    scroll.documentView = column
+    addSubview(scroll)
+    // The last 24 pt fade to clear while the page scrolls (the mask is on only then: a page that fits keeps its views
+    // as they were, the lock's Touch ID glyph, macOS's own view, included).
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    scroll.wantsLayer = true
     rebuildGroup()
     // Back from installing a manager's Mac app: the list gains or loses it and moves it under Dew Keychain.
     NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification,
@@ -35,7 +49,7 @@ final class PasswordsPage: NSView {
         view.setAccessibilityIdentifier("autofill.section.\(tab.rawValue)")
         ViewAnchors.tag(view, "autofill.section.\(tab.rawValue)")
         tabs.append(view)
-        addSubview(view)
+        column.addSubview(view)
       }
     }
     showSection()
@@ -48,6 +62,10 @@ final class PasswordsPage: NSView {
 
   /// Room under the list: the page list's card's (10 pt above the panel's bottom), so the two cards end on one line.
   static let bottomInset: CGFloat = 10
+
+  /// The least the chosen list is given: its toolbar, its header and two saved logins (about 207 pt). A shorter page
+  /// scrolls to it, and Settings' page in the smallest window (234 pt) shows all of it once scrolled to its end.
+  static let minContentHeight: CGFloat = 215
 
   /// Only when the managers listed changed (an app came or went): a rebuild drops the picker's keyboard focus.
   @objc private func appBecameActive() {
@@ -102,7 +120,7 @@ final class PasswordsPage: NSView {
                                                 set: { [app] in app.setBoolPreference(.fillCardsAndAddresses, $0) })))
     }
     let view = SettingsGroupView(app: app, group: Settings.Group(title: nil, footer: nil, rows: rows)) { [weak self] in self?.rebuildGroup() }
-    addSubview(view)
+    column.addSubview(view)
     group = view
     needsLayout = true
   }
@@ -130,21 +148,26 @@ final class PasswordsPage: NSView {
     } else {
       view = SettingsPage(app: app, id: nil) { [Settings.Group(title: nil, footer: nil, rows: [Settings.Row(title: "The password manager isn't in this build.")])] }
     }
-    addSubview(view)
+    column.addSubview(view)
     content = view
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
-    var y: CGFloat = 0
+    // The scroll view reaches the emboss shadow's room past the page's top and sides (design rule S7), so its clip
+    // never cuts a card's shadow; everything in it sits that much in, where it was.
+    let r = EmbossMetrics.shadowReach
+    scroll.frame = CGRect(x: -r, y: -r, width: bounds.width + 2 * r, height: bounds.height + r)
+    fade.frame = scroll.bounds
+    var y: CGFloat = r
     if let group {
       let h = group.height(width: bounds.width)
-      group.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
-      y = h + 20
+      group.frame = CGRect(x: r, y: y, width: bounds.width, height: h)
+      y += h + 20
     }
     if !tabs.isEmpty {
-      var x: CGFloat = 0
+      var x: CGFloat = r
       var th: CGFloat = 0
       for tab in tabs {
         let s = tab.fittingSize
@@ -154,7 +177,17 @@ final class PasswordsPage: NSView {
       }
       y += th + 10
     }
-    content?.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y - Self.bottomInset))
+    // The list down to the page's bottom inset, at least `minContentHeight` tall: then the page scrolls, with 24 pt of
+    // room under the list for the fade to clear (a page that fits doesn't scroll, as before).
+    let room = scroll.frame.height
+    let height = max(Self.minContentHeight, room - y - Self.bottomInset)
+    content?.frame = CGRect(x: r, y: y, width: bounds.width, height: height)
+    let scrolls = y + height + Self.bottomInset > room + 0.5
+    let h = max(1, room)
+    fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
+    if (scroll.layer?.mask === fade) != scrolls { scroll.layer?.mask = scrolls ? fade : nil }
+    column.frame = CGRect(x: 0, y: 0, width: scroll.frame.width, height: scrolls ? y + height + 24 : room)
+    scroll.verticalScrollElasticity = scrolls ? .automatic : .none
   }
 }
 

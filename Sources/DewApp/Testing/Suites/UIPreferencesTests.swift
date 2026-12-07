@@ -414,12 +414,6 @@ extension UISuites {
             await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
             try await ctx.waitUntil("\(category.name)'s page", timeout: 3) { env.modals.shownPreferencesCategory == category }
             await ctx.sleep(0.3)
-            // Passwords & AutoFill has no scrolling of its own: in the smallest window its group and tabs leave its
-            // credentials list no height. A separate fix makes the page scroll when it's short and removes this skip.
-            if category == .passwordManager, height <= Metrics.windowMinSize.height {
-              ctx.log("skipped: Passwords & AutoFill's page end in a \(Int(height)) pt window (the page doesn't scroll yet)")
-              continue
-            }
             // The page's own scroll view: the biggest one shown on the page's side.
             let scrolls = descendants(of: settings).compactMap { $0 as? NSScrollView }.filter {
               !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: settings).minX > PreferencesView.listWidth
@@ -427,6 +421,7 @@ extension UISuites {
             let page = try ctx.unwrap(scrolls.max { $0.bounds.height * $0.bounds.width < $1.bounds.height * $1.bounds.width },
                                       "\(category.name)'s page")
             let viewport = page.contentView.convert(page.contentView.bounds, to: nil)
+            if category == .passwordManager { ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords") }
             for _ in 0..<40 {
               let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
               if clip.maxY >= document - 1 { break }
@@ -439,6 +434,7 @@ extension UISuites {
             let shown = page.contentView.convert(page.contentView.bounds, to: nil)
             ctx.expect(shown.minY >= 0 && shown.maxY <= height,
                        "\(category.name)'s page, its end included, inside the window (\(Int(shown.minY))–\(Int(shown.maxY)))")
+            if category == .passwordManager { ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords-end") }
           }
           ctx.capture(w, "settings-in-\(Int(height))pt-window-last-page-end")
         }
@@ -462,6 +458,133 @@ extension UISuites {
           ctx.expect(row.minY >= list.minY + 4 - 0.5 && row.maxY <= list.maxY - 4 + 0.5,
                      "\(category.name)'s row 4 pt clear of the list's ends (\(Int(row.minY - list.minY)) pt over its bottom)")
           ctx.capture(w, "settings-in-\(Int(Metrics.windowMinSize.height))pt-window-opened-on-\(category.name)")
+        }
+      }
+    }
+
+    // Settings › Passwords & AutoFill: the password manager picker and the tabs over the chosen list, which ends 10 pt
+    // above the page's bottom. In Settings' own 560 pt page as before; in the 234 pt a 380 pt window leaves it, the list
+    // keeps room for its toolbar, header and two logins and the page scrolls to its end (it had no room left). Then in
+    // Settings itself in a 380 pt window: with three logins, and locked.
+    s.test("settings: Passwords & AutoFill in a short page keeps room for its list and scrolls to it", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      let passwords = try ctx.unwrap(app.passwords, "passwords")
+      try ctx.require(PasswordsSystem.usesTestStore, "the test's own password store")
+      @MainActor func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+      // Three mock logins, so the list has rows to show.
+      let logins = [("short-page-1.example", "ada@example.com"), ("short-page-2.example", "grace@example.com"),
+                    ("short-page-3.example", "alan@example.com")]
+      for (host, user) in logins { try passwords.controller.store.save(host: host, username: user, password: "e2e-short-page", label: "") }
+      passwords.controller.storeDidChange()
+      ctx.onCleanup {
+        for (host, user) in logins { try? passwords.controller.store.delete(host: host, username: user) }
+        passwords.controller.storeDidChange()
+      }
+      // The logins' rows wholly in sight, over the fade on the scroll view's last 24 pt (window coordinates: up from the
+      // bottom).
+      @MainActor func wholeRows(in root: NSView, visible: NSRect) -> Int {
+        descendants(of: root).filter { $0 is CredentialRow && !$0.isHiddenOrHasHiddenAncestor }.filter {
+          let f = $0.convert($0.bounds, to: nil)
+          return f.minY >= visible.minY + 24 - 0.5 && f.maxY <= visible.maxY + 0.5
+        }.count
+      }
+      for height in [560, 234] as [CGFloat] {
+        try await ctx.step("a \(Int(height)) pt page") {
+          let page = PasswordsPage(app: app, env: env)
+          page.frame = CGRect(x: 360, y: 40, width: 671, height: height)
+          content.addSubview(page)
+          defer { page.removeFromSuperview() }
+          page.layoutSubtreeIfNeeded()
+          await ctx.sleep(0.5)
+          let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager }, "the passwords list")
+          let shown = page.convert(page.bounds, to: nil)
+          let list = manager.convert(manager.bounds, to: page)
+          ctx.log("the list \(Int(list.minY))–\(Int(list.maxY)) in a \(Int(height)) pt page")
+          if height >= 560 {
+            ctx.expect(abs(list.maxY - (height - 10)) < 1, "the list ends 10 pt above the page's bottom (\(Int(list.maxY)))")
+            ctx.expect(manager.enclosingScrollView.map { ($0.documentView?.frame.height ?? 0) <= $0.contentView.bounds.height + 0.5 } ?? true,
+                       "a page that fits doesn't scroll")
+            ctx.capture(w, "passwords-page-\(Int(height))pt")
+            return
+          }
+          ctx.expect(list.height >= 200, "the list keeps room for its toolbar, header and two logins (\(Int(list.height)) pt)")
+          let scroll = try ctx.unwrap(manager.enclosingScrollView, "the page's own scroll view")
+          ctx.capture(w, "passwords-page-\(Int(height))pt")
+          for _ in 0..<20 {
+            let clip = scroll.contentView.bounds, document = scroll.documentView?.frame.height ?? 0
+            if clip.maxY >= document - 1 { break }
+            E2EInput.scroll(dy: -300, at: NSPoint(x: shown.midX, y: shown.midY), in: w)
+            await ctx.sleep(0.08)
+          }
+          await ctx.sleep(0.3)
+          // The whole list, its toolbar included, in what the page's scroll view shows.
+          let end = manager.convert(manager.bounds, to: nil)
+          let visible = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+          ctx.expect(end.minY >= visible.minY - 0.5 && end.maxY <= visible.maxY + 0.5,
+                     "scrolled to its end, the whole list is in sight (\(Int(end.minY))–\(Int(end.maxY)) of \(Int(visible.minY))–\(Int(visible.maxY)))")
+          let rows = wholeRows(in: manager, visible: visible)
+          ctx.expect(rows >= 2, "two logins whole over the fade (\(rows))")
+          ctx.capture(w, "passwords-page-\(Int(height))pt-scrolled")
+        }
+      }
+
+      // In Settings in the smallest window: the page scrolled to its end by the wheel over its top (the picker's card;
+      // over the list, the wheel scrolls the list).
+      let frame = w.frame
+      let savedAuthenticator = passwords.authenticator
+      defer {
+        env.modals.dismiss()
+        passwords.authenticator = savedAuthenticator
+        w.setFrame(frame, display: true)
+      }
+      let height = Metrics.windowMinSize.height
+      let size = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(frame.width, 1000), height: height)).size
+      w.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
+      await ctx.sleep(0.4)
+      for locked in [false, true] {
+        try await ctx.step("a \(Int(height)) pt window, Settings › Passwords \(locked ? "locked" : "with three logins")") {
+          env.modals.dismiss()
+          await ctx.sleep(0.3)
+          if locked {
+            // As the pixel suite does: the unlock it asks for on opening is refused, so the lock stays.
+            passwords.authenticator = FlatButtonsRefusingAuthenticator()
+            passwords.managerUnlock.lock()
+          }
+          env.autofillSection = .passwords
+          env.modals.present(.accountPreferences(.passwordManager))
+          try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+          await ctx.sleep(1.2)
+          let page = try ctx.unwrap(descendants(of: content).first { $0 is PasswordsPage }, "the Passwords page")
+          let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager }, "the passwords list")
+          let scroll = try ctx.unwrap(manager.enclosingScrollView, "the page's own scroll view")
+          let name = locked ? "locked" : "3-logins"
+          ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords-\(name)")
+          let top = page.convert(page.bounds, to: nil)
+          for _ in 0..<20 {
+            let clip = scroll.contentView.bounds, document = scroll.documentView?.frame.height ?? 0
+            if clip.maxY >= document - 1 { break }
+            E2EInput.scroll(dy: -300, at: NSPoint(x: top.midX, y: top.maxY - 20), in: w)
+            await ctx.sleep(0.08)
+          }
+          await ctx.sleep(0.4)
+          let end = manager.convert(manager.bounds, to: nil)
+          let visible = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+          ctx.expect(end.minY >= visible.minY - 0.5 && end.maxY <= visible.maxY + 0.5,
+                     "scrolled to its end, the whole list is in sight (\(Int(end.minY))–\(Int(end.maxY)) of \(Int(visible.minY))–\(Int(visible.maxY)))")
+          if locked {
+            // How far the lock's parts reach past its box (it centres them in the list's room).
+            let lock = try ctx.unwrap(descendants(of: manager).first { $0 is PasswordsLock }, "the lock")
+            let parts = lock.subviews.filter { !$0.isHidden }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+            ctx.log("the lock's parts \(Int(parts.minY))–\(Int(parts.maxY)) in its \(Int(lock.bounds.height)) pt box")
+            ctx.expect(parts.minY >= -0.5 && parts.maxY <= lock.bounds.height + 0.5, "the lock's parts inside its box")
+          } else {
+            let rows = wholeRows(in: manager, visible: visible)
+            ctx.expect(rows >= 2, "two logins whole over the fade (\(rows))")
+          }
+          ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords-\(name)-end")
         }
       }
     }
