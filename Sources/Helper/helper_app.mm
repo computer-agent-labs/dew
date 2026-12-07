@@ -2981,10 +2981,15 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
       removalWatch = new MutationObserver(records => {
         if (!records.some(r => r.removedNodes.length)) return;
         for (const v of playingVideos) if (!v.isConnected) { schedule(); return; }
+        watchRoots();   // still in the page: moved, maybe into a root not watched yet
       });
     }
-    // Its root, and each shadow host's root out to the document: a host taken out takes the video with it.
-    for (const v of playing) {
+    watchRoots();
+  };
+  // Each playing video's root, and each shadow host's root out to the document: a host taken out takes the video with
+  // it. Again after a move, for a root it came into.
+  const watchRoots = () => {
+    for (const v of playingVideos) {
       for (let root = v.getRootNode(); root && !watchedRoots.has(root); root = root.host ? root.host.getRootNode() : null) {
         watchedRoots.add(root);
         removalWatch.observe(root, { childList: true, subtree: true });
