@@ -233,8 +233,9 @@ public struct KnownAgent: Sendable {
   /// What it's called when found by its app, when that isn't `name`: the Codex app is ChatGPT since OpenAI folded ChatGPT
   /// into it (2026-07-09; its bundle id stayed `com.openai.codex`), while the `codex` command is still Codex.
   var appName: String?
-  /// The teams that sign the agent's own command (`codesign -dv`, 2026-12-04): its command signed by one of them is the
-  /// agent (`isVerified(key:)`), with answers that last and may cover every site. Empty where Dew doesn't know them.
+  /// The teams that sign the agent's own command (`codesign -dv` of the vendors' macOS builds, 2026-12-04 and 2026-12-07):
+  /// its command signed by one of them is the agent (`isVerified(key:)`), with answers that last and may cover every
+  /// site. Empty where the command is a script or unsigned: such an agent is known by its place only.
   var teams: [String] = []
 
   public static let all: [KnownAgent] = [
@@ -244,12 +245,13 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"],
                runsOthers: true, appName: "ChatGPT", teams: ["2DC432GLL2"]),
     KnownAgent(key: "gemini-cli", name: "Gemini CLI", executables: ["gemini"], markers: ["@google/gemini-cli"]),
-    KnownAgent(key: "grok", name: "Grok Build", executables: ["grok"], markers: ["@xai-official/grok"]),
+    KnownAgent(key: "grok", name: "Grok Build", executables: ["grok"], markers: ["@xai-official/grok"], teams: ["5Y6N3AJ54S"]),
     KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
                runsOthers: true),
-    KnownAgent(key: "copilot", name: "GitHub Copilot", executables: ["copilot"], markers: ["@github/copilot"]),
-    KnownAgent(key: "opencode", name: "OpenCode", executables: ["opencode"], markers: ["opencode-ai"]),
-    KnownAgent(key: "amp", name: "Amp", executables: ["amp"], markers: ["@sourcegraph/amp"]),
+    KnownAgent(key: "copilot", name: "GitHub Copilot", executables: ["copilot"], markers: ["@github/copilot"], teams: ["VEKTX9H2N7"]),
+    // Homebrew's own formula is built from source, unsigned: known by its place.
+    KnownAgent(key: "opencode", name: "OpenCode", executables: ["opencode"], markers: ["opencode-ai"], teams: ["5NZ4Q7NXJ4"]),
+    KnownAgent(key: "amp", name: "Amp", executables: ["amp"], markers: ["@sourcegraph/amp"], teams: ["PZT9BJUAA5"]),
     KnownAgent(key: "aider", name: "Aider", executables: ["aider"], markers: ["aider-chat"]),
     // Goose's app is `com.electron.goose` since the project moved to the Linux Foundation; Block's older builds are
     // `com.block.goose`.
@@ -305,7 +307,38 @@ public struct KnownAgent: Sendable {
   /// the team that signed the running program (`cmd:claude-code@Q6L2SF6YDW`), which an update keeps, or, for a program
   /// no team signed and an interpreter's script, to the real path it runs from (`cmd:claude-code@/opt/…/cli.js`).
   func commandKey(team: String) -> String { "cmd:\(key)@\(team)" }
-  func commandKey(place: String) -> String { "cmd:\(key)@\(Self.escaped(place: place))" }
+  func commandKey(place: String) -> String { "cmd:\(key)@\(Self.escaped(place: Self.lastingPlace(place)))" }
+
+  /// Homebrew's folders, where a formula or cask is kept under its version (`Cellar/aider/0.86.2/…`).
+  static let homebrewRoots = ["/opt/homebrew/Cellar/", "/opt/homebrew/Caskroom/", "/usr/local/Cellar/", "/usr/local/Caskroom/"]
+
+  /// Where a command runs from, as its key holds it: inside Homebrew, its path with the formula's or cask's version
+  /// folder left empty (`/opt/homebrew/Cellar/aider/0.86.2/libexec/bin/aider` is
+  /// `/opt/homebrew/Cellar/aider//libexec/bin/aider`), which `brew upgrade` keeps. Still the one program: never the rest
+  /// of its folder, nor one at a place with no version folder (a resolved path has no empty folder). A folder that isn't
+  /// a version (a conda cask's `base/`) and any other place stay as they are.
+  static func lastingPlace(_ place: String) -> String {
+    for root in homebrewRoots where place.hasPrefix(root) {
+      let parts = place.dropFirst(root.count).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+      guard parts.count == 3, !parts[0].isEmpty, !parts[2].isEmpty, isVersionFolder(parts[1]) else { return place }
+      return root + parts[0] + "//" + parts[2]
+    }
+    return place
+  }
+
+  /// Homebrew's name for a version's folder: a version (`0.86.2`, `1.2.3_1`, `2025.1`), a cask's `latest`, or a
+  /// formula built from its repository (`HEAD`, `HEAD-1a2b3c4`).
+  static func isVersionFolder(_ name: Substring) -> Bool {
+    name.first.map { ("0"..."9").contains($0) } == true || name == "latest" || name == "HEAD" || name.hasPrefix("HEAD-")
+  }
+
+  /// A key as `commandKey(place:)` makes it now: one saved with a Homebrew version in its place
+  /// (`cmd:aider@/opt/homebrew/Cellar/aider/0.86.2/bin/aider`) without it (`cmd:aider@/opt/homebrew/Cellar/aider//bin/aider`).
+  /// Any other key as it is.
+  static func lastingKey(_ key: String) -> String {
+    guard let command = command(ofKey: key), let place = place(ofKey: key) else { return key }
+    return command.agent.commandKey(place: place)
+  }
 
   /// A path as a key holds it: the characters keys are cut at (`~`, `#`, `|`) and anything hidden, percent-escaped.
   static func escaped(place: String) -> String {
@@ -378,8 +411,12 @@ public struct KnownAgent: Sendable {
   func match(_ process: ProcessRecord) -> Match? {
     // A process whose executable is unknown is matched by nothing it says about itself.
     guard !process.path.isEmpty else { return nil }
-    // A versioned or per-platform build ("codex-aarch64-apple-darwin") counts; text in other arguments (a prompt) doesn't.
-    let named = { (name: String) in executables.contains { name == $0 || name.hasPrefix($0 + "-") } }
+    // A versioned or per-platform build ("codex-aarch64-apple-darwin") counts, and npm's native `amp.exe`, a name it gives
+    // on every system; text in other arguments (a prompt) doesn't.
+    let named = { (file: String) in
+      let name = file.hasSuffix(".exe") ? String(file.dropLast(4)) : file
+      return executables.contains { name == $0 || name.hasPrefix($0 + "-") }
+    }
     let marked = { (place: String) in markers.contains { place.lowercased().contains($0.lowercased()) } }
     if named((process.path as NSString).lastPathComponent.lowercased()) || marked(process.path) { return .program }
     guard let script = Self.script(of: process) else { return nil }
@@ -598,8 +635,14 @@ extension AgentIdentity {
 
   /// A path as the person reads it: the home folder as `~`, and anything that could hide or reorder what it says
   /// (`isHidden`, and the blank Braille pattern) shown as "?", since any app can choose its path.
+  /// A Homebrew place's version folder, left empty in its key (`KnownAgent.lastingPlace`), reads as `…`
+  /// (`/opt/homebrew/Cellar/aider/…/libexec/bin/aider`).
   public static func shown(path: String) -> String {
-    let path = (path as NSString).abbreviatingWithTildeInPath
+    var path = path
+    if KnownAgent.homebrewRoots.contains(where: path.hasPrefix), let empty = path.range(of: "//") {
+      path.replaceSubrange(empty, with: "/…/")
+    }
+    path = (path as NSString).abbreviatingWithTildeInPath
     return String(String.UnicodeScalarView(path.unicodeScalars.map { isHidden($0) || $0 == blank ? "?" : $0 }))
   }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// What an agent asks about: a page's site, for per-agent, per-site permissions.
 public enum AgentSite {
@@ -185,6 +186,14 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   /// had. No caller has that key now (but a run Dew started itself), so it applies to no one until the agent takes it.
   var isLegacyCommandAnswer: Bool { keyVersion < 3 && KnownAgent.commandKeys.contains(agentKey) }
 
+  /// A held answer (`isLegacyCommandAnswer`) that no command can ever take: it lasts for good, and its agent has no team
+  /// that signs it, so none of its commands is verified, and one that isn't takes only its own process's answers
+  /// (`AgentGrantStore.adoptLegacyAnswers`). An agent with teams keeps its answers held for its signed command.
+  var isUnclaimableLegacyAnswer: Bool {
+    guard isLegacyCommandAnswer, case .always = scope else { return false }
+    return KnownAgent.all.first { $0.key == agentKey }?.teams.isEmpty == true
+  }
+
   /// What the answer covers, for the id and for one answer replacing another: every site, or one, or one's tools.
   var target: String {
     switch kind {
@@ -289,8 +298,16 @@ public final class AgentGrantStore {
         if let entries = JSONValue.decode(EarlierNames.renamed(json: data, Self.renamedNames))?.array {
           let saved = entries.compactMap { KeptJSONFile.decodeEntry(AgentGrant.self, $0) }
           kept = entries.filter { KeptJSONFile.decodeEntry(AgentGrant.self, $0) == nil }
-          grants = saved.filter { !$0.isUnboundAnswer }
-          changed = changed || grants.count != saved.count
+          grants = Self.lasting(saved.filter { !$0.isUnboundAnswer && !$0.isUnclaimableLegacyAnswer })
+          let unclaimable = saved.filter(\.isUnclaimableLegacyAnswer)
+          if !unclaimable.isEmpty {
+            let agents = Set(unclaimable.map(\.agentKey)).sorted().joined(separator: ", ")
+            Self.log.notice("""
+              removed \(unclaimable.count, privacy: .public) agent answers from before commands were bound, which no command \
+              can take (\(agents, privacy: .public))
+              """)
+          }
+          changed = changed || grants != saved
           if !sealHolds {
             // Changed outside Dew: its "Don't allow"s stay, its allows go, those this build can't read too.
             NSLog("Dew: agent answers changed outside Dew: their allows are dropped")
@@ -456,6 +473,26 @@ public final class AgentGrantStore {
   static func isOnce(_ grant: AgentGrant) -> Bool {
     if case .once = grant.scope { return true }
     return false
+  }
+
+  nonisolated static let log = Logger(subsystem: "com.dewbrowser.macos", category: "agents")
+
+  /// Answers under keys as they're made now (`KnownAgent.lastingKey`): one saved with a Homebrew version in its command's
+  /// place moves to the place without it, so the agent keeps it through `brew upgrade`. Of two that become one answer
+  /// (two versions' Always for a site), the latest stays.
+  static func lasting(_ grants: [AgentGrant]) -> [AgentGrant] {
+    var byID: [String: Int] = [:]
+    var result: [AgentGrant] = []
+    for var grant in grants {
+      grant.agentKey = KnownAgent.lastingKey(grant.agentKey)
+      if let index = byID[grant.id] {
+        if grant.created > result[index].created { result[index] = grant }
+      } else {
+        byID[grant.id] = result.count
+        result.append(grant)
+      }
+    }
+    return result
   }
 
   /// Dew Agent's answers from before its rename name it by its earlier key (`EarlierNames.agentID`, by digest).

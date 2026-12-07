@@ -1686,6 +1686,90 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(running.access(for: npm, site: "github.com"), .allowed)
   }
 
+  /// An earlier Dew's file of answers given before commands were bound, read after the upgrade: a command signed by its
+  /// agent's team takes its Always answers, unasked (npm's Amp, whose native program it names `amp.exe`); those of an
+  /// agent no team signs, which none of its commands can ever take, are removed at load. Answers a signed command could
+  /// still take (Claude Code's), and a running process's own, stay held.
+  func testAnEarlierDewsAnswersAfterTheUpgrade() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-grants-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent(AgentGrantStore.fileName)
+    let running = AgentSession(pid: 700, started: 7)
+    func old(_ key: String, _ site: String, _ scope: AgentGrant.Scope = .always, everySite: Bool = false) -> AgentGrant {
+      AgentGrant(agentKey: key, agentName: key, site: site, scope: scope, allowed: true, everySite: everySite, keyVersion: 2)
+    }
+    try JSONEncoder().encode([old("amp", "github.com"), old("aider", "github.com"), old("aider", "every", everySite: true),
+                              old("aider", "gitlab.com", .session(running)), old("claude-code", "github.com")]).write(to: file)
+    let token = SealTokenMemory()
+    func open() -> AgentGrantStore {
+      AgentGrantStore(file: file, seal: DewAgentAutoModeSeal(store: token, purpose: AgentGrantStore.sealName.purpose), isAlive: { _ in true })
+    }
+    let store = open()
+    XCTAssertEqual(store.grants.filter { $0.agentKey == "aider" }.map(\.site), ["gitlab.com"], "no command can take the Always answers")
+    XCTAssertEqual(store.grants.filter(\.isLegacyCommandAnswer).map(\.agentKey).sorted(), ["aider", "amp", "claude-code"])
+
+    let native = "/opt/homebrew/lib/node_modules/@ampcode/cli/bin/amp.exe"
+    let amp = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, native, ["amp"])),
+                                                             signers: [500: .developer(team: "PZT9BJUAA5", identifier: "com.ampcode.amp.cli", name: nil)]))
+    XCTAssertEqual(amp.key, "cmd:amp@PZT9BJUAA5")
+    XCTAssertFalse(amp.isUnverifiedAgent)
+    XCTAssertEqual(store.access(for: amp, site: "github.com"), .allowed, "signed by its team: its Always, unasked")
+    XCTAssertEqual(open().access(for: amp, site: "github.com"), .allowed, "kept after a relaunch")
+
+    let aider = AgentIdentity(name: "Aider", key: "cmd:aider@/Users/me/.local/bin/aider", kind: .agent, session: running)
+    XCTAssertEqual(store.access(for: aider, site: "gitlab.com"), .allowed, "its own process's answer")
+    XCTAssertEqual(store.access(for: aider, site: "github.com"), .ask)
+    XCTAssertEqual(open().grants.filter { $0.agentKey == "claude-code" }.count, 1, "held for the signed Claude Code")
+  }
+
+  /// A command Homebrew keeps is known by its path without the version's folder: `brew upgrade` keeps its answers, and
+  /// one saved under a version's place moves there once. It's still that one program: another in the same folder, or a
+  /// folder that isn't a version's, is a place of its own.
+  func testABrewUpgradeKeepsAnAgentsAnswers() throws {
+    func at(_ script: String) -> AgentIdentity {
+      let python = p(500, 400, "/opt/homebrew/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/bin/python3.12",
+                     ["python3.12", script])
+      return AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: python)))
+    }
+    func aider(_ version: String, root: String = "/opt/homebrew") -> AgentIdentity { at("\(root)/Cellar/aider/\(version)/libexec/bin/aider") }
+    XCTAssertEqual(aider("0.86.2").key, "cmd:aider@/opt/homebrew/Cellar/aider//libexec/bin/aider")
+    XCTAssertEqual(aider("0.86.3").key, aider("0.86.2").key)
+    XCTAssertEqual(aider("0.86.2", root: "/usr/local").key, "cmd:aider@/usr/local/Cellar/aider//libexec/bin/aider")
+    XCTAssertEqual(aider("0.86.2").sessionKind, .own)
+    XCTAssertEqual(aider("0.86.2").commandPlace, "/opt/homebrew/Cellar/aider/…/libexec/bin/aider", "as the card shows it")
+    XCTAssertEqual(AgentGrantStore.signedBy([(aider("0.86.2").key, nil), ("aider", nil)]).first?.label,
+                   "command line: /opt/homebrew/Cellar/aider/…/libexec/bin/aider", "and Settings")
+    XCTAssertNotEqual(at("/opt/homebrew/Cellar/aider/0.86.2/libexec/bin/aider-helper").key, aider("0.86.2").key, "another program there")
+    XCTAssertEqual(at("/opt/homebrew/Caskroom/tools/1.4/bin/aider").key, "cmd:aider@/opt/homebrew/Caskroom/tools//bin/aider")
+    XCTAssertEqual(at("/opt/homebrew/Caskroom/tools/latest/bin/aider").key, "cmd:aider@/opt/homebrew/Caskroom/tools//bin/aider")
+    XCTAssertEqual(at("/opt/homebrew/Caskroom/tools/bin/aider").key, "cmd:aider@/opt/homebrew/Caskroom/tools/bin/aider", "no version: another program")
+    let conda = at("/opt/homebrew/Caskroom/miniconda/base/bin/aider")
+    XCTAssertEqual(conda.key, "cmd:aider@/opt/homebrew/Caskroom/miniconda/base/bin/aider", "not a version's folder: as it is")
+    XCTAssertNotEqual(at("/opt/homebrew/Caskroom/miniconda/base/envs/work/bin/aider").key, conda.key)
+    let elsewhere = AgentGrant(agentKey: "cmd:aider@/Users/me/.local/bin/aider", agentName: "Aider", site: "github.com", scope: .always, allowed: true)
+    XCTAssertEqual(AgentGrantStore.lasting([elsewhere]), [elsewhere], "any other place as it is")
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-grants-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent(AgentGrantStore.fileName)
+    func saved(_ version: String, created: TimeInterval) -> AgentGrant {
+      AgentGrant(agentKey: "cmd:aider@/opt/homebrew/Cellar/aider/\(version)/libexec/bin/aider", agentName: "Aider", site: "github.com",
+                 scope: .always, allowed: true, created: Date(timeIntervalSince1970: created))
+    }
+    try JSONEncoder().encode([saved("0.86.0", created: 1), saved("0.86.1", created: 2)]).write(to: file)
+    let token = SealTokenMemory()
+    func open() -> AgentGrantStore {
+      AgentGrantStore(file: file, seal: DewAgentAutoModeSeal(store: token, purpose: AgentGrantStore.sealName.purpose), isAlive: { _ in true })
+    }
+    let store = open()
+    XCTAssertEqual(store.grants.map(\.agentKey), ["cmd:aider@/opt/homebrew/Cellar/aider//libexec/bin/aider"], "two versions' answers are one")
+    XCTAssertEqual(store.grants.first?.created, Date(timeIntervalSince1970: 2), "the latest")
+    XCTAssertEqual(store.access(for: aider("0.86.3"), site: "github.com"), .allowed)
+    XCTAssertEqual(open().access(for: aider("0.86.3"), site: "github.com"), .allowed, "saved so")
+  }
+
   // MARK: The seal
 
   /// The answers' file is sealed with a token in the Keychain: written outside Dew, its allows go and its Don't allows
