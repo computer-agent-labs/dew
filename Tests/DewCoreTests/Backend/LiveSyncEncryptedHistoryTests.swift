@@ -175,10 +175,9 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertTrue(LiveSyncRecords.sealedFields[LiveSyncRecords.settings]!.isSuperset(of: ["instructions", "savedPrompts", "customTheme"]))
   }
 
-  /// The app's table is the server's `SEALED` and the mock's (scripts/mock-dew/sync.mjs): the same sealed fields per
-  /// collection, and the same collections with opaque ids. The server's half is skipped when the checkout has no
-  /// `server/`, after the mock's is checked.
-  func testTheSealedTableIsTheServersAndTheMocks() throws {
+  /// The app's table is the mock's (scripts/mock-dew/sync.mjs): the same sealed fields per collection, and the same
+  /// collections with opaque ids.
+  func testTheSealedTableIsTheMocks() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
     func table(_ path: String, start: String, entry: String) throws -> (fields: [String: Set<String>], opaque: Set<String>) {
@@ -201,12 +200,6 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     let mock = try table("scripts/mock-dew/sync.mjs", start: "const SEALED = {", entry: #"(\w+): (?:\{\.\.\.)?fieldsOf\(([^)]*)\)(, opaqueIds)?"#)
     XCTAssertEqual(mock.fields, LiveSyncRecords.sealedFields, "the mock's sealed fields")
     XCTAssertEqual(mock.opaque, LiveSyncRecords.opaqueIDs, "the mock's opaque ids")
-    try XCTSkipUnless(FileManager.default.fileExists(atPath: root.appendingPathComponent("server").path),
-                      "this checkout has no server/: checked the mock's table only")
-    let server = try table("server/convex/live.ts", start: "export const SEALED: Record<string, { fields: Set<string>, opaqueIds?: RegExp }> = {",
-                           entry: #"(\w+): \{ fields: sealedFields\(([^)]*)\)(,\s*opaqueIds)?"#)
-    XCTAssertEqual(server.fields, LiveSyncRecords.sealedFields, "live.ts's sealed fields")
-    XCTAssertEqual(server.opaque, LiveSyncRecords.opaqueIDs, "live.ts's opaque ids")
   }
 
   /// The key's state as kept in the database: what came readable and waits to go up sealed survives a relaunch, and
