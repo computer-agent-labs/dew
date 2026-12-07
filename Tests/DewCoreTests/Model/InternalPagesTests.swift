@@ -1,4 +1,3 @@
-import GRDB
 import XCTest
 @testable import DewCore
 
@@ -10,12 +9,9 @@ final class InternalPagesTests: XCTestCase {
     let tab = BrowserTab(url: URL(string: "other://newpage?id=1"))
     XCTAssertEqual(tab.url?.absoluteString, "other://newpage?id=1")
     XCTAssertFalse(tab.isNewPage)
-    tab.url = URL(string: "otherapp://open?x=1")
-    XCTAssertEqual(tab.url?.absoluteString, "otherapp://open?x=1", "another app's link scheme is its own")
     XCTAssertEqual(BrowserTab.newPageURL.absoluteString, "dew://newpage")
     XCTAssertTrue(BrowserTab.isInternal(URL(string: "dew://newpage")))
     XCTAssertFalse(BrowserTab.isInternal(URL(string: "other://newpage")))
-    XCTAssertFalse(BrowserTab.isInternal(URL(string: "otherapp://open")))
     XCTAssertFalse(BrowserTab.isNewPageAddress("other://newpage"))
     XCTAssertTrue(BrowserTab.isNewPageAddress("dew://newpage?x"))
     XCTAssertFalse(BrowserTab.isNewPageAddress("https://example.com/dew://newpage"))
@@ -67,49 +63,13 @@ final class InternalPagesTests: XCTestCase {
     XCTAssertFalse(BrowserTab(url: URL(string: "dew://extensions")).isNewPage)
   }
 
-  func testStoredPagesAreConvertedAtLaunch() throws {
-    let queue = try DatabaseQueue()
-    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
-    try queue.write { db in
-      try db.execute(sql: "INSERT INTO workspace (id, sortKey, title, isPrivate, autoClosing, showBadge, createdAt) VALUES ('w', 0, 'W', 0, 0, 0, 0)")
-      for (id, url) in [("a", "sigma://newpage"), ("b", "sigmaos://open"), ("c", "https://example.com/")] {
-        try db.execute(sql: "INSERT INTO tab (id, workspaceId, sortKey, url, createdAt) VALUES (?, 'w', 0, ?, 0)", arguments: [id, url])
-      }
-    }
-    _ = try AppDatabase(queue)
-    let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM tab ORDER BY id") }
-    XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
-  }
-
-  /// Favorites got a table of their own after `v5-dew-pages`: `v7-dew-pages` converts theirs.
-  func testStoredFavoritesAreConvertedAtLaunch() throws {
-    let queue = try DatabaseQueue()
-    try AppDatabase.migrator.migrate(queue, upTo: "v6-live-sync")
-    try queue.write { db in
-      for (id, url) in [("a", "sigma://newpage"), ("b", "sigmaos://open"), ("c", "https://example.com/")] {
-        try db.execute(sql: "INSERT INTO applet (id, sortKey, url, createdAt) VALUES (?, 0, ?, 0)", arguments: [id, url])
-      }
-    }
-    _ = try AppDatabase(queue)
-    let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM favorite ORDER BY id") }
-    XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
-  }
-
-  /// A record with another app's address (`other://`) is applied as it is: an address, not a New Page. A used New Page
-  /// (a page under it, renamed) goes up as `dew://newpage`.
+  /// Live sync sends a used New Page (a page under it, renamed) as `dew://newpage`.
   func testLiveSyncSendsAUsedNewPageAsDews() async throws {
     let server = FakeLiveServer()
     let a = await LiveMac("mac-a", server: server)
     let w = Fixture.workspace("W", in: a.library)
     Fixture.tab("https://example.com/", title: "Other", in: w)
     try await a.start()
-    let id = UUID()
-    server.inject(LiveSyncRecords.page, id.uuidString, device: "mac-old", create: true,
-                  fields: ["workspace": w.id.uuidString, "url": "other://newpage", "title": "New Page", "order": 5])
-    try await a.round()
-    let page = try XCTUnwrap(w.tabs.first { $0.id == id })
-    XCTAssertEqual(page.url?.absoluteString, "other://newpage")
-    XCTAssertFalse(page.isNewPage)
     let newPage = Fixture.tab("dew://newpage", title: "New Page", in: w)
     let child = Fixture.tab("https://example.com/child", title: "Child", in: w)
     child.parent = newPage

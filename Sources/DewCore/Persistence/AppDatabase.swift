@@ -231,11 +231,6 @@ public struct AppDatabase: Sendable {
         t.add(column: "dividerId", .text)
       }
     }
-    // Stored `sigma://` addresses (SigmaOS's own pages) become Dew's `dew://`; `sigmaos://`, SigmaOS's link scheme, is
-    // left as it is. Favorites are kept in `appState` as JSON: `BrowserTab` reads theirs as `dew://` when they load.
-    m.registerMigration("v5-dew-pages") { db in
-      try db.execute(sql: "UPDATE tab SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
-    }
     m.registerMigration("v5-dew-storage", migrate: DewStorageMigration.migrate)
     // Live sync's state (`LiveSyncLedger`), saved with each change batch; history visits it has sent or received.
     m.registerMigration("v6-live-sync") { db in
@@ -253,13 +248,6 @@ public struct AppDatabase: Sendable {
       }
       try db.alter(table: "historyVisit") { t in t.add(column: "synced", .boolean).notNull().defaults(to: false) }
       try db.create(index: "historyVisit_on_synced", on: "historyVisit", columns: ["synced", "visitedAt"])
-    }
-    // Live sync sends pages' and favorites' addresses as stored: favorites have a table of their own since `v5-dew-storage`
-    // (after `v5-dew-pages`), and a page it brought over can still have SigmaOS's `sigma://`.
-    m.registerMigration("v7-dew-pages") { db in
-      for table in ["tab", "applet"] {
-        try db.execute(sql: "UPDATE \(table) SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
-      }
     }
     // Tweaks (`Tweak`).
     m.registerMigration("v8-tweaks") { db in

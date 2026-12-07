@@ -46,8 +46,7 @@ public enum DataFormat {
              + "profiles or rules), dew:// pages, the sign-in token's file and keys renamed (signed out), Dew Agent's "
              + "report column and run journal renamed (no page saves), favorites' table and pinned pages' columns renamed "
              + "(no favorites, no page saves)",
-           migrations: ["app:v5-dew-pages", "app:v5-dew-storage", "app:v7-dew-pages", "app:v32-dew-agent-names",
-                        "app:v35-favorite-and-pinned-names"]),
+           migrations: ["app:v5-dew-storage", "app:v32-dew-agent-names", "app:v35-favorite-and-pinned-names"]),
     Change(format: 2, what: "Dew Agent's earlier names go: its threads' kind and title source and drawn symbols' maker under its "
              + "id now (an older build reads its threads as an outside agent's and saves them so), its AI switches' "
              + "settings (they read as their defaults) and its seals' tokens (auto mode reads as off and asks)",
