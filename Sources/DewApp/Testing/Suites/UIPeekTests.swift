@@ -260,8 +260,8 @@ extension UISuites {
       }
 
       // 10. Going to the side page closes a Peek over the main page, though the main page still shows; Undo brings it back
-      // there. A Peek over the side page: the split closing closes it; Undo opens the split and the Peek once the side page
-      // shows; with the split's open called off first, it doesn't come back, then or later.
+      // there. A Peek over the side page: going to the main page closes it; so does the split closing; Undo opens the split
+      // and the Peek once the side page shows; with the split's open called off first, it doesn't come back, then or later.
       let sidePage = try ctx.unwrap(sidePages().first { d.e2eBrowser(tabID: $0) === anyPage }, "the side page")
       try await ctx.waitUntil("the side page shows", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
       await d.e2eSelectTab(id: page)
@@ -280,6 +280,15 @@ extension UISuites {
 
       await E2EInput.click(at: try await ctx.windowPoint(for: "#next", handle: anyPage), in: w, modifiers: [.command, .option])
       try await ctx.waitUntil("a Peek over the side page", timeout: 6) { peek() != nil }
+      // Going to the main page, which already shows (⌃Tab's usual pick): the Peek closes, and the main page keeps the
+      // keyboard once it has gone (its going gives it back to the side page it was opened from).
+      await d.e2eSelectTab(id: page)
+      try await ctx.waitUntil("the main page gone to: the Peek over the side page closed", timeout: 3) { peek() == nil && app.cards.top == nil }
+      await ctx.sleep(0.5)
+      ctx.expect(app.focusedTab?.id.uuidString == page, "the main page gone to has the keyboard",
+                 "focused \(app.focusedTab?.id.uuidString ?? "none"), main \(page), on \(String(describing: app.currentWorkspace?.liveState.focusedOn))")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#next", handle: anyPage), in: w, modifiers: [.command, .option])
+      try await ctx.waitUntil("a Peek over the side page again", timeout: 6) { peek() != nil }
       app.effects.setSplitScreen(open: false)
       try await ctx.waitUntil("the split closed: the Peek over its page closed", timeout: 4) { peek() == nil && app.displayedSecondaryTab == nil }
       app.undo()
