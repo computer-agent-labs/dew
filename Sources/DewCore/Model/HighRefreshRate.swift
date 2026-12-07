@@ -4,7 +4,9 @@ import Foundation
 /// instead of 60. "When plugged in" is the default for anyone who never chose (`Preferences.storedHighRefreshRate`); Off
 /// was the earlier default and stays for anyone who turned the old switch off. Scrolling runs at the
 /// display's rate either way: only pages' own frames (rAF, style, layout, paint) are held to 60
-/// (`EnginePreferences.throttleTo60HzFeature`).
+/// (`EnginePreferences.throttleTo60HzFeature`). Not so in a Chromium PDF: its pages only move on its own frames (the
+/// PDF is drawn on the main thread), so a Chromium PDF always runs at the display's rate, whatever this says
+/// (the renderer helper's `DewMainFrameRate.h`); at rest it draws no frames, so it costs nothing then.
 ///
 /// "When plugged in" switches as the Mac is plugged in or unplugged, without a reload, on an engine with Chromium patch
 /// 0027 (`dew_main_frame_full_rate_v1`); on an engine without it, the choice is made at launch (the power source of

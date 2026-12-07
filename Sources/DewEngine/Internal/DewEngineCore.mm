@@ -483,6 +483,9 @@ NSArray<NSString*>* ChromiumPatches() {
 // DEW_MSG_MAIN_FRAME_RATE at each frame attach (a spare renderer started before a change, a cross-site navigation's new
 // renderer; never from extra_info, which CEF hands every renderer of a page as it was at the page's creation) and on
 // each change. Set on the UI (main) thread; read there, the atomics only so a stray read elsewhere is defined.
+// A PDF renderer always runs at full rate, decided in the renderer helper (DewMainFrameRate.h): the launch hook below
+// can't tell one apart (Chromium adds --pdf-renderer after CEF's OnBeforeChildProcessLaunch), and CEF gives Dew no
+// frame of it, so the changes never reach it.
 std::atomic<bool> g_mainFrameRateLive{false};
 std::atomic<bool> g_mainFrameFullRate{false};
 std::atomic<bool> g_mainFrameRateEverChanged{false};

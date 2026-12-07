@@ -15,6 +15,7 @@
 //   "dew.hz" at each frame attach and change
 // - Chromium patch 0026's native form signal, on while a page here runs Dew's field scripts → window.dew.nativeFormSignal
 #include "helper_app.h"
+#include "../DewEngine/Internal/DewMainFrameRate.h"
 #include "../DewEngine/Internal/DewPatchExports.h"
 
 #include <dlfcn.h>
@@ -425,9 +426,18 @@ void* FrameworkExport(const char* symbol, std::string& lookup) {
 // renderer when it has the patch), dew_main_frame_full_rate_v1(1) lets this renderer's pages draw at the display's
 // rate, and 0 holds them to 60 Hz again, from their next frame. The browser process sends the rate on the command line
 // (kMainFrameFullRateSwitch, only when the switch is live), then at each frame attach and each change (kMsgMainFrameRate).
+// A PDF renderer (--pdf-renderer) stays at full rate whatever it's sent (DewMainFrameRate.h).
 using MainFrameFullRateFn = int (*)(int full_rate);
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
 constexpr char kMsgMainFrameRate[] = "dew.hz";
+
+bool IsPdfRenderer() {
+  static const bool pdf = [] {
+    CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
+    return command_line && command_line->HasSwitch("pdf-renderer");
+  }();
+  return pdf;
+}
 
 void SetMainFrameFullRate(bool full_rate) {
   static const MainFrameFullRateFn fn = [] {
@@ -4908,8 +4918,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // hooks once per renderer so subframes run with zero JS bootstrap overhead.
   void OnWebKitInitialized() override {
     CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
-    if (command_line && command_line->HasSwitch(kMainFrameFullRateSwitch)) {
-      SetMainFrameFullRate(command_line->GetSwitchValue(kMainFrameFullRateSwitch).ToString() == "1");
+    const bool has_rate = command_line && command_line->HasSwitch(kMainFrameFullRateSwitch);
+    const int rate = dew::RendererLaunchMainFrameRate(
+        has_rate, has_rate && command_line->GetSwitchValue(kMainFrameFullRateSwitch).ToString() == "1",
+        IsPdfRenderer());
+    if (rate >= 0) {
+      SetMainFrameFullRate(rate == 1);
     }
     // Developer mode's pages without Dew when this renderer started ("<id>:<site>;…").
     if (command_line && command_line->HasSwitch("dew-no-dew-sites")) {
@@ -5596,7 +5610,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return true;
     }
     if (name == kMsgMainFrameRate) {
-      SetMainFrameFullRate(message->GetArgumentList()->GetBool(0));
+      SetMainFrameFullRate(dew::RendererMainFrameFullRate(message->GetArgumentList()->GetBool(0), IsPdfRenderer()));
       return true;
     }
     if (name == kMsgDrmWatch) {
