@@ -309,6 +309,7 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let content = NSView(frame: window.contentLayoutRect), frame = NSView(frame: content.bounds)
+    content.wantsLayer = true   // the window's layer tree, as an app window's
     window.contentView = content
     content.addSubview(frame)
     final class Count: @unchecked Sendable { var value = 0 }
