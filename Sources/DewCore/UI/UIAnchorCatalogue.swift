@@ -302,11 +302,23 @@ extension UIAnchors {
     // the AI settings they sit with, which Help can't put on a card either.
     if id.hasPrefix("preferences.find."), let row = SettingsSearch.entries().first(where: { $0.anchor == id }) {
       if personsSections.contains(row.tab.name) { return "it's the person's account and passwords" }
-      // Agent access too, wherever its host tab is (`agentAccessHost`).
-      if row.tab.isSameTab(as: .dewAgent) || row.opens == .agentAccess { return "only the person changes AI and what agents may do" }
+      // Agent access too, wherever its host tab is (`agentAccessHost`), and the agents' own switches with what they reveal
+      // (Full access, under Let agents control Dew), which a build without AI has on Advanced.
+      if row.tab.isSameTab(as: .dewAgent) || row.opens == .agentAccess || isAgentsAccess(row) {
+        return "only the person changes AI and what agents may do"
+      }
     }
     if personOnlyPrefixes.contains(where: { id.hasPrefix($0) }) { return "only the person answers it" }
     return nil
+  }
+
+  /// Whether Settings' search's `row` is one of the switches no `dew` changes (`OutsideAgentAccess.neverFromDew`), or shows
+  /// only under one.
+  private static func isAgentsAccess(_ row: SettingsSearchEntry) -> Bool {
+    let keys = [(row.anchor, "preferences.find."), (row.revealedBy ?? "", "settings.")].compactMap { id, prefix in
+      id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
+    }
+    return keys.contains(where: OutsideAgentAccess.neverFromDew.contains)
   }
 
   /// Whether an agent may point at `id`: a control in the catalogue that isn't the person's alone (`personOnly`).
