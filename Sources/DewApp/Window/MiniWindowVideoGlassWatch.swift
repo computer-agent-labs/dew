@@ -116,12 +116,18 @@ final class MiniWindowVideoGlassWatch {
       }
       let fullScreen = window.styleMask.contains(.fullScreen)
         || (window.windowController as? MiniWindowController)?.state.isFullScreen == true
-      // Our other glass in it (a question, a toast, the find bar): its own live backdrop; the window stays live.
-      let holdsLive = MaxGlassPresence.shown(in: window, outside: background) > 0
+      // Our other glass in it that stays live on the picture (a question, a toast, the find bar): the window stays live.
+      let holdsLive = Self.otherLiveGlass(in: window, outside: background) > 0
       let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window, order: order), fullScreen: fullScreen,
                                                                 holdsLive: holdsLive, videos: videos)
       hold.update(wanted: wanted, immediately: !enabled || fullScreen || holdsLive)
     }
+  }
+
+  /// Our glass in `window` outside its frame's that would stay live on the picture: not glass on the frame's glass (the
+  /// header's, `overDesktop`), which goes clear there too.
+  private static func otherLiveGlass(in window: NSWindow, outside background: NSView) -> Int {
+    MaxGlassPresence.shown(in: window, outside: background) { view in (view.superview as? GlassView)?.overDesktop != true }
   }
 
   /// What the rule reads for `window` now, in one line (E2E checks log it).
@@ -131,8 +137,16 @@ final class MiniWindowVideoGlassWatch {
     let videos = sources.map { "#\($0.windowNumber)@\(order[$0.windowNumber].map(String.init) ?? "?") \(Self.shown($0))" }
     return "enabled \(isEnabled), runtimes \(runtimes.allObjects.count), videos [\(videos.joined(separator: ", "))], "
       + "mini #\(window.windowNumber)@\(order[window.windowNumber].map(String.init) ?? "?") \(Self.shown(window)), "
-      + "other live glass \(background.map { MaxGlassPresence.shown(in: window, outside: $0.0) } ?? -1), "
-      + "hold \(background.map { "\($0.1.isOn)" } ?? "none"), ordered \(NSApp.orderedWindows.map(\.windowNumber))"
+      + "other live glass \(background.map { Self.otherLiveGlass(in: window, outside: $0.0) } ?? -1), "
+      + "hold \(background.map { "\($0.1.isOn)" } ?? "none"), ordered \(NSApp.orderedWindows.map(\.windowNumber)), "
+      + "glass in it: \(MaxGlassPresence.shownViews(in: window).map(Self.lineage).joined(separator: "; "))"
+  }
+
+  /// A view's class and its ancestors' up to the window's content (for `explain`).
+  private static func lineage(_ view: NSView) -> String {
+    var names: [String] = [], at: NSView? = view
+    while let v = at, names.count < 7 { names.append(String(describing: type(of: v))); at = v.superview }
+    return names.joined(separator: "<")
   }
 
   /// The windows showing a page with a video playing now, up in this Space: Dew's browser windows and mini-windows.

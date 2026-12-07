@@ -162,11 +162,17 @@ public enum MaxGlassPresence {
   }
 
   /// The glass views shown in `window` outside `outside` with a backdrop live (none hidden, nor under a hidden view;
-  /// not one turned off, as a parked sidebar's).
-  public static func shown(in window: NSWindow, outside: NSView? = nil) -> Int {
+  /// not one turned off, as a parked sidebar's) that `counts` (the app's: not glass that goes clear on the picture).
+  public static func shown(in window: NSWindow, outside: NSView? = nil, where counts: (NSView) -> Bool = { _ in true }) -> Int {
+    shownViews(in: window, outside: outside, where: counts).count
+  }
+
+  /// Those views themselves.
+  public static func shownViews(in window: NSWindow, outside: NSView? = nil,
+                                where counts: (NSView) -> Bool = { _ in true }) -> [NSView] {
     views.allObjects.filter { view in
       view.window === window && !view.isHiddenOrHasHiddenAncestor && outside.map { !view.isDescendant(of: $0) } ?? true
-        && view.layer.map { MiniWindowVideoGlass.liveBackdrops(in: $0) > 0 } ?? false
-    }.count
+        && view.layer.map { MiniWindowVideoGlass.liveBackdrops(in: $0) > 0 } ?? false && counts(view)
+    }
   }
 }
