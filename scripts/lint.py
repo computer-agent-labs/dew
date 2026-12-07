@@ -87,6 +87,11 @@
 19. The renderer helper's page-language sample is the app's: `kLangSampleScript` (Sources/Helper/helper_app.mm) is
    `PageLanguageSample.script` (Sources/DewCore/Engine/PageLanguageSample.swift) character for character, so the
    translator reads the same sample whether the helper or the DevTools fallback runs it.
+20. Files outside Private/ point into it only at its hooks (docs/public-repo.md): in a checkout whose Private/ is its
+   own checkout (or a checkout without the optional Private/ folder), no text file git lists, new ones too, names a
+   Private/ path past a hook point (check-public-private.py's PRIVATE_POINTS: the folders the build adds, the server
+   settings, the optional scripts, helpers and fixtures) or an internal doc listed in the optional private file. A
+   checkout that tracks Private/ passes.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -985,13 +990,15 @@ def brand_font_tracked(root):
 
 
 def private_names(root):
-    """Rule 18: public files name nothing only Private/ declares."""
+    """Rules 18 and 20: public files name nothing only Private/ declares, and point into it only at its hooks."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("dew_public_private", os.path.join(REPO, "scripts/check-public-private.py"))
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
     return [f"{rel}:{line}: names {name}, which only {where} declares (docs/public-repo.md, rule 18)"
-            for rel, line, name, where in check.findings(root)]
+            for rel, line, name, where in check.findings(root)] + \
+        [f"{rel}:{line}: points into the private side ({what}): name the hook, not the private file or doc "
+         "(docs/public-repo.md, rule 20)" for rel, line, what in check.pointer_findings(root)]
 
 
 LANG_SAMPLE_HELPER = "Sources/Helper/helper_app.mm"

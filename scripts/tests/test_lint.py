@@ -626,18 +626,26 @@ class LintTests(unittest.TestCase):
         self.assertEqual(problems, [], (files, marks))
 
 
-    # 17. Files outside Private/ name nothing only Private/ declares.
+    # 18 and 20. Files outside Private/ name nothing only Private/ declares, and point into Private/ only at its hooks.
 
-    def private_names(self):
+    def check(self):
         spec = importlib.util.spec_from_file_location("dew_public_private", SCRIPT.parent / "check-public-private.py")
         check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(check)
-        self.assertEqual(len(lint.private_names(self.root)), len(check.findings(self.root)), "lint runs the check")
-        return [(rel, line, name) for rel, line, name, _ in check.findings(self.root)]
+        self.assertEqual(len(lint.private_names(self.root)),
+                         len(check.findings(self.root)) + len(check.pointer_findings(self.root)), "lint runs the check")
+        return check
+
+    def private_names(self):
+        return [(rel, line, name) for rel, line, name, _ in self.check().findings(self.root)]
 
     def test_a_public_file_naming_a_private_type_fails(self):
         self.write("Private/Sources/DewApp/Chat.swift", "final class ChatPanel {}\nfunc askModel() {}\n")
-        self.write("Sources/DewApp/Home.swift", "// ChatPanel draws here\nlet a = ChatPanel()\nlet b = \"askModel\"\naskModel()\n")
+        # The private repository's other Swift (its own app, experiments) isn't what the public build links.
+        self.write("Private/ios/App/Phone.swift", "final class PhoneOnly {}\n")
+        self.write("Private/experiments/Try.swift", "func tryIt() {}\n")
+        self.write("Sources/DewApp/Home.swift", "// ChatPanel draws here\nlet a = ChatPanel()\nlet b = \"askModel\"\naskModel()\n"
+                   "let c = PhoneOnly()\ntryIt()\n")
         self.assertEqual(self.private_names(), [("Sources/DewApp/Home.swift", 2, "ChatPanel"), ("Sources/DewApp/Home.swift", 4, "askModel")])
 
     def test_a_name_public_code_declares_too_or_a_tree_without_private_passes(self):
@@ -645,6 +653,56 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.private_names(), [], "no Private/")
         self.write("Private/Tests/Helpers.swift", "func wrapped() {}\n")
         self.assertEqual(self.private_names(), [], "an enum case of the same name")
+
+    # Every hook point the build uses, as public files name them.
+    HOOKS = ["Private/", "Private/Sources", "Private/Sources/DewCore", "Private/Sources/DewApp/",
+             "Private/Sources/DewApp/Testing", "Private/Sources/DewApp/App/DewAppPrivateExtras+<Area>.swift",
+             "Private/Sources/DewCLI", "Private/Sources/DewShared", "Private/Sources/DewCore/DesignSystem/Resources/Fonts/BrandDisplay.ttf",
+             "Private/Tests", "Private/Tests/DewCoreTests", "Private/Tests/Fixtures", "Private/Config/",
+             "Private/Config/Server.xcconfig", "Private/Helpers", "Private/Helpers/PasswordsExport/prebuilt/PasswordsExport.app",
+             "Private/scripts/", "Private/scripts/lint-known.txt", "Private/scripts/unit_test_paths.py",
+             "Private/scripts/check-passwords-helper.sh", "Private/scripts/dev-app-production-hosts",
+             "Private/scripts/dev-app-server.zsh", "Private/scripts/mock-dew",
+             "Private/scripts/mock-dew/billing.mjs", "Private/server", "Private/server/.env.local",
+             "Private/server/convex/live.ts", "Private/private.mk", "Private/ios", "Private/gate/internal-docs.txt"]
+
+    def pointers(self):
+        return [(rel, line, what) for rel, line, what in self.check().pointer_findings(self.root)]
+
+    def test_a_public_file_points_into_private_only_at_a_hook(self):
+        import subprocess
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.write("docs/hooks.md", "".join(f"- `{hook}`, and {hook}.\n" for hook in self.HOOKS) +
+                   '#include? "../Private/Config/Server.xcconfig"\n'
+                   'new URL(`../../Private/scripts/mock-dew/${file}`, import.meta.url)\n')
+        self.write("Makefile", "-include Private/private.mk\n")
+        subprocess.run(["git", "-C", self.root, "add", "-A"], check=True)
+        self.assertEqual(self.pointers(), [], "every hook point passes")
+        # Past a hook by a folder, a file, or a dot and a suffix; and the same from `../`.
+        refused = ["Private/Sources/DewApp/DewAgent/Chat/X.swift", "Private/scripts/mock-dew/other.mjs",
+                   "Private/Config/Secrets.xcconfig", "Private/Tests/DewCoreTests/ChatTests.swift",
+                   "Private/.env.production", "Private/.git/config", "Private/server.secret.md",
+                   "../Private/Sources/DewApp/Chat/X.swift"]
+        self.write("Sources/DewApp/Home.swift", "".join(f"// see {path}\n" for path in refused))
+        subprocess.run(["git", "-C", self.root, "add", "Sources"], check=True)
+        # A new file counts before it's added; Private/'s own files, the checker's tests and ignored files don't. The
+        # internal docs are the ones listed in the optional private file.
+        self.write("Private/gate/internal-docs.txt", "# its docs\ndocs/[\\w-]*-notes\\.md\n\\bLOG\\.md\ndocs/diary/\n")
+        self.write("scripts/new.sh", "# docs/sync-notes.md, LOG.md and docs/diary/today.md say why\n")
+        self.write("Private/docs/notes.md", "Private/Sources/DewApp/DewAgent/Chat/X.swift\n")
+        self.write("scripts/tests/test_x.py", "# Private/Sources/DewApp/DewAgent/Chat/X.swift\n")
+        self.write(".gitignore", "/scratch/\n")
+        self.write("scratch/note.md", "LOG.md\n")
+        self.assertEqual(self.pointers(), [("Sources/DewApp/Home.swift", i + 1, path.removeprefix("../"))
+                                           for i, path in enumerate(refused)] + [
+            ("scripts/new.sh", 1, "docs/sync-notes.md"), ("scripts/new.sh", 1, "LOG.md"),
+            ("scripts/new.sh", 1, "docs/diary/")])
+        self.assertTrue(any("rule 20" in p for p in lint.private_names(self.root)))
+        # A checkout that tracks Private/ itself isn't read.
+        subprocess.run(["git", "-C", self.root, "add", "Private"], check=True)
+        self.assertEqual(self.pointers(), [])
+        with tempfile.TemporaryDirectory() as elsewhere:
+            self.assertEqual(self.check().pointer_findings(elsewhere), [], "not a checkout: nothing to read")
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,9 @@ It runs everything (ALL) when it can't tell:
 - shared code: SHARED_DEWCORE, Sources/DewShared, DewCore.swift, DewCore's top level, and any DewCore file whose
   top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
 - a selected class no test declares (a reader renamed);
-- any path no rule knows.
+- any path no rule knows;
+- Private/ as a checkout of its own (Private/.git) with commits ahead of its own main, or uncommitted files: this diff
+  can't see what they change.
 Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
@@ -622,6 +624,28 @@ def default_base():
     return "ALL", None, f"no {' or '.join(refs)} in this checkout"
 
 
+def private_changes():
+    """What Private/ has that its own main doesn't, when Private/ is a checkout of its own (Private/.git): "N commit(s)
+    ahead of main", "uncommitted files", or both; "" when it has nothing, or when Private/ is this repository's own
+    folder (its changes are in this diff) or isn't there. A private change can break any test, so it runs everything.
+    It reads the checkout being tested (the working directory's), not this script's."""
+    root = Path(git("rev-parse", "--show-toplevel").strip()) / "Private"
+    if not (root / ".git").exists():
+        return ""
+
+    def pgit(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True).stdout.strip()
+
+    tip = pgit("rev-parse", "--verify", "--quiet", "origin/main") or pgit("rev-parse", "--verify", "--quiet", "main")
+    base = pgit("merge-base", "HEAD", tip) if tip else ""
+    if not base:
+        return "no main to compare with"
+    ahead = pgit("rev-list", "--count", f"{base}..HEAD")
+    dirty = pgit("status", "--porcelain")
+    return ", ".join(x for x in (f"{ahead} commit(s) ahead of main" if ahead not in ("", "0") else "",
+                                 "uncommitted files" if dirty else "") if x)
+
+
 def main(argv):
     if argv[:1] == ["--check-run"] and len(argv) >= 2:
         return check_run(argv[1], argv[2:])
@@ -658,6 +682,9 @@ def main(argv):
     if machine and head and head != git("rev-parse", "HEAD").strip():
         return everything(f"the checkout has {git('rev-parse', '--short=9', 'HEAD').strip()} out, not {head[:9]}: "
                           "the build would not be the change")
+    moved = private_changes()
+    if moved:
+        return everything(f"Private/ (its own checkout) has changes: {moved}")
     try:
         verdict, classes, reasons, all_reasons = select(base, head)
     except (subprocess.CalledProcessError, OSError, ValueError) as error:

@@ -283,6 +283,40 @@ class SelectorTests(unittest.TestCase):
 
     # The fail-safe rules.
 
+    def test_a_private_checkout_of_its_own_with_changes_runs_everything(self):
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        head = self.commit("change")
+        with open(".git/info/exclude", "a") as f:
+            f.write("/Private/\n")   # the public checkout ignores the private one cloned into it
+
+        def run():
+            out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", self.base, head], capture_output=True, text=True)
+            return out.stdout, out.stderr
+
+        def private(*args):
+            return subprocess.run(["git", "-C", "Private", "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
+                                  capture_output=True, text=True, check=True).stdout
+
+        selective = "-only-testing:DewCoreTests/QueryRankerTests\n"
+        self.write("Private/notes.txt", "x\n")
+        self.assertEqual(run()[0], selective, "a Private/ that isn't a checkout of its own")
+        private("init", "-q", "-b", "main")
+        private("add", "-A")
+        private("commit", "-q", "-m", "base")
+        self.assertEqual(run()[0], selective, "a clean private checkout on its main")
+        private("switch", "-q", "-c", "work")
+        self.write("Private/Sources/DewApp/Chat.swift", "final class Chat {}\n")
+        private("add", "-A")
+        private("commit", "-q", "-m", "chat")
+        out, err = run()
+        self.assertEqual(out, "ALL\n")
+        self.assertIn("1 commit(s) ahead of main", err)
+        private("switch", "-q", "main")
+        self.write("Private/Sources/DewApp/Chat.swift", "final class Chat {}\n")
+        out, err = run()
+        self.assertEqual(out, "ALL\n", "an uncommitted private file")
+        self.assertIn("uncommitted files", err)
+
     def test_a_base_that_cant_be_resolved_runs_everything(self):
         out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", "no-such-commit"], capture_output=True, text=True)
         self.assertEqual((out.returncode, out.stdout), (0, "ALL\n"))
