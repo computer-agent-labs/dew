@@ -569,8 +569,12 @@ final class FaviconLoaderTests: XCTestCase {
     // While a live browser is loading (preferOffline: true), never fire speculative URLSession fetches.
     XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missingIcon, pageURL: publicPage, isPrivate: false, preferOffline: true))
     XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: publicPage, isPrivate: false, preferOffline: true))
-    // Loopback hosts never query Google S2 even when preferOffline is false.
-    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: loopbackPage, isPrivate: false, preferOffline: false))
+    // Loopback and local names (typed, they're addresses: Go to's row) never query Google S2 even when preferOffline is
+    // false: the name would go to Google, which can't reach the site anyway.
+    for page in [loopbackPage, URL(string: "http://mars.local/")!, URL(string: "http://shop.test/")!,
+                 URL(string: "http://grafana.corp.internal/d/1")!, URL(string: "http://api.localhost:3000/")!] {
+      XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: page, isPrivate: false, preferOffline: false), "\(page)")
+    }
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(StubNetwork.requestCount, 0, "no speculative network fetch while loading or for loopback hosts")
 

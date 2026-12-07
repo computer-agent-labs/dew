@@ -279,14 +279,15 @@ public final class FaviconLoader {
     return CGFloat(pixels) >= (favoriteTileIconSize * 2 * 0.75).rounded(.up)
   }
 
-  /// True for public http(s) hosts that Google's S2 favicon service can resolve (skips loopback/local-only hosts).
+  /// True for public http(s) hosts that Google's S2 favicon service can resolve (skips loopback/local-only hosts and the
+  /// local names Lazy Search opens as addresses: `String.isLocalName`).
   private nonisolated static func supportsPublicSiteFavicon(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
           let host = url.host()?.lowercased(), !host.isEmpty else { return false }
-    if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.hasSuffix(".local") {
+    if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
       return false
     }
-    return true
+    return !host.isLocalName
   }
 
   /// The engine's favicon for a page that isn't private, the image of `url` as Chromium fetched it (with the page's

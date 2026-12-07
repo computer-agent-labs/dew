@@ -52,6 +52,10 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "http://example.com")!, typedText: "http://example.com", fromHistory: false, knownDomains: domains))
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://localhost:3000/app")!, typedText: "localhost:3000/app", fromHistory: false, knownDomains: domains))
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://127.0.0.1:8080/")!, typedText: "127.0.0.1:8080", fromHistory: false, knownDomains: domains))
+    // A typed `.test` name is a local dev server (Valet, Herd), as `.local` is a LAN device: never preloaded.
+    // Typed bare (upgraded to https otherwise), and a secured one visited before.
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "http://myapp.test")!, typedText: "myapp.test", fromHistory: false, knownDomains: domains.union(["myapp.test"])))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://myapp.test/")!, typedText: "myapp.test", fromHistory: true, knownDomains: domains.union(["myapp.test"])))
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://192.168.1.1/admin")!, typedText: "192.168.1.1/admin", fromHistory: false, knownDomains: domains))
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://example.com/account/logout")!, typedText: "example.com/account/logout", fromHistory: true, knownDomains: domains))
     XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://example.com/checkout")!, typedText: "example.com/checkout", fromHistory: true, knownDomains: domains))

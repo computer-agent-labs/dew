@@ -88,6 +88,12 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
   Ask Dew off, or in ⌥⌘N's bar). No Ask Dew (nor the Help row) for a web page: an address, a path or a site
   completing in grey. So ⏎ always goes or searches what you typed; ↓ then ⏎ jumps or asks.
   Only `/`, `*` and `#` put their mode first.
+- **What's an address** (`URL.isWebsite`), as in Chrome's omnibox: a scheme with "://" or one something opens; a
+  host with a known top-level domain; a local name (`mars.local`, `app.test`, `grafana.internal`, `api.localhost`;
+  2026-12-06, `.local` names were searched); localhost, a full IPv4 or a bracketed IPv6 address; `host:port`. A bare
+  address opens over `http://`. An unknown suffix (`printer.lan`), `.example` (made-up names in tests; Chrome opens
+  it) and a single word (`mars`, `mars:8080`, `mars/`, which Chrome opens) are searched: type `http://` to open one.
+  A local name (`String.isLocalName`) is never preloaded, nor is its row's icon asked of Google.
 - Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
   groups under them (the scores below order the groups and their rows). An answer worked out on the Mac shows over
   the bar, out of its rows (⌘C or a click copies it). Right after the top rows come Search (when Go to led), up to **2

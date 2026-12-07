@@ -71,6 +71,27 @@ final class URLExtensionTests: XCTestCase {
     XCTAssertFalse(URL.isWebsite("example.fake"))
   }
 
+  /// Local and reserved names open as addresses, as in Chrome's omnibox: an mDNS `.local` host ("mars.local", searched
+  /// before), `.test`, `.internal`, a `.localhost` subdomain, and a bracketed IPv6 literal. A name with an unknown
+  /// suffix ("printer.lan"), `.example` (tests' made-up names) and a single word stay searches.
+  func testLocalAndReservedNamesAreWebsites() {
+    let rows = [("mars.local", "http://mars.local"), ("My-Mac.LOCAL/files", "http://My-Mac.LOCAL/files"),
+                ("app.test", "http://app.test"),
+                ("grafana.corp.internal/d/1", "http://grafana.corp.internal/d/1"), ("api.localhost", "http://api.localhost"),
+                ("[::1]", "http://[::1]"), ("[::1]/a", "http://[::1]/a")]
+    for (text, address) in rows {
+      XCTAssertTrue(URL.isWebsite(text), text)
+      XCTAssertEqual(SearchNavigation.url(for: text, engine: .google, forceSearch: false)?.absoluteString, address, text)
+    }
+    // Text, not a host: a leading dot or an empty label (".env.local" is a file people search for), a name or IPv4 in
+    // brackets (only IPv6 goes there).
+    for text in ["local", ".local", "mars", "printer.lan", "site.example", "mars local", "[nope]", ".env.local",
+                 ".gitignore.test", "a..local", "[1.2.3.4]", "[localhost]", "[localhost]:80"] {
+      XCTAssertFalse(URL.isWebsite(text), text)
+    }
+    XCTAssertTrue(URL.isWebsite("example.com."), "a trailing dot is still a host")
+  }
+
   /// `127.0.0.1:8765/find/many.html` is an address, not a Google search, and `tab127.0.0.1:8765/…` doesn't load as a
   /// `tab127.0.0.1:` scheme (a blank page).
   func testHostWithPortIsAWebsite() {
@@ -150,6 +171,11 @@ final class URLExtensionTests: XCTestCase {
     XCTAssertEqual(FaviconURL.forPage(URL(string: "https://docs.google.com/a")!)?.absoluteString, "https://www.google.com/favicon.ico")
     XCTAssertEqual(FaviconURL.forPage(URL(string: "https://www.github.com/x")!)?.absoluteString,
                    "https://www.google.com/s2/favicons?sz=64&domain=github.com")
+    // A local name or an IP address isn't sent to Google (a Go to row's icon asks for this).
+    for page in ["https://mars.local", "http://shop.test/a", "http://grafana.corp.internal", "http://api.localhost:3000",
+                 "http://localhost:3000", "http://192.168.1.5/admin", "http://[::1]:8080/"] {
+      XCTAssertNil(FaviconURL.forPage(URL(string: page)!), page)
+    }
   }
 
   func testCountryCodeFromTimeZone() {

@@ -194,7 +194,8 @@ public enum CommandBarPreloadPolicy {
     guard components.user == nil, components.password == nil else { return nil }
     guard let rawHost = components.host?.lowercased(), !rawHost.isEmpty else { return nil }
     let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
-    guard !isLocalOrPrivateHost(host), host.contains(".") else { return nil }
+    // (`isLocalName` adds `.test` dev servers for what's typed: Laravel Valet and Herd point them at this Mac.)
+    guard !isLocalOrPrivateHost(host), !host.isLocalName, host.contains(".") else { return nil }
 
     // Never send cleartext HTTP speculatively: upgrade bare typed hosts (`SearchNavigation` uses `http://`) to HTTPS,
     // and reject explicit `http://` URLs.

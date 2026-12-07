@@ -35,6 +35,26 @@ public extension String {
     let v6 = withCString { inet_pton(AF_INET6, $0, &sin6.sin6_addr) } == 1
     return v4 || v6
   }
+
+  /// An IPv6 literal, as it goes in brackets in an address (`::1`, `fe80::1`); not IPv4 or localhost.
+  var isIPv6Address: Bool {
+    var sin6 = sockaddr_in6()
+    return withCString { inet_pton(AF_INET6, $0, &sin6.sin6_addr) } == 1
+  }
+
+  /// A name only this Mac or its network answers to, so it's an address when typed (`URL.isWebsite`) and never goes to
+  /// Google's favicon service or a speculative preload: `localhost` and, as in Chrome's omnibox
+  /// (`AutocompleteInput::Parse`), a name under `.localhost`, mDNS's `.local` (RFC 6762), `.test` (RFC 6761, local dev
+  /// servers) or ICANN's private-use `.internal`, with a label of its own before the suffix (`mars.local`, not
+  /// `.local`). Not `.example`, which Chrome counts too: it never resolves, and pages made up for tests use it as a name
+  /// that isn't an address. Any case, a trailing dot allowed.
+  var isLocalName: Bool {
+    var host = lowercased()
+    if host.hasSuffix(".") { host.removeLast() }
+    if host == "localhost" { return true }
+    guard !host.hasPrefix(".") else { return false }
+    return ["localhost", "local", "test", "internal"].contains { host.count > $0.count + 1 && host.hasSuffix("." + $0) }
+  }
 }
 
 /// Pre-tokenised search target: tokenisation happens once per candidate, not once per keystroke.
@@ -93,8 +113,12 @@ public extension URL {
     guard let url = URL(string: text) else { return false }
     if let scheme = url.scheme { return opensAsAddress(text, scheme: scheme) }
     guard let host = text.split(separator: "/").first else { return false }
-    let hostDomain = host.split(separator: ".")
-    if hostDomain.count > 1, let tld = hostDomain.last, TopLevelDomains.all.contains(tld.lowercased()), isHostText(host) {
+    // A bracketed IPv6 literal (`[::1]`), not IPv4 or a name in brackets.
+    if host.hasPrefix("["), host.hasSuffix("]") { return String(host.dropFirst().dropLast()).isIPv6Address }
+    // Every label has something in it (a trailing dot aside): `.env.local` and `a..com` are text, not hosts.
+    let labels = (host.hasSuffix(".") ? host.dropLast() : host).split(separator: ".", omittingEmptySubsequences: false)
+    if labels.count > 1, !labels.contains(where: \.isEmpty), let tld = labels.last?.lowercased(),
+       TopLevelDomains.all.contains(tld) || String(host).isLocalName, isHostText(host) {
       return true
     }
     return host.split(separator: ":").first.map { String($0).isIPAddress } ?? false
@@ -146,7 +170,7 @@ public extension URL {
   /// searched, not gone to (shorthand IPv4 such as `10` or `1.5` doesn't count).
   static func isHostWithPort(_ text: String) -> Bool {
     guard var host = hostBeforePort(text) else { return false }
-    if host.hasPrefix("[") { return String(host.dropFirst().dropLast()).isIPAddress }
+    if host.hasPrefix("[") { return String(host.dropFirst().dropLast()).isIPv6Address }
     host = host.lowercased()
     if let last = host.split(separator: ".").last, last.allSatisfy(\.isNumber) || last.hasPrefix("0x") { return host.isIPAddress }
     return host.contains(".") || host.isIPAddress
@@ -179,6 +203,9 @@ public enum FaviconURL {
   public static func forPage(_ url: URL) -> URL? {
     guard !BrowserTab.isInternal(url) else { return url }
     guard var host = url.host else { return nil }
+    // A local name or an IP address: Google can't reach it, and asking would send the name to Google.
+    let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+    guard !bare.isLocalName, !bare.isIPAddress else { return nil }
     if let websiteName = url.websiteName {
       if websiteName == "google" { return URL(string: "https://www.google.com/favicon.ico") }
       if let range = host.range(of: websiteName) { host = String(host[range.lowerBound...]) }
