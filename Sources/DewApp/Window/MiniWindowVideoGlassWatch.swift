@@ -124,6 +124,17 @@ final class MiniWindowVideoGlassWatch {
     }
   }
 
+  /// What the rule reads for `window` now, in one line (E2E checks log it).
+  func explain(_ window: NSWindow) -> String {
+    let sources = videoWindows(), order = Self.frontToBack()
+    let background = holds().first { $0.0.window === window }
+    let videos = sources.map { "#\($0.windowNumber)@\(order[$0.windowNumber].map(String.init) ?? "?") \(Self.shown($0))" }
+    return "enabled \(isEnabled), runtimes \(runtimes.allObjects.count), videos [\(videos.joined(separator: ", "))], "
+      + "mini #\(window.windowNumber)@\(order[window.windowNumber].map(String.init) ?? "?") \(Self.shown(window)), "
+      + "other live glass \(background.map { MaxGlassPresence.shown(in: window, outside: $0.0) } ?? -1), "
+      + "hold \(background.map { "\($0.1.isOn)" } ?? "none"), ordered \(NSApp.orderedWindows.map(\.windowNumber))"
+  }
+
   /// The windows showing a page with a video playing now, up in this Space: Dew's browser windows and mini-windows.
   /// Not whether macOS says they're covered: a mini-window turned opaque over one covers it (`isVideoSource`).
   private func videoWindows() -> [NSWindow] {

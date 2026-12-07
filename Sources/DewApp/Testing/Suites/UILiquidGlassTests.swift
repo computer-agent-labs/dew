@@ -280,6 +280,8 @@ extension UISuites {
       ctx.expect(window.frame.intersects(w.frame), "the mini-window lies over the browser window")
       ctx.expect(videoTab.liveState.isPlayingVideo, "the video still plays in the browser window")
 
+      await ctx.sleep(0.3)
+      ctx.log("the rule reads: \(MiniWindowVideoGlassWatch.shared.explain(window))")
       try await ctx.waitUntil("the mini-window lies on the desktop picture", timeout: 3) {
         MaxGlassWallpaperView.shown[window.windowNumber] != nil
       }
