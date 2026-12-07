@@ -140,6 +140,8 @@ public final class TabLiveState {
   public var sharedBy: UUID?
   public var hasVideo = false
   public var isInPictureInPicture = false
+  /// A video in the page is playing now (`BrowserState.isPlayingVideo`), whether or not the page is shown.
+  public var isPlayingVideo = false
   /// What the page is playing (`PageMediaSession`), nil when nothing: the sidebar's player card.
   public var mediaSession: PageMediaSession?
   /// When that session last started playing, and since when it's paused (nil while it plays, and without a session).

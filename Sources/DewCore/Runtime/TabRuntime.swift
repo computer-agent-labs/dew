@@ -342,7 +342,33 @@ public final class TabRuntime {
   /// Whether an app on this Mac opens `url` (tests set it: their links' apps aren't installed).
   public var hasAppToOpen: @MainActor (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
-  public private(set) var visibleTabIDs: Set<UUID> = []
+  public private(set) var visibleTabIDs: Set<UUID> = [] {
+    didSet { if visibleTabIDs != oldValue { noteShownVideo() } }
+  }
+  /// Posted (object: the runtime) when the pages shown with a video playing change: one starts or stops playing while
+  /// shown, or one playing is shown or hidden. Never per frame (`MiniWindowVideoGlass`).
+  public static let shownVideoDidChange = Notification.Name("TabRuntime.shownVideoDidChange")
+  /// Tabs whose page has a video playing now (`TabLiveState.isPlayingVideo`), shown or not.
+  private var playingVideoTabIDs: Set<UUID> = []
+  /// The shown ones last told (`shownVideoDidChange`).
+  private var shownVideoTabIDs: Set<UUID> = []
+  /// The views of the pages shown with a video playing now: the windows they're in are the ones a mini-window's glass
+  /// would redo every video frame over (`MiniWindowVideoGlass`).
+  public var shownPlayingVideoViews: [NSView] { shownVideoTabIDs.compactMap { browsers[$0]?.view } }
+
+  private func setPlayingVideo(_ playing: Bool, of tab: BrowserTab) {
+    if tab.liveState.isPlayingVideo != playing { tab.liveState.isPlayingVideo = playing }
+    let changed = playing ? playingVideoTabIDs.insert(tab.id).inserted : playingVideoTabIDs.remove(tab.id) != nil
+    if changed { noteShownVideo() }
+  }
+
+  private func noteShownVideo() {
+    guard !playingVideoTabIDs.isEmpty || !shownVideoTabIDs.isEmpty else { return }
+    let shown = playingVideoTabIDs.intersection(visibleTabIDs)
+    guard shown != shownVideoTabIDs else { return }
+    shownVideoTabIDs = shown
+    NotificationCenter.default.post(name: Self.shownVideoDidChange, object: self)
+  }
   /// Chained hook notified whenever the visible tabs set updates (used e.g. by DewAgentRewriteController to defer
   /// page-language detection until a background tab is actually shown).
   public var onVisibleTabsChanged: (@MainActor ([BrowserTab]) -> Void)?
@@ -1265,6 +1291,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)  // its shares end with its browser
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
@@ -1388,6 +1415,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
@@ -3101,6 +3129,7 @@ public final class TabRuntime {
     old.setAudioMuted(true)
     old.stopLoading()
     if tab.liveState.isInPictureInPicture { old.exitPictureInPicture() }
+    setPlayingVideo(false, of: tab)   // the new page says when its own plays
     // The old page stays to look at only: under a cover that takes every click, scroll and accessibility query, and
     // without the keyboard (the new page gets it when it shows, if the old one had it).
     if focusCarried || Self.holdsFocus(old.view) {
@@ -3513,6 +3542,7 @@ public final class TabRuntime {
     if changed.contains(.media) {
       if live.hasVideo != state.hasVideo { live.hasVideo = state.hasVideo }
       if live.isInPictureInPicture != state.isInPictureInPicture { live.isInPictureInPicture = state.isInPictureInPicture }
+      setPlayingVideo(state.isPlayingVideo, of: tab)
     }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
     // A video with sound began on a page in front (a muted one playing by itself is nobody's doing): the moment for
@@ -4247,6 +4277,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      if let tab = findTab(id) { setPlayingVideo(false, of: tab) } else if playingVideoTabIDs.remove(id) != nil { noteShownVideo() }
       cookieNudge.forget(page: id)
       typedTabs.remove(id)
       extensionWindowPages.remove(id)

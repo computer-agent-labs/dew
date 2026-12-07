@@ -604,6 +604,9 @@ def animated_panel_writes(rel, lines):
 CLEAR_OVER_THE_FRAME = {
     ("DewApp/Shell/FrameBackground.swift", "FrameBackground"):
         (2, "the frame itself and its focus glass, the window's bottom layer"),
+    ("DewApp/Window/MiniWindow.swift", "MiniWindowBackground"):
+        (1, "a mini-window's frame glass, the window's bottom layer right on the desktop: clear only while it lies on the "
+            "desktop picture over a playing video (`MiniWindowVideoGlass`), live otherwise"),
     ("DewApp/Shell/ContentPages.swift", "IncognitoNewPage"):
         (1, "the incognito new page: the page card's own background, on the frame"),
     ("DewApp/Onboarding/SetupPieces.swift", "SetupCard"):

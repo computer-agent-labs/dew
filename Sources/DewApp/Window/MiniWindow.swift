@@ -759,6 +759,11 @@ final class MiniWindowGround: NSView {
 @MainActor
 final class MiniWindowBackground: NSView {
   private let app: AppState
+  /// The desktop picture under the glass while a video plays under the window (`MiniWindowVideoGlass`): the window
+  /// opaque, the glass clear over it (`overDesktop`), no live backdrop to redo at every video frame. Made on the switch
+  /// and gone after it, which leaves the window see-through with live glass again.
+  private var desktopPicture: MaxGlassWallpaperView?
+  var showsDesktopPicture = false { didSet { if showsDesktopPicture != oldValue { updateDesktopPicture() } } }
   private var standIn: StandInDesktop?
   private let fill = GlassFillView()
   private let glass = GlassView()
@@ -772,6 +777,8 @@ final class MiniWindowBackground: NSView {
     wantsLayer = true
     fill.wantsLayer = true
     glass.contentView = fill
+    // Right on the desktop: clear while the window lies on the desktop picture (`showsDesktopPicture`), live otherwise.
+    glass.overDesktop = true
     addSubview(glass)
     observation = StateObservation(value: { [weak app] in app?.showsStandInDesktop ?? false }, changed: { [weak self] _ in
       self?.updateStandIn()
@@ -794,16 +801,58 @@ final class MiniWindowBackground: NSView {
     }
   }
 
+  /// Puts the picture under everything, or takes it out, and has the glass arrange again
+  /// (`MaxGlassWindows.backingDidChange`). In, the picture's view makes the window opaque and tells the glass to go
+  /// clear once it lies on the picture (`onBacked`); out, it leaves the window see-through
+  /// (`restoresSeeThroughOnLeave`), and the glass is live again in the same transaction.
+  private func updateDesktopPicture() {
+    if showsDesktopPicture, desktopPicture == nil, window != nil {
+      let picture = MaxGlassWallpaperView(frame: bounds)
+      picture.restoresSeeThroughOnLeave = true
+      // The stand-in while its picture is glazed: the theme's frame fill, as the main window's (never AppKit's grey).
+      picture.frameFill = MaxGlassWallpaper.FrameFill(background: app.palette.background, gradient: app.palette.frameGradient)
+      picture.followsMac = app.palette.preferredColorScheme == nil
+      picture.onBacked = { [weak self] _ in self?.tellGlass() }
+      addSubview(picture, positioned: .below, relativeTo: nil)
+      desktopPicture = picture
+    } else if !showsDesktopPicture, let picture = desktopPicture {
+      desktopPicture = nil
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      picture.removeFromSuperview()
+      tellGlass()
+      CATransaction.commit()
+    }
+  }
+
+  private func tellGlass() {
+    guard let window else { return }
+    NotificationCenter.default.post(name: MaxGlassWindows.backingDidChange, object: window)
+    // The proof line: on the picture, no backdrop left live; back (or a desktop it can't draw), the glass's own.
+    let shows = MaxGlassWindows.clearsOverDesktop(window) ? "over a playing video, on the desktop picture"
+      : desktopPicture != nil ? "over a playing video, desktop not drawable: live glass" : "live glass again"
+    MaxGlass.log("mini-window \(window.windowNumber) \(shows): opaque=\(window.isOpaque) "
+                 + "live backdrops=\(MiniWindowVideoGlass.liveBackdrops(in: window))")
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Watched while in a mini-window: it lies on the picture while a video plays under it.
+    if window is MiniWindow { MiniWindowVideoGlassWatch.shared.attach(self) }
+    if window != nil, showsDesktopPicture, desktopPicture == nil { updateDesktopPicture() }
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     standIn?.frame = bounds
+    desktopPicture?.frame = bounds
     glass.frame = bounds
     // The fill's opacity in its colour: a view faded by `alphaValue` rounds its premultiplied channels the other way at
     // a half (blue 250 against the reference's 249 in light, 31 for 29 in dark).

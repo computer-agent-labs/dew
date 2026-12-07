@@ -1829,6 +1829,9 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 - (BOOL)isInPictureInPicture {
   return _isInPictureInPicture || _docPiP;
 }
+- (BOOL)hasPlayingVideo {
+  return _hasPlayingVideo;
+}
 - (BOOL)hasMediaSession {
   return !_mediaSessionFrame.empty();
 }
@@ -7232,7 +7235,7 @@ static NSColor* ParseCSSColor(NSString* s) {
   const BOOL videoStarted = !_hasPlayingVideo && playingVideo;
   const BOOL videoEnded = _hasPlayingVideo && !playingVideo;
   _hasPlayingVideo = playingVideo;
-  if (_hasVideo != video || _isInPictureInPicture != pip || _hasProtectedVideo != protectedVideo) {
+  if (_hasVideo != video || _isInPictureInPicture != pip || _hasProtectedVideo != protectedVideo || videoStarted || videoEnded) {
     _hasVideo = video;
     _isInPictureInPicture = pip;
     _hasProtectedVideo = protectedVideo;

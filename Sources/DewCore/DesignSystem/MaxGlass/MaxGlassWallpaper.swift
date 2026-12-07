@@ -1601,6 +1601,10 @@ public final class MaxGlassWallpaperView: NSView {
   /// Told whether glass over the desktop may be clear: the window lies over the picture (or the plain frame). On false
   /// its glass draws itself: live in a see-through window, our flat colour in a solid one (`clearsOverDesktop`).
   public var onBacked: (@MainActor (Bool) -> Void)?
+  /// Taken out of its window, the window goes back to see-through with AppKit's titlebar backdrop on: a mini-window
+  /// that lies on the picture only while a video plays under it (`MiniWindowVideoGlass`). The main window keeps its
+  /// view for its life.
+  public var restoresSeeThroughOnLeave = false
   private var backed: Bool?
   private var toldClear: Bool?
   /// The last proof line logged for this window (logged again only when what it shows, or why, changes).
@@ -1667,6 +1671,13 @@ public final class MaxGlassWallpaperView: NSView {
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if newWindow == nil {
+      if restoresSeeThroughOnLeave, let window, backed != nil {
+        backed = nil
+        toldClear = nil
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        matchTitlebar()   // see-through again: AppKit's titlebar backdrop back on
+      }
       refreshGeneration &+= 1
       if let window, Self.byWindow.object(forKey: window) === self { Self.byWindow.removeObject(forKey: window) }
       storeWatch?.cancel(); storeWatch = nil

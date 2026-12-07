@@ -130,6 +130,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.hasVideo = core.hasVideo
     s.hasProtectedVideo = core.hasProtectedVideo
     s.isInPictureInPicture = core.isInPictureInPicture
+    s.isPlayingVideo = core.hasPlayingVideo
     if core.hasMediaSession {
       s.mediaSession = PageMediaSession(isPlaying: core.mediaSessionPlaying, title: core.mediaSessionTitle,
                                         artist: core.mediaSessionArtist, canGoNext: core.mediaSessionCanGoNext,

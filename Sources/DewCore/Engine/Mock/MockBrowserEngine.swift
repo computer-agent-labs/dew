@@ -993,6 +993,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.media)
   }
 
+  /// A video in the page starts or stops playing (`BrowserState.isPlayingVideo`).
+  public func simulatePlayingVideo(_ on: Bool) {
+    state.isPlayingVideo = on
+    notify(.media)
+  }
+
   /// Clicks one of the fake links drawn on the page (0: same tab, 1: target=_blank, 2: popup with features).
   func clickLink(_ index: Int, modifiers: NSEvent.ModifierFlags) {
     guard let base = state.url else { return }

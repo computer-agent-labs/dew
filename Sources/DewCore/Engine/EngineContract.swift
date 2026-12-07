@@ -231,6 +231,9 @@ public struct BrowserState: Equatable, Sendable {
   /// video blink on screen). Told with `.media`.
   public var hasProtectedVideo: Bool = false
   public var isInPictureInPicture: Bool = false
+  /// A video in the page is playing now (its frames are being drawn), told with `.media` only as one starts or stops:
+  /// a mini-window over it draws its glass on the desktop picture meanwhile (`MiniWindowVideoGlass`). Chromium's only.
+  public var isPlayingVideo: Bool = false
   /// The page's media session, nil when it has none (`PageMediaSession`). Told with `.mediaSession`.
   public var mediaSession: PageMediaSession?
   public var isSecure: Bool = false
@@ -268,7 +271,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor / pageTopEdge / topEdgeSampled / pageBackgroundColor
     public static let zoom = Fields(rawValue: 1 << 8)
     public static let crash = Fields(rawValue: 1 << 9)
-    public static let media = Fields(rawValue: 1 << 10)     // hasVideo / hasProtectedVideo / isInPictureInPicture
+    public static let media = Fields(rawValue: 1 << 10)     // hasVideo / hasProtectedVideo / isInPictureInPicture / isPlayingVideo
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize

@@ -224,6 +224,9 @@ NS_SWIFT_UI_ACTOR
 /// capture takes protected video off its own layer on screen for that frame: it blinks).
 @property(nonatomic, readonly) BOOL hasProtectedVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
+/// A video in one of the page's frames is playing now (not paused, not ended, with a frame to show): its frames are
+/// being drawn. Told with `DewStateFieldMedia`, only as it starts or stops, never per frame.
+@property(nonatomic, readonly) BOOL hasPlayingVideo;
 /// The page's media session (the sidebar's player card): sound the person could hear started in one of its frames, and
 /// that media hasn't ended or left; it stays through a pause. The frame playing now, else the one that played last.
 /// Told with `DewStateFieldMediaSession`.
