@@ -218,7 +218,7 @@ final class SignInAccountRow: NSView {
       addSubview(label)
     }
     title.textColor = .labelColor
-    subtitle.font = .systemFont(ofSize: 12)
+    DewType.track(subtitle, 12)
     subtitle.textColor = .secondaryLabelColor
     switch kind {
     case .account(let stored):
@@ -229,20 +229,20 @@ final class SignInAccountRow: NSView {
         title.stringValue = stored.email
         subtitle.isHidden = true
       }
-      title.font = .systemFont(ofSize: 14, weight: .medium)
+      DewType.track(title, 14, weight: .medium)
       setAccessibilityLabel([stored.name, stored.email].compactMap { $0 }.joined(separator: ", "))
       ViewAnchors.tag(self, "signin.account.\(stored.email)")
       setAccessibilityIdentifier("signin.account.\(stored.email)")
     case .thisMac:
       title.stringValue = "This Mac"
       subtitle.stringValue = "Without an account"
-      title.font = .systemFont(ofSize: 14, weight: .medium)
+      DewType.track(title, 14, weight: .medium)
       setAccessibilityLabel("This Mac, without an account")
       ViewAnchors.tag(self, "signin.thisMac")
       setAccessibilityIdentifier("signin.thisMac")
     case .another:
       title.stringValue = "Use another account"
-      title.font = .systemFont(ofSize: 14)
+      DewType.track(title, 14)
       subtitle.isHidden = true
       setAccessibilityLabel("Use another account")
       ViewAnchors.tag(self, "signin.anotherAccount")
@@ -287,12 +287,15 @@ final class SignInAccountRow: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the row's hover look
     let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the row's hover look
   override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Pointer action: none — the row's hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
   private func setHovering(_ on: Bool) {

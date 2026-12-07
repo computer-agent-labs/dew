@@ -335,7 +335,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     accountList = list
     var rows: [SignInColumn.Row] = [.init(SignInWelcomeTitle(words: ["welcome", "back"]), 0), .init(list, 24)]
     if let removeError {
-      rows.append(.init(SignInModalLabel(removeError, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.removeError") },
+      rows.append(.init(SignInModalLabel(removeError, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.removeError") },
                         14, overlay: true))
     }
     rows += statusRows(account, back: nil)

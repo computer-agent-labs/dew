@@ -114,6 +114,10 @@ yet, so today it downloads CEF's own build, without Dew's patches: the app runs,
 differently. [`HACKING.md`](HACKING.md) says which engine you get and how to build your own, and has the rest: the
 code's layout, running the app and the tests.
 
+## Community
+
+Talk with us and other people using Dew on [Discord](https://discord.gg/NmcHw92J62).
+
 ## Contributing
 
 We take bug fixes, including fixes for something visibly broken. How Dew is meant to look and behave is ours to decide,
