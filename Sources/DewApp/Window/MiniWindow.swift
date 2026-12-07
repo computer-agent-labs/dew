@@ -801,28 +801,52 @@ final class MiniWindowBackground: NSView {
     }
   }
 
-  /// Puts the picture under everything, or takes it out, and has the glass arrange again
-  /// (`MaxGlassWindows.backingDidChange`). In, the picture's view makes the window opaque and tells the glass to go
-  /// clear once it lies on the picture (`onBacked`); out, it leaves the window see-through
-  /// (`restoresSeeThroughOnLeave`), and the glass is live again in the same transaction.
+  /// Puts the picture under everything, or takes it out, in one transaction with the glass arranging again
+  /// (`MaxGlassWindows.backingDidChange`): the window's opacity and its frame glass change in the same frame. In, the
+  /// picture's view makes the window opaque and tells the glass to go clear at once (`tellsBackingAtOnce`), never
+  /// waiting on the main thread for a picture still being glazed (`waitsForFirstPicture`: the theme's frame fill stands
+  /// in until it lands); out, it leaves the window see-through (`restoresSeeThroughOnLeave`) with live glass again.
   private func updateDesktopPicture() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
     if showsDesktopPicture, desktopPicture == nil, window != nil {
       let picture = MaxGlassWallpaperView(frame: bounds)
       picture.restoresSeeThroughOnLeave = true
-      // The stand-in while its picture is glazed: the theme's frame fill, as the main window's (never AppKit's grey).
-      picture.frameFill = MaxGlassWallpaper.FrameFill(background: app.palette.background, gradient: app.palette.frameGradient)
-      picture.followsMac = app.palette.preferredColorScheme == nil
+      picture.waitsForFirstPicture = false
+      picture.tellsBackingAtOnce = true
+      followTheme(picture)
       picture.onBacked = { [weak self] _ in self?.tellGlass() }
-      addSubview(picture, positioned: .below, relativeTo: nil)
       desktopPicture = picture
+      addSubview(picture, positioned: .below, relativeTo: nil)
     } else if !showsDesktopPicture, let picture = desktopPicture {
       desktopPicture = nil
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
+      themeObservation = nil
       picture.removeFromSuperview()
       tellGlass()
-      CATransaction.commit()
     }
+  }
+
+  /// The picture's stand-in (the theme's frame fill, never AppKit's grey) and whether the theme follows the Mac's look,
+  /// kept up with the palette while it's mounted (as the main window's, `RootView.followMaxGlassTheme`).
+  private var themeObservation: StateObservation?
+  private struct Theme: Equatable {
+    var fill: MaxGlassWallpaper.FrameFill
+    var followsMac: Bool
+    @MainActor init(_ palette: Palette) {
+      fill = MaxGlassWallpaper.FrameFill(background: palette.background, gradient: palette.frameGradient)
+      followsMac = palette.preferredColorScheme == nil
+    }
+  }
+  private func followTheme(_ picture: MaxGlassWallpaperView) {
+    let app = self.app
+    let apply: @MainActor () -> Void = { [weak picture] in
+      let theme = Theme(app.palette)
+      picture?.frameFill = theme.fill
+      picture?.followsMac = theme.followsMac
+    }
+    apply()
+    themeObservation = StateObservation(value: { Theme(app.palette) }, changed: { _ in apply() })
   }
 
   private func tellGlass() {
@@ -843,8 +867,8 @@ final class MiniWindowBackground: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    // Watched while in a mini-window: it lies on the picture while a video plays under it.
-    if window is MiniWindow { MiniWindowVideoGlassWatch.shared.attach(self) }
+    // Watched while in a mini-window: it lies on the picture while a video plays under it, one already playing too.
+    if window is MiniWindow { MiniWindowVideoGlassWatch.shared.attach(self, runtime: app.runtime) }
     if window != nil, showsDesktopPicture, desktopPicture == nil { updateDesktopPicture() }
   }
 

@@ -242,8 +242,10 @@ extension UISuites {
     }
 
     // A mini-window over a video playing in the browser window lies on the desktop picture (`MiniWindowVideoGlass`): the
-    // window opaque, its glass clear, no backdrop left live for WindowServer to redo at every video frame; live glass
-    // again once the video pauses. Captured light and dark on the picture (its corners rounded), and after.
+    // window opaque, its glass clear, no backdrop left live for WindowServer to redo at every video frame. The video plays
+    // first, then the app's first mini-window opens over it (one already playing counts). Captured light and dark on the
+    // picture (its corners rounded, its shadow on); a question over its page keeps it live (the card's own glass), and
+    // so does the video pausing, or taken out of the page (a muted one, with nothing else to say it stopped).
     s.test("liquid glass: a mini-window over a playing video lies on the desktop picture with no live backdrop, live again once it pauses",
            requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
@@ -256,25 +258,27 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme
       defer { app.colorScheme = previousScheme }
-      let t = try await ctx.workspace(d, "Mini video glass", tree: [("mini", []), ("video", [])],
-                                      urls: [try ctx.fixture("/text/article.html"), try ctx.fixture("/media/video.html", ["src": "webm"])])
+      let t = try await ctx.workspace(d, "Mini video glass", tree: [("video", []), ("mini", [])],
+                                      urls: [try ctx.fixture("/media/video.html", ["src": "webm"]), try ctx.fixture("/dialogs/index.html")])
       let mini = t["mini"], video = t["video"]
       let miniID = try ctx.unwrap(UUID(uuidString: mini), "page id")
-      try await ctx.clickRow(d, w, mini)
-      _ = try await ctx.readyBrowser(d, w, mini, fixtureReady: false)
+      let videoTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: video), "video id")), "video page")
+
+      // The video first.
+      try await ctx.clickRow(d, w, video)
+      let player = try await ctx.readyBrowser(d, w, video)
+      try await ctx.waitUntil("the video plays", timeout: 10) { videoTab.liveState.isPlayingVideo }
+
+      // Then the first mini-window, over it.
       await d.e2eOpenMiniWindow(tabID: mini)
       try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: mini) != nil }
       let window = try ctx.unwrap(d.e2eMiniWindow(tabID: mini), "mini-window")
       ctx.env.registerOwnWindow(window)
       ctx.onCleanup { if d.e2eMiniWindow(tabID: mini) != nil { app.effects.miniWindows.close(tabID: miniID) } }
-      try await ctx.clickRow(d, w, video)
-      let player = try await ctx.readyBrowser(d, w, video)
-      let videoTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: video), "video id")), "video page")
-      try await ctx.waitUntil("the video plays", timeout: 10) { videoTab.liveState.isPlayingVideo }
-      // Over the browser window's middle, in front.
       window.setFrameOrigin(NSPoint(x: w.frame.midX - window.frame.width / 2, y: w.frame.midY - window.frame.height / 2))
-      window.orderFront(nil)
+      window.makeKeyAndOrderFront(nil)
       ctx.expect(window.frame.intersects(w.frame), "the mini-window lies over the browser window")
+      ctx.expect(videoTab.liveState.isPlayingVideo, "the video still plays in the browser window")
 
       try await ctx.waitUntil("the mini-window lies on the desktop picture", timeout: 3) {
         MaxGlassWallpaperView.shown[window.windowNumber] != nil
@@ -290,11 +294,28 @@ extension UISuites {
         ctx.log("\(scheme.title) on the picture: opaque \(window.isOpaque), live backdrops \(live), shadow \(window.hasShadow)")
         ctx.expect(window.isOpaque, "\(scheme.title): opaque on the picture")
         ctx.expectEqual(live, 0, "\(scheme.title): no backdrop left live over the video")
-        if let image = ctx.capture(window, "mini-video-glass-picture-\(scheme.rawValue)") {
-          let corner = UISuites.alpha(image, x: 0, y: 0), middle = UISuites.alpha(image, x: image.width / 2, y: 2)
-          ctx.log("\(scheme.title): corner alpha \(corner), top edge alpha \(middle)")
-          ctx.expect(corner < 255 && middle == 255, "\(scheme.title): the window's corners stay rounded on the picture")
-        }
+        ctx.expect(window.hasShadow, "\(scheme.title): the window keeps its shadow on the picture")
+        let image = try ctx.unwrap(ctx.capture(window, "mini-video-glass-picture-\(scheme.rawValue)"), "\(scheme.title): mini-window capture")
+        let corner = UISuites.alpha(image, x: 0, y: 0), middle = UISuites.alpha(image, x: image.width / 2, y: 2)
+        ctx.log("\(scheme.title): corner alpha \(corner), top edge alpha \(middle)")
+        ctx.expect(corner < 255 && middle == 255, "\(scheme.title): the window's corners stay rounded on the picture")
+      }
+
+      // A question over its page: the card's own glass is live, so the window is too; answered, the picture again.
+      let page = try ctx.unwrap(d.e2eBrowser(tabID: mini), "mini-window page")
+      try await ctx.waitForJS(page, "window.__ready === true", timeout: 15)
+      let questions = PageCards.presenter(for: miniID)
+      _ = try await ctx.js(page, "(setTimeout(function () { document.getElementById('alert').click(); }, 0), true)")
+      try await ctx.waitUntil("the alert shows in the mini-window", timeout: 5) {
+        if case .jsDialog? = questions.current { return true } else { return false }
+      }
+      try await ctx.waitUntil("live glass while the question shows", timeout: 3) { !window.isOpaque }
+      let liveWithQuestion = MiniWindowVideoGlass.liveBackdrops(in: window)
+      ctx.log("a question over the page: opaque \(window.isOpaque), live backdrops \(liveWithQuestion)")
+      ctx.expect(liveWithQuestion > 0, "the window's and the card's glass are live")
+      questions.dismiss()
+      try await ctx.waitUntil("on the picture again once it's answered", timeout: 3) {
+        window.isOpaque && MaxGlassWindows.clearsOverDesktop(window) && MiniWindowVideoGlass.liveBackdrops(in: window) == 0
       }
 
       // Paused: live glass again, see-through, after the hold.
@@ -306,13 +327,16 @@ extension UISuites {
       let live = MiniWindowVideoGlass.liveBackdrops(in: window)
       ctx.log("paused: live backdrops \(live)")
       ctx.expect(live > 0, "its glass is live again")
-      _ = ctx.capture(window, "mini-video-glass-live-after-pause")
+      _ = try ctx.unwrap(ctx.capture(window, "mini-video-glass-live-after-pause"), "mini-window capture after the pause")
 
-      // Playing again: back on the picture.
+      // Playing again: back on the picture. Then the muted video taken out of the page: it stops counting, live again.
       _ = try await ctx.js(player, "(document.getElementById('main').play(), true)")
       try await ctx.waitUntil("on the picture again as it plays", timeout: 5) {
         window.isOpaque && MaxGlassWindows.clearsOverDesktop(window)
       }
+      _ = try await ctx.js(player, "(document.getElementById('main').remove(), true)")
+      try await ctx.waitUntil("a playing video taken out of the page no longer plays", timeout: 3) { !videoTab.liveState.isPlayingVideo }
+      try await ctx.waitUntil("live glass again once it's gone", timeout: 3) { !window.isOpaque }
     }
 
     // Dew's glass is ours alone. No layer in the window runs Apple's glass filter (`glassBackground`, what

@@ -3,26 +3,30 @@ import DewCore
 
 /// Which mini-windows lie on the desktop picture because a video plays under them (`MiniWindowVideoGlass`): asked
 /// again only when something it reads changed, on the next turn of the main loop, never per frame. A shown page's video
-/// starting or stopping, or a page with one shown or hidden (`TabRuntime.shownVideoDidChange`); one of Dew's windows
-/// moved, resized, moved display, covered or uncovered, closed, put in the Dock, in or out of full screen, or brought
-/// forward; the Space; the backdrop; Reduce Transparency. Started by the first mini-window's background.
+/// starting or stopping, or a page with one shown or hidden (`TabRuntime.shownVideoDidChange`); a page attached to or
+/// taken from a window (`BrowserContainerView.attachmentDidChange`); one of Dew's windows moved, resized, moved display,
+/// covered or uncovered, closed, put in the Dock, in or out of full screen, brought forward or sent back; our glass
+/// coming into or leaving a window (`MaxGlassPresence`); the Space; the backdrop; Reduce Transparency. Started by the
+/// first mini-window's background, with the runtime of its window's app, so a video already playing counts at once.
 @MainActor
 final class MiniWindowVideoGlassWatch {
   static let shared = MiniWindowVideoGlassWatch()
 
   /// The A/B switch, read once (`MiniWindowVideoGlass.optOutVariable`).
   private let environment = ProcessInfo.processInfo.environment.filter { $0.key == MiniWindowVideoGlass.optOutVariable }
-  /// The runtimes that told of a shown video (weakly): the pages they show with one playing.
+  /// The runtimes of the mini-windows' apps and the ones that told of a shown video (weakly): the pages they show with
+  /// one playing.
   private let runtimes = NSHashTable<TabRuntime>.weakObjects()
   /// Each mini-window's background, weakly, with its hold.
   private let backgrounds = NSMapTable<MiniWindowBackground, MiniWindowVideoGlass.Hold>.weakToStrongObjects()
   private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
   private var asked = false
 
-  /// A mini-window's background in its window: watched from now on, and it lies on the picture at once if a video plays
-  /// under it (a new root for a window already over one).
-  func attach(_ background: MiniWindowBackground) {
+  /// A mini-window's background in its window: watched from now on, with its app's runtime, and it lies on the picture
+  /// at once if a video already plays under it (a first mini-window opened over one, a new root for a window over one).
+  func attach(_ background: MiniWindowBackground, runtime: TabRuntime) {
     start()
+    runtimes.add(runtime)
     if backgrounds.object(forKey: background) == nil {
       let hold = MiniWindowVideoGlass.Hold()
       hold.onChange = { [weak background] on in background?.showsDesktopPicture = on }
@@ -31,9 +35,25 @@ final class MiniWindowVideoGlassWatch {
     askSoon()
   }
 
+  /// `window` closes or goes full screen: live glass in it now, not after the hold.
+  func leave(_ window: NSWindow) {
+    for (background, hold) in holds() where background.window === window { hold.update(wanted: false, immediately: true) }
+    askSoon()
+  }
+
+  /// Asks again on the next turn (a full screen given up, a change only its owner hears of).
+  func recheck() { askSoon() }
+
   private var isEnabled: Bool {
     MiniWindowVideoGlass.isEnabled(environment: environment, ownGlass: MaxGlass.mode == .own,
                                    backdrop: MaxGlassBackdrop.shared.backdrop, drawsFlat: MaxGlass.drawsFlat, tests: MaxGlass.tests)
+  }
+
+  private func holds() -> [(MiniWindowBackground, MiniWindowVideoGlass.Hold)] {
+    backgrounds.keyEnumerator().allObjects.compactMap { key in
+      guard let background = key as? MiniWindowBackground, let hold = backgrounds.object(forKey: background) else { return nil }
+      return (background, hold)
+    }
   }
 
   private func start() {
@@ -46,13 +66,15 @@ final class MiniWindowVideoGlassWatch {
         self?.askSoon()
       }
     }))
-    let windowChanges: [Notification.Name] = [
+    let changes: [Notification.Name] = [
       NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
       NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
       NSWindow.didDeminiaturizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.willEnterFullScreenNotification,
-      NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification, MaxGlassBackdrop.didChange,
+      NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+      NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification, MaxGlassBackdrop.didChange,
+      MaxGlassPresence.didChange, BrowserContainerView.attachmentDidChange,
     ]
-    for name in windowChanges {
+    for name in changes {
       tokens.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.askSoon() }
       }))
@@ -80,44 +102,66 @@ final class MiniWindowVideoGlassWatch {
 
   private func ask() {
     let enabled = isEnabled
-    let videos = enabled ? videoWindows() : []
-    for background in backgrounds.keyEnumerator().allObjects.compactMap({ $0 as? MiniWindowBackground }) {
-      guard let hold = backgrounds.object(forKey: background) else { continue }
-      // Nothing playing and nothing to turn off: no window is read (a drag of any of Dew's windows asks every turn).
-      if videos.isEmpty, !hold.isOn { continue }
-      guard let window = background.window as? MiniWindow, Self.isSeen(window) else {
+    let sources = enabled ? videoWindows() : []
+    let holds = holds()
+    // Nothing playing and nothing to turn off: no window is read (a drag of any of Dew's windows asks every turn).
+    guard !sources.isEmpty || holds.contains(where: { $0.1.isOn || $0.1.isLeaving }) else { return }
+    let order = sources.isEmpty ? [:] : Self.frontToBack()
+    let videos = sources.map { Self.surface($0, order: order) }
+    for (background, hold) in holds {
+      guard let window = background.window as? MiniWindow,
+            MiniWindowVideoGlass.isSeen(Self.shown(window), keepsOwnDesktop: TestLaunch.keepsOwnDesktop) else {
         hold.update(wanted: false, immediately: true)
         continue
       }
       let fullScreen = window.styleMask.contains(.fullScreen)
-      let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window), fullScreen: fullScreen, videos: videos)
-      hold.update(wanted: wanted, immediately: !enabled || fullScreen)
+        || (window.windowController as? MiniWindowController)?.state.isFullScreen == true
+      // Our other glass in it (a question, a toast, the find bar): its own live backdrop; the window stays live.
+      let holdsLive = MaxGlassPresence.shown(in: window, outside: background) > 0
+      let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window, order: order), fullScreen: fullScreen,
+                                                                holdsLive: holdsLive, videos: videos)
+      hold.update(wanted: wanted, immediately: !enabled || fullScreen || holdsLive)
     }
   }
 
-  /// The windows showing a page with a video playing now, seen on this Space: Dew's browser windows and mini-windows.
-  private func videoWindows() -> [MiniWindowVideoGlass.Surface] {
+  /// The windows showing a page with a video playing now, up in this Space: Dew's browser windows and mini-windows.
+  /// Not whether macOS says they're covered: a mini-window turned opaque over one covers it (`isVideoSource`).
+  private func videoWindows() -> [NSWindow] {
     var seen = Set<Int>()
-    var surfaces: [MiniWindowVideoGlass.Surface] = []
+    var windows: [NSWindow] = []
     for runtime in runtimes.allObjects {
       for view in runtime.shownPlayingVideoViews {
-        guard let window = view.window, !view.isHiddenOrHasHiddenAncestor, Self.isSeen(window),
+        guard let window = view.window, !view.isHiddenOrHasHiddenAncestor,
+              MiniWindowVideoGlass.isVideoSource(Self.shown(window), keepsOwnDesktop: TestLaunch.keepsOwnDesktop),
               seen.insert(window.windowNumber).inserted else { continue }
-        surfaces.append(Self.surface(window))
+        windows.append(window)
       }
     }
-    return surfaces
+    return windows
   }
 
-  /// On screen in this Space and not in the Dock (a background test run's windows are on a desktop of their own, never
-  /// seen: open and out of the Dock is seen, as `MiniWindowController.noteOnScreen`).
-  private static func isSeen(_ window: NSWindow) -> Bool {
-    window.isVisible && !window.isMiniaturized
-      && (TestLaunch.keepsOwnDesktop || (window.isOnActiveSpace && window.occlusionState.contains(.visible)))
+  /// Dew's windows front to back, by number, as the window server orders them (on every Space: a background test run's
+  /// windows are on a desktop of their own), read once per ask with a video playing.
+  private static func frontToBack() -> [Int: Int] {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return [:] }
+    var order: [Int: Int] = [:]
+    for info in list where (info[kCGWindowOwnerPID as String] as? Int32) == pid {
+      if let number = info[kCGWindowNumber as String] as? Int, order[number] == nil { order[number] = order.count }
+    }
+    return order
   }
 
-  private static func surface(_ window: NSWindow) -> MiniWindowVideoGlass.Surface {
+  private static func shown(_ window: NSWindow) -> MiniWindowVideoGlass.Shown {
+    .init(visible: window.isVisible, miniaturized: window.isMiniaturized, onActiveSpace: window.isOnActiveSpace,
+          occlusionVisible: window.occlusionState.contains(.visible))
+  }
+
+  private static func surface(_ window: NSWindow, order: [Int: Int]) -> MiniWindowVideoGlass.Surface {
     let screen = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-    return MiniWindowVideoGlass.Surface(frame: window.frame, screen: screen, number: window.windowNumber)
+    // A window the window server didn't list (it always lists ours): AppKit's own order.
+    return MiniWindowVideoGlass.Surface(frame: window.frame, screen: screen, number: window.windowNumber,
+                                        order: order[window.windowNumber] ?? (10_000 + window.orderedIndex))
   }
 }

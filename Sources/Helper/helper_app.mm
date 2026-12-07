@@ -2813,6 +2813,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
       // A video that isn't in the page (a canvas or WebGL texture's source) is nothing to show or to hold captures for.
       if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing) {
         playingVideo = true;
+        watchPlaying(el);
         if (!el.disablePictureInPicture) video = true;
       }
       if (el.isConnected && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
@@ -2953,6 +2954,15 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     if (e.target instanceof HTMLMediaElement) known.add(e.target);
     if (edges.has(e.type) && document.hidden) soon();
     schedule();
+  };
+  // A video playing in the page is heard on itself too, for how it stops: taken out of the page, the pause the browser
+  // makes is the element's alone (the document's listeners never hear it), and a muted one with no session has no poll
+  // to notice it gone. Only ever a video that played; nothing runs while nothing plays.
+  const watchedVideos = new WeakSet();
+  const watchPlaying = el => {
+    if (watchedVideos.has(el)) return;
+    watchedVideos.add(el);
+    for (const t of ['pause', 'ended', 'emptied']) el.addEventListener(t, onEvent, true);
   };
   // What keeps a song or a video from playing goes to the engine's log, a few times per document at most: the
   // element's error (a codec, a decode or a decryption failure) and the key system's refusals (songs that don't

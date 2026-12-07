@@ -100,6 +100,22 @@ public final class MaxGlassMaterialView: NSView {
 
   @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
 
+  // In or out of a window, hidden or shown: what a mini-window counts of the glass in it (`MaxGlassPresence`).
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    MaxGlassPresence.note(self, window: window)
+  }
+
+  public override func viewDidHide() {
+    super.viewDidHide()
+    MaxGlassPresence.note(self, window: window)
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    MaxGlassPresence.note(self, window: window)
+  }
+
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { passesClicks ? nil : super.hitTest(point) }
 

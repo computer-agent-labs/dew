@@ -18,15 +18,33 @@ public enum MiniWindowVideoGlass {
   /// The A/B switch: `1` keeps every mini-window's glass live over a video.
   public static let optOutVariable = "DEW_NO_MINI_VIDEO_WALLPAPER_GLASS"
 
-  /// A window, by what the rule reads of it: where it is on the global screen and which display it's on.
+  /// A window, by what the rule reads of it: where it is on the global screen, which display it's on, and where it is in
+  /// the front-to-back order of Dew's windows (0 in front).
   public struct Surface: Equatable, Sendable {
     public var frame: CGRect
     public var screen: UInt32?
     public var number: Int
-    public init(frame: CGRect, screen: UInt32?, number: Int) {
+    public var order: Int
+    public init(frame: CGRect, screen: UInt32?, number: Int, order: Int) {
       self.frame = frame
       self.screen = screen
       self.number = number
+      self.order = order
+    }
+  }
+
+  /// What the rule reads of whether a window is up.
+  public struct Shown: Equatable, Sendable {
+    public var visible: Bool
+    public var miniaturized: Bool
+    public var onActiveSpace: Bool
+    /// macOS's occlusion (`NSWindow.occlusionState.contains(.visible)`).
+    public var occlusionVisible: Bool
+    public init(visible: Bool, miniaturized: Bool, onActiveSpace: Bool, occlusionVisible: Bool) {
+      self.visible = visible
+      self.miniaturized = miniaturized
+      self.onActiveSpace = onActiveSpace
+      self.occlusionVisible = occlusionVisible
     }
   }
 
@@ -37,12 +55,26 @@ public enum MiniWindowVideoGlass {
     environment[optOutVariable] != "1" && ownGlass && backdrop == .wallpaper && !drawsFlat && !tests.contains("liveframe")
   }
 
-  /// Whether the mini-window `mini` should lie on the picture: not in full screen, and another window with a video
-  /// playing in view overlaps it on its display.
-  public static func wantsPicture(mini: Surface, fullScreen: Bool, videos: [Surface]) -> Bool {
-    guard !fullScreen else { return false }
+  /// A window showing a playing video counts while it's up in this Space, whatever macOS's occlusion says: a mini-window
+  /// turned opaque over it occludes it, and reading that would turn the mini-window live again, which uncovers it, and so
+  /// on (a background test run's windows are on a desktop of their own: up there counts, `keepsOwnDesktop`).
+  public static func isVideoSource(_ shown: Shown, keepsOwnDesktop: Bool) -> Bool {
+    shown.visible && !shown.miniaturized && (keepsOwnDesktop || shown.onActiveSpace)
+  }
+
+  /// A mini-window is looked at only while it can be seen: up in this Space and not wholly covered.
+  public static func isSeen(_ shown: Shown, keepsOwnDesktop: Bool) -> Bool {
+    shown.visible && !shown.miniaturized && (keepsOwnDesktop || (shown.onActiveSpace && shown.occlusionVisible))
+  }
+
+  /// Whether the mini-window `mini` should lie on the picture: not in full screen, no other glass of ours showing in it
+  /// (`holdsLive`: a question, a toast, the find bar keep their own live glass, so the window stays as it is), and
+  /// another window with a video playing in view lies behind it and overlaps it on its display. A video window in front
+  /// of it is nothing under its glass.
+  public static func wantsPicture(mini: Surface, fullScreen: Bool, holdsLive: Bool = false, videos: [Surface]) -> Bool {
+    guard !fullScreen, !holdsLive else { return false }
     return videos.contains { video in
-      guard video.number != mini.number, video.screen == mini.screen else { return false }
+      guard video.number != mini.number, video.screen == mini.screen, video.order > mini.order else { return false }
       let overlap = video.frame.intersection(mini.frame)
       return !overlap.isNull && overlap.width > 0 && overlap.height > 0
     }
@@ -113,5 +145,28 @@ public enum MiniWindowVideoGlass {
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
       return { item.cancel() }
     }
+  }
+}
+
+/// Our glass views up in windows (`MaxGlassView`, `MaxGlassMaterialView`), weakly: a mini-window lies on the desktop
+/// picture only while its frame's glass is its only glass (`MiniWindowVideoGlass.wantsPicture`'s `holdsLive`). Told
+/// as one comes into or leaves a window, or is hidden or shown (`didChange`, object: its window), never per frame.
+@MainActor
+public enum MaxGlassPresence {
+  public static let didChange = Notification.Name("MaxGlassPresence.didChange")
+  private static let views = NSHashTable<NSView>.weakObjects()
+
+  static func note(_ view: NSView, window: NSWindow?) {
+    views.add(view)
+    NotificationCenter.default.post(name: didChange, object: window)
+  }
+
+  /// The glass views shown in `window` outside `outside` with a backdrop live (none hidden, nor under a hidden view;
+  /// not one turned off, as a parked sidebar's).
+  public static func shown(in window: NSWindow, outside: NSView? = nil) -> Int {
+    views.allObjects.filter { view in
+      view.window === window && !view.isHiddenOrHasHiddenAncestor && outside.map { !view.isDescendant(of: $0) } ?? true
+        && view.layer.map { MiniWindowVideoGlass.liveBackdrops(in: $0) > 0 } ?? false
+    }.count
   }
 }

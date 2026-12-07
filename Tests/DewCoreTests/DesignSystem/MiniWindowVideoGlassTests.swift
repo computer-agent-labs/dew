@@ -10,26 +10,59 @@ import XCTest
 final class MiniWindowVideoGlassTests: XCTestCase {
   // MARK: When a mini-window lies on the picture
 
-  func testOnlyAnotherWindowsVideoOverlappingItOnItsDisplayPutsItOnThePicture() {
-    let mini = MiniWindowVideoGlass.Surface(frame: CGRect(x: 100, y: 100, width: 600, height: 600), screen: 1, number: 7)
-    func video(_ frame: CGRect, screen: UInt32? = 1, number: Int = 3) -> MiniWindowVideoGlass.Surface {
-      .init(frame: frame, screen: screen, number: number)
+  func testOnlyAnotherWindowsVideoBehindItAndOverlappingItOnItsDisplayPutsItOnThePicture() {
+    let mini = MiniWindowVideoGlass.Surface(frame: CGRect(x: 100, y: 100, width: 600, height: 600), screen: 1, number: 7, order: 1)
+    func video(_ frame: CGRect, screen: UInt32? = 1, number: Int = 3, order: Int = 2) -> MiniWindowVideoGlass.Surface {
+      .init(frame: frame, screen: screen, number: number, order: order)
     }
-    let rows: [(String, [MiniWindowVideoGlass.Surface], Bool, Bool)] = [
-      ("over the video window", [video(CGRect(x: 0, y: 0, width: 1440, height: 900))], false, true),
-      ("a corner over it", [video(CGRect(x: 650, y: 650, width: 800, height: 600))], false, true),
-      ("beside it", [video(CGRect(x: 800, y: 0, width: 600, height: 600))], false, false),
-      ("edge to edge only", [video(CGRect(x: 700, y: 100, width: 600, height: 600))], false, false),
-      ("on another display", [video(CGRect(x: 0, y: 0, width: 1440, height: 900), screen: 2)], false, false),
-      ("its own video", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7)], false, false),
-      ("in full screen", [video(CGRect(x: 0, y: 0, width: 1440, height: 900))], true, false),
-      ("no video playing", [], false, false),
-      ("one of two overlapping", [video(CGRect(x: 2000, y: 0, width: 100, height: 100)),
-                                  video(CGRect(x: 0, y: 0, width: 200, height: 200), number: 4)], false, true),
+    let whole = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let rows: [(String, [MiniWindowVideoGlass.Surface], Bool, Bool, Bool)] = [
+      ("over the video window", [video(whole)], false, false, true),
+      ("a corner over it", [video(CGRect(x: 650, y: 650, width: 800, height: 600))], false, false, true),
+      ("beside it", [video(CGRect(x: 800, y: 0, width: 600, height: 600))], false, false, false),
+      ("edge to edge only", [video(CGRect(x: 700, y: 100, width: 600, height: 600))], false, false, false),
+      ("on another display", [video(whole, screen: 2)], false, false, false),
+      ("its own video", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7)], false, false, false),
+      ("the video window in front of it", [video(whole, order: 0)], false, false, false),
+      ("in full screen", [video(whole)], true, false, false),
+      ("a question or a toast showing its own glass in it", [video(whole)], false, true, false),
+      ("no video playing", [], false, false, false),
+      ("one of two behind and overlapping", [video(CGRect(x: 2000, y: 0, width: 100, height: 100)),
+                                             video(CGRect(x: 0, y: 0, width: 200, height: 200), number: 4)], false, false, true),
     ]
-    for (name, videos, fullScreen, expected) in rows {
-      XCTAssertEqual(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: fullScreen, videos: videos), expected, name)
+    for (name, videos, fullScreen, holdsLive, expected) in rows {
+      XCTAssertEqual(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: fullScreen, holdsLive: holdsLive, videos: videos),
+                     expected, name)
     }
+  }
+
+  /// A mini-window turned opaque over a smaller video window covers it: macOS then calls the video window occluded. Read,
+  /// that would turn the mini-window live, uncover the video, turn it opaque again, and so on. The video still counts.
+  func testAVideoWindowTheOpaqueMiniWindowCoversStillCountsSoNothingFlickers() {
+    let clock = Clock()
+    let hold = MiniWindowVideoGlass.Hold(after: clock.after)
+    var told: [Bool] = []
+    hold.onChange = { told.append($0) }
+    let mini = MiniWindowVideoGlass.Surface(frame: CGRect(x: 0, y: 0, width: 800, height: 800), screen: 1, number: 7, order: 0)
+    let video = MiniWindowVideoGlass.Surface(frame: CGRect(x: 100, y: 100, width: 400, height: 300), screen: 1, number: 3, order: 1)
+    for _ in 0..<6 {
+      // Covered once the mini-window is opaque.
+      let shown = MiniWindowVideoGlass.Shown(visible: true, miniaturized: false, onActiveSpace: true, occlusionVisible: !hold.isOn)
+      let sources = MiniWindowVideoGlass.isVideoSource(shown, keepsOwnDesktop: false) ? [video] : []
+      hold.update(wanted: MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: false, videos: sources))
+      clock.advance(by: MiniWindowVideoGlass.exitDelay)
+    }
+    XCTAssertEqual(told, [true], "on the picture once, and it stays")
+    // The rest of what makes a video window count, and a mini-window looked at.
+    let up = MiniWindowVideoGlass.Shown(visible: true, miniaturized: false, onActiveSpace: true, occlusionVisible: true)
+    var docked = up; docked.miniaturized = true
+    var elsewhere = up; elsewhere.onActiveSpace = false
+    var covered = up; covered.occlusionVisible = false
+    XCTAssertFalse(MiniWindowVideoGlass.isVideoSource(docked, keepsOwnDesktop: false), "in the Dock")
+    XCTAssertFalse(MiniWindowVideoGlass.isVideoSource(elsewhere, keepsOwnDesktop: false), "on another Space")
+    XCTAssertTrue(MiniWindowVideoGlass.isVideoSource(elsewhere, keepsOwnDesktop: true), "a background run's own desktop")
+    XCTAssertFalse(MiniWindowVideoGlass.isSeen(covered, keepsOwnDesktop: false), "a mini-window wholly covered isn't looked at")
+    XCTAssertTrue(MiniWindowVideoGlass.isSeen(up, keepsOwnDesktop: false))
   }
 
   func testTheSwitchAndEveryOtherGlassKeepItLive() {
@@ -215,18 +248,61 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     window.contentView = content
     let titlebarBackdrops = { MiniWindowVideoGlass.liveBackdrops(in: window) }
     let liveBefore = titlebarBackdrops()
+    XCTAssertGreaterThan(liveBefore, 0, "AppKit's titlebar backdrop, live in the see-through window")
 
+    // Another owner (a windowed mini-window's controller) wants AppKit's titlebar backdrop off too.
+    let controller = MaxGlassTitlebarBackdrop()
     let picture = MaxGlassWallpaperView(frame: content.bounds)
     picture.restoresSeeThroughOnLeave = true
+    picture.waitsForFirstPicture = false
+    XCTAssertEqual(picture.firstShowBudget, 0, "never waits on the main thread for a picture being glazed")
     content.addSubview(picture)
     XCTAssertTrue(window.isOpaque, "opaque on the picture")
     XCTAssertTrue(MaxGlassWallpaperView.liesOpaque(window))
     XCTAssertEqual(titlebarBackdrops(), 0, "no backdrop live on the picture")
 
+    controller.update(in: window, suppress: true)
     picture.removeFromSuperview()
     XCTAssertFalse(window.isOpaque, "see-through again")
     XCTAssertEqual(window.backgroundColor, .clear)
     XCTAssertNil(MaxGlassWallpaperView.shown[window.windowNumber], "the window no longer says it lies on a picture")
-    XCTAssertEqual(titlebarBackdrops(), liveBefore, "AppKit's titlebar backdrop back as it was")
+    XCTAssertEqual(titlebarBackdrops(), 0, "still off: the other owner wants it off")
+    XCTAssertTrue(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
+    controller.update(in: window, suppress: false)
+    XCTAssertEqual(titlebarBackdrops(), liveBefore, "AppKit's titlebar backdrop back as it was once no owner wants it off")
+  }
+
+  /// A mini-window counts our other glass in it (a question's, a toast's) and stays live while any shows.
+  func testOurGlassInAWindowIsCountedWhileShownOutsideTheFrame() throws {
+    try XCTSkipUnless(MaxGlassRecipe.isSupported, "this macOS has no backdrop layer")
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered,
+                          defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = NSView(frame: window.contentLayoutRect), frame = NSView(frame: content.bounds)
+    window.contentView = content
+    content.addSubview(frame)
+    final class Count: @unchecked Sendable { var value = 0 }
+    let count = Count()
+    let token = NotificationCenter.default.addObserver(forName: MaxGlassPresence.didChange, object: window, queue: nil) { _ in
+      count.value += 1   // posted on the main thread, synchronously
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    var told: Int { count.value }
+    let frameGlass = MaxGlassView(frame: frame.bounds)
+    frame.addSubview(frameGlass)
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0, "the frame's own glass isn't counted")
+    let card = MaxGlassView(frame: NSRect(x: 10, y: 10, width: 100, height: 50))
+    content.addSubview(card)
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 1, "a question's glass")
+    let material = MaxGlassMaterialView(material: .popover)
+    content.addSubview(material)
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 2, "a material too")
+    let toldBefore = told
+    card.isHidden = true
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 1, "hidden: not shown")
+    XCTAssertGreaterThan(told, toldBefore, "told as it hides")
+    material.removeFromSuperview()
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0)
   }
 }

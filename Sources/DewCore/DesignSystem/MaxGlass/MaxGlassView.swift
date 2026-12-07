@@ -255,6 +255,7 @@ public final class MaxGlassView: NSView {
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    MaxGlassPresence.note(self, window: window)
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
@@ -262,6 +263,17 @@ public final class MaxGlassView: NSView {
       }
     }
     keyStateChanged()
+  }
+
+  // Hidden or shown, itself or an ancestor: what a mini-window counts of the glass in it (`MaxGlassPresence`).
+  public override func viewDidHide() {
+    super.viewDidHide()
+    MaxGlassPresence.note(self, window: window)
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    MaxGlassPresence.note(self, window: window)
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or

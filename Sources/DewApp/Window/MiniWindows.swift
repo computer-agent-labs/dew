@@ -838,6 +838,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     workspaceList?.dispose()
     keyKeeper.cancel()
     prompt.answer(false)
+    if let window { MiniWindowVideoGlassWatch.shared.leave(window) }   // live glass as it goes, no hold
     settleWindowCards()
     if let tab {
       app.commandSystem?.env.modals.miniWindowDidClose(tabID: tab.id, pageReturns: promptsHandOff != nil)
@@ -937,6 +938,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   private lazy var keyKeeper = ExitKeyKeeper(window: window, browserWindow: { [weak self] in self?.app.window })
 
   func windowWillEnterFullScreen(_ notification: Notification) {
+    defer { if let window { MiniWindowVideoGlassWatch.shared.leave(window) } }   // live glass for full screen, no hold
     installSwiftUIChromeIfNeeded()
     pageEntryStarted = true
     state.isFullScreen = true
@@ -970,6 +972,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     matchTitlebarBackdrop()
     fullScreenIsPages = false
     setStandardButtonsHidden(true)
+    MiniWindowVideoGlassWatch.shared.recheck()   // windowed again: over a video, the picture again
     // An entry for the page's HTML fullscreen: the page leaves it too, as on the way out (`windowWillExitFullScreen`),
     // or it stays in fullscreen inside a plain window.
     guard let tab, tab.liveState.isFullscreen else { return }

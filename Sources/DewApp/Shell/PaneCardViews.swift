@@ -540,10 +540,18 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// Told when a page view attaches to or detaches from this container (`hasShownView` flips).
   var onAttachmentChanged: (() -> Void)?
   var hasShownView: Bool { !subviews.isEmpty }
+  /// Posted (object: the container) as a page attaches to or detaches from any container: a page moving between
+  /// windows (`MiniWindowVideoGlassWatch`).
+  static let attachmentDidChange = Notification.Name("BrowserContainerView.attachmentDidChange")
+
+  private func attachmentChanged() {
+    onAttachmentChanged?()
+    NotificationCenter.default.post(name: Self.attachmentDidChange, object: self)
+  }
 
   func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
     let hadShown = hasShownView
-    defer { if hasShownView != hadShown { onAttachmentChanged?() } }
+    defer { if hasShownView != hadShown { attachmentChanged() } }
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else {
       liveTop = nil
@@ -822,7 +830,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     // No page to move: a page attached later starts from the probe, not from this one's motion.
     liveTop = nil
     attachedMidMotion = false
-    if hadShown { onAttachmentChanged?() }
+    if hadShown { attachmentChanged() }
   }
 
   /// The page's top inset as it moves (`topLink`, `slidePageTop`): entering or leaving focus mode the page's top moves

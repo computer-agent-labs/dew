@@ -1605,6 +1605,13 @@ public final class MaxGlassWallpaperView: NSView {
   /// that lies on the picture only while a video plays under it (`MiniWindowVideoGlass`). The main window keeps its
   /// view for its life.
   public var restoresSeeThroughOnLeave = false
+  /// Its first show may hold the main thread for a picture already being glazed (`firstShowWait`), as a window
+  /// opening does. A view put in a window that's already up says no: it shows its stand-in and takes the picture when it
+  /// lands (`didGlaze`), never stalling the main thread. Set before it's in a window.
+  public var waitsForFirstPicture = true { didSet { if !waitsForFirstPicture { firstShowBudget = 0 } } }
+  /// `onBacked` is told within the refresh that changed it, so the window's opacity and its glass change together in one
+  /// transaction; else on the next turn (the main window's root writes its state then).
+  public var tellsBackingAtOnce = false
   private var backed: Bool?
   private var toldClear: Bool?
   /// The last proof line logged for this window (logged again only when what it shows, or why, changes).
@@ -1897,7 +1904,7 @@ public final class MaxGlassWallpaperView: NSView {
   /// Control, Dock › Options › Assign To) is read again as it leaves the screen (`occlusionChanged`).
   private var readSpace: String??
   /// What the first show may still wait on the main thread for its picture (`MaxGlassWallpaper.firstShowWait`).
-  private var firstShowBudget = MaxGlassWallpaper.firstShowWait
+  private(set) var firstShowBudget = MaxGlassWallpaper.firstShowWait
   /// The time a time-of-day picture next changes image: the window draws again then.
   nonisolated(unsafe) private var nextChange: DispatchWorkItem?
   /// The screen the picture in the layer was made for: while a new one is made, a picture of the same screen stays up
@@ -2147,7 +2154,7 @@ public final class MaxGlassWallpaperView: NSView {
     if nowClear != toldClear {
       toldClear = nowClear
       let tell = onBacked
-      DispatchQueue.main.async { tell?(nowClear) }   // the root view's state write, after this update
+      if tellsBackingAtOnce { tell?(nowClear) } else { DispatchQueue.main.async { tell?(nowClear) } }   // the root view's state write, after this update
     }
     // The other displays the window lies across, each with its own picture (separate Spaces off; none otherwise); with
     // Reduce Transparency, the main layer's solid fill.
@@ -2640,32 +2647,78 @@ public struct MaxGlassContrastLook: Equatable {
   }
 }
 
-/// Controls AppKit's unfiltered titlebar backdrop. Dew's own titlebars already draw the same pixels underneath.
+/// AppKit's titlebar backdrop (`NSTitlebarView`'s, the window's full width, 32 pt, sampled at full scale, no filter: it
+/// shows exactly what lies under it) is off while any owner asks: Dew draws its own titlebar under it. One record per
+/// window, so owners never undo each other: the desktop picture's view turns it off in an opaque window
+/// (`MaxGlassWallpaperView`), a windowed mini-window's controller may too, and the picture leaving a mini-window turns it
+/// back on only when no other owner still wants it off. Checked on what can rebuild the titlebar, never per frame;
+/// a titlebar backdrop with a filter of its own, and the window buttons, are left alone; `keeptitlebar` keeps it (the A/B).
 @MainActor
 public final class MaxGlassTitlebarBackdrop {
-  private let disabled = NSHashTable<CALayer>.weakObjects()
+  /// A window's owners asking for it off, and the layers turned off for them.
+  private final class Record {
+    let owners = NSHashTable<MaxGlassTitlebarBackdrop>.weakObjects()
+    let disabled = NSHashTable<CALayer>.weakObjects()
+  }
+  private static let records = NSMapTable<NSWindow, Record>.weakToStrongObjects()
+  /// The windows this owner asks it off in (`nonisolated(unsafe)`: `deinit` reads it; otherwise only the main thread).
+  nonisolated(unsafe) private let windows = NSHashTable<NSWindow>.weakObjects()
 
   public init() {}
 
-  /// Recheck when AppKit may replace its titlebar. Filtered layers and the window buttons keep their own drawing.
+  /// This owner's wish for `window`; the layer is off while any owner wishes so. Rechecked on each call (AppKit may have
+  /// made a new titlebar).
   public func update(in window: NSWindow, suppress: Bool) {
+    let record = Self.records.object(forKey: window) ?? {
+      let record = Record()
+      Self.records.setObject(record, forKey: window)
+      return record
+    }()
+    if suppress {
+      record.owners.add(self)
+      windows.add(window)
+    } else {
+      record.owners.remove(self)
+      windows.remove(window)
+    }
+    Self.apply(record, in: window)
+  }
+
+  /// Whether some owner asks AppKit's titlebar backdrop off in `window`.
+  public static func isSuppressed(in window: NSWindow) -> Bool {
+    (records.object(forKey: window)?.owners.allObjects.isEmpty == false) && !MaxGlass.tests.contains("keeptitlebar")
+  }
+
+  private static func apply(_ record: Record, in window: NSWindow) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    if !suppress || MaxGlass.tests.contains("keeptitlebar") {
-      for backdrop in disabled.allObjects { backdrop.setValue(true, forKey: "enabled") }
-      disabled.removeAllObjects()
+    if record.owners.allObjects.isEmpty || MaxGlass.tests.contains("keeptitlebar") {
+      for backdrop in record.disabled.allObjects { backdrop.setValue(true, forKey: "enabled") }
+      record.disabled.removeAllObjects()
       return
     }
     guard let frameView = window.contentView?.superview else { return }
-    for view in Self.titlebarViews(in: frameView) {
+    for view in titlebarViews(in: frameView) {
       guard let layer = view.layer else { continue }
-      for backdrop in Self.ownBackdrops(of: layer, view: view) where (backdrop.filters ?? []).isEmpty
+      for backdrop in ownBackdrops(of: layer, view: view) where (backdrop.filters ?? []).isEmpty
         && (backdrop.value(forKey: "enabled") as? Bool) != false {
         backdrop.setValue(false, forKey: "enabled")
-        disabled.add(backdrop)
+        record.disabled.add(backdrop)
       }
     }
+  }
+
+  /// An owner gone (its view or controller freed) asks nothing any more.
+  deinit {
+    nonisolated(unsafe) let windows = windows.allObjects
+    let release: @MainActor @Sendable () -> Void = {
+      for window in windows {
+        guard let record = Self.records.object(forKey: window) else { continue }
+        Self.apply(record, in: window)   // the weak table has dropped this owner already
+      }
+    }
+    if Thread.isMainThread { MainActor.assumeIsolated { release() } } else { DispatchQueue.main.async { MainActor.assumeIsolated { release() } } }
   }
 
   private static func titlebarViews(in view: NSView) -> [NSView] {
