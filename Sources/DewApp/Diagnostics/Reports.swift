@@ -1679,7 +1679,7 @@ final class ReportThread: NSView {
             let buttons = known.enumerated().map { i, show in
               PromptCard.ActionButton(app: app, raised: true, spec: .init(
                 title: ReportShow.buttonTitle(show, among: known.count, guideTitle: { id in Guide.bundled().first { $0.id == id }?.title }),
-                role: .secondaryAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false, symbol: "scope") { [weak owner] in
+                role: .cancelAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false, symbol: "scope") { [weak owner] in
                 owner?.showMe(show, message: index)
               })
             }

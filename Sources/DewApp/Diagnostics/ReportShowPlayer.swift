@@ -44,7 +44,7 @@ enum ReportShowPlayer {
   }
 
   /// What a button this version can't do says instead.
-  static let updateLine = "Update Dew to use the Dew team's Show me."
+  static let updateLine = "Update Dew to see the full reply"
 
   /// Settings lays out its section on the next turns: the row is scrolled into sight once it's there (half a second at
   /// most), as Settings' search does, with the guide's box in place of the search's brackets.

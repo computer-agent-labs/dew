@@ -187,6 +187,8 @@ public enum ReportShow {
 
   /// The words on a button: the team's label, else "Show me" when it's the message's only one, or the control's (or
   /// guide's) name when it has several. The server takes only those that fit (`titleRoom`).
+  // Design exception W5: among several buttons each says what it shows (a control's name or the team's label), not a
+  // verb: "Show me" on each would not tell them apart.
   @MainActor
   public static func buttonTitle(_ show: DewReportShow, among count: Int, guideTitle: (String) -> String? = { _ in nil }) -> String {
     if let label = show.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
