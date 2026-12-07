@@ -314,7 +314,8 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
           await closeAll()
           Motion.reduceMotionOverride = saved.reduceMotion
 
-          // An incognito workspace: its New Page keeps the floating bar.
+          // An incognito workspace: its New Page has its own search too, on the incognito page (no picture); the hat
+          // fades out while something is typed.
           if set.name == "light" {
             system.env.run(.createPrivateWorkspace, keyboardShortcut: true)
             _ = await ctx.poll(timeout: 3) { app.currentWorkspace?.isPrivate == true }
@@ -324,10 +325,16 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
               _ = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
             }
             ctx.expect(app.currentWorkspace?.isPrivate == true && c.e2eIsCommandBarOpen
-                         && !system.env.isEmbeddedNewPageSearch(system.env.modals.modal),
-                       "incognito: its New Page has the floating bar")
+                         && system.env.isEmbeddedNewPageSearch(system.env.modals.modal) && !system.env.floatingLazySearchShown,
+                       "incognito: its New Page has its own search")
             await ctx.sleep(0.8)
             ctx.capture(w, "final-rest-\(name)-incognito")
+            let incognito = pageSearch()?.host.superview as? IncognitoNewPage
+            ctx.expect(incognito != nil, "incognito: the search is on the incognito page")
+            await type("github")
+            let faded = await ctx.poll(timeout: 2) { (incognito?.e2eHatOpacity ?? 1) < 0.01 }
+            ctx.expect(faded, "incognito typed: the hat faded out")
+            ctx.capture(w, "final-typed-\(name)-incognito")
             for _ in 0..<3 where c.e2eIsCommandBarOpen || app.currentWorkspace?.isPrivate == true {
               await E2EInput.press(.escape, in: w)
               await ctx.sleep(0.3)

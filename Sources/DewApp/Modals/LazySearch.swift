@@ -235,13 +235,15 @@ final class LazySearch: NSView {
     update()
   }
 
-  /// Incognito's banner and ⌥⌘N's ×, as the model asks (made for each model: a kept card's next one may differ).
+  /// Incognito's banner and ⌥⌘N's ×, as the model asks (made for each model: a kept card's next one may differ). No
+  /// banner in an incognito New Page's own search: the page under it is the incognito page.
   private func syncModelParts() {
-    if model.isPrivate, banner == nil {
+    let wantsBanner = model.isPrivate && embedded == nil
+    if wantsBanner, banner == nil {
       let view = IncognitoBanner()
       clip.addSubview(view)
       banner = view
-    } else if !model.isPrivate, let view = banner {
+    } else if !wantsBanner, let view = banner {
       view.removeFromSuperview()
       banner = nil
     }
@@ -446,6 +448,7 @@ final class LazySearch: NSView {
     if !inPanel { drawsOwnShadow = false }
     DewType.track(field.field, fieldFontSize)
     if spec == nil { embeddedRowBackground = nil }
+    syncModelParts()
     update()
     needsLayout = true
   }

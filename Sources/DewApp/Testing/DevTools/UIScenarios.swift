@@ -347,7 +347,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, favorites, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, whatsnewearlier, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, whatsnewearlier, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privatenewpagetyped, privatenewpagereused, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -1355,11 +1355,28 @@ enum UIScenarios {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         try? await Task.sleep(for: .milliseconds(300))
       case .privatenewpage:
-        // ⇧W's command: a new incognito workspace, its New Page and Lazy Search open over it.
+        // ⇧W's command: a new incognito workspace, its New Page with its own search open.
         app.commandSystem?.env.run(.createPrivateWorkspace)
         try? await Task.sleep(for: .milliseconds(600))
+      case .privatenewpagetyped:
+        // The same with "wiki" typed into its own search: the rows' card under the field, the hat faded out. Typed with
+        // motion off: a background run's window isn't on screen, so the window server never plays the hat's fade.
+        app.commandSystem?.env.run(.createPrivateWorkspace)
+        try? await Task.sleep(for: .milliseconds(600))
+        let policy = AnimationPolicy.app
+        AnimationPolicy.app = .disabled
+        app.commandSystem?.env.currentLazySearchModel()?.searchText = "wiki"
+        try? await Task.sleep(for: .milliseconds(900))
+        AnimationPolicy.app = policy
+      case .privatenewpagereused:
+        // An incognito workspace kept when emptied (a renamed one), its pane empty (the incognito page with no search),
+        // then ⌘T there: the same view gets its New Page's search, the hat moved down under the field.
+        _ = app.actions.createWorkspace(title: "Kept", icon: Workspace.incognitoIcon, isPrivate: true, closesWhenEmpty: false)
+        try? await Task.sleep(for: .milliseconds(600))
+        app.commandSystem?.env.run(.newPage)
+        try? await Task.sleep(for: .milliseconds(900))
       case .privatequiet:
-        // The same New Page without Lazy Search over it (closing Lazy Search there closes the page and the workspace).
+        // The same New Page with its search at rest (no session: the field, its placeholder and chips).
         app.actions.createPrivateWorkspace()
         app.actions.newPage(openCommandBar: false)
         try? await Task.sleep(for: .milliseconds(600))
@@ -2587,7 +2604,7 @@ enum UIScenarios {
         UIScenarios.sidebarWidthBefore = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
-      case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privatenewpage, .privateleft, .privatefloating,
+      case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privatenewpage, .privatenewpagetyped, .privatenewpagereused, .privateleft, .privatefloating,
            .privateshortcut, .privatequiet:
         app.commandSystem?.env.modals.dismiss()
         if self == .privatesplit {

@@ -1256,19 +1256,22 @@ final class PageCard: NSView {
     view.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
   }
 
-  /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
+  /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page, with the New Page's own
+  /// search on a New Page.
   private func showNewPage(_ shown: Bool, dewPage: Bool = false) {
     let wanted = shown && (dewPage || !page.incognito)
     if shown, !dewPage, page.incognito {
       let view = incognitoPage ?? {
-        let view = IncognitoNewPage()
+        let view = IncognitoNewPage(app: app)
         addSubview(view, positioned: .below, relativeTo: cover)
         incognitoPage = view
         return view
       }()
       view.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
       view.topInset = bandHeight
+      view.showSearch(for: page.tab?.isNewPage == true ? page.tab : nil, inSide: pane == .side)
     } else if let view = incognitoPage {
+      view.showSearch(for: nil, inSide: pane == .side)
       view.removeFromSuperview()
       incognitoPage = nil
     }
@@ -1286,8 +1289,8 @@ final class PageCard: NSView {
     // tab, and a setup's live chat over the hub's page.
     // Agents at work too (`dew://agents/live`): the hub's wall on the chats' frosted glass.
     newPage?.frosted = page.dewPage?.isFrosted == true || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
-    // The New Page's own search: an ordinary New Page only (not Dew's own pages, a hub's live chat, or incognito's,
-    // which is its own view and keeps the floating bar).
+    // The New Page's own search: an ordinary New Page only (not Dew's own pages or a hub's live chat); incognito's is
+    // `IncognitoNewPage`'s, above.
     let searchTab = wanted && !dewPage && page.dewPage == nil && page.hubLiveChat == nil && page.tab?.isNewPage == true ? page.tab : nil
     newPage?.searchTopInset = bandHeight
     newPage?.showSearch(for: searchTab, inSide: pane == .side)

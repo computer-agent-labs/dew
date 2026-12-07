@@ -115,7 +115,7 @@ extension Commands {
       }) { inv in
         inv.context.createPrivateWorkspace()
         inv.context.newPage(inSide: false)
-        inv.env.presentLazySearch()
+        inv.env.presentLazySearch(createLastTab: true)
       },
 
       CommandDefinition(.clearWorkspace, row: { env in

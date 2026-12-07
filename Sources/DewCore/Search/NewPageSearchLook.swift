@@ -6,8 +6,9 @@ import Foundation
 /// built into the New Page's picture as glass, not as the floating bar over an empty page. The picture is clear while
 /// nothing is typed and frosts once something is, the glass melting into that frost (`TypingFrost`).
 ///
-/// The floating bar (Space, ⇧⌘T, ⌘K, ⌘L, ⌥⌘N) and an incognito New Page keep today's modal. The tour's New Page has its
-/// own search too, its line over the field (`NewPageSearchHost`).
+/// An incognito New Page has it too, on its ink with no picture (`IncognitoNewPage`): no blur and no frost, the hat fading
+/// while something is typed. The tour's New Page has its own search too, its line over the field (`NewPageSearchHost`).
+/// The floating bar (Space, ⇧⌘T, ⌘K, ⌘L, ⌥⌘N) keeps today's modal.
 public enum NewPageSearchLook {
   /// Where the field and rows sit: the field card 58 pt tall (a 46 pt well, 6 round it) and 696 wide at 28 % of the pane;
   /// the rows' card 2.5 % of the column past it each side (714 pt of rows at full width).

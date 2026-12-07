@@ -466,12 +466,11 @@ public final class CommandEnvironment {
     return showsOwnSearch(request, page: page)
   }
 
-  /// A New Page's bar for `page` can be its own search there: not incognito's New Page (its own view, no picture), and
-  /// `page` is the fresh New Page shown in the bar's pane (not navigated, closed, popped out or switched away from; the
-  /// Side Page's only while the split screen shows it). The tour's New Page too: never a floating bar over a New Page.
+  /// A New Page's bar for `page` can be its own search there, an incognito New Page's and the tour's too: `page` is the
+  /// fresh New Page shown in the bar's pane (not navigated, closed, popped out or switched away from; the Side Page's
+  /// only while the split screen shows it). Never a floating bar over a New Page.
   private func showsOwnSearch(_ request: LazySearchRequest, page: UUID) -> Bool {
-    guard context.currentWorkspace?.isPrivate != true, !request.isPrivate,
-          request.createLastTab, !request.opensInMiniWindow, request.tabID == nil, request.filter == nil else { return false }
+    guard request.createLastTab, !request.opensInMiniWindow, request.tabID == nil, request.filter == nil else { return false }
     let inSide = request.modifiers?.contains(.side) == true
     guard (inSide ? context.secondaryTabID : context.primaryTabID) == page, !inSide || context.sidePageShown,
           let tab = context.tab(page) else { return false }
@@ -489,7 +488,7 @@ public final class CommandEnvironment {
   /// Page's own search shows only when the person (or Show me) opens it, never by itself after a bar or dialog closes.
   public var newPageSearchComesBackByItself: () -> Bool = { true }
 
-  /// A Lazy Search over the page is up (Space's, ⌘J's, ⌘K's, ⌘L's, an incognito New Page's): not the New Page's own
+  /// A Lazy Search over the page is up (Space's, ⌘J's, ⌘K's, ⌘L's): not the New Page's own
   /// search, which stays under such a bar. The keys that open a bar close only this one.
   public var floatingLazySearchShown: Bool { modals.modal?.isLazySearch == true && !isNewPageSearchSession(modals.modal) }
 
@@ -795,7 +794,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
     // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
     // Page that showed its own search (Space, ⌘J) leaves it and its search as they are; a New Page with only the
-    // floating bar (incognito's) goes, as before.
+    // floating bar over it goes, as before.
     var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]

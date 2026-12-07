@@ -611,6 +611,10 @@ final class ErrorPageArea: NSView {
 /// in AppKit): the incognito ink, as glass filled like the incognito frame; the hat and glasses at 194 pt,
 /// the text colour at 7 %, 24 pt above the middle; one line, 12.5 pt in the muted colour, centred at most 380 wide with
 /// 3 pt between lines, 70 pt off the bottom; below the band.
+///
+/// On a New Page it has the New Page's own search (`NewPageSearchHost`, as `NewPage.showSearch`), on the ink with no
+/// picture: no blur in its cards and no typing frost. The hat then sits centred between the search's field card and the
+/// line, and fades out while something is typed (where an ordinary New Page's picture frosts).
 @MainActor
 final class IncognitoNewPage: NSView {
   private let fill = GlassFillView()
@@ -619,10 +623,18 @@ final class IncognitoNewPage: NSView {
   private let line = WrapLabel(wrappingLabelWithString: "")
   /// Makes its line again at the Text size now.
   private var rewords: () -> Void = {}
-  var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
+  var topInset: CGFloat = 0 { didSet { if topInset != oldValue { searchHost?.topInset = topInset; needsLayout = true } } }
+  private let app: AppState
+  /// The New Page's own search, over the ink and the hat, under the band (`topInset`).
+  private(set) var searchHost: NewPageSearchHost?
+  /// Its search has something typed: the hat is fading or faded out.
+  private(set) var typingOn = false
+  /// The hat's opacity as drawn (E2E).
+  var e2eHatOpacity: Float { hat.presentation()?.opacity ?? hat.opacity }
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
     fill.wantsLayer = true
@@ -655,28 +667,68 @@ final class IncognitoNewPage: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   /// `content.incognitoNewPage` is set on a container that isn't an element: each element in it carries the id
-  /// (`AccessibilityFixes.identified`).
+  /// (`AccessibilityFixes.identified`), except its search's, which keep their own (`newPageSearch…`, `lazySearch…`, as
+  /// on an ordinary New Page).
   override func accessibilityChildren() -> [Any]? {
-    AccessibilityFixes.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+    let children = AccessibilityFixes.unignored(super.accessibilityChildren() ?? [])
+    guard let host = searchHost else { return AccessibilityFixes.identified(accessibilityIdentifier(), children) }
+    let search = children.filter { AccessibilityFixes.isIn($0, host) }
+    let own = children.filter { !AccessibilityFixes.isIn($0, host) }
+    return AccessibilityFixes.identified(accessibilityIdentifier(), own) + search
   }
 
   override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  /// Only its search takes a click (anywhere on the page, as on an ordinary New Page: around the field it's a click out).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let host = searchHost, let hit = super.hitTest(point), hit === host || hit.isDescendant(of: host) else { return nil }
+    return hit
+  }
+
+  /// The New Page's own search for `tab` (nil: none), as `NewPage.showSearch`: no picture here, so the host's picture
+  /// hooks stay unset (its cards take the plain tint); its typing frost fades the hat instead.
+  func showSearch(for tab: BrowserTab?, inSide: Bool) {
+    guard let tab else {
+      guard let host = searchHost else { return }
+      host.tearDown()
+      host.removeFromSuperview()
+      searchHost = nil
+      setTyping(false, animation: nil)
+      // The hat goes back to its place without a search.
+      needsLayout = true
+      return
+    }
+    let host = searchHost ?? {
+      let host = NewPageSearchHost(app: app, inSide: inSide)
+      host.topInset = topInset
+      host.wantsLayer = true
+      // Over the hat, whose raw layer is at 1.
+      host.layer?.zPosition = 2
+      host.typingFrost = { [weak self] on, animation in self?.setTyping(on, animation: animation) }
+      addSubview(host)
+      searchHost = host
+      // The hat moves under the field (a view kept for an emptied workspace's pane gets a New Page).
+      needsLayout = true
+      return host
+    }()
+    host.frame = bounds
+    host.show(tab: tab)
+  }
+
+  private func setTyping(_ on: Bool, animation: Animation?) {
+    guard on != typingOn else { return }
+    typingOn = on
+    LayerMotion.set(hat, "opacity", to: on ? 0 : 1, animation: animation)
+  }
 
   override func layout() {
     super.layout()
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     glass.frame = area
+    searchHost?.frame = bounds
     // The opacity in the colour, not on the view.
     fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
     fill.alphaValue = 1
     let scale = window?.backingScaleFactor ?? 2
-    // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centred on whole pixels.
-    if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
-                                      appearance: effectiveAppearance, scale: scale) {
-      drawn.apply(to: hat)
-      hat.frame = Pixel.centred(drawn.size, on: CGPoint(x: area.midX, y: area.midY - 24), scale: scale)
-    }
     // The text sits in a frame 380 pt wide, centred in it at its own width: its longest line counted up to the next
     // whole point, on whole pixels; its lines are centred in that width. A wrapping label keeps
     // 4 pt either side of its words. Centred in 380 its words drew 0.54 px right.
@@ -690,5 +742,19 @@ final class IncognitoNewPage: NSView {
     let h = ceil(line.sizeThatFits(NSSize(width: textWidth + 8 + room, height: .greatestFiniteMagnitude)).height)
     line.frame = CGRect(x: area.midX - width / 2 + (width - textWidth) / 2 - 4 - room / 2, y: area.maxY - 70 - h,
                         width: textWidth + 8 + room, height: h)
+    // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centred on whole pixels.
+    // With the New Page's own search, centred between the field's card (`NewPageSearchLook.Spec`, as the host lays it
+    // at rest) and the line, so the field never meets it.
+    if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
+                                      appearance: effectiveAppearance, scale: scale) {
+      drawn.apply(to: hat)
+      var centre = CGPoint(x: area.midX, y: area.midY - 24)
+      if searchHost != nil {
+        let spec = NewPageSearchLook.spec
+        let fieldCardBottom = spec.fieldTop(in: area) + spec.fieldHeight + spec.fieldPad
+        centre.y = ((fieldCardBottom + line.frame.minY) / 2).rounded()
+      }
+      hat.frame = Pixel.centred(drawn.size, on: centre, scale: scale)
+    }
   }
 }

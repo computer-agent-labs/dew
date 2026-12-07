@@ -468,7 +468,9 @@ final class NewPageSearchHost: NSView {
                                                 headerY: 0, headerHeight: fieldHeight, origin: barFrame.origin, scale: scale)
       DewType.track(restField, spec.fontSize)
       restField.textColor = Self.ink(NewPageSearchContrast.secondaryInk)
-      restField.stringValue = LazySearchModel.defaultPlaceholder
+      // The model's own placeholder: an incognito page's says nothing of asking (Ask Dew is off there).
+      let incognito = tab.map { app.runtime.isPrivate($0) } ?? false
+      restField.stringValue = incognito ? LazySearchModel.privatePlaceholder : LazySearchModel.defaultPlaceholder
       let h = ceil(restField.intrinsicContentSize.height)
       let x = barFrame.minX + LazySearch.headerFieldX(inset: inset) - LazySearch.fieldPullback
       restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: x, y: fieldRect.midY - h / 2,

@@ -622,6 +622,62 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(request.tabID, site, "a page's ⌘L: its address in the bar, as before")
   }
 
+  /// An incognito New Page has the New Page's own search, as any New Page (⇧W's, and ⌘T's in an incognito workspace),
+  /// never the floating bar over it, and its model stays private (no history, suggestions or Ask Dew). A click around
+  /// its field closes nothing in either style, as on an ordinary New Page: Classic keeps the caret, Modern leaves the
+  /// field with what's typed (before, a click out of the floating bar discarded the page and closed a fresh ⇧W
+  /// workspace). Esc gives the page up as on any New Page with somewhere to go back to: a fresh ⇧W workspace closes.
+  func testAnIncognitoNewPageHasItsOwnSearch() {
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      context.clearLog()
+      env.run(.createPrivateWorkspace, keyboardShortcut: true)
+      guard let page = context.primaryTabID, case .lazySearch(let request)? = env.modals.modal else {
+        return XCTFail("\(mode): ⇧W opened no New Page with a bar")
+      }
+      XCTAssertEqual(context.currentWorkspace?.isPrivate, true)
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(mode): ⇧W opens its New Page's own search")
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+      XCTAssertFalse(env.floatingLazySearchShown, "\(mode): no floating bar over it")
+      let model = LazySearchModel(env: env, request: request)
+      env.currentLazySearchModel = { model }
+      XCTAssertTrue(model.isPrivate, "\(mode): still incognito")
+      model.searchText = "wiki"
+      XCTAssertTrue(model.frostsItsNewPage, "\(mode): typing reaches the page (the hat fades)")
+
+      env.modals.clickOut(keyboardShortcut: false)
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(mode): a click on the page closes nothing")
+      if mode == .modern {
+        XCTAssertTrue(env.leaveNewPagesOwnSearchOnClickOut())
+        XCTAssertNil(env.modals.modal, "Modern: a click out leaves the field")
+        XCTAssertEqual(model.searchText, "wiki", "Modern: what's typed stays")
+        env.run(.lazySearch, keyboardShortcut: true)
+        XCTAssertEqual(env.modals.modal, newPageBar(), "Modern: ⌘J brings it back, never a second bar")
+      } else {
+        XCTAssertFalse(env.leaveNewPagesOwnSearchOnClickOut(), "Classic: a click out keeps the caret in it")
+        XCTAssertEqual(env.modals.modal, newPageBar())
+      }
+      XCTAssertEqual(context.primaryTabID, page, "\(mode): the New Page stays")
+      XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+      XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"), "\(mode): the workspace stays")
+
+      model.searchText = ""
+      env.modals.clickOut(keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal)
+      XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(mode): Esc gives the page up")
+      XCTAssertTrue(context.log.contains("goToLastAccessedWorkspace"), "\(mode): and the fresh ⇧W workspace closes")
+    }
+
+    // ⌘T in an incognito workspace with a page open: its New Page's own search too.
+    env.setMappingMode(.modern)
+    _ = context.createPrivateWorkspace()
+    _ = context.createTab(url: URL(string: "https://example.com")!, options: TabOpenOptions(inSide: false, createLast: true))
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertTrue(context.primaryTabID.flatMap { context.tab($0) }?.isFreshNewPage == true)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⌘T in incognito: its own search")
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+  }
+
   /// ⌘T on it: with text, the caret goes back to the field with the text selected; empty, the page is given up.
   func testNewPageOnTheNewPagesOwnSearchSelectsItsTextOrGivesThePageUp() {
     let (page, model) = openPageSearch()

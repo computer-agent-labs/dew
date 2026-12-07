@@ -131,6 +131,25 @@ final class NewPageSearchContrastTests: XCTestCase {
                       + "\(typed.color.hex) over \(wash.hex)")
       }
     }
+    // An incognito New Page (no picture): the cards' plain tint, the incognito frame's ink at the dark start level
+    // (`NewPageSearchHost.applyGlass` with no look), over the page's own glass, its ink at `InkGlass.glassFillOpacity` over
+    // whatever desktop is behind it (white to black); the same tint while typing (no frost), so the brighter typing grey
+    // passes with the resting one.
+    let incognito = Palette(setting: .system, systemIsDark: false, showsWallpaper: false)
+    incognito.incognito = true
+    let darkAqua = NSAppearance(named: .darkAqua)!
+    let ink = incognito.background.rgba(for: darkAqua)
+    let plain = NewPageSearchContrast.Tint(color: RGBA(r: ink.r, g: ink.g, b: ink.b), opacity: NewPageSearchContrast.start(dark: true))
+    let fill = InkGlass.newPage.rgba(for: darkAqua)
+    let page = RGBA(r: fill.r, g: fill.g, b: fill.b)
+    let desktops = [RGBA(r: 1, g: 1, b: 1), RGBA(r: 0.5, g: 0.5, b: 0.5), RGBA(r: 0, g: 0, b: 0)]
+    let pageGlass = desktops.map { page.composited(over: $0, opacity: InkGlass.glassFillOpacity) }
+    for secondary in [NewPageSearchContrast.secondaryInk, NewPageSearchContrast.typingSecondaryInk(dark: true)] {
+      check(NewPageSearchContrast.lowest(over: NewPageSearchContrast.glassSurfaces(pageGlass, tint: plain), dark: true,
+                                         face: NewPageSearchContrast.highlightFace(plain.color, dark: true), secondary: secondary),
+            "incognito New Page, grey \(secondary)", &failures)
+    }
+
     // The step: the page's colour, and the card's step more on a card (none in dark).
     for dark in [false, true] {
       XCTAssertEqual(1 - (1 - TypingFrost.washOpacity) * (1 - TypingFrost.cardTintOpacity(dark: dark)),
