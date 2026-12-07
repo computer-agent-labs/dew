@@ -240,6 +240,9 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     group.addSublayer(underHidden)
     for layer in [on, off, group, CALayer()] { root.addSublayer(layer) }
     XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: root), 1)
+    group.isHidden = false
+    group.opacity = 0
+    XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: root), 1, "under a faded-out layer: not live")
     on.isHidden = true
     XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: root), 0)
   }
@@ -309,7 +312,6 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let content = NSView(frame: window.contentLayoutRect), frame = NSView(frame: content.bounds)
-    content.wantsLayer = true   // the window's layer tree, as an app window's
     window.contentView = content
     content.addSubview(frame)
     final class Count: @unchecked Sendable { var value = 0 }
@@ -344,7 +346,7 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 1, "a toast showing")
     stack.layer?.opacity = 0
     XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0, "its stack faded out: not live")
-    XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: window), 1, "nor counted live in the window (the frame's only)")
+    XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: try XCTUnwrap(stack.layer)), 0, "nor counted live (the census's count)")
     stack.layer?.opacity = 1
     toast.alphaValue = 0
     XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0, "its own alpha at none")
