@@ -155,3 +155,6 @@ check-configs: gen
 clean:
 	scripts/dev-app.sh stop --all
 	rm -rf build Dew.xcodeproj
+
+# Dew's own checkouts add more targets from Private/; a tree without it has none.
+-include Private/private.mk
