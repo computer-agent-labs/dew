@@ -50,6 +50,8 @@ final class ReportShowTests: XCTestCase {
   /// naming it is refused (or, the other way, offers what the app can't show). A mismatch writes the expected file under
   /// `artifacts/` (a run on another Mac copies it back); `UPDATE_SHOW_TARGETS=1` rewrites the server's.
   func testTheServersListIsThisVersionsTargets() throws {
+    try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.repositoryRoot.appendingPathComponent("server").path),
+                      "this checkout has no server/: no server list to compare")
     let expected = try Self.expectedTargets()
     if ProcessInfo.processInfo.environment["UPDATE_SHOW_TARGETS"] == "1" {
       try expected.write(to: Self.targetsFile)

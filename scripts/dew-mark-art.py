@@ -61,17 +61,16 @@ def art(tile_path, shape):
 
 
 def main():
-    # Checked before anything is written: a checkout without an icon's folder stops here, not halfway through.
-    missing = {}
-    for icon, (folder, _) in ICONS.items():
-        if not folder.is_dir():
-            missing.setdefault(folder.parent.relative_to(ROOT), []).append(icon)
-    if missing:
-        sys.exit("dew-mark-art: " + "; ".join(f"{where} is missing: the art of the {', '.join(icons)} icons isn't in this "
-                                             "checkout" for where, icons in missing.items()))
+    # Checked before anything is written: an icon whose art isn't in this checkout keeps the pictures it has.
+    present = {icon: art_of for icon, art_of in ICONS.items() if art_of[0].is_dir()}
+    if "dew" not in present:
+        sys.exit(f"dew-mark-art: {ICONS['dew'][0].relative_to(ROOT)} is missing")
+    for icon in [name for name in ICONS if name not in present]:
+        print(f"dew-mark-art: the {icon} icon's art isn't in this checkout ({ICONS[icon][0].relative_to(ROOT)}): its mark "
+              "keeps the pictures it has", file=sys.stderr)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
-    for icon, (folder, sun) in ICONS.items():
+    for icon, (folder, sun) in present.items():
         shape = 1 - (1 - layer_alpha(folder / "Assets" / sun)) * (1 - layer_alpha(folder / "Assets/water.png"))
         tile_name = "logo_icon" if icon == "dew" else f"logo_icon_{icon}"
         looks = {look: art(TILES / f"{tile_name}.imageset/{tile_name}{suffix}.png", shape)

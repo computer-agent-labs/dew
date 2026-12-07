@@ -144,7 +144,7 @@ if (( try )); then
   backend=dev foreground=1
 fi
 if [[ "$backend" == dev ]]; then
-  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--try and --backend dev need Dew's own build (docs/public-repo.md), which this checkout isn't: give --backend URL"; exit 2 }
+  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--try and --backend dev need Dew's own build (docs/public-repo.md), which this checkout isn't: leave them out for the mock, or give --backend URL"; exit 2 }
   backend="$(dev_app_dev_backend)" || exit 2
 fi
 if [[ -n "$backend" ]]; then
