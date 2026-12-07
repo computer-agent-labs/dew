@@ -20,7 +20,23 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: none. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now:
+
+- `0079-extension-update-checks-without-usage-data.patch` (extension update checks carry no usage data). With `--dew-strip-extension-update-data`, which `DewEngineCore.mm` passes, a Web Store
+  extension's update check (`update.googleapis.com/service/update2/json`, `@updater: chromiumcrx`) keeps what the
+  server answers from (ids, versions, `prodversion`, `acceptformat`, `protocol`, `@os`/`arch`/`os.platform`/`os.arch`,
+  `updatecheck`, and `lang`, `cohort`, `installsource`, `ap`, `cached_items`, `dedup`, `ismachine`,
+  `updaterversion`, `os.deviceformfactor` and the random `requestid` / `sessionid`) and loses the roll-call and
+  active-day `ping`, `installdate`, `iid`, `installedby`, `enabled` / `disabled`, `hw`, `domainjoined` and
+  `os.version`; extensions send no event pings (install, update, uninstall, download metrics); the
+  older manifest check (`update2/crx`, extensions not installed yet) sends no `ping=` and no `installedby=`. Three
+  Chromium files (`chrome_update_client_config.cc`, `extension_downloader.cc`, `manifest_fetch_data.cc`), no other
+  patch touches them; the component updater (its own configurator) is unchanged. No export: a framework without the
+  patch ignores the switch and sends Chrome's checks, so nothing on the app side needs a fallback. Still to see:
+  a real extension update end to end on an engine with 0079 (the dev engine's checks got `noupdate`; the update offer
+  was seen on a stripped body sent by hand): the first engine-train build with it should see one succeed.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-06: 0049's and 0053's updates (0049 comment only, 0053 one hunk header only) replaced their top-level
 patches, with the official 158 engine that holds them (`4C4C4418-5555-3144-A1DE-A3278867F0B0`); see `../README.md`.

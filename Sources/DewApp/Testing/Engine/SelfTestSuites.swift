@@ -1035,6 +1035,14 @@ extension SelfTestRunner {
       check("google-list-accounts-off", listAccountsSwitch != nil, "no-gaia-list-accounts=\(listAccountsSwitch != nil)")
     }
     await pdfSaveToDriveChecks()
+    // Extension update checks carry no usage data (roll call, active days, install dates, hardware details): the
+    // switch is on its command line, and the framework has patch 0079, without which the switch does nothing.
+    if !stripExtensionUpdateDataPatchApplied {
+      envBlocked("extension-update-data-stripped", "CEF without patch 0079 (the switch does nothing there)")
+    } else {
+      let stripSwitch = DewEngineBootstrap.chromiumSwitch("dew-strip-extension-update-data")
+      check("extension-update-data-stripped", stripSwitch != nil, "dew-strip-extension-update-data=\(stripSwitch != nil)")
+    }
 
     // Certificate Transparency is enforced (Chromium does that only in Google Chrome builds).
     let enabledNames = names(DewEngineBootstrap.chromiumSwitch("enable-features") ?? "")
@@ -5281,6 +5289,12 @@ extension SelfTestRunner {
   var noListAccountsPatchApplied: Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
     return patches.contains { $0.contains("no-gaia-list-accounts") }
+  }
+
+  /// Extension update checks carry no usage data (patch 0079, with `--dew-strip-extension-update-data`).
+  var stripExtensionUpdateDataPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("extension-update-checks-without-usage-data") }
   }
 
   /// The startup-cache getUserMedia race's fix is in this engine: Chromium patch 0003 on 154; Chromium 156 has it

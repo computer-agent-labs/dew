@@ -16,6 +16,13 @@ there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, b
 `4C4C4482-…`: the 18, 0026 and 0027, the last two applied there as one combined file, so its Info.plist names them as
 one entry; a release build names them apart).
 
+## On each refit
+
+- 0079 (extension update checks without usage data) strips fields from update_client's JSON request by name. Re-check
+  an extension update-check body on the refitted engine (net-log, QUIC off) against 0079's list in
+  `README.md`: a field Chromium renamed or added would go out unnoticed, since the self-test only checks
+  the switch.
+
 ## How it was checked
 
 - Sources: CEF `origin/8127` at `8c29be240` (2026-11-12). Its `CHROMIUM_BUILD_COMPATIBILITY.txt` pins

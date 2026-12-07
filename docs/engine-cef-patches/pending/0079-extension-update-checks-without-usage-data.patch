@@ -1,0 +1,192 @@
+diff --git a/chrome/browser/extensions/updater/chrome_update_client_config.cc b/chrome/browser/extensions/updater/chrome_update_client_config.cc
+index a4955ea..cacc92b 100644
+--- a/chrome/browser/extensions/updater/chrome_update_client_config.cc
++++ b/chrome/browser/extensions/updater/chrome_update_client_config.cc
+@@ -15,6 +15,8 @@
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/no_destructor.h"
+@@ -22,6 +24,7 @@
+ #include "base/scoped_observation.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
++#include "base/values.h"
+ #include "base/version.h"
+ #include "chrome/browser/component_updater/component_updater_utils.h"
+ #include "chrome/browser/extensions/updater/authenticated_network_fetcher.h"
+@@ -42,6 +45,8 @@
+ #include "components/update_client/patcher.h"
+ #include "components/update_client/persisted_data.h"
+ #include "components/update_client/protocol_handler.h"
++#include "components/update_client/protocol_parser.h"
++#include "components/update_client/protocol_serializer.h"
+ #include "components/update_client/unzip/unzip_impl.h"
+ #include "components/update_client/unzipper.h"
+ #include "components/update_client/update_query_params.h"
+@@ -173,6 +178,95 @@ void ExtensionActivityDataService::OnExtensionPrefsWillBeDestroyed(
+   extension_prefs_ = nullptr;
+ }
+ 
++// Dew: with --dew-strip-extension-update-data, extension update checks carry
++// only what the update server needs to answer them (the extensions' ids and
++// versions, the browser's version, the OS and CPU type, the formats it takes)
++// and no usage data: no roll-call or active-day ping ("ping": "r"/"rd",
++// "a"/"ad", "ping_freshness"), no install date or install id, no install
++// location ("installedby"), no enabled state ("enabled", "disabled" reasons),
++// no hardware details ("hw": memory, CPU flags), no "domainjoined" and no
++// exact OS version. No event pings either (install,
++// update, uninstall, download metrics): PingUrl() is empty, so the ping
++// manager sends none. The component updater has its own configurator and is
++// left as it is.
++bool DewStripExtensionUpdateData() {
++  static const bool strip = base::CommandLine::ForCurrentProcess()->HasSwitch(
++      "dew-strip-extension-update-data");
++  return strip;
++}
++
++// Takes the fields above out of a request the JSON serializer wrote. A request
++// that can't be read back (never expected: it's the serializer's own output)
++// becomes an empty body, which the server refuses, rather than going out whole.
++std::string DewStripExtensionUpdateRequest(const std::string& json) {
++  std::optional<base::DictValue> root =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  base::DictValue* request = root ? root->FindDict("request") : nullptr;
++  if (!request) {
++    return std::string();
++  }
++  request->Remove("hw");
++  request->Remove("domainjoined");
++  if (base::DictValue* os = request->FindDict("os")) {
++    os->Remove("version");
++    os->Remove("sp");
++  }
++  if (base::ListValue* apps = request->FindList("apps")) {
++    for (base::Value& app_value : *apps) {
++      base::DictValue* app = app_value.GetIfDict();
++      if (!app) {
++        continue;
++      }
++      app->Remove("ping");
++      app->Remove("installdate");
++      app->Remove("iid");
++      app->Remove("installedby");
++      app->Remove("enabled");
++      app->Remove("disabled");
++    }
++  }
++  return base::WriteJsonWithOptions(
++             *root, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION)
++      .value_or(std::string());
++}
++
++class DewStrippedProtocolSerializer final
++    : public update_client::ProtocolSerializer {
++ public:
++  explicit DewStrippedProtocolSerializer(
++      std::unique_ptr<update_client::ProtocolSerializer> serializer)
++      : serializer_(std::move(serializer)) {}
++
++  std::string Serialize(const update_client::protocol_request::Request& request)
++      const override {
++    return DewStripExtensionUpdateRequest(serializer_->Serialize(request));
++  }
++
++ private:
++  std::unique_ptr<update_client::ProtocolSerializer> serializer_;
++};
++
++class DewStrippedProtocolHandlerFactory final
++    : public update_client::ProtocolHandlerFactory {
++ public:
++  explicit DewStrippedProtocolHandlerFactory(
++      std::unique_ptr<update_client::ProtocolHandlerFactory> factory)
++      : factory_(std::move(factory)) {}
++
++  std::unique_ptr<update_client::ProtocolParser> CreateParser() const override {
++    return factory_->CreateParser();
++  }
++
++  std::unique_ptr<update_client::ProtocolSerializer> CreateSerializer()
++      const override {
++    return std::make_unique<DewStrippedProtocolSerializer>(
++        factory_->CreateSerializer());
++  }
++
++ private:
++  std::unique_ptr<update_client::ProtocolHandlerFactory> factory_;
++};
++
+ }  // namespace
+ 
+ // For privacy reasons, requires encryption of the component updater
+@@ -229,6 +323,9 @@ std::vector<GURL> ChromeUpdateClientConfig::UpdateUrl() const {
+ 
+ std::vector<GURL> ChromeUpdateClientConfig::PingUrl() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (DewStripExtensionUpdateData()) {
++    return {};
++  }
+   if (url_override_.has_value()) {
+     return {*url_override_};
+   }
+@@ -366,6 +463,10 @@ bool ChromeUpdateClientConfig::IsPerUserInstall() const {
+ std::unique_ptr<update_client::ProtocolHandlerFactory>
+ ChromeUpdateClientConfig::GetProtocolHandlerFactory() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (DewStripExtensionUpdateData()) {
++    return std::make_unique<DewStrippedProtocolHandlerFactory>(
++        impl_.GetProtocolHandlerFactory());
++  }
+   return impl_.GetProtocolHandlerFactory();
+ }
+ 
+diff --git a/extensions/browser/updater/extension_downloader.cc b/extensions/browser/updater/extension_downloader.cc
+index 765a971..fc3a19a 100644
+--- a/extensions/browser/updater/extension_downloader.cc
++++ b/extensions/browser/updater/extension_downloader.cc
+@@ -1519,7 +1519,12 @@ ManifestFetchData* ExtensionDownloader::CreateManifestFetchData(
+     int request_id,
+     DownloadFetchPriority fetch_priority) {
+   ManifestFetchData::PingMode ping_mode = ManifestFetchData::NO_PING;
+-  if (update_url.DomainIs(ping_enabled_domain_.c_str()))
++  // Dew: with --dew-strip-extension-update-data no roll-call, active-day or
++  // enabled-state ping (nor brand code) goes with a manifest check either; see
++  // ChromeUpdateClientConfig, which strips the same from update_client's checks.
++  if (update_url.DomainIs(ping_enabled_domain_.c_str()) &&
++      !base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dew-strip-extension-update-data"))
+     ping_mode = ManifestFetchData::PING_WITH_ENABLED_STATE;
+   return new ManifestFetchData(update_url, request_id, brand_code_,
+                                manifest_query_params_, ping_mode,
+diff --git a/extensions/browser/updater/manifest_fetch_data.cc b/extensions/browser/updater/manifest_fetch_data.cc
+index c162e6c..4db505a 100644
+--- a/extensions/browser/updater/manifest_fetch_data.cc
++++ b/extensions/browser/updater/manifest_fetch_data.cc
+@@ -9,6 +9,7 @@
+ #include <vector>
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/notreached.h"
+ #include "base/strings/escape.h"
+ #include "base/strings/string_number_conversions.h"
+@@ -154,8 +155,13 @@ bool ManifestFetchData::AddExtension(const std::string& id,
+     fetch_priority_ = fetch_priority;
+   }
+ 
++  // Dew: with --dew-strip-extension-update-data the check doesn't say how the
++  // extension was installed ("installedby").
+   const std::string install_location =
+-      GetSimpleLocationString(extension_location);
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dew-strip-extension-update-data")
++          ? std::string()
++          : GetSimpleLocationString(extension_location);
+ 
+   // Compute the string we'd append onto the full_url_, and see if it fits.
+   std::vector<std::string> parts;

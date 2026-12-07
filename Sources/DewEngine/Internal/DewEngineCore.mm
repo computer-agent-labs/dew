@@ -636,6 +636,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // is off, so nothing uses the answer. No feature or pref stops it (needs the Chromium patch
     // docs/engine-cef-patches/0020-no-gaia-list-accounts.patch; ignored by a framework without it).
     command_line->AppendSwitch("no-gaia-list-accounts");
+    // Extension update checks (Web Store extensions, to update.googleapis.com) carry only what the server needs to
+    // answer them: no roll-call or active-day pings, install dates, install location, hardware details or exact macOS
+    // version, and no install, update or uninstall event pings. Component updates are left as they are (needs the
+    // Chromium patch docs/engine-cef-patches/0079-extension-update-checks-without-usage-data.patch; ignored by
+    // a framework without it).
+    command_line->AppendSwitch("dew-strip-extension-update-data");
     if (getenv("DEW_ENGINE_MEDIA_LOG")) {
       // Diagnostics for media capture failures (getUserMedia AbortError): every MediaStreamRequestResult and device
       // start/stop in chromium.log.
