@@ -51,6 +51,8 @@ final class PasswordsSystem {
   var selectedPasskeyID: Data?
   /// The engine answers sites' WebAuthn with Dew's store (Chromium patch 0051): Dew Agent may sign in with passkeys.
   @ObservationIgnored var passkeyStoreActive = false
+  /// Dew's passkey cards that stayed up after Save / Continue to ask for Touch ID themselves (`PasskeyCardHandOffs`).
+  @ObservationIgnored let passkeyCards = PasskeyCardHandOffs()
 
   // MARK: App hooks
 
@@ -501,8 +503,9 @@ protocol PasswordsAuthenticating {
   /// Touch ID can answer in the Settings lists' lock itself, no sheet (a sensor, not a closed lid, a finger enrolled, not
   /// locked out). Default false: the lock asks with the sheet.
   var canUseEmbeddedTouchID: Bool { get }
-  /// A new Touch ID wait in the lock (`EmbeddedTouchID`), or nil where Touch ID can't answer.
-  func embeddedTouchID() -> (any EmbeddedTouchID)?
+  /// A new Touch ID wait (`EmbeddedTouchID`) with its glyph at `controlSize` (`.regular` 64 pt on the lock, `.small`
+  /// 32 pt in a card), or nil where Touch ID can't answer.
+  func embeddedTouchID(controlSize: NSControl.ControlSize) -> (any EmbeddedTouchID)?
   /// macOS answers Touch ID only for the app in front: the lock starts a wait only while Dew is active and its window
   /// shows. E2E's stand-in answers in background runs.
   var embeddedTouchIDNeedsFront: Bool { get }
@@ -510,7 +513,7 @@ protocol PasswordsAuthenticating {
 
 extension PasswordsAuthenticating {
   var canUseEmbeddedTouchID: Bool { false }
-  func embeddedTouchID() -> (any EmbeddedTouchID)? { nil }
+  func embeddedTouchID(controlSize: NSControl.ControlSize) -> (any EmbeddedTouchID)? { nil }
   var embeddedTouchIDNeedsFront: Bool { true }
 }
 
@@ -525,7 +528,9 @@ struct LocalAuthenticator: PasswordsAuthenticating {
   }
 
   var canUseEmbeddedTouchID: Bool { SystemEmbeddedTouchID.isAvailable }
-  func embeddedTouchID() -> (any EmbeddedTouchID)? { SystemEmbeddedTouchID.make() }
+  func embeddedTouchID(controlSize: NSControl.ControlSize) -> (any EmbeddedTouchID)? {
+    SystemEmbeddedTouchID.make(controlSize: controlSize)
+  }
 }
 
 /// Counts clicks, keys and scrolls in its window as activity in an open passwords or cards list

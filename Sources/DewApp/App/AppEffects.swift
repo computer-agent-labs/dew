@@ -191,7 +191,10 @@ final class ModalPresenter {
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
     // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
     case .passkey(let request):
+      let key = ObjectIdentifier(request)
       request.onClose = { [weak self] succeeded in
+        // A card asking for Touch ID itself stays past Chromium's close: it goes once the store has its answer.
+        guard !PasskeyModal.holds(key) else { return }
         guard succeeded else { self?.remove(id: id); return }
         Task { @MainActor [weak self] in
           try? await Task.sleep(for: PasskeyModalView.doneDuration)

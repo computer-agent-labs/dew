@@ -180,6 +180,8 @@ final class StandInPasskey: PasskeyRequest {
   private(set) var didSucceed = false
   private(set) var actions: [PasskeyAction] = []
   private(set) var pins = 0
+  /// The page's browser, as the engine's request carries it (Dew's card asks for Touch ID only for a known page).
+  var browser: BrowserID?
 
   @discardableResult func perform(_ action: PasskeyAction) -> Bool {
     guard !isClosed else { return false }

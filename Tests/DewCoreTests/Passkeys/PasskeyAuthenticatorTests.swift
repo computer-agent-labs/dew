@@ -151,11 +151,16 @@ final class PasskeyAuthenticatorTests: XCTestCase {
     let store = InMemoryPasskeyStore()
     let verifier = CountingVerifier()
     let service = PasskeyService(authenticator: PasskeyAuthenticator(store: store), verifier: verifier)
+    var answered: [String] = []
+    service.onAnswer = { rp, browser, status in answered.append("\(rp) \(browser?.rawValue ?? 0) \(status.rawValue)") }
     let make: [String: Any] = ["rpId": rp, "clientDataHash": clientHash.base64URLEncoded, "algorithms": [-7], "uv": "preferred",
                                "user": ["id": user.base64URLEncoded, "name": "octocat", "displayName": "The Octocat"]]
     var answer = try json(await service.handle(kind: "make", json: JSONSerialization.data(withJSONObject: make)))
     XCTAssertEqual(answer["status"] as? String, "ok")
     XCTAssertEqual(verifier.reasons, ["save a passkey for github.com"])
+    // The asking page and the site go with the question: Dew's card for that page asks in itself.
+    XCTAssertEqual(verifier.asked.last, PasskeyVerification(reason: "save a passkey for github.com", rpID: rp, browser: nil, isCreate: true,
+                                                            account: "octocat"))
     let id = try XCTUnwrap(answer["credentialId"] as? String)
     XCTAssertNotNil(Data(base64URLEncoded: answer["attestationObject"] as? String ?? ""))
 
@@ -180,6 +185,9 @@ final class PasskeyAuthenticatorTests: XCTestCase {
     fromTab["browserId"] = 7
     answer = try json(await service.handle(kind: "get", json: JSONSerialization.data(withJSONObject: fromTab)))
     XCTAssertEqual(answer["status"] as? String, "denied")
+    XCTAssertEqual(verifier.asked.last, PasskeyVerification(reason: "sign in to github.com as octocat", rpID: rp, browser: BrowserID(7),
+                                                            isCreate: false, account: "octocat"))
+    XCTAssertEqual(answered, ["github.com 0 ok", "github.com 0 ok", "github.com 7 denied"], "each answer, to its page; a list is none")
     XCTAssertEqual(PasskeyService.recentStatus(for: rp, browser: BrowserID(7)), .denied)
     XCTAssertNil(PasskeyService.recentStatus(for: rp, browser: BrowserID(8)), "another tab on the site")
     answer = try json(await service.handle(kind: "make", json: JSONSerialization.data(withJSONObject: make)))
@@ -216,6 +224,37 @@ final class PasskeyAuthenticatorTests: XCTestCase {
     answer = try json(await service.handle(kind: "get", json: JSONSerialization.data(withJSONObject: preferred)))
     let authData = try XCTUnwrap(Data(base64URLEncoded: ((answer["assertions"] as? [[String: Any]])?.first?["authenticatorData"] as? String) ?? ""))
     XCTAssertEqual(authData[32] & 0x04, 0)
+  }
+
+  /// A touch on Dew's passkey card before Chromium hands its request on (the card's first step) answers one question
+  /// from the store: the same page, site, kind and account, in time. Anything else approves nothing.
+  @MainActor
+  func testACardsTouchApprovesOnlyItsOwnRequestOnce() {
+    var clock = Date(timeIntervalSince1970: 1_000)
+    let approvals = PasskeyPreApprovals()
+    approvals.now = { clock }
+    let card = UUID()
+    func ask(_ browser: Int?, _ rp: String = "github.com", create: Bool = true, _ account: String? = "octocat") -> PasskeyVerification {
+      PasskeyVerification(reason: "save a passkey for \(rp)", rpID: rp, browser: browser.map(BrowserID.init), isCreate: create, account: account)
+    }
+    let mismatched: [(String, PasskeyVerification)] = [
+      ("another page", ask(8)), ("an unknown page", ask(nil)), ("another site", ask(7, "gitlab.com")),
+      ("a sign-in, not a save", ask(7, create: false)), ("another account", ask(7, "github.com", "hubot")),
+      ("no single account", ask(7, "github.com", nil)),
+    ]
+    approvals.approve(rpID: "GitHub.com", browser: BrowserID(7), isCreate: true, account: "octocat", owner: card)
+    for (what, question) in mismatched { XCTAssertNil(approvals.take(question), what) }
+    XCTAssertEqual(approvals.take(ask(7)), card, "its own request")
+    XCTAssertNil(approvals.take(ask(7)), "once")
+
+    approvals.approve(rpID: "github.com", browser: BrowserID(7), isCreate: true, account: "octocat", owner: card)
+    approvals.drop(owner: card)
+    XCTAssertNil(approvals.take(ask(7)), "the card went or its request was canceled")
+
+    approvals.approve(rpID: "github.com", browser: BrowserID(7), isCreate: true, account: "octocat", owner: card)
+    clock = clock.addingTimeInterval(PasskeyPreApprovals.lifetime)
+    XCTAssertNil(approvals.take(ask(7)), "expired")
+    XCTAssertTrue(approvals.isEmpty)
   }
 
   /// The page or Chromium cancels while Touch ID is up: the person's yes that follows saves and signs nothing (a
@@ -413,10 +452,15 @@ private final class CountingVerifier: PasskeyVerifying {
   var available = true
   var answer = true
   var reasons: [String] = []
+  var asked: [PasskeyVerification] = []
   var canVerify: Bool { available }
   func verify(reason: String) async -> Bool {
     reasons.append(reason)
     return answer
+  }
+  func verify(_ verification: PasskeyVerification) async -> Bool {
+    asked.append(verification)
+    return await verify(reason: verification.reason)
   }
 }
 

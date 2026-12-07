@@ -7,6 +7,73 @@ import Foundation
   var canVerify: Bool { get }
   /// "Dew wants to <reason>". False: the person said no or it failed.
   func verify(reason: String) async -> Bool
+  /// The same, knowing the asking page and the site: the app's verifier asks in Dew's passkey card when the card that
+  /// handed this request on is still up for that page (`verify(reason:)` otherwise, the default).
+  func verify(_ verification: PasskeyVerification) async -> Bool
+}
+
+extension PasskeyVerifying {
+  public func verify(_ verification: PasskeyVerification) async -> Bool { await verify(reason: verification.reason) }
+}
+
+/// What a create or sign-in asks the person to approve: macOS's words (`reason`), the site, the asking page (patch
+/// 0067's `browserId`; nil when the engine didn't know it), whether it saves a passkey or signs in with one, and the
+/// account: the one a create saves, or the one passkey a sign-in can use (nil when it could use several).
+public struct PasskeyVerification: Sendable, Equatable {
+  public var reason: String
+  public var rpID: String
+  public var browser: BrowserID?
+  public var isCreate: Bool
+  public var account: String?
+  public init(reason: String, rpID: String, browser: BrowserID?, isCreate: Bool, account: String? = nil) {
+    self.reason = reason; self.rpID = rpID.lowercased(); self.browser = browser; self.isCreate = isCreate
+    self.account = account
+  }
+}
+
+/// Touches given on Dew's passkey card before Chromium hands its request to the store (the card's first step: a touch
+/// is its Save or Continue). Each is kept for `lifetime` and answers at most one question from the store: the same
+/// page, site, kind and account the card showed. Anything else, or nothing in time, approves nothing: the store asks
+/// as usual. The card drops its own when it goes or its request is canceled.
+@MainActor public final class PasskeyPreApprovals {
+  struct Approval {
+    var rpID: String
+    var browser: BrowserID
+    var isCreate: Bool
+    var account: String
+    var owner: UUID
+    var until: Date
+  }
+  private var approvals: [Approval] = []
+  public var now: () -> Date = Date.init
+  /// From the touch to the store's question is a moment (Chromium dispatches at once); this bounds a slow one.
+  public static let lifetime: TimeInterval = 5
+
+  public init() {}
+
+  /// A touch on the card `owner` (its own token) approving this page's create or sign-in for `account` on `rpID`.
+  public func approve(rpID: String, browser: BrowserID, isCreate: Bool, account: String, owner: UUID) {
+    drop(owner: owner)
+    approvals.append(Approval(rpID: rpID.lowercased(), browser: browser, isCreate: isCreate, account: account, owner: owner,
+                              until: now().addingTimeInterval(Self.lifetime)))
+  }
+
+  /// The card whose touch answers this question, once: nil unless the page, site, kind and account all match one that
+  /// hasn't expired.
+  public func take(_ verification: PasskeyVerification) -> UUID? {
+    let now = now()
+    approvals.removeAll { $0.until <= now }
+    guard let browser = verification.browser, let account = verification.account,
+          let index = approvals.firstIndex(where: {
+            $0.browser == browser && $0.rpID == verification.rpID && $0.isCreate == verification.isCreate && $0.account == account
+          }) else { return nil }
+    return approvals.remove(at: index).owner
+  }
+
+  /// The card went, or its request was canceled: its touch approves nothing.
+  public func drop(owner: UUID) { approvals.removeAll { $0.owner == owner } }
+
+  public var isEmpty: Bool { approvals.isEmpty }
 }
 
 /// Chromium's calls into Dew's authenticator (patch 0067's handler: `list`, `make`, `get`), as JSON in and out, bytes
@@ -19,6 +86,9 @@ import Foundation
   /// A passkey was saved or used (the card's "Passkey saved", Settings' list, account memory later).
   public var onSaved: (Passkey) -> Void = { _ in }
   public var onUsed: (Passkey) -> Void = { _ in }
+  /// A create or sign-in was answered (`make`, `get`): the site, the asking page and how. Dew's passkey card that asked
+  /// for Touch ID itself says "Passkey saved" / "Signed in" on `ok`, and goes on anything else.
+  public var onAnswer: (_ rpID: String, _ browser: BrowserID?, _ status: Status) -> Void = { _, _, _ in }
 
   /// Sign-ins the person allowed Dew Agent (its Allow card, then Touch ID): the next sign-in with that passkey from Dew Agent's
   /// tab's page (its main frame, on the rpId: Chromium checked the page against it) takes it without asking again,
@@ -73,6 +143,7 @@ import Foundation
     if let rpID = request["rpId"] as? String,
        let status = ((try? JSONSerialization.jsonObject(with: answer)) as? [String: Any])?["status"] as? String {
       Self.lastAnswer = (rpID.lowercased(), Self.browser(request)?.rawValue ?? 0, Status(rawValue: status) ?? .error, Date())
+      onAnswer(rpID.lowercased(), Self.browser(request), Status(rawValue: status) ?? .error)
     }
     return answer
   }
@@ -152,7 +223,9 @@ import Foundation
     guard authenticator.store.canSave else { return Self.answer(.noAccount) }
     // A request the page or Chromium canceled during Touch ID saves nothing: a create replaces the account's old
     // passkey, which the site may still know.
-    guard let verified = await verify(uv: r["uv"] as? String, reason: "save a passkey for \(rpID)"), !Task.isCancelled else {
+    let ask = PasskeyVerification(reason: "save a passkey for \(rpID)", rpID: rpID, browser: Self.browser(r), isCreate: true,
+                                  account: request.userName.isEmpty ? request.displayName : request.userName)
+    guard let verified = await verify(uv: r["uv"] as? String, ask), !Task.isCancelled else {
       return Self.answer(.denied)
     }
     do {
@@ -200,8 +273,9 @@ import Foundation
       // One passkey it can sign in with: macOS's sheet names its account ("Dew is trying to sign in to github.com as
       // octocat"), the one prompt a sign-in that skips Dew's card shows.
       let account = usable.count == 1 ? Self.sheetName(usable[0].userName) : nil
-      guard let asked = await verify(uv: r["uv"] as? String, reason: "sign in to \(rpID)" + (account.map { " as \($0)" } ?? "")),
-            !Task.isCancelled else {
+      let ask = PasskeyVerification(reason: "sign in to \(rpID)" + (account.map { " as \($0)" } ?? ""), rpID: rpID, browser: page,
+                                    isCreate: false, account: usable.count == 1 ? usable[0].userName : nil)
+      guard let asked = await verify(uv: r["uv"] as? String, ask), !Task.isCancelled else {
         for passkey in usable { finishWaiters(credentialID: passkey.credentialID, used: false) }
         return Self.answer(.denied)
       }
@@ -242,10 +316,10 @@ import Foundation
 
   /// Touch ID for every create and sign-in (UV true). A Mac that can't verify the person goes on without it (UV
   /// false) unless the site requires it; nil: the person said no, or the site requires what the Mac can't do.
-  func verify(uv: String?, reason: String) async -> Bool? {
+  func verify(uv: String?, _ ask: PasskeyVerification) async -> Bool? {
     guard !Task.isCancelled else { return nil }
     guard verifier.canVerify else { return uv == "required" ? nil : false }
-    return await verifier.verify(reason: reason) ? true : nil
+    return await verifier.verify(ask) ? true : nil
   }
 
   // MARK: JSON

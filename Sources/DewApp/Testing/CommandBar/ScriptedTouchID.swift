@@ -25,9 +25,9 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
   /// Background runs: the stand-in answers whether or not Dew is in front.
   var embeddedTouchIDNeedsFront: Bool { false }
 
-  func embeddedTouchID() -> (any EmbeddedTouchID)? {
+  func embeddedTouchID(controlSize: NSControl.ControlSize) -> (any EmbeddedTouchID)? {
     guard available else { return nil }
-    let session = Session()
+    let session = Session(size: TouchIDGlyph.size(for: controlSize))
     current = session
     started += 1
     return session
@@ -45,12 +45,9 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     private var answered: EmbeddedTouchIDResult?
     private(set) var isWaiting = false
 
-    init() {
-      let stand = NSImageView()
-      stand.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
-      stand.imageScaling = .scaleProportionallyUpOrDown
-      view = TouchIDGlyph(content: stand)
+    /// The glyph as the system draws it at that size (the resting glyph's look: E2E has no sensor).
+    init(size: CGFloat) {
+      view = TouchIDGlyph.resting(size: size)
     }
 
     func evaluate(reason: String) async -> EmbeddedTouchIDResult {

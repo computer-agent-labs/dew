@@ -1591,7 +1591,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.current?.isWaiting == true }
           _ = try await ctx.visibleControl("passwords.lock.usePassword", in: w, "Use password")
           ctx.expect(!shown("passwords.lock.unlock"), "no Unlock beside the glyph")
-          ctx.expectEqual(lockSentence(), PasswordsLock.touchIDText, "the sentence offers Touch ID")
+          ctx.expectEqual(lockSentence(), PasswordsLock.touchIDText("passwords"), "the line offers Touch ID")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
           ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
           await ctx.sleep(0.8)

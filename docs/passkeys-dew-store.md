@@ -107,8 +107,12 @@ use. No per-item biometric access control either: that makes items this-device-o
 
 - **Save (create):** the passkey card's `chromeProfileCreatePasskey`: "Save a passkey for github.com?" / "octocat ·
   Saved in Dew. You sign in with Touch ID." (+ "It stays in Dew after you close this workspace." in a private one).
-  Save, Other Ways, Cancel. Then Touch ID, then "Passkey saved". A create the site doesn't steer to a phone or a
-  security key (its attachment or hints) starts here, never on a phone's QR code: with the store on, 0067 turns off
+  Save, Other Ways, Cancel. Then Touch ID, then "Passkey saved". Where Touch ID can answer in Dew's view, the card's
+  first step has a Touch ID strip instead of Save ("octocat · Saved in Dew."; the strip: the system's glyph, "Save with
+  Touch ID", Use Password; then Cancel and Other Ways): the touch is the Save, kept for that request alone until the
+  store takes it; the sign-in card for one of Dew's passkeys does the same for Continue ("As octocat.", "Sign in with
+  Touch ID"), and a pick among several asks in the card (the pre-approval: `PasskeyPreApprovals`, one use, that page,
+  site, kind and account, 5 s). A create the site doesn't steer to a phone or a security key (its attachment or hints) starts here, never on a phone's QR code: with the store on, 0067 turns off
   Chromium's iCloud Keychain default for creates (`set_should_create_in_icloud_keychain(false)`), which on a Mac with
   iCloud Keychain set up picked a way Dew doesn't list, so the controller fell through to the QR code. Other Ways
   lists Dew first, then a phone and a security key.

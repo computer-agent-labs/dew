@@ -57,7 +57,7 @@ final class CardManager: NSView {
     self.app = app
     self.system = system
     colors = PaletteColors(app.palette)
-    lockView = PasswordsLock(app: app, symbol: "creditcard.fill", symbolSize: 26, title: "Cards are locked")
+    lockView = PasswordsLock(app: app, symbol: "creditcard.fill", title: "Cards are locked", items: "cards")
     super.init(frame: .zero)
     wantsLayer = true
     newTip = ToolTip(on: newButton, app: app, text: { "New card" })
