@@ -33,7 +33,7 @@ extension Commands {
            request.newPageID.map({ $0 == shown }) ?? true { return }
         guard inv.context.openQuick() != nil else { return }
         // A New Page's bar, as ⌘T asks for: the page's own search where it can show (`CommandEnvironment.showsOwnSearch`),
-        // the floating bar only where it can't (onboarding, the tour).
+        // the tour's too.
         inv.env.presentLazySearch(createLastTab: true)
       },
 

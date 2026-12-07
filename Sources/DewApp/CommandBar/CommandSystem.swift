@@ -141,11 +141,13 @@ final class CommandSystem {
       self.modalHostingView?.layoutSubtreeIfNeeded()
       if self.env.isEmbeddedNewPageSearch(self.env.modals.modal) { NewPageSearchHost.layOutOpening(self.env.modals.modalID) }
     }
-    // The New Page's own search steps through its model on Esc and ⌘T; onboarding and the tour keep the floating bar.
+    // The New Page's own search steps through its model on Esc and ⌘T.
     env.currentLazySearchModel = { [weak self] in self?.currentLazySearchModel }
-    env.embeddedNewPageSearchAllowed = { [weak env] in
-      guard let app = env?.context as? AppState else { return true }
-      return app.onboarding == nil && app.hints?.isTourRunning != true
+    // The tour's card steps aside while a search is up: while it has a card in this window (shown or stepped aside, not a
+    // silenced tour's or one waiting for another launch), the New Page's own search there never comes back by itself.
+    env.newPageSearchComesBackByItself = { [weak env] in
+      guard let app = env?.context as? AppState, let card = app.hints?.tourCard, let window = app.window else { return true }
+      return card.windowNumber != window.windowNumber
     }
     env.modalDismissing = { [weak self] modal, next in
       if case .lazySearch = modal {

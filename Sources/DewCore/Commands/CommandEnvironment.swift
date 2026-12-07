@@ -466,11 +466,11 @@ public final class CommandEnvironment {
     return showsOwnSearch(request, page: page)
   }
 
-  /// A New Page's bar for `page` can be its own search there: not incognito's New Page (its own view, no picture), nor
-  /// during onboarding or the tour (the floating bar), and `page` is the fresh New Page shown in the bar's pane (not
-  /// navigated, closed, popped out or switched away from; the Side Page's only while the split screen shows it).
+  /// A New Page's bar for `page` can be its own search there: not incognito's New Page (its own view, no picture), and
+  /// `page` is the fresh New Page shown in the bar's pane (not navigated, closed, popped out or switched away from; the
+  /// Side Page's only while the split screen shows it). The tour's New Page too: never a floating bar over a New Page.
   private func showsOwnSearch(_ request: LazySearchRequest, page: UUID) -> Bool {
-    guard context.currentWorkspace?.isPrivate != true, !request.isPrivate, embeddedNewPageSearchAllowed(),
+    guard context.currentWorkspace?.isPrivate != true, !request.isPrivate,
           request.createLastTab, !request.opensInMiniWindow, request.tabID == nil, request.filter == nil else { return false }
     let inSide = request.modifiers?.contains(.side) == true
     guard (inSide ? context.secondaryTabID : context.primaryTabID) == page, !inSide || context.sidePageShown,
@@ -485,8 +485,9 @@ public final class CommandEnvironment {
     return request.newPageID != nil
   }
 
-  /// The app's say: false during onboarding and the tour, which keep the floating bar.
-  public var embeddedNewPageSearchAllowed: () -> Bool = { true }
+  /// The app's say: false while the tour has a card in this window. A search that's up hides that card, so there the New
+  /// Page's own search shows only when the person (or Show me) opens it, never by itself after a bar or dialog closes.
+  public var newPageSearchComesBackByItself: () -> Bool = { true }
 
   /// A Lazy Search over the page is up (Space's, ⌘J's, ⌘K's, ⌘L's, an incognito New Page's): not the New Page's own
   /// search, which stays under such a bar. The keys that open a bar close only this one.
@@ -520,13 +521,14 @@ public final class CommandEnvironment {
 
   /// The New Page's own search comes back once nothing is over it: a bar or a dialog over the page closed, or a
   /// finish left the page shown (an on-Mac answer copied, a setting changed), which starts it again as a usable empty
-  /// field. Only on a New Page that showed its own search (⌘T's, Q's, a New Page click's, New Side Page's: never one
-  /// onboarding's floating bar left) and, under Modern, whose search its Esc didn't leave (Classic, switched to since,
+  /// field. Only on a New Page that showed its own search (⌘T's, Q's, a New Page click's, New Side Page's) and, under
+  /// Modern, whose search its Esc didn't leave (Classic, switched to since,
   /// shows it again), in the pane that has the keyboard, else the one the last search was in; only where the page's own
-  /// search may show, with no modal up. True when it presented one.
+  /// search may show, with no modal up, and not under the tour's card (`newPageSearchComesBackByItself`). True when it
+  /// presented one.
   @discardableResult
   public func restoreEmbeddedNewPageSearch() -> Bool {
-    guard modals.modal == nil else { return false }
+    guard modals.modal == nil, newPageSearchComesBackByItself() else { return false }
     let inSide = ownSearchPaneIsSide
     guard let page = inSide ? context.secondaryTabID : context.primaryTabID, ownSearch.pages.contains(page),
           shortcuts.mappingMode != .modern || !ownSearch.left.contains(page),
@@ -793,7 +795,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
     // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
     // Page that showed its own search (Space, ⌘J) leaves it and its search as they are; a New Page with only the
-    // floating bar (incognito's, onboarding's, the tour's) goes, as before.
+    // floating bar (incognito's) goes, as before.
     var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]

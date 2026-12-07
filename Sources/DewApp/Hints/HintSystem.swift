@@ -1726,7 +1726,7 @@ final class HintSystem {
     }
   }
 
-  /// Show me on Lazy Search: a New Page, as its button opens one (Lazy Search over it), then "page two" typed and picked.
+  /// Show me on Lazy Search: a New Page, as its button opens one (its own search), then "page two" typed and picked.
   /// Bound to the run serial, step, window, and exact Lazy Search modal it opened; checks cancellation and modal
   /// ownership after each suspension and before any edit, highlight, dismiss, or navigation.
   private func showLazySearch(finding page: BrowserTab) {
@@ -1738,8 +1738,8 @@ final class HintSystem {
     let blankBefore = Set((page.workspace?.tabs ?? []).filter(\.isFreshNewPage).map(\.id))
     let made = actions.hints.automated { app.actions.newPage(inSide: false, in: page.workspace) }
       .flatMap { blankBefore.contains($0.id) ? nil : $0 }
-    // (A New Page that didn't bring its bar: Lazy Search on its own, as before.)
-    if !(env.modals.modal?.isLazySearch ?? false) { env.presentLazySearch() }
+    // (A New Page that didn't bring its search: the New Page's own search, never a floating bar over it.)
+    if !(env.modals.modal?.isLazySearch ?? false) { env.presentLazySearch(createLastTab: true) }
     let ownedModalID = env.modals.modalID
     searchDemoTask = Task { @MainActor [weak self] in
       let stillHere: @MainActor () -> Bool = { [weak self] in
@@ -2678,7 +2678,8 @@ final class HintSystem {
     if tourCard != model { tourCard = model }
     watchFinaleKeys(model.step == .finale && !model.hidden)
     watchResultKeys(model.result != nil && !model.hidden)
-    // While Lazy Search is open, show the tour's pill over the 660 pt bar for `.lazySearch` OR for the `.workspaces` Quick hop.
+    // While Lazy Search is open, show the tour's pill over its field (the New Page's own search's, `NewPageSearchHost`, or
+    // the floating bar's) for `.lazySearch` OR for the `.workspaces` Quick hop.
     let lazySearchOpen: Bool = { if case .lazySearch = services.commandSystem?.env.modals.modal { true } else { false } }()
     var line: String?
     if run.prepared, run.result == nil, lazySearchOpen {

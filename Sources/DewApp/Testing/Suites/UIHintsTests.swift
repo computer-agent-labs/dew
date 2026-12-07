@@ -1528,15 +1528,24 @@ extension UISuites {
         let button = try ctx.unwrap(E2EViewFrames.visibleFrame("sidebar.newPage", in: w), "the New Page row")
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+        // The New Page's own search, as any New Page's: never the floating bar over a New Page.
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown,
+                   "the New Page's own search, no floating bar over it", "\(String(describing: env.modals.modal))")
         try await ctx.waitUntil("the card steps aside and Lazy Search says the step", timeout: 3) {
           hints.tourCard?.hidden == true && hints.lazySearchLine == "Type “page two” and pick it"
         }
         try await ctx.waitUntil("the line is up", timeout: 3) { E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w) != nil }
         await ctx.sleep(0.6)
         let line = try ctx.unwrap(E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w), "the line")
-        let bar = try ctx.unwrap(E2EViewFrames.visibleFrame("lazySearch.card", in: w), "the bar")
-        ctx.expect(line.minY >= bar.maxY - 1, "the line sits over the bar, not on its field", "line \(line), bar \(bar)")
+        let bar = try ctx.unwrap(E2EViewFrames.visibleFrame("newPageSearch.bar", in: w), "the New Page's own field")
+        ctx.expect(line.minY >= bar.maxY - 1, "the line sits over the New Page's field, not on it", "line \(line), bar \(bar)")
         ctx.capture(w, "tips tour step 1 Lazy Search's line")
+        let appearance = NSApp.appearance
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await ctx.sleep(0.6)
+        ctx.capture(w, "tips tour step 1 Lazy Search's line dark")
+        NSApp.appearance = appearance
+        await ctx.sleep(0.3)
         try await ctx.waitUntil("its panel leaves the screen", timeout: 3) { cardPanel(w) == nil }
         let wanted = try await pickPageTwo(ctx, system, w, playground: home)
         // Self-performed step advances straight to `.done` without a ✓ + Next gate.
@@ -1567,6 +1576,30 @@ extension UISuites {
         app.actions.hints.automated { app.actions.goToTab(pageTwo, userInitiated: false) }
         app.refreshDisplayedTabs(immediately: true)
         try await wait(ctx, hints, "practice page in front restores Done shortcut") { hints.tourCard?.keys == app.keycaps(.doneMainPage) }
+
+        // A New Page on a later step: its own search is up and the card steps aside, as for any search. A dialog over it
+        // closing leaves its field at rest: during the tour it doesn't come back by itself, and the card is back.
+        let blank = try ctx.unwrap(app.actions.hints.automated { app.actions.newPage(inSide: false, in: home) }, "a New Page")
+        try await ctx.waitUntil("the New Page's own search", timeout: 3) {
+          env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown
+        }
+        try await wait(ctx, hints, "the card steps aside for it") { hints.tourCard?.hidden == true }
+        env.hints.automated { env.run(.showHelp) }  // (not counted as learned)
+        try await ctx.waitUntil("Help is open over it", timeout: 3) { !env.isNewPageSearchSession(env.modals.modal) && env.modals.modal != nil }
+        env.modals.dismiss()
+        try await wait(ctx, hints, "the Done card is back over the New Page") {
+          hints.tourCard?.step == .done && hints.tourCard?.hidden == false && env.modals.modal == nil
+        }
+        await ctx.sleep(0.4)
+        ctx.expect(env.modals.modal == nil && hints.tourCard?.hidden == false, "nothing came back by itself over the card",
+                   "\(String(describing: env.modals.modal))")
+        ctx.capture(w, "tips tour step 2 New Page left at rest")
+        app.actions.hints.automated {
+          app.actions.discardNewPage(blank)
+          app.actions.goToTab(pageTwo, userInitiated: false)
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        try await wait(ctx, hints, "Page two in front again, with the Done shortcut") { hints.tourCard?.keys == app.keycaps(.doneMainPage) }
 
         // A practice page cannot leave its workspace.
         let quick = app.actions.ensureQuick()
@@ -1646,6 +1679,13 @@ extension UISuites {
         env.run(.goToQuick, keyboardShortcut: true)
         try await ctx.waitUntil("Quick is open with Lazy Search and the empty-Quick pill", timeout: 4) {
           app.currentWorkspace?.isQuick == true && env.modals.modal != nil && hints.lazySearchLine == TourScript.quickEmptyPill
+        }
+        // Quick's New Page's own search, its line over the field: no floating bar over the New Page.
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown, "Quick's New Page's own search")
+        try await ctx.waitUntil("the empty-Quick line is over its field", timeout: 3) {
+          guard let line = E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w),
+                let field = E2EViewFrames.visibleFrame("newPageSearch.bar", in: w) else { return false }
+          return line.minY >= field.maxY - 1
         }
         // Pressing Esc closes Lazy Search, discards Quick's fresh page, returns to home, and advances straight to Ask Dew.
         env.modals.clickOut(keyboardShortcut: true)
@@ -1760,6 +1800,12 @@ extension UISuites {
       }
 
       try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+      // Show me opens a New Page, as its button does, and types into the New Page's own field: no floating bar over it.
+      try await ctx.waitUntil("Show me typed into the New Page's own search", timeout: 4) {
+        env.isEmbeddedNewPageSearch(env.modals.modal) && E2ECommandDriver.system?.currentLazySearchModel?.searchText.isEmpty == false
+      }
+      ctx.expect(!env.floatingLazySearchShown, "no floating bar over the New Page")
+      try await ctx.waitUntil("the step's line over its field", timeout: 2) { E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w) != nil }
       try await pastResult(ctx, hints, w, .lazySearch, said: "Found it")
       try await wait(ctx, hints, "Show me, clicked on the card, did the first step") { hints.tourCard?.step == .done }
       ctx.expectEqual(home.primaryTab?.title, "Page two", "it went to Page two")
@@ -2882,6 +2928,14 @@ extension UISuites {
       try await ctx.waitUntil("occupied Quick shows the Esc-closes-search pill", timeout: 4) {
         app.currentWorkspace === quick && env.modals.modal != nil && hints.lazySearchLine == TourScript.quickOccupiedPill
       }
+      // Quick's New Page's own search, its line over the field: no floating bar over the New Page.
+      ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown, "Quick's New Page's own search")
+      try await ctx.waitUntil("the Esc-closes-search line is over its field", timeout: 3) {
+        guard let line = E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w),
+              let field = E2EViewFrames.visibleFrame("newPageSearch.bar", in: w) else { return false }
+        return line.minY >= field.maxY - 1
+      }
+      ctx.capture(w, "tips occupied Quick line over its field")
       env.modals.clickOut(keyboardShortcut: true)
       try await wait(ctx, hints, "Esc stays in occupied Quick and shows the away card", timeout: 4) {
         env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false

@@ -971,7 +971,7 @@ final class CommandRegistryTests: XCTestCase {
 
   /// The New Page's own search comes back only where it was: on a New Page that showed it (never one a floating bar
   /// left, Quick's), in the pane it was in when the keyboard is in neither (a bar over a Side New Page closed; each
-  /// window its own), and not while it can't show (onboarding, the tour).
+  /// window its own), and not under the tour's card (`newPageSearchComesBackByItself`).
   func testTheNewPagesOwnSearchComesBackOnlyWhereItWas() {
     // Quick's New Page with its floating bar closed: no search of its own comes on it.
     context.newPage(inSide: false)
@@ -1000,11 +1000,11 @@ final class CommandRegistryTests: XCTestCase {
     env.retarget(to: context)
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
     XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "this window's: still the Side Page's")
-    // Onboarding or the tour: nothing comes back by itself.
+    // During the tour: nothing comes back by itself (its card would step aside for it).
     env.modals.dismiss()
-    env.embeddedNewPageSearchAllowed = { false }
+    env.newPageSearchComesBackByItself = { false }
     XCTAssertFalse(env.restoreEmbeddedNewPageSearch())
-    XCTAssertNil(env.modals.modal, "no floating ⌘T bar by itself")
+    XCTAssertNil(env.modals.modal, "no New Page search by itself")
   }
 
   func testEditTabURLDecodesSearchTermsAndLocksReplace() {

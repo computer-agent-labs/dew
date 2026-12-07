@@ -50,6 +50,10 @@ final class NewPageSearchHost: NSView {
   private var answerCard: EmbossedCard?
   private var well: CardSlice?
   private var answer: LazySearchAnswerAboveBar?
+  /// The tour's line over the field (`HintSystem.lazySearchLine`: "Type “page two” and pick it"), in the answer's place,
+  /// as over the floating bar (`CommandModalLayer.placeTourLine`), while this page's session is shown; and what it says.
+  private var tourLine: ModalSearchList.HintPill?
+  private var tourLineText: String?
   /// The field before any session (the Side Page not focused yet, the first frame of a click): the field with its
   /// placeholder, which a click turns into the search, and its two chips, ⇥ Every command and ⇧ Side Page, which bring
   /// the search in and act there as the bar's own (`restChip`). No model before a session: a New Page restored at launch
@@ -126,6 +130,7 @@ final class NewPageSearchHost: NSView {
       if self.inSide { r.add(self.app.sidePageShown) }
       // The glass's tint follows the palette's background (Magic: the picture's colour).
       r.add(self.app.palette.background)
+      r.add(self.app.hints?.lazySearchLine)
       if let model = self.search?.model {
         r.add(model.searchText.isEmpty)
         r.add(model.filter == nil && model.siteSearch == nil && model.omniboxExtension == nil)
@@ -196,6 +201,9 @@ final class NewPageSearchHost: NSView {
     answer?.stop()
     answer?.removeFromSuperview()
     answer = nil
+    tourLine?.removeFromSuperview()
+    tourLine = nil
+    tourLineText = nil
     typing = false
     laidOut = false
   }
@@ -334,7 +342,7 @@ final class NewPageSearchHost: NSView {
 
   /// `point` (in this view) is on the search's glass: the field's card, the rows' card, the answer's, or the bar itself.
   private func onSearch(_ point: NSPoint) -> Bool {
-    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard]
+    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine]
     return parts.contains { view in view.map { $0.superview === self && !$0.isHidden && $0.frame.contains(point) } ?? false }
   }
 
@@ -418,11 +426,13 @@ final class NewPageSearchHost: NSView {
     let wellWidth = spec.wellWidth(column: column)
     let listWidth = spec.listWidth(column: column, in: area.width)
     let fieldHeight = spec.fieldHeight
-    // The answer strip over the field.
-    let answerHeight = placeAnswer(width: wellWidth)
-    let answerRoom = answerHeight > 0 ? answerHeight + 16 : 0
+    // The tour's line over the field, else the answer strip.
+    let line = sessionID == nil ? nil : app.hints?.lazySearchLine
+    let answerHeight = line == nil ? placeAnswer(width: wellWidth) : hideAnswer()
+    let lineRoom = line == nil ? 0 : Self.tourLineHeight + Self.tourLineGap + spec.fieldPad + 16
+    let answerRoom = answerHeight > 0 ? answerHeight + 16 : lineRoom
     var top = spec.fieldTop(in: area)
-    if answerHeight > 0 { top = max(top, area.minY + answerRoom) }
+    if answerRoom > 0 { top = max(top, area.minY + answerRoom) }
     top = min(top, area.maxY - fieldHeight - 12)
     let pad = NewPageSearchLook.Spec.pad
     search?.embeddedListGap = spec.listGap
@@ -495,11 +505,42 @@ final class NewPageSearchHost: NSView {
     } else {
       answerCard = place(card: answerCard, at: nil, radius: 14, motion: nil)
     }
+    placeTourLine(line, over: cards.field)
     updateTypingFrost()
     applyGlass(pending: pending, appearance: appearance, dark: dark)
-    // Order: the glass, the well, then the bar and the answer over them.
+    // Order: the glass, the well, then the bar, the answer and the tour's line over them.
     if let search { addSubview(search, positioned: .above, relativeTo: nil) }
     if let answer { addSubview(answer, positioned: .above, relativeTo: search) }
+    if let tourLine { addSubview(tourLine, positioned: .above, relativeTo: nil) }
+  }
+
+  /// The tour's line's height and its gap over the field's card (`ModalHintPill.lineHeight`, as over the floating bar).
+  static let tourLineHeight: CGFloat = 40
+  static let tourLineGap: CGFloat = 6
+
+  /// The tour's line over the field's card, the card's width, taking no clicks; it comes up and fades in over 0.2 s as
+  /// over the floating bar, so the ask moving from the tour's card to here reads as one move. Gone with the session.
+  private func placeTourLine(_ line: String?, over card: CGRect) {
+    if line != tourLineText {
+      tourLine?.removeFromSuperview()
+      tourLine = nil
+      tourLineText = line
+      if let line {
+        let pill = ModalSearchList.HintPill(app: app, hint: .init(title: line, showAfter: 0, fadeInDuration: 0.2))
+        pill.takesClicks = false
+        ViewAnchors.tag(pill, "lazySearch.tourLine")
+        addSubview(pill)
+        tourLine = pill
+      }
+    }
+    tourLine?.frame = CGRect(x: card.minX, y: card.minY - Self.tourLineGap - Self.tourLineHeight, width: card.width,
+                             height: Self.tourLineHeight)
+  }
+
+  /// No answer strip while the tour's line has its place: 0.
+  private func hideAnswer() -> CGFloat {
+    answer?.isHidden = true
+    return 0
   }
 
   /// The glass's tints for this picture and appearance: at rest over the clear picture's blur (`NewPageSearchContrast.tint`),
