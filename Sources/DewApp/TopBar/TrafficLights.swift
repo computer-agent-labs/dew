@@ -9,7 +9,7 @@ extension NSView {
 
 /// The window's stoplights (TrafficLightsView.swift, in Core Animation): raspberry close, mandarin minimize, fig full
 /// screen, sized and spaced as macOS draws its own (`Metrics.stoplightSize`, `stoplightSpacing`). Each light: its colour
-/// (grey at 50 % in a window that isn't key), a 1 pt ring inside it at 50 % multiplied over it, and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
+/// as glass, as macOS 27 draws its own (`StoplightGlass`; colourless glass in a window that isn't key), and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
 /// while the pointer is on any light or the gaps between them (0.1 s ease in out), as macOS's own stoplights. The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
 /// hover menu (tiling, full screen) is macOS's.
 @MainActor
@@ -23,9 +23,9 @@ final class TrafficLights: NSView {
   private var groupHovered = false
   private var groupTracking: NSTrackingArea?
 
-  /// Grey while this is false (the window isn't key); the main window's by default.
+  /// Colourless glass while this is false (the window isn't key); the main window's by default.
   private let isKey: () -> Bool
-  /// The main window's lights go grey and back on RootView's `animationWrapper(.easeInOut(duration: 0.2), value:
+  /// The main window's lights go colourless and back on RootView's `animationWrapper(.easeInOut(duration: 0.2), value:
   /// isKeyWindow)`; a mini-window's change at once (`MiniWindowTrafficLights` has no animation).
   private var animatesKey = false
 
@@ -197,15 +197,17 @@ final class TrafficLights: NSView {
     for light in lights { light.needsLayout = true }
   }
 
-  /// One light: its fill, its ring, its glyph; a button, or the veiled system zoom button.
+  /// One light: its two glass pictures, its glyph; a button, or the veiled system zoom button.
   final class Light: TopBarTrackingNSView {
     /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
     override func isAccessibilityEnabled() -> Bool { true }
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?
-    private let fill = StillShapeLayer()
-    private let ring = StillShapeLayer()
+    /// The light's glass pictures (`StoplightGlass`), with room round them for the shadow: in its colour, and colourless
+    /// under it for a window that isn't key.
+    private let face = StillLayer()
+    private let faceAway = StillLayer()
     private let glyph = StillLayer()
     /// The system zoom button while it's in the light (the fig light only); made again each time it comes back.
     private var zoom: NativeZoomButtonNSView?
@@ -224,19 +226,15 @@ final class TrafficLights: NSView {
       zoom = action == nil ? NativeZoomButtonNSView() : nil
       super.init(frame: .zero)
       wantsLayer = true
-      for sublayer in [fill, ring, glyph] {
+      for sublayer in [faceAway, face, glyph] {
         sublayer.actions = ["contents": NSNull(), "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
                             "backgroundColor": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(),
                             "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(sublayer)
       }
-      // The fill and the 1 pt ring are plain layers: a background colour and a 1 pt border under a circular corner
-      // (a layer dump of the reference), not paths. A path's edge also tinted the pixel just past each light's top,
-      // bottom and sides (16 px a capture).
-      for sublayer in [fill, ring] { sublayer.cornerCurve = .circular }
-      ring.borderWidth = 1
-      ring.compositingFilter = "multiplyBlendMode"
       glyph.opacity = 0
+      // Key, as `isKey` starts: a key change before the first layout then has nothing to fade.
+      faceAway.opacity = 0
       if let zoom {
         zoom.onHover = { [weak self] inside in self?.zoomHovered(inside) }
         addSubview(zoom)
@@ -267,22 +265,22 @@ final class TrafficLights: NSView {
       let appearance = effectiveAppearance
       let motion = keyMotion
       keyMotion = nil
-      fill.frame = bounds
-      fill.cornerRadius = size.width / 2
-      // SwiftUI's `Color.gray` is the system grey (142,142,147 light, 152,152,157 dark), not `NSColor.gray`'s neutral 0.5.
-      LayerMotion.replace(fill, "backgroundColor", to: (isKey ? color : NSColor.systemGray.opacity(0.5)).cgColor(in: appearance),
-                              animation: motion)
-      // `strokeBorder`: the 1 pt line inside the circle, the layer's own border.
-      ring.frame = bounds
-      ring.cornerRadius = size.width / 2
-      LayerMotion.replace(ring, "borderColor",
-                              to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
-                              animation: motion)
+      let scale = window?.backingScaleFactor ?? 2
+      // Both glass pictures, the light in its colour over the colourless one; the window's key change fades one into the
+      // other by their opacities, so a change back halfway turns round from what shows (a picture can't be blended
+      // halfway: swapped, the fade restarted from one whole picture).
+      let dark = ColorMath.isDark(appearance)
+      for (layer, tint) in [(face, color.cgColor(in: appearance) as CGColor?), (faceAway, nil)] {
+        layer.frame = bounds.insetBy(dx: -StoplightGlass.margin, dy: -StoplightGlass.margin)
+        layer.contentsScale = scale
+        layer.contents = size.width > 0 ? StoplightGlass.image(color: tint, diameter: size.width, dark: dark, scale: scale) : nil
+      }
+      LayerMotion.set(face, "opacity", to: isKey ? 1 : 0, animation: motion)
+      LayerMotion.set(faceAway, "opacity", to: isKey ? 0 : 1, animation: motion)
       // The glyph's ink fits a box half the light (the minus √2 times that, as wide as the others' diagonal), centred on
       // it: the symbol drawn at the size that fits, at its own pixels (a 12 pt bitmap shrunk into the box came out soft,
       // and fitting the image rather than its ink drew the × small inside its margins).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
-      let scale = window?.backingScaleFactor ?? 2
       let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .heavy, scale: .medium)
       if let reference = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config),
          let ink = IconGlyph.inkBounds(reference, key: "stoplight|\(symbol)", appearance: appearance), ink.width > 0, ink.height > 0 {
