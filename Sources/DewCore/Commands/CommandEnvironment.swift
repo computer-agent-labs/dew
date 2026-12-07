@@ -512,8 +512,8 @@ public final class CommandEnvironment {
 
   /// The New Page's own search comes back once nothing is over it: a bar or a dialog over the page closed, or a
   /// finish left the page shown (an on-Mac answer copied, a setting changed), which starts it again as a usable empty
-  /// field. Only on a New Page that showed its own search (⌘T's, a New Page click's, New Side Page's: never one Quick's
-  /// or onboarding's floating bar left) and, under Modern, whose search its Esc didn't leave (Classic, switched to since,
+  /// field. Only on a New Page that showed its own search (⌘T's, Q's, a New Page click's, New Side Page's: never one
+  /// onboarding's floating bar left) and, under Modern, whose search its Esc didn't leave (Classic, switched to since,
   /// shows it again), in the pane that has the keyboard, else the one the last search was in; only where the page's own
   /// search may show, with no modal up. True when it presented one.
   @discardableResult
@@ -545,18 +545,40 @@ public final class CommandEnvironment {
     case mode(LazySearchFilter)
   }
 
-  /// Modern, a New Page in front: Lazy Search's keys are its own search's, never a second bar over it. Left, they bring
-  /// it back with the caret, in their mode or with their ⇧ chip. Up, the plain one leaves it as Esc does, cleared, and
-  /// Dew has the keys; a mode's or the ⇧ chip's key puts the field in it, and again (already in it) leaves. Leaving with
-  /// these keys keeps the New Page, any New Page (only Esc gives one up). True when they did; Classic, another page, a
-  /// mini-window with the keys, or anything else up: false, their bar as before.
+  /// A New Page in front: Lazy Search's keys are its own search's, never a second bar over it, in both styles. Not up,
+  /// they bring it up with the caret, in their mode or with their ⇧ chip. Up, under Modern, the plain one leaves it as
+  /// Esc does, cleared, and Dew has the keys; a mode's or the ⇧ chip's key puts the field in it, and again (already in
+  /// it) leaves. Leaving with these keys keeps the New Page, any New Page (only Esc gives one up). Up, under Classic,
+  /// they never leave the field: the plain one goes back to the plain search, what's typed kept; a mode's key puts the
+  /// field in it, and again goes back to the plain search; the ⇧ chip's turns the chip on and off; the caret stays where
+  /// it was. True when they did; another page, a mini-window with the keys, or anything else up: false, their bar as
+  /// before.
   @discardableResult
   public func toggleNewPagesOwnSearch(_ key: NewPageSearchKey = .plain, keyboardShortcut: Bool = false) -> Bool {
     // A mini-window with the keys: its bar, never the browser window's New Page.
-    guard shortcuts.mappingMode == .modern, context.miniWindowTabID == nil else { return false }
+    guard context.miniWindowTabID == nil else { return false }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal, let page = request.newPageID {
+      let classic = shortcuts.mappingMode != .modern
       guard let model = currentLazySearchModel() else {
-        if key == .plain { leaveNewPagesOwnSearch(page) }
+        if key == .plain, !classic { leaveNewPagesOwnSearch(page) }
+        return true
+      }
+      if classic {
+        switch key {
+        case .plain:
+          model.returnToPlainSearch()
+        case .side where model.openingModifiers.contains(.side):
+          break   // The Side Page's own search: what's picked already opens there, and stays so.
+        case .side where model.lockedModifiers.contains(.side):
+          model.lockedModifiers.remove(.side)
+        case .side:
+          model.lockedModifiers = .side
+        case .mode(let filter) where Self.sameMode(model.filter, filter):
+          model.filter = nil
+        case .mode(let filter):
+          model.enterMode(.filter(filter))
+        }
+        model.requestFieldCaret()
         return true
       }
       switch key {
@@ -576,7 +598,9 @@ public final class CommandEnvironment {
       return true
     }
     let inSide = ownSearchPaneIsSide
-    guard modals.modal == nil, ownSearchRequest(inSide: inSide) != nil else { return false }
+    // Another bar or dialog up over the New Page (Shelves, Reword's bar) gives way to its own search, as it gave way to the
+    // bar these keys opened before; not one shown in a mini-window.
+    guard !modals.showingInMiniWindow, ownSearchRequest(inSide: inSide) != nil else { return false }
     presentLazySearch(inSide: inSide, createLastTab: true, keyboardShortcut: keyboardShortcut)
     // Its model is the presentation's from the start (the app makes it as the modal is presented).
     if isEmbeddedNewPageSearch(modals.modal), let model = currentLazySearchModel() {
@@ -691,8 +715,12 @@ public final class CommandEnvironment {
       currentLazySearchModel()?.requestFieldFocus()
       return
     }
-    // A New Page whose search Modern's Esc left: that search comes back, the page's address field.
-    if modals.modal == nil, ownSearch.left.contains(tabID), openEmbeddedNewPageSearch(inSide: context.secondaryTabID == tabID) {
+    // A New Page whose search isn't up (Modern's Esc left it, it never opened: a New Page restored at launch, or another
+    // bar or dialog is over it): its own search opens, the page's address field, never a Lazy Search over the New Page.
+    let inSide = context.secondaryTabID == tabID
+    if !modals.showingInMiniWindow, ownSearch.left.contains(tabID) || context.tab(tabID)?.isFreshNewPage == true,
+       ownSearchRequest(inSide: inSide)?.newPageID == tabID {
+      presentLazySearch(inSide: inSide, createLastTab: true, keyboardShortcut: keyboardShortcut)
       return
     }
     guard let tab = context.tab(tabID), var text = tab.url?.absoluteString else { return }
@@ -757,7 +785,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
     // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
     // Page that showed its own search (Space, ⌘J) leaves it and its search as they are; a New Page with only the
-    // floating bar (Quick's, incognito's, onboarding's, the tour's) goes, as before.
+    // floating bar (incognito's, onboarding's, the tour's) goes, as before.
     var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]

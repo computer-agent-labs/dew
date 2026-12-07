@@ -219,6 +219,8 @@ public final class LazySearchModel {
   public private(set) var disabled = false
   /// Bumped by `requestFieldFocus`: the field takes the keyboard and selects its text (⌘T on the New Page's own search).
   public private(set) var fieldFocusRequests = 0
+  /// Asks the field to take the keyboard back with its caret where it was (`requestFieldCaret`).
+  public private(set) var fieldCaretRequests = 0
   /// Pages picked in History to remove together, by address (Remove takes the whole page). While any is, every row's
   /// icon is a box, as the sidebar's picks are, and the header says how many.
   public private(set) var historyPicks: Set<URL> = []
@@ -2019,14 +2021,19 @@ extension LazySearchModel {
     return true
   }
 
+  /// The modifiers it opened with: a Side Page's New Page's own search opens with ⇧ (Side Page) locked, so what's picked
+  /// fills that Side New Page (`shownNewPage`). Going back to the plain search keeps them.
+  public var openingModifiers: LazySearchModifiers { openedAs.modifiers ?? [] }
+
   /// Modern leaving the New Page's own search (Esc, or Lazy Search's keys): everything in the field goes at once, picks,
-  /// a mode or a site's search, the ⇧ chip and the text, so it comes back as an empty field.
+  /// a mode or a site's search, a ⇧ chip turned on in it and the text, so it comes back as an empty field (the Side
+  /// Page's still a Side Page's: `openingModifiers`).
   public func clearForLeaving() {
     if isPickingHistory { cancelHistoryPicks() }
     if siteSearch != nil { clearSiteSearch() }
     if omniboxExtension != nil { setOmniboxExtension(nil) }
     if filterValue != nil { filter = nil }
-    lockedModifiers = []
+    lockedModifiers = openingModifiers
     if !text.isEmpty {
       searchText = ""
       textRevision += 1
@@ -2036,6 +2043,22 @@ extension LazySearchModel {
 
   /// Asks the field to take the keyboard back with its text selected (⌘T on the New Page's own search with text).
   public func requestFieldFocus() { fieldFocusRequests += 1 }
+
+  /// Asks the field to take the keyboard back with its caret where it was, nothing selected (Classic's Lazy Search keys
+  /// on the New Page's own search): already in it, nothing changes.
+  public func requestFieldCaret() { fieldCaretRequests += 1 }
+
+  /// Classic's ⌘J on the New Page's own search: back to the plain search with what's typed kept: picks let go, out of
+  /// any mode (a filter, a site's search, an extension's keyword), a ⇧ chip turned on in it off (the Side Page's own
+  /// search keeps the ⇧ it opened with: `openingModifiers`).
+  public func returnToPlainSearch() {
+    if isPickingHistory { cancelHistoryPicks() }
+    if siteSearch != nil { clearSiteSearch() }
+    if omniboxExtension != nil { setOmniboxExtension(nil) }
+    if filterValue != nil { filter = nil }
+    lockedModifiers = openingModifiers
+    highlightedIndex = 0
+  }
 
   /// Leaves Site Search (the chip's ×, or ⌫ on an empty field).
   public func clearSiteSearch() {

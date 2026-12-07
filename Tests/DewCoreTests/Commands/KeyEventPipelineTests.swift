@@ -1904,9 +1904,10 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(press(" ", [], appChrome).down, .consume, "\(mode): Space, left")
         XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): Space brings it back")
       } else {
-        XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the quick search over the New Page")
-        env.modals.dismiss()
-        XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+        // Classic: its own search's key too, never a bar over it, and it stays in the field: the caret where it was.
+        XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘J stays in the New Page's own search")
+        XCTAssertFalse(env.floatingLazySearchShown, "\(mode): no quick search over the New Page")
+        XCTAssertEqual(model.fieldCaretRequests, 1, "\(mode): the caret kept in the field")
       }
       XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): ⌘L")
       XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘L: the New Page's field is its address field")

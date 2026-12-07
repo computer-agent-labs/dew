@@ -15,22 +15,26 @@ extension Commands {
         inv.context.startEditingWorkspace(id, attribute: .title)
       },
 
-      // Q opens Quick, the one shared workspace for pages that don't have a home yet, with a New Page and the command
-      // bar; picking Quick by hand runs it too. Esc stays in Quick on its last page, or closes an emptied Quick back
-      // where the window was (`BrowserActions.discardNewPage`).
+      // Q opens Quick, the one shared workspace for pages that don't have a home yet, with a New Page and its own search
+      // (as ⌘T's: never a Lazy Search over the New Page); picking Quick by hand runs it too. Esc stays in Quick on its
+      // last page, or closes an emptied Quick back where the window was (`BrowserActions.discardNewPage`).
       CommandDefinition(.goToQuick, fixedRow: {
         CommandRow(title: Workspace.quickTitle, subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
                    category: .workspaces, keywords: "junk drawer quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
-        // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
+        // Already up on Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
         // present would make a new one, `ModalCenter.present`).
-        // Only the plain one Q presents: not ⌥⌘N's floating one, a Side one, one prefilled or filtered, one editing a
-        // page's address, or one in a mini-window.
-        if case .lazySearch(let request) = inv.env.modals.modal, request == LazySearchRequest(),
+        // Only the main New Page's search Q presents: not ⌥⌘N's floating one, a Side one, one prefilled or filtered, one
+        // editing a page's address, or one in a mini-window.
+        if case .lazySearch(let request) = inv.env.modals.modal, request.createLastTab, request.modifiers == nil,
+           request.filter == nil, request.text == nil, request.tabID == nil, !request.opensInMiniWindow,
            !inv.env.modals.showingInMiniWindow, inv.context.currentWorkspace?.isQuick == true,
-           let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true { return }
+           let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true,
+           request.newPageID.map({ $0 == shown }) ?? true { return }
         guard inv.context.openQuick() != nil else { return }
-        inv.env.presentLazySearch()
+        // A New Page's bar, as ⌘T asks for: the page's own search where it can show (`CommandEnvironment.showsOwnSearch`),
+        // the floating bar only where it can't (onboarding, the tour).
+        inv.env.presentLazySearch(createLastTab: true)
       },
 
       // Quick's and Agents' names, icons and settings are Dew's: the person can't rename them.

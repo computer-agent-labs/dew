@@ -138,7 +138,7 @@ final class BrowserWindows {
   }
 
   /// File › New Window, ⌥⌘N: a window on the first workspace no window shows, else on Quick when no window shows it,
-  /// with the command bar open for a New Page (as Q does), else on a new workspace with its name field open (as W makes
+  /// with its New Page's own search open (as Q does), else on a new workspace with its name field open (as W makes
   /// one, never a throwaway quick workspace), cascaded from the active window. AppleScript's `make
   /// new window` (`ScriptWindow`) opens it without the command bar or name field (`presentsSearch`), and `private` on a
   /// new private workspace.
@@ -158,7 +158,8 @@ final class BrowserWindows {
       return app
     }
     app.newPage(inSide: false)
-    if presentsSearch { services.commandSystem?.env.presentLazySearch() }
+    // Its New Page's own search, as Q's (never a Lazy Search over the New Page).
+    if presentsSearch { services.commandSystem?.env.presentLazySearch(createLastTab: true) }
     return app
   }
 

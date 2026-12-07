@@ -169,9 +169,29 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertTrue(context.log.contains("openQuick"))
     XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId)
     XCTAssertTrue(env.modals.modal?.isLazySearch == true)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "the New Page's own search, never a bar over the New Page")
     let shown = env.modals.modalID
     env.run(.goToWorkspace(quickIndex))
     XCTAssertEqual(env.modals.modalID, shown, "pressed again: the same search, with what's typed in it")
+  }
+
+  /// Q and ⌃Q (and Quick's tile, which runs the same command): Quick's New Page with its own search, as ⌘T's New Page
+  /// has, never the floating bar over it; in Classic too. Esc gives the New Page up and goes back where Q was pressed.
+  func testQShowsTheNewPagesOwnSearchNotABarOverIt() {
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      env.run(.goToQuick, keyboardShortcut: true)
+      let page = context.primaryTabID
+      XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId, "\(mode)")
+      XCTAssertTrue(page.flatMap { context.tab($0) }?.isFreshNewPage == true, "\(mode): Quick's New Page")
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): its own search")
+      XCTAssertFalse(env.floatingLazySearchShown, "\(mode): no Lazy Search over the New Page")
+      if case .lazySearch(let request)? = env.modals.modal { XCTAssertEqual(request.newPageID, page, "\(mode)") }
+      env.modals.clickOut(keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal, "\(mode): Esc closes it")
+      XCTAssertTrue(page.map { context.log.contains("closeTab(\($0))") } == true, "\(mode): and gives Quick's New Page up")
+    }
   }
 
   /// Quick picked again while its Lazy Search is up over its New Page: the same search stays, with what's typed in it.
@@ -179,7 +199,8 @@ final class ModalCenterTests: XCTestCase {
     context.workspaces[0].isSpecial = true
     context.workspaces[0].isQuick = true
     _ = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(switchToTab: true))
-    env.presentLazySearch()
+    env.presentLazySearch(createLastTab: true)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
     let shown = env.modals.modalID
     env.run(.goToQuick)
     XCTAssertEqual(env.modals.modalID, shown, "not presented again")

@@ -8,7 +8,8 @@ import DewCore
 /// Quick, the one inbox Q goes to: one workspace, kept when empty, never a new one for each Q.
 extension UISuites {
   func addQuickWorkspaceTests(_ s: E2ESuite) {
-    s.test("Quick: cancelling Q with Esc or click-out returns to the previous page and Quick stays", timeout: 60,
+    // Q's New Page shows its own search, as ⌘T's: Esc gives it up and goes back; a click on its picture never does.
+    s.test("Quick: cancelling Q with Esc returns to the previous page and Quick stays; a click on its New Page keeps it", timeout: 60,
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -18,22 +19,20 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, home["home"])
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick, made at launch")
       let before = Set(app.library.workspaces.map(\.id))
-      for escape in [true, false, true, false] {
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      for round in 0..<2 {
         try await ctx.env.ensureForeground(w)
         await E2EInput.press("q", in: w)
         try await ctx.waitUntil("Q goes to Quick and opens Lazy Search", timeout: 3) {
           app.currentWorkspace === quick && commands.e2eIsCommandBarOpen
         }
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown,
+                   "the New Page's own search, no Lazy Search over it")
         ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "Q makes no workspace")
         ctx.expect(d.e2eNewWorkspaceButtonFrame() != nil, "the create button stays: no tile stands for it")
-        if escape { ctx.capture(w, "quick-q-open") }
+        if round == 0 { ctx.capture(w, "quick-q-open") }
         try await ctx.env.ensureForeground(w)
-        if escape {
-          await E2EInput.press(.escape, in: w)
-        } else {
-          let content = try ctx.unwrap(w.contentView, "window content")
-          await E2EInput.click(at: NSPoint(x: content.bounds.maxX - 30, y: 80), in: w)
-        }
+        await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("cancel returns to the previous page", timeout: 4) {
           d.e2eCurrentWorkspaceID() == home.ws && ctx.isDisplayed(d, w, home["home"])
         }
@@ -44,6 +43,24 @@ extension UISuites {
       }
       ctx.capture(w, "quick-cancel-restored")
       ctx.checkTree(d, "after cancelling Q")
+
+      // A click on Q's New Page, around its search: the New Page stays, in Quick, as ⌘T's does (Esc gives it up).
+      try await ctx.env.ensureForeground(w)
+      await E2EInput.press("q", in: w)
+      try await ctx.waitUntil("Q again", timeout: 3) {
+        app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      let page = try ctx.unwrap(quick.primaryTab, "Q's New Page")
+      let content = try ctx.unwrap(w.contentView, "window content")
+      await E2EInput.click(at: NSPoint(x: content.bounds.maxX - 30, y: 80), in: w)
+      await ctx.sleep(0.5)
+      ctx.expect(app.currentWorkspace === quick && quick.primaryTab === page, "the click keeps Q's New Page")
+      ctx.expect(!env.floatingLazySearchShown, "no Lazy Search over it")
+      env.modals.dismiss()
+      app.actions.discardNewPage(page)
+      try await ctx.waitUntil("discarded: back on the previous page", timeout: 4) {
+        d.e2eCurrentWorkspaceID() == home.ws && ctx.isDisplayed(d, w, home["home"])
+      }
     }
 
     // Q from a favorite, cancelled: back on the favorite, not the page under it (as Esc on ⌘T's New Page). Runs
@@ -72,12 +89,13 @@ extension UISuites {
       ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
     }
 
-    // Picking Quick's tile is Q: it opens Lazy Search as the shortcut does. Esc: Quick empty, it closes back where the
-    // window was; Quick with pages, the window stays there on the page it showed last. Runs what the tile and Esc run
-    // (`pickWorkspace`, Lazy Search's click-out), not the pointer and keys, so it needs no key window.
-    s.test("Quick: its tile opens Lazy Search as Q does; Esc closes an empty Quick and stays in one with pages",
+    // Picking Quick's tile is Q: its New Page with the page's own search, as ⌘T's, never a Lazy Search over the New Page.
+    // Esc: Quick empty, it closes back where the window was; Quick with pages, the window stays there on the page it
+    // showed last. Runs what the tile and Esc run (`pickWorkspace`, Lazy Search's click-out), not the pointer and keys,
+    // so it needs no key window.
+    s.test("Quick: its tile opens its New Page's own search as Q does; Esc closes an empty Quick and stays in one with pages",
            requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
-      let (d, _) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -90,6 +108,10 @@ extension UISuites {
       try await ctx.waitUntil("the tile goes to Quick and opens Lazy Search", timeout: 3) {
         app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
       }
+      ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal), "the New Page's own search")
+      ctx.expect(!env.floatingLazySearchShown, "no Lazy Search over the New Page")
+      await ctx.sleep(0.4)
+      _ = ctx.capture(w, "quick-tile-open")
       env.modals.clickOut(keyboardShortcut: true)   // Esc
       try await ctx.waitUntil("Esc in an empty Quick goes back where the window was", timeout: 4) {
         d.e2eCurrentWorkspaceID() == home.ws && !commands.e2eIsCommandBarOpen
@@ -105,6 +127,8 @@ extension UISuites {
 
       env.run(.goToQuick, keyboardShortcut: true)   // Q
       try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick && commands.e2eIsCommandBarOpen }
+      ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown,
+                 "Q in a Quick with pages: its New Page's own search, no bar over it")
       env.modals.clickOut(keyboardShortcut: true)
       try await ctx.waitUntil("Esc stays in Quick, on its page", timeout: 4) {
         app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen

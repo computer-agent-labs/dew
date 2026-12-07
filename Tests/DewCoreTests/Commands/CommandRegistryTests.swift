@@ -603,6 +603,25 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "asked for again: it comes back by itself as before")
   }
 
+  /// ⌘L on a New Page whose search never opened (one restored at launch, shown with its field at rest): its own search,
+  /// the page's address field, in both styles, never a Lazy Search over the New Page. Another page's ⌘L keeps its bar.
+  func testEditingANewPagesAddressOpensItsOwnSearch() throws {
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      let page = try XCTUnwrap(context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(switchToTab: true)))
+      XCTAssertNil(env.modals.modal)
+      env.run(.editActivePageLink, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(mode): its own search")
+      XCTAssertFalse(env.floatingLazySearchShown, "\(mode)")
+      env.modals.dismiss()
+      context.tabs.removeAll { $0.id == page }
+    }
+    let site = try XCTUnwrap(context.createTab(url: URL(string: "https://a.example")!, options: TabOpenOptions(switchToTab: true)))
+    env.run(.editActivePageLink, keyboardShortcut: true)
+    guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("its address bar") }
+    XCTAssertEqual(request.tabID, site, "a page's ⌘L: its address in the bar, as before")
+  }
+
   /// ⌘T on it: with text, the caret goes back to the field with the text selected; empty, the page is given up.
   func testNewPageOnTheNewPagesOwnSearchSelectsItsTextOrGivesThePageUp() {
     let (page, model) = openPageSearch()
@@ -622,8 +641,9 @@ final class CommandRegistryTests: XCTestCase {
   /// search button): up, they leave it as Esc does, cleared, but the New Page stays; left, they bring it back. A mode's
   /// (⌘K, ⌘Y, ★, quick actions) and ⇧Space: up, they put the field in that mode or its ⇧ chip, and again leave; left,
   /// they bring it back in it. A click out leaves it, keeping what's typed and its mode. Another bar over it (Reword's)
-  /// closes on Esc without giving the New Page up. Classic: their bars open over the page's own search, and a click out
-  /// keeps the caret.
+  /// closes on Esc without giving the New Page up. Classic: they stay in the field (never a bar over it, never leaving
+  /// it): a mode's key puts the field in its mode and again goes back to the plain search, ⇧'s turns its chip on and off,
+  /// ⌘J goes back to the plain search, what's typed kept; a click out keeps the caret.
   func testLazySearchKeysOverANewPage() {
     env.setMappingMode(.modern)
     let (page, model) = openPageSearch()
@@ -710,18 +730,98 @@ final class CommandRegistryTests: XCTestCase {
     stays("Reword's bar closed")
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
     XCTAssertEqual(env.modals.modal, newPageBar())
+    // A key of Lazy Search's, or ⌘L, with another bar or dialog up over the New Page: its own search, never a bar over it.
+    for (name, run, filter) in [("⌘K", { self.env.run(.lazySearchCommands, keyboardShortcut: true) }, LazySearchFilter?.some(.command)),
+                                ("⌘L", { self.env.run(.editActivePageLink, keyboardShortcut: true) }, nil)] {
+      for other in [Modal.lazySearch(LazySearchRequest(filter: .ai)), .archivedWorkspaces] {
+        model.clearForLeaving()
+        env.modals.present(other)
+        run()
+        XCTAssertEqual(env.modals.modal, newPageBar(), "\(name) over \(other.screenName): the page's own search")
+        XCTAssertFalse(env.floatingLazySearchShown, "\(name) over \(other.screenName): no bar over the New Page")
+        XCTAssertEqual(model.filter, filter, "\(name) over \(other.screenName)")
+        stays("\(name) over \(other.screenName)")
+      }
+    }
+    model.clearForLeaving()
 
     env.setMappingMode(.classic)
     XCTAssertFalse(env.leaveNewPagesOwnSearchOnClickOut(), "Classic: a click out keeps the caret in it")
     XCTAssertEqual(env.modals.modal, newPageBar())
-    for (name, id) in [("⌘J", CommandID.lazySearch), ("⌘K", .lazySearchCommands), ("⇧Space", .lazySearchInSide)] {
-      env.run(id, keyboardShortcut: true)
-      XCTAssertTrue(env.floatingLazySearchShown, "Classic: \(name)'s bar opens over the page's own search")
-      env.modals.clickOut(keyboardShortcut: true)
+    // Classic: the same keys stay in the field, never a bar over it and never leaving it. A mode's key puts the field in
+    // its mode and again goes back to the plain search; ⇧'s turns its chip on and off; ⌘J goes back to the plain search
+    // from either, what's typed kept, and on the plain search with the caret does nothing. The caret stays where it was.
+    func classicStays(_ name: String) {
+      XCTAssertEqual(env.modals.modal, newPageBar(), "Classic \(name): still the page's own search")
+      XCTAssertFalse(env.floatingLazySearchShown, "Classic \(name): no bar over it")
       stays("Classic \(name)")
-      XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "Classic \(name)")
-      XCTAssertEqual(env.modals.modal, newPageBar())
     }
+    var carets = model.fieldCaretRequests
+    func caret(_ name: String) {
+      XCTAssertEqual(model.fieldCaretRequests, carets + 1, "Classic \(name): the caret back in the field, where it was")
+      carets = model.fieldCaretRequests
+    }
+    let focusBefore = model.fieldFocusRequests
+    model.searchText = "hi"
+    env.run(.lazySearch, keyboardShortcut: true)
+    classicStays("⌘J")
+    caret("⌘J")
+    XCTAssertEqual(model.searchText, "hi", "Classic ⌘J: what's typed stays")
+    XCTAssertNil(model.filter)
+    for (name, id, filter) in modes {
+      env.run(id, keyboardShortcut: true)
+      classicStays(name)
+      caret(name)
+      XCTAssertEqual(model.filter, filter, "Classic \(name): its mode in the field")
+      env.run(id, keyboardShortcut: true)
+      classicStays("\(name) again")
+      caret("\(name) again")
+      XCTAssertNil(model.filter, "Classic \(name) again: back to the plain search")
+      env.run(id, keyboardShortcut: true)
+      env.run(.lazySearch, keyboardShortcut: true)
+      classicStays("\(name), then ⌘J")
+      XCTAssertNil(model.filter, "Classic \(name), then ⌘J: back to the plain search")
+      carets = model.fieldCaretRequests
+    }
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    classicStays("⇧Space")
+    caret("⇧Space")
+    XCTAssertEqual(model.lockedModifiers, .side, "Classic ⇧Space: its ⇧ chip")
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    classicStays("⇧Space again")
+    XCTAssertEqual(model.lockedModifiers, [], "Classic ⇧Space again: the chip off")
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertEqual(model.lockedModifiers, [], "Classic ⇧Space, then ⌘J: the chip off")
+    XCTAssertEqual(model.fieldFocusRequests, focusBefore, "Classic: nothing selected")
+    XCTAssertEqual(model.searchText, "", "a mode's key empties the field as it enters its mode")
+    // Not up (a dialog over it just closed): the key brings it up, in its mode.
+    env.modals.dismiss()
+    env.run(.lazySearchHistory, keyboardShortcut: true)
+    classicStays("⌘Y, not up")
+    XCTAssertEqual(model.filter, .history, "Classic ⌘Y, not up: brought up in its mode")
+
+    // Classic, the Side Page's New Page: its own search opened with ⇧ (Side Page) locked, so what's picked fills that
+    // Side New Page. ⌘J, a mode's key there and back, and ⇧'s key keep it so; the pick goes to the Side Page, not Main.
+    env.modals.dismiss()
+    let mainPage = context.primaryTabID
+    let (sidePage, sideModel) = openPageSearch(inSide: true)
+    XCTAssertEqual(sideModel.lockedModifiers, .side, "Classic Side: opened as the Side Page's")
+    sideModel.searchText = "https://side.example/"
+    for (name, id) in [("⌘J", CommandID.lazySearch), ("⇧Space", .lazySearchInSide), ("⌘K", .lazySearchCommands),
+                       ("⌘K again", .lazySearchCommands), ("⌘J", .lazySearch)] {
+      env.run(id, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "Classic Side \(name): its own search")
+      XCTAssertTrue(sideModel.lockedModifiers.contains(.side), "Classic Side \(name): still the Side Page's")
+    }
+    sideModel.searchText = "https://side.example/"
+    context.clearLog()
+    sideModel.choose(at: sideModel.highlightedIndex)
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("navigate(\(sidePage),") }, "Classic Side: the pick fills the Side New Page: \(context.log)")
+    XCTAssertFalse(context.log.contains { entry in mainPage.map { entry.hasPrefix("navigate(\($0),") } ?? false }, "never Main's page")
+    // Modern leaving it (Esc's clearing) keeps it the Side Page's for when it comes back.
+    sideModel.clearForLeaving()
+    XCTAssertEqual(sideModel.lockedModifiers, .side, "Modern's clearing: still the Side Page's")
   }
 
   /// The typing frost follows what's in the New Page's own field, not its focus: off while empty, on from the

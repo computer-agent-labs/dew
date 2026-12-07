@@ -130,6 +130,7 @@ final class LazySearch: NSView {
   /// comes back.
   private var setAsideSelection: NSRange?
   private var lastFocusRequests = 0
+  private var lastCaretRequests = 0
 
   /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
   private var iconsWatch: CommandIconsWatch?
@@ -574,6 +575,7 @@ final class LazySearch: NSView {
     r.add(model.verb(for: model.selectedOption))
     r.add(model.modeEntryCount)
     r.add(model.fieldFocusRequests)
+    r.add(model.fieldCaretRequests)
     r.add(model.disabled)
     r.add(model.useSecondaryAction)
     r.add(model.historyEdits)
@@ -836,6 +838,11 @@ final class LazySearch: NSView {
     if model.fieldFocusRequests != lastFocusRequests {
       lastFocusRequests = model.fieldFocusRequests
       takeKeyboardSelectingAll()
+    }
+    // Classic's Lazy Search keys on the New Page's own search: the caret back in the field where it was.
+    if model.fieldCaretRequests != lastCaretRequests {
+      lastCaretRequests = model.fieldCaretRequests
+      retakeKeyboard()
     }
     takeShown()
     let modeBefore = prefixKey
