@@ -2990,7 +2990,9 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   // it. Again after a move, for a root it came into.
   const watchRoots = () => {
     for (const v of playingVideos) {
-      for (let root = v.getRootNode(); root && !watchedRoots.has(root); root = root.host ? root.host.getRootNode() : null) {
+      // All the way out: a root watched already may sit in a root it was moved into since.
+      for (let root = v.getRootNode(); root; root = root.host ? root.host.getRootNode() : null) {
+        if (watchedRoots.has(root)) continue;
         watchedRoots.add(root);
         removalWatch.observe(root, { childList: true, subtree: true });
       }
