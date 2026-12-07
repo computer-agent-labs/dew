@@ -1,0 +1,906 @@
+{
+  "about" : "What a Dew team reply's Show me may name. Written from the app's UIAnchors and Settings' rows by Tests/DewCoreTests/Backend/ReportShowTests.swift: run it with UPDATE_SHOW_TARGETS=1 to rewrite it. Don't edit by hand.",
+  "anchors" : [
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.General",
+      "name" : "General",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Fewer hints, in Settings › General.",
+      "id" : "settings.reduce-hints",
+      "name" : "Fewer hints",
+      "place" : "Settings › General › Tips and suggestions"
+    },
+    {
+      "description" : "Tips and shortcut hints, in Settings › General.",
+      "id" : "settings.tips",
+      "name" : "Tips and shortcut hints",
+      "place" : "Settings › General › Tips and suggestions"
+    },
+    {
+      "description" : "Suggestions, in Settings › General.",
+      "id" : "settings.suggestions",
+      "name" : "Suggestions",
+      "place" : "Settings › General › Tips and suggestions"
+    },
+    {
+      "description" : "Share usage stats, in Settings › General.",
+      "id" : "settings.usage-stats",
+      "name" : "Share usage stats",
+      "place" : "Settings › General › Privacy"
+    },
+    {
+      "description" : "Nightly updates, in Settings › General (in copies of Dew that update themselves).",
+      "id" : "settings.nightly-updates",
+      "name" : "Nightly updates",
+      "place" : "Settings › General › Updates"
+    },
+    {
+      "description" : "Save downloads to, in Settings › General.",
+      "id" : "settings.downloads-folder",
+      "name" : "Save downloads to",
+      "place" : "Settings › General"
+    },
+    {
+      "description" : "Search engine, in Settings › General.",
+      "id" : "settings.search-engine",
+      "name" : "Search engine",
+      "place" : "Settings › General › Lazy Search"
+    },
+    {
+      "description" : "Ask before quitting, in Settings › General.",
+      "id" : "settings.quit-protection",
+      "name" : "Ask before quitting",
+      "place" : "Settings › General"
+    },
+    {
+      "description" : "Blur behind Lazy Search, in Settings › General.",
+      "id" : "settings.blur-behind-search",
+      "name" : "Blur behind Lazy Search",
+      "place" : "Settings › General › Lazy Search"
+    },
+    {
+      "description" : "Preload top sites while typing, in Settings › General.",
+      "id" : "settings.preload-top-sites",
+      "name" : "Preload top sites while typing",
+      "place" : "Settings › General › Lazy Search"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.default-browser",
+      "name" : "Default browser",
+      "place" : "Settings › General"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.site-search",
+      "name" : "Site Search",
+      "place" : "Settings › General › Lazy Search"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Appearance",
+      "name" : "Appearance",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Theme, in Settings › Appearance.",
+      "id" : "settings.theme",
+      "name" : "Theme",
+      "place" : "Settings › Appearance › Look"
+    },
+    {
+      "description" : "Animations, in Settings › Appearance.",
+      "id" : "settings.animations",
+      "name" : "Animations",
+      "place" : "Settings › Appearance › Window"
+    },
+    {
+      "description" : "Always show the top bar, in Settings › Appearance.",
+      "id" : "settings.always-show-top-bar",
+      "name" : "Always show the top bar",
+      "place" : "Settings › Appearance › Window"
+    },
+    {
+      "description" : "Sidebar position, in Settings › Appearance.",
+      "id" : "settings.sidebar-position",
+      "name" : "Sidebar position",
+      "place" : "Settings › Appearance › Look"
+    },
+    {
+      "description" : "Text size, in Settings › Appearance.",
+      "id" : "settings.text-size",
+      "name" : "Text size",
+      "place" : "Settings › Appearance › Text"
+    },
+    {
+      "description" : "App icon, in Settings › Appearance.",
+      "id" : "settings.app-icon",
+      "name" : "App icon",
+      "place" : "Settings › Appearance › Look"
+    },
+    {
+      "description" : "Website name in the top bar, in Settings › Appearance.",
+      "id" : "settings.url-in-title-bar",
+      "name" : "Website name in the top bar",
+      "place" : "Settings › Appearance › Window"
+    },
+    {
+      "description" : "Label windows in Mission Control, in Settings › Appearance.",
+      "id" : "settings.mission-control-labels",
+      "name" : "Label windows in Mission Control",
+      "place" : "Settings › Appearance › Window"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.buttons",
+      "name" : "Your buttons",
+      "place" : "Settings › Appearance › Buttons"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.reset-buttons",
+      "name" : "Button layout",
+      "place" : "Settings › Appearance › Buttons"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.reset-icons",
+      "name" : "Command icons",
+      "place" : "Settings › Appearance › Buttons"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.AI",
+      "name" : "AI",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Translate into, in Settings › AI (in Page features, with AI and Reword and translate on).",
+      "id" : "settings.translation-language",
+      "name" : "Translate into",
+      "place" : "Settings › AI › Reading"
+    },
+    {
+      "description" : "Let agents control Dew, in Settings › AI.",
+      "id" : "settings.command-line",
+      "name" : "Let agents control Dew",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "Continue agents after restarts, in Settings › AI.",
+      "id" : "settings.continue-agents",
+      "name" : "Continue agents after restarts",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "How Tidy sorts, in Settings › AI (in Page features, with AI and Tidy pages on).",
+      "id" : "settings.tidy-instructions",
+      "name" : "How Tidy sorts",
+      "place" : "Settings › AI › Organizing"
+    },
+    {
+      "description" : "Use AI, in Settings › AI.",
+      "id" : "settings.ai",
+      "name" : "Use AI",
+      "place" : "Settings › AI"
+    },
+    {
+      "description" : "Ask Dew, in Settings › AI (with AI on).",
+      "id" : "settings.ai-chat",
+      "name" : "Ask Dew",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "Ask by voice, in Settings › AI (with AI on).",
+      "id" : "settings.ai-voice",
+      "name" : "Ask by voice",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "Magic Previews, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-previews",
+      "name" : "Magic Previews",
+      "place" : "Settings › AI › Reading"
+    },
+    {
+      "description" : "Summarize pages, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-summaries",
+      "name" : "Summarize pages",
+      "place" : "Settings › AI › Reading"
+    },
+    {
+      "description" : "Reword and translate, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-rewrite",
+      "name" : "Reword and translate",
+      "place" : "Settings › AI › Reading"
+    },
+    {
+      "description" : "Name pages and workspaces, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-names",
+      "name" : "Name pages and workspaces",
+      "place" : "Settings › AI › Organizing"
+    },
+    {
+      "description" : "Rename downloads, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-tidy-downloads",
+      "name" : "Rename downloads",
+      "place" : "Settings › AI › Organizing"
+    },
+    {
+      "description" : "Tidy pages, in Settings › AI (in Page features, with AI on).",
+      "id" : "settings.ai-tidy-tabs",
+      "name" : "Tidy pages",
+      "place" : "Settings › AI › Organizing"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.ai-files",
+      "name" : "Use your files",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.ai-agents",
+      "name" : "Message your agents",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.auto-mode",
+      "name" : "Auto mode",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.auto-sites",
+      "name" : "Let auto mode decide sites",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.auto-sign-ins",
+      "name" : "Let auto mode allow sign-ins",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.coordinate-agents",
+      "name" : "Coordinate without asking",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.page-features",
+      "name" : "Page features",
+      "place" : "Settings › AI › Browsing"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.never-translate",
+      "name" : "Never offer to translate",
+      "place" : "Settings › AI › Reading"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.hindsight",
+      "name" : "Hindsight",
+      "place" : "Settings › AI › History"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.hindsight-keep",
+      "name" : "Keep pages for",
+      "place" : "Settings › AI › Hindsight"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.hindsight-export",
+      "name" : "Export as Markdown",
+      "place" : "Settings › AI › Hindsight"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.hindsight-skips",
+      "name" : "Sites you skip",
+      "place" : "Settings › AI › Hindsight"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.dew-command",
+      "name" : "dew command",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.mcp-server",
+      "name" : "MCP server for all agents",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.full-access",
+      "name" : "Full access",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.agent-access",
+      "name" : "Agent access",
+      "place" : "Settings › AI › Outside agents"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Shortcuts",
+      "name" : "Shortcuts",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Shortcut style, in Settings › Shortcuts.",
+      "id" : "settings.shortcut-mapping",
+      "name" : "Shortcut style",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "Single-key shortcuts, in Settings › Shortcuts (with the Classic shortcut style).",
+      "id" : "settings.single-key-shortcuts",
+      "name" : "Single-key shortcuts",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "When shortcuts clash, in Settings › Shortcuts.",
+      "id" : "settings.shortcut-conflicts",
+      "name" : "When shortcuts clash",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "Use Control as the override key, in Settings › Shortcuts.",
+      "id" : "settings.override-modifier",
+      "name" : "Use Control as the override key",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "Search from anywhere, in Settings › Shortcuts.",
+      "id" : "settings.search-from-any-app",
+      "name" : "Search from anywhere",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "One shortcut enters and leaves Focus mode, in Settings › Shortcuts.",
+      "id" : "settings.same-key-for-focus-mode",
+      "name" : "One shortcut enters and leaves Focus mode",
+      "place" : "Settings › Shortcuts"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Account",
+      "name" : "Account",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.sign-in",
+      "name" : "Sign in to Dew",
+      "place" : "Settings › Account"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.import-sigmaos",
+      "name" : "Bring over your SigmaOS data",
+      "place" : "Settings › Account"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.restore-version",
+      "name" : "Restore a previous version",
+      "place" : "Settings › Account"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.reset-account",
+      "name" : "Reset account",
+      "place" : "Settings › Account"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.delete-account",
+      "name" : "Delete account",
+      "place" : "Settings › Account"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Pages & Links",
+      "name" : "Pages & Links",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Page previews, in Settings › Pages & Links.",
+      "id" : "settings.page-previews",
+      "name" : "Page previews",
+      "place" : "Settings › Pages & Links › Hover and peek"
+    },
+    {
+      "description" : "Show a link's address on hover, in Settings › Pages & Links.",
+      "id" : "settings.preview-links",
+      "name" : "Show a link's address on hover",
+      "place" : "Settings › Pages & Links › Hover and peek"
+    },
+    {
+      "description" : "Fit pages that are slightly too wide, in Settings › Pages & Links.",
+      "id" : "settings.fit-wide-pages",
+      "name" : "Fit pages that are slightly too wide",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
+      "description" : "Peek links from favorites, in Settings › Pages & Links.",
+      "id" : "settings.peek-favorite-links",
+      "name" : "Peek links from favorites",
+      "place" : "Settings › Pages & Links › Hover and peek"
+    },
+    {
+      "description" : "Peek links from pinned pages, in Settings › Pages & Links.",
+      "id" : "settings.peek-pinned-page-links",
+      "name" : "Peek links from pinned pages",
+      "place" : "Settings › Pages & Links › Hover and peek"
+    },
+    {
+      "description" : "Show the project behind local pages, in Settings › Pages & Links.",
+      "id" : "settings.local-projects",
+      "name" : "Show the project behind local pages",
+      "place" : "Settings › Pages & Links"
+    },
+    {
+      "description" : "Keep dev servers running when Dew quits, in Settings › Pages & Links.",
+      "id" : "settings.local-projects-keep-servers",
+      "name" : "Keep dev servers running when Dew quits",
+      "place" : "Settings › Pages & Links"
+    },
+    {
+      "description" : "Preview in the mini-window first, in Settings › Pages & Links.",
+      "id" : "settings.link-preview",
+      "name" : "Preview in the mini-window first",
+      "place" : "Settings › Pages & Links › Links from other apps"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.apps-without-asking",
+      "name" : "Apps a page can open without asking",
+      "place" : "Settings › Pages & Links › Opening other apps"
+    },
+    {
+      "description" : "Set waypoints, in Settings › Pages & Links: opens the waypoints, where links from a site open.",
+      "id" : "preferences.waypoints",
+      "name" : "Waypoints",
+      "place" : "Settings › Pages & Links › Links from other apps"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Websites",
+      "name" : "Websites",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Notifications from workspaces, in Settings › Websites.",
+      "id" : "settings.notifications",
+      "name" : "Notifications from workspaces",
+      "place" : "Settings › Websites › Across all websites"
+    },
+    {
+      "description" : "Third-party cookies, in Settings › Websites.",
+      "id" : "settings.third-party-cookies",
+      "name" : "Third-party cookies",
+      "place" : "Settings › Websites › Across all websites"
+    },
+    {
+      "description" : "Sign-in prompts, in Settings › Websites (on an engine with FedCM).",
+      "id" : "settings.sign-in-prompts",
+      "name" : "Sign-in prompts",
+      "place" : "Settings › Websites"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.ad-blocker",
+      "name" : "Ad blocker",
+      "place" : "Settings › Websites › Across all websites"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.site-settings",
+      "name" : "Site settings",
+      "place" : "Settings › Websites › Each website"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.website-data",
+      "name" : "Website data",
+      "place" : "Settings › Websites › Each website"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Passwords & AutoFill",
+      "name" : "Passwords & AutoFill",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.password-manager",
+      "name" : "Password manager",
+      "place" : "Settings › Passwords & AutoFill"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.fill-cards-addresses",
+      "name" : "Fill cards and addresses with Dew",
+      "place" : "Settings › Passwords & AutoFill"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Profiles",
+      "name" : "Profiles",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Tweaks",
+      "name" : "Tweaks",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
+      "id" : "preferences.category.Advanced",
+      "name" : "Advanced",
+      "place" : "Settings' list of sections"
+    },
+    {
+      "description" : "Keep pinned pages on top, in Settings › Advanced (with Classic sidebar on).",
+      "id" : "settings.pinned-pages-first",
+      "name" : "Keep pinned pages on top",
+      "place" : "Settings › Advanced › Experimental"
+    },
+    {
+      "description" : "Unload unused pages, in Settings › Advanced.",
+      "id" : "settings.unload-unused-pages",
+      "name" : "Unload unused pages",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "Unload after, in Settings › Advanced (with Unload unused pages on).",
+      "id" : "settings.unload-after",
+      "name" : "Unload after",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "Ask before using Keep loaded, in Settings › Advanced.",
+      "id" : "settings.ask-before-keep-loaded",
+      "name" : "Ask before using Keep loaded",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "Fade icons of unloaded pages, in Settings › Advanced.",
+      "id" : "settings.fade-unloaded-icons",
+      "name" : "Fade icons of unloaded pages",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "High refresh rate (120 FPS), in Settings › Advanced.",
+      "id" : "settings.high-refresh-rate",
+      "name" : "High refresh rate (120 FPS)",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "Hardware video on YouTube, in Settings › Advanced.",
+      "id" : "settings.hardware-video-on-youtube",
+      "name" : "Hardware video on YouTube",
+      "place" : "Settings › Advanced › Performance"
+    },
+    {
+      "description" : "Classic sidebar, in Settings › Advanced (for the accounts in its test cohort).",
+      "id" : "settings.classic-sidebar",
+      "name" : "Classic sidebar",
+      "place" : "Settings › Advanced › Experimental"
+    },
+    {
+      "description" : "Per-page profiles, in Settings › Advanced.",
+      "id" : "settings.per-page-profiles",
+      "name" : "Per-page profiles",
+      "place" : "Settings › Advanced › Experimental"
+    },
+    {
+      "description" : "Play protected video with WebKit, in Settings › Advanced.",
+      "id" : "settings.play-protected-video-with-webkit",
+      "name" : "Play protected video with WebKit",
+      "place" : "Settings › Advanced › Experimental"
+    },
+    {
+      "description" : "Developer mode, in Settings › Advanced (in a dev build, or for testers).",
+      "id" : "settings.developer-mode",
+      "name" : "Developer mode",
+      "place" : "Settings › Advanced › Developer"
+    },
+    {
+      "description" : "Dew Agent, in the top bar or where the person moved it: ask Dew's assistant, about the page or about Dew.",
+      "id" : "topbar.dewAgent",
+      "name" : "Dew Agent",
+      "place" : "in the top bar"
+    },
+    {
+      "description" : "Side page, in the top bar or where the person moved it: opens a second page beside this one.",
+      "id" : "topbar.splitScreen",
+      "name" : "Side page",
+      "place" : "in the top bar"
+    },
+    {
+      "description" : "Shows or hides the sidebar.",
+      "id" : "topbar.sidebarToggle",
+      "name" : "Shows or hides the sidebar",
+      "place" : "in the top bar"
+    },
+    {
+      "description" : "Translate, in the top bar while the page is in another language.",
+      "id" : "topbar.translator",
+      "name" : "Translate",
+      "place" : "in the top bar"
+    },
+    {
+      "description" : "Lazy Search's panel while it's open: its field and the results under it.",
+      "id" : "commandBar.panel",
+      "name" : "Lazy Search's panel",
+      "place" : "in Lazy Search, while it's open"
+    },
+    {
+      "description" : "Lazy Search's text field, while Lazy Search is open: type a site, a page's name or a command.",
+      "id" : "commandBar.field",
+      "name" : "Lazy Search's text field",
+      "place" : "in Lazy Search, while it's open"
+    },
+    {
+      "description" : "The sidebar: the workspace's pages, folders and favorites.",
+      "id" : "sidebar",
+      "name" : "The sidebar",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "The workspace's name at the top of the sidebar.",
+      "id" : "sidebar.workspaceTitle",
+      "name" : "The workspace's name at the top of the sidebar",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "New Page, above the workspace's pages: opens a New Page with Lazy Search over it, to type an address, a search, a page's name or a command.",
+      "id" : "sidebar.newPage",
+      "name" : "New Page",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "New workspace: the sidebar's bottom-corner +, then New Workspace (Classic sidebar on: the + under the workspaces).",
+      "id" : "sidebar.newWorkspace",
+      "name" : "New workspace",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "All workspaces: every workspace on one screen, to switch, search or arrange them.",
+      "id" : "sidebar.allWorkspaces",
+      "name" : "All workspaces",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "The row with Tidy and Clear, under the pinned pages.",
+      "id" : "sidebar.workspaceActions",
+      "name" : "The row with Tidy and Clear",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "Tidy: puts the workspace's related pages together, and a big group in a folder. It can be undone.",
+      "id" : "sidebar.tidy",
+      "name" : "Tidy",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "Clear: closes the workspace's unpinned pages. Pinned pages stay.",
+      "id" : "sidebar.cleanUp",
+      "name" : "Clear",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "The favorites at the top of the sidebar: sites kept there, one click away.",
+      "id" : "applets",
+      "name" : "The favorites at the top of the sidebar",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "The workspace's name above its pages (Classic sidebar off): shows the other workspaces.",
+      "id" : "workspaceRow.toggle",
+      "name" : "The workspace's name above its pages",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "Workspace settings (⋯), beside the workspace's name on hover (Classic sidebar off).",
+      "id" : "workspaceRow.settings",
+      "name" : "Workspace settings",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "Workspace settings (⋯), beside the workspace's name on hover.",
+      "id" : "workspaceTitle.more",
+      "name" : "Workspace settings",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "The workspace's name, in its settings.",
+      "id" : "workspaceSettings.name",
+      "name" : "The workspace's name",
+      "place" : "in the workspace's settings (⋯ beside its name)"
+    },
+    {
+      "description" : "The workspace's icon, in its settings.",
+      "id" : "workspaceSettings.icon",
+      "name" : "The workspace's icon",
+      "place" : "in the workspace's settings (⋯ beside its name)"
+    },
+    {
+      "description" : "The workspace's profile, in its settings: workspaces on another profile have their own logins and cookies.",
+      "id" : "workspaceSettings.profile",
+      "name" : "The workspace's profile",
+      "place" : "in the workspace's settings (⋯ beside its name)"
+    },
+    {
+      "description" : "The search field in All workspaces.",
+      "id" : "workspaceOverview.search",
+      "name" : "The search field in All workspaces",
+      "place" : "in All workspaces"
+    },
+    {
+      "description" : "Closes the Settings window.",
+      "id" : "preferences.close",
+      "name" : "Closes the Settings window",
+      "place" : "in Settings"
+    },
+    {
+      "description" : "Search shortcuts, in Settings › Shortcuts: finds a command to change its keys.",
+      "id" : "preferences.shortcuts.search",
+      "name" : "Search shortcuts",
+      "place" : "in Settings › Shortcuts"
+    },
+    {
+      "description" : "Settings' search field, in the title row: finds any setting by its name and jumps to it.",
+      "id" : "preferences.search",
+      "name" : "Settings' search field",
+      "place" : "in Settings"
+    },
+    {
+      "description" : "The row of the page in front, in the sidebar.",
+      "id" : "tabRow.row.{front}",
+      "name" : "The page's row",
+      "place" : "in the sidebar"
+    }
+  ],
+  "guides" : [
+    {
+      "id" : "address-bar",
+      "title" : "Where's the address bar?"
+    },
+    {
+      "id" : "keep-a-page",
+      "title" : "Keep a page"
+    },
+    {
+      "id" : "shortcut-style",
+      "title" : "Chrome's keys or Dew's"
+    },
+    {
+      "id" : "side-by-side",
+      "title" : "Two pages side by side"
+    },
+    {
+      "id" : "work-and-personal",
+      "title" : "Work and personal apart"
+    },
+    {
+      "id" : "workspace",
+      "title" : "A workspace for a project"
+    }
+  ],
+  "titleFit" : {
+    "advances" : [
+      3.4,
+      4.4,
+      6.9,
+      8.5,
+      8.5,
+      12.9,
+      9.5,
+      4.3,
+      5.3,
+      5.3,
+      6.2,
+      8.5,
+      4.3,
+      6.2,
+      4.3,
+      4.2,
+      8.6,
+      6.4,
+      8.1,
+      8.5,
+      8.7,
+      8.4,
+      8.6,
+      7.7,
+      8.7,
+      8.6,
+      4.3,
+      4.3,
+      8.5,
+      8.5,
+      8.5,
+      7,
+      12,
+      9.2,
+      8.8,
+      9.5,
+      9.6,
+      7.9,
+      7.6,
+      9.8,
+      10,
+      3.9,
+      7.5,
+      9,
+      7.6,
+      11.6,
+      9.8,
+      10.1,
+      8.5,
+      10.1,
+      8.8,
+      8.6,
+      8.4,
+      9.7,
+      9.1,
+      12.9,
+      9.2,
+      8.9,
+      8.7,
+      5.3,
+      4.2,
+      5.3,
+      8.5,
+      7.9,
+      6.5,
+      7.5,
+      8.3,
+      7.5,
+      8.3,
+      7.6,
+      5.1,
+      8.2,
+      8,
+      3.5,
+      3.5,
+      7.5,
+      3.6,
+      11.8,
+      7.9,
+      7.9,
+      8.2,
+      8.2,
+      5.4,
+      7.1,
+      5.1,
+      7.9,
+      7.4,
+      10.6,
+      7.3,
+      7.5,
+      7.2,
+      5.3,
+      3.7,
+      5.3,
+      8.5
+    ],
+    "otherAdvance" : 20,
+    "room" : 111
+  }
+}

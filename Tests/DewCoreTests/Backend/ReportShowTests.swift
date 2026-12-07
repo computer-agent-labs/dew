@@ -11,7 +11,18 @@ final class ReportShowTests: XCTestCase {
       .deletingLastPathComponent()
   }
 
-  static var targetsFile: URL { repositoryRoot.appendingPathComponent("server/convex/lib/showTargets.json") }
+  /// The mock's copy, which a checkout without the server has too.
+  static var mockTargetsFile: URL { repositoryRoot.appendingPathComponent("scripts/mock-dew/showTargets.json") }
+
+  /// The server's copy, where this checkout has the server: its own folder, or `Private/`'s.
+  static var serverTargetsFile: URL? {
+    ["Private/server", "server"].lazy.map { repositoryRoot.appendingPathComponent($0) }
+      .first { FileManager.default.fileExists(atPath: $0.path) }?
+      .appendingPathComponent("convex/lib/showTargets.json")
+  }
+
+  /// Every copy this checkout has: the mock's, and the server's when the server is here.
+  static var targetsFiles: [URL] { [mockTargetsFile] + (serverTargetsFile.map { [$0] } ?? []) }
 
   /// The bundled guides, read from the sources (the test bundle doesn't carry the app's resources).
   static func guides() throws -> [Guide] {
@@ -46,26 +57,49 @@ final class ReportShowTests: XCTestCase {
     return data
   }
 
-  /// A control or guide renamed or added in the app changes what the server takes: the file must follow, or a reply
-  /// naming it is refused (or, the other way, offers what the app can't show). A mismatch writes the expected file under
-  /// `artifacts/` (a run on another Mac copies it back); `UPDATE_SHOW_TARGETS=1` rewrites the server's.
+  /// A control or guide renamed or added in the app changes what the server and the mock take: their files must follow,
+  /// or a reply naming it is refused (or, the other way, offers what the app can't show). A mismatch writes the expected
+  /// file under `artifacts/` (a run on another Mac copies it back); `UPDATE_SHOW_TARGETS=1` rewrites every copy.
   func testTheServersListIsThisVersionsTargets() throws {
-    try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.repositoryRoot.appendingPathComponent("server").path),
-                      "this checkout has no server/: no server list to compare")
     let expected = try Self.expectedTargets()
-    if ProcessInfo.processInfo.environment["UPDATE_SHOW_TARGETS"] == "1" {
-      try expected.write(to: Self.targetsFile)
+    // A build without Dew's private side has fewer targets (Settings › AI's rows are Dew's own), places some elsewhere,
+    // and has no server: the mock's copy, which Dew's build writes, must still name every one of this build's targets
+    // as this build does (what the mock checks: an anchor's id and name, a guide's id and title), at the same title room.
+    guard DewExtras.core != nil else {
+      let mock = try Self.rows(Data(contentsOf: Self.mockTargetsFile)), mine = try Self.rows(expected)
+      for key in ["anchors", "guides"] {
+        let theirs = Set(mock[key] ?? []), ours = Set(mine[key] ?? [])
+        XCTAssertTrue(ours.isSubset(of: theirs), "the mock's copy lacks these \(key): \(ours.subtracting(theirs).sorted())")
+      }
+      XCTAssertEqual(mock["titleFit"], mine["titleFit"], "the title room and advances")
       return
     }
-    let current = try? Data(contentsOf: Self.targetsFile)
-    if current != expected {
+    if ProcessInfo.processInfo.environment["UPDATE_SHOW_TARGETS"] == "1" {
+      for file in Self.targetsFiles { try expected.write(to: file) }
+      return
+    }
+    let stale = Self.targetsFiles.filter { (try? Data(contentsOf: $0)) != expected }
+    if !stale.isEmpty {
       let out = Self.repositoryRoot.appendingPathComponent("artifacts/showTargets.expected.json")
       try? FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
       try? expected.write(to: out)
       // Also in the failure itself, for a run whose files don't come back (another Mac's): SHOW-TARGETS <base64>.
-      XCTFail("server/convex/lib/showTargets.json is stale: run ReportShowTests with UPDATE_SHOW_TARGETS=1 (expected written to \(out.path)) "
+      let names = stale.map { $0.path.replacingOccurrences(of: Self.repositoryRoot.path + "/", with: "") }
+      XCTFail("\(names.joined(separator: " and ")) stale: run ReportShowTests with UPDATE_SHOW_TARGETS=1 (expected written to \(out.path)) "
         + "SHOW-TARGETS \(expected.base64EncodedString())")
     }
+  }
+
+  /// A targets file's rows as the mock reads them, as comparable text: each anchor's id and name, each guide's id and
+  /// title, and the title fit's JSON.
+  static func rows(_ data: Data) throws -> [String: [String]] {
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    func pairs(_ value: Any?, _ label: String) -> [String] {
+      (value as? [[String: Any]] ?? []).map { "\($0["id"] ?? "") = \($0[label] ?? "")" }
+    }
+    let fit = (object["titleFit"]).flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
+    return ["anchors": pairs(object["anchors"], "name"), "guides": pairs(object["guides"], "title"),
+            "titleFit": fit.map { [String(decoding: $0, as: UTF8.self)] } ?? []]
   }
 
   /// A title the server lets through fits its button (design rule K3: never cut): `advances` is never narrower than the buttons'

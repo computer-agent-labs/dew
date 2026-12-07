@@ -17,8 +17,8 @@
 
 import {readFileSync} from 'node:fs';
 
-// What a reply's `show` may name: the server's file, written from the app.
-const SHOW_TARGETS = JSON.parse(readFileSync(new URL('../../server/convex/lib/showTargets.json', import.meta.url), 'utf8'));
+// What a reply's `show` may name: the same list the server checks, written from the app by ReportShowTests.
+const SHOW_TARGETS = JSON.parse(readFileSync(new URL('./showTargets.json', import.meta.url), 'utf8'));
 const SHOW_ANCHORS = new Map(SHOW_TARGETS.anchors.map((a) => [a.id, a.name]));
 const SHOW_GUIDES = new Map(SHOW_TARGETS.guides.map((g) => [g.id, g.title]));
 const SHOW_LIMITS = {perMessage: 3, note: 140};
