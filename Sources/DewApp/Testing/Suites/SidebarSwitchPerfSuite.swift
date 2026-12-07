@@ -107,6 +107,62 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
           SidebarSwitchPerfSuites.log(ctx, "heights.\(to === big ? "into500+applets" : "into72private")#\(k)", m)
         }
       }
+
+      // Two workspaces of 40 unloaded pages, each with an icon of its own on disk, 4 pinned: switches with the icons in
+      // the app's icon cache, and switches right after 600 other icons were looked up (more than the cache keeps for
+      // pages not in the sidebar).
+      s.test("switch: icons cached, and after over 500 other icons", timeout: 600, requires: [.shellDriver]) { ctx in
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        // A bitmap made now: the icon store draws its PNG off the main thread, where a drawing block can't run.
+        func icon(_ hue: CGFloat) -> NSImage {
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          let color = NSColor(hue: hue, saturation: 0.7, brightness: 0.8, alpha: 1)
+          for x in 0..<32 { for y in 0..<32 { rep.setColor(color, atX: x, y: y) } }
+          let image = NSImage(size: NSSize(width: 32, height: 32))
+          image.addRepresentation(rep)
+          return image
+        }
+        @MainActor func pages(_ tag: String) -> [BrowserTab] {
+          (0..<40).map { i in
+            let tab = BrowserTab(url: URL(string: "https://\(tag)\(i).example.com/")!, title: "Made-up page \(i) of \(tag)")
+            let url = URL(string: "https://\(tag)\(i).example.com/favicon-\(UUID().uuidString.prefix(8)).png")!
+            tab.faviconURL = url
+            FaviconLoader.shared.store(icon(CGFloat(i) / 40), for: url)
+            return tab
+          }
+        }
+        let a = app.actions.createWorkspace(title: "Icons 40 A", icon: "", tabs: pages("ia"), goTo: false)
+        let b = app.actions.createWorkspace(title: "Icons 40 B", icon: "", tabs: pages("ib"), goTo: false)
+        ctx.onCleanup {
+          app.deleteWorkspace(a.id, undoable: false)
+          app.deleteWorkspace(b.id, undoable: false)
+        }
+        for ws in [a, b] {
+          app.actions.goToWorkspace(ws)
+          for tab in ws.primaryTabs.prefix(4) { app.actions.togglePin(tab, notify: false) }
+          app.actions.goToTab(ws.primaryTabs[20])
+        }
+        let icons = (a.primaryTabs + b.primaryTabs).compactMap(\.faviconURL)
+        try await ctx.waitUntil("the icons are on disk", timeout: 10) {
+          icons.allSatisfy { FaviconLoader.shared.diskCache?.load($0) != nil }
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-icons-\(UUID().uuidString)")
+        var flood = 0
+        for (mode, floods) in [("cached", false), ("flood", true), ("cached", false), ("flood", true)] {
+          for k in 0..<6 {
+            if floods {
+              for _ in 0..<600 { _ = FaviconLoader.shared.offlineEntry(for: scratch.appendingPathComponent("\(flood).png")); flood += 1 }
+              await ctx.sleep(0.8)
+            }
+            let to = k % 2 == 0 ? b : a
+            let m = await SidebarSwitchPerfSuites.measure(ctx, app, w, settle: 1.2) { app.actions.goToWorkspace(to) }
+            SidebarSwitchPerfSuites.log(ctx, "icons.\(mode)#\(k)", m)
+            if k >= 1 { SidebarSwitchPerfSuites.record(ctx, "sidebarswitch.icons.\(mode)", m) }
+          }
+        }
+      }
     }]
   }
 

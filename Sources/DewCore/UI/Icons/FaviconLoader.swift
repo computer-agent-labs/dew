@@ -3,9 +3,14 @@ import Network
 import Observation
 
 /// Shared favicon/image cache: one observable entry per URL, decoded off the main
-/// thread at ≤ 96 px (`IconDecoding`), bounded in memory (500 entries) and kept on disk
-/// (`FaviconStore`, the profile's `Favicons` folder) so icons show at launch, before their pages load and without the
-/// network. Rows prefer the engine-provided `liveState.faviconImage`, which `store` keeps too.
+/// thread at ≤ 96 px (`IconDecoding`) and kept on disk (`FaviconStore`, the profile's `Favicons` folder) so icons show
+/// at launch, before their pages load and without the network. Rows prefer the engine-provided `liveState.faviconImage`,
+/// which `store` keeps too.
+///
+/// In memory, the icons the sidebar's pages draw (`keptPages`) stay as long as their pages are there, the way a
+/// browser keeps an open tab's icon on the tab; everything else (icons the engine stored for pages since gone or whose
+/// favicon changed, archived workspaces' rows, workspace icons, Set Up's and the favorite picker's previews) shares 500
+/// entries, the one looked up longest ago going first. Lazy Search and the command bar keep their own (`image(for:)`).
 ///
 /// An entry loads from, in order: a `data:` URL's own bytes, a `file:` URL, the disk cache, the network. A network
 /// failure that may pass is tried again (`FaviconFetch.Retry`), at last whenever the network changes; `failed` is set
@@ -42,6 +47,8 @@ public final class FaviconLoader {
     /// The account data the entry was made for (`FaviconLoader.dataEpoch`): one from before `forgetAll()` writes
     /// nothing, wherever its load ends.
     @ObservationIgnored var dataEpoch = 0
+    /// When it was last looked up (`FaviconLoader.useClock`): past the limit, the one looked up longest ago goes.
+    @ObservationIgnored var used = 0
     init() {}
   }
 
@@ -62,8 +69,22 @@ public final class FaviconLoader {
   }
 
   @ObservationIgnored private var entries: [URL: Entry] = [:]
-  @ObservationIgnored private var order: [URL] = []
-  @ObservationIgnored private let limit = 500
+  /// Entries kept besides the kept pages' (`keptPages`).
+  @ObservationIgnored let limit = 500
+  /// Counts lookups (`Entry.used`).
+  @ObservationIgnored private var useClock = 0
+  /// Past this many entries, `trim` runs: `limit` plus the kept pages' entries the last one found.
+  @ObservationIgnored private var trimAt = 500
+  @ObservationIgnored private var trimQueued = false
+  /// Runs a trim on a later main-thread turn (tests run it themselves): not inside the lookup that went past the limit,
+  /// often a row's, inside its observation, which would then track every page the trim reads, and mid-frame.
+  @ObservationIgnored var scheduleTrim: (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
+    DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+  }
+  /// The pages whose rows' icons are never let go of while they're here: every workspace's pages and the favorites
+  /// (the app hands it its library's; an account switch, its next library's). Read only when the cache is past its
+  /// limit, so pages closed, moved or archived since, and favicons changed, count as they are then.
+  @ObservationIgnored public var keptPages: @MainActor () -> [BrowserTab] = { [] }
   @ObservationIgnored private let session: URLSession
   @ObservationIgnored public private(set) var diskCache: FaviconStore?
   @ObservationIgnored var retryDelays = FaviconFetch.retryDelays
@@ -102,7 +123,7 @@ public final class FaviconLoader {
     dataEpoch += 1
     for entry in entries.values { entry.retry?.cancel() }
     entries = [:]
-    order = []
+    trimAt = limit
     googleMisses = []
     diskCache = nil
     pruneTask?.cancel()
@@ -124,6 +145,9 @@ public final class FaviconLoader {
     }
   }
 
+  /// The addresses with an entry (tests).
+  var entryURLs: Set<URL> { Set(entries.keys) }
+
   /// Diagnostics (counts and sizes only): cached entries, entries with an image, and the pixels of those images'
   /// largest representations.
   public var memorySummary: (entries: Int, images: Int, pixels: Int) {
@@ -142,6 +166,7 @@ public final class FaviconLoader {
   /// `entry(for:persist:)`; `remembersMiss`: its final miss is kept on disk (`Entry.remembersMiss`).
   func entry(for url: URL, persist: Bool, remembersMiss: Bool) -> Entry {
     if let e = entries[url] {
+      touch(e)
       if remembersMiss { e.remembersMiss = true }
       if persist && !e.persist {
         e.persist = true
@@ -171,7 +196,10 @@ public final class FaviconLoader {
   /// cache's image, a `data:` URL's, a file's or the disk cache's; else it stays empty, never retried. Nothing is
   /// written. A later `entry(for:persist:)` for the same URL (a normal page's) loads it as usual.
   public func offlineEntry(for url: URL) -> Entry {
-    if let e = entries[url] { return e }
+    if let e = entries[url] {
+      touch(e)
+      return e
+    }
     let e = insert(url)
     e.offline = true
     load(url, into: e)
@@ -296,6 +324,7 @@ public final class FaviconLoader {
   public func store(_ image: NSImage, for url: URL) {
     guard FaviconStore.isStorable(url) else { return }
     let e = entries[url] ?? insert(url)
+    touch(e)
     e.generation += 1
     e.retry?.cancel()
     e.retry = nil
@@ -375,17 +404,51 @@ public final class FaviconLoader {
 
   // MARK: Loading
 
+  /// A new entry for `url`; past `trimAt`, a trim on a later turn (`scheduleTrim`): until then the cache holds a few more.
   private func insert(_ url: URL) -> Entry {
     let e = Entry()
     e.dataEpoch = dataEpoch
     entries[url] = e
-    order.append(url)
-    if order.count > limit {
-      let old = order.removeFirst()
-      entries[old]?.retry?.cancel()
-      entries[old] = nil
+    touch(e)
+    if entries.count > trimAt, !trimQueued {
+      trimQueued = true
+      scheduleTrim { [weak self] in
+        guard let self else { return }
+        trimQueued = false
+        if entries.count > trimAt { trim() }
+      }
     }
     return e
+  }
+
+  private func touch(_ e: Entry) {
+    useClock += 1
+    e.used = useClock
+  }
+
+  /// Lets go of the entries looked up longest ago, down to 90% of `limit` (so the kept pages are read once every 50 new
+  /// icons or more, not at each), never one a kept page's row looks up (`keptPages`, `rowIconURLs`).
+  private func trim() {
+    let kept = Set(keptPages().flatMap(Self.rowIconURLs(of:)))
+    let others = entries.filter { !kept.contains($0.key) }.sorted { $0.value.used < $1.value.used }
+    let stay = limit * 9 / 10
+    for (url, e) in others.dropLast(stay) {
+      e.retry?.cancel()
+      entries[url] = nil
+    }
+    trimAt = entries.count - min(others.count, stay) + limit
+  }
+
+  /// Every icon `rowIcon` may look up for `page`'s row: its favicon's, Google's service's for its site, and a
+  /// favorite's site's own `/favicon.ico`. One it never asks for isn't in the cache, so naming it costs nothing.
+  static func rowIconURLs(of page: BrowserTab) -> [URL] {
+    var urls: [URL] = []
+    if let faviconURL = page.faviconURL { urls.append(faviconURL) }
+    if let site = page.url, supportsPublicSiteFavicon(site) {
+      if let google = faviconURL(forSite: site) { urls.append(google) }
+      if page.isFavorite, let own = ownFaviconURL(forSite: site) { urls.append(own) }
+    }
+    return urls
   }
 
   func load(_ url: URL, into e: Entry) {

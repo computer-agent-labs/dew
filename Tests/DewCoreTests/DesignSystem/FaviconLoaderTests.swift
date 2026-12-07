@@ -383,6 +383,81 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 0, "an old icon too: the engine stores it again when its page loads")
   }
 
+  /// A sidebar page's icon stays in memory whatever else comes in (an unloaded pinned page's row draws it at every
+  /// visit to its workspace: let go of, the row showed the placeholder until the disk read came back); past 500
+  /// others, the one looked up longest ago goes, at the end of the turn that went past. Once its page is gone, it goes
+  /// like any other.
+  func testASidebarPagesIconStaysWhileItsPageIsThere() throws {
+    let loader = makeLoader()
+    var trims: [@MainActor @Sendable () -> Void] = []
+    loader.scheduleTrim = { trims.append($0) }
+    /// Looks up `urls` in one turn, then ends it (the trim queued in it runs).
+    func lookUp(_ urls: ArraySlice<URL>, beforeTheTurnEnds: () -> Void = {}) {
+      for url in urls { _ = loader.offlineEntry(for: url) }
+      beforeTheTurnEnds()
+      let due = trims
+      trims = []
+      for trim in due { trim() }
+    }
+    let page = BrowserTab(url: URL(string: "https://example.com/inbox"))
+    page.faviconURL = favicon
+    var pages = [page]
+    loader.keptPages = { pages }
+    loader.store(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)   // its page loaded once
+    let shown = loader.entry(for: favicon)
+    // Other icons looked up since (files that don't exist: nothing goes to the network).
+    let others = (0..<2_000).map { directory.appendingPathComponent("other-\($0).png") }
+    let recent = loader.offlineEntry(for: others[0])
+    lookUp(others[1..<400])
+    XCTAssertTrue(loader.offlineEntry(for: others[0]) === recent)   // looked up again
+    lookUp(others[400..<800])
+    XCTAssertTrue(loader.offlineEntry(for: others[0]) === recent, "800 made since, 400 since it was looked up: kept")
+    lookUp(others[800..<1_400]) {
+      XCTAssertGreaterThan(loader.memorySummary.entries, 501, "trimmed after the turn, not inside the lookup")
+    }
+    XCTAssertFalse(loader.offlineEntry(for: others[0]) === recent, "600 looked up since: let go of")
+    XCTAssertTrue(loader.entry(for: favicon) === shown, "1,400 others since: the sidebar's stays")
+    XCTAssertNotNil(shown.image)
+    XCTAssertLessThanOrEqual(loader.memorySummary.entries, 501, "500 others at most, besides it")
+
+    pages = []   // its page closed
+    lookUp(others[1_400...])
+    XCTAssertFalse(loader.offlineEntry(for: favicon) === shown, "its page gone: let go of")
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+  }
+
+  /// Every address a page's row looks up (`rowIcon`: its favicon, a favorite's site's own icon, Google's for its site,
+  /// online or not) is one `rowIconURLs` names, so the sidebar's icons are all kept (above): one it missed would be let
+  /// go of while still drawn.
+  func testTheKeptAddressesAreEveryAddressARowLooksUp() async throws {
+    let loader = makeLoader(retries: 0)
+    loader.bundledIcon = { _ in nil }
+    let library = BrowserLibrary()
+    let favorite = BrowserTab(url: URL(string: "https://mail.example.com/inbox"))
+    library.insertFavorite(favorite, in: .shared)
+    let favoriteWithIcon = BrowserTab(url: URL(string: "https://calendar.example.com/"))
+    favoriteWithIcon.faviconURL = URL(string: "https://calendar.example.com/icon.png")
+    library.insertFavorite(favoriteWithIcon, in: .shared)
+    let pageWithIcon = BrowserTab(url: URL(string: "https://news.example.com/today"))
+    pageWithIcon.faviconURL = URL(string: "https://news.example.com/favicon.png")
+    let pages = [favorite, favoriteWithIcon, pageWithIcon, BrowserTab(url: URL(string: "https://docs.example.com/a"))]
+    XCTAssertTrue(favorite.isFavorite && favoriteWithIcon.isFavorite)
+    // Each row asked again once its last lookups failed (the stub network is offline), down to the last fallback.
+    for _ in 0..<3 {
+      for page in pages {
+        for offline in [false, true] {
+          _ = loader.rowIcon(engineImage: nil, faviconURL: page.faviconURL, pageURL: page.url, isPrivate: false,
+                             preferOffline: offline, favorite: page.isFavorite)
+        }
+      }
+      let asked = loader.entryURLs.count
+      try await waitUntil("the lookups came back") { loader.loadsFinished >= asked }
+    }
+    let named = Set(pages.flatMap(FaviconLoader.rowIconURLs(of:)))
+    XCTAssertGreaterThanOrEqual(loader.entryURLs.count, 6, "the fallbacks were reached")
+    XCTAssertEqual(loader.entryURLs.subtracting(named), [], "looked up by a row, but not kept")
+  }
+
   func testPrivateRowsAskNoServer() async throws {
     // A private page's row: the engine's image (Chromium fetched it in the page's own off-the-record profile), else an
     // icon already on this Mac, else nothing (the row's fallback). Never the app's network, nor Google's service.

@@ -309,6 +309,8 @@ final class AppServices {
     }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
+    // The sidebar's icons stay in memory while their pages are here: a workspace switch draws them in its first frame.
+    FaviconLoader.shared.keptPages = { [weak library = self.library] in library.map { $0.allTabs + $0.allFavorites } ?? [] }
     runtime.onFavicon = { [weak runtime = self.runtime] tab, url, image in
       guard runtime?.isPrivate(tab) == false else { return }   // its row uses `liveState.faviconImage`; nothing kept
       FaviconLoader.shared.store(image, for: url)

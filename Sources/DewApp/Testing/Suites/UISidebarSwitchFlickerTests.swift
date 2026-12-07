@@ -161,6 +161,71 @@ extension UISuites {
       }
     }
 
+    // Pinned pages not loaded (after a relaunch, or released for memory) draw the icon the app keeps for them, not the
+    // engine's. After a long session the app has looked up many more icons than it keeps in memory: a switch still
+    // draws each pinned page's icon from its first changed frame, not the grey placeholder first while it's read again.
+    s.test("sidebar: switching workspaces draws the icons of pinned pages not loaded from the first changed frame, after many icons since",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the switch can't be recorded") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let scheme = app.colorScheme
+      app.colorScheme = .light
+      ctx.onCleanup { app.colorScheme = scheme }
+      let film = SwitchFilm(ctx, w, app)
+
+      // Each page its own icon (the fixture's `/tab?n=` colours it by n). A and B pin their first three pages; the page
+      // in front of each is further down, so the pinned pages stay unloaded.
+      @MainActor func urls(_ base: Int, _ count: Int) throws -> [URL] { try (0..<count).map { try ctx.fixture("/tab", ["n": "\(base + $0)"]) } }
+      let a = try await ctx.workspace(d, "Icons A", tree: (1...6).map { ("ia\($0)", []) }, urls: try urls(9100, 6))
+      let b = try await ctx.workspace(d, "Icons B", tree: (1...6).map { ("ib\($0)", []) }, urls: try urls(9200, 6))
+      @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
+      @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      let (wa, wb) = (try ws(a), try ws(b))
+      @MainActor func go(_ to: Workspace) async { app.actions.goToWorkspace(to) }
+      var pinned: [BrowserTab] = []
+      for (t, workspace) in [(a, wa), (b, wb)] {
+        await go(workspace)
+        for i in 0..<3 {
+          let tab = try page(t, i)
+          app.actions.goToTab(tab)
+          try await ctx.waitUntil("page \(i) of \(workspace.title ?? "") has its icon", timeout: 10) {
+            tab.faviconURL != nil && FaviconLoader.shared.entry(for: tab.faviconURL!, persist: true).image != nil
+          }
+          app.actions.togglePin(tab, notify: false)
+          pinned.append(tab)
+        }
+        app.actions.goToTab(try page(t, 4))
+        await ctx.sleep(0.3)
+      }
+      // Unloaded, as after a relaunch: their rows draw the icon kept for their icon's address.
+      for tab in pinned {
+        app.runtime.unload(tab)
+        tab.liveState.faviconImage = nil
+      }
+      for t in [wa, wb, wa] { await go(t); await ctx.sleep(0.4) }
+      try await ctx.waitUntil("the pinned pages aren't loaded", timeout: 5) { pinned.allSatisfy { !$0.liveState.hasBrowser } }
+      try await ctx.waitUntil("the pinned pages' icons are on disk", timeout: 5) {
+        pinned.allSatisfy { FaviconLoader.shared.diskCache?.load($0.faviconURL!) != nil }
+      }
+
+      // A long session's icons since (other pages' icons, previews): more than the app keeps in memory. Files
+      // that don't exist: nothing is fetched, each lookup ends at once.
+      let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-icons-\(UUID().uuidString)")
+      for i in 0..<600 { _ = FaviconLoader.shared.offlineEntry(for: scratch.appendingPathComponent("\(i).png")) }
+      await ctx.sleep(0.4)
+
+      var results: [SwitchFilm.Result] = []
+      results.append(try await film.record("icons-A-to-B", to: wb) { await go(wb) })
+      results.append(try await film.record("icons-B-to-A", to: wa) { await go(wa) })
+      ctx.attachJSON(results.map(\.json), name: "switch-icons.json", allowedWhenPrivate: true)
+      for r in results {
+        ctx.log("\(r.name): \(r.frames) frames, \(r.changes.count) changed at \(r.changes.map { String(format: "%.0f", $0 * 1000) }.joined(separator: ", ")) ms; " +
+                "\(r.between.count) between the first and the last: \(r.between.map(\.describe).joined(separator: " | "))")
+      }
+    }
+
     // A swipe's preview of a workspace with a Side section, where a page was pinned after the preview was built: its
     // rows are built again (the pinned page above Main's line), not left with the page under New Main Page until the
     // hand-off moves it up. Pinning Main's first page, then the page right under it: neither moves a page in the
