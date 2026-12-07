@@ -755,8 +755,8 @@ final class PasswordsLock: NSView {
   private let symbolSize: CGFloat
   /// Unlock: the sheet, where Touch ID can't answer in the lock.
   private var button: PromptCard.ActionButton?
-  /// Use password: the sheet, under the Touch ID glyph.
-  private var passwordButton: PromptCard.ActionButton?
+  /// Use password: the sheet, a text button under the Touch ID glyph (12 pt, quiet ink).
+  private let passwordLink = ModalTextButton(title: "Use password", symbol: nil, spacing: 0, font: DewType.font(12))
   /// The theme's colours, read by `paletteObservation`, not in `layout()`.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -773,7 +773,9 @@ final class PasswordsLock: NSView {
   var promptsOnFirstShow = false
   var authenticating = false {
     didSet {
-      for b in [button, passwordButton] { b?.alphaValue = authenticating ? 0.5 : 1; b?.isEnabled = !authenticating }
+      button?.alphaValue = authenticating ? 0.5 : 1
+      button?.isEnabled = !authenticating
+      passwordLink.alphaValue = authenticating ? 0.5 : 1
       guard authenticating != oldValue else { return }
       if authenticating { stopTouchID() } else { armTouchID() }
     }
@@ -792,14 +794,19 @@ final class PasswordsLock: NSView {
   private var restartsLeft = 1
   private let observers = LockObservers()
 
+  /// The sentence under the title: Touch ID's only while the lock offers it.
+  static let touchIDText = "Unlock with Touch ID or your Mac password."
+  static let passwordText = "Unlock with your Mac password."
+  /// The sentence the lock shows now.
+  var sentence: String { text.stringValue }
+
   /// The cards' lock says "Cards are locked" with a card (26 pt).
-  init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked",
-       text: String = "Unlock with Touch ID or your Mac password.") {
+  init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked") {
     self.app = app
     self.symbol = symbol
     self.symbolSize = symbolSize
     self.title = Label(labelWithString: title)
-    self.text = WrapLabel(wrappingLabelWithString: text)
+    self.text = WrapLabel(wrappingLabelWithString: Self.passwordText)
     colors = PaletteColors(app.palette)
     let resting = NSImageView()
     resting.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
@@ -822,12 +829,10 @@ final class PasswordsLock: NSView {
                                                                          shortcutEnabled: false) { [weak self] in self?.askWithSheet() })
     addSubview(b)
     button = b
-    let p = PromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Use password", role: .cancelAction,
-                                                                         testID: "passwords.lock.usePassword", shortcutEnabled: false) { [weak self] in
-      self?.askWithSheet()
-    })
-    addSubview(p)
-    passwordButton = p
+    passwordLink.action = { [weak self] in self?.askWithSheet() }
+    passwordLink.setAccessibilityIdentifier("passwords.lock.usePassword")
+    ViewAnchors.tag(passwordLink, "passwords.lock.usePassword")
+    addSubview(passwordLink)
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.needsLayout = true
@@ -960,7 +965,9 @@ final class PasswordsLock: NSView {
       shownGlyph = glyph
     }
     button?.isHidden = usesTouchID
-    passwordButton?.isHidden = !usesTouchID
+    passwordLink.isHidden = !usesTouchID
+    let sentence = usesTouchID ? Self.touchIDText : Self.passwordText
+    if text.stringValue != sentence { text.stringValue = sentence }
     needsLayout = true
   }
 
@@ -987,12 +994,13 @@ final class PasswordsLock: NSView {
     text.textColor = .secondaryLabelColor
     let ts = title.intrinsicContentSize
     let xs = text.sizeThatFits(NSSize(width: bounds.width - 40, height: .greatestFiniteMagnitude))
-    let bl = Label(labelWithString: usesTouchID ? "Use password" : "Unlock")
+    let bl = Label(labelWithString: "Unlock")
     DewType.track(bl, 13, weight: .semibold)
     let bw = bl.intrinsicContentSize.width - 4 + 30
     let buttonBox: CGFloat = 55
-    // Touch ID: the glyph in the button's box, Use password 12 pt under it.
-    let wayIn = usesTouchID ? buttonBox + 12 + PromptCard.ActionButton.height : buttonBox
+    // Touch ID: the glyph in the button's box, Use password 8 pt under it.
+    let link = passwordLink.fittingSize
+    let wayIn = usesTouchID ? buttonBox + 8 + link.height : buttonBox
     let total = 48 + 25 + ts.height + 7 + xs.height + 25 + wayIn
     var y = (bounds.height - total) / 2
     key.frame = CGRect(x: (bounds.width - 48) / 2, y: y, width: 48, height: 48)
@@ -1005,7 +1013,7 @@ final class PasswordsLock: NSView {
       let s = TouchIDGlyph.size
       glyph.frame = CGRect(x: (bounds.width - s) / 2, y: y + (buttonBox - s) / 2, width: s, height: s)
       (glyph as? TouchIDGlyph)?.tint = colors.accent
-      passwordButton?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + buttonBox + 12, width: bw, height: PromptCard.ActionButton.height)
+      passwordLink.frame = CGRect(x: (bounds.width - link.width) / 2, y: y + buttonBox + 8, width: link.width, height: link.height)
     } else {
       button?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + (buttonBox - PromptCard.ActionButton.height) / 2, width: bw,
                              height: PromptCard.ActionButton.height)

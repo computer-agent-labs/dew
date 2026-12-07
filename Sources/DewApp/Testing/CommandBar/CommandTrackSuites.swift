@@ -1572,6 +1572,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
           passwords.controller.storeDidChange()
         }
         @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+        /// The sentence of the lock on screen (Passwords' or Cards').
+        @MainActor func lockSentence() -> String? {
+          func find(_ v: NSView) -> PasswordsLock? {
+            if let lock = v as? PasswordsLock, !lock.isHiddenOrHasHiddenAncestor { return lock }
+            for s in v.subviews { if let f = find(s) { return f } }
+            return nil
+          }
+          return w.contentView.flatMap(find)?.sentence
+        }
 
         try await ctx.step("opened locked: the Touch ID glyph waits in the lock, with Use password; no sheet") {
           system.env.autofillSection = .passwords
@@ -1581,6 +1590,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("a Touch ID wait", timeout: 5) { touchID.current?.isWaiting == true }
           _ = try await ctx.visibleControl("passwords.lock.usePassword", in: w, "Use password")
           ctx.expect(!shown("passwords.lock.unlock"), "no Unlock beside the glyph")
+          ctx.expectEqual(lockSentence(), PasswordsLock.touchIDText, "the sentence offers Touch ID")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
           ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
           await ctx.sleep(0.8)
@@ -1620,6 +1630,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           touchID.touch(recognised: false)
           _ = try await ctx.visibleControl("passwords.lock.unlock", in: w, "Unlock", timeout: 5)
           ctx.expect(!shown("passwords.lock.touchID") && !shown("passwords.lock.usePassword"), "no glyph after Touch ID gave up")
+          ctx.expectEqual(lockSentence(), PasswordsLock.passwordText, "the sentence offers only the Mac's password")
           ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet until Unlock", "\(touchID.sheetReasons)")
           // Dew back in front doesn't bring the glyph back while the lock shows: Touch ID gave up.
