@@ -2790,8 +2790,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
       // A main page's row with a side page attached: its right half is the side page's (`TabRow.pairedSide`).
       let paired = tab.workspace.map { !$0.isAgents && $0.attachedSide(of: tab) != nil } ?? false
-      // The row's drawn depth: a hub chat's card draws the chat's own sub-pages at its one depth, shifted by the card
-      // (`AgentHub.drawsAsSubTab`, `CardEdges.shift`).
+      // The row's drawn depth: a hub chat's card draws the chat's own sub-pages at its one depth
+      // (`AgentHub.drawsAsSubTab`), the card's shift included.
       let isSub = AgentHub.drawsAsSubTab(tab, card: listRow.card)
       let folderIndent = listRow.isInFolder ? FolderMetrics.indent + (listRow.card?.shift ?? 0) : 0
       let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: isSub,

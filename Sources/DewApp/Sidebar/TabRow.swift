@@ -128,9 +128,6 @@ final class TabRow: NSView {
   private var fillMovedSinceLayout = false
   // MARK: The icon slot's other faces and the collapsed count (each made the first time it shows)
   private var caretButton: TabActionButton?
-  /// A hub chat's chevron before its icon, made the first time it shows.
-  private var hubChevron: TabActionButton?
-  private var chevronOpen: Bool?
   private var backButton: TabActionButton?
   private var selectButton: TabActionButton?
   private let slotGlyph = StillLayer()
@@ -484,29 +481,20 @@ final class TabRow: NSView {
     return button
   }
 
-  /// The slot's caret (a page with sub-pages), made the first time it shows.
+  /// The slot's caret (a page with sub-pages, or a hub chat with pages), made the first time it shows. On a hub chat it
+  /// folds or unfolds the thread's pages (`toggleHubChatPages`), else the page's sub-pages.
   private func makeCaret() -> TabActionButton {
     if let caretButton { return caretButton }
     let button = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
     caretButton = button
     button.isHidden = true
-    button.action = { [weak self] in if let self { self.app.actions.toggleCollapse(self.tab) } }
-    insertControl(button)
-    wrapPageButtonHover(button)
-    return button
-  }
-
-  /// A hub chat's chevron: the caret's glyph at `AgentHub.chevronPointSize`; it folds or unfolds
-  /// the thread's pages (`toggleHubChatPages`). Made the first time it shows.
-  private func makeHubChevron() -> TabActionButton {
-    if let hubChevron { return hubChevron }
-    let button = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
-    button.pointSize = AgentHub.chevronPointSize
-    hubChevron = button
-    button.isHidden = true
     button.action = { [weak self] in
-      guard let self, let row = self.shown.hubChat, let thread = self.app.library.agentThread(row.threadID) else { return }
-      self.app.actions.toggleHubChatPages(thread)
+      guard let self else { return }
+      if let row = self.shown.hubChat {
+        if let thread = self.app.library.agentThread(row.threadID) { self.app.actions.toggleHubChatPages(thread) }
+      } else {
+        self.app.actions.toggleCollapse(self.tab)
+      }
     }
     insertControl(button)
     wrapPageButtonHover(button)
@@ -629,7 +617,7 @@ final class TabRow: NSView {
   /// the ones before it in that order, below the ones after it (and below the rename field and the slot's ←, made after
   /// them all), so drawing, hit testing and the accessibility order are as they were.
   private func insertControl(_ view: NSView) {
-    let order: [NSView?] = [hubChevron, favicon, title, moreButton, pinButton, doneButton, audioButton, miniButton, keepButton, caretButton, backButton,
+    let order: [NSView?] = [favicon, title, moreButton, pinButton, doneButton, audioButton, miniButton, keepButton, caretButton, backButton,
                             selectButton, gripProbe, count, save, nudge]
     guard let index = order.firstIndex(where: { $0 === view }) else { addSubview(view); return }
     let after = order[(index + 1)...].compactMap { $0 }.first { $0.superview === self }
@@ -649,7 +637,7 @@ final class TabRow: NSView {
   }
   var controlsForTesting: ControlsForTesting {
     let named: [(String, NSView?)] = [("more", moreButton), ("lock", pinButton), ("done", doneButton), ("audio", audioButton),
-                                      ("mini", miniButton), ("keep", keepButton), ("caret", caretButton), ("chevron", hubChevron), ("back", backButton), ("select", selectButton),
+                                      ("mini", miniButton), ("keep", keepButton), ("caret", caretButton), ("back", backButton), ("select", selectButton),
                                       ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge),
                                       ("backAfter", backAfter)]
     var views: [String: ObjectIdentifier] = [:]
@@ -1182,7 +1170,6 @@ final class TabRow: NSView {
     lastFillShows = nil
     lastPill = nil
     caretOpen = nil
-    chevronOpen = nil
     titleBrightness = nil
     forgetTitleHighlight()
     backAfterShown = nil
@@ -1945,7 +1932,6 @@ final class TabRow: NSView {
     lastFillShows = nil
     fillMovedSinceLayout = false
     caretOpen = nil
-    chevronOpen = nil
     titleBrightness = nil
     forgetTitleHighlight()
     backAfterShown = nil
@@ -2093,12 +2079,9 @@ final class TabRow: NSView {
     }
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
     layoutAttachOutline(pillRect: pillRect, appearance: appearance)
-    // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it. A hub chat's comes after its chevron's slot
-    // (`AgentHub.chevronShift` further in), so every chat's icon sits in one column, pages or not.
-    let chevronShift = shown.hubChat == nil ? 0 : AgentHub.chevronShift
-    let slot = CGRect(x: pillRect.minX + Metrics.tabPadding + chevronShift, y: pillRect.minY, width: RowSize.iconSlot,
+    // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
+    let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: RowSize.iconSlot,
                       height: pillRect.height)
-    layoutHubChevron(pillRect: pillRect, dragged: dragged)
     // On whole pixels, a half going down (12.5 pt goes to 13; unrounded, Core Animation drew it a pixel higher).
     let faviconSide = RowSize.favicon
     if favicon.size != faviconSide { favicon.size = faviconSide }
@@ -2627,7 +2610,7 @@ final class TabRow: NSView {
     var next: NSView? = hit
     while let candidate = next, candidate !== self {
       if candidate === moreButton || candidate === pinButton || candidate === doneButton || candidate === audioButton
-        || candidate === miniButton || candidate === keepButton || candidate === caretButton || candidate === hubChevron || candidate === backButton
+        || candidate === miniButton || candidate === keepButton || candidate === caretButton || candidate === backButton
         || candidate === selectButton
         || candidate === backAfter || candidate === save || candidate === renameField
         || pairHalf?.ownsPointer(candidate) == true {
@@ -2701,15 +2684,15 @@ final class TabRow: NSView {
     let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
     let shown = self.shown
     let selectMode = shown.selectMode
-    let visibleChildren = shown.visibleChildren > 0
+    // A hub chat's caret is its thread's: shown while it has pages on its card.
+    let visibleChildren = shown.hubChat.map { $0.pages > 0 } ?? (shown.visibleChildren > 0)
     let renaming = shown.renaming
     // Held on for a folder: the icon turns into a folder's, as the slot's other faces do; in select
     // mode too (several pages dragged), over the row's box.
     let folder = !renaming && shown.attachTarget
-    // A hub chat: the agent's icon always, its chevron before it (`layoutHubChevron`), never the sub-page caret.
     // Only while hovered (or on a blank page, which has no favicon of its own): at rest the favicon shows, and hidden
-    // sub-pages say how many after the title.
-    let showsCaret = !folder && shown.hubChat == nil && (hovered || shown.blankPage) && visibleChildren
+    // sub-pages say how many after the title. A hub chat the same: its caret over the agent's icon while hovered.
+    let showsCaret = !folder && (hovered || shown.blankPage) && visibleChildren
     let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToPinned
     let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && shown.gripHovered
     let emoji = !renaming && !selectMode && !folder && !showsCaret && !showsBack && !grip ? shown.emoji : nil
@@ -2743,12 +2726,19 @@ final class TabRow: NSView {
     }
     if caretShows, let caretButton {
       // `arrowtriangle.right.fill` at half its width, turned down while the sub-pages show (interactive spring).
-      let open = !shown.collapsed
+      let open = shown.hubChat.map { !$0.folded } ?? !shown.collapsed
       let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
       let animation = caretOpen != nil && caretOpen != open ? AnimationPolicy.app(.interactiveSpring()) : nil
       caretOpen = open
       LayerMotion.replace(caretButton.glyphLayer, "transform", to: NSValue(caTransform3D: t), animation: animation)
-      caretButton.setAccessibilityLabel(shown.collapsed ? "Show sub-pages" : "Hide sub-pages")
+      if let row = shown.hubChat {
+        caretButton.setAccessibilityLabel(open ? "Hide pages" : "Show pages")
+        ViewAnchors.tag(caretButton, "tabRow.chatCaret.\(row.threadID.uuidString)")
+      } else {
+        caretButton.setAccessibilityLabel(open ? "Hide sub-pages" : "Show sub-pages")
+        // A row shown for a hub chat before: its chat's tag goes (the caret has no other).
+        ViewAnchors.untag(caretButton)
+      }
     }
     // The grip's two ⋯ turned upright at 40 %, or the report's emoji (13 pt).
     let scale = window?.backingScaleFactor ?? 2
@@ -2789,26 +2779,6 @@ final class TabRow: NSView {
     if showsBack { return .back }
     if grip { return .grip }
     return emoji != nil ? .emoji : .favicon
-  }
-
-  /// A hub chat's chevron (before the icon's slot): `AgentHub.chevronInset` into the pill,
-  /// `chevronWidth` wide, the pill's height less its padding; shown while the chat has pages (its slot stays empty
-  /// without), turned down while they show (interactive spring), as the caret.
-  private func layoutHubChevron(pillRect: CGRect, dragged: Bool) {
-    let row = shown.hubChat
-    let shows = !dragged && (row?.pages ?? 0) > 0
-    guard shows, let row else { hubChevron?.isHidden = true; return }
-    let button = makeHubChevron()
-    button.isHidden = false
-    button.frame = CGRect(x: pillRect.minX + AgentHub.chevronInset, y: pillRect.minY + Metrics.tabPadding,
-                          width: AgentHub.chevronWidth, height: pillRect.height - 2 * Metrics.tabPadding)
-    let open = !row.folded
-    let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
-    let animation = chevronOpen != nil && chevronOpen != open ? AnimationPolicy.app(.interactiveSpring()) : nil
-    chevronOpen = open
-    LayerMotion.replace(button.glyphLayer, "transform", to: NSValue(caTransform3D: t), animation: animation)
-    button.setAccessibilityLabel(open ? "Hide pages" : "Show pages")
-    ViewAnchors.tag(button, "tabRow.chatCaret.\(row.threadID.uuidString)")
   }
 
   // MARK: The slot's flip (`simplePivotY`)

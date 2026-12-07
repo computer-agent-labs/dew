@@ -42,7 +42,7 @@ extension SidebarRowsBuilder {
       let card = folded ? pages.filter { $0 === workspace.primaryTab || $0 === workspace.secondaryTab } : pages
       for (i, page) in card.enumerated() {
         rows.append(.init(kind: .tab(page, section: page.displayInSideView ? .side : .main),
-                          card: .init(top: i == 0, bottom: i == card.count - 1, tinted: !folded, shift: AgentHub.cardShift)))
+                          card: .init(top: i == 0, bottom: i == card.count - 1, tinted: !folded)))
       }
     }
     let loose = projected(hub.loose, .main, drag: drag)
@@ -145,19 +145,6 @@ public enum AgentHub {
     public var folded: Bool
   }
 
-  /// A hub chat's chevron, next to the icon to show expand or collapse: always shown before the agent's icon on a chat
-  /// with pages, its slot kept empty on one without, so every
-  /// chat's icon sits in one column. The slot starts `chevronInset` into the pill and is `chevronWidth` wide; the icon's
-  /// 25 pt slot follows it at once, `chevronShift` further in than a page's. The glyph is the sub-page caret's
-  /// (`arrowtriangle.right.fill` at half its width, bold) at `chevronPointSize`, quieter beside the icon.
-  public static let chevronInset: CGFloat = 3
-  public static let chevronWidth: CGFloat = 13
-  public static let chevronPointSize: CGFloat = 11
-  public static var chevronShift: CGFloat { chevronInset + chevronWidth - Metrics.tabPadding }
-  /// A chat's pages card sits this much further in than a folder's (a sub-page's indent): its pages' icons line up under
-  /// the chat's name, the icon slot and the chevron's shift past a page's icon.
-  public static var cardShift: CGFloat { Metrics.leftIconWidth + chevronShift - Metrics.subTabIndent }
-
   /// A page on a hub chat's card is drawn at the card's one depth: the chat's own sub-pages too, as the chat is the row
   /// above the card, not a page on it.
   public static func drawsAsSubTab(_ tab: BrowserTab, card: SidebarRow.CardEdges?) -> Bool {
@@ -167,7 +154,7 @@ public enum AgentHub {
     return !(card != nil && tab.workspace?.isAgents == true && tab.parent?.dewPage == .agentThread)
   }
 
-  /// `tab` is a thread's chat in the hub: what its row draws beyond a page row's (its chevron, "· N pages" while folded).
+  /// `tab` is a thread's chat in the hub: what its row draws beyond a page row's (its caret folds its card, "· N pages" while folded).
   public static func chatRow(_ tab: BrowserTab) -> ChatRow? {
     guard tab.dewPage == .agentThread, let workspace = tab.workspace, workspace.isAgents, let library = workspace.library,
           let thread = library.agentThread(tab: tab.id) else { return nil }
