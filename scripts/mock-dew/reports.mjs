@@ -15,9 +15,16 @@ import {readFileSync} from 'node:fs';
 
 // What a reply's `show` may name: the server's file, written from the app.
 const SHOW_TARGETS = JSON.parse(readFileSync(new URL('../../server/convex/lib/showTargets.json', import.meta.url), 'utf8'));
-const SHOW_ANCHORS = new Set(SHOW_TARGETS.anchors.map((a) => a.id));
-const SHOW_GUIDES = new Set(SHOW_TARGETS.guides.map((g) => g.id));
-const SHOW_LIMITS = {perMessage: 3, label: 30, note: 140};
+const SHOW_ANCHORS = new Map(SHOW_TARGETS.anchors.map((a) => [a.id, a.name]));
+const SHOW_GUIDES = new Map(SHOW_TARGETS.guides.map((g) => [g.id, g.title]));
+const SHOW_LIMITS = {perMessage: 3, label: 40, note: 140};
+// A button's title in points, as the server's `titleWidth` measures it (the app's advances).
+const titleWidth = (title) => {
+  const {advances, otherAdvance} = SHOW_TARGETS.titleFit;
+  let sum = 0;
+  for (const c of title) { const i = c.codePointAt(0) - 32; sum += i >= 0 && i < advances.length ? advances[i] : otherAdvance; }
+  return Math.round(sum * 10) / 10;
+};
 
 // A reply's buttons, as the server's `checkShow` (lib/showTargets.ts): an error's words, or the buttons.
 function checkShow(items, unchecked) {
@@ -41,6 +48,15 @@ function checkShow(items, unchecked) {
     const label = words(item.label, 'label', SHOW_LIMITS.label), note = words(item.note, 'note', SHOW_LIMITS.note);
     const refused = label.error || note.error;
     if (refused) return {error: refused};
+    // Its title fits at three buttons side by side, as the server checks (`unchecked`: as a newer server sends it).
+    const name = anchor !== undefined ? SHOW_ANCHORS.get(anchor) : SHOW_GUIDES.get(guide);
+    const title = label.value ?? (items.length > 1 ? name : 'Show me');
+    const room = SHOW_TARGETS.titleFit.room;
+    if (!unchecked && title !== undefined && titleWidth(title) > room) {
+      return {error: label.value !== undefined
+        ? `A button's \`label\` "${label.value}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 17 letters). Shorten it.`
+        : `With more than one button, each says its name, and "${name}" is ${titleWidth(title)} pt wide: a title fits in ${room} pt (about 17 letters). Give it a shorter \`label\`.`};
+    }
     out.push({...(anchor !== undefined ? {anchor} : {guide}), ...(label.value ? {label: label.value} : {}), ...(note.value ? {note: note.value} : {})});
   }
   return {show: out};

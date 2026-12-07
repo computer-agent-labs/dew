@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -22,18 +23,22 @@ final class ReportShowTests: XCTestCase {
 
   /// The file the server and the mock check `show` against, as this version writes it.
   static func expectedTargets() throws -> Data {
-    struct Anchor: Encodable { let id, description, place: String }
+    struct Anchor: Encodable { let id, name, description, place: String }
     struct GuideRow: Encodable { let id, title: String }
+    /// How wide a button's title may be (`ReportShow.titleRoom`), measured by `advances` from space (32) on.
+    struct TitleFit: Encodable { let room: Double; let advances: [Double]; let otherAdvance: Double }
     struct File: Encodable {
       let about: String
       let anchors: [Anchor]
       let guides: [GuideRow]
+      let titleFit: TitleFit
     }
     let file = File(
       about: "What a Dew team reply's Show me may name. Written from the app's UIAnchors and Settings' rows by "
         + "Tests/DewCoreTests/Backend/ReportShowTests.swift: run it with UPDATE_SHOW_TARGETS=1 to rewrite it. Don't edit by hand.",
-      anchors: ReportShow.targets.map { Anchor(id: $0.id, description: $0.description, place: $0.place) },
-      guides: try guides().map { GuideRow(id: $0.id, title: $0.title) })
+      anchors: ReportShow.targets.map { Anchor(id: $0.id, name: $0.name, description: $0.description, place: $0.place) },
+      guides: try guides().map { GuideRow(id: $0.id, title: $0.title) },
+      titleFit: TitleFit(room: ReportShow.titleRoom, advances: ReportShow.advances, otherAdvance: ReportShow.otherAdvance))
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     var data = try encoder.encode(file)
@@ -59,6 +64,28 @@ final class ReportShowTests: XCTestCase {
       XCTFail("server/convex/lib/showTargets.json is stale: run ReportShowTests with UPDATE_SHOW_TARGETS=1 (expected written to \(out.path)) "
         + "SHOW-TARGETS \(expected.base64EncodedString())")
     }
+  }
+
+  /// A title the server lets through fits its button (design rule K3: never cut): `advances` is never narrower than the buttons'
+  /// font, character by character, and a title's sum is never narrower than the text. A macOS whose font is wider
+  /// fails here, and the table (and the server's file) follow it.
+  func testATitleThatFitsByTheTableFitsOnScreen() {
+    let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    func width(_ s: String) -> Double { Double((s as NSString).size(withAttributes: [.font: font]).width) }
+    XCTAssertEqual(ReportShow.advances.count, 95)
+    for (i, advance) in ReportShow.advances.enumerated() {
+      let c = String(UnicodeScalar(UInt8(i + 32)))
+      XCTAssertLessThanOrEqual(width(c), advance + 0.05, "\(c) is wider than its advance")
+    }
+    XCTAssertEqual(ReportShow.otherAdvance, ReportShow.advances.max())
+    for title in ["Show me", "Link address", "New workspace", "Pinned pages first", "AVAWATToYo", "Let's try it"] {
+      XCTAssertLessThanOrEqual(width(title), ReportShow.titleWidth(title) + 0.05, title)
+    }
+    // About 17 letters of ordinary words fit; 9 of the widest do.
+    XCTAssertLessThanOrEqual(ReportShow.titleWidth("Pinned pages"), ReportShow.titleRoom)
+    XCTAssertLessThanOrEqual(ReportShow.titleWidth("Hover addresses"), ReportShow.titleRoom)
+    XCTAssertGreaterThan(ReportShow.titleWidth("Workspace settings"), ReportShow.titleRoom)
+    XCTAssertGreaterThan(ReportShow.titleWidth(String(repeating: "m", count: 10)), ReportShow.titleRoom)
   }
 
   /// Every target can be found where it's said to be: an anchor guides know, opened by a command that only shows.

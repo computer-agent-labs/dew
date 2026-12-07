@@ -72,10 +72,37 @@ public struct ReportShowList: Codable, Equatable, Sendable {
 }
 
 public enum ReportShow {
-  /// At most this many a message; a label and a note at most this long (the server's `SHOW_LIMITS`).
+  /// At most this many a message; a note at most this long (the server's `SHOW_LIMITS`).
   public static let perMessage = 3
-  public static let labelLimit = 30
   public static let noteLimit = Guide.noteLimit
+
+  // A button's title fits it (design rule K3: a reply's buttons side by side at one width, never wrapped or cut). The
+  // narrowest a button gets is a third of the thread (510 pt, `WideDialog`'s content, less two 8 pt gaps: 164 pt); less
+  // its padding (15 each side) and its scope symbol (17 pt and 5 after it), 116 pt is left for the title, 115 here for
+  // a point of slack. The server and the mock refuse a title wider than that, measured by `advances`.
+
+  /// The widest a title may be, in points.
+  public static let titleRoom: Double = 115
+  /// What each character from space (32) to ~ (126) takes in the buttons' font (13 pt semibold, the system font),
+  /// rounded up to a tenth; any other character takes `otherAdvance`, the widest of them. Summing them comes out at or
+  /// over what the text takes (kerning only narrows it), so a title that fits by them fits on screen.
+  public static let advances: [Double] = [
+    3.4, 4.4, 6.9, 8.5, 8.5, 12.9, 9.5, 4.3, 5.3, 5.3, 6.2, 8.5, 4.3, 6.2, 4.3, 4.2,
+    8.6, 6.4, 8.1, 8.5, 8.7, 8.4, 8.6, 7.7, 8.7, 8.6, 4.3, 4.3, 8.5, 8.5, 8.5, 7.0,
+    12.0, 9.2, 8.8, 9.5, 9.6, 7.9, 7.6, 9.8, 10.0, 3.9, 7.5, 9.0, 7.6, 11.6, 9.8, 10.1,
+    8.5, 10.1, 8.8, 8.6, 8.4, 9.7, 9.1, 12.9, 9.2, 8.9, 8.7, 5.3, 4.2, 5.3, 8.5, 7.9,
+    6.5, 7.5, 8.3, 7.5, 8.3, 7.6, 5.1, 8.2, 8.0, 3.5, 3.5, 7.5, 3.6, 11.8, 7.9, 7.9,
+    8.2, 8.2, 5.4, 7.1, 5.1, 7.9, 7.4, 10.6, 7.3, 7.5, 7.2, 5.3, 3.7, 5.3, 8.5
+  ]
+  public static let otherAdvance: Double = 12.9
+
+  /// `title`'s width by `advances`.
+  public static func titleWidth(_ title: String) -> Double {
+    title.unicodeScalars.reduce(0) { sum, c in
+      let i = Int(c.value) - 32
+      return sum + (advances.indices.contains(i) ? advances[i] : otherAdvance)
+    }
+  }
   /// The card's name: the Dew team, as the thread names them.
   public static let byline = "Dew team"
 
@@ -92,6 +119,8 @@ public enum ReportShow {
   /// A control the team may point at: its id, what it is, where it is, and what holds it.
   public struct Target: Equatable, Sendable {
     public let id: String
+    /// What a button says for it when a message has several and the team gave no label (`buttonTitle`).
+    public let name: String
     public let description: String
     public let place: String
     public let opener: Opener
@@ -136,14 +165,19 @@ public enum ReportShow {
       let where_ = entry.anchor.hasPrefix("preferences.category.")
         ? "Settings' list of sections"
         : "Settings › \(entry.tab.name)\(entry.group.map { " › \($0)" } ?? "")"
-      add(Target(id: entry.anchor, description: description, place: where_, opener: .settings(entry.tab)))
+      // Its own label (a section's name, a row's title): the catalogue names a section or a row with no switch of its
+      // own only by what kind it is.
+      add(Target(id: entry.anchor, name: entry.label, description: description, place: where_,
+                 opener: .settings(entry.tab)))
     }
     for entry in UIAnchors.shellAnchors where !entry.isPattern && !leftOut.contains(entry.id) {
       let opener = shellOpener(entry.id)
       if entry.id.hasPrefix("preferences."), opener == nil { continue }
-      add(Target(id: entry.id, description: entry.description, place: shellPlace(entry.id), opener: opener ?? .onScreen))
+      add(Target(id: entry.id, name: UIAnchors.name(entry.id) ?? entry.id, description: entry.description, place: shellPlace(entry.id),
+                 opener: opener ?? .onScreen))
     }
-    add(Target(id: "tabRow.row.{front}", description: "The row of the page in front, in the sidebar.", place: "in the sidebar", opener: .onScreen))
+    add(Target(id: "tabRow.row.{front}", name: "The page's row", description: "The row of the page in front, in the sidebar.",
+               place: "in the sidebar", opener: .onScreen))
     return out
   }
 
@@ -151,15 +185,15 @@ public enum ReportShow {
   @MainActor
   public static func target(_ id: String) -> Target? { targets.first { $0.id == id } }
 
-  /// The words on a button: the team's label, else "Show me" alone, or with the control's (or guide's) name when a
-  /// message has several.
+  /// The words on a button: the team's label, else "Show me" when it's the message's only one, or the control's (or
+  /// guide's) name when it has several. The server takes only those that fit (`titleRoom`).
   @MainActor
   public static func buttonTitle(_ show: DewReportShow, among count: Int, guideTitle: (String) -> String? = { _ in nil }) -> String {
     if let label = show.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
     guard count > 1 else { return "Show me" }
     switch show.target {
-    case .anchor(let id): return UIAnchors.name(id.replacingOccurrences(of: "{front}", with: "x")).map { "Show me: \($0)" } ?? "Show me"
-    case .guide(let id): return guideTitle(id).map { "Show me: \($0)" } ?? "Show me"
+    case .anchor(let id): return target(id)?.name ?? "Show me"
+    case .guide(let id): return guideTitle(id) ?? "Show me"
     }
   }
 

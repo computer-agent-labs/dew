@@ -127,7 +127,7 @@ extension UISuites {
       ctx.expectEqual(state["unread"].bool, false, "the server knows it was seen")
     }
 
-    s.test("reports: a Dew team reply's Show me opens Settings at the switch and points at it as the Dew team, with its ✓ once it's flipped; a sidebar control shows in a hidden sidebar; a button this version doesn't know is a line",
+    s.test("reports: a Dew team reply's Show me opens Settings at the switch and points at it as the Dew team, with its ✓ once it's flipped; a sidebar control shows in a hidden sidebar; a button this version doesn't know is a line above the others; a reply's buttons sit side by side at one width, trailing, their titles whole",
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -155,26 +155,56 @@ extension UISuites {
       try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
         "code": sent.code,
         "text": "You can have a link's address show when you hover it: it's in Settings › Pages & Links. New workspace, in the sidebar, makes one for each project.",
-        "show": [["anchor": "settings.preview-links", "note": "Turn this on to see a link's address when you hover it."], ["anchor": "sidebar.newWorkspace"]],
+        "show": [["anchor": "settings.preview-links", "label": "Link address", "note": "Turn this on to see a link's address when you hover it."],
+                 ["anchor": "sidebar.newWorkspace"]],
       ])
-      // As a newer server would send: a control this version doesn't have.
+      // As a newer server would send: a control this version doesn't have, beside one it does.
       try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
-        "code": sent.code, "text": "There's a newer way to do it, too.", "show": [["anchor": "settings.from-a-newer-dew"]], "unchecked": true,
+        "code": sent.code, "text": "There's a newer way to do it, too.", "unchecked": true,
+        "show": [["anchor": "settings.from-a-newer-dew"], ["anchor": "settings.preview-links"]],
+      ])
+      // Three, their labels near the most the server takes (`ReportShow.titleRoom`).
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
+        "code": sent.code, "text": "Or any of these.",
+        "show": [["anchor": "settings.preview-links", "label": "Mouse over a link"], ["anchor": "settings.peek-favorite-links", "label": "Peek a favorite"],
+                 ["anchor": "settings.link-preview", "label": "Hover over a link"]],
       ])
       await backend.reports.refresh()
       @MainActor func openThread() async throws {
         env.modals.present(.reports(code: sent.code))
-        try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.frame("report.thread.show.0.1", in: w) != nil }
+        try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.frame("report.thread.show.2.2", in: w) != nil }
         await ctx.sleep(0.4)
       }
       try await openThread()
-      ctx.expect(E2EViewFrames.frame("report.thread.show.0.0", in: w) != nil, "Show me on the Settings switch")
-      ctx.expect(E2EViewFrames.frame("report.thread.show.1.line", in: w) != nil, "the line for a button this version doesn't know")
-      ctx.expect(E2EViewFrames.frame("report.thread.show.1.0", in: w) == nil, "and no button for it")
-      // The thread scrolled to its end, so the shot has that line too (a screen capture: the dialog's glass draws whole).
-      if let line = E2EViewFrames.taggedView("report.thread.show.1.line", in: w) { line.scrollToVisible(line.bounds) }
-      await ctx.sleep(0.3)
+      // Design rule K3: each reply's buttons side by side at one width (128 pt at least), at the row's trailing end, their titles whole.
+      @MainActor func button(_ id: String) throws -> PromptCard.ActionButton {
+        // The id is on a probe the button holds (`ViewAnchors.tag`).
+        try ctx.unwrap(E2EViewFrames.taggedView(id, in: w)?.superview as? PromptCard.ActionButton, id)
+      }
+      let rows = [["report.thread.show.0.0", "report.thread.show.0.1"], ["report.thread.show.1.0"],
+                  ["report.thread.show.2.0", "report.thread.show.2.1", "report.thread.show.2.2"]]
+      for ids in rows {
+        let views = try ids.map(button)
+        let frames = views.map { $0.convert($0.bounds, to: nil) }
+        ctx.expect(Set(frames.map { $0.width.rounded() }).count == 1 && frames[0].width >= 128, "\(ids): one width, 128 pt at least (\(frames.map(\.width)))")
+        ctx.expect(Set(frames.map { $0.minY.rounded() }).count == 1, "\(ids): side by side, not stacked")
+        ctx.expect(zip(frames, frames.dropFirst()).allSatisfy { abs($1.minX - $0.maxX - 8) < 0.5 }, "\(ids): 8 pt apart")
+        let row = try ctx.unwrap(views[0].superview, "the row")
+        ctx.expect(abs(row.convert(row.bounds, to: nil).maxX - frames.last!.maxX) < 0.5, "\(ids): at the row's trailing end")
+        for view in views { ctx.expect(view.idealWidth <= view.bounds.width + 0.5, "\(ids): its title whole (\(view.idealWidth) in \(view.bounds.width))") }
+      }
+      ctx.expectEqual((try button("report.thread.show.1.0")).accessibilityLabel(), "Show me", "one button says Show me")
+      ctx.expectEqual((try button("report.thread.show.0.1")).accessibilityLabel(), "New workspace", "among several, a control's name")
+      // Design rule W4: the line for a button this version doesn't know sits above its reply's buttons, not under them.
+      let line = try ctx.unwrap(E2EViewFrames.taggedView("report.thread.show.1.line", in: w)?.superview, "the line for a button this version doesn't know")
+      let single = try button("report.thread.show.1.0")
+      ctx.expect(line.convert(line.bounds, to: nil).minY >= single.convert(single.bounds, to: nil).maxY - 0.5, "the line above the button")
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-thread")
+      // The thread scrolled to its end: the line above a single Show me, and three buttons (a screen capture: the
+      // dialog's glass draws whole).
+      if let last = E2EViewFrames.taggedView("report.thread.show.2.0", in: w) { last.scrollToVisible(last.bounds) }
+      await ctx.sleep(0.3)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-thread-end")
       if let top = E2EViewFrames.taggedView("report.thread.show.0.0", in: w) { top.scrollToVisible(top.bounds) }
       await ctx.sleep(0.2)
 

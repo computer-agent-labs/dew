@@ -1808,18 +1808,24 @@ final class ReportThread: NSView {
     }
   }
 
-  /// A Dew team reply's Show me buttons, in a row that wraps (8 apart), and a quiet line under them for a button this
-  /// version can't do or one that couldn't play.
+  /// A Dew team reply's Show me buttons (design rule K3): side by side, 8 apart, at one width (the widest title's, at
+  /// least 128 pt, at most a share of the row), at the row's trailing end; never stacked or wrapped. A quiet line for a
+  /// button this version can't do, or one that couldn't play, goes above them, trailing too (design rule W4: no caption under a
+  /// button).
   final class ShowRow: NSView, DialogContent {
+    static let minWidth: CGFloat = 128
+    static let gap: CGFloat = 8
     private let buttons: [PromptCard.ActionButton]
     private let labels: [WrappingLabel]
     init(buttons: [PromptCard.ActionButton], lines: [String], identifier: String) {
       self.buttons = buttons
-      labels = lines.map { WrappingLabel($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor) }
+      labels = lines.map { reportLabel($0, size: 12, color: .secondaryLabelColor) }
       super.init(frame: .zero)
-      buttons.forEach(addSubview)
-      labels.forEach(addSubview)
+      // Their titles centred in one width, not 15 pt in at each one's own (`inRow`).
+      buttons.forEach { $0.inRow = false; addSubview($0) }
       for label in labels {
+        label.alignment = .right
+        addSubview(label)
         AccessibilityFixes.setIdentifier("\(identifier).line", on: label)
         ViewAnchors.tag(label, "\(identifier).line")
       }
@@ -1828,32 +1834,39 @@ final class ReportThread: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// Each button's frame, flowing into rows as wide as `width`.
-    private func frames(_ width: CGFloat) -> [CGRect] {
-      var x: CGFloat = 0, y: CGFloat = 0
-      return buttons.map { button in
-        let w = min(button.naturalWidth, width)
-        if x > 0, x + w > width { x = 0; y += PromptCard.ActionButton.height + 8 }
-        defer { x += w + 8 }
-        return CGRect(x: x, y: y, width: w, height: PromptCard.ActionButton.height)
-      }
+    /// The buttons' one width in a row `width` wide.
+    private func buttonWidth(_ width: CGFloat) -> CGFloat {
+      guard !buttons.isEmpty else { return 0 }
+      let n = CGFloat(buttons.count)
+      let share = floor((width - Self.gap * (n - 1)) / n)
+      return min(share, max(Self.minWidth, ceil(buttons.map(\.idealWidth).max() ?? 0)))
+    }
+
+    private func linesHeight(_ width: CGFloat) -> CGFloat {
+      labels.reduce(0) { $0 + ($0 > 0 ? 2 : 0) + $1.height(for: width, available: .greatestFiniteMagnitude) }
     }
 
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-      var h = frames(width).last.map(\.maxY) ?? 0
-      for label in labels { h += (h > 0 ? 6 : 0) + label.height(for: width, available: available) }
-      return h
+      let lines = linesHeight(width)
+      let row = buttons.isEmpty ? 0 : PromptCard.ActionButton.height
+      return lines + (lines > 0 && row > 0 ? 6 : 0) + row
     }
 
     override func layout() {
       super.layout()
-      for (button, frame) in zip(buttons, frames(bounds.width)) { button.frame = frame }
-      var y = frames(bounds.width).last.map(\.maxY) ?? 0
+      var y: CGFloat = 0
       for label in labels {
-        if y > 0 { y += 6 }
+        if y > 0 { y += 2 }
         let h = label.height(for: bounds.width, available: .greatestFiniteMagnitude)
         label.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: h)
         y += h
+      }
+      if y > 0, !buttons.isEmpty { y += 6 }
+      let w = buttonWidth(bounds.width)
+      var x = bounds.width - (w * CGFloat(buttons.count) + Self.gap * CGFloat(max(0, buttons.count - 1)))
+      for button in buttons {
+        button.frame = CGRect(x: x, y: y, width: w, height: PromptCard.ActionButton.height)
+        x += w + Self.gap
       }
     }
   }
