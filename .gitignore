@@ -26,6 +26,7 @@ Sources/DewCore/DesignSystem/Resources/Fonts/*.ttf
 /.ploy/
 
 # Local agent instructions written by tooling, never committed: Codex reads AGENTS.override.md instead of AGENTS.md,
-# and Claude Code reads CLAUDE.local.md beside CLAUDE.md.
+# Claude Code reads CLAUDE.local.md beside CLAUDE.md, and .claude/settings.local.json holds a checkout's own settings.
 /AGENTS.override.md
 /CLAUDE.local.md
+/.claude/settings.local.json
