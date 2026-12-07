@@ -1727,9 +1727,10 @@ extension LazySearchModel {
     let typed = text.trimmingCharacters(in: .whitespaces)
     if let id = option.agentID, filterValue != .agent(id: id, name: option.title) { return .filter(.agent(id: id, name: option.title)) }
     guard !typed.isEmpty else { return nil }
-    // (Not in private browsing: an app's search and a site's would get what's typed.)
-    guard filterValue == nil, siteSearch == nil, omniboxExtension == nil, !isPrivate else { return nil }
-    if let app = option.appScope { return .filter(.app(id: app.id, name: app.name)) }
+    guard filterValue == nil, siteSearch == nil, omniboxExtension == nil else { return nil }
+    // (An app's scope not in private browsing: it lists your places in the app. A site's search sends nothing until
+    // Enter, which opens it in the private page as a search would.)
+    if !isPrivate, let app = option.appScope { return .filter(.app(id: app.id, name: app.name)) }
     if let site = siteSearch(forPage: option) { return .site(site) }
     return nil
   }
@@ -1779,7 +1780,7 @@ extension LazySearchModel {
   /// Contextual Site Search tip when the user types a site name or keyword (e.g. "youtube", "yt", "github") and
   /// pressing Tab right now will enter Site Search for that site (never app-filter targets).
   public var siteSearchTip: SiteSearch? {
-    guard siteSearch == nil, filterValue == nil, omniboxExtension == nil, !isPrivate else { return nil }
+    guard siteSearch == nil, filterValue == nil, omniboxExtension == nil else { return nil }
     let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
     guard typed.count >= 2, !typed.contains(" "), case .site(let site) = tabTarget?.mode else { return nil }
     return site
@@ -1936,18 +1937,20 @@ extension LazySearchModel {
   static let askModeNames = ["ask dew", "dew agent"]
 
   /// The mode a keyword opens: a Site Search keyword (yours first), a visited web app's name ("slack"), "agents",
-  /// or an Ask Dew alias. Not in private browsing (the site or Dew Agent would get what's typed), except Commands.
+  /// or an Ask Dew alias. In private browsing only Commands, Bookmarks and Site Search: nothing typed in a site's search
+  /// leaves the Mac until Enter opens it in the private page, as a search would; Dew Agent would get what's typed, and
+  /// an app's scope lists your places in it.
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
     // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
     if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
-    guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts, off: env.settings.settings.siteSearchOff) {
       return .site(site)
     }
-    if let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
+    if !isPrivate, let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
+    guard !isPrivate else { return nil }
     if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
     if snapshot.askDewOn, Self.askModeKeywords.contains(keyword) || Self.askModeNames.contains(keyword) {
       return .filter(.askDew)

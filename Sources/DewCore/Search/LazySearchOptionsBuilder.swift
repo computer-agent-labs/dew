@@ -579,21 +579,23 @@ struct LazySearchOptionsBuilder {
               keywords: [], names: [app.name.lowercased()])
         }
       }
-      let hasSpace = typed.contains(" ")
-      for (site, lowerName) in model.modeSiteSearches {
-        // Shipped and learned names are often words ("the", "best", "home", "book"): by name from 5 letters. Only the
-        // matching ones go further (about 275 sites a keystroke).
-        let namedFrom = site.category == nil ? 3 : 5
-        guard (!hasSpace && site.keyword == typed) || (typed.count >= namedFrom && lowerName.hasPrefix(typed)) else { continue }
-        let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
-        // (A web app's own row covers its name: only its keyword here.)
-        let appRow = AppScopes.app(for: page).map { model.visitedAppIDs.contains($0.id) } ?? false
-        add("site:\(site.keyword)", "Search \(site.name)", "Site Search · \(site.keyword)",
-            page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass"), mode: .site(site),
-            keywords: [site.keyword], names: appRow ? [] : [lowerName], namedFrom: namedFrom,
-            // A keyword of the shipped list is often a word ("nature", "target"): typed, Return still searches it.
-            mayLead: site.category == nil)
-      }
+    }
+    // Site Search, in private browsing too: nothing typed in it leaves the Mac until Enter opens the site's search in
+    // the private page, as a search would. (There with no icon: it would ask Google's favicon service.)
+    let hasSpace = typed.contains(" ")
+    for (site, lowerName) in model.modeSiteSearches {
+      // Shipped and learned names are often words ("the", "best", "home", "book"): by name from 5 letters. Only the
+      // matching ones go further (about 275 sites a keystroke).
+      let namedFrom = site.category == nil ? 3 : 5
+      guard (!hasSpace && site.keyword == typed) || (typed.count >= namedFrom && lowerName.hasPrefix(typed)) else { continue }
+      let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+      // (A web app's own row covers its name: only its keyword here. No app rows in private browsing.)
+      let appRow = !model.isPrivate && (AppScopes.app(for: page).map { model.visitedAppIDs.contains($0.id) } ?? false)
+      let icon: IconSpec = model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass")
+      add("site:\(site.keyword)", "Search \(site.name)", "Site Search · \(site.keyword)", icon, mode: .site(site),
+          keywords: [site.keyword], names: appRow ? [] : [lowerName], namedFrom: namedFrom,
+          // A keyword of the shipped list is often a word ("nature", "target"): typed, Return still searches it.
+          mayLead: site.category == nil)
     }
     // A shelf or folder named, last and one at most: a "YouTube" folder never pushes Search YouTube or
     // the GitHub app out of the two places. Its exact name first, else the first that starts so.

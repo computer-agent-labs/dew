@@ -28,12 +28,14 @@ purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip
 | One web app | its name + ⇥ ("slack"), or ⇥ on a page of it | its row ("Slack ⇥") | the places you've been in it, its search, its actions |
 | Bookmarks | `*` (or `#`, where tags were), `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
 
-Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
-site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
-keyword typed in full (3 letters or more: "wiki", "agents", "ask") opens it with Tab; `/`, `*` and `#` put their row
-first, so Enter opens it too. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder
-never takes Search YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac
-(bookmarks are never sent anywhere), so nothing typed there leaves it.
+Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A site's
+or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A keyword
+typed in full (3 letters or more: "wiki", "agents", "ask") opens it with Tab; `/`, `*` and `#` put their row first, so
+Enter opens it too. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never
+takes Search YouTube's place. Not in private browsing, except Commands, Bookmarks and Site Search: the first two stay on
+this Mac (bookmarks are never sent anywhere), and nothing typed in a site's search leaves it until Enter opens the
+site's results in the private page, as a search would (on since 2026-12-06; Site Search was off there). Agents, Ask Dew
+and a web app's scope stay off: Dew Agent would get what's typed, and an app's scope lists your places in it.
 
 **One tab key.** Tab acts on one row: the highlighted row when Tab goes somewhere from it (a mode row, a page of a web app,
 any website's page, an agent), else the first row that does. On the empty bar it's Commands. What it does shows once, at
@@ -159,7 +161,8 @@ keywords and adds, edits and removes yours; they're saved as `siteSearchShortcut
 with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its address an http(s) one with the
 placeholder; one named as a built-in keyword replaces it. Yours sync with the account to your other Macs (live sync's
 `sitesearch` records); the built-in ones never go. Only Tab (or its row)
-enters it: "yt music" stays a search.
+enters it: "yt music" stays a search. In private browsing too: keywords, sites by name, a page row's ⇥ (a web app's
+page gets its Site Search there, not its scope), with a plain magnifying glass for the icon.
 
 **Turning a built-in one off** (2026-12-01). Each Built in row in Settings › General › Site Search has a switch; off,
 the keyword is saved in `siteSearchOff` in `commands.json` and Dew's Site Search for that site is gone: the keyword

@@ -1187,6 +1187,50 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "createTab(https://hn.algolia.com/?q=swift,side:false,last:false)")
   }
 
+  /// Site Search works in an incognito workspace too (nothing typed in it leaves the Mac before Enter): a keyword and
+  /// Tab, a site by name, and Tab on a web app's page, which searches the site there rather than opening the app's
+  /// scope. Agents and Ask Dew stay off.
+  func testSiteSearchInIncognito() throws {
+    let youtube = try XCTUnwrap(SiteSearch.builtIn.first { $0.keyword == "yt" })
+    context.workspaces[0].isPrivate = true
+    defer { context.workspaces[0].isPrivate = false }
+    let model = makeModel()
+    XCTAssertTrue(model.isPrivate)
+    model.searchText = "yt"
+    XCTAssertEqual(model.tabTarget?.mode, .site(youtube), "yt: Tab searches YouTube")
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.name, "YouTube")
+    model.searchText = "lofi"
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(https://www.youtube.com/results?search_query=lofi,side:false,last:false)")
+
+    let named = makeModel()
+    named.searchText = "youtube"
+    let row = named.flatOptions.first { $0.action == .enterMode(.site(youtube)) }
+    XCTAssertNotNil(row, "Search YouTube by name")
+    XCTAssertEqual(row?.icon, .symbol("magnifyingglass"), "no favicon asked for in private browsing")
+
+    let page = LazySearchOption(id: "p", action: .goTo("youtube.com/watch?v=1"), title: "A video", icon: .symbol("globe"),
+                                url: URL(string: "https://www.youtube.com/watch?v=1"))
+    XCTAssertEqual(named.tabMode(for: page), .site(youtube), "a web app's page: its Site Search, not its scope")
+
+    for keyword in ["agents", "ask"] {
+      XCTAssertNil(named.mode(forKeyword: keyword), "\(keyword): off in private browsing")
+    }
+    // A visited web app's scope lists your places in it: never from a private bar, by name or by row.
+    let youtubeApp = LazySearchMode.filter(.app(id: "youtube", name: "YouTube"))
+    XCTAssertNotEqual(named.mode(forKeyword: "youtube"), youtubeApp, "no app scope by name in private browsing")
+    for typed in ["youtube", "yout"] {
+      named.searchText = typed
+      XCTAssertFalse(named.flatOptions.contains { $0.id.hasPrefix("Mode|app:") }, "\(typed): no app row in private browsing")
+    }
+    context.workspaces[0].isPrivate = false
+    let normal = makeModel()
+    XCTAssertEqual(normal.mode(forKeyword: "youtube"), youtubeApp, "outside private browsing it's the app's scope")
+    normal.searchText = "yout"
+    XCTAssertTrue(normal.flatOptions.contains { $0.id == "Mode|app:youtube" }, "and its row")
+  }
+
   // MARK: Execution
 
   func testChoosingSearchOpensANewTabAndDismisses() {
