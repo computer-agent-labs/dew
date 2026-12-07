@@ -930,13 +930,14 @@ extension AppState: CommandContext {
     }
   }
 
-  /// Every window's own text takes the new size at once (`DewType.apply`), Settings too while it's open.
+  /// Every window's own text takes the new size at once (`DewType.apply`), Settings too while it's open; a signed-out
+  /// welcome screen stays at Default (`AppServices.showsSignedOutWelcome`).
   var textSize: TextSize {
     get { preferences.textSize }
     set {
       guard newValue != preferences.textSize else { return }
       preferences.textSize = newValue
-      DewType.apply(newValue)
+      DewType.apply(services.showsSignedOutWelcome ? .default : newValue)
     }
   }
 

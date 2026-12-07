@@ -1277,6 +1277,9 @@ final class RootView: NSView {
   /// What's in the shell's place and over it, made and gone on a change (never in a layout pass): the sign-in card (then
   /// the setup card) and the command modal layer.
   private func updatePresence() {
+    // The welcome cards are made at their own Text size (Default while signed out): the gate's watch
+    // (`AppServices.followTextSize`) can run after this, in the same turn.
+    DewType.apply(app.services.shownTextSize)
     if presence.requiresSignIn {
       if signInCard == nil {
         let card = SignInCard(app: app)

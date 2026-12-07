@@ -314,8 +314,9 @@ final class AppState {
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
     layout.sidebarPlacement = preferences.sidebarPlacement
-    // Dew's own text and sidebar row spacing at the chosen size before anything is drawn (the same size again is nothing).
-    DewType.apply(TextSize.launchOverride ?? preferences.textSize)
+    // Dew's own text and sidebar row spacing at the chosen size before anything is drawn (the same size again is nothing):
+    // the text at Default on a signed-out welcome screen (`AppServices.shownTextSize`).
+    DewType.apply(services.shownTextSize)
     DewSidebarSpacing.apply(preferences.sidebarSpacing)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
     let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)

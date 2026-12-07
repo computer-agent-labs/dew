@@ -1817,9 +1817,12 @@ final class SignInFooter: NSView {
     DewType.track(label, 11)
     label.stringValue = "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · "
     addSubview(label)
-    link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
-      .font: DewType.font(11), .underlineStyle: NSUnderlineStyle.single.rawValue,
-    ])
+    setLink()
+    // The link's string carries its font: made again at a new Text size.
+    DewType.observe(self) { [weak self] in
+      self?.setLink()
+      self?.superview?.needsLayout = true
+    }
     AccessibilityFixes.setIdentifier("signin.privacyPolicy", on: link)
     ViewAnchors.tag(link, "signin.privacyPolicy")
     addSubview(link)
@@ -1828,6 +1831,13 @@ final class SignInFooter: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  private func setLink() {
+    link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
+      .font: DewType.font(11), .underlineStyle: NSUnderlineStyle.single.rawValue,
+    ])
+    needsLayout = true
+  }
 
   override var isFlipped: Bool { true }
 

@@ -430,6 +430,10 @@ final class AccountDataSuites: E2ESuiteProvider {
         let firstFolder = try Self.accountData(ctx).1.folderName
         try await Self.waitForSwitch(ctx, "the second account's data opened") { try await Self.signIn(ctx, secondEmail) }
         let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
+        // Text size is the account's own: Larger on this one, Default on the sign-in card once it's signed out, Larger
+        // again back on its data.
+        try ctx.unwrap(E2EDew.app, "app on the second account's data").textSize = .larger
+        ctx.expectEqual(DewType.scale, TextSize.larger.scale, "the account's own Text size")
         try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
         let openFolder = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
         // This Mac's own data, used without an account (as a launch after Skip for now marks it).
@@ -454,6 +458,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         try await ctx.env.ensureForeground(w)
         try await DewAccountSuites.waitForCard(w, controller, ctx)
         _ = try await ctx.visibleControl("signin.accounts", in: w, "the accounts on this Mac", timeout: 5)
+        ctx.expectEqual(DewType.scale, TextSize.default.scale, "the sign-in card is at Default, though the last account had Larger")
         let second = try await ctx.visibleControl("signin.account.\(secondEmail)", in: w, "the account just left")
         let first = try await ctx.visibleControl("signin.account.\(firstEmail)", in: w, "the other account")
         // Window coordinates: y goes up.
@@ -569,6 +574,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         let code = try await E2EDew.mailedCode(ctx, email: secondEmail)
         try await Self.waitForSwitch(ctx, "the row's account opened its own data") { await backend.account.submitCode(code) }
         ctx.expectEqual(try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder, openFolder]), secondFolder, "back on its own data")
+        ctx.expectEqual(DewType.scale, TextSize.larger.scale, "back on its data, its own Text size again")
 
         // The server ends the session on the account's own data: that card has no Skip for now, and This Mac's row (its
         // data was used without an account) is the way to it instead. The two never show together.
@@ -580,6 +586,7 @@ final class AccountDataSuites: E2ESuiteProvider {
           let (_, window) = try await ctx.shell()
           let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
           try await DewAccountSuites.waitForCard(window, controller, ctx)
+          ctx.expectEqual(DewType.scale, TextSize.default.scale, "the card over the Larger account's own data is at Default")
           return window
         }
         @MainActor func askToRemoveThisMac(_ window: NSWindow) async throws {
@@ -636,6 +643,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         // Signed in again on its own data, for Delete account.
         try await Self.signIn(ctx, secondEmail)
         ctx.expectEqual(try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder, openFolder]), secondFolder, "on its own data")
+        ctx.expectEqual(DewType.scale, TextSize.larger.scale, "signed in again in place, its own Text size again")
 
         // Delete account with "Also remove its data from this Mac": once its sign-out has opened other data, the account's
         // folder, website data and this Mac's sync keys go, and the card shows without it.

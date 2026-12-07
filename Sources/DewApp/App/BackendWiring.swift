@@ -125,6 +125,7 @@ extension AppDelegate {
       app.runtime.navigationInterceptor = nil
       app.runtime.isInterceptedURL = nil
       commands.env.diagnostics = services?.reportDiagnostics
+      app.services.followTextSize()
       return
     }
     app.backend = backend
@@ -163,6 +164,8 @@ extension AppDelegate {
     }
     commands.env.backend = backend
     commands.env.diagnostics = services?.reportDiagnostics
+    // The sign-in state is known now: a signed-out welcome screen's Default, or the open data's Text size.
+    app.services.followTextSize()
     let env = commands.env
     backend.openURL = { [weak app] url in
       guard let app else { return }

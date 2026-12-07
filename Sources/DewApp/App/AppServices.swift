@@ -133,6 +133,32 @@ final class AppServices {
   /// Setup's Sync asked for an account (AI or Sync on, none here): the sign-in card shows over setup, with "Not now"
   /// (`OnboardingSystem.asksForAccount`). Not kept: a relaunch opens setup on Sync again.
   var setupAsksSignIn = false
+
+  /// A welcome screen with no account signed in: the sign-in card (`requiresSignIn`), and setup before an account (a new
+  /// person's first setup, setup after Skip for now). Text size is each account's own (its data's Preferences), so none
+  /// applies there: these screens are at Default. The browser after Skip for now is This Mac's own data's, at its own
+  /// size. False until the backend is in (a launch's first window takes the open data's size, then `followTextSize`).
+  var showsSignedOutWelcome: Bool {
+    guard enforcesAccountGate, let account = backend?.account else { return false }
+    return requiresSignIn || (onboarding != nil && !account.isSignedIn)
+  }
+
+  /// The size Dew's own text takes now: Default on a signed-out welcome screen, else the open data's Text size (an
+  /// automated run's `TextSize.launchOverride` in its place).
+  var shownTextSize: TextSize { showsSignedOutWelcome ? .default : TextSize.launchOverride ?? preferences.textSize }
+
+  /// Applies `shownTextSize` now, and again each time a signed-out welcome screen comes or goes (Log out, a session the
+  /// server ended, a sign-in, setup's start and end). Text size's own changes apply where they're made
+  /// (`CommandContext.textSize`).
+  func followTextSize() {
+    DewType.apply(shownTextSize)
+    textSizeWatch = StateObservation(value: { [weak self] in self?.showsSignedOutWelcome ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      DewType.apply(self.shownTextSize)
+    })
+  }
+
+  @ObservationIgnored private var textSizeWatch: StateObservation?
   static let signInSkippedKey = "signInSkipped"
 
   /// The open folder's "Skip for now". Builds before it was kept per folder kept it in the Mac's settings: that goes to
