@@ -661,7 +661,7 @@ final class PromptCard: NSView {
     guard sideBySide else { return (false, true) }
     let widest = buttons.map(\.idealWidth).max() ?? 0
     if widest * 2 + 8 <= inner { return (true, true) }
-    // A shared row stays one row (design rule K3: never stacked): its key caps make the room.
+    // A shared row stays one row: its key caps make the room.
     if shareRow { return (true, false) }
     return (false, widest <= inner)
   }
@@ -826,6 +826,8 @@ final class PromptCard: NSView {
     }
     if !buttons.isEmpty {
       y += 20
+      let stacks = (shareRow || rowFrames(inner: inner, y: y) == nil) && !buttonRow(inner).row
+      for case let split as SplitButton in buttons { split.stacked = stacks }
       if !shareRow, let frames = rowFrames(inner: inner, y: y) {
         for (button, frame) in zip(buttons, frames) { button.frame = frame }
         return

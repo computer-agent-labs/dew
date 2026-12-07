@@ -26,8 +26,9 @@ extension PromptCard {
   }
 
   /// `ContentModalActionButton`'s split button: the answer and an arrow with the others in Dew's list,
-  /// one rounded shape (r8) with no gap, two buttons. The answer takes the width (15 pt in, the title centred), the arrow
-  /// 32 pt (chevron.down 11 pt bold), a thin white line between them (45 %, 8 pt short of each end); each part darkens
+  /// one rounded shape (r8) with no gap, two buttons. The answer takes the width (15 pt in), the arrow 32 pt
+  /// (chevron.down 11 pt bold), the title in the answer's middle (`stacked`: on the button's). A thin white line between
+  /// them (45 %, 8 pt short of each end); each part darkens
   /// alone under the pointer (7 %) and while pressed (14 %), the arrow too while its list is open; no press scale, which
   /// would pull the parts apart. The arrow opens its list (`DewMenuList`) under it, or closes it when it's open; a
   /// click outside closes it too. Only the person opens a person-only list: another agent's click is refused, saying why.
@@ -50,6 +51,11 @@ extension PromptCard {
     /// The answer and the arrow lay out the same in a card's row.
     var inRow = false
     var naturalWidth: CGFloat { idealWidth }
+    /// One of a card's buttons one above another, as wide as its column (Dew Agent's ask card, Set Up's card, a prompt
+    /// card that stacks them): its title on the button's centre line, as the others' are, moved back toward the answer's
+    /// middle only as far as it must to keep 32 pt (the arrow's width) before the arrow. Off (a row, or as wide as its
+    /// words): the title in the answer's middle.
+    var stacked = false { didSet { if stacked != oldValue { needsLayout = true } } }
 
     private var id: String { spec.testID ?? "promptModal.button.\(spec.title)" }
 
@@ -122,6 +128,7 @@ extension PromptCard {
       let w = bounds.width
       answer.frame = CGRect(x: 0, y: 0, width: max(0, w - 32), height: bounds.height)
       arrow.frame = CGRect(x: w - 32, y: 0, width: 32, height: bounds.height)
+      answer.titleCentre = stacked ? max((w - 32) / 2, min(w / 2, w - 32 - 32 - answer.titleWidth / 2)) : nil
       line.frame = CGRect(x: w - 32, y: 8, width: 1, height: max(0, bounds.height - 16))
       // White on the main button's fill; the label's colour, faint, on a quiet one, where white vanishes.
       line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
@@ -174,6 +181,8 @@ extension PromptCard {
       private var hovering = false
       private var pressed = false
       var held = false { didSet { if held != oldValue { needsLayout = true; changed?() } } }
+      /// Where its title's middle goes, from its leading edge (nil: its own middle).
+      var titleCentre: CGFloat? { didSet { if titleCentre != oldValue { needsLayout = true } } }
       /// Pressed or held open: its raised key goes flat.
       var isDown: Bool { pressed || held }
       /// Its press or hold changed (the raised key follows).
@@ -212,7 +221,9 @@ extension PromptCard {
 
       override var isFlipped: Bool { true }
 
-      var idealWidth: CGFloat { label.intrinsicContentSize.width - 4 + 2 * horizontalPadding }
+      var idealWidth: CGFloat { titleWidth + 2 * horizontalPadding }
+      /// Its title's width, without the field's 2 pt either side.
+      var titleWidth: CGFloat { label.isHidden ? 0 : label.intrinsicContentSize.width - 4 }
 
       override func accessibilityPerformPress() -> Bool {
         action?()
@@ -241,7 +252,8 @@ extension PromptCard {
         label.textColor = ink
         let s = label.intrinsicContentSize
         let room = bounds.width - 2 * horizontalPadding
-        label.frame = CGRect(x: max(horizontalPadding, (bounds.width - s.width + 4) / 2) - 2, y: (bounds.height - s.height) / 2,
+        let centre = titleCentre ?? bounds.width / 2
+        label.frame = CGRect(x: max(horizontalPadding, centre - (s.width - 4) / 2) - 2, y: (bounds.height - s.height) / 2,
                              width: min(s.width, room + 4), height: s.height)
         if let symbol, let g = SymbolImages.image(symbol, pointSize: 11, weight: .bold, color: ink, appearance: appearance,
                                                  scale: window?.backingScaleFactor ?? 2) {

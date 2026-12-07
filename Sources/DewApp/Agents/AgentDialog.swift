@@ -758,6 +758,14 @@ final class AgentDialogDecline: NSView {
   /// Its words' room from its sides.
   private var padding: CGFloat { compact ? 9 : 12 }
 
+  /// One of a card's buttons one above another, as wide as its column (Dew Agent's ask card stacked): its title on the
+  /// button's centre line, as the others' are, and "esc" at its trailing edge, ending 17 pt in, where a stacked main
+  /// button's ↩ ends (`PromptCard.ActionButton`'s key caps: 15 pt in, and their 2 pt after), so the keys line up
+  /// (design rules K3, K4); a title too long for that moves "esc" out toward its padding as far as it needs. The title
+  /// moves back only as far as it must to stay 8 pt before "esc". Off (a row, or as wide as
+  /// its words): the title and "esc" centred together.
+  var stacked = false { didSet { if stacked != oldValue { needsLayout = true } } }
+
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
     let key = esc.isHidden ? 0 : 8 + (es.width - 4)
@@ -783,6 +791,13 @@ final class AgentDialogDecline: NSView {
     let lead = max(0, (bounds.width - fittingSize.width) / 2)
     label.frame = CGRect(x: lead + padding - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     esc.frame = CGRect(x: label.frame.maxX - 2 + 8 - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
+    if stacked, !esc.isHidden {
+      let ink = ls.width - 4, key = es.width - 4
+      // 17 pt in; toward its padding only as far as a long title needs, held at its padding, 8 pt before "esc".
+      let escX = min(bounds.width - padding - key, max(bounds.width - 17 - key, padding + ink + 8))
+      label.frame.origin.x = max(padding, min((bounds.width - ink) / 2, escX - 8 - ink)) - 2
+      esc.frame.origin.x = escX - 2
+    }
   }
 
   // The first click in a window that isn't key presses it.
