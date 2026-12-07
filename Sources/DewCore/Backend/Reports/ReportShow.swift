@@ -72,16 +72,13 @@ public struct ReportShowList: Codable, Equatable, Sendable {
 }
 
 public enum ReportShow {
-  /// At most this many a message; a note at most this long (the server's `SHOW_LIMITS`).
-  public static let perMessage = 3
-  public static let noteLimit = Guide.noteLimit
-
   // A button's title fits it (design rule K3: a reply's buttons side by side at one width, never wrapped or cut). The
   // narrowest a button gets is a third of the thread (510 pt, `WideDialog`'s content, less two 8 pt gaps: 164 pt). A
   // button is its title's width and 52 pt (`PromptCard.ActionButton.idealWidth`: its label's 2 pt inset each side, less
   // the 4 it takes back, 15 pt padding each side, the scope symbol's 17 pt and 5 after it), so 112 pt is left for the
   // title; 111 here, as the label rounds its width up to a point. The server and the mock refuse a title wider than
-  // that, measured by `advances`.
+  // that, measured by `advances`. It's measured at Default Text size: at Large and up the title grows and the row
+  // doesn't, so a title near the limit on a row of three can be cut short.
 
   /// The widest a title may be, in points.
   public static let titleRoom: Double = 111

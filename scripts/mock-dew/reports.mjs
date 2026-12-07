@@ -17,7 +17,7 @@ import {readFileSync} from 'node:fs';
 const SHOW_TARGETS = JSON.parse(readFileSync(new URL('../../server/convex/lib/showTargets.json', import.meta.url), 'utf8'));
 const SHOW_ANCHORS = new Map(SHOW_TARGETS.anchors.map((a) => [a.id, a.name]));
 const SHOW_GUIDES = new Map(SHOW_TARGETS.guides.map((g) => [g.id, g.title]));
-const SHOW_LIMITS = {perMessage: 3, label: 40, note: 140};
+const SHOW_LIMITS = {perMessage: 3, note: 140};
 // A button's title in points, as the server's `titleWidth` measures it (the app's advances).
 const titleWidth = (title) => {
   const {advances, otherAdvance} = SHOW_TARGETS.titleFit;
@@ -35,7 +35,7 @@ function checkShow(items, unchecked) {
     if (text === undefined) return {};
     const folded = String(text).replace(/\s+/g, ' ').trim();
     if (!folded) return {error: `A button's \`${what}\` is empty: leave it out instead.`};
-    if (folded.length > limit) return {error: `A button's \`${what}\` is ${folded.length} characters (${limit} at most).`};
+    if (limit !== undefined && folded.length > limit) return {error: `A button's \`${what}\` is ${folded.length} characters (${limit} at most).`};
     if (folded.includes('://') || /\bwww\./i.test(folded)) return {error: `A button's \`${what}\` has a link: it only points in Dew.`};
     return {value: folded};
   };
@@ -45,7 +45,7 @@ function checkShow(items, unchecked) {
     if ((anchor === undefined) === (guide === undefined)) return {error: 'Each button names one `anchor` or one `guide`.'};
     if (!unchecked && anchor !== undefined && !SHOW_ANCHORS.has(anchor)) return {error: `No control called ${anchor}.`};
     if (!unchecked && guide !== undefined && !SHOW_GUIDES.has(guide)) return {error: `No guide called ${guide}.`};
-    const label = words(item.label, 'label', SHOW_LIMITS.label), note = words(item.note, 'note', SHOW_LIMITS.note);
+    const label = words(item.label, 'label'), note = words(item.note, 'note', SHOW_LIMITS.note);
     const refused = label.error || note.error;
     if (refused) return {error: refused};
     // Its title fits at three buttons side by side, as the server checks (`unchecked`: as a newer server sends it).

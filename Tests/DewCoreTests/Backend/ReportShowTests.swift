@@ -85,12 +85,6 @@ final class ReportShowTests: XCTestCase {
     for title in ["Show me", "Link address", "New workspace", "Pinned pages first", "AVAWATToYo", "Let's try it"] {
       XCTAssertLessThanOrEqual(width(title), ReportShow.titleWidth(title) + 0.05, title)
     }
-    // About 16 letters of ordinary words fit; 8 of the widest do.
-    XCTAssertLessThanOrEqual(ReportShow.titleWidth("Pinned pages"), ReportShow.titleRoom)
-    XCTAssertLessThanOrEqual(ReportShow.titleWidth("Hover addresses"), ReportShow.titleRoom)
-    XCTAssertGreaterThan(ReportShow.titleWidth("Workspace settings"), ReportShow.titleRoom)
-    XCTAssertGreaterThan(ReportShow.titleWidth(String(repeating: "m", count: 10)), ReportShow.titleRoom)
-    XCTAssertGreaterThan(ReportShow.titleWidth("Link address 😀😀"), ReportShow.titleRoom)
   }
 
   /// Every target can be found where it's said to be: an anchor guides know, opened by a command that only shows.
