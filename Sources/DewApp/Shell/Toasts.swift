@@ -297,7 +297,10 @@ final class Toasts: NSView {
     let glass = colors.glassFrame
     let appearance = effectiveAppearance
     if fades {
+      let was = layer!.opacity
       LayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
+      // Faded in or out, never hidden: a mini-window counts its glass by it (`MaxGlassPresence`).
+      if layer!.opacity != was { MaxGlassPresence.noteFade(in: window) }
     } else {
       alphaValue = shown ? 1 : 0
     }

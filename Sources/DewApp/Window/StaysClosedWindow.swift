@@ -46,6 +46,8 @@ class StaysClosedWindow: NSWindow {
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     guard !isClosed || place == .out else { return }
     super.order(place, relativeTo: otherWin)
+    // Ordered in, out or reordered, with or without a key change: which mini-window lies over which video may change.
+    MiniWindowVideoGlassWatch.shared.recheck()
   }
   override func orderFront(_ sender: Any?) { if !isClosed { super.orderFront(sender) } }
   override func makeKeyAndOrderFront(_ sender: Any?) { if !isClosed { super.makeKeyAndOrderFront(sender) } }

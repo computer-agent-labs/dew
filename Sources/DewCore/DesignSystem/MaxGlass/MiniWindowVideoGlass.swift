@@ -48,6 +48,14 @@ public enum MiniWindowVideoGlass {
     }
   }
 
+  /// Front-to-back positions (0 in front) from one snapshot of window numbers, front first; a number listed twice keeps
+  /// its first place.
+  public static func frontToBack(_ numbers: [Int]) -> [Int: Int] {
+    var order: [Int: Int] = [:]
+    for number in numbers where order[number] == nil { order[number] = order.count }
+    return order
+  }
+
   /// Whether mini-windows switch at all: our glass on the desktop-picture backdrop, drawn (not our flat colour), not the
   /// lab's `liveframe`, and not switched off.
   public static func isEnabled(environment: [String: String], ownGlass: Bool, backdrop: MaxGlass.Backdrop,
@@ -80,8 +88,8 @@ public enum MiniWindowVideoGlass {
     }
   }
 
-  /// The backdrop layers in `window` WindowServer samples now: on, and neither hidden nor under a hidden layer (as the
-  /// glass census counts them, `MaxGlassCensus`). A mini-window on the picture has none: its glass is clear and AppKit's
+  /// The backdrop layers in `window` WindowServer samples now: on, and neither hidden nor faded out, nor under a hidden
+  /// or faded-out layer (as the glass census counts them, `MaxGlassCensus`). A mini-window on the picture has none: its glass is clear and AppKit's
   /// titlebar backdrop off.
   public static func liveBackdrops(in window: NSWindow) -> Int {
     guard let top = window.contentView?.superview?.layer ?? window.contentView?.layer else { return 0 }
@@ -89,7 +97,7 @@ public enum MiniWindowVideoGlass {
   }
 
   static func liveBackdrops(in layer: CALayer) -> Int {
-    guard !layer.isHidden else { return 0 }
+    guard !layer.isHidden, layer.opacity > 0.001 else { return 0 }
     let own = layer.responds(to: NSSelectorFromString("setWindowServerAware:"))
       && (layer.value(forKey: "enabled") as? Bool) != false ? 1 : 0
     return own + (layer.sublayers ?? []).reduce(0) { $0 + liveBackdrops(in: $1) }
@@ -161,7 +169,23 @@ public enum MaxGlassPresence {
     NotificationCenter.default.post(name: didChange, object: window)
   }
 
-  /// The glass views shown in `window` outside `outside` with a backdrop live (none hidden, nor under a hidden view;
+  /// Glass in `window` was faded in or out without being hidden (the toasts' stack, by its layer's opacity).
+  public static func noteFade(in window: NSWindow?) {
+    NotificationCenter.default.post(name: didChange, object: window)
+  }
+
+  /// Faded out, itself or an ancestor (its alpha or its layer's opacity at none): nothing of it shows.
+  static func isFadedOut(_ view: NSView) -> Bool {
+    var at: NSView? = view
+    while let v = at {
+      if v.alphaValue <= 0.001 || (v.layer?.opacity ?? 1) <= 0.001 { return true }
+      at = v.superview
+    }
+    return false
+  }
+
+  /// The glass views shown in `window` outside `outside` with a backdrop live (none hidden or faded out, nor under a
+  /// hidden or faded-out view;
   /// not one turned off, as a parked sidebar's) that `counts` (the app's: not glass that goes clear on the picture).
   public static func shown(in window: NSWindow, outside: NSView? = nil, where counts: (NSView) -> Bool = { _ in true }) -> Int {
     shownViews(in: window, outside: outside, where: counts).count
@@ -171,7 +195,8 @@ public enum MaxGlassPresence {
   public static func shownViews(in window: NSWindow, outside: NSView? = nil,
                                 where counts: (NSView) -> Bool = { _ in true }) -> [NSView] {
     views.allObjects.filter { view in
-      view.window === window && !view.isHiddenOrHasHiddenAncestor && outside.map { !view.isDescendant(of: $0) } ?? true
+      view.window === window && !view.isHiddenOrHasHiddenAncestor && !isFadedOut(view)
+        && outside.map { !view.isDescendant(of: $0) } ?? true
         && view.layer.map { MiniWindowVideoGlass.liveBackdrops(in: $0) > 0 } ?? false && counts(view)
     }
   }

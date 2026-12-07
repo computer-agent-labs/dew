@@ -2793,6 +2793,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     pending = false;
     wrapSession();
     let audible = false, video = false, playingVideo = false, prot = false, sounding = null, elementHeard = false;
+    const nowPlaying = new Set();
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
@@ -2814,11 +2815,13 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
       if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing) {
         playingVideo = true;
         watchPlaying(el);
+        nowPlaying.add(el);
         if (!el.disablePictureInPicture) video = true;
       }
       if (el.isConnected && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
       if (!el.isConnected && el.paused && el !== current) known.delete(el);
     }
+    watchRemoval(nowPlaying);
     if (sounding && !(current && audibleNow(current))) { current = sounding; hadElement = true; }
     // Ended, or its media taken away: the session is over (the next track starts one again); unless the player is
     // already loading what comes next. Asked of the player itself, never timed: YouTube leaves 6 to 8 s with nothing
@@ -2962,7 +2965,30 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   const watchPlaying = el => {
     if (watchedVideos.has(el)) return;
     watchedVideos.add(el);
-    for (const t of ['pause', 'ended', 'emptied']) el.addEventListener(t, onEvent, true);
+    for (const t of ['pause', 'ended', 'emptied', 'leavepictureinpicture']) el.addEventListener(t, onEvent, true);
+  };
+  // And while a video plays, its document (or shadow root) is watched for it being taken out: one in Picture in
+  // Picture plays on out of the page, with no event at all. Only nodes taken out, only while one plays; let go of as
+  // soon as none does.
+  let playingVideos = new Set(), removalWatch = null, watchedRoots = new Set();
+  const watchRemoval = playing => {
+    playingVideos = playing;
+    if (!playing.size) {
+      if (removalWatch) { removalWatch.disconnect(); removalWatch = null; watchedRoots = new Set(); }
+      return;
+    }
+    if (!removalWatch) {
+      removalWatch = new MutationObserver(records => {
+        if (!records.some(r => r.removedNodes.length)) return;
+        for (const v of playingVideos) if (!v.isConnected) { schedule(); return; }
+      });
+    }
+    for (const v of playing) {
+      const root = v.getRootNode();
+      if (watchedRoots.has(root)) continue;
+      watchedRoots.add(root);
+      removalWatch.observe(root, { childList: true, subtree: true });
+    }
   };
   // What keeps a song or a video from playing goes to the engine's log, a few times per document at most: the
   // element's error (a codec, a decode or a decryption failure) and the key system's refusals (songs that don't

@@ -36,6 +36,23 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     }
   }
 
+  /// The order comes from one window-server snapshot: a browser window raised over the mini-window without becoming key
+  /// (`orderFront` alone) puts its video in front, so the mini-window is live; the mini-window raised again, behind.
+  func testTheOrderIsOneSnapshotsAndARaiseWithoutAKeyChangeCounts() {
+    XCTAssertEqual(MiniWindowVideoGlass.frontToBack([7, 3, 9, 3]), [7: 0, 3: 1, 9: 2], "front first; a repeat keeps its place")
+    let frame = CGRect(x: 0, y: 0, width: 600, height: 600), whole = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func wants(_ snapshot: [Int]) -> Bool {
+      let order = MiniWindowVideoGlass.frontToBack(snapshot)
+      let mini = MiniWindowVideoGlass.Surface(frame: frame, screen: 1, number: 7, order: order[7] ?? .max)
+      let video = MiniWindowVideoGlass.Surface(frame: whole, screen: 1, number: 3, order: order[3] ?? -1)
+      return MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: false, videos: [video])
+    }
+    XCTAssertTrue(wants([7, 3]), "the mini-window in front of the video window")
+    XCTAssertFalse(wants([3, 7]), "the browser window raised over it, no key change")
+    XCTAssertFalse(wants([3]), "the mini-window not in the snapshot: never on the picture by another order")
+    XCTAssertFalse(wants([7]), "the video window not in the snapshot: never behind")
+  }
+
   /// A mini-window turned opaque over a smaller video window covers it: macOS then calls the video window occluded. Read,
   /// that would turn the mini-window live, uncover the video, turn it opaque again, and so on. The video still counts.
   func testAVideoWindowTheOpaqueMiniWindowCoversStillCountsSoNothingFlickers() {
@@ -316,5 +333,21 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertGreaterThan(told, toldBefore, "told as it hides")
     material.removeFromSuperview()
     XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0)
+
+    // Faded out, never hidden (the toasts' stack, by its layer's opacity, or a view's alpha): nothing of it shows.
+    let stack = NSView(frame: content.bounds)
+    stack.wantsLayer = true
+    content.addSubview(stack)
+    let toast = MaxGlassView(frame: NSRect(x: 10, y: 10, width: 100, height: 40))
+    stack.addSubview(toast)
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 1, "a toast showing")
+    stack.layer?.opacity = 0
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0, "its stack faded out: not live")
+    XCTAssertEqual(MiniWindowVideoGlass.liveBackdrops(in: window), 1, "nor counted live in the window (the frame's only)")
+    stack.layer?.opacity = 1
+    toast.alphaValue = 0
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 0, "its own alpha at none")
+    toast.alphaValue = 1
+    XCTAssertEqual(MaxGlassPresence.shown(in: window, outside: frame), 1)
   }
 }

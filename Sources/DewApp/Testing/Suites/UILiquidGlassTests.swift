@@ -303,6 +303,17 @@ extension UISuites {
         ctx.expect(corner < 255 && middle == 255, "\(scheme.title): the window's corners stay rounded on the picture")
       }
 
+      // The browser window raised over it without a key change (`orderFront` alone): its video in front, live glass;
+      // the mini-window raised again, the picture.
+      let key = NSApp.keyWindow
+      w.orderFront(nil)
+      ctx.expect(NSApp.keyWindow === key, "raised without a key change")
+      try await ctx.waitUntil("live glass with the video window in front of it", timeout: 3) { !window.isOpaque }
+      window.orderFront(nil)
+      try await ctx.waitUntil("on the picture again in front", timeout: 3) {
+        window.isOpaque && MaxGlassWindows.clearsOverDesktop(window) && MiniWindowVideoGlass.liveBackdrops(in: window) == 0
+      }
+
       // A question over its page: the card's own glass is live, so the window is too; answered, the picture again.
       let page = try ctx.unwrap(d.e2eBrowser(tabID: mini), "mini-window page")
       try await ctx.waitForJS(page, "window.__ready === true", timeout: 15)

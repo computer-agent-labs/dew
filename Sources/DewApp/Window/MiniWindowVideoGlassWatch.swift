@@ -41,8 +41,12 @@ final class MiniWindowVideoGlassWatch {
     askSoon()
   }
 
-  /// Asks again on the next turn (a full screen given up, a change only its owner hears of).
-  func recheck() { askSoon() }
+  /// Asks again on the next turn (a full screen given up, a window ordered in, out or reordered without a key change:
+  /// `StaysClosedWindow.order`). Nothing before the first mini-window.
+  func recheck() {
+    guard !tokens.isEmpty else { return }
+    askSoon()
+  }
 
   private var isEnabled: Bool {
     MiniWindowVideoGlass.isEnabled(environment: environment, ownGlass: MaxGlass.mode == .own,
@@ -107,7 +111,7 @@ final class MiniWindowVideoGlassWatch {
     // Nothing playing and nothing to turn off: no window is read (a drag of any of Dew's windows asks every turn).
     guard !sources.isEmpty || holds.contains(where: { $0.1.isOn || $0.1.isLeaving }) else { return }
     let order = sources.isEmpty ? [:] : Self.frontToBack()
-    let videos = sources.map { Self.surface($0, order: order) }
+    let videos = sources.map { Self.surface($0, order: order, missing: -1) }   // unlisted: never behind
     for (background, hold) in holds {
       guard let window = background.window as? MiniWindow,
             MiniWindowVideoGlass.isSeen(Self.shown(window), keepsOwnDesktop: TestLaunch.keepsOwnDesktop) else {
@@ -118,7 +122,7 @@ final class MiniWindowVideoGlassWatch {
         || (window.windowController as? MiniWindowController)?.state.isFullScreen == true
       // Our other glass in it that stays live on the picture (a question, a toast, the find bar): the window stays live.
       let holdsLive = Self.otherLiveGlass(in: window, outside: background) > 0
-      let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window, order: order), fullScreen: fullScreen,
+      let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window, order: order, missing: .max), fullScreen: fullScreen,
                                                                 holdsLive: holdsLive, videos: videos)
       hold.update(wanted: wanted, immediately: !enabled || fullScreen || holdsLive)
     }
@@ -165,17 +169,15 @@ final class MiniWindowVideoGlassWatch {
     return windows
   }
 
-  /// Dew's windows front to back, by number, as the window server orders them (on every Space: a background test run's
-  /// windows are on a desktop of their own), read once per ask with a video playing.
+  /// Dew's windows front to back, by number, from one window-server snapshot per ask with a video playing (on every
+  /// Space: a background test run's windows are on a desktop of their own). Every window compared comes from it.
   private static func frontToBack() -> [Int: Int] {
     let pid = ProcessInfo.processInfo.processIdentifier
     guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     else { return [:] }
-    var order: [Int: Int] = [:]
-    for info in list where (info[kCGWindowOwnerPID as String] as? Int32) == pid {
-      if let number = info[kCGWindowNumber as String] as? Int, order[number] == nil { order[number] = order.count }
-    }
-    return order
+    return MiniWindowVideoGlass.frontToBack(list.compactMap { info in
+      (info[kCGWindowOwnerPID as String] as? Int32) == pid ? info[kCGWindowNumber as String] as? Int : nil
+    })
   }
 
   private static func shown(_ window: NSWindow) -> MiniWindowVideoGlass.Shown {
@@ -183,10 +185,10 @@ final class MiniWindowVideoGlassWatch {
           occlusionVisible: window.occlusionState.contains(.visible))
   }
 
-  private static func surface(_ window: NSWindow, order: [Int: Int]) -> MiniWindowVideoGlass.Surface {
+  /// `missing`: the order of a window the snapshot didn't list (never mixed with another source of order).
+  private static func surface(_ window: NSWindow, order: [Int: Int], missing: Int) -> MiniWindowVideoGlass.Surface {
     let screen = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-    // A window the window server didn't list (it always lists ours): AppKit's own order.
     return MiniWindowVideoGlass.Surface(frame: window.frame, screen: screen, number: window.windowNumber,
-                                        order: order[window.windowNumber] ?? (10_000 + window.orderedIndex))
+                                        order: order[window.windowNumber] ?? missing)
   }
 }
