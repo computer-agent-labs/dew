@@ -66,18 +66,18 @@ extension UISuites {
   }
 
   static let glassInkTitles = [
-    "Sample Directory: Public Listings and Much More Here",
-    "A Sample Essay on Hiring the First Ten People There",
+    "Garden Club: Seed Swap Directory and Planting Notes",
+    "A Field Guide to Birds of the Northern Coast, Volume 2",
     "New Main Page With a Long Title Under the Glass",
     "WMQ Hamburgefonstiv 0123456789 Legibility Probe Row",
-    "example.com/trending/1234 Sample Trending Topics",
-    "Sample Event Side Sessions | The Long Announcement",
-    "Version 1.0 and the Launch Schedule for Everyone",
-    "Sample Leaderboard Weekly Standings and Highlights",
-    "Thoughts | Notion Workspace for the Whole Team Here",
-    "An Archive of Every Sample Page We Ever Kept Open",
-    "Sample Directory: Public Listings Shown Again",
-    "A Sample Essay on Raising a First Round of Money",
+    "example.org/p/2100373557139 Long Article Title Now",
+    "Bake Sale Signups closed | The Long Announcements",
+    "Ferry 1.0 and the Harbour Timetables for Everyone.",
+    "Chess Club Leaderboard: Weekly Standings and Notes",
+    "Thoughts | Shared Notebooks for the Whole Team Here",
+    "The Long Archive of Every Page We Ever Kept Open",
+    "Garden Club: Seed Swap Directory and Notes Again",
+    "A Field Guide to Ferns and Mosses of the Old Woods",
   ]
 
   /// The table. A surface that can't be opened in a run (no live backdrop of ours in this build) skips with its reason,

@@ -3,13 +3,13 @@
 (docs/public-repo.md), for `make lint` (its rules 18 and 20).
 
 Rule 18: a Swift file outside Private/ (Sources/, Tests/) may not name a type (class, struct, enum, protocol, actor,
-typealias) or a top-level function declared only in Private/Sources or Private/Tests: a checkout without Private/
-wouldn't build. The private repository's other Swift (its own apps and experiments) isn't read. Comments
+typealias) or a top-level function declared only in Private/Sources or Private/Tests: a checkout without the
+optional Private/ folder wouldn't build. The private repository's other Swift (its own apps and experiments) isn't read. Comments
 and string literals don't count. A name public code declares too (a member, an enum case, a local) is left alone, so
 members of private extensions aren't caught here: `make build PUBLIC=1` finds those. A tree without Private/ passes.
 
-Rule 20: a file outside Private/ names a Private/ path only at a hook point (PRIVATE_POINTS), and no internal doc (the
-private repository's list, INTERNAL_DOCS_LIST).
+Rule 20: a file outside Private/ names a Private/ path only at a hook point (PRIVATE_POINTS), and no internal doc listed
+in the optional private file (INTERNAL_DOCS_LIST).
 
 usage: check-public-private.py [ROOT]
 """
@@ -85,13 +85,13 @@ PRIVATE_POINTS = re.compile(r'Private/(?:' + PATH_END[3:-1] + r'|(?:'
     r'|Tests(?:/DewCoreTests|/Fixtures)?|Config(?:/Server\.xcconfig)?'
     r'|Helpers(?:/PasswordsExport/prebuilt/PasswordsExport\.app)?'
     r'|scripts(?:/(?:lint-known\.txt|unit_test_paths\.py|check-passwords-helper\.sh|dev-app-production-hosts'
-    r'|dev-app-server\.zsh|internal-docs\.txt|mock-dew(?:/billing\.mjs)?))?'
+    r'|dev-app-server\.zsh|mock-dew(?:/(?:billing|areas)\.mjs)?))?'
     r'|gate/internal-docs\.txt|server(?:/\.env\.local|/convex/live\.ts)?|private\.mk|\.git|ios)/?' + PATH_END + ')')
 # A path into Private/: from the root (`Private/…`) or relative (`../Private/…`), not a folder of that name elsewhere.
 PRIVATE_PATH = re.compile(r'(?:(?<![\w/.-])|(?<=\.\./))Private/[\w./+<>-]*')
-# The private repository's internal docs: its own list, one regular expression a line ('#' starts a comment). Without
-# it (no Private/), there are none to name.
-INTERNAL_DOCS_LIST = 'Private/scripts/internal-docs.txt'
+# Internal docs, listed in the optional private file: one regular expression a line ('#' starts a comment). A checkout
+# without the optional Private/ folder has none to name.
+INTERNAL_DOCS_LIST = 'Private/gate/internal-docs.txt'
 
 
 def internal_docs(root):

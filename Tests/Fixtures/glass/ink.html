@@ -18,8 +18,8 @@
 <div class="band"></div>
 <script>
   const q = new URLSearchParams(location.search);
-  const title = q.get('t') || 'Sample Directory: Public Listings and the Long Row Title Under the Glass';
-  const words = 'Sample Directory Public Listings Sample Essay Hiring People New Main Page Workspace Glass Legible Through Hamburgefonstiv WMQ 0123456789'.split(' ');
+  const title = q.get('t') || 'Garden Club: Seed Swap Directory and Notes, and the Long Row Title Under the Glass';
+  const words = 'Garden Club Seed Swap Field Guide Birds Northern New Main Page Workspace Glass Legible Through Hamburgefonstiv WMQ 0123456789'.split(' ');
   let text = '';
   for (let i = 0; i < 260; i++) text += '<p>' + words[i % words.length] + ' ' + words[(i * 7) % words.length] + ' ' + words[(i * 3 + 1) % words.length] + '</p>';
   document.getElementById('ink').innerHTML = text;
