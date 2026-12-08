@@ -18,6 +18,8 @@ protocol BackendWiringExtras: AnyObject {
   func intercepts(_ url: URL, tabID: UUID?, in app: AppState) -> Bool
   /// Whether `url` is one `intercepts` handles, before it loads.
   func isInterceptedURL(_ url: URL, backend: DewBackend) -> Bool
+  /// Whether `url` may be one `intercepts` handles, before the backend is made (a link opened at launch): held for it.
+  func isEarlyInterceptedURL(_ url: URL, apiBase: URL?) -> Bool
   /// The person just signed in: what asked for the account goes on.
   func signedIn(_ app: AppState)
 }

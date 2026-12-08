@@ -378,9 +378,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !plan.closePopOut {
               app.runtime.navigationInterceptor = { url, tabID in
                 guard tabID == externalTab.id,
-                      DewMagicLink.parse(url, apiBase: earlyAPIBase) != nil
-                        || DewBillingReturn.parse(url, apiBase: earlyAPIBase) != nil
-                        || DewLandingPlanLink.parse(url) != nil else { return false }
+                      isSignInLink(url)
+                        || AppExtras.backendWiring?.isEarlyInterceptedURL(url, apiBase: earlyAPIBase) == true
+                else { return false }
                 earlyExternalAppNavigation = url
                 return true
               }
