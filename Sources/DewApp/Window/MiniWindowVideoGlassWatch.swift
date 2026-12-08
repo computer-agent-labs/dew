@@ -76,7 +76,7 @@ final class MiniWindowVideoGlassWatch {
       NSWindow.didDeminiaturizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.willEnterFullScreenNotification,
       NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
       NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification, MaxGlassBackdrop.didChange,
-      MaxGlassPresence.didChange, BrowserContainerView.attachmentDidChange,
+      MaxGlassWallpaper.backingDidChange, MaxGlassPresence.didChange, BrowserContainerView.attachmentDidChange,
     ]
     for name in changes {
       tokens.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
