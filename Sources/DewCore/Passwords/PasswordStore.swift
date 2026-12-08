@@ -7,11 +7,15 @@ public struct SavedCredential: Hashable, Sendable, Identifiable {
   public var username: String
   /// Optional user label, shown as "host (label)".
   public var label: String
+  /// Last saved from a plain-http page or sign-in card. Only a server's sign-in card reads it: on plain http (not
+  /// loopback) it fills with marked logins only (`PasswordsController.httpAuthCredentials`). Unmarked means https.
+  public var overPlainHTTP: Bool
 
-  public init(host: String, username: String, label: String = "") {
+  public init(host: String, username: String, label: String = "", overPlainHTTP: Bool = false) {
     self.host = host
     self.username = username
     self.label = label
+    self.overPlainHTTP = overPlainHTTP
   }
 
   public var id: String { "\(host)\u{1}\(username)" }
@@ -51,6 +55,8 @@ public protocol PasswordStore: Sendable {
   func password(host: String, username: String) throws -> String?
   /// Adds or replaces the login for (host, username).
   func save(host: String, username: String, password: String, label: String) throws
+  /// The same, marking it saved over plain http (`SavedCredential.overPlainHTTP`) or not: the latest save decides.
+  func save(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws
   /// Deletes the login, and its one-time code with it.
   func delete(host: String, username: String) throws
   /// The login's authenticator seed (`OneTimeCodeSeed`), read only when Dew fills or shows a code; nil when it has none.
@@ -72,21 +78,28 @@ public extension PasswordStore {
   func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {}
   func loginsWithOneTimeCodes() throws -> Set<String> { [] }
 
-  /// Saves a login, with validation: host normalized, username / password required.
-  func upsert(host rawHost: String, username: String, password: String, label: String = "") throws {
-    guard let host = SiteMatching.normalizedHost(rawHost) else { throw PasswordStoreError.invalidHost }
-    guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
-    guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
+  /// Stores that keep no plain-http mark (the iOS app's own) save without it: the login counts as https.
+  func save(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws {
     try save(host: host, username: username, password: password, label: label)
   }
 
+  /// Saves a login, with validation: host normalized, username / password required.
+  func upsert(host rawHost: String, username: String, password: String, label: String = "", overPlainHTTP: Bool = false) throws {
+    guard let host = SiteMatching.normalizedHost(rawHost) else { throw PasswordStoreError.invalidHost }
+    guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
+    guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
+    try save(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
+  }
+
   /// Edits a login, moving it when the host or username changed. The new item
-  /// is saved before the old one goes, so a save the Keychain refuses loses nothing. Its one-time code moves with it.
+  /// is saved before the old one goes, so a save the Keychain refuses loses nothing. Its one-time code moves with it, and
+  /// so does its plain-http mark while the host stays.
   func replace(_ original: SavedCredential?, host: String, username: String, password: String, label: String) throws {
     guard let normalized = SiteMatching.normalizedHost(host) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
     guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
-    try save(host: normalized, username: username, password: password, label: label)
+    try save(host: normalized, username: username, password: password, label: label,
+             overPlainHTTP: original.map { $0.host == normalized && $0.overPlainHTTP } ?? false)
     if let original, original.host != normalized || original.username != username {
       if let seed = try oneTimeCode(host: original.host, username: original.username) {
         try saveOneTimeCode(seed, host: normalized, username: username)
@@ -115,7 +128,11 @@ public final class InMemoryPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   public func save(host: String, username: String, password: String, label: String) throws {
-    let credential = SavedCredential(host: host, username: username, label: label)
+    try save(host: host, username: username, password: password, label: label, overPlainHTTP: false)
+  }
+
+  public func save(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws {
+    let credential = SavedCredential(host: host, username: username, label: label, overPlainHTTP: overPlainHTTP)
     lock.withLock { items[credential.id] = (credential, password) }
   }
 

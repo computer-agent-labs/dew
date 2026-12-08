@@ -242,6 +242,14 @@ final class KeychainPasswordStoreQueryTests: XCTestCase {
     XCTAssertEqual(attributes[kSecAttrDescription as String] as? String, "Web form password")
     XCTAssertEqual(attributes[kSecValueData as String] as? Data, Data("pw".utf8))
     XCTAssertEqual(attributes[kSecAttrSynchronizable as String] as? Bool, true)
+    XCTAssertNil(attributes[kSecAttrType as String], "unmarked: https")
+    XCTAssertNil(attributes[kSecAttrPath as String], "nothing in the item's unique key")
+    let marked = KeychainPasswordStore.newItemAttributes(host: "h", username: "u", password: "p", label: "", synchronizable: false,
+                                                         overPlainHTTP: true)
+    XCTAssertEqual((marked[kSecAttrType as String] as? NSNumber)?.uint32Value, 0x6874_7470, "'http'")
+    XCTAssertNil(marked[kSecAttrPath as String], "the mark isn't in the unique key: marked and unmarked saves are one item")
+    XCTAssertNil(KeychainPasswordStore.baseQuery(host: "h", username: "u", dataProtection: true, accessGroup: nil)[kSecAttrType as String],
+                 "no query asks for the plain-http mark: every reader finds the login, marked or not")
     XCTAssertEqual(KeychainPasswordStore.newItemAttributes(host: "h", username: "u", password: "p", label: "work", synchronizable: false)[kSecAttrLabel as String] as? String,
                    "h (work)")
   }

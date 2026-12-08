@@ -856,7 +856,9 @@ final class PageCardsRoot: NSView {
     // No wider than the pane allows, or than the mini-window's page less 20 pt each side (`modalCardRoom`).
     PromptCard.fitAll(in: card, room: style == .pane ? PageCards.paneCardWidth(in: bounds.width) : bounds.width - 40)
     let size = card.fittingSize
+    // Centered by the card alone; a part reaching past its bottom (`overhangBelow`) is in its frame, below.
+    let below = (card as? SizedModal)?.overhangBelow ?? 0
     card.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
-                        width: size.width, height: size.height)
+                        width: size.width, height: size.height + below)
   }
 }

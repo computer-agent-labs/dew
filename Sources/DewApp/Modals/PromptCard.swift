@@ -89,6 +89,9 @@ final class PromptCard: NSView {
   private let content: NSView?
   private let contentSpacing: CGFloat?
   private var monitor: Any?
+  /// A key the card's content takes before the card's own keys (true: it goes no further), while the card answers keys:
+  /// a list open over the card (the sign-in card's saved logins) takes ↑ ↓ ⏎ and Esc first.
+  var contentKey: ((NSEvent) -> Bool)?
   private let iconSpec: IconSpec?
   /// The 30 pt box the icon sits in, in the card's own coordinates, as last laid out (null with no icon): centered above
   /// the title, or inline before its first line. A picture drawn over the card (an extension's icon) goes here.
@@ -409,6 +412,7 @@ final class PromptCard: NSView {
       guard PageCardsLayerView.takesKeys(self) else { return event }
       // A key that ends an input method's composition (marked text in the field) is the field's (`ContentKeyMonitor`).
       if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
+      if self.contentKey?(event) == true { return nil }
       for spec in self.specs where !spec.triggerKeys.isEmpty {
         if event.matches(keyCapTokens: spec.triggerKeys) {
           if InputLog.isOn {

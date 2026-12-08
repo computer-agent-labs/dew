@@ -152,6 +152,21 @@ final class AccountPasswordsTests: XCTestCase {
     XCTAssertEqual(Set(keychain.items.compactMap { $0.attributes[kSecAttrSecurityDomain as String] as? String }), ["dew-account:bob"])
   }
 
+  /// A login saved over plain http keeps that mark in its item and reads it back; the latest save decides, an edit that
+  /// keeps the host keeps it, and an item without it (every earlier one) is https.
+  func testThePlainHTTPMarkIsKeptOnTheItemAndTheLatestSaveDecides() throws {
+    let keychain = FakeKeychain()
+    let ann = store(keychain, account: "ann")
+    try ann.save(host: "router.lan", username: "admin", password: "pw", label: "", overPlainHTTP: true)
+    XCTAssertEqual(try ann.credentials().map(\.overPlainHTTP), [true])
+    XCTAssertEqual((keychain.items.first?.attributes[kSecAttrType as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.plainHTTPType)
+    try ann.replace(try ann.credentials().first, host: "router.lan", username: "admin", password: "pw2", label: "home")
+    XCTAssertEqual(try ann.credentials().map(\.overPlainHTTP), [true], "edited in Passwords: kept")
+    try ann.save(host: "router.lan", username: "admin", password: "pw3", label: "home")
+    XCTAssertEqual(try ann.credentials().map(\.overPlainHTTP), [false], "saved again over https")
+    XCTAssertEqual(keychain.items.count, 1)
+  }
+
   /// A login's one-time code is a generic password beside it: the account's own (its security domain as the service),
   /// synced under the same flag, never another account's, replaced rather than doubled, and gone with its login.
   func testOneTimeCodesLiveBesideTheirLoginsInEachAccount() throws {

@@ -261,6 +261,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(passwords.showsKeyButton(tabID: back), "title-bar key button shown for the page brought forward")
       }
 
+      Self.basicAuthTests(s, web: web)
+
       // Patch 0026, the native form signal (docs/engine-cef-patches/pending/0026-COVERAGE.md). Each
       // test first asserts the native path is on in the page (`nativeFormSignalPage`); on an engine without 0026, or
       // with DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1, they're ENV-blocked, never passed.

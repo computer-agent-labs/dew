@@ -207,8 +207,11 @@ final class PasswordsSystem {
     return handled
   }
 
-  func tabDidNavigate(_ tabID: UUID) {
+  /// `url`: the new document's (nil: the page's as `mainFrameURL` reads it).
+  func tabDidNavigate(_ tabID: UUID, url: URL? = nil) {
     controller.tabDidNavigate(tabID)
+    // A server's sign-in answered on this page: the server let it through ("Save password?").
+    controller.httpAuthPageLoaded(tabID: tabID, url: url)
     // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
     if !isBuiltInDefault, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
       Task { @MainActor in await browser.installPasswordScript(PasswordsPageScript.userScript) }

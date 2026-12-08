@@ -46,36 +46,62 @@ enum PagePromptCards {
 // MARK: - Sign-in pages
 
 /// `HTTPAuthModalView`: "Sign in", the site, username and password fields (spacious, 5 pt apart), Log In / Cancel. The
-/// username field takes the keys when it comes.
+/// username field takes the keys when it comes. With Dew Keychain the default password manager and logins saved for the
+/// server's host (`KeychainHTTPAuthRequest.logins`), the list a page's login field shows (`SuggestionList`) opens under
+/// the username field, with Touch ID on the highlighted row (`ListTouchID`): a touch fills that login; ⏎ or a click asks
+/// in Dew's fill card (`FillAsk`), or with macOS's prompt where Touch ID can't answer in Dew's view. A fill only fills:
+/// the person still presses Log In. Typing in a field closes the list, and so does Esc (the next Esc cancels the card).
 @MainActor
 final class HTTPAuthModal: SizedModal {
   private let card: PromptCard
-  private let username: ModalField
-  private let password: ModalField
+  let username: ModalField
+  let password: ModalField
+  private let request: any HTTPAuthRequest
+  private let keychain: KeychainHTTPAuthRequest?
+  private let app: AppState
+  /// Log In (true) or Cancel, as the card's buttons answer.
+  private(set) var respond: (Bool) -> Void = { _ in }
+  private var answered = false
+  /// The host's saved logins, under the username field while they're offered.
+  private(set) var list: SuggestionList?
+  private var loginList: HTTPAuthLoginList?
+  private let listShadow = CardShadow(style: .glassPanel)
 
   init(app: AppState, request: any HTTPAuthRequest, onDismiss: @escaping () -> Void) {
+    self.app = app
+    self.request = request
+    let keychain = (request as? KeychainHTTPAuthRequest).flatMap { $0.fills && !$0.logins.isEmpty ? $0 : nil }
+    self.keychain = keychain
     username = ModalField(app: app, placeholder: "username")
     password = ModalField(app: app, placeholder: "password", secure: true)
     // A site's own sign-in: macOS's AutoFill may offer its saved logins (`NativeFieldAutoFill` types the rest as none).
     username.field.contentType = .username
     password.field.contentType = .password
     let fields = VerticalStack([username, password], spacing: 5)
-    var respond: (Bool) -> Void = { _ in }
+    var answer: (Bool) -> Void = { _ in }
     card = PromptCard(app: app, title: "Sign in", icon: "lock.fill", text: SiteName.origin(of: request.origin) ?? request.realm,
-                          buttons: [PromptCard.Button(title: "Log In", role: .mainAction) { respond(true) },
-                                    PromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }],
+                          buttons: [PromptCard.Button(title: "Log In", role: .mainAction) { answer(true) },
+                                    PromptCard.Button(title: "Cancel", role: .cancelAction) { answer(false) }],
                           content: fields, identifier: "modal.httpAuth")
     card.handsIdentifier = true
     super.init(frame: .zero)
+    card.contentKey = { [weak self] event in self?.listKey(event) ?? false }
     respond = { [weak self] login in
       guard let self else { return }
+      self.answered = true
+      self.hideList()
       request.respond(username: login ? self.username.value : nil, password: login ? self.password.value : nil)
       onDismiss()
     }
+    answer = { [weak self] login in self?.respond(login) }
     addSubview(card)
     // Tab goes from the username to the password and back.
     username.field.nextKeyView = password.field
     password.field.nextKeyView = username.field
+    // Typing in a field closes the list: the person types this sign-in themselves.
+    for field in [username, password] { field.onEdit = { [weak self] in self?.closeList() } }
+    keychain?.onFill = { [weak self] login in self?.show(filled: login) }
+    if keychain != nil { makeList() }
   }
 
   @available(*, unavailable)
@@ -85,20 +111,171 @@ final class HTTPAuthModal: SizedModal {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if window == nil {
+      // Drawn again later (its page shown again, a fill card over it gone): the list opens again then.
+      hideList()
+      return
+    }
     // `.onAppear { usernameFocused = true }`: the keys go to the card, not the page under it.
     // Only a card that takes the keys (`PageCardsLayerView.takesKeys`): a split view's other pane's card leaves the
     // keyboard in the page being typed in; a click into the field still gives it the keyboard.
-    if window != nil {
-      DispatchQueue.main.async { [weak self] in
-        guard let self, PageCardsLayerView.takesKeys(self) else { return }
-        self.username.focus()
-      }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window != nil, PageCardsLayerView.takesKeys(self) else { return }
+      self.start()
     }
   }
 
+  /// As the card shows taking the keys: a fill made already (a card drawn again) goes in; else the list offers the host's
+  /// logins.
+  private func start() {
+    username.focus()
+    if let filled = keychain?.filled {
+      show(filled: filled)
+      return
+    }
+    // Not once the person closed it (Esc, or typing) on this question's card.
+    guard let keychain, !answered, !keychain.listClosed else { return }
+    showList()
+  }
+
+  /// The person closed the list, or typed with it closed (after a pick): it stays closed for this question, a card drawn
+  /// again included.
+  private func closeList() {
+    keychain?.listClosed = true
+    hideList()
+  }
+
+  /// The login filled after the yes: both fields, and the list goes.
+  private func show(filled login: (username: String, password: String)) {
+    guard !answered else { return }
+    username.value = login.username
+    password.value = login.password
+    hideList()
+  }
+
+  /// Highlights the saved login at `index`, as ↓ or the pointer does.
+  func pickLogin(_ index: Int) { highlight(index) }
+
+  private func makeList() {
+    guard let keychain else { return }
+    let list = SuggestionList(app: app)
+    let loginList = HTTPAuthLoginList(logins: keychain.logins)
+    loginList.selected = keychain.picked
+    loginList.onTouch = { [weak keychain] login, proof in
+      guard proof.take() else { return }
+      keychain?.fill(login)
+    }
+    list.choose = { [weak self] index in self?.choose(index) }
+    list.hover = { [weak self] index in self?.highlight(index) }
+    let tabID = keychain.pageID ?? UUID()
+    list.touch = ListTouchID(host: list, picker: loginList, tabID: tabID, authenticator: { [weak keychain] in keychain?.passwords?.authenticator })
+    list.touch?.onChange = { [weak self] in self?.refreshList() }
+    list.isHidden = true
+    listShadow.isHidden = true
+    addSubview(listShadow)
+    addSubview(list)
+    self.list = list
+    self.loginList = loginList
+  }
+
+  private func showList() {
+    guard let list, keychain?.filled == nil else { return }
+    list.isHidden = false
+    refreshList()
+  }
+
+  private func hideList() {
+    guard let list, !list.isHidden else { return }
+    list.touch?.stop()
+    list.isHidden = true
+    listShadow.isHidden = true
+    // Laid out again now: the room below the card (`overhangBelow`) goes with the list, so a click there is the dim's.
+    needsLayout = true
+  }
+
+  private func refreshList() {
+    guard let list, let keychain, !list.isHidden else { return }
+    list.touch?.update()
+    let rows = keychain.logins.map { login in
+      SuggestionList.Row(icon: "key.fill", title: login.username.isEmpty ? "(no username)" : login.username,
+                         subtitle: "from \(login.prettyHostWithLabel)")
+    }
+    list.show(rows, trailing: nil, selected: keychain.picked, glyph: list.touch?.glyph)
+    needsLayout = true
+  }
+
+  private func highlight(_ index: Int) {
+    guard let keychain, keychain.logins.indices.contains(index) else { return }
+    keychain.picked = index
+    loginList?.selected = index
+    refreshList()
+  }
+
+  /// ⏎ or a click on a login: Dew's fill card over the page asks for Touch ID, or macOS's prompt where Touch ID can't answer
+  /// in Dew's view; its yes fills.
+  private func choose(_ index: Int) {
+    guard let keychain, let passwords = keychain.passwords, keychain.logins.indices.contains(index) else { return }
+    highlight(index)
+    let login = keychain.logins[index]
+    hideList()
+    Task { @MainActor [weak keychain] in
+      let reason = PasswordsSystem.httpAuthReason(login)
+      var ok = false
+      if let page = keychain?.pageID, let asked = await passwords.askInCard(.login(login, reason: reason), tabID: page) {
+        ok = asked
+      } else {
+        ok = await passwords.httpAuthSheet(reason: reason)
+      }
+      if ok { keychain?.fill(login) }
+    }
+  }
+
+  /// While the list shows (plain keys only), before the card's own keys (`PromptCard.contentKey`): ↑ / ↓ move its
+  /// highlight, ⏎ picks it, Esc closes the list and leaves the card (the next Esc cancels it).
+  private func listKey(_ event: NSEvent) -> Bool {
+    guard let keychain, let list, !list.isHidden,
+          event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+    switch event.keyCode {
+    case 125: highlight(min(keychain.picked + 1, keychain.logins.count - 1))
+    case 126: highlight(max(keychain.picked - 1, 0))
+    case 36, 76: choose(keychain.picked)
+    case 53: closeList()
+    default: return false
+    }
+    return true
+  }
+
+  /// The open list's part below the card (`SizedModal.overhangBelow`): with two or more logins it reaches past the card's
+  /// bottom, and the place gives this view that room so its rows there take clicks and hover.
+  private var overhang: CGFloat = 0
+  override var overhangBelow: CGFloat { overhang }
+
   override func layout() {
     super.layout()
-    card.frame = bounds
+    // The card at the top, its own height; the rest of the frame (`overhang`) is room for the list.
+    let height = card.fittingSize.height
+    card.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
+    guard let list, !list.isHidden else {
+      setOverhang(0)
+      return
+    }
+    card.layoutSubtreeIfNeeded()
+    let field = username.convert(username.bounds, to: self)
+    let size = list.fittingSize
+    // 2 pt under the username field, centered on the card (the list is as wide as the card).
+    let frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: field.maxY + 2, width: size.width, height: size.height)
+    setOverhang(max(0, (frame.maxY - height).rounded(.up)))
+    list.frame = frame
+    listShadow.frame = bounds
+    listShadow.isHidden = false
+    listShadow.show([CardShadow.Card(rect: frame, cornerRadius: SuggestionList.cornerRadius, coverRadius: SuggestionList.cornerRadius)],
+                    animation: nil)
+  }
+
+  private func setOverhang(_ value: CGFloat) {
+    guard value != overhang else { return }
+    overhang = value
+    superview?.needsLayout = true
   }
 }
 

@@ -154,6 +154,32 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(proofs.last.map { [$0.take(), $0.take()] }, [true, false])
   }
 
+  /// A server's sign-in card's list (`HTTPAuthLoginList`): as a page field's list, a touch picks only the login its wait
+  /// was armed for while that login is still highlighted, once per arm, and never in the list's first half second.
+  func testASignInCardsTouchPicksOnlyTheArmedLoginStillHighlighted() throws {
+    let octo = SavedCredential(host: "localhost", username: "octo"), amy = SavedCredential(host: "localhost", username: "amy")
+    XCTAssertNil(HTTPAuthLoginList(logins: [octo]).armTouch(tabID: tab), "not in the list's first half second")
+    let list = HTTPAuthLoginList(logins: [octo, amy], shownAt: Date(timeIntervalSinceNow: -1))
+    var filled: [String] = []
+    list.onTouch = { login, proof in if proof.take() { filled.append(login.username) } }
+    let first = try XCTUnwrap(list.armTouch(tabID: tab))
+    list.selected = 1
+    XCTAssertFalse(list.touched(first), "a login no longer highlighted")
+    list.selected = 0
+    XCTAssertFalse(list.touched(first), "a spent arm")
+    let older = try XCTUnwrap(list.armTouch(tabID: tab))
+    let newer = try XCTUnwrap(list.armTouch(tabID: tab))
+    XCTAssertFalse(list.touched(older), "an arm since replaced")
+    list.disarmTouch(tabID: tab)
+    XCTAssertFalse(list.touched(newer), "disarmed")
+    XCTAssertTrue(filled.isEmpty, "none of those filled")
+    list.selected = 1
+    let second = try XCTUnwrap(list.armTouch(tabID: tab))
+    XCTAssertTrue(list.touched(second))
+    XCTAssertFalse(list.touched(second), "one pick per arm")
+    XCTAssertEqual(filled, ["amy"], "the highlighted login, with the touch's proof")
+  }
+
   /// A touch picks only from a list on a field the person focused themselves (their click or Tab just before), or that
   /// field again with no click or Tab of theirs since (the window back in front): never from one a page's or an agent's
   /// focus opened, even in the same frame as the person's field, and the person's own focus counts from then on.
@@ -648,6 +674,176 @@ final class PasswordsControllerTests: XCTestCase {
     controller.dismissSave(tabID: tab)
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"newer-pass"}"#, origin: "https://login.github.com")
     XCTAssertEqual(prompts.count, asked)
+  }
+
+  /// A server's own sign-in (HTTP Basic): "Save password?" once the server lets the page load, on the challenge's host
+  /// (a local server's port and scheme aside, as the store keeps neither), never for an answer it turned down, a page
+  /// that went elsewhere or came too late, a proxy, or while another password manager is the default.
+  func testServerSignInIsOfferedForSavingOnceTheServerTakesIt() throws {
+    let controller = makeController()
+    var clock = Date(timeIntervalSinceReferenceDate: 0)
+    controller.now = { clock }
+    var prompts: [PasswordsController.PendingSave] = []
+    controller.onPendingSave = { _, pending in prompts.append(pending) }
+    let server = URL(string: "http://localhost:8080")!
+    let page = URL(string: "http://localhost:8080/")!
+
+    // Turned down (the server asks the same origin and realm again): forgotten, nothing offered when the page loads.
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "dev", password: "wrong")
+    _ = controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Admin")
+    controller.httpAuthPageLoaded(tabID: tab, url: page)
+    XCTAssertTrue(prompts.isEmpty, "a turned-down answer is never offered")
+    // Then taken; another server's question in between isn't this one's no.
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "dev", password: "right")
+    _ = controller.httpAuthChallenged(tabID: tab, origin: URL(string: "http://localhost:8081")!, realm: "Admin")
+    XCTAssertTrue(prompts.isEmpty, "nothing before the page loads")
+    controller.httpAuthPageLoaded(tabID: tab, url: page)
+    XCTAssertEqual(prompts, [.init(host: "localhost", username: "dev", password: "right", isUpdate: false, overPlainHTTP: true)])
+    controller.httpAuthPageLoaded(tabID: tab, url: page)
+    XCTAssertEqual(prompts.count, 1, "once")
+    try controller.confirmSave(tabID: tab, username: "dev", password: "right")
+    XCTAssertEqual(try controller.store.password(host: "localhost", username: "dev"), "right")
+    XCTAssertEqual(try controller.store.credentials().first { $0.host == "localhost" }?.overPlainHTTP, true, "saved over plain http")
+
+    // Saved already: nothing; a changed password: the update.
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "dev", password: "right")
+    controller.httpAuthPageLoaded(tabID: tab, url: page)
+    XCTAssertEqual(prompts.count, 1, "already saved")
+    controller.httpAuthAnswered(tabID: tab, origin: URL(string: "https://localhost")!, realm: "Admin", isProxy: false,
+                                username: "dev", password: "newer")
+    controller.httpAuthPageLoaded(tabID: tab, url: URL(string: "https://localhost/admin")!)
+    XCTAssertEqual(prompts.last, .init(host: "localhost", username: "dev", password: "newer", isUpdate: true))
+    controller.dismissSave(tabID: tab)
+
+    func offered(_ answer: () -> Void, loads url: URL = page) -> Bool {
+      let before = prompts.count
+      answer()
+      controller.httpAuthPageLoaded(tabID: tab, url: url)
+      return prompts.count > before
+    }
+    XCTAssertFalse(offered({ controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false,
+                                                         username: "dev", password: "newer") }), "declined in this page")
+    XCTAssertFalse(offered({ controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false,
+                                                         username: "amy", password: "pw") }, loads: URL(string: "http://example.com/")!),
+                   "the page went to another host")
+    XCTAssertFalse(offered({
+      controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "amy", password: "pw")
+      clock += PasswordsController.httpAuthSaveWindow + 1
+    }), "the page came too late to be the server's answer")
+    XCTAssertFalse(offered({ controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Proxy", isProxy: true,
+                                                         username: "amy", password: "pw") }), "a proxy's sign-in")
+    XCTAssertFalse(offered({ controller.httpAuthAnswered(tabID: tab, origin: URL(string: "ftp://localhost")!, realm: "Admin",
+                                                         isProxy: false, username: "amy", password: "pw") }), "not a web page")
+    controller.isActive = false
+    XCTAssertFalse(offered({ controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false,
+                                                         username: "amy", password: "pw") }), "another password manager")
+    controller.isActive = true
+    XCTAssertTrue(offered({ controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false,
+                                                        username: "amy", password: "pw") }))
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "bo", password: "pw")
+    controller.tabDidClose(tab)
+    controller.httpAuthPageLoaded(tabID: tab, url: page)
+    XCTAssertNotEqual(prompts.last?.username, "bo", "a closed page's answer goes with it")
+  }
+
+  /// A server's sign-in is saved by its own host's logins, as its card fills: another host of the site's login is neither
+  /// updated with it (that host's form would get this server's password) nor counts as saving it (its card would never
+  /// fill).
+  func testServerSignInIsSavedForItsOwnHostNotItsSite() {
+    let controller = makeController([(SavedCredential(host: "example.com", username: "bob"), "site-pass"),
+                                     (SavedCredential(host: "admin.example.com", username: "Ann"), "ann-pass")])
+    var prompts: [PasswordsController.PendingSave] = []
+    controller.onPendingSave = { _, pending in prompts.append(pending) }
+    let admin = URL(string: "https://admin.example.com")!
+    func signIn(_ username: String, _ password: String, on origin: URL = admin) {
+      controller.httpAuthAnswered(tabID: tab, origin: origin, realm: "Admin", isProxy: false, username: username, password: password)
+      controller.httpAuthPageLoaded(tabID: tab, url: origin.appendingPathComponent("home"))
+    }
+    signIn("bob", "admin-pass")
+    XCTAssertEqual(prompts.last, .init(host: "admin.example.com", username: "bob", password: "admin-pass", isUpdate: false),
+                   "a new login for the server, not an update of the site's form login")
+    controller.dismissSave(tabID: tab)
+    signIn("carol", "site-pass", on: URL(string: "https://intranet.example.com")!)
+    XCTAssertEqual(prompts.last, .init(host: "intranet.example.com", username: "carol", password: "site-pass", isUpdate: false))
+    signIn("bob", "site-pass", on: URL(string: "https://wiki.example.com")!)
+    XCTAssertEqual(prompts.last, .init(host: "wiki.example.com", username: "bob", password: "site-pass", isUpdate: false),
+                   "the same password saved on another host of the site still asks: this server's card fills only its own")
+    let asked = prompts.count
+    signIn("ann", "ann-pass")
+    XCTAssertEqual(prompts.count, asked, "saved for this host already (the username's case aside)")
+    signIn("Ann", "new-pass")
+    XCTAssertEqual(prompts.last, .init(host: "admin.example.com", username: "Ann", password: "new-pass", isUpdate: true))
+  }
+
+  /// A fill the server turned down isn't filled again in the page, also after the person's own wrong answer, until the
+  /// page's next document.
+  func testServerSignInRefusedFillIsntRepeatedUntilThePageLoads() {
+    let controller = makeController()
+    let server = URL(string: "http://localhost:8080")!
+    XCTAssertTrue(controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Admin"), "a first question fills")
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "dev", password: "old", filled: true)
+    XCTAssertFalse(controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Admin"), "the fill was turned down")
+    XCTAssertTrue(controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Other"), "another realm's card")
+    controller.httpAuthAnswered(tabID: tab, origin: server, realm: "Admin", isProxy: false, username: "dev", password: "typo")
+    XCTAssertFalse(controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Admin"), "still, after a typed answer turned down")
+    controller.httpAuthPageLoaded(tabID: tab, url: URL(string: "http://localhost:8080/")!)
+    XCTAssertTrue(controller.httpAuthChallenged(tabID: tab, origin: server, realm: "Admin"), "the page's next document fills again")
+  }
+
+  /// The logins a server's sign-in card fills with: the challenge host's own (any port), never its site's other hosts.
+  func testServerSignInFillsWithTheHostsOwnLogins() {
+    let controller = makeController([(SavedCredential(host: "localhost", username: "dev"), "pw"),
+                                     (SavedCredential(host: "github.com", username: "octo"), "hunter2"),
+                                     (SavedCredential(host: "api.github.com", username: "bot"), "token")])
+    XCTAssertEqual(controller.httpAuthCredentials(origin: URL(string: "http://localhost:8080"), isProxy: false).map(\.username), ["dev"])
+    XCTAssertEqual(controller.httpAuthCredentials(origin: URL(string: "https://api.github.com"), isProxy: false).map(\.username), ["bot"])
+    XCTAssertEqual(controller.httpAuthCredentials(origin: URL(string: "https://gist.github.com"), isProxy: false), [])
+    XCTAssertEqual(controller.httpAuthCredentials(origin: URL(string: "http://localhost:8080"), isProxy: true), [], "a proxy's")
+    controller.isActive = false
+    XCTAssertEqual(controller.httpAuthCredentials(origin: URL(string: "http://localhost:8080"), isProxy: false), [],
+                   "another password manager is the default")
+  }
+
+  /// On plain http (not loopback) a server's sign-in card fills only with a login last saved over plain http, from a
+  /// card or a form page there; on https any of the host's logins fill; loopback fills as https does. A login saved over
+  /// https, typed into the plain-http card, asks to be saved for it.
+  func testServerSignInOnPlainHTTPFillsOnlyLoginsSavedOverPlainHTTP() throws {
+    let controller = makeController([(SavedCredential(host: "router.lan", username: "admin"), "https-pass"),
+                                     (SavedCredential(host: "nas.lan", username: "admin", overPlainHTTP: true), "http-pass"),
+                                     (SavedCredential(host: "localhost", username: "dev"), "pw"),
+                                     (SavedCredential(host: "127.0.0.1", username: "dev"), "pw")])
+    func fills(_ origin: String) -> [String] {
+      controller.httpAuthCredentials(origin: URL(string: origin), isProxy: false).map { "\($0.host) \($0.username)" }
+    }
+    XCTAssertEqual(fills("http://router.lan"), [], "saved over https: never sent to a plain-http card")
+    XCTAssertEqual(fills("https://router.lan"), ["router.lan admin"], "https: any of the host's logins")
+    XCTAssertEqual(fills("http://nas.lan:8080"), ["nas.lan admin"], "saved over plain http: fills plain http on its host")
+    XCTAssertEqual(fills("https://nas.lan"), ["nas.lan admin"])
+    XCTAssertEqual(fills("http://localhost:8080"), ["localhost dev"], "loopback never leaves the Mac")
+    XCTAssertEqual(fills("http://127.0.0.1:8080"), ["127.0.0.1 dev"])
+    XCTAssertFalse(PasswordsController.httpAuthNeedsPlainHTTPLogin(URL(string: "http://[::1]:8080")!), "IPv6 loopback")
+    XCTAssertTrue(PasswordsController.httpAuthNeedsPlainHTTPLogin(URL(string: "http://192.168.1.20:8080")!), "a LAN address")
+
+    var prompts: [PasswordsController.PendingSave] = []
+    controller.onPendingSave = { _, pending in prompts.append(pending) }
+    let router = URL(string: "http://router.lan")!
+    controller.httpAuthAnswered(tabID: tab, origin: router, realm: "Router", isProxy: false, username: "admin", password: "https-pass")
+    controller.httpAuthPageLoaded(tabID: tab, url: URL(string: "http://router.lan/status")!)
+    XCTAssertEqual(prompts.last, .init(host: "router.lan", username: "admin", password: "https-pass", isUpdate: false, overPlainHTTP: true),
+                   "saved, but not for plain http: asks, and saving marks it")
+    try controller.confirmSave(tabID: tab, username: "admin", password: "https-pass")
+    XCTAssertEqual(fills("http://router.lan"), ["router.lan admin"])
+    controller.httpAuthAnswered(tabID: tab, origin: URL(string: "https://router.lan")!, realm: "Router", isProxy: false,
+                                username: "admin", password: "changed")
+    controller.httpAuthPageLoaded(tabID: tab, url: URL(string: "https://router.lan/status")!)
+    try controller.confirmSave(tabID: tab, username: "admin", password: "changed")
+    XCTAssertEqual(fills("http://router.lan"), [], "the latest save decides: a password changed over https isn't sent to plain http")
+
+    // A form page's save records its scheme too, and the router's form login then fills its plain-http card.
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"admin","password":"form-pass"}"#, origin: "http://router.lan")
+    XCTAssertEqual(prompts.last?.overPlainHTTP, true)
+    try controller.confirmSave(tabID: tab, username: "admin", password: "form-pass")
+    XCTAssertEqual(fills("http://router.lan"), ["router.lan admin"])
   }
 
   func testUpdatingFromThePromptKeepsTheLabelAndOtherLogins() throws {

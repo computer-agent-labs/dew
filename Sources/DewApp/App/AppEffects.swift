@@ -1309,7 +1309,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       httpAuth.respond(username: nil, password: nil)
       return
     }
-    ask(.httpAuth(httpAuth), for: tab, asking: browser)
+    // Dew Keychain fills the card and offers to save what it sends (`PasswordsSystem+HTTPAuth.swift`).
+    let pageID = browser.flatMap { app.passwords?.pageID(of: $0, opener: app.runtime.popupSource(of: $0)?.id) }
+      ?? (browser == nil ? tab?.id : nil)
+    ask(.httpAuth(app.passwords?.keychainHTTPAuth(httpAuth, pageID: pageID) ?? httpAuth), for: tab, asking: browser)
   }
 
   /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser

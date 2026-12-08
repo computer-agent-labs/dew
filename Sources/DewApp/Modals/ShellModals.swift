@@ -341,9 +341,11 @@ class ShellModalLayer: NSView {
   /// A card centered in the layer (a pop-up's half the top bar lower).
   private func placeCentered(_ card: NSView?, popup: Bool) {
     let size = card?.fittingSize ?? .zero
+    // Centered by the card alone; a part reaching past its bottom (`SizedModal.overhangBelow`) is in its frame, below.
+    let below = (card as? SizedModal)?.overhangBelow ?? 0
     card?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
                          y: ((bounds.height - size.height) / 2 + (popup ? Metrics.topBarHeight / 2 : 0)).rounded(),
-                         width: size.width, height: size.height)
+                         width: size.width, height: size.height + below)
   }
 
   /// The backdrop: clear for a Peek, else gray at 30 % in luminosity with its hole; a click on it (outside the hole) taps.

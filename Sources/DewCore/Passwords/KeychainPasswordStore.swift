@@ -4,7 +4,10 @@ import Security
 /// Website logins in the macOS Keychain as internet passwords: server = host, account = username,
 /// protocol https, authentication type HTML form, label "host (label or username)", description "Web form password",
 /// the user label in the comment, and a creator code marking Dew's items (`creator`, 'DewB') — queries are always scoped
-/// to that marker, so Dew never lists or reads other apps' passwords.
+/// to that marker, so Dew never lists or reads other apps' passwords. A login last saved over plain http carries the item
+/// type `plainHTTPType` (`SavedCredential.overPlainHTTP`): not part of an internet password's unique key, so marked and
+/// unmarked saves of one login are still one item, and no login query asks for a type, so every reader finds it. An item
+/// without it (every one saved before it, and any a store that keeps no mark adds) counts as https.
 ///
 /// Items go to the data-protection keychain in the app's own access group (iCloud-synchronizable: Dew passes
 /// `synchronizable` true) when the build can use it. Builds without a keychain entitlement
@@ -40,6 +43,8 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   public static let itemDescription = "Web form password"
   /// 'DwOT': a login's one-time code (generic password).
   public static let oneTimeCodeType: UInt32 = 0x4477_4F54
+  /// 'http': the item type of a login last saved over plain http (`SavedCredential.overPlainHTTP`).
+  public static let plainHTTPType: UInt32 = 0x6874_7470
   /// The service of one-time codes not divided by account.
   public static let unscopedOneTimeCodeService = "dew-one-time-codes"
 
@@ -104,7 +109,8 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   /// Attributes of a new item (on top of `baseQuery(host:username:)`).
-  public static func newItemAttributes(host: String, username: String, password: String, label: String, synchronizable: Bool) -> [String: Any] {
+  public static func newItemAttributes(host: String, username: String, password: String, label: String, synchronizable: Bool,
+                                       overPlainHTTP: Bool = false) -> [String: Any] {
     var attributes: [String: Any] = [
       kSecValueData as String: Data(password.utf8),
       kSecAttrLabel as String: "\(host) (\(label.isEmpty ? username : label))",
@@ -112,6 +118,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       kSecAttrComment as String: label,
     ]
     if synchronizable { attributes[kSecAttrSynchronizable as String] = true }
+    if overPlainHTTP { attributes[kSecAttrType as String] = NSNumber(value: plainHTTPType) }
     return attributes
   }
 
@@ -164,7 +171,8 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       guard status == errSecSuccess else { return .failure(status) }
       for item in (result as? [[String: Any]]) ?? [] {
         guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
-        let credential = SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "")
+        let credential = SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "",
+                                         overPlainHTTP: (item[kSecAttrType as String] as? NSNumber)?.uint32Value == Self.plainHTTPType)
         if seen.insert(credential.id).inserted { found.append(credential) }
       }
       return .success(found)
@@ -189,6 +197,10 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   public func save(host: String, username: String, password: String, label: String) throws {
+    try save(host: host, username: username, password: password, label: label, overPlainHTTP: false)
+  }
+
+  public func save(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws {
     let scope = try scope()
     if case .nobody = scope { throw PasswordStoreError.noAccount }
     let domain = scope.domain
@@ -200,7 +212,8 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       let deleted = keychain.delete(match)
       guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
       var add = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
-      add.merge(Self.newItemAttributes(host: host, username: username, password: password, label: label, synchronizable: sync && dataProtection)) { _, new in new }
+      add.merge(Self.newItemAttributes(host: host, username: username, password: password, label: label, synchronizable: sync && dataProtection,
+                                       overPlainHTTP: overPlainHTTP)) { _, new in new }
       let status = keychain.add(add)
       return status == errSecSuccess ? .success(()) : .failure(status)
     }

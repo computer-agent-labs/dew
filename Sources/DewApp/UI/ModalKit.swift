@@ -24,6 +24,11 @@ class SizedModal: NSView {
   /// `glassPanelShadow` to go round.
   var drawsOwnShadow: Bool { false }
 
+  /// How far a part of the card reaches past its bottom edge (the sign-in card's list of saved logins, open under its
+  /// field): a page's card place (`PageCardsRoot`) adds it to the card's frame, so that part takes clicks and hover as
+  /// the card's, not the dim's. The card itself stays at the top `fittingSize.height`.
+  var overhangBelow: CGFloat { 0 }
+
   /// Asks whoever places this view to place it again (its size changed with its state).
   func sizeChanged() {
     needsLayout = true

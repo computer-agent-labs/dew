@@ -759,8 +759,10 @@ final class MiniWindowRoot: NSView {
       // A card widens no further than the page less 20 pt each side (`ModalCardWidth.room`).
       PromptCard.fitAll(in: question, room: page.width - 40)
       let size = question.fittingSize
+      // A part reaching past the card's bottom (`SizedModal.overhangBelow`) is in its frame, below.
+      let below = (question as? SizedModal)?.overhangBelow ?? 0
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
-                              height: size.height)
+                              height: size.height + below)
     }
     placeQuestionShadow()
     layoutPeek()

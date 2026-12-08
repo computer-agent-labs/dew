@@ -72,6 +72,8 @@ public final class PasswordsController {
     public var password: String
     /// A login for (host, username) exists with another password.
     public var isUpdate: Bool
+    /// Sent from a plain-http page or sign-in card: saved with that mark (`SavedCredential.overPlainHTTP`).
+    public var overPlainHTTP = false
   }
 
   /// The exact page origin, frame origin, stream token, and kind captured when the person chooses a login or code fill
@@ -195,6 +197,12 @@ public final class PasswordsController {
   @ObservationIgnored private var failedReadAt: Date?
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
+  /// Each page's answer to a server's sign-in (HTTP Basic or Digest) until the server takes it (the page loads,
+  /// `httpAuthPageLoaded`) or asks again (`httpAuthChallenged`). `PasswordsController+HTTPAuth.swift`.
+  @ObservationIgnored var httpAuthAnswers: [UUID: HTTPAuthAnswer] = [:]
+  /// Each page's server sign-ins (origin and realm, `httpAuthKey`) that turned down Dew Keychain's fill, until its next
+  /// document: their cards aren't filled again (`httpAuthChallenged`).
+  @ObservationIgnored var httpAuthRefusedFills: [UUID: Set<String>] = [:]
   /// Each tab's live passkey autofill request (Chromium patch 0067): its passkeys, and whether another device can
   /// answer. Gone when it ends, is used, or the page goes.
   public private(set) var passkeyRequests: [UUID: (passkeys: [PasskeyOffer], otherDevice: Bool)] = [:]
@@ -491,13 +499,21 @@ public final class PasswordsController {
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
-      guard !username.isEmpty, let pending = pendingSave(frameHost: frameHost, username: username, password: password),
-            declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
-            pendingSaves[tabID] != pending else { return true }
-      pendingSaves[tabID] = pending
-      onPendingSave(tabID, pending)
+      var pending = username.isEmpty ? nil : pendingSave(frameHost: frameHost, username: username, password: password)
+      pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
+      offerSave(tabID: tabID, pending)
     }
     return true
+  }
+
+  /// "Save password?" or "Update password?" for what a page's login (`pendingSave`) or a server's sign-in
+  /// (`httpAuthPendingSave`) asks, unless the person declined it in the tab.
+  func offerSave(tabID: UUID, _ pending: PendingSave?) {
+    // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
+    guard store.canSave, let pending, declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
+          pendingSaves[tabID] != pending else { return }
+    pendingSaves[tabID] = pending
+    onPendingSave(tabID, pending)
   }
 
   private nonisolated static func tokenHash(_ token: String) -> UInt64 {
@@ -1181,17 +1197,17 @@ public final class PasswordsController {
   /// "Save" / "Update" in the prompt (username / password may have been edited there).
   public func confirmSave(tabID: UUID, username: String, password: String) throws {
     guard let pending = pendingSaves[tabID] else { return }
-    try savePrompted(host: pending.host, username: username, password: password)
+    try savePrompted(host: pending.host, username: username, password: password, overPlainHTTP: pending.overPlainHTTP)
     pendingSaves[tabID] = nil
     storeDidChange()
   }
 
   /// Saves a login from a save prompt: a login already saved for (host, username) keeps its label, and no other login
   /// is touched (a username edited in the prompt is a new login; the one the page submitted under may be saved too).
-  /// Call `storeDidChange()` after.
-  public func savePrompted(host: String, username: String, password: String) throws {
+  /// `overPlainHTTP`: sent from a plain-http page or card (the mark is the latest save's). Call `storeDidChange()` after.
+  public func savePrompted(host: String, username: String, password: String, overPlainHTTP: Bool = false) throws {
     let label = allCredentials().first { $0.host == host && $0.username == username }?.label ?? ""
-    try store.upsert(host: host, username: username, password: password, label: label)
+    try store.upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
   }
 
   /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
@@ -1254,6 +1270,8 @@ public final class PasswordsController {
     pendingSaves[tabID] = nil
     recentUsernames[tabID] = nil
     declined[tabID] = nil
+    httpAuthAnswers[tabID] = nil
+    httpAuthRefusedFills[tabID] = nil
   }
 
   /// A page that goes with its save unanswered, handing it to `successor`: a site's sign-in pop-up that closes once its
