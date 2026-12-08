@@ -93,7 +93,8 @@ enum WebsitePreferences {
 /// or an edit that matches the default again) stays listed where it was while it's chosen.
 @MainActor
 final class SitePreferencesList: NSView, SettingsSheetSideColumn {
-  enum InitialSelection { case firstSite, defaultRow }
+  /// `site`: that site chosen, and listed where it would be, or first while it has no settings of its own yet.
+  enum InitialSelection: Equatable { case firstSite, defaultRow, site(String) }
 
   /// In Settings' sheet (no title of its own): the sites' card runs down the sheet's left from its top, as Settings' page
   /// list, and the sheet's title sits over the site's settings beside it (`SettingsSheetSideColumn`).
@@ -181,7 +182,13 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     addSubview(editorScroll)
     let hosts = self.hosts
     lastHosts = hosts
-    selected = initialSelection == .defaultRow ? "" : hosts.first ?? ""
+    switch initialSelection {
+    case .defaultRow: selected = ""
+    case .firstSite: selected = hosts.first ?? ""
+    case .site(let host):
+      selected = host
+      if !hosts.contains(host) { kept = (host, 0) }
+    }
     rebuild()
   }
 
@@ -381,9 +388,10 @@ final class PreferencesListModal: NSView {
   private let outline = StillShapeLayer()
   private let colorFeed = PaletteFeed()
 
-  init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState) {
+  /// `host`: that site chosen (a page's "Settings for" its site); else the first site.
+  init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState, host: String? = nil) {
     self.app = app
-    list = SitePreferencesList(sites: sites, env: env, app: app, initialSelection: .firstSite, showsTitle: true)
+    list = SitePreferencesList(sites: sites, env: env, app: app, initialSelection: host.map { .site($0) } ?? .firstSite, showsTitle: true)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = Self.cornerRadius

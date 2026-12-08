@@ -494,7 +494,7 @@ final class PixelModals {
       ("spinner", "syncing", .spinner(.syncing)),
       ("extension-launcher", "rest", .extensionLauncher),
       ("auto-sync-preferences", "rest", .autoSyncPreferences),
-      ("website-settings", "rest", .preferencesList),
+      ("website-settings", "rest", .preferencesList()),
       ("applet-picker", "rest", .favoritePicker),
       ("archived-workspaces", "empty", .archivedWorkspaces),
       ("report", "problem", .report(ReportRequest(kind: .problem))),

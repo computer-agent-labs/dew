@@ -1045,10 +1045,10 @@ enum CommandDialogs {
       return ProfileModal.view(env: env, app: app)
     case .autoSyncPreferences:
       return AutoSyncModal(app: app, env: env)
-    case .preferencesList:
+    case .preferencesList(let host):
       // `SitePreferencesModalView` ("Website settings"); without site settings, the stub.
       guard let sites = app.commandSystem?.sitePreferences else { return nil }
-      return PreferencesListModal(sites: sites, env: env, app: app)
+      return PreferencesListModal(sites: sites, env: env, app: app, host: host)
     case .quitting:
       // The glass keys with what to do beside them, then only what quitting stops; no empty button row.
       return PromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],

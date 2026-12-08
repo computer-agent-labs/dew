@@ -287,7 +287,7 @@ extension Commands {
 
       CommandDefinition(.showWebsiteSettings, fixedRow: {
         CommandRow(title: "Website settings", icon: .symbol("doc.badge.gearshape.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
-      }) { inv in inv.modals.present(.preferencesList, keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in inv.modals.present(.preferencesList(), keyboardShortcut: inv.keyboardShortcut) },
 
       // No priority, so the commands it's named like keep leading: the cheat sheet for "shortcuts", Dew Settings for
       // "settings".

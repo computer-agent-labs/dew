@@ -1839,7 +1839,7 @@ enum UIScenarios {
         app.sidebar.showWorkspaceNumbers = true
         try? await Task.sleep(for: .milliseconds(400))
       case .sitesettings:
-        app.commandSystem?.env.modals.present(.preferencesList)
+        app.commandSystem?.env.modals.present(.preferencesList())
       case .importsheet, .importsheetmany, .importsheetshort:
         // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
         // empty home, so the picker's own scan finds nothing to write over these summaries. `importsheetmany`: every

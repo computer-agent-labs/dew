@@ -316,13 +316,13 @@ enum TabRowMenu {
         app.toasts.post(Toast(title: "Copied link", text: url.host() ?? "", icon: "link", iconColorRole: .accent))
       },
     ]))
-    items.append(.menu("Co-browsing", systemImage: "person.line.dotted.person.fill", enabled: false, [
-      .button("Add to Shared Section", enabled: false) {}, .button("Create a Private copy", enabled: false) {}, .divider,
-      .button("Turn on co-browsing", enabled: false) {},
-    ]))
-    if let host = tab.url?.host() {
+    // Website settings with the page's site chosen. Not for a private page: its site's settings live in its own session
+    // (the title pill's site menu edits them there), and the list would keep the site.
+    if let host = tab.url?.host(), app.privateProfile(of: tab) == nil, app.commandSystem?.sitePreferences != nil {
       items.append(.divider)
-      items.append(.button("Settings for \(host)", systemImage: "doc.badge.gearshape", enabled: false) {})
+      items.append(.button("Settings for \(host)", systemImage: "doc.badge.gearshape") {
+        app.commandSystem?.env.modals.present(.preferencesList(host: host))
+      })
     }
     return items
   }
