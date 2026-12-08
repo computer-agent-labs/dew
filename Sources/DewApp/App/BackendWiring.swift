@@ -122,6 +122,8 @@ extension AppDelegate {
       // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
+      app.runtime.navigationInterceptor = nil
+      app.runtime.isInterceptedURL = nil
       commands.env.diagnostics = services?.reportDiagnostics
       return
     }
