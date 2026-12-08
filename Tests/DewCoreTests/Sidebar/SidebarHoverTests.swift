@@ -63,6 +63,15 @@ final class SidebarHoverTests: XCTestCase {
     XCTAssertEqual(paired(149), .row)
     XCTAssertEqual(paired(150), .pairSide)
     XCTAssertEqual(paired(299), .pairSide)
+    // Scaled Text Size (taller pill + wider sub-page indent): no bottom/top dead band and indent matches.
+    let tallRow = CGRect(x: 0, y: 100, width: 300, height: 48)
+    XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: tallRow, isSubTab: false, pillHeight: 44, subPageIndent: 36),
+                   CGRect(x: 0, y: 102, width: 300, height: 44))
+    XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: tallRow, isSubTab: true, pillHeight: 44, subPageIndent: 36),
+                   CGRect(x: 36, y: 102, width: 264, height: 44))
+    XCTAssertEqual(SidebarHoverGeometry.zone(at: CGPoint(x: 150, y: 145), inRow: tallRow, isSubTab: false, pillHeight: 44, subPageIndent: 36), .row)
+    XCTAssertEqual(SidebarHoverGeometry.zone(at: CGPoint(x: 35, y: 124), inRow: tallRow, isSubTab: true, pillHeight: 44, subPageIndent: 36), .none)
+    XCTAssertEqual(SidebarHoverGeometry.zone(at: CGPoint(x: 37, y: 124), inRow: tallRow, isSubTab: true, pillHeight: 44, subPageIndent: 36), .grip)
   }
 
   // MARK: Tracker

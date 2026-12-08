@@ -49,6 +49,9 @@ final class WorkspaceRowTitle: NSView {
   /// The workspaces button's frame for the E2E suites (`workspaceRow.toggle`): drawn nothing, never hit.
   private let switcherMark = Mark()
   private var hovering = false
+  /// Short hover-intent wait before swapping the workspace icon to the chevron and sliding `⋯` in.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hoverSettled: Bool { hoverIntent.isActive && hovering }
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
   /// Whether Tips can point at the title for the row (the row isn't open over it).
@@ -63,8 +66,11 @@ final class WorkspaceRowTitle: NSView {
   private var shownFill: Bool?
   private var shownPressed: Bool?
   private var mouseDownInSwitcher = false
+  private var mouseDownInMore = false
   /// The workspaces button: the icon, the name and the room after them (the title less the ⋯).
   private var switcherFrame: CGRect = .zero
+  /// The ⋯ column's frame as last laid out (used for fast clicks during the hover-intent dwell).
+  private var lastMoreFrame: CGRect = .zero
 
   private var row: WorkspaceRowController { app.workspaceRow }
 
@@ -139,6 +145,7 @@ final class WorkspaceRowTitle: NSView {
       self.needsLayout = true
     }
     ToolTipLane.mark(self)  // `WorkspaceRowTitle`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+    hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     wantsLayer = true
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
     fill.cornerCurve = .continuous
@@ -304,9 +311,9 @@ final class WorkspaceRowTitle: NSView {
   }
 
   private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
-  /// The ⋯ shows while the title is hovered or its settings are open, and while the tour's card names it; never on
+  /// The ⋯ shows once hover settles or while its settings are open, and while the tour's card names it; never on
   /// Agents.
-  private var settingsShown: Bool { (hovering || editing != nil || shown.tourPointsAtSettings) && !shown.isAgents }
+  private var settingsShown: Bool { (hoverSettled || editing != nil || shown.tourPointsAtSettings) && !shown.isAgents }
 
   /// Outside layout, after each change (`.onChange(of: workspace.id)` and the popover's binding): another workspace in the
   /// column ends the old one's editing; the settings popover opens or closes with the
@@ -377,10 +384,12 @@ final class WorkspaceRowTitle: NSView {
     let pressTransform = NSValue(caTransform3D: tourPressed ? CATransform3DMakeScale(0.985, 0.96, 1) : CATransform3DIdentity)
     LayerMotion.replace(fill, "transform", to: pressTransform, animation: pressedChanged ? pressMotion : nil)
     // The ⋯ (a page row's action: its whole box the button).
+    hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
     // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
     more.frame = moreFrame.insetBy(dx: 0, dy: Metrics.tabPadding)
+    lastMoreFrame = more.frame
     more.editing = editing != nil
     // Lit in the accent while the tour's card names it: a 22 % fill with a 1 pt accent line, 5 pt in from the title's
     // top and bottom.
@@ -497,7 +506,7 @@ final class WorkspaceRowTitle: NSView {
     // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
     // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
-    let showsChevron = (hovering || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
+    let showsChevron = (hoverSettled || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
     let chevronChanged = shownChevron != nil && shownChevron != showsChevron
     let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
@@ -578,9 +587,24 @@ final class WorkspaceRowTitle: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     // The popover shows only beside a title in a window.
-    if window != nil { sync() }
+    if window != nil {
+      sync()
+    } else {
+      hovering = false
+      hoverIntent.reset()
+      mouseDownInSwitcher = false
+      mouseDownInMore = false
+    }
     needsLayout = true
     resnapIcon()
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    hovering = false
+    hoverIntent.reset()
+    mouseDownInSwitcher = false
+    mouseDownInMore = false
   }
 
   // MARK: Keyboard (the workspaces button is a Button: Full Keyboard Access tabs to it, Space presses it)
@@ -622,19 +646,42 @@ final class WorkspaceRowTitle: NSView {
 
   // One hover for the whole title.
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    hoverIntent.setHovering(true)
+    needsLayout = true
+  }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    hoverIntent.setHovering(false)
+    needsLayout = true
+  }
 
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
-    mouseDownInSwitcher = switcherFrame.contains(convert(event.locationInWindow, from: nil))
+    let point = convert(event.locationInWindow, from: nil)
+    if !shown.isAgents, !shown.dragging, editing == nil, !hoverSettled, lastMoreFrame.contains(point) {
+      hoverIntent.activateNow()
+      layoutSubtreeIfNeeded()
+      mouseDownInMore = true
+      mouseDownInSwitcher = false
+      return
+    }
+    mouseDownInMore = false
+    mouseDownInSwitcher = switcherFrame.contains(point)
   }
 
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    if mouseDownInMore {
+      mouseDownInMore = false
+      if lastMoreFrame.contains(point) { moreClicked() }
+      return
+    }
     defer { mouseDownInSwitcher = false }
-    guard mouseDownInSwitcher, switcherFrame.contains(convert(event.locationInWindow, from: nil)) else { return }
+    guard mouseDownInSwitcher, switcherFrame.contains(point) else { return }
     row.iconClicked()
   }
 

@@ -17,7 +17,15 @@ final class AllWorkspacesButton: NSView {
   let compact: Bool
   private let chip = StillLayer()
   private let glyph = ClutterBoxGlyph()
-  private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+  /// Short hover-intent wait before popping the box lid open and hopping its items on hover.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hovering = false {
+    didSet {
+      guard hovering != oldValue else { return }
+      hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
+      needsLayout = true
+    }
+  }
   private var tracking: NSTrackingArea?
   private let press = PressBounce.workspace
   private var tip: ToolTip?
@@ -40,6 +48,7 @@ final class AllWorkspacesButton: NSView {
     self.compact = compact
     super.init(frame: .zero)
     wantsLayer = true
+    hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(chip)
     layer?.addSublayer(glyph.layer)
@@ -86,7 +95,8 @@ final class AllWorkspacesButton: NSView {
     glyph.place(CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size),
                 color: .secondaryLabelColor, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5
-    glyph.set(open: lit)
+    hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
+    glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -110,6 +120,20 @@ final class AllWorkspacesButton: NSView {
 
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
   func resetHover() { hovering = false }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    hovering = false
+    hoverIntent.reset()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hovering = false
+      hoverIntent.reset()
+    }
+  }
 
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }

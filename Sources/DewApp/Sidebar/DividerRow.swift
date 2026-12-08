@@ -59,6 +59,10 @@ final class DividerRow: NSView {
   private let iconPicker = IconPickerPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
+  /// Short hover-intent wait before revealing the caret, ⋯, and retracting the dashed line.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hoverSettled: Bool { hoverIntent.isActive && hovered }
+  private var fastClickMore = false
   /// Whether the ⋯ and the caret show, and their hiding once faded out.
   private var moreShown: Bool?
   private var moreHide: DispatchWorkItem?
@@ -84,6 +88,7 @@ final class DividerRow: NSView {
     if !drawOnly {
       ToolTipLane.mark(self)  // `DividerRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
       pointer = Pointer(on: self)
+      hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     }
     wantsLayer = true
     if !drawOnly { nameTip = ToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in
@@ -178,6 +183,8 @@ final class DividerRow: NSView {
     defer { LaunchTally.end("divider.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window == nil {
+      fastClickMore = false
+      hoverIntent.reset()
       peek.close(animated: false)
       peek.forget()
     } else {
@@ -192,6 +199,8 @@ final class DividerRow: NSView {
     self.folder = folder
     if divider !== self.divider {
       self.divider = divider
+      fastClickMore = false
+      hoverIntent.reset()
       wasCollapsed = nil
       wasHovered = nil
       moreShown = nil
@@ -264,6 +273,7 @@ final class DividerRow: NSView {
       toldCollapsed = shown.collapsed
     }
     guard !drawOnly else { return }
+    hoverIntent.setHovering(shown.hovered && window != nil && !isHiddenOrHasHiddenAncestor)
     peek.update(anchor: self, id: divider.id, isPresented: shown.peekShown, app: app)
     let item = divider
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -325,12 +335,13 @@ final class DividerRow: NSView {
     let row = CGRect(x: lead, y: top, width: max(0, bounds.width - lead - trail),
                      height: max(0, bounds.height - top - (card?.paddingBottom ?? 0)))
     let hovered = self.hovered
+    let settled = hoverSettled
     let renaming = shown.renaming
-    let showsMore = hovered && !renaming
-    // The caret only while hovered (a page's and a folder's too), fading in with the ⋯.
-    let showsCaret = hovered
-    let motion = wasHovered == nil || wasHovered == hovered ? nil : AnimationPolicy.app(.easeOut(duration: 0.15))
-    wasHovered = hovered
+    let showsMore = settled && !renaming
+    // The caret only once hover settles (a page's and a folder's too), fading in with the ⋯.
+    let showsCaret = settled
+    let motion = wasHovered == nil || wasHovered == settled ? nil : AnimationPolicy.app(.easeOut(duration: 0.15))
+    wasHovered = settled
     // The hover: half a page's hover tint, r6, 2 pt inside the row.
     let pill = row.insetBy(dx: 0, dy: 2)
     Shapes.fill(fill, pill, radius: Metrics.tabActionCornerRadius)
@@ -530,12 +541,14 @@ final class DividerRow: NSView {
   /// Hidden (kept for reuse) or shown again: the rename's field goes or comes (`syncRename`).
   override func viewDidHide() {
     super.viewDidHide()
+    fastClickMore = false
+    hoverIntent.reset()
     syncRename()
   }
 
   override func viewDidUnhide() {
     super.viewDidUnhide()
-    syncRename()
+    sync()
     needsLayout = true
   }
 
@@ -549,7 +562,17 @@ final class DividerRow: NSView {
   }
   // Pointer action: folder-drag
   override func mouseDown(with event: NSEvent) {
-    mouseDownPoint = convert(event.locationInWindow, from: nil)
+    let point = convert(event.locationInWindow, from: nil)
+    if hovered, !isRenaming, !shown.renaming, !hoverSettled, more.frame.contains(point) {
+      hoverIntent.activateNow()
+      layoutSubtreeIfNeeded()
+      fastClickMore = true
+      mouseDownPoint = nil
+      activatingPress = nil
+      return
+    }
+    fastClickMore = false
+    mouseDownPoint = point
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
     activatingPress = nil
   }
@@ -566,6 +589,12 @@ final class DividerRow: NSView {
 
   // Pointer action: folder-drag, folder-double-click
   override func mouseUp(with event: NSEvent) {
+    if fastClickMore {
+      fastClickMore = false
+      let point = convert(event.locationInWindow, from: nil)
+      if more.frame.contains(point) { more.action?() }
+      return
+    }
     defer { mouseDownPoint = nil }
     // Each click of a double-click toggles it: a double-click leaves it open or closed as it was (and renames it).
     // Toggled once, a divider renamed open was left closed over its pages.

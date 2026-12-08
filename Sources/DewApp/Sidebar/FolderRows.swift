@@ -86,9 +86,15 @@ final class FolderRow: NSView {
   private let save = RenameButton()
   private var doneTip: ToolTip?
   private var nameTip: ToolTip?
-  private var actionsShown: Bool?
+  private var doneShown: Bool?
+  private var moreShown: Bool?
   /// The folder whose ⋯ and ✓ carry their E2E frames now (`.e2eFrame`, while hovered): only while shown.
-  private var actionsTaggedFor: UUID?
+  private var doneTaggedFor: UUID?
+  private var moreTaggedFor: UUID?
+  /// Short hover-intent wait before flipping the folder icon to its caret and revealing `⋯` (✓ stays immediate).
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hoverSettled: Bool { hoverIntent.isActive && hovered }
+  private var fastClickMore = false
   private let press = PressBounce.tab
   private var mouseDownPoint: CGPoint?
   private let dropOutline = DropOutline()
@@ -121,6 +127,7 @@ final class FolderRow: NSView {
     if !drawOnly {
       ToolTipLane.mark(self)  // `FolderRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
       pointer = Pointer(on: self)
+      hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     }
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -207,6 +214,8 @@ final class FolderRow: NSView {
     defer { LaunchTally.end("folderRow.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window == nil {
+      fastClickMore = false
+      hoverIntent.reset()
       peek.close(animated: false)
       peek.forget()
       // `onDisappear`. (A preview's copy never had the ✓ hovered: the list's row may have it.)
@@ -220,12 +229,14 @@ final class FolderRow: NSView {
   /// Hidden (kept for reuse) or shown again: the rename's field goes or comes (`syncRename`).
   override func viewDidHide() {
     super.viewDidHide()
+    fastClickMore = false
+    hoverIntent.reset()
     syncRename()
   }
 
   override func viewDidUnhide() {
     super.viewDidUnhide()
-    syncRename()
+    sync()
     needsLayout = true
   }
 
@@ -251,6 +262,10 @@ final class FolderRow: NSView {
     // A reused cell handed another folder with the pointer on the ✓ (`onChange(of: folder.id)`).
     if !drawOnly, app.sidebar.folderButtonHoverID == self.folder.id { app.sidebar.folderButtonHoverID = nil }
     hoveringDone = false
+    fastClickMore = false
+    hoverIntent.reset()
+    doneShown = nil
+    moreShown = nil
     self.folder = folder
     wasCollapsed = nil
     caretFace = nil
@@ -367,6 +382,7 @@ final class FolderRow: NSView {
       toldCollapsed = shown.collapsed
     }
     guard !drawOnly else { return }
+    hoverIntent.setHovering(shown.hovered && window != nil && !isHiddenOrHasHiddenAncestor)
     peek.update(anchor: self, id: folder.id, isPresented: shown.peekShown, app: app)
     let item = folder
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -425,46 +441,50 @@ final class FolderRow: NSView {
     }
     laidOutLandings = shown.landings
     let bouncing = CACurrentMediaTime() < bounceUntil
-    flipFace(toCaret: hovered && !dragged && !shown.renaming && !shown.holdTarget && !shown.droppingIn && !bouncing)
+    flipFace(toCaret: hoverSettled && !dragged && !shown.renaming && !shown.holdTarget && !shown.droppingIn && !bouncing)
     caret.isHidden = !(caretFace ?? false) && leavingFace !== caret
     icon.isHidden = (caretFace ?? false) && leavingFace !== icon
     icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: Shapes.continuous(pill, radius: Metrics.tabRowCornerRadius),
                   in: bounds, color: shown.accent, appearance: appearance)
-    // ⋯ and ✓ while hovered, in the pill's 5 pt padding at its end. They come and go at once (their 10 pt slide and
-    // fade unanimated): the hover and the rename set their state plainly.
+    // ✓ comes at once on hover; ⋯ waits for hover-intent so quick passes stay calm.
     let renaming = shown.renaming
-    let showsActions = hovered && !renaming
-    let actionsWidth: CGFloat = 2 * RowSize.iconSlot
-    var actionsX = pill.maxX - Metrics.tabPadding - actionsWidth
-    for button in [more, doneButton] {
-      button.frame = CGRect(x: actionsX, y: column.minY, width: RowSize.iconSlot, height: column.height)
-      actionsX += RowSize.iconSlot
-      button.needsLayout = true
+    let showsDone = hovered && !renaming
+    let showsMore = hoverSettled && !renaming
+    let doneX = pill.maxX - Metrics.tabPadding - RowSize.iconSlot
+    doneButton.frame = CGRect(x: doneX, y: column.minY, width: RowSize.iconSlot, height: column.height)
+    more.frame = CGRect(x: doneX - RowSize.iconSlot, y: column.minY, width: RowSize.iconSlot, height: column.height)
+    doneButton.needsLayout = true
+    more.needsLayout = true
+    if showsDone != doneShown {
+      doneShown = showsDone
+      doneButton.isHidden = false
+      LayerMotion.set(doneButton.layer!, "opacity", to: showsDone ? 1 : 0, animation: nil)
+      LayerMotion.replace(doneButton.layer!, "transform.translation.x", to: showsDone ? 0 : 10, animation: nil)
     }
-    if showsActions != actionsShown {
-      actionsShown = showsActions
-      for button in [more, doneButton] {
-        button.isHidden = false
-        LayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: nil)
-        LayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: nil)
-      }
+    if showsMore != moreShown {
+      moreShown = showsMore
+      more.isHidden = false
+      LayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: nil)
+      LayerMotion.replace(more.layer!, "transform.translation.x", to: showsMore ? 0 : 10, animation: nil)
     }
-    more.isEnabled = showsActions
-    doneButton.isEnabled = showsActions
-    if (showsActions ? folder.id : nil) != actionsTaggedFor {
-      actionsTaggedFor = showsActions ? folder.id : nil
+    more.isEnabled = showsMore
+    doneButton.isEnabled = showsDone
+    if (showsMore ? folder.id : nil) != moreTaggedFor {
+      moreTaggedFor = showsMore ? folder.id : nil
       ViewAnchors.untag(more)
+      if showsMore { ViewAnchors.tag(more, "folderRow.options.\(folder.id.uuidString)") }
+    }
+    if (showsDone ? folder.id : nil) != doneTaggedFor {
+      doneTaggedFor = showsDone ? folder.id : nil
       ViewAnchors.untag(doneButton)
-      if showsActions {
-        ViewAnchors.tag(more, "folderRow.options.\(folder.id.uuidString)")
-        ViewAnchors.tag(doneButton, "folderRow.done.\(folder.id.uuidString)")
-      }
+      if showsDone { ViewAnchors.tag(doneButton, "folderRow.done.\(folder.id.uuidString)") }
     }
     // The name and, closed, its count (or, renaming, the field and Save / Cancel).
+    let actionsWidth: CGFloat = showsDone ? RowSize.iconSlot * 2 : 0
     let textX = column.maxX + Metrics.tabPadding
-    let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
+    let available = max(0, pill.maxX - Metrics.tabPadding - textX - actionsWidth)
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
     if shown.name != shownName || DewType.scale != shownNameScale {
       shownName = shown.name
@@ -510,7 +530,16 @@ final class FolderRow: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: folder-drag
   override func mouseDown(with event: NSEvent) {
-    mouseDownPoint = convert(event.locationInWindow, from: nil)
+    let point = convert(event.locationInWindow, from: nil)
+    if hovered, !shown.renaming, !hoverSettled, more.frame.contains(point) {
+      hoverIntent.activateNow()
+      layoutSubtreeIfNeeded()
+      fastClickMore = true
+      mouseDownPoint = nil
+      return
+    }
+    fastClickMore = false
+    mouseDownPoint = point
     press.down(self)
   }
 
@@ -529,6 +558,12 @@ final class FolderRow: NSView {
 
   // Pointer action: folder-drag, folder-double-click
   override func mouseUp(with event: NSEvent) {
+    if fastClickMore {
+      fastClickMore = false
+      let point = convert(event.locationInWindow, from: nil)
+      if more.frame.contains(point) { more.action?() }
+      return
+    }
     press.up(self)
     defer { mouseDownPoint = nil }
     // Each click of a double-click toggles it: a double-click leaves it open or closed as it was (and renames it).
@@ -1132,7 +1167,14 @@ class TabActionButton: NSView {
   var action: (() -> Void)?
   var onHover: ((Bool) -> Void)?
   /// Off: the arrow instead of the pointing hand (`Pointer.button`).
-  var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
+  var isEnabled = true {
+    didSet {
+      if isEnabled != oldValue {
+        syncMovingGlyph()
+        Pointer.refresh(self)
+      }
+    }
+  }
 
   /// Out of the accessibility tree while it isn't drawn (at opacity 0).
   override func isAccessibilityElement() -> Bool { !passesClicks && super.isAccessibilityElement() && AccessibilityFixes.isDrawn(self) }
@@ -1221,9 +1263,25 @@ class TabActionButton: NSView {
     needsLayout = true
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    setHover(false)
+  }
+
   override func viewDidUnhide() {
     super.viewDidUnhide()
+    syncMovingGlyph()
     needsLayout = true
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { setHover(false) }
+    syncMovingGlyph()
+  }
+
+  private func syncMovingGlyph() {
+    movingGlyph?.set(open: (hovering || forcedHover) && isEnabled && !drawOnly && window != nil && !isHiddenOrHasHiddenAncestor)
   }
 
   override func layout() {
@@ -1267,7 +1325,7 @@ class TabActionButton: NSView {
       glyph.position = CGPoint(x: placed.midX, y: placed.midY + Pixel.round(KeepMarkGlyph.rowDrop, scale: scale))
       if managesTransform { glyph.setAffineTransform(.identity) }
       movingGlyph.place(glyph.bounds, ink: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale)
-      movingGlyph.set(open: lit && !drawOnly)
+      syncMovingGlyph()
       LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
       return
     }
@@ -1318,6 +1376,7 @@ class TabActionButton: NSView {
   private func setHover(_ on: Bool) {
     let changed = on != hovering
     hovering = on
+    syncMovingGlyph()
     if changed { onHover?(on) }
     let fade = CATransition()
     fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.1) : 0

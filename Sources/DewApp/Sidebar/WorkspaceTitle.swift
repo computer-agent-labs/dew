@@ -42,6 +42,9 @@ final class WorkspaceTitle: NSView {
   private var hovering = false
   /// Held (`PillPressButtonStyle`): the pill at 60 % of the highlight.
   private var pressed = false
+  /// Short hover-intent wait before sliding `⋯` in while the subtle pill highlight stays immediate.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hoverSettled: Bool { hoverIntent.isActive && hovering }
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
   private let settings: WorkspaceSettingsPresenter
@@ -63,6 +66,7 @@ final class WorkspaceTitle: NSView {
       self?.redraw()
     }
     ToolTipLane.mark(self)  // `WorkspaceTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+    hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
     fill.cornerCurve = .continuous
@@ -198,7 +202,12 @@ final class WorkspaceTitle: NSView {
     super.viewDidMoveToWindow()
     redraw()
     // The popover shows only beside a title in a window.
-    if window != nil { settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown) }
+    if window != nil {
+      settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown)
+    } else {
+      hovering = false
+      hoverIntent.reset()
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -261,7 +270,8 @@ final class WorkspaceTitle: NSView {
     setTitle(shown.title)
     let box = RowSize.workspaceTitleIcon
     let iconWidth: CGFloat = iconFrame == nil ? 0 : box
-    let showsMore = (hovering || editing) && !shown.isAgents
+    hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
+    let showsMore = (hoverSettled || editing) && !shown.isAgents
     let moreWidth: CGFloat = showsMore ? RowSize.iconSlot : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
@@ -323,9 +333,22 @@ final class WorkspaceTitle: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    hoverIntent.setHovering(true)
+    needsLayout = true
+  }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    hoverIntent.setHovering(false)
+    needsLayout = true
+  }
+  override func viewDidHide() {
+    super.viewDidHide()
+    hovering = false
+    hoverIntent.reset()
+  }
 
   // Held: the pill at 60 % while the pointer is down on it (`PillPressButtonStyle`).
   // Pointer action: none — a button

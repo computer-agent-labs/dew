@@ -2796,11 +2796,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let folderIndent = listRow.isInFolder ? FolderMetrics.indent + (listRow.card?.shift ?? 0) : 0
       let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: isSub,
                                            folderIndent: folderIndent,
-                                           trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0, paired: paired)
+                                           trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0, paired: paired,
+                                           pillHeight: RowSize.pill, subPageIndent: RowSize.subIndent)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
       let pill = SidebarHoverGeometry.pillRect(inRow: rowRect, isSubTab: isSub,
                                                folderIndent: folderIndent,
-                                               trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
+                                               trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0,
+                                               pillHeight: RowSize.pill, subPageIndent: RowSize.subIndent)
       return (tab, zone, table.convert(pill, to: nil))
     }
     return nil

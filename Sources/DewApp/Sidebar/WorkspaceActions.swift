@@ -22,6 +22,9 @@ final class WorkspaceActions: NSView {
   private var waveWorkspaceID: UUID?
   private let broom = ChipButton(kind: .broom)
   private let clear = ChipButton(kind: .clear)
+  /// Short hover-intent wait before striking through all unpinned pages on Clear hover.
+  private let cleanUpHoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var ownsCleanUpHover = false
   private var observation: StateObservation?
   private var toolTips: [ToolTip] = []
   /// The person's own buttons on the line (and a bar's built-ins moved here), by item.
@@ -61,9 +64,23 @@ final class WorkspaceActions: NSView {
       guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
       self.app.actions.confirmClearWorkspace(ws)
     }
-    clear.onHover = { [weak app] on in
-      guard let app, app.sidebar.hoveringCleanUp != on else { return }
-      app.sidebar.hoveringCleanUp = on
+    cleanUpHoverIntent.onChange = { [weak self] on in
+      guard let self else { return }
+      if on {
+        guard self.window != nil, !self.isHiddenOrHasHiddenAncestor, !self.app.sidebar.isDragging,
+              !self.app.workspaceRow.coversActionsRow, self.app.layout.sidebarVisible, self.clear.isEnabled else {
+          self.cleanUpHoverIntent.reset()
+          return
+        }
+        self.ownsCleanUpHover = true
+        if !self.app.sidebar.hoveringCleanUp { self.app.sidebar.hoveringCleanUp = true }
+      } else if self.ownsCleanUpHover {
+        self.ownsCleanUpHover = false
+        if self.app.sidebar.hoveringCleanUp { self.app.sidebar.hoveringCleanUp = false }
+      }
+    }
+    clear.onHover = { [weak self] on in
+      self?.cleanUpHoverIntent.setHovering(on)
     }
     ViewAnchors.tag(clear, "sidebar.cleanUp")
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
@@ -248,6 +265,24 @@ final class WorkspaceActions: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    resetCleanUpHover()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { resetCleanUpHover() }
+  }
+
+  private func resetCleanUpHover() {
+    cleanUpHoverIntent.reset()
+    if ownsCleanUpHover {
+      ownsCleanUpHover = false
+      if app.sidebar.hoveringCleanUp { app.sidebar.hoveringCleanUp = false }
+    }
+  }
+
   override func layout() {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("workspaceActions.layout", launchTally) }
@@ -262,6 +297,7 @@ final class WorkspaceActions: NSView {
     if shown.endsHover {
       clear.endHover()
       broom.endHover()
+      resetCleanUpHover()
     }
     // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
     if shown.dropHint {

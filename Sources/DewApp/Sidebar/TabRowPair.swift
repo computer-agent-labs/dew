@@ -178,10 +178,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   private var renameText = ""
   /// The pointer is on its ✓: the side page's title strikes through.
   private var hoveringDone = false
-  /// The pointer rested on the half 0.3 s (`longHoverTitle`): the rename nudge may show.
-  private var longHover = false
-  private var longHoverWork: DispatchWorkItem?
-  private var tracking: NSTrackingArea?
+  /// Hover-intent state driven by the parent `TabRow`'s single row-wide clocks so sliding left ↔ right never restarts
+  /// a timer or leaves a half stuck. Mark as done (`✓`), `shareInstead`, and a pinned page's pin stay immediate.
+  private var hoverSettled: Bool { look.hovering && look.hoverSettled }
+  private var longHover: Bool { look.hovering && look.longHovered }
   private var mouseDownPoint: CGPoint?
   /// This press went 10 pt: the side page's drag out of the pair, no click.
   private var wentFar = false
@@ -195,6 +195,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   struct Look: Equatable {
     var accentAlt = NSColor.clear
     var hovering = false
+    var hoverSettled = false
+    var longHovered = false
   }
 
   /// `observes`: its favicon observes the side page (a list row's; a swipe preview's draw-only row's only while its
@@ -248,6 +250,9 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     if side !== self.side {
       // The side page renamed here went (sync took it out or put another in its place): its edit ends first.
       releaseRename()
+      keepButton?.resetHover()
+      shareHovered = false
+      hoveringDone = false
       favicon.show(side, feed: nil)
       // The mug's frame named the side page before (`layout` tags it again for this one while it shows).
       if let keepButton { ViewAnchors.untag(keepButton) }
@@ -274,7 +279,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       if look.hovering { orderPinned = (side.id, shown.pinned) }
       if !look.hovering {
         hoveringDone = false
-        cancelLongHover()
+        shareHovered = false
       }
     }
     needsLayout = true
@@ -301,7 +306,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     if orderPinned?.page != side.id || !hovering { orderPinned = (side.id, shown.pinned) }
     var wanted: [(Kind, Bool)] = shown.pageRow.items(pinned: orderPinned?.pinned ?? shown.pinned).compactMap { item in
       switch item {
-      case .builtIn(.pageMenu): return (.more, hovering && !renaming)
+      case .builtIn(.pageMenu): return (.more, hoverSettled && !renaming)
       case .builtIn(.pagePin): return (.pin, hovering && !renaming && (shown.pinned || orderPinned?.pinned == true))
       case .builtIn(.pageDone): return (.done, hovering && !renaming)
       default: return nil
@@ -562,44 +567,6 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       tips.append(toolTip)
     }
     return button
-  }
-
-  // MARK: Hover (the rename nudge's rest)
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    guard !drawOnly else { return }
-    if let tracking { removeTrackingArea(tracking) }
-    // Pointer action: page-double-click
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
-    addTrackingArea(area)
-    tracking = area
-  }
-
-  // Pointer action: page-double-click
-  override func mouseEntered(with event: NSEvent) {
-    cancelLongHover()
-    guard !app.sidebar.isDragging else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self else { return }
-      self.longHoverWork = nil
-      self.longHover = true
-      self.needsLayout = true
-    }
-    longHoverWork = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
-  }
-
-  // Pointer action: page-double-click
-  override func mouseExited(with event: NSEvent) { cancelLongHover() }
-
-  private func cancelLongHover() {
-    longHoverWork?.cancel()
-    longHoverWork = nil
-    if longHover {
-      longHover = false
-      needsLayout = true
-    }
   }
 
   // MARK: Click, double-click, drag out

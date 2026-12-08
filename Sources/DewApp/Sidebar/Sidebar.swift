@@ -853,6 +853,7 @@ final class Sidebar: NSView {
     let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
     if let old = nowPlaying {
       nowPlaying = nil
+      old.setHovering(false)
       old.onHeightChange = nil
       let drop = old.frame.offsetBy(dx: 0, dy: old.frame.height + 8 + Sidebar.cardBottomInset)
       LayerMotion.set(old, frame: drop, animation: motion)

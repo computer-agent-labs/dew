@@ -20,8 +20,10 @@ public enum SidebarHoverGeometry {
   public static let subPageIndent = Metrics.tabPadding + Metrics.leftIconWidth
 
   /// A page on a folder's card is indented by `folderIndent` more, and ends `trailingInset` short of the row's edge.
-  public static func pillRect(inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0, trailingInset: CGFloat = 0) -> CGRect {
-    let inset = max(0, (row.height - Metrics.tabPillHeight) / 2)
+  /// Pass the live Text-size-scaled `pillHeight` and `subPageIndent` when sampling drawn rows.
+  public static func pillRect(inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0, trailingInset: CGFloat = 0,
+                              pillHeight: CGFloat = Metrics.tabPillHeight, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> CGRect {
+    let inset = max(0, (row.height - pillHeight) / 2)
     let indent = min((isSubTab ? subPageIndent : 0) + folderIndent, row.width)
     return CGRect(x: row.minX + indent, y: row.minY + inset, width: max(0, row.width - indent - trailingInset), height: row.height - 2 * inset)
   }
@@ -30,8 +32,10 @@ public enum SidebarHoverGeometry {
   /// halves split the pill in the middle, `TabRow`), whose grip is the left third of its main page's half: the rest
   /// of that half reaches its buttons.
   public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0,
-                          trailingInset: CGFloat = 0, paired: Bool = false) -> SidebarRowHover {
-    let pill = pillRect(inRow: row, isSubTab: isSubTab, folderIndent: folderIndent, trailingInset: trailingInset)
+                          trailingInset: CGFloat = 0, paired: Bool = false,
+                          pillHeight: CGFloat = Metrics.tabPillHeight, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> SidebarRowHover {
+    let pill = pillRect(inRow: row, isSubTab: isSubTab, folderIndent: folderIndent, trailingInset: trailingInset,
+                        pillHeight: pillHeight, subPageIndent: subPageIndent)
     guard pill.contains(point) else { return .none }
     if paired, point.x >= pill.midX { return .pairSide }
     return point.x < pill.minX + pill.width / (paired ? 6 : 3) ? .grip : .row

@@ -694,8 +694,8 @@ extension DewCommands {
     }
   }
 
-  /// How long a hover takes to draw what it shows (a sidebar row's …).
-  static let hoverSettle: TimeInterval = 0.1
+  /// How long a hover takes to draw what it shows (a sidebar row's …), past `HoverIntentTiming.secondary`.
+  static let hoverSettle: TimeInterval = HoverIntentTiming.secondary + 0.06
 
   /// Whether a window point is over one of its pages, where a click can open the page's own list menu.
   /// A page the window shows (or one of Dew's mini-windows), or a Peek or pop-up over one, has a certificate warning,

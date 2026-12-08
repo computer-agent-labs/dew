@@ -9,7 +9,14 @@ final class TopBarButton: NSView {
   /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed), dimmed only while it is.
   override func isAccessibilityEnabled() -> Bool { isEnabled }
   var action: (() -> Void)?
-  var isEnabled = true { didSet { if isEnabled != oldValue { updateLook(animated: false); Pointer.refresh(self) } } }
+  var isEnabled = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      if !isEnabled { setHovering(false) }
+      updateLook(animated: false)
+      Pointer.refresh(self)
+    }
+  }
 
   /// Out of the accessibility tree while it isn't drawn (at opacity 0 or hidden).
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && AccessibilityFixes.isDrawn(self) }
@@ -182,6 +189,8 @@ final class TopBarButton: NSView {
   /// one): E2E.
   private(set) var showsDrawnSymbol = false
   private var hovering = false
+  /// Short hover-intent wait before scaling icon buttons on quick passes across the top bar.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var tracking: NSTrackingArea?
   /// The asset name `updateImage` gave as the name (a caller's own name stays).
   private var assetLabel: String?
@@ -191,6 +200,7 @@ final class TopBarButton: NSView {
     self.action = action
     super.init(frame: NSRect(x: 0, y: 0, width: Metrics.topBarButtonMaxWidth, height: Metrics.topBarButtonHeight))
     wantsLayer = true
+    hoverIntent.onChange = { [weak self] _ in self?.updateHoverScale() }
     addGestureRecognizer(TitlebarClickClaim(target: nil, action: nil))
     layer?.cornerRadius = Metrics.topBarButtonCornerRadius
     layer?.cornerCurve = .continuous
@@ -385,6 +395,14 @@ final class TopBarButton: NSView {
   }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func viewDidHide() {
+    super.viewDidHide()
+    setHovering(false)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { setHovering(false) }
+  }
 
   private func setHovering(_ on: Bool) {
     let grown = on && isEnabled
@@ -393,10 +411,23 @@ final class TopBarButton: NSView {
     HoverMoves.watch(self, hovered: grown) { [weak self] in self?.setHovering(false) }
     // On its key: the wash, at once (no growing: a word grows past its key).
     if keyTitle != nil {
+      hoverIntent.reset()
       updateKeyFace()
       return
     }
-    let scale: CGFloat = grown ? 1.2 : 1
+    hoverIntent.setHovering(grown)
+  }
+
+  private func updateHoverScale() {
+    guard keyTitle == nil else { return }
+    if hoverIntent.isActive && hovering {
+      guard let window, !isHiddenOrHasHiddenAncestor, isEnabled,
+            !ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) else {
+        setHovering(false)
+        return
+      }
+    }
+    let scale: CGFloat = hoverIntent.isActive && hovering ? 1.2 : 1
     LayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
 

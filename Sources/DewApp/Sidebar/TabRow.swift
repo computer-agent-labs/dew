@@ -112,9 +112,23 @@ final class TabRow: NSView {
   private var ownButtons: [CommandID: TabActionButton] = [:]
   private var actionTips: [ToolTip] = []
   private var titleTip: ToolTip?
-  /// `isLongHovered`: 0.3 s into the hover (⋯ and the pin come).
-  private var isLongHovered = false
-  private var longHoverWork: DispatchWorkItem?
+  /// Hover-intent waits (one shared row clock so moving left ↔ right never restarts a timer): short pause
+  /// (`HoverIntentTiming.reaction`) before icon flips (caret, back arrow, drag grip) and paired `⋯`; longer pause
+  /// (`HoverIntentTiming.secondary`) before normal-row `⋯`, unpinned pin, custom buttons, and the rename nudge.
+  /// Mark as done (`✓`), `shareInstead`, and a pinned page's pin stay immediate.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private let longHoverIntent = HoverIntent(delay: HoverIntentTiming.secondary)
+  private var mainHovered: Bool { pairHalves ? hovered && !(shown.pair?.hoveringSide ?? false) : hovered }
+  private var rowHoverSettled: Bool { hoverIntent.isActive && hovered }
+  private var rowLongHovered: Bool { longHoverIntent.isActive && hovered }
+  private var hoverSettled: Bool { rowHoverSettled && mainHovered }
+  private var gripSettled: Bool { rowHoverSettled && shown.gripHovered && mainHovered }
+  private var isLongHovered: Bool { rowLongHovered && mainHovered }
+  private var wasHovered = false
+  private var lastIconSlot: CGRect = .zero
+  private var lastBackAfterSlot: CGRect = .zero
+  private enum FastClickSlot { case caret, backInSlot, backAfter }
+  private var fastClickSlot: FastClickSlot?
   private var hoveringDone = false
   private var pinHovered = false
   private var miniHovered = false
@@ -214,6 +228,9 @@ final class TabRow: NSView {
       ToolTipLane.mark(self)  // `TabRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
       pointer = Pointer(on: self)
       slotHand = SlotHand(on: self)
+      for intent in [hoverIntent, longHoverIntent] {
+        intent.onChange = { [weak self] active in if active { self?.needsLayout = true } }
+      }
     }
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
@@ -708,29 +725,23 @@ final class TabRow: NSView {
     return hovered || shown.pinAtRest
   }
 
-  /// `LongHover`: ⋯ and the pin 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
-  private func trackLongHover() {
-    if hovered {
-      guard !isLongHovered, longHoverWork == nil else { return }
-      // The buttons' order for this hover (`orderPinned`), from the page as the pointer comes.
-      orderPinned = (tab.id, shown.pinned)
-      let work = DispatchWorkItem { [weak self] in
-        guard let self else { return }
-        self.longHoverWork = nil
-        self.isLongHovered = true
-        self.needsLayout = true
-      }
-      longHoverWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+  /// Drives whole-row hover-intent timers: quick mouseover passes keep icons and secondary actions calm; moving left ↔ right
+  /// on the same row shares one clock, and leaving clears immediately.
+  private func trackHover() {
+    guard !drawOnly else { return }
+    let on = hovered && window != nil && !isHiddenOrHasHiddenAncestor
+    let main = on && mainHovered
+    if main {
+      if !wasHovered || orderPinned?.page != tab.id { orderPinned = (tab.id, shown.pinned) }
     } else {
-      longHoverWork?.cancel()
-      longHoverWork = nil
-      isLongHovered = false
       if hoveringDone { setHoveringDone(false) }
       pinHovered = false
       miniHovered = false
       shareHovered = false
     }
+    wasHovered = main
+    hoverIntent.setHovering(on)
+    longHoverIntent.setHovering(on)
   }
 
   /// The actions at the pill's end (each a 25 pt box: ⋯, the pin, ✓ and the person's own sliding in 10 pt and fading on
@@ -740,8 +751,8 @@ final class TabRow: NSView {
   private func layoutActions(pillRect: CGRect, end: CGFloat, titleStart: CGFloat) -> CGFloat {
     let shown = self.shown
     let renaming = shown.renaming
-    let long = isLongHovered && hovered
-    // A pair's row: the main page's half's own (`PairHalfActions`), while the pointer is over that half, at once.
+    let long = isLongHovered
+    // A pair's row: the main page's half's own (`PairHalfActions`); ✓ and pinned pin stay immediate, ⋯ waits for row hover intent.
     let pair = pairHalves
     let mine = hovered && !(shown.pair?.hoveringSide ?? false)
     let layout = shown.pageRow
@@ -758,10 +769,10 @@ final class TabRow: NSView {
     var wanted: [(Slot, Bool)] = []
     // A pinned page's pin just after its ✓ (`PageRowLayout.items(pinned:)`), the order the row had as the pointer came:
     // the pin clicked there doesn't swap the pin and ✓ under it. A pair's row: the pointer on the main page's half.
-    if orderPinned?.page != tab.id || !(pair ? mine : hovered) { orderPinned = (tab.id, shown.pinned) }
+    if orderPinned?.page != tab.id || !mainHovered { orderPinned = (tab.id, shown.pinned) }
     for item in layout.items(pinned: orderPinned?.pinned ?? shown.pinned) {
       switch item {
-      case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? mine : long && !renaming))
+      case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? (hoverSettled && !renaming) : (long && !renaming)))
       case .builtIn(.pagePin): wanted.append((.action(.pin), pair ? mine && (shown.pinned || orderPinned?.pinned == true) : showsPin && !renaming))
       case .builtIn(.pageDone): wanted.append((.action(.done), showsDone))
       case .command(let id) where drawnOwn.contains(id): wanted.append((.own(id), true))
@@ -1142,12 +1153,15 @@ final class TabRow: NSView {
     faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     // Another page in the cell: the hover's leftovers go (`onChange(of: tab.id)`).
-    longHoverWork?.cancel()
-    longHoverWork = nil
-    isLongHovered = false
+    hoverIntent.reset()
+    longHoverIntent.reset()
+    wasHovered = false
+    fastClickSlot = nil
     hoveringDone = false
     pinHovered = false
     miniHovered = false
+    shareHovered = false
+    keepButton?.resetHover()
     // Another page: its slot shows its face at once (the last page's incoming face stops mid-turn too).
     endLeaving()
     if let face = shownFace, let layer = faceLayer(face) { PivotY.stop(layer) }
@@ -1808,6 +1822,19 @@ final class TabRow: NSView {
     if window == nil { pauseObserving() } else if observingPaused, !drawOnly || previewLive { resumeObserving(asIs: drawOnly) }
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    hoverIntent.reset()
+    longHoverIntent.reset()
+    wasHovered = false
+    fastClickSlot = nil
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    if shown.hovered { needsLayout = true }
+  }
+
   // MARK: A swipe preview's draw-only row
 
   /// Its preview came on screen (a swipe began, or it stands in for the column after one) or left it. On screen it
@@ -1876,6 +1903,10 @@ final class TabRow: NSView {
   private func pauseObserving() {
     guard !Self.observesOutOfWindow, !observingPaused else { return }
     observingPaused = true
+    hoverIntent.reset()
+    longHoverIntent.reset()
+    wasHovered = false
+    fastClickSlot = nil
     observeLater.cancel()
     observation?.cancel()
     observation = nil
@@ -1906,6 +1937,8 @@ final class TabRow: NSView {
     if now != shown {
       shown = now
       syncRename()
+      needsLayout = true
+    } else if shown.hovered {
       needsLayout = true
     }
     if fillChanged {
@@ -2077,11 +2110,16 @@ final class TabRow: NSView {
       dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
       dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
+    trackHover()
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
     layoutAttachOutline(pillRect: pillRect, appearance: appearance)
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: RowSize.iconSlot,
                       height: pillRect.height)
+    lastIconSlot = dragged ? .zero : CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width,
+                                            height: slot.height - 2 * Metrics.tabPadding)
+    lastBackAfterSlot = dragged ? .zero : CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding,
+                                                 width: RowSize.iconSlot, height: slot.height - 2 * Metrics.tabPadding)
     // On whole pixels, a half going down (12.5 pt goes to 13; unrounded, Core Animation drew it a pixel higher).
     let faviconSide = RowSize.favicon
     if favicon.size != faviconSide { favicon.size = faviconSide }
@@ -2115,7 +2153,7 @@ final class TabRow: NSView {
     flipSlot(to: face)
     // The caret holds the slot on a pinned page with sub-pages: the way back to its pinned page comes after it.
     let backWas = backAfterShown
-    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToPinned, slot: slot, fresh: !laidOutBefore)
+    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hoverSettled && shown.backToPinned, slot: slot, fresh: !laidOutBefore)
     // `.animationWrapper(.interactiveSpring(), value: showGoBackToLockedURL && …)` over the slot's HStack: as the ← comes
     // or goes, the title (and what follows it: the rename field, the nudge, "(N pages)", the strikethrough) moves aside on
     // the same spring.
@@ -2128,7 +2166,6 @@ final class TabRow: NSView {
     defer { if let beforeBack, let backMotion { slideParts(from: beforeBack, motion: backMotion, key: "dew.back.position") } }
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     pin.isHidden = true  // the pin is the hover's button now (`PinToggle`)
-    trackLongHover()
     // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
     let contentEnd = pairHalves ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
     let pinWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd,
@@ -2346,7 +2383,8 @@ final class TabRow: NSView {
     let inset = Metrics.tabPadding - (subTab ? 0.5 : 0)
     half.frame = CGRect(x: pillRect.midX, y: pillRect.minY + inset,
                         width: max(0, pillRect.maxX - Metrics.tabPadding - pillRect.midX), height: pillRect.height - 2 * inset)
-    half.take(PairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide))
+    half.take(PairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide,
+                                hoverSettled: rowHoverSettled, longHovered: rowLongHovered))
   }
 
   /// A page held over this row's middle makes a folder of the two: the row turns
@@ -2692,9 +2730,9 @@ final class TabRow: NSView {
     let folder = !renaming && shown.attachTarget
     // Only while hovered (or on a blank page, which has no favicon of its own): at rest the favicon shows, and hidden
     // sub-pages say how many after the title. A hub chat the same: its caret over the agent's icon while hovered.
-    let showsCaret = !folder && (hovered || shown.blankPage) && visibleChildren
-    let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToPinned
-    let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && shown.gripHovered
+    let showsCaret = !folder && (hoverSettled || shown.blankPage) && visibleChildren
+    let showsBack = !renaming && !selectMode && !folder && !showsCaret && hoverSettled && shown.backToPinned
+    let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && gripSettled
     let emoji = !renaming && !selectMode && !folder && !showsCaret && !showsBack && !grip ? shown.emoji : nil
     if folder {
       let icon = folderFace ?? {
@@ -3186,7 +3224,27 @@ final class TabRow: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
-    mouseDownPoint = convert(event.locationInWindow, from: nil)
+    let point = convert(event.locationInWindow, from: nil)
+    if mainHovered, !hoverSettled, !shown.renaming, !shown.dragged, !shown.selectMode, !shown.attachTarget {
+      let visibleChildren = shown.hubChat.map { $0.pages > 0 } ?? (shown.visibleChildren > 0)
+      let target: FastClickSlot?
+      if lastIconSlot.contains(point) {
+        target = visibleChildren ? .caret : (shown.backToPinned ? .backInSlot : nil)
+      } else if visibleChildren, shown.backToPinned, lastBackAfterSlot.contains(point) {
+        target = .backAfter
+      } else {
+        target = nil
+      }
+      if let target {
+        hoverIntent.activateNow()
+        layoutSubtreeIfNeeded()
+        fastClickSlot = target
+        mouseDownPoint = nil
+        return
+      }
+    }
+    fastClickSlot = nil
+    mouseDownPoint = point
     press(true)
   }
 
@@ -3203,6 +3261,26 @@ final class TabRow: NSView {
 
   // Pointer action: page-double-click, page-command-click, page-shift-click
   override func mouseUp(with event: NSEvent) {
+    if let target = fastClickSlot {
+      fastClickSlot = nil
+      let point = convert(event.locationInWindow, from: nil)
+      switch target {
+      case .caret:
+        guard lastIconSlot.contains(point) else { return }
+        if let row = shown.hubChat {
+          if let thread = app.library.agentThread(row.threadID) { app.actions.toggleHubChatPages(thread) }
+        } else {
+          app.actions.toggleCollapse(tab)
+        }
+      case .backInSlot:
+        guard lastIconSlot.contains(point) else { return }
+        if let url = app.actions.resetToPinnedURL(tab) { app.runtime.navigate(tab, to: url) }
+      case .backAfter:
+        guard lastBackAfterSlot.contains(point) else { return }
+        if let url = app.actions.resetToPinnedURL(tab) { app.runtime.navigate(tab, to: url) }
+      }
+      return
+    }
     press(false)
     defer { mouseDownPoint = nil }
     let point = convert(event.locationInWindow, from: nil)

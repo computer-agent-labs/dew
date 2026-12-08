@@ -28,7 +28,9 @@ final class SidebarDivider: NSView {
   private var dragStart: (width: CGFloat, x: CGFloat)?
   /// The pointer's y in the hit area (top down), hovering or dragging: the pill is centred on it.
   private var pointerY: CGFloat?
-  private var hoverWork: DispatchWorkItem?
+  /// Short hover-intent wait before showing the resize pill so crossing between sidebar and page stays calm.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var settlingFromDrag = false
   private var tracking: NSTrackingArea?
   /// The probe's id as last tagged (nil: untagged).
   private var probeID: String?
@@ -49,6 +51,28 @@ final class SidebarDivider: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    hoverIntent.onChange = { [weak self] on in
+      guard let self else { return }
+      if on {
+        guard !self.isHidden, let window = self.window else {
+          self.hoverIntent.reset()
+          return
+        }
+        let windowPoint = AgentHoverPointer.pointer(in: window)
+        guard !ModalHoverGate.covers(self, at: windowPoint) else {
+          self.hoverIntent.reset()
+          return
+        }
+        if !self.settlingFromDrag {
+          let local = self.convert(windowPoint, from: nil)
+          guard self.hitRects().contains(where: { $0.contains(local) }) else {
+            self.hoverIntent.reset()
+            return
+          }
+        }
+      }
+      self.setShowPill(on, animation: .easeIn(duration: on ? 0.2 : 0.1))
+    }
     pill.bounds = CGRect(x: 0, y: 0, width: Self.pillWidth, height: Self.pillHeight)
     // Half the pill's width, continuous, as the split handle's corner.
     pill.cornerRadius = Self.pillWidth / 2
@@ -135,6 +159,10 @@ final class SidebarDivider: NSView {
     self.onRight = onRight
     if rectsChanged { window?.invalidateCursorRects(for: self) }
     if tracking == nil { updateTrackingAreas() }
+    if (hoverIntent.isHovered || hoverIntent.isActive), dragStart == nil, let window {
+      let local = convert(AgentHoverPointer.pointer(in: window), from: nil)
+      if !hitRects().contains(where: { $0.contains(local) }) { hoverIntent.setHovering(false) }
+    }
     Shadow.setOffset(down: 0.5, on: pill)
     placePill()
     paint(animation: nil)
@@ -204,7 +232,12 @@ final class SidebarDivider: NSView {
   /// then on.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { updateTrackingAreas() }
+    if window != nil {
+      updateTrackingAreas()
+    } else {
+      hoverIntent.reset()
+      setShowPill(false, animation: nil)
+    }
   }
 
   override func updateTrackingAreas() {
@@ -216,38 +249,29 @@ final class SidebarDivider: NSView {
     tracking = area
   }
 
-  /// `onContinuousHover`'s `.active`: the pill follows the pointer, and 50 ms after the pointer came it shows (easing in
-  /// over 0.2 s).
+  /// `onContinuousHover`'s `.active`: the pill follows the pointer, and after `HoverIntentTiming.reaction` it shows
+  /// (easing in over 0.2 s).
   private func hovered(_ event: NSEvent) {
     // Over the split screen's handle's rows it isn't the divider's (`SidebarResizeHitShape`): no pill there.
     let point = convert(event.locationInWindow, from: nil)
     guard hitRects().contains(where: { $0.contains(point) }) else { return hoverEnded() }
     pointerY = localY(event)
     placePill()
-    guard !showPill, hoverWork == nil else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self else { return }
-      self.hoverWork = nil
-      self.setShowPill(true, animation: .easeIn(duration: 0.2))
-    }
-    hoverWork = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+    hoverIntent.setHovering(true)
   }
 
   /// `onContinuousHover`'s `.ended`: the pill fades out over 0.1 s (it stays while dragging).
   private func hoverEnded() {
-    hoverWork?.cancel()
-    hoverWork = nil
-    setShowPill(false, animation: .easeIn(duration: 0.1))
+    hoverIntent.setHovering(false)
+    if showPill { setShowPill(false, animation: .easeIn(duration: 0.1)) }
   }
 
   /// Hidden (the sidebar closed or floats: a double click, a release below the narrowest) with the pointer on it: no
   /// longer hovered, so the pill doesn't show on the next docked sidebar's edge before the pointer comes.
   override var isHidden: Bool {
     didSet {
-      guard isHidden, showPill || hoverWork != nil else { return }
-      hoverWork?.cancel()
-      hoverWork = nil
+      guard isHidden, showPill || hoverIntent.isPending || hoverIntent.isHovered else { return }
+      hoverIntent.reset()
       setShowPill(false, animation: nil)
     }
   }
@@ -319,11 +343,17 @@ final class SidebarDivider: NSView {
     // laid out the divider's frame yet.
     var local = convert(event.locationInWindow, from: nil)
     if let pendingWidth {
-      local.x -= (pendingWidth - (app.sidebar.liveResizeWidth ?? start.width))
+      local.x += (onRight ? 1 : -1) * (pendingWidth - (app.sidebar.liveResizeWidth ?? start.width))
     }
-    if !bounds.contains(local) {
-      hoverWork?.cancel()
-      hoverWork = nil
+    if !ModalHoverGate.covers(self, at: event.locationInWindow),
+       hitRects().contains(where: { $0.contains(local) }) {
+      settlingFromDrag = true
+      hoverIntent.setHovering(true)
+      hoverIntent.activateNow()
+      settlingFromDrag = false
+      showPill = hoverIntent.isActive
+    } else {
+      hoverIntent.reset()
       showPill = false
     }
     paint(animation: .interactiveSpring())

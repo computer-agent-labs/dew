@@ -754,6 +754,8 @@ final class AutoSyncGrid: NSView {
     /// point smaller), so the texts under titles of different lengths share a line (`PrefGridTile.titleLines`).
     private let lines: Int?
     private var hovering = false
+    /// Short hover-intent wait before springing the tile's drawn glyph open on hover.
+    private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
     /// The icon's opacity (Incognito, never a choice: 45 %), the tile and its words as every other's.
     var contentOpacity: CGFloat = 1 { didSet { if contentOpacity != oldValue { needsLayout = true } } }
     private var tracking: NSTrackingArea?
@@ -768,6 +770,7 @@ final class AutoSyncGrid: NSView {
       self.action = action
       iconSpec = icon
       super.init(frame: .zero)
+      hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
       wantsLayer = true
       layer?.cornerRadius = 10
       layer?.cornerCurve = .continuous
@@ -823,7 +826,18 @@ final class AutoSyncGrid: NSView {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       colorFeed.follow(self, app: app)
-      if window == nil { spring?.stop() }
+      if window == nil {
+        hovering = false
+        hoverIntent.reset()
+        spring?.stop()
+      }
+    }
+
+    override func viewDidHide() {
+      super.viewDidHide()
+      hovering = false
+      hoverIntent.reset()
+      spring?.stop()
     }
 
     func height(width: CGFloat) -> CGFloat {
@@ -870,7 +884,7 @@ final class AutoSyncGrid: NSView {
         drawing.layer.isHidden = false
         let frame = Pixel.origin(CGRect(x: (bounds.width - 32) / 2, y: 15 - 2, width: 32, height: 32), scale: scale)
         // Its ink at the content's opacity (the drawing sets its own layer's).
-        drawing.show(glyph, open: hovering && action != nil, frame: frame, color: NSColor.labelColor.opacity(contentOpacity),
+        drawing.show(glyph, open: hoverIntent.isActive && hovering && action != nil, frame: frame, color: NSColor.labelColor.opacity(contentOpacity),
                      appearance: appearance, scale: scale, host: self)
       case let .emoji(glyph):
         let string = NSAttributedString(string: glyph, attributes: [.font: DewType.font(28)])
@@ -923,9 +937,17 @@ final class AutoSyncGrid: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) {
+      hovering = true
+      hoverIntent.setHovering(true)
+      needsLayout = true
+    }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) {
+      hovering = false
+      hoverIntent.setHovering(false)
+      needsLayout = true
+    }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

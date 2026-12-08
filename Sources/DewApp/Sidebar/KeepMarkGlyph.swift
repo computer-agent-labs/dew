@@ -49,6 +49,8 @@ final class KeepMarkGlyph {
   private let mug = StillLayer()
   private let curls: [StillLayer]
   private(set) var isOpen = false
+  /// Short hover-intent wait before sending steam curls up on hover.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var opening: [DispatchWorkItem] = []
   private var drawn: Drawn?
 
@@ -62,6 +64,7 @@ final class KeepMarkGlyph {
   init() {
     curls = Self.steam.map { _ in StillLayer() }
     layer.actions = ["bounds": NSNull(), "position": NSNull()]
+    hoverIntent.onChange = { [weak self] open in self?.apply(open: open) }
     for part in [mug] + curls {
       part.anchorPoint = .zero
       part.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -96,8 +99,12 @@ final class KeepMarkGlyph {
     CATransaction.commit()
   }
 
-  /// Steam rising (hovered), or settled.
+  /// Steam rising after a brief hover dwell, or settled immediately on exit.
   func set(open: Bool) {
+    hoverIntent.setHovering(open)
+  }
+
+  private func apply(open: Bool) {
     guard open != isOpen else { return }
     isOpen = open
     for work in opening { work.cancel() }

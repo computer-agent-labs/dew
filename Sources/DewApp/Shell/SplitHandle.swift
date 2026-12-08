@@ -12,7 +12,9 @@ import DewCore
 final class SplitHandle: NSView {
   private let app: AppState
   private let pill = StillLayer()
-  private var hovering = false
+  /// Short hover-intent wait before accenting and stretching the handle on quick pane crossings; drag responds at once.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  private var hovering: Bool { hoverIntent.isActive }
   private var dragStart: (width: CGFloat, x: CGFloat)?
   /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
   private var dragMoved = false
@@ -30,6 +32,7 @@ final class SplitHandle: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    hoverIntent.onChange = { [weak self] _ in self?.update(animated: true) }
     pill.bounds = CGRect(x: 0, y: 0, width: 4, height: 40)
     // A 5 pt continuous rounded rectangle (at most half the 4 pt width): the layer's own background in Core Animation's
     // continuous corner of 2, byte for byte the reference capture at scale 0.99, 1 and 1.15 (test harness; the
@@ -71,8 +74,9 @@ final class SplitHandle: NSView {
     // Moved out from under the pointer (the split closed, the window resized): no longer hovered. A tracking area only
     // says so on the next mouse move, so the handle stayed in its hover look at the window's edge (measured:
     // accent and 1.15 tall behind a Peek).
-    if hovering, dragStart == nil, let window, !area.contains(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) {
-      hovering = false
+    if (hoverIntent.isHovered || hoverIntent.isActive), dragStart == nil, let window,
+       !area.contains(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) {
+      hoverIntent.reset()
     }
     update(animated: false)
   }
@@ -103,9 +107,23 @@ final class SplitHandle: NSView {
   }
 
   // Pointer action: split-resize
-  override func mouseEntered(with event: NSEvent) { hovering = true; update(animated: true) }
+  override func mouseEntered(with event: NSEvent) { hoverIntent.setHovering(true) }
   // Pointer action: split-resize
-  override func mouseExited(with event: NSEvent) { hovering = false; update(animated: true) }
+  override func mouseExited(with event: NSEvent) { hoverIntent.setHovering(false) }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    hoverIntent.reset()
+    update(animated: false)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hoverIntent.reset()
+      update(animated: false)
+    }
+  }
 
   override func resetCursorRects() {
     super.resetCursorRects()

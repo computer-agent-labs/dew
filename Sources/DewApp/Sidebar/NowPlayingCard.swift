@@ -42,8 +42,10 @@ final class NowPlayingCard: NSView {
   private var labels: [ObjectIdentifier: String] = [:]
   private var observation: StateObservation?
   private var tracking: NSTrackingArea?
-  /// The pointer on it: grown.
-  private(set) var hovering = false
+  /// Short hover-intent wait before expanding the card upward and shifting the page list above it.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  /// The pointer has dwelled on it: grown.
+  var hovering: Bool { hoverIntent.isActive }
   /// One of its controls has keyboard focus (Full Keyboard Access): grown too (`focus != nil`).
   private var focused = false
   /// `hovering || focus != nil`.
@@ -82,6 +84,17 @@ final class NowPlayingCard: NSView {
     titleButton = TitleButton(app: app, tab: tab)
     super.init(frame: .zero)
     wantsLayer = true
+    hoverIntent.onChange = { [weak self] active in
+      guard let self else { return }
+      if active {
+        guard let window = self.window, !self.isHiddenOrHasHiddenAncestor,
+              !ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) else {
+          self.hoverIntent.reset()
+          return
+        }
+      }
+      self.grownChanged()
+    }
     glassFill.wantsLayer = true
     chip.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(emboss.shadow)
@@ -384,7 +397,7 @@ final class NowPlayingCard: NSView {
     super.updateTrackingAreas()
     guard tracking == nil else { return }
     // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
@@ -392,13 +405,28 @@ final class NowPlayingCard: NSView {
   // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHovering(true) }
   // Pointer action: none — the hover look
+  override func mouseMoved(with event: NSEvent) {
+    guard !hoverIntent.isHovered, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    setHovering(true)
+  }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func viewDidHide() {
+    super.viewDidHide()
+    setHovering(false)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { setHovering(false) }
+  }
 
   /// With the list above it, which gives the card its room: one animation for both.
   func setHovering(_ on: Bool) {
-    guard on != hovering else { return }
-    hovering = on
-    grownChanged()
+    if on, let window, ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) {
+      hoverIntent.setHovering(false)
+      return
+    }
+    hoverIntent.setHovering(on)
   }
 
   /// Grown or back at rest (the pointer, or the keyboard focus): with the list above it, one animation for both.

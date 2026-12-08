@@ -343,6 +343,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   private let name = CATextLayer()
   /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in place of the icon's picture (made on first use).
   private var springGlyph: SpringGlyph?
+  /// Short hover-intent wait before springing the tile's special glyph open on hover.
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private let corner = StillLayer()
   private let dot = StillLayer()
   private let badge = NumberBadge()
@@ -355,6 +357,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   init(app: AppState, controller: WorkspaceRowController, workspace: Workspace, rowAnchors: Bool = true) {
     self.workspace = workspace
     super.init(app: app, controller: controller)
+    hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     content.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(content)
     content.addSublayer(chip)
@@ -525,6 +528,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       fadeOutHighlight = nil
     }
     shown = new
+    hoverIntent.setHovering(new.hovered && !new.sidebarDragging && window != nil && !isHiddenOrHasHiddenAncestor)
     isFocused = new.focused
     // Accessibility: its name, what's new about it, and whether it's the current one.
     var parts = [new.title]
@@ -716,8 +720,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     // On the window's pixels, as the picture is (`resnap` places it again after a move).
     iconFrame = CGRect(x: cell.midX - side / 2, y: cell.midY - side / 2, width: side, height: side)
     resnap()
-    spring.show(glyph, open: shown.hovered && !shown.sidebarDragging, frame: icon.bounds, color: shown.glyphInk, appearance: appearance,
-                scale: scale, host: self)
+    spring.show(glyph, open: hoverIntent.isActive && shown.hovered && !shown.sidebarDragging, frame: icon.bounds, color: shown.glyphInk,
+                appearance: appearance, scale: scale, host: self)
   }
 
   private func layoutCorner(cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
@@ -773,5 +777,24 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   // Pointer action: workspace-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     Menus.menu(WorkspaceMenu.items(for: workspace, app: app))
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hoverIntent.reset()
+    } else {
+      hoverIntent.setHovering(shown.hovered && !shown.sidebarDragging && !isHiddenOrHasHiddenAncestor)
+    }
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    hoverIntent.reset()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    hoverIntent.setHovering(shown.hovered && !shown.sidebarDragging && window != nil)
   }
 }

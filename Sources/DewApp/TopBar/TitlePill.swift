@@ -32,6 +32,11 @@ final class TitlePill: NSView {
   var tab: BrowserTab? {
     didSet {
       guard tab !== oldValue else { return }
+      if tab == nil {
+        pillHoverIntent.reset()
+        hoveringPill = false
+        hoverZone = nil
+      }
       favicon.tab = tab; summary?.tab = tab; project.tab = tab; observe()
       // The side pill's "…" open as another page comes into the pane: its rows run on that one.
       if showsPageCommands { overflowList?.page = tab?.id }
@@ -98,10 +103,12 @@ final class TitlePill: NSView {
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = Strikethrough()
-  /// The pointer is on the pill (reload shows).
+  /// The pointer has dwelled on the pill (reload shows, URL expands).
   private var hoveringPill = false { didSet { if hoveringPill != oldValue { minimumMayHaveChanged() } } }
-  /// TitlePill's `hoveringTitle`: which of its zones has the pointer.
+  /// TitlePill's `hoveringTitle`: which of its zones has the pointer once hover settles.
   private var hoverZone: HoverZone?
+  /// Short hover-intent wait so sweeping up to the menu bar or across the top bar doesn't flash reload / shift the URL.
+  private let pillHoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   /// The zones as last laid out (pill points).
   private var zones: (left: CGRect, center: CGRect, right: CGRect) = (.zero, .zero, .zero)
   private var tracking: NSTrackingArea?
@@ -335,6 +342,37 @@ final class TitlePill: NSView {
     }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
+    pillHoverIntent.onChange = { [weak self] active in
+      guard let self else { return }
+      guard active else {
+        guard self.hoveringPill || self.hoverZone != nil else { return }
+        self.hoveringPill = false
+        self.hoverZone = nil
+        self.hoverLaidOut()
+        return
+      }
+      guard let window = self.window, !self.isHiddenOrHasHiddenAncestor, !self.rowFade.leaving else {
+        self.pillHoverIntent.reset()
+        return
+      }
+      let windowPoint = AgentHoverPointer.pointer(in: window)
+      let live = self.convert(windowPoint, from: nil)
+      guard !ModalHoverGate.covers(self, at: windowPoint),
+            self.bounds.contains(live) && self.rowClip?.contains(live) != false else {
+        self.pillHoverIntent.reset()
+        return
+      }
+      let initialZone = self.zone(at: live)
+      self.hoveringPill = true
+      self.hoverZone = initialZone
+      self.hoverLaidOut()
+      // Inserting Reload narrows `zones.center`; re-check the live pointer against the updated zones.
+      let finalZone = self.zone(at: live)
+      if finalZone != self.hoverZone {
+        self.hoverZone = finalZone
+        self.hoverLaidOut()
+      }
+    }
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }
     forward.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goForward(tab) } }
     for (button, isForward) in [(back, false), (forward, true)] {
@@ -1730,6 +1768,7 @@ final class TitlePill: NSView {
   override func mouseMoved(with event: NSEvent) { setHover(event) }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
+    pillHoverIntent.setHovering(false)
     guard hoveringPill || hoverZone != nil else { return }
     hoveringPill = false
     hoverZone = nil
@@ -1744,13 +1783,26 @@ final class TitlePill: NSView {
   }
 
   private func setHover(_ event: NSEvent) {
-    let point = convert(event.locationInWindow, from: nil)
-    let inside = bounds.contains(point) && rowClip?.contains(point) != false
+    let windowPoint = event.locationInWindow
+    let point = convert(windowPoint, from: nil)
+    let inside = !ModalHoverGate.covers(self, at: windowPoint) && bounds.contains(point) && rowClip?.contains(point) != false
     let zone = inside ? zone(at: point) : nil
-    guard inside != hoveringPill || zone != hoverZone else { return }
-    hoveringPill = inside
-    hoverZone = zone
-    hoverLaidOut()
+    if !inside {
+      pillHoverIntent.setHovering(false)
+      guard hoveringPill || hoverZone != nil else { return }
+      hoveringPill = false
+      hoverZone = nil
+      hoverLaidOut()
+      return
+    }
+    if pillHoverIntent.isActive {
+      guard !hoveringPill || zone != hoverZone else { return }
+      hoveringPill = true
+      hoverZone = zone
+      hoverLaidOut()
+    } else {
+      pillHoverIntent.setHovering(true)
+    }
   }
 
   /// A hover change (`hoveringTitle`, `hoveringButtons`) lays the title out on the slow smooth curve while the address
@@ -1872,7 +1924,17 @@ final class TitlePill: NSView {
       pressDown = nil
       carryingPage = false
       pressingTitle = false
+      pillHoverIntent.reset()
+      hoveringPill = false
+      hoverZone = nil
     }
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    pillHoverIntent.reset()
+    hoveringPill = false
+    hoverZone = nil
   }
 
   /// The title's click: the command bar edits (replaces) this page's address. A look at the address counts towards the
@@ -2182,6 +2244,7 @@ final class NavButton: NSView {
   /// That scale and its sideways shift (toward the pair's centre).
   private var edit = (scale: CGFloat(1), shift: CGFloat(0))
   private let surface = TopBarHistoryButtonNSView()
+  private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var hovering = false
   private var pressing = false
   /// Fading out (`.transition(.scale.combined(with: .opacity))` on removal): no clicks, out of the accessibility tree.
@@ -2203,10 +2266,11 @@ final class NavButton: NSView {
     layer?.addSublayer(editLayer)
     surface.autoresizingMask = [.width, .height]
     addSubview(surface)
+    hoverIntent.onChange = { [weak self] _ in self?.applyScale(pressChanged: false) }
     surface.onHover = { [weak self] inside in
       guard let self else { return }
       self.hovering = inside
-      self.applyScale(pressChanged: false)
+      self.hoverIntent.setHovering(inside)
     }
     surface.onPress = { [weak self] pressed in
       guard let self else { return }
@@ -2307,11 +2371,34 @@ final class NavButton: NSView {
     if forward { glyph.setAffineTransform(CGAffineTransform(rotationAngle: .pi)) }
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    hovering = false
+    hoverIntent.reset()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hovering = false
+      hoverIntent.reset()
+    }
+  }
+
   /// `TopBarGlyph`'s two `.animation(value:)`s: a hover change on `interactiveSpring()`; a press on it too, the let-go on
   /// response 0.2, damping 0.3 (hovered or not).
   private func applyScale(pressChanged: Bool) {
     guard !leaving else { return }
-    let scale: CGFloat = pressing ? 0.9 : hovering ? 1.2 : 1
+    if !pressing, hoverIntent.isActive, hovering {
+      guard let window, !isHiddenOrHasHiddenAncestor,
+            !ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) else {
+        hovering = false
+        hoverIntent.reset()
+        LayerMotion.set(scaleLayer, "transform.scale", to: 1, animation: AnimationPolicy.app(.interactiveSpring()))
+        return
+      }
+    }
+    let scale: CGFloat = pressing ? 0.9 : (hoverIntent.isActive && hovering) ? 1.2 : 1
     let animation: Animation = pressChanged && !pressing ? .spring(response: 0.2, dampingFraction: 0.3) : .interactiveSpring()
     LayerMotion.set(scaleLayer, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
   }
@@ -2323,6 +2410,7 @@ final class NavButton: NSView {
     leaving = false
     isHidden = false
     hovering = false
+    hoverIntent.reset()
     pressing = false
     layoutSubtreeIfNeeded()
     if let animation, let layer {
@@ -2354,6 +2442,7 @@ final class NavButton: NSView {
     surface.setHovering(false)
     pressing = false
     hovering = false
+    hoverIntent.reset()
     guard leaving, let animation, let layer else {
       leaving = false
       isHidden = true

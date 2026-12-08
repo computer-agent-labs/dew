@@ -467,7 +467,10 @@ final class WorkspaceColumn: NSView {
     private let hand = StillLayer()
     /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in the icon's layer in place of its picture (made on first use).
     private var springGlyph: SpringGlyph?
+    /// Short hover-intent wait before opening the tile's spring glyph or morphing its incognito corner badge.
+    private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
     private var wasLit: Bool?
+    private var wasBadgeHovered: Bool?
     /// The icon as last drawn, and what it was drawn from: a layout for anything else (selection, hover, ⌘'s number, a
     /// drag) keeps it. Drawn on every layout it was most of the tiles' first layout (a launch read: 21 tiles,
     /// 11.3 ms, an emoji or symbol rendered each time).
@@ -597,6 +600,7 @@ final class WorkspaceColumn: NSView {
       self.workspace = workspace
       super.init(frame: .zero)
       wantsLayer = true
+      hoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
       // `.dewToolTip([tooltip], side: .trailing)`.
       tip = ToolTip(on: self, app: app, side: .trailing) { [weak self] in
         guard let self else { return [] }
@@ -661,6 +665,8 @@ final class WorkspaceColumn: NSView {
       let selected = shown.selected
       let dropTarget = shown.dropTarget
       let hovered = hovering && !shown.sidebarDragging
+      hoverIntent.setHovering(hovered && window != nil && !isHiddenOrHasHiddenAncestor)
+      let hoverSettled = hoverIntent.isActive && hovered
       let color = isPlaceholder ? (placeholderColor ?? shown.dropTile) : (selected ? shown.tile : dropTarget ? shown.dropTile : shown.frameHighlight)
       Shapes.fill(fill, bounds, radius: 10)
       fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
@@ -719,7 +725,7 @@ final class WorkspaceColumn: NSView {
         // 22 pt, centred on the tile (bounds and position: the icon may be scaled by its sink or shrink).
         icon.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
         icon.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        spring.show(glyph, open: hovered, frame: icon.bounds, color: shown.glyphInk, appearance: appearance, scale: scale, host: self)
+        spring.show(glyph, open: hoverSettled, frame: icon.bounds, color: shown.glyphInk, appearance: appearance, scale: scale, host: self)
       } else if let last = drawnIcon, last.key == key {
         drawn = last.drawn
       } else {
@@ -740,7 +746,7 @@ final class WorkspaceColumn: NSView {
       }
       // On whole pixels (a glyph a pixel off and blurred, an emoji a pixel high).
       if let drawn { icon.frame = Pixel.origin(drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2), scale: scale) }
-      layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
+      layoutCorner(selected: selected, hovered: hovered, settled: hoverSettled, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }
     }
@@ -757,7 +763,7 @@ final class WorkspaceColumn: NSView {
     /// of it picked; the accent hovered), on a ring of the background; hovered it grows to 1.25 from its corner as the
     /// icon shrinks to 0.8 from its bottom-left; the bolt glows in the accent picked (80 % r2, 30 % r5) or hovered (40 %
     /// r2). Open in another window, the icon sinks (0.92, half a point down). All on slowSmooth.
-    private func layoutCorner(selected: Bool, hovered: Bool, appearance: NSAppearance) {
+    private func layoutCorner(selected: Bool, hovered: Bool, settled: Bool, appearance: NSAppearance) {
       let scale = window?.backingScaleFactor ?? 2
       iconBox.bounds = bounds
       iconBox.position = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -767,20 +773,23 @@ final class WorkspaceColumn: NSView {
       if elsewhere { glass.update(rect: bounds, cornerRadius: 10, dark: ColorMath.isDark(appearance)) }
       for l in [corner, cornerGlow, cornerHalo] { l.isHidden = badge == nil }
       let lit = hovered || selected
-      let motion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
+      let litMotion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
       wasLit = lit
+      let badgeHovered = badge != nil && settled
+      let badgeMotion = wasBadgeHovered == nil || wasBadgeHovered == badgeHovered ? nil : AnimationPolicy.app(.slowSmooth)
+      wasBadgeHovered = badgeHovered
       // Grayed out (Quick, empty): 45 %, a little less (70 %) while shown or hovered (60 / 80 % light), on the same slowSmooth.
       let grayedOpacity = WorkspaceIconImage.grayedOpacity(emphasized: lit, light: !ColorMath.isDark(appearance))
-      LayerMotion.set(icon, "opacity", to: shown.grayedOut ? grayedOpacity : 1, animation: motion)
+      LayerMotion.set(icon, "opacity", to: shown.grayedOut ? grayedOpacity : 1, animation: litMotion)
       // The icon: shrunk toward its bottom-left while the badge grows, sunk while another window shows the workspace.
-      let iconScale: CGFloat = (badge != nil && hovered ? 0.8 : 1) * (elsewhere ? 0.92 : 1)
-      let pivot = CGPoint(x: badge != nil && hovered ? 0 : bounds.midX, y: badge != nil && hovered ? bounds.height : bounds.midY)
+      let iconScale: CGFloat = (badgeHovered ? 0.8 : 1) * (elsewhere ? 0.92 : 1)
+      let pivot = CGPoint(x: badgeHovered ? 0 : bounds.midX, y: badgeHovered ? bounds.height : bounds.midY)
       var t = CATransform3DMakeTranslation(pivot.x - bounds.midX, pivot.y - bounds.midY + (elsewhere ? 0.5 : 0), 0)
       t = CATransform3DScale(t, iconScale, iconScale, 1)
       t = CATransform3DTranslate(t, -(pivot.x - bounds.midX), -(pivot.y - bounds.midY), 0)
-      LayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: motion)
+      LayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: badgeMotion)
       guard let badge else { return }
-      let ink: NSColor = hovered && !selected ? shown.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
+      let ink: NSColor = badgeHovered && !selected ? shown.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
       let drawn: SymbolImages.Rendered?
       switch badge {
       case .incognito:
@@ -801,23 +810,24 @@ final class WorkspaceColumn: NSView {
       corner.shadowRadius = 1
       corner.shadowOffset = .zero
       let glows = false   // only the bolt glowed
-      for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : hovered ? 0.4 : 0) : 0),
-                                  (cornerHalo, CGFloat(5), glows && lit ? 0.3 : 0)] {
+      let badgeLit = badgeHovered || selected
+      for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : badgeHovered ? 0.4 : 0) : 0),
+                                  (cornerHalo, CGFloat(5), glows && badgeLit ? 0.3 : 0)] {
         l.shadowColor = shown.accent.cgColor(in: appearance)
         l.shadowRadius = radius
         l.shadowOffset = .zero
-        LayerMotion.set(l, "shadowOpacity", to: CGFloat(amount), animation: motion)
+        LayerMotion.set(l, "shadowOpacity", to: CGFloat(amount), animation: badgeMotion)
       }
-      let s: CGFloat = hovered ? 1.25 : 1
-      let alpha: CGFloat = lit ? 1 : 0.5
+      let s: CGFloat = badgeHovered ? 1.25 : 1
+      let alpha: CGFloat = badgeLit ? 1 : 0.5
       for l in [corner, cornerGlow, cornerHalo] {
         // About the badge box's top-right corner.
         let dx = box.maxX - box.midX, dy = box.minY - box.midY
         var m = CATransform3DMakeTranslation(dx, dy, 0)
         m = CATransform3DScale(m, s, s, 1)
         m = CATransform3DTranslate(m, -dx, -dy, 0)
-        LayerMotion.replace(l, "transform", to: NSValue(caTransform3D: m), animation: motion)
-        LayerMotion.set(l, "opacity", to: alpha, animation: motion)
+        LayerMotion.replace(l, "transform", to: NSValue(caTransform3D: m), animation: badgeMotion)
+        LayerMotion.set(l, "opacity", to: alpha, animation: badgeMotion)
       }
     }
 
@@ -833,14 +843,30 @@ final class WorkspaceColumn: NSView {
     // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       hovering = true
+      hoverIntent.setHovering(!shown.sidebarDragging && window != nil && !isHiddenOrHasHiddenAncestor)
       refreshForLocalState()
       needsLayout = true
+    }
+
+    override func viewDidHide() {
+      super.viewDidHide()
+      hovering = false
+      hoverIntent.reset()
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil {
+        hovering = false
+        hoverIntent.reset()
+      }
     }
 
     /// Not hovered any more (its column hid under the pointer: a hidden view's area gets no exit).
     func resetHover() {
       guard hovering else { return }
       hovering = false
+      hoverIntent.setHovering(false)
       // May run inside `WorkspaceSwitcherHUD.layout()`, which reads only stored values: defer observation refresh
       // outside layout.
       localObserveLater.startSoon { [weak self] in
@@ -852,6 +878,7 @@ final class WorkspaceColumn: NSView {
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) {
       hovering = false
+      hoverIntent.setHovering(false)
       refreshForLocalState()
       needsLayout = true
     }
