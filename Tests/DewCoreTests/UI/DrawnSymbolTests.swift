@@ -394,6 +394,9 @@ final class DrawnSymbolTests: XCTestCase {
     library.takeSyncedDrawnSymbol(DrawnSymbol(name: "Ring", svg: ring))
     await drainMain()
     XCTAssertGreaterThan(heard, 0)
+    // The outlines `take` started post when they finish: all of them in, and their post, before the burst is counted.
+    await DrawnSymbolCatalog.settle()
+    await drainMain()
 
     // Many changes in one turn (a library load starts an outline per symbol) post once: each post redraws every listener.
     heard = 0
