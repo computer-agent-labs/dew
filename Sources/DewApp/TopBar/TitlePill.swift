@@ -1425,8 +1425,10 @@ final class TitlePill: NSView {
           if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                        trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
                        hideAddr: true, hideId: false, hideSit: false, minTitle: 0).fits {
+            var foldedBack = false
             if showBack {
               showBack = false
+              foldedBack = true
               forceOverflow = true
               foldedNavExtras.insert(.init(id: "\(tabKey):back", icon: .symbol("chevron.left"), title: "Go Back", disabled: !s.canBack) { [weak self] in
                 self?.back.action?()
@@ -1441,6 +1443,20 @@ final class TitlePill: NSView {
                          trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
                          hideAddr: true, hideId: false, hideSit: suppressSituational, minTitle: 0).fits {
               hideIdentity = true
+              // If hiding an oversized identity badge frees enough room, restore Back (and situational controls).
+              if foldedBack, fitCheck(pins: maxInlinePins, back: true, fwd: showForward, leadReload: showLeadingReload,
+                                      trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink,
+                                      forceMore: forceOverflow, hideAddr: true, hideId: true,
+                                      hideSit: suppressSituational, minTitle: 0).fits {
+                showBack = true
+                foldedNavExtras.removeFirst()
+              }
+              if suppressSituational, fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                                               trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink,
+                                               forceMore: forceOverflow, hideAddr: true, hideId: true,
+                                               hideSit: false, minTitle: 0).fits {
+                suppressSituational = false
+              }
             }
           }
         }
