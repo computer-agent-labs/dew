@@ -326,6 +326,19 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(desktop.session.pid, 720, "the server the app started")
     XCTAssertEqual(desktop.sessionKind, .started)
 
+    // The Claude app starts its servers with itself and keeps them for days: a Dew update meanwhile replaces the file that
+    // server runs from, and the kernel gives it no path. Its kernel name still says it's dew, so it's still the app's.
+    var updated = viaDisclaimer
+    updated.records[900] = ProcessRecord(pid: 900, parent: 720, path: "", arguments: ["/Applications/Dew.app/Contents/Helpers/dew", "mcp"],
+                                         started: 9000, kernelName: "dew")
+    let afterUpdate = AgentIdentity.resolve(peer: 900, in: updated)
+    XCTAssertEqual(afterUpdate.key, "claude@Q6L2SF6YDW")
+    XCTAssertEqual(afterUpdate.name, "Claude")
+    XCTAssertEqual(afterUpdate.sessionKind, .started, "answers can last: Always is offered")
+    // Neither its arguments nor anything but its kernel name makes a pathless peer dew: it still can't be told.
+    updated.records[900] = ProcessRecord(pid: 900, parent: 720, path: "", arguments: ["dew", "mcp"], started: 9000, kernelName: "node")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: updated).key, "unknown")
+
     let codex = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/opt/homebrew/bin/codex", ["codex"])).map {
       $0.pid == 900 ? p(900, 500, "/usr/local/bin/dew", ["dew", "mcp"]) : $0
     }))
@@ -444,6 +457,44 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(me?.arguments.isEmpty ?? true)
     XCTAssertTrue(AgentSession(pid: getpid(), started: me?.started ?? 0).isAlive(in: table))
     XCTAssertFalse(AgentSession(pid: getpid(), started: (me?.started ?? 0) - 5).isAlive(in: table), "a reused pid isn't the same process")
+  }
+
+  /// A running `dew` whose file was deleted (a Dew update replaced the app under a `dew mcp`): the kernel has no path for it
+  /// but keeps its name, so the walk still passes over it to whoever started it, as for any dew.
+  func testADewWhoseFileIsGoneIsStillTheTool() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-gone-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // A program of its own (a copy of one of macOS's isn't allowed to run), built here: one that waits.
+    let source = folder.appendingPathComponent("wait.c")
+    let tool = folder.appendingPathComponent("dew")
+    try "#include <unistd.h>\nint main(void) { pause(); return 0; }\n".write(to: source, atomically: true, encoding: .utf8)
+    let clang = Process()
+    clang.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    clang.arguments = ["clang", "-o", tool.path, source.path]
+    try clang.run()
+    clang.waitUntilExit()
+    guard clang.terminationStatus == 0 else { throw XCTSkip("no C compiler here") }
+
+    let dew = Process()
+    dew.executableURL = tool
+    dew.arguments = ["mcp"]
+    try dew.run()
+    defer { dew.terminate(); dew.waitUntilExit() }
+    let table = LiveProcessTable()
+    // Started: the kernel has its path.
+    let deadline = Date().addingTimeInterval(5)
+    while table.process(dew.processIdentifier)?.path.hasSuffix("/dew") != true, Date() < deadline { usleep(10_000) }
+    try FileManager.default.removeItem(at: tool)
+
+    let record = try XCTUnwrap(table.process(dew.processIdentifier))
+    XCTAssertEqual(record.path, "", "the kernel gives no path for a deleted executable")
+    XCTAssertEqual(record.kernelName, "dew")
+    // Passed over: who started it is the caller (whatever runs these tests), never "an unknown program" ending at the dew.
+    let caller = AgentIdentity.resolve(peer: dew.processIdentifier, in: table)
+    XCTAssertNotEqual(caller.key, "unknown")
+    XCTAssertNotEqual(caller.name, AgentIdentity.unknownProgramName)
+    XCTAssertNotEqual(caller.session.pid, dew.processIdentifier)
   }
 
   func testAToolTheMacRecordsAsAnAppIsntOne() {

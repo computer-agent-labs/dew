@@ -20,7 +20,16 @@ public struct LiveProcessTable: ProcessTable {
       identified.app = Self.shortcutsApp
     }
     return ProcessRecord(pid: pid, parent: Int32(info.pbi_ppid), path: identified.path, arguments: Self.arguments(of: pid),
-                         started: started, app: identified.app)
+                         started: started, app: identified.app, kernelName: Self.kernelName(info))
+  }
+
+  /// The kernel's name for a process (`p_name`, else the shorter `p_comm`): its executable file's name when it started.
+  static func kernelName(_ info: proc_bsdinfo) -> String {
+    func text<T>(_ field: T) -> String {
+      withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+    let name = text(info.pbi_name)
+    return name.isEmpty ? text(info.pbi_comm) : name
   }
 
   // MARK: Shortcuts' runners

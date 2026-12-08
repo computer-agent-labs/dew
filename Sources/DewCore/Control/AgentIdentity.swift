@@ -170,6 +170,9 @@ public struct ProcessRecord: Sendable, Hashable {
   /// The app it runs as (`LiveProcessTable.app(containing:)`): a helper app inside `Cursor.app/Contents/Frameworks/…` is
   /// Cursor's; a tool an app carries (`Dew.app/Contents/Helpers/dew`) has none.
   public var app: AppBundle?
+  /// The kernel's name for it (`p_name`, else `p_comm`): the name of the file it was started from, which `argv[0]` (`exec -a`) doesn't
+  /// change and which stays when that file is deleted, as `path` doesn't. Empty when it can't be read.
+  public var kernelName: String
 
   public struct AppBundle: Sendable, Hashable {
     public var path: String
@@ -183,8 +186,10 @@ public struct ProcessRecord: Sendable, Hashable {
     }
   }
 
-  public init(pid: Int32, parent: Int32, path: String, arguments: [String] = [], started: TimeInterval, app: AppBundle? = nil) {
+  public init(pid: Int32, parent: Int32, path: String, arguments: [String] = [], started: TimeInterval, app: AppBundle? = nil,
+              kernelName: String? = nil) {
     self.pid = pid; self.parent = parent; self.path = path; self.arguments = arguments; self.started = started; self.app = app
+    self.kernelName = kernelName ?? (path as NSString).lastPathComponent
   }
 }
 
@@ -671,9 +676,11 @@ extension AgentIdentity {
     return ["login", "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "tmux", "screen"].contains(name)
   }
 
-  /// The `dew` command line tool (by its executable, not by what it says its name is).
+  /// The `dew` command line tool (by its executable, not by what it says its name is). One whose file is gone is known by
+  /// the kernel's name for it: a `dew mcp` that the Claude app started with itself keeps running from the copy a Dew update
+  /// then replaced, and has no path.
   static func isDewTool(_ process: ProcessRecord) -> Bool {
-    (process.path as NSString).lastPathComponent.lowercased() == "dew"
+    (process.path.isEmpty ? process.kernelName : (process.path as NSString).lastPathComponent).lowercased() == "dew"
   }
 
   /// The process an app started on the way to the peer (the one just below the app's lowest process in the chain), or
