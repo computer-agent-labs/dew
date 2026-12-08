@@ -51,6 +51,8 @@ final class PreferencesView: NSView {
   private var focusedOnOpen = false
   /// Clicks in Settings' window: one on the field's padding gives it the keys, and passes on.
   private var clickMonitor: Any?
+  /// Tab from the window or empty search field enters the shown Settings page's focusable controls.
+  private var tabMonitor: Any?
   private var tabs: [Tab] = []
   private var page: NSView?
   /// The tabs' accent and whether there's a tweak, read through `tabsObservation` (layout reads only what it stored).
@@ -145,10 +147,6 @@ final class PreferencesView: NSView {
       if self.selected == .appearance, let settings = page as? SettingsPage { settings.reload(); return }
       if let editor = self.window?.firstResponder as? NSView, editor.isDescendant(of: page) { return }
       self.showPage()
-    }
-    DewSidebarSpacing.observe(self) { [weak self] in
-      guard let self, self.selected == .appearance, let settings = self.page as? SettingsPage else { return }
-      settings.reload()
     }
   }
 
@@ -518,6 +516,9 @@ final class PreferencesView: NSView {
       guard let window, SettingsJump.isLatest(me), search.text.isEmpty, selected.isSameTab(as: tab) else { return }
       if let found = SettingsJump.target(chain, in: window) {
         SettingsJump.reveal(found.view, colour: colour, animated: animated)
+        if FullKeyboardAccess.shared.isOn, let stop = SettingsPage.firstKeyStop(in: found.view) {
+          window.makeFirstResponder(stop)
+        }
       } else if left > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { attempt(left - 1) }
       }
@@ -534,6 +535,8 @@ final class PreferencesView: NSView {
     super.viewDidMoveToWindow()
     if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
     clickMonitor = nil
+    if let tabMonitor { NSEvent.removeMonitor(tabMonitor) }
+    tabMonitor = nil
     guard window != nil else {
       SettingsJump.clear()
       return
@@ -543,6 +546,32 @@ final class PreferencesView: NSView {
       guard let self, event.window === self.window else { return event }
       self.searchClick(at: self.convert(event.locationInWindow, from: nil))
       return event
+    }
+    // Pointer action: none — keys only; Tab enters the shown Settings page from the window or empty Search field,
+    // and returns to Search when stepping past either end of the page.
+    tabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.keyCode == 48,
+            event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+            event.window === self.window, self.sheetLayer == nil, self.searchPage == nil,
+            self.env.keyboard.recording == nil,
+            let settings = self.page as? SettingsPage else { return event }
+      let back = event.modifierFlags.contains(.shift)
+      let stops = settings.keyStops
+      // When firstResponder isn't an NSView (e.g. the window itself), stealing Tab into `settings` is safe because
+      // `tabMonitor` is only installed while this modal Settings overlay is attached to the window.
+      if let responder = event.window?.firstResponder as? NSView {
+        if responder.isDescendant(of: settings) {
+          let current: NSView = (responder as? NSTextView).flatMap { $0.isFieldEditor ? ($0.delegate as? NSView) : nil } ?? responder
+          let atEdge = back ? (current === stops.first) : (current === stops.last)
+          guard atEdge else { return event }
+          self.search.focus()
+          return nil
+        }
+        guard self.search.isFocused else { return event }
+      }
+      guard let target = back ? stops.last : stops.first else { return event }
+      event.window?.makeFirstResponder(target)
+      return nil
     }
     // Opened plain: the field has the focus, so typing searches at once. Opened at a named tab, a
     // sub-page or a scroll target it doesn't; ⌘F focuses it.
@@ -1038,8 +1067,8 @@ enum GeneralPreferences {
   static let animationsLine = SettingsSearch.animationsLine
   static let missionControlLine = SettingsSearch.missionControlLine
 
-  /// Settings › Appearance (General's Look, on a page of its own): Text size, then the theme, the app icon and the
-  /// sidebar's side as pictures, then motion, the top bar and Mission Control's labels, and the buttons.
+  /// Settings › Appearance (General's Look, on a page of its own): Text size, then the theme, the app icon, the
+  /// sidebar's side and its spacing as pictures, then motion, the top bar and Mission Control's labels, and the buttons.
   static func appearance(env: CommandEnvironment, app: AppState) -> NSView {
     let ctx = env.context
     // `ThemePickerRow`: the setup's pictures of each look, on its example app, drawn once each and shown as stills
@@ -1051,8 +1080,9 @@ enum GeneralPreferences {
                                    thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
                                    editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
-    // Every window's, this Mac's only (`SidebarPlacement`): Theme's cards for the four places.
+    // Every window's, this Mac's only (`SidebarPlacement`, `SidebarSpacing`): Theme's cards.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
+    let sidebarSpacing = SidebarSpacingPickerRow(app: app, context: ctx)
     let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
       // First, on a card of its own: it shows as the page opens (Look's picture rows would push it below the fold),
@@ -1068,10 +1098,7 @@ enum GeneralPreferences {
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "Sidebar position", custom: { width in (sidebar, sidebar.height(width: width)) }, customIsLive: true),
-          Settings.Row(title: "Sidebar spacing", subtitle: SettingsSearch.sidebarSpacingLine,
-                       control: .picker(id: "Sidebar spacing", titles: SidebarSpacing.allCases.map(\.title),
-                                        selected: { SidebarSpacing.allCases.firstIndex(of: ctx.sidebarSpacing) ?? 0 },
-                                        pick: { k in if SidebarSpacing.allCases.indices.contains(k) { ctx.sidebarSpacing = SidebarSpacing.allCases[k] } })),
+          Settings.Row(title: "Sidebar spacing", custom: { width in (sidebarSpacing, sidebarSpacing.height(width: width)) }, customIsLive: true),
         ]),
         Settings.Group(title: Self.windowGroup, footer: nil, rows: [
           Settings.Row(title: "Animations", subtitle: Self.animationsLine,

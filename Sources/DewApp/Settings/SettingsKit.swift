@@ -502,7 +502,57 @@ final class SettingsPage: NSView {
     for gone in old[next...] { gone.view.removeFromSuperview() }
     groups = shown
     shownShapes = shapes
+    linkKeyViews()
     needsLayout = true
+  }
+
+  /// Interactive controls linked by `linkKeyViews()`, in reading order.
+  private var keyViewStops: [NSView] = []
+
+  /// Focusable controls on this page in reading order (excluding hidden, disabled, or horizontally clipped views).
+  var keyStops: [NSView] { keyViewStops.filter(\.canBecomeKeyView) }
+
+  /// First focusable control inside `view` (used when Settings search jumps directly to a row).
+  static func firstKeyStop(in view: NSView) -> NSView? {
+    guard !view.isHidden else { return nil }
+    if view.canBecomeKeyView { return view }
+    for child in view.subviews {
+      if let hit = firstKeyStop(in: child) { return hit }
+    }
+    return nil
+  }
+
+  /// Links the page's interactive controls in reading order so Tab and ⇧Tab move across them inside Settings' modal
+  /// layer (`LayerTabLinks` links only text fields; AppKit's automatic key-view loop covers the content view only).
+  func linkKeyViews() {
+    var stops: [NSView] = []
+    func collect(_ view: NSView) {
+      guard !view.isHidden else { return }
+      if view is SettingsChoiceTile {
+        stops.append(view)
+        return
+      }
+      if let field = view as? NSTextField {
+        if field.isEditable { stops.append(field) }
+        return
+      }
+      if view is NSControl {
+        stops.append(view)
+        return
+      }
+      for child in view.subviews { collect(child) }
+    }
+    for group in groups where !group.isHidden {
+      for row in group.rows { collect(row) }
+    }
+    keyViewStops = stops
+    if stops.count > 1 {
+      for (i, stop) in stops.enumerated() {
+        stop.nextKeyView = stops[(i + 1) % stops.count]
+      }
+    } else if let only = stops.first {
+      only.nextKeyView = nil
+    }
   }
 
   private func makeGroup(_ group: Settings.Group) -> SettingsGroupView {
@@ -591,7 +641,7 @@ final class SettingsGroupView: NSView {
   private let footer = WrapLabel(wrappingLabelWithString: "")
   private let card = StillLayer()
   private let edge = StillShapeLayer()
-  private var rows: [SettingsRowView] = []
+  private(set) var rows: [SettingsRowView] = []
   private var hairlines: [CALayer] = []
 
   /// The group's title, footer and spacing as shown (`Settings.header`): the page keeps the view for a group of the

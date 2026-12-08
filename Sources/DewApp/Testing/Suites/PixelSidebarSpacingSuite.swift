@@ -311,29 +311,118 @@ private enum PixelSidebarSpacing {
         env.modals.present(.accountPreferences(.appearance))
         _ = await ctx.poll(timeout: 4) { UIAnchors.frame("preferences.appearance.list", in: w) != nil }
         await ctx.sleep(0.5)
-        if let listFrame = UIAnchors.frame("preferences.appearance.list", in: w),
-           let root = w.contentView?.superview ?? w.contentView,
-           let scroll = findScrollView(covering: listFrame, in: root, window: w) {
-          let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
-          scroll.contentView.scroll(to: NSPoint(x: 0, y: min(320, maxY)))
-          scroll.reflectScrolledClipView(scroll.contentView)
+        _ = try await ctx.visibleControl("preferences.sidebarSpacing.default", in: w,
+                                         "Default spacing card", scrollingIn: "preferences.appearance.list")
+        var spaciousVisible = try await ctx.visibleControl("preferences.sidebarSpacing.spacious", in: w,
+                                                           "Spacious spacing card", scrollingIn: "preferences.appearance.list")
+        // Clear SettingsPage's 24 pt bottom fade so neither card is dimmed at the viewport edge.
+        let fadeMargin: CGFloat = 24
+        if let viewport = E2EViewFrames.scrollViewport("preferences.sidebarSpacing.spacious", in: w),
+           spaciousVisible.minY < viewport.minY + fadeMargin {
+          let extra = viewport.minY + fadeMargin + 12 - spaciousVisible.minY
+          E2EInput.scroll(dy: -extra, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+          await ctx.sleep(0.25)
+          if let updated = UIAnchors.visibleFrame("preferences.sidebarSpacing.spacious", in: w) {
+            spaciousVisible = updated
+          }
         }
+        let defaultVisible = UIAnchors.visibleFrame("preferences.sidebarSpacing.default", in: w)
+        let defaultFull = UIAnchors.frame("preferences.sidebarSpacing.default", in: w)
+        let spaciousFull = UIAnchors.frame("preferences.sidebarSpacing.spacious", in: w)
+        let viewport = E2EViewFrames.scrollViewport("preferences.sidebarSpacing.spacious", in: w)
+        let clearOfFade = viewport.map { vp in
+          (defaultVisible?.minY ?? 0) >= vp.minY + fadeMargin && spaciousVisible.minY >= vp.minY + fadeMargin
+        } ?? false
+        let defaultFullyVisible = defaultVisible != nil && defaultFull != nil
+          && defaultVisible!.width >= defaultFull!.width - 1 && defaultVisible!.height >= defaultFull!.height - 1
+        let spaciousFullyVisible = spaciousFull != nil
+          && spaciousVisible.width >= spaciousFull!.width - 1 && spaciousVisible.height >= spaciousFull!.height - 1
+        ctx.expect(defaultFullyVisible && spaciousFullyVisible && clearOfFade,
+                   "Sidebar spacing visual cards are fully visible and clear of bottom fade (\(scheme.rawValue))")
         await E2EInput.hover(to: away, in: w)
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.5)
         let full = NSRect(origin: .zero, size: w.contentView?.bounds.size ?? contentSize)
         shoot(ctx, w, "settings-appearance", scheme.rawValue, rect: full)
+        if scheme == .light, defaultFullyVisible, spaciousFullyVisible, let defaultCard = defaultVisible {
+          await E2EInput.click(at: NSPoint(x: spaciousVisible.midX, y: spaciousVisible.midY), in: w)
+          await ctx.sleep(0.3)
+          ctx.expect(app.sidebarSpacing == .spacious, "clicking Spacious card selects Spacious")
+          await E2EInput.hover(to: away, in: w)
+          await ctx.sleep(0.2)
+          shoot(ctx, w, "settings-appearance-spacious", scheme.rawValue, rect: full)
+          await E2EInput.click(at: NSPoint(x: defaultCard.midX, y: defaultCard.midY), in: w)
+          await ctx.sleep(0.3)
+          ctx.expect(app.sidebarSpacing == .default, "clicking Default card restores Default")
+          // Verify Tab traversal and Space activation through the window's normal event delivery.
+          if let root = w.contentView?.superview ?? w.contentView,
+             let spaciousView = findView(accessibilityID: "preferences.sidebarSpacing.spacious", in: root),
+             let defaultView = findView(accessibilityID: "preferences.sidebarSpacing.default", in: root) {
+            ctx.expect(spaciousView.focusRingType == .exterior && !spaciousView.focusRingMaskBounds.isEmpty,
+                       "spacing card advertises an exterior focus ring")
+            let prevFKA = FullKeyboardAccess.shared.override
+            FullKeyboardAccess.shared.override = true
+            defer {
+              w.makeFirstResponder(nil)
+              FullKeyboardAccess.shared.override = prevFKA
+            }
+            if let tab = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: [], in: w),
+               let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                               windowNumber: w.windowNumber, context: nil, characters: "\u{19}",
+                                               charactersIgnoringModifiers: "\u{19}", isARepeat: false, keyCode: 48),
+               let cmdSpace = E2EInput.keyEvent(.keyDown, key: .space, modifiers: .command, in: w),
+               let repeatSpace = E2EInput.keyEvent(.keyDown, key: .space, modifiers: [], in: w, isRepeat: true),
+               let space = E2EInput.keyEvent(.keyDown, key: .space, modifiers: [], in: w) {
+              // Direct Appearance open: walk Tab from unfocused Appearance all the way to Default, then Spacious.
+              w.makeFirstResponder(nil)
+              var reachedDefault = false
+              for _ in 0..<30 {
+                E2EInput.dispatch(tab, via: .send)
+                if w.firstResponder === defaultView { reachedDefault = true; break }
+              }
+              ctx.expect(reachedDefault, "Tab from unfocused Appearance reaches Default spacing card")
+              E2EInput.dispatch(tab, via: .send)
+              await ctx.sleep(0.1)
+              ctx.expect(w.firstResponder === spaciousView, "Tab moves focus from Default card to Spacious card")
+              E2EInput.dispatch(cmdSpace, via: .send)
+              E2EInput.dispatch(repeatSpace, via: .send)
+              await ctx.sleep(0.15)
+              ctx.expect(app.sidebarSpacing == .default, "modified or repeat Space does not activate spacing card")
+              E2EInput.dispatch(space, via: .send)
+              await ctx.sleep(0.2)
+              ctx.expect(app.sidebarSpacing == .spacious, "Space through the window activates Spacious spacing card")
+              E2EInput.dispatch(shiftTab, via: .send)
+              await ctx.sleep(0.1)
+              ctx.expect(w.firstResponder === defaultView, "Shift-Tab moves focus back from Spacious card to Default card")
+              E2EInput.dispatch(space, via: .send)
+              await ctx.sleep(0.2)
+              ctx.expect(app.sidebarSpacing == .default, "Space through the window activates Default spacing card")
+              // Continuing Tab past the end of Appearance wraps back to Search, and Tab from Search re-enters Appearance.
+              var returnedToSearch = false
+              for _ in 0..<20 {
+                E2EInput.dispatch(tab, via: .send)
+                if let editor = w.firstResponder as? NSTextView, editor.isFieldEditor {
+                  returnedToSearch = true
+                  break
+                }
+              }
+              ctx.expect(returnedToSearch, "Tab past end of Appearance wraps back to Settings search")
+              E2EInput.dispatch(tab, via: .send)
+              let reentered = (w.firstResponder as? NSView).map { $0.isDescendant(of: root) && !($0 is NSTextView) && $0 !== w.contentView } ?? false
+              ctx.expect(reentered, "Tab from empty Settings search re-enters Appearance controls")
+            }
+          } else {
+            ctx.expect(false, "could not find spacing card views by accessibility identifier")
+          }
+        }
       }
       env.modals.dismiss()
     }
   }
 
-  static func findScrollView(covering target: NSRect, in view: NSView, window: NSWindow) -> NSScrollView? {
-    if let scroll = view as? NSScrollView {
-      let f = scroll.convert(scroll.bounds, to: nil)
-      if abs(f.minX - target.minX) < 4 && abs(f.minY - target.minY) < 4 && abs(f.width - target.width) < 4 { return scroll }
-    }
+  static func findView(accessibilityID id: String, in view: NSView) -> NSView? {
+    if view.accessibilityIdentifier() == id { return view }
     for sub in view.subviews {
-      if let hit = findScrollView(covering: target, in: sub, window: window) { return hit }
+      if let hit = findView(accessibilityID: id, in: sub) { return hit }
     }
     return nil
   }

@@ -78,7 +78,7 @@ final class ThemePickerRow: NSView, ListRow {
         picture = swatch
       }
       let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: Self.pictureHeight, title: look.title,
-                                        detail: Self.detail(look)) { [weak self] in self?.pick(look) }
+                                        detail: Self.detail(look), enabled: !locked) { [weak self] in self?.pick(look) }
       tile.setAccessibilityLabel("\(look.title) theme")
       tile.setAccessibilityIdentifier("preferences.theme.\(look.rawValue)")
       ViewAnchors.tag(tile, "preferences.theme.\(look.rawValue)")
@@ -301,25 +301,54 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
     makeTiles(pictureWidth: Self.pictureWidth(rowWidth: 671))
   }
 
-  /// Where Theme's five cards end, from the row's left inset, in a row `rowWidth` wide.
+  /// Where Theme's five cards end, from the row's left inset, in a row `rowWidth` wide, capped to the row's content
+  /// width (`rowWidth - 28`) so 4-column layouts never overflow or clip at intermediate widths (e.g. 538–668 pt).
   static func span(rowWidth: CGFloat) -> CGFloat {
     let count = CGFloat(ThemePickerRow.looks.count)
-    return count * ThemePickerRow.tileWidth + (count - 1) * ThemePickerRow.gap(width: rowWidth, count: ThemePickerRow.looks.count)
+    let themeSpan = count * ThemePickerRow.tileWidth + (count - 1) * ThemePickerRow.gap(width: rowWidth, count: ThemePickerRow.looks.count)
+    return rowWidth > 0 ? min(themeSpan, max(0, rowWidth - 28)) : themeSpan
   }
 
-  /// A card's width in a row `rowWidth` wide: the four with Theme's gap end where Theme's five do.
+  /// Columns for the four placement cards: 4 across at normal widths, 2×2 at narrow widths, and 1×4 if narrower still,
+  /// so cards never clip off the right edge or drop out of the keyboard Tab loop.
+  static func columns(rowWidth: CGFloat) -> Int {
+    guard rowWidth > 0 else { return SidebarPlacement.allCases.count }
+    let minFour = 28 + CGFloat(SidebarPlacement.allCases.count) * ThemePickerRow.tileWidth
+      + CGFloat(SidebarPlacement.allCases.count - 1) * 10
+    if rowWidth >= minFour { return SidebarPlacement.allCases.count }
+    let minTwo: CGFloat = 28 + 2 * 80 + 10
+    return rowWidth >= minTwo ? 2 : 1
+  }
+
+  /// A card's width in a row `rowWidth` wide: the four with Theme's gap end where Theme's five do (capped to the row's
+  /// content width); in narrow 2×2 or 1×4 windows, fits cleanly inside `rowWidth - 28` without clipping.
   static func tileWidth(rowWidth: CGFloat) -> CGFloat {
+    let cols = columns(rowWidth: rowWidth)
+    if cols == 1 {
+      return min(ThemePickerRow.tileWidth, max(0, (rowWidth - 28).rounded(.down)))
+    }
+    if cols < SidebarPlacement.allCases.count {
+      let available = max(0, rowWidth - 28 - CGFloat(cols - 1) * 10)
+      return min(ThemePickerRow.tileWidth, (available / CGFloat(cols)).rounded(.down))
+    }
     let gap = ThemePickerRow.gap(width: rowWidth, count: ThemePickerRow.looks.count)
     let sides = CGFloat(SidebarPlacement.allCases.count)
     return max(ThemePickerRow.tileWidth, ((span(rowWidth: rowWidth) - (sides - 1) * gap) / sides).rounded(.down))
   }
 
-  static func pictureWidth(rowWidth: CGFloat) -> CGFloat { tileWidth(rowWidth: rowWidth) - 2 * ThemePickerRow.tilePadding }
+  static func pictureWidth(rowWidth: CGFloat) -> CGFloat {
+    max(1, tileWidth(rowWidth: rowWidth) - 2 * ThemePickerRow.tilePadding)
+  }
 
   /// The setup's thumbnails' shape (130 × 69), as Theme's.
   static func pictureHeight(_ pictureWidth: CGFloat) -> CGFloat { pictureWidth * 69 / 130 }
 
-  private func makeTiles(pictureWidth width: CGFloat) {
+  @discardableResult
+  private func makeTiles(pictureWidth width: CGFloat) -> (replaced: Bool, focusedSide: SidebarPlacement?) {
+    let focusedSide = (window?.firstResponder as? NSView).flatMap { responder in
+      tiles.first { $0.tile === responder || responder.isDescendant(of: $0.tile) }?.side
+    }
+    let replaced = !tiles.isEmpty
     for entry in tiles { entry.tile.removeFromSuperview() }
     tiles = []
     pictureWidth = width
@@ -334,6 +363,7 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
       tiles.append((side, tile, picture))
     }
     if window != nil { apply() }
+    return (replaced, focusedSide)
   }
 
   @available(*, unavailable)
@@ -360,24 +390,54 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
     // The cards as tall as they'll be at this width (their pictures' height changes with it).
     let made = tiles.first?.tile.height ?? 0
     let tileHeight = made - Self.pictureHeight(pictureWidth) + Self.pictureHeight(Self.pictureWidth(rowWidth: width))
-    return max(40, 10 + text.height(width: width - 28) + 12 + tileHeight + 10)
+    let cols = Self.columns(rowWidth: width)
+    let rowCount = max(1, (tiles.count + cols - 1) / cols)
+    let gridHeight = CGFloat(rowCount) * tileHeight + CGFloat(max(0, rowCount - 1)) * 10
+    return max(40, 10 + text.height(width: width - 28) + 12 + gridHeight + 10)
   }
 
   override func layout() {
     super.layout()
     let wanted = Self.pictureWidth(rowWidth: bounds.width)
-    if bounds.width > 0, wanted != pictureWidth { makeTiles(pictureWidth: wanted) }
+    let rebuilt = bounds.width > 0 && wanted != pictureWidth ? makeTiles(pictureWidth: wanted) : (replaced: false, focusedSide: nil)
     let th = text.height(width: bounds.width - 28)
     text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
     let y = 10 + th + 12
     // Theme's gap (and the part point the whole-point cards leave), the cards wider: the last ends under Theme's and App
-    // icon's last (2026-12-08).
+    // icon's last (2026-12-08). Wraps to 2×2 at narrow widths so cards stay visible and focusable.
     let tileWidth = Self.tileWidth(rowWidth: bounds.width)
-    let count = CGFloat(tiles.count)
-    let gap = count > 1 ? (Self.span(rowWidth: bounds.width) - count * tileWidth) / (count - 1) : 0
+    let cols = Self.columns(rowWidth: bounds.width)
+    let gap: CGFloat = cols == SidebarPlacement.allCases.count && cols > 1
+      ? (Self.span(rowWidth: bounds.width) - CGFloat(cols) * tileWidth) / CGFloat(cols - 1)
+      : 10
+    let tileH = tiles.first?.tile.height ?? 0
     for (k, entry) in tiles.enumerated() {
-      entry.tile.frame = CGRect(x: (14 + CGFloat(k) * (tileWidth + gap)).rounded(), y: y, width: tileWidth,
-                                height: entry.tile.height)
+      let col = k % cols
+      let rowIndex = k / cols
+      entry.tile.frame = CGRect(x: (14 + CGFloat(col) * (tileWidth + gap)).rounded(.down),
+                                y: y + CGFloat(rowIndex) * (tileH + 10),
+                                width: tileWidth, height: entry.tile.height)
+    }
+    var page: SettingsPage?
+    var ancestor = superview
+    while let view = ancestor {
+      if let p = view as? SettingsPage { page = p; break }
+      ancestor = view.superview
+    }
+    if rebuilt.replaced {
+      page?.linkKeyViews()
+      if let focusedSide = rebuilt.focusedSide, let window {
+        let replacement = tiles.first(where: { $0.side == focusedSide })?.tile
+        let target: NSView? = replacement?.canBecomeKeyView == true
+          ? replacement
+          : tiles.last(where: { $0.tile.canBecomeKeyView })?.tile ?? page?.keyStops.first
+        if let target { window.makeFirstResponder(target) }
+      }
+    } else if let window, let responder = window.firstResponder as? SettingsChoiceTile,
+              tiles.contains(where: { $0.tile === responder }), !responder.canBecomeKeyView {
+      if let target = tiles.last(where: { $0.tile.canBecomeKeyView })?.tile ?? page?.keyStops.first {
+        window.makeFirstResponder(target)
+      }
     }
   }
 
@@ -404,6 +464,140 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
       entry.tile.on = entry.side == shown.side
       entry.tile.colors = shown.colors
       entry.picture.look = shown.look
+    }
+  }
+}
+
+/// Appearance's Sidebar spacing: Theme's cards for Default and Spacious, aligned under Theme's first two columns.
+/// Each card's picture (`SidebarSpacingPicture`) is a close-up of the sidebar next to the page card in the active look,
+/// contrasting four compact rows against three roomier ones; its name with the check when picked, and its line. A click
+/// sets `sidebarSpacing` (every window, this Mac's only). The cards are `preferences.sidebarSpacing.<spacing>`, selected
+/// when picked; a pick made elsewhere (`dew settings sidebar-spacing`, Dew Agent) shows while it's open.
+@MainActor
+final class SidebarSpacingPickerRow: NSView, ListRow {
+  private let app: AppState
+  private let context: any CommandContext
+  private let text = SettingsRowText(title: "Sidebar spacing", subtitle: nil)
+  private var tiles: [(spacing: SidebarSpacing, tile: SettingsChoiceTile, picture: SidebarSpacingPicture)] = []
+  /// The palette, theme and spacing picked, while in a window.
+  private var observation: StateObservation?
+
+  private struct Shown: Equatable {
+    var colors: SettingsChoiceColors
+    var look: ColorSchemeSetting
+    var custom: CustomTheme
+    var spacing: SidebarSpacing
+  }
+
+  init(app: AppState, context: any CommandContext) {
+    self.app = app
+    self.context = context
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(text)
+    for spacing in SidebarSpacing.allCases {
+      let picture = SidebarSpacingPicture(spacing: spacing)
+      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight,
+                                    title: spacing.title, detail: Self.detail(spacing)) { [weak self] in self?.pick(spacing) }
+      tile.setAccessibilityLabel("\(spacing.title) sidebar spacing")
+      tile.setAccessibilityIdentifier("preferences.sidebarSpacing.\(spacing.rawValue)")
+      ViewAnchors.tag(tile, "preferences.sidebarSpacing.\(spacing.rawValue)")
+      addSubview(tile)
+      tiles.append((spacing, tile, picture))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  static func detail(_ spacing: SidebarSpacing) -> String {
+    switch spacing {
+    case .default: return "More rows"
+    case .spacious: return "Extra room"
+    }
+  }
+
+  private func pick(_ spacing: SidebarSpacing) {
+    context.sidebarSpacing = spacing
+  }
+
+  private func cardLayout(for width: CGFloat) -> (columns: Int, tileWidth: CGFloat, gap: CGFloat) {
+    let count = max(1, tiles.count)
+    let available = max(0, width - 28)
+    let minTile = tiles.map(\.tile.minimumWidth).max() ?? ThemePickerRow.tileWidth
+    let preferred = max(ThemePickerRow.tileWidth, minTile)
+    let normalGap = ThemePickerRow.gap(width: width, count: ThemePickerRow.looks.count)
+    if CGFloat(count) * preferred + CGFloat(count - 1) * normalGap <= available {
+      return (count, preferred, normalGap)
+    }
+    let gap: CGFloat = 10
+    if count > 1 {
+      let shrunk = floor((available - CGFloat(count - 1) * gap) / CGFloat(count))
+      if shrunk >= minTile {
+        return (count, shrunk, gap)
+      }
+      return (1, min(available, preferred), gap)
+    }
+    return (1, min(available, preferred), gap)
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let tileHeight = tiles.first?.tile.height ?? 0
+    let layout = cardLayout(for: width)
+    let rows = layout.columns > 0 ? Int(ceil(Double(tiles.count) / Double(layout.columns))) : 1
+    let cardsHeight = CGFloat(rows) * tileHeight + CGFloat(max(0, rows - 1)) * layout.gap
+    return max(40, 10 + text.height(width: width - 28) + 12 + cardsHeight + 10)
+  }
+
+  override func layout() {
+    super.layout()
+    let th = text.height(width: bounds.width - 28)
+    text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
+    let y = 10 + th + 12
+    // Theme's columns when they fit without truncating labels; shrinks down to each tile's minimum width or wraps cleanly
+    // in narrow windows (e.g. Largest text size in the smallest window) so neither card nor label clips.
+    let layout = cardLayout(for: bounds.width)
+    let cols = max(1, layout.columns)
+    let tileHeight = tiles.first?.tile.height ?? 0
+    for (k, entry) in tiles.enumerated() {
+      let row = k / cols
+      let col = k % cols
+      entry.tile.frame = CGRect(x: 14 + CGFloat(col) * (layout.tileWidth + layout.gap),
+                                y: y + CGFloat(row) * (tileHeight + layout.gap),
+                                width: layout.tileWidth,
+                                height: entry.tile.height)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      observation?.cancel()
+      observation = nil
+      return
+    }
+    guard observation == nil else { return }
+    observation = StateObservation(
+      value: { [weak self] in self?.read() ?? Shown(colors: .init(), look: .system, custom: .default, spacing: .default) },
+      first: { [weak self] in self?.apply($0) },
+      onChange: { [weak self] shown, _ in self?.apply(shown) }
+    )
+  }
+
+  private func read() -> Shown {
+    Shown(colors: SettingsChoiceColors(app: app),
+          look: context.themeLockedByIncognito ? .dark : context.colorScheme,
+          custom: app.palette.customTheme,
+          spacing: context.sidebarSpacing)
+  }
+
+  private func apply(_ shown: Shown) {
+    for entry in tiles {
+      entry.tile.on = entry.spacing == shown.spacing
+      entry.tile.colors = shown.colors
+      entry.picture.show(look: shown.look, custom: shown.custom, accent: shown.colors.accent)
     }
   }
 }
@@ -529,6 +723,7 @@ final class SettingsChoiceTile: NSView {
   private let detailLabel: NSTextField
   private let check: SettingsChoiceCheck
   private let action: () -> Void
+  private let enabled: Bool
   private var hovered = false { didSet { if hovered != oldValue { needsLayout = true } } }
   private var tracking: NSTrackingArea?
   /// The palette it's drawn in, as its row last read it.
@@ -540,10 +735,12 @@ final class SettingsChoiceTile: NSView {
     }
   }
 
-  init(app: AppState, picture: NSView, pictureHeight: CGFloat, title: String, detail: String, action: @escaping () -> Void) {
+  init(app: AppState, picture: NSView, pictureHeight: CGFloat, title: String, detail: String,
+       enabled: Bool = true, action: @escaping () -> Void) {
     self.app = app
     self.picture = picture
     self.pictureHeight = pictureHeight
+    self.enabled = enabled
     self.action = action
     // Medium, a step under a page's semibold labels: the card's name, not a heading (few text styles).
     titleLabel = SetupText.line(title, font: DewType.font(13, weight: .medium))
@@ -562,9 +759,11 @@ final class SettingsChoiceTile: NSView {
     check.isHidden = true
     for label in [titleLabel, detailLabel] { label.setAccessibilityElement(false) }
     picture.setAccessibilityElement(false)
+    focusRingType = .exterior
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    Pointer.button(self)
+    setAccessibilityEnabled(enabled)
+    if enabled { Pointer.button(self) }
   }
 
   @available(*, unavailable)
@@ -576,6 +775,14 @@ final class SettingsChoiceTile: NSView {
   var height: CGFloat {
     let pad = ThemePickerRow.tilePadding
     return pad + pictureHeight + 2 + 5 + nameLine + 2 + ceil(SetupText.size(detailLabel).height) + pad
+  }
+
+  /// Narrowest card width where the title (with its checkmark) and detail line both fit without truncation.
+  var minimumWidth: CGFloat {
+    let pad = ThemePickerRow.tilePadding
+    let titleNeeded = ceil(SetupText.size(titleLabel).width) + 4 + 16
+    let detailNeeded = ceil(SetupText.size(detailLabel).width)
+    return 2 * pad + max(titleNeeded, detailNeeded)
   }
 
   /// The name's line: 18 pt, or the name's own height at a bigger text size (17 pt words are about 21 tall).
@@ -643,10 +850,44 @@ final class SettingsChoiceTile: NSView {
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+    if enabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+
+  // As a button (`WorkspaceSettings` / `ButtonOverflowList`): with Full Keyboard Access, an enabled choice card joins
+  // the Tab loop, wears AppKit's focus ring round its 12 pt corners, scrolls into view on focus, and activates on Space.
+  override var acceptsFirstResponder: Bool { enabled && FullKeyboardAccess.shared.isOn }
+  override var canBecomeKeyView: Bool {
+    guard super.canBecomeKeyView, acceptsFirstResponder, let superview else { return false }
+    return frame.maxX <= superview.bounds.maxX + 0.5 && frame.minX >= superview.bounds.minX - 0.5
+  }
+  override var focusRingMaskBounds: NSRect { bounds }
+
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    scrollToVisible(bounds.insetBy(dx: -4, dy: -4))
+    noteFocusRingMaskChanged()
+    return true
+  }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    noteFocusRingMaskChanged()
+    return true
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard enabled, event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey else {
+      return super.keyDown(with: event)
+    }
+    if !event.isARepeat { action() }
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard enabled else { return false }
     action()
     return true
   }
@@ -955,6 +1196,254 @@ final class AppIconPicture: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+/// A Sidebar spacing card's picture (`SidebarSpacingPickerRow`): a close-up of the Dew sidebar beside the peeking page
+/// card in the active theme, with four compact rows for Default and three taller, roomier rows for Spacious. Keeps the
+/// same favicon and title-bar size in both so the difference reads immediately as row height and breathing room rather
+/// than text size. Matches `SettingsLookPicture`'s window frame (continuous corner, 1 pt edge, soft drop shadow).
+@MainActor
+final class SidebarSpacingPicture: NSView {
+  private struct RowLayers {
+    let pill: StillLayer?
+    let pillEdge: StillShapeLayer?
+    let icon: StillLayer
+    let title: StillLayer
+  }
+
+  private let spacing: SidebarSpacing
+  private var look: ColorSchemeSetting = .system
+  private var custom: CustomTheme = .default
+  private var accent: NSColor = .controlAccentColor
+
+  private let frameShadow = SetupLayers.quiet(StillLayer())
+  private let clip = SetupLayers.quiet(StillLayer())
+  private let base = SetupLayers.quiet(StillLayer())
+  private let gradient = SetupLayers.quiet(StillGradientLayer())
+  private let grain = SetupLayers.quiet(StillLayer())
+  private let tint = SetupLayers.quiet(StillLayer())
+  private let pageShadow = SetupLayers.quiet(StillLayer())
+  private let pageCard = SetupLayers.quiet(StillLayer())
+  private let pageEdge = SetupLayers.quiet(StillShapeLayer())
+  private let pageBar = SetupLayers.quiet(StillLayer())
+  private let pageRule = SetupLayers.quiet(StillLayer())
+  private let edge = SetupLayers.quiet(StillShapeLayer())
+  private var rows: [RowLayers] = []
+  private var grainKey = ""
+
+  private static let activeIndex = 1
+  private static let titleWidths: [CGFloat] = [34, 42, 26, 38]
+
+  init(spacing: SidebarSpacing) {
+    self.spacing = spacing
+    super.init(frame: .zero)
+    wantsLayer = true
+    setAccessibilityElement(false)
+
+    frameShadow.shadowColor = NSColor.black.cgColor
+    frameShadow.shadowOpacity = 0.1
+    frameShadow.shadowRadius = 3
+    layer?.addSublayer(frameShadow)
+    frameShadow.shadowOffset = Shadow.offset(down: 1, for: frameShadow)
+
+    clip.masksToBounds = true
+    clip.cornerCurve = .continuous
+    layer?.addSublayer(clip)
+
+    gradient.startPoint = CGPoint(x: 0, y: 0)
+    gradient.endPoint = CGPoint(x: 1, y: 1)
+    grain.magnificationFilter = .nearest
+    for part in [base, gradient, grain, tint] { clip.addSublayer(part) }
+
+    pageShadow.shadowColor = NSColor.black.cgColor
+    pageShadow.shadowOpacity = 0.08
+    pageShadow.shadowRadius = 2.5
+    clip.addSublayer(pageShadow)
+    pageShadow.shadowOffset = Shadow.offset(down: 0.5, for: pageShadow)
+
+    pageCard.masksToBounds = true
+    pageCard.cornerCurve = .continuous
+    pageCard.cornerRadius = 4.5
+    clip.addSublayer(pageCard)
+    pageBar.cornerCurve = .continuous
+    pageBar.cornerRadius = 1
+    pageCard.addSublayer(pageBar)
+    pageCard.addSublayer(pageRule)
+
+    pageEdge.fillColor = nil
+    pageEdge.lineWidth = 0.5
+    clip.addSublayer(pageEdge)
+
+    let count = spacing == .default ? 4 : 3
+    for idx in 0..<count {
+      let isActive = idx == Self.activeIndex
+      let pill: StillLayer? = isActive ? SetupLayers.quiet(StillLayer()) : nil
+      let pillEdge: StillShapeLayer? = isActive ? SetupLayers.quiet(StillShapeLayer()) : nil
+      if let pill {
+        pill.cornerCurve = .continuous
+        clip.addSublayer(pill)
+      }
+      if let pillEdge {
+        pillEdge.fillColor = nil
+        pillEdge.lineWidth = 0.5
+        clip.addSublayer(pillEdge)
+      }
+      let icon = SetupLayers.quiet(StillLayer())
+      icon.cornerCurve = .continuous
+      icon.cornerRadius = 1.5
+      clip.addSublayer(icon)
+      let title = SetupLayers.quiet(StillLayer())
+      title.cornerCurve = .continuous
+      title.cornerRadius = 1.25
+      clip.addSublayer(title)
+      rows.append(RowLayers(pill: pill, pillEdge: pillEdge, icon: icon, title: title))
+    }
+
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func show(look: ColorSchemeSetting, custom: CustomTheme, accent: NSColor) {
+    guard self.look != look || self.custom != custom || self.accent != accent else { return }
+    self.look = look
+    self.custom = custom
+    self.accent = accent
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    let windowDark = ColorMath.isDark(effectiveAppearance)
+    let dark: Bool
+    switch look {
+    case .light: dark = false
+    case .dark: dark = true
+    case .system, .magic: dark = windowDark
+    case .custom: dark = custom.appearance == .auto ? windowDark : custom.appearance == .dark
+    }
+    let faceAppearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let radius = 6 * bounds.width / 130
+    let shape = Shapes.continuous(bounds, radius: radius)
+
+    frameShadow.frame = bounds
+    frameShadow.shadowPath = shape
+    clip.frame = bounds
+    clip.cornerRadius = radius
+
+    for part in [base, gradient, grain, tint] { part.frame = clip.bounds }
+    if look == .custom {
+      base.isHidden = true
+      gradient.isHidden = false
+      let colors = (custom.frameGradient(dark: dark) ?? [custom.frameColor(dark: dark)]).map { NSColor.theme($0).cgColor }
+      gradient.colors = colors.count > 1 ? colors : colors + colors
+      if custom.grain > 0 {
+        grain.isHidden = false
+        let key = "\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))@\(scale)"
+        if grainKey != key {
+          grainKey = key
+          grain.contents = SettingsLookPictures.tiledGrain(size: bounds.size, scale: scale)
+          grain.contentsScale = scale
+        }
+        grain.opacity = Float(custom.grainOpacity)
+      } else {
+        grain.isHidden = true
+      }
+      tint.isHidden = true
+    } else {
+      base.isHidden = false
+      gradient.isHidden = true
+      grain.isHidden = true
+      base.backgroundColor = NSColor(white: dark ? 0.15 : 0.95, alpha: 1).cgColor
+      if look == .magic {
+        tint.isHidden = false
+        tint.backgroundColor = SetupLookThumbnail.defaultMagicTint.opacity(dark ? 0.3 : 0.26).cgColor(in: faceAppearance)
+      } else {
+        tint.isHidden = true
+      }
+    }
+
+    // Peeking web page card on the right edge so the zoomed-in rows read immediately as Dew's sidebar.
+    let pageRect = CGRect(x: bounds.width - 24, y: 4, width: 32, height: max(0, bounds.height - 8))
+    pageShadow.frame = pageRect
+    pageShadow.shadowPath = Shapes.continuous(CGRect(origin: .zero, size: pageRect.size), radius: 4.5)
+    pageShadow.shadowOpacity = dark ? 0.22 : 0.08
+    pageCard.frame = pageRect
+    pageCard.backgroundColor = NSColor(white: dark ? 0.22 : 1.0, alpha: 1).cgColor
+    pageBar.frame = CGRect(x: 5, y: 3.5, width: 12, height: 2)
+    pageBar.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.11)).cgColor
+    pageRule.frame = CGRect(x: 4, y: 8.5, width: 20, height: 0.5)
+    pageRule.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.06)).cgColor
+    pageEdge.frame = pageRect
+    pageEdge.path = SetupLayers.border(CGRect(origin: .zero, size: pageRect.size), radius: 4.5, lineWidth: 0.5)
+    pageEdge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)).cgColor
+
+    // Sidebar rows: identical 5 × 5 pt favicon and 2.5 pt title bar in both cards, contrasting 4 compact rows
+    // (9 pt pill, 11.5 pt pitch) against 3 spacious rows (13 pt pill, 16.5 pt pitch).
+    let rowX: CGFloat = 6
+    let rowWidth = max(0, pageRect.minX - rowX - 6)
+    let rowHeight: CGFloat = spacing == .default ? 9 : 13
+    let gap: CGFloat = spacing == .default ? 2.5 : 3.5
+    let pillRadius: CGFloat = spacing == .default ? 3 : 4
+    let totalHeight = CGFloat(rows.count) * rowHeight + CGFloat(max(0, rows.count - 1)) * gap
+    let startY = ((bounds.height - totalHeight) / 2 * 2).rounded() / 2
+    let iconSize: CGFloat = 5
+    let barHeight: CGFloat = 2.5
+
+    let activeFill = accent.opacity(dark ? 0.28 : 0.16).cgColor(in: faceAppearance)
+    let activeBorder = accent.opacity(dark ? 0.45 : 0.30).cgColor(in: faceAppearance)
+    let activeIcon = accent.opacity(dark ? 0.92 : 0.88).cgColor(in: faceAppearance)
+    let mutedIcon = (dark ? NSColor.white.withAlphaComponent(0.24) : NSColor.black.withAlphaComponent(0.17)).cgColor
+    let activeTitle = (dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.76)).cgColor
+    let mutedTitle = (dark ? NSColor.white.withAlphaComponent(0.36) : NSColor.black.withAlphaComponent(0.28)).cgColor
+
+    for (idx, row) in rows.enumerated() {
+      let y = startY + CGFloat(idx) * (rowHeight + gap)
+      let rowFrame = CGRect(x: rowX, y: y, width: rowWidth, height: rowHeight)
+      let isActive = idx == Self.activeIndex
+      if let pill = row.pill {
+        pill.frame = rowFrame
+        pill.cornerRadius = pillRadius
+        pill.backgroundColor = activeFill
+      }
+      if let pillEdge = row.pillEdge {
+        pillEdge.frame = rowFrame
+        pillEdge.path = SetupLayers.border(CGRect(origin: .zero, size: rowFrame.size), radius: pillRadius, lineWidth: 0.5)
+        pillEdge.strokeColor = activeBorder
+      }
+      let iconX = rowFrame.minX + 4.5
+      let iconY = rowFrame.midY - iconSize / 2
+      row.icon.frame = CGRect(x: iconX, y: iconY, width: iconSize, height: iconSize)
+      row.icon.backgroundColor = isActive ? activeIcon : mutedIcon
+      let titleX = iconX + iconSize + 4
+      let maxTitle = max(0, rowFrame.maxX - titleX - 4.5)
+      let titleWidth = min(Self.titleWidths[idx % Self.titleWidths.count], maxTitle)
+      row.title.frame = CGRect(x: titleX, y: rowFrame.midY - barHeight / 2, width: titleWidth, height: barHeight)
+      row.title.backgroundColor = isActive ? activeTitle : mutedTitle
+    }
+
+    edge.frame = bounds
+    edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1)
+    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
     needsLayout = true
   }
 }
