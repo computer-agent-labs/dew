@@ -1,0 +1,794 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index 0aa995c..3fff9f5 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -607,6 +607,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_startup_browser_creator.cc",
+     "libcef/browser/chrome/chrome_startup_browser_creator.h",
+     "libcef/browser/chrome/chrome_web_contents_view_delegate_cef.h",
++    "libcef/browser/chrome/extensions/dew_extension_lease_exports.cc",
+     "libcef/browser/chrome/extensions/chrome_extension_util.cc",
+     "libcef/browser/chrome/extensions/chrome_extension_util.h",
+     "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_lease_exports.cc b/cef/libcef/browser/chrome/extensions/dew_extension_lease_exports.cc
+new file mode 100644
+index 0000000..6fbd885
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_lease_exports.cc
+@@ -0,0 +1,52 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: patch 0016's exports for the app (dlsym), in a file of their own so
++// the patch doesn't touch the lines patch 0013 adds to chrome_extension_util.cc.
++
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/dew_extension_lease.h"
++
++// Dew: extension priority leases (extensions/browser/
++// dew_extension_lease.h). The app looks these up with dlsym (UI thread
++// only); without them it keeps ExtensionServiceWorkerVoter.
++
++// The person focused an editable field in the page |browser_id|, or types
++// there: every extension with content scripts in it holds a lease. Returns
++// how many, 0 while leases are off or the page isn't shown, -1 for an unknown
++// browser.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_lease_v1(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return -1;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents =
++      browser ? browser->GetWebContents() : nullptr;
++  if (!contents) {
++    return -1;
++  }
++  auto* leases = extensions::DewExtensionLeases::Get();
++  return leases ? leases->OnPageInteraction(contents) : 0;
++}
++
++// Diagnostics: the leases held now and the service workers voted user-blocking
++// for them now. False while leases are off.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_lease_state_v1(int* leased, int* boosted_workers) {
++  auto* leases = CEF_CURRENTLY_ON_UIT()
++                     ? extensions::DewExtensionLeases::Get()
++                     : nullptr;
++  if (!leases) {
++    return false;
++  }
++  if (leased) {
++    *leased = static_cast<int>(leases->leased_count());
++  }
++  if (boosted_workers) {
++    *boosted_workers = leases->boosted_workers();
++  }
++  return true;
++}
+diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
+index 022d8b5..6cdae69 100644
+--- a/chrome/browser/performance_manager/BUILD.gn
++++ b/chrome/browser/performance_manager/BUILD.gn
+@@ -122,7 +122,10 @@ source_set("performance_manager") {
+   }
+ 
+   if (enable_extensions_core && !is_android) {
+-    public += [ "priority/extension_service_worker_priority_voter.h" ]
++    public += [
++      "priority/extension_service_worker_priority_voter.h",
++      "priority/dew_extension_lease_voter.h",
++    ]
+   }
+ }
+ 
+@@ -287,7 +290,10 @@ source_set("impl") {
+   }
+ 
+   if (enable_extensions_core && !is_android) {
+-    sources += [ "priority/extension_service_worker_priority_voter.cc" ]
++    sources += [
++      "priority/extension_service_worker_priority_voter.cc",
++      "priority/dew_extension_lease_voter.cc",
++    ]
+   }
+ }
+ 
+diff --git a/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc b/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
+index 550aa28..c8d5afc 100644
+--- a/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
++++ b/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
+@@ -77,6 +77,8 @@
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/performance_manager/priority/extension_service_worker_priority_voter.h"
++#include "chrome/browser/performance_manager/priority/dew_extension_lease_voter.h"
++#include "extensions/browser/dew_extension_lease.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -325,6 +327,12 @@ void ChromeBrowserMainExtraPartsPerformanceManager::CreatePoliciesAndDecorators(
+       voting_system->AddPriorityVoter<
+           performance_manager::priority::ExtensionServiceWorkerPriorityVoter>();
+     }
++    // Dew: an extension's worker at user-blocking priority for a short
++    // lease after someone uses the extension.
++    if (base::FeatureList::IsEnabled(extensions::kDewExtensionLease)) {
++      voting_system->AddPriorityVoter<
++          performance_manager::priority::DewExtensionLeaseVoter>();
++    }
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   }
+ #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc
+new file mode 100644
+index 0000000..e58a068
+--- /dev/null
++++ b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc
+@@ -0,0 +1,108 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/performance_manager/priority/dew_extension_lease_voter.h"
++
++#include "base/functional/bind.h"
++#include "components/performance_manager/public/graph/graph.h"
++#include "extensions/browser/dew_extension_lease.h"
++#include "extensions/common/constants.h"
++#include "url/origin.h"
++
++namespace performance_manager::priority {
++
++namespace {
++
++bool IsExtensionServiceWorker(const WorkerNode* worker_node) {
++  return worker_node->GetWorkerType() == WorkerNode::WorkerType::kService &&
++         worker_node->GetOrigin().scheme() == extensions::kExtensionScheme;
++}
++
++}  // namespace
++
++const char DewExtensionLeaseVoter::kPriorityReason[] =
++    "Extension service worker in use (lease).";
++
++DewExtensionLeaseVoter::DewExtensionLeaseVoter() = default;
++DewExtensionLeaseVoter::~DewExtensionLeaseVoter() = default;
++
++void DewExtensionLeaseVoter::InitializeOnGraph(
++    Graph* graph,
++    VotingChannel voting_channel) {
++  graph_ = graph;
++  voting_channel_ = std::move(voting_channel);
++  graph->AddWorkerNodeObserver(this);
++  if (auto* leases = extensions::DewExtensionLeases::Get()) {
++    leases->SetObserver(
++        base::BindRepeating(&DewExtensionLeaseVoter::OnLeaseChanged,
++                            base::Unretained(this)));
++  }
++}
++
++void DewExtensionLeaseVoter::TearDownOnGraph(Graph* graph) {
++  if (auto* leases = extensions::DewExtensionLeases::Get()) {
++    leases->SetObserver({});
++    leases->set_boosted_workers(0);
++  }
++  graph->RemoveWorkerNodeObserver(this);
++  voting_channel_.Reset();
++  boosted_.clear();
++  graph_ = nullptr;
++}
++
++void DewExtensionLeaseVoter::OnBeforeWorkerNodeAdded(
++    const WorkerNode* worker_node,
++    const ProcessNode* pending_process_node) {
++  UpdateVote(worker_node, /*initial=*/true);
++}
++
++void DewExtensionLeaseVoter::OnBeforeWorkerNodeRemoved(
++    const WorkerNode* worker_node) {
++  voting_channel_.SetVote(worker_node, std::nullopt);
++  if (boosted_.erase(worker_node)) {
++    if (auto* leases = extensions::DewExtensionLeases::Get()) {
++      leases->set_boosted_workers(boosted_.size());
++    }
++  }
++}
++
++void DewExtensionLeaseVoter::OnLeaseChanged(
++    const base::UnguessableToken& context,
++    const std::string& extension_id) {
++  for (const WorkerNode* worker_node : graph_->GetAllWorkerNodes()) {
++    if (IsExtensionServiceWorker(worker_node) &&
++        worker_node->GetBrowserContextID() == context &&
++        worker_node->GetOrigin().host() == extension_id) {
++      UpdateVote(worker_node, /*initial=*/false);
++    }
++  }
++}
++
++// Every worker gets a vote when it's added (the lowest unless its extension
++// holds a lease), as ExtensionServiceWorkerVoter gave one; it changes only
++// when the lease begins or ends.
++void DewExtensionLeaseVoter::UpdateVote(const WorkerNode* worker_node,
++                                            bool initial) {
++  auto* leases = extensions::DewExtensionLeases::Get();
++  const bool leased = leases && IsExtensionServiceWorker(worker_node) &&
++                      leases->IsLeased(worker_node->GetBrowserContextID(),
++                                       worker_node->GetOrigin().host());
++  const bool was = boosted_.contains(worker_node);
++  if (!initial && leased == was) {
++    return;
++  }
++  if (leased) {
++    boosted_.insert(worker_node);
++  } else {
++    boosted_.erase(worker_node);
++  }
++  voting_channel_.SetVote(
++      worker_node, Vote(leased ? base::Process::Priority::kUserBlocking
++                               : base::Process::Priority::kMinValue,
++                        kPriorityReason));
++  if (leases) {
++    leases->set_boosted_workers(boosted_.size());
++  }
++}
++
++}  // namespace performance_manager::priority
+diff --git a/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h
+new file mode 100644
+index 0000000..9ab0ee2
+--- /dev/null
++++ b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h
+@@ -0,0 +1,57 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
++#define CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
++
++#include <set>
++#include <string>
++
++#include "base/memory/raw_ptr.h"
++#include "base/unguessable_token.h"
++#include "components/performance_manager/public/graph/worker_node.h"
++#include "components/performance_manager/public/priority/priority_voting_system.h"
++
++namespace performance_manager::priority {
++
++// Dew: votes an extension's service worker user-blocking while the
++// extension holds a lease (extensions/browser/dew_extension_lease.h), and
++// the lowest priority otherwise: the bounded replacement for
++// ExtensionServiceWorkerVoter. A worker that starts during a lease is voted as
++// it's added; none is started for a lease.
++class DewExtensionLeaseVoter : public PriorityVoter,
++                                   public WorkerNodeObserver {
++ public:
++  static const char kPriorityReason[];
++
++  DewExtensionLeaseVoter();
++  ~DewExtensionLeaseVoter() override;
++
++  DewExtensionLeaseVoter(const DewExtensionLeaseVoter&) = delete;
++  DewExtensionLeaseVoter& operator=(const DewExtensionLeaseVoter&) =
++      delete;
++
++  // PriorityVoter:
++  void InitializeOnGraph(Graph* graph, VotingChannel voting_channel) override;
++  void TearDownOnGraph(Graph* graph) override;
++
++  // WorkerNodeObserver:
++  void OnBeforeWorkerNodeAdded(
++      const WorkerNode* worker_node,
++      const ProcessNode* pending_process_node) override;
++  void OnBeforeWorkerNodeRemoved(const WorkerNode* worker_node) override;
++
++ private:
++  void OnLeaseChanged(const base::UnguessableToken& context,
++                      const std::string& extension_id);
++  void UpdateVote(const WorkerNode* worker_node, bool initial);
++
++  raw_ptr<Graph> graph_ = nullptr;
++  VotingChannel voting_channel_;
++  // Workers voted user-blocking now.
++  std::set<const WorkerNode*> boosted_;
++};
++
++}  // namespace performance_manager::priority
++
++#endif  // CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
+diff --git a/extensions/browser/BUILD.gn b/extensions/browser/BUILD.gn
+index 25d977d..ababd37 100644
+--- a/extensions/browser/BUILD.gn
++++ b/extensions/browser/BUILD.gn
+@@ -545,6 +545,8 @@ source_set("browser_sources") {
+     "script_executor.h",
+     "script_injection_tracker.cc",
+     "script_injection_tracker.h",
++    "dew_extension_lease.cc",
++    "dew_extension_lease.h",
+     "scripting_constants.h",
+     "scripting_utils.cc",
+     "scripting_utils.h",
+diff --git a/extensions/browser/api/messaging/message_service.cc b/extensions/browser/api/messaging/message_service.cc
+index 4f58d6e..2a5ab46 100644
+--- a/extensions/browser/api/messaging/message_service.cc
++++ b/extensions/browser/api/messaging/message_service.cc
+@@ -55,6 +55,7 @@
+ #include "extensions/browser/pref_names.h"
+ #include "extensions/browser/process_manager.h"
+ #include "extensions/browser/process_manager_factory.h"
++#include "extensions/browser/dew_extension_lease.h"
+ #include "extensions/browser/service_worker/worker_id.h"
+ #include "extensions/common/api/messaging/messaging_endpoint.h"
+ #include "extensions/common/api/messaging/messaging_util.h"
+@@ -514,6 +515,17 @@ void MessageService::OpenChannelToExtension(
+     return;
+   }
+ 
++  // Dew: a content script asking its own extension may lease its worker
++  // user-blocking priority, before a stopped worker starts for it.
++  if (source_endpoint.type == MessagingEndpoint::Type::kContentScript &&
++      source_endpoint.extension_id == target_extension_id) {
++    if (auto* leases = DewExtensionLeases::Get()) {
++      leases->OnContentScriptMessage(source_render_frame_host,
++                                     target_extension_id,
++                                     source_port_id.GetChannelId());
++    }
++  }
++
+   // Worker specific open channel metrics tracking.
+   std::string worker_status_metric_suffix;
+   if (BackgroundInfo::IsServiceWorkerBased(target_extension)) {
+@@ -1202,6 +1214,10 @@ void MessageService::CloseChannelImpl(MessageChannelMap::iterator channel_iter,
+                                       bool notify_other_port) {
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+ 
++  if (auto* leases = DewExtensionLeases::Get()) {
++    leases->OnChannelClosed(channel_iter->first);
++  }
++
+   std::unique_ptr<MessageChannel> channel = std::move(channel_iter->second);
+   // Remove from map to make sure that it is impossible for CloseChannelImpl to
+   // run twice for the same channel.
+@@ -1224,6 +1240,11 @@ void MessageService::PostMessage(const PortId& source_port_id,
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+ 
+   ChannelId channel_id = source_port_id.GetChannelId();
++  if (source_port_id.is_opener) {
++    if (auto* leases = DewExtensionLeases::Get()) {
++      leases->OnContentScriptPortMessage(channel_id);
++    }
++  }
+   auto iter = channels_.find(channel_id);
+   if (iter == channels_.end()) {
+     // If this channel is pending, queue up the PostMessage to run once
+diff --git a/extensions/browser/event_router.cc b/extensions/browser/event_router.cc
+index 212d2ab..4813f83 100644
+--- a/extensions/browser/event_router.cc
++++ b/extensions/browser/event_router.cc
+@@ -48,6 +48,7 @@
+ #include "extensions/browser/process_manager.h"
+ #include "extensions/browser/process_map.h"
+ #include "extensions/browser/script_injection_tracker.h"
++#include "extensions/browser/dew_extension_lease.h"
+ #include "extensions/common/api/web_request/web_request_constants.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+@@ -1435,6 +1436,16 @@ void EventRouter::DispatchEventImpl(const std::string& restrict_to_extension_id,
+     return;
+   }
+ 
++  // Dew: an event the person caused (action click, command, menu click)
++  // leases the extension's worker user-blocking priority before it's
++  // dispatched (dew_extension_lease.h).
++  if (event->user_gesture == UserGestureState::kEnabled &&
++      !restrict_to_extension_id.empty()) {
++    if (auto* leases = DewExtensionLeases::Get()) {
++      leases->OnUserGestureEvent(browser_context_, restrict_to_extension_id);
++    }
++  }
++
+   for (TestObserver& observer : test_observers_) {
+     observer.OnWillDispatchEvent(*event);
+   }
+diff --git a/extensions/browser/dew_extension_lease.cc b/extensions/browser/dew_extension_lease.cc
+new file mode 100644
+index 0000000..9edd4c8
+--- /dev/null
++++ b/extensions/browser/dew_extension_lease.cc
+@@ -0,0 +1,253 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "extensions/browser/dew_extension_lease.h"
++
++#include <algorithm>
++#include <iterator>
++
++#include "base/functional/bind.h"
++#include "base/no_destructor.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/document_user_data.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_process_host.h"
++#include "content/public/browser/visibility.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extensions_browser_client.h"
++#include "extensions/browser/script_injection_tracker.h"
++#include "extensions/common/manifest_handlers/incognito_info.h"
++
++namespace extensions {
++
++BASE_FEATURE(kDewExtensionLease, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE_PARAM(int,
++                   kDewExtensionLeaseSeconds,
++                   &kDewExtensionLease,
++                   "seconds",
++                   10);
++
++namespace {
++
++// How long a channel opened by a trigger holds its lease at most.
++constexpr base::TimeDelta kHoldCap = base::Seconds(30);
++
++base::TimeDelta LeaseDuration() {
++  return base::Seconds(std::clamp(kDewExtensionLeaseSeconds.Get(), 1, 60));
++}
++
++// The extensions whose content scripts already took their one lease in a
++// document without the person's activation (its first message: an autofocused
++// field at load).
++class DewLeaseDiscovered
++    : public content::DocumentUserData<DewLeaseDiscovered> {
++ public:
++  ~DewLeaseDiscovered() override = default;
++  std::set<ExtensionId> extensions;
++
++ private:
++  explicit DewLeaseDiscovered(content::RenderFrameHost* rfh)
++      : DocumentUserData(rfh) {}
++  friend DocumentUserData;
++  DOCUMENT_USER_DATA_KEY_DECL();
++};
++
++DOCUMENT_USER_DATA_KEY_IMPL(DewLeaseDiscovered);
++
++bool Shown(content::RenderFrameHost* rfh) {
++  if (!rfh || !rfh->IsActive()) {
++    return false;
++  }
++  content::WebContents* contents = content::WebContents::FromRenderFrameHost(rfh);
++  return contents &&
++         contents->GetVisibility() == content::Visibility::VISIBLE;
++}
++
++}  // namespace
++
++// static
++DewExtensionLeases* DewExtensionLeases::Get() {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!base::FeatureList::IsEnabled(kDewExtensionLease)) {
++    return nullptr;
++  }
++  static base::NoDestructor<DewExtensionLeases> leases;
++  return leases.get();
++}
++
++DewExtensionLeases::DewExtensionLeases() = default;
++DewExtensionLeases::~DewExtensionLeases() = default;
++
++void DewExtensionLeases::SetObserver(Changed changed) {
++  changed_ = std::move(changed);
++}
++
++bool DewExtensionLeases::IsLeased(const base::UnguessableToken& context,
++                                      const ExtensionId& extension_id) const {
++  return leased_.contains(Key(context, extension_id));
++}
++
++// The worker's context: the original profile's for a spanning extension (its
++// one worker serves off-the-record pages too), the page's for a split one.
++// static
++DewExtensionLeases::Key DewExtensionLeases::KeyFor(
++    content::BrowserContext* context,
++    const ExtensionId& extension_id) {
++  const Extension* extension =
++      ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
++          extension_id);
++  if (!extension || !IncognitoInfo::IsSplitMode(extension)) {
++    context =
++        ExtensionsBrowserClient::Get()->GetContextRedirectedToOriginal(context);
++  }
++  return Key(context->UniqueToken(), extension_id);
++}
++
++bool DewExtensionLeases::MayGrant(content::RenderFrameHost* source,
++                                      const ExtensionId& extension_id) const {
++  if (!Shown(source)) {
++    return false;
++  }
++  if (source->HasTransientUserActivation()) {
++    return true;
++  }
++  // Without activation, once per page's main document: a field focused at load
++  // asks its extension once; heartbeats after that, and subframes loading (ads
++  // reloading, frames as the page scrolls), don't renew.
++  return source->IsInPrimaryMainFrame() &&
++         DewLeaseDiscovered::GetOrCreateForCurrentDocument(source)
++             ->extensions.insert(extension_id)
++             .second;
++}
++
++void DewExtensionLeases::OnContentScriptMessage(
++    content::RenderFrameHost* source,
++    const ExtensionId& extension_id,
++    const ChannelId& channel) {
++  if (!source) {
++    return;
++  }
++  const Key key = KeyFor(source->GetBrowserContext(), extension_id);
++  ports_[channel] = Port{key, source->GetGlobalId()};
++  if (!MayGrant(source, extension_id)) {
++    return;
++  }
++  // Held while the channel is open (a one-time message's closes on its
++  // answer), so a worker still starting, or a slow answer, keeps it; capped.
++  holds_[channel] = Hold{key, base::TimeTicks::Now() + kHoldCap};
++  Grant(key);
++}
++
++void DewExtensionLeases::OnContentScriptPortMessage(
++    const ChannelId& channel) {
++  auto it = ports_.find(channel);
++  if (it == ports_.end()) {
++    return;
++  }
++  content::RenderFrameHost* source =
++      content::RenderFrameHost::FromID(it->second.source);
++  if (MayGrant(source, it->second.key.second)) {
++    holds_[channel] = Hold{it->second.key, base::TimeTicks::Now() + kHoldCap};
++    Grant(it->second.key);
++  }
++}
++
++void DewExtensionLeases::OnChannelClosed(const ChannelId& channel) {
++  ports_.erase(channel);
++  if (holds_.erase(channel)) {
++    Update();
++  }
++}
++
++void DewExtensionLeases::OnUserGestureEvent(
++    content::BrowserContext* context,
++    const ExtensionId& extension_id) {
++  if (context && !extension_id.empty()) {
++    Grant(KeyFor(context, extension_id));
++  }
++}
++
++int DewExtensionLeases::OnPageInteraction(content::WebContents* contents) {
++  if (!contents ||
++      contents->GetVisibility() != content::Visibility::VISIBLE) {
++    return 0;
++  }
++  ExtensionIdSet ids;
++  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
++      [&ids](content::RenderFrameHost* rfh) {
++        if (content::RenderProcessHost* process = rfh->GetProcess()) {
++          for (const ExtensionId& id :
++               ScriptInjectionTracker::GetExtensionsThatRanContentScriptsInProcess(
++                   *process)) {
++            ids.insert(id);
++          }
++        }
++      });
++  content::BrowserContext* context = contents->GetBrowserContext();
++  const ExtensionRegistry* registry = ExtensionRegistry::Get(context);
++  int count = 0;
++  for (const ExtensionId& id : ids) {
++    if (registry && registry->enabled_extensions().Contains(id)) {
++      Grant(KeyFor(context, id));
++      ++count;
++    }
++  }
++  return count;
++}
++
++void DewExtensionLeases::Grant(const Key& key) {
++  base::TimeTicks& until = granted_until_[key];
++  until = std::max(until, base::TimeTicks::Now() + LeaseDuration());
++  Update();
++}
++
++// Recomputes which leases are live, tells the voter of each that began or
++// ended, drops what expired and wakes for the next expiry.
++void DewExtensionLeases::Update() {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  // Channels whose frame went without closing them (an open that failed).
++  std::erase_if(ports_, [](const auto& port) {
++    return !content::RenderFrameHost::FromID(port.second.source);
++  });
++  std::set<Key> live;
++  base::TimeTicks next = base::TimeTicks::Max();
++  for (auto it = granted_until_.begin(); it != granted_until_.end();) {
++    if (it->second <= now) {
++      it = granted_until_.erase(it);
++      continue;
++    }
++    live.insert(it->first);
++    next = std::min(next, it->second);
++    ++it;
++  }
++  for (auto it = holds_.begin(); it != holds_.end();) {
++    if (it->second.until <= now) {
++      it = holds_.erase(it);
++      continue;
++    }
++    live.insert(it->second.key);
++    next = std::min(next, it->second.until);
++    ++it;
++  }
++  std::set<Key> changed;
++  std::set_symmetric_difference(leased_.begin(), leased_.end(), live.begin(),
++                                live.end(),
++                                std::inserter(changed, changed.begin()));
++  leased_ = std::move(live);
++  if (next == base::TimeTicks::Max()) {
++    timer_.Stop();
++  } else {
++    timer_.Start(FROM_HERE, next - now,
++                 base::BindOnce(&DewExtensionLeases::Update,
++                                base::Unretained(this)));
++  }
++  if (changed_) {
++    for (const Key& key : changed) {
++      changed_.Run(key.first, key.second);
++    }
++  }
++}
++
++}  // namespace extensions
+diff --git a/extensions/browser/dew_extension_lease.h b/extensions/browser/dew_extension_lease.h
+new file mode 100644
+index 0000000..a0931c1
+--- /dev/null
++++ b/extensions/browser/dew_extension_lease.h
+@@ -0,0 +1,133 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef EXTENSIONS_BROWSER_DEW_EXTENSION_LEASE_H_
++#define EXTENSIONS_BROWSER_DEW_EXTENSION_LEASE_H_
++
++#include <map>
++#include <set>
++#include <utility>
++
++#include "base/feature_list.h"
++#include "base/functional/callback.h"
++#include "base/metrics/field_trial_params.h"
++#include "base/no_destructor.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/unguessable_token.h"
++#include "content/public/browser/global_routing_id.h"
++#include "extensions/common/api/messaging/port_id.h"
++#include "extensions/common/extension_id.h"
++
++namespace content {
++class BrowserContext;
++class RenderFrameHost;
++class WebContents;
++}  // namespace content
++
++namespace extensions {
++
++// Dew: an extension's service worker runs at user-blocking priority
++// for a short lease after someone uses the extension, instead of for as long
++// as the worker runs (ExtensionServiceWorkerVoter, which the app enabled for
++// password managers' inline menus on a busy Mac and which kept every running
++// worker's process out of the background band all the time).
++//
++// A lease starts or renews, before the work is dispatched (and before a
++// stopped worker starts for it), on:
++// - a content script in a shown page messaging its own extension (opening a
++//   channel, or on a port it opened) while the page has transient user
++//   activation, or for the first time in the page's main document (an
++//   autofocused field);
++// - an event the person caused (action click, command, context menu click:
++//   events dispatched with a user gesture);
++// - the app's word that the person focused an editable field or types in a
++//   page (dew_extension_lease_v1: every extension with content scripts in
++//   it).
++// It lasts `seconds` (default 10) after the last of these, and while the
++// channel a content script sent one of them on stays open (a one-time
++// message's closes on its answer), up to 30 s. The lease is the worker's context's: the original profile's for a
++// spanning extension used from an off-the-record page. Alarms,
++// heartbeats on ports without activation, the extension's own messages and
++// passive events never renew it, and no worker is started for it: a worker
++// that starts during a lease gets it when it starts. The performance manager's
++// DewExtensionLeaseVoter turns leases into votes. UI thread only.
++BASE_DECLARE_FEATURE(kDewExtensionLease);
++BASE_DECLARE_FEATURE_PARAM(int, kDewExtensionLeaseSeconds);
++
++class DewExtensionLeases {
++ public:
++  // Called with the browser context's UniqueToken() and the extension whose
++  // lease began or ended.
++  using Changed =
++      base::RepeatingCallback<void(const base::UnguessableToken& context,
++                                   const ExtensionId& extension_id)>;
++
++  // Null while kDewExtensionLease is off.
++  static DewExtensionLeases* Get();
++
++  DewExtensionLeases(const DewExtensionLeases&) = delete;
++  DewExtensionLeases& operator=(const DewExtensionLeases&) = delete;
++
++  void SetObserver(Changed changed);
++  bool IsLeased(const base::UnguessableToken& context,
++                const ExtensionId& extension_id) const;
++
++  // A content script of `extension_id` in `source` opened `channel` to its
++  // own extension; or posted a message on such a channel's opener port.
++  void OnContentScriptMessage(content::RenderFrameHost* source,
++                              const ExtensionId& extension_id,
++                              const ChannelId& channel);
++  void OnContentScriptPortMessage(const ChannelId& channel);
++  void OnChannelClosed(const ChannelId& channel);
++  // An event the person caused was dispatched to `extension_id`.
++  void OnUserGestureEvent(content::BrowserContext* context,
++                          const ExtensionId& extension_id);
++  // The person focused an editable field in `contents` or types there (the
++  // app): every extension that ran content scripts in its frames' processes.
++  // Returns how many were leased.
++  int OnPageInteraction(content::WebContents* contents);
++
++  // Diagnostics: leases now, and service workers the voter boosts now.
++  size_t leased_count() const { return leased_.size(); }
++  int boosted_workers() const { return boosted_workers_; }
++  void set_boosted_workers(int count) { boosted_workers_ = count; }
++
++ private:
++  friend class base::NoDestructor<DewExtensionLeases>;
++  using Key = std::pair<base::UnguessableToken, ExtensionId>;
++  struct Hold {
++    Key key;
++    base::TimeTicks until;
++  };
++  struct Port {
++    Key key;
++    content::GlobalRenderFrameHostId source;
++  };
++
++  DewExtensionLeases();
++  ~DewExtensionLeases();
++
++  static Key KeyFor(content::BrowserContext* context,
++                    const ExtensionId& extension_id);
++  bool MayGrant(content::RenderFrameHost* source,
++                const ExtensionId& extension_id) const;
++  void Grant(const Key& key);
++  void Update();
++
++  // The end of each extension's lease from its last trigger.
++  std::map<Key, base::TimeTicks> granted_until_;
++  // Channels a trigger was sent on, holding their lease until closed (capped).
++  std::map<ChannelId, Hold> holds_;
++  // Channels a content script opened to its own extension (granted or not):
++  // messages it posts on them may renew.
++  std::map<ChannelId, Port> ports_;
++  std::set<Key> leased_;
++  base::OneShotTimer timer_;
++  Changed changed_;
++  int boosted_workers_ = 0;
++};
++
++}  // namespace extensions
++
++#endif  // EXTENSIONS_BROWSER_DEW_EXTENSION_LEASE_H_

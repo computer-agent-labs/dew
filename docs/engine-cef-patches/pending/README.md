@@ -20,7 +20,9 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: none. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now: updates of 0016, 0019, 0029, 0035 and 0059, comments only: Dew's own new files carry no copyright line
+(0029's and 0059's keep CEF's notice, rewrapped), each new-file hunk a line shorter. The engine compiles to the same code.
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-07: 0079 (extension update checks carry no usage data) and 0080, 0081 and 0082 (a Chromium PDF scrolled
 with a mouse wheel as smoothly as a WebKit one) moved to the top level, with the official 158 engine that holds them

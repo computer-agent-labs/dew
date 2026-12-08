@@ -1,0 +1,324 @@
+diff --git a/cef/libcef/browser/chrome/chrome_browser_delegate.cc b/cef/libcef/browser/chrome/chrome_browser_delegate.cc
+index d1a4f47..f6029f1 100644
+--- a/cef/libcef/browser/chrome/chrome_browser_delegate.cc
++++ b/cef/libcef/browser/chrome/chrome_browser_delegate.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ 
++#include "base/command_line.h"
+ #include "cef/libcef/browser/browser_contents_delegate.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/browser_info_manager.h"
+@@ -13,6 +14,7 @@
+ #include "cef/libcef/browser/chrome/browser_util.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_context.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
+ #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
+ #include "cef/libcef/browser/chrome/views/chrome_child_window.h"
+ #include "cef/libcef/browser/devtools/devtools_window_runner.h"
+@@ -279,6 +281,11 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+ bool ChromeBrowserDelegate::ShowStatusBubble(bool show_by_default) {
+   if (!show_status_bubble_.has_value()) {
+     show_status_bubble_ = show_by_default;
++    // Dew: the embedder shows hovered links itself (OnStatusMessage).
++    if (cef::HidesTopUI(browser_)) {
++      show_status_bubble_ = false;
++      return false;
++    }
+     if (auto browser = ChromeBrowserHostImpl::GetBrowserForBrowser(browser_)) {
+       const auto& state = browser->settings().chrome_status_bubble;
+       if (show_by_default && state == STATE_DISABLED) {
+@@ -407,6 +414,20 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
+ 
+ std::optional<bool> ChromeBrowserDelegate::SupportsWindowFeature(
+     int feature) const {
++  // Dew: no tab strip, toolbar, location bar or bookmark bar in a window
++  // Chrome made itself (see cef::HidesTopUI). The toolbar is then created in
++  // its location-only mode, as in popups, and stays hidden.
++  if (cef::HidesTopUI(browser_)) {
++    switch (static_cast<WindowFeatureController::WindowFeature>(feature)) {
++      case WindowFeatureController::WindowFeature::kFeatureTabStrip:
++      case WindowFeatureController::WindowFeature::kFeatureToolbar:
++      case WindowFeatureController::WindowFeature::kFeatureLocationBar:
++      case WindowFeatureController::WindowFeature::kFeatureBookmarkBar:
++        return false;
++      default:
++        break;
++    }
++  }
+   // Override the default value from
+   // Browser::PictureInPictureBrowserSupportsWindowFeature.
+   if (static_cast<WindowFeatureController::WindowFeature>(feature) ==
+@@ -627,6 +648,32 @@ CefWindowView* ChromeBrowserDelegate::GetCefWindowView() const {
+ 
+ namespace cef {
+ 
++bool HidesTopUI(const BrowserWindowInterface* bwi) {
++  static const bool enabled =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "chrome-windows-without-top-ui");
++  if (!enabled || !bwi || !bwi->cef_delegate()) {
++    return false;
++  }
++  // DevTools and picture-in-picture windows have no top UI of their own.
++  switch (bwi->GetType()) {
++    case BrowserWindowInterface::TYPE_FLOATING:
++      // Since Chromium 158 document picture-in-picture windows share
++      // TYPE_FLOATING with always-on-top popups; only the popups have top UI.
++      if (DesktopBrowserWindowCapabilities::IsDocumentPictureInPicture(bwi)) {
++        return false;
++      }
++      [[fallthrough]];
++    case BrowserWindowInterface::TYPE_NORMAL:
++    case BrowserWindowInterface::TYPE_POPUP:
++    case BrowserWindowInterface::TYPE_APP:
++    case BrowserWindowInterface::TYPE_APP_POPUP:
++      return !bwi->cef_delegate()->IsViewsHosted();
++    default:
++      return false;
++  }
++}
++
+ // static
+ std::unique_ptr<BrowserDelegate> BrowserDelegate::Create(
+     Browser* browser,
+diff --git a/cef/libcef/browser/chrome/dew_top_ui.h b/cef/libcef/browser/chrome/dew_top_ui.h
+new file mode 100644
+index 0000000..78acd06
+--- /dev/null
++++ b/cef/libcef/browser/chrome/dew_top_ui.h
+@@ -0,0 +1,27 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_DEW_TOP_UI_H_
++#define CEF_LIBCEF_BROWSER_CHROME_DEW_TOP_UI_H_
++#pragma once
++
++class BrowserWindowInterface;
++
++namespace cef {
++
++// Dew: true for a window Chrome made itself, not hosted in a CefBrowserView
++// (extension tabs.create / windows.create, the Web Store's post-install tab,
++// DevTools Target.createTarget, internal pages, popups of such tabs: whatever
++// opened it), when the embedder passes
++// --chrome-windows-without-top-ui. The embedder shows the page in its own view
++// and keeps Chrome's window out of sight, so that window has no tab strip,
++// toolbar, location bar, bookmark bar or infobars (the web contents fill it),
++// no status bubble, no immersive full-screen overlays, and Chrome shows no zoom
++// or global error bubble for it. Normal, popup and app windows (an extension's
++// windows.create popup is TYPE_APP_POPUP); DevTools and picture-in-picture
++// windows have no top UI. Defined in chrome_browser_delegate.cc.
++bool HidesTopUI(const BrowserWindowInterface* bwi);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_DEW_TOP_UI_H_
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+index 8615eb6..7581094 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+@@ -15,6 +15,7 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/headless/headless_mode_util.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -67,6 +68,10 @@
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
++#endif
++
+ namespace {
+ 
+ FullscreenToolbarStyle GetUserPreferredToolbarStyle(bool always_show) {
+@@ -477,6 +482,13 @@ BrowserFrameViewMac::GetCaptionButtonBounds() const {
+           BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
+     return result;
+   }
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: nor in a window without top UI (cef::HidesTopUI): its web
++  // contents start at the top, under the (unseen) traffic lights.
++  if (cef::HidesTopUI(GetBrowserView()->browser())) {
++    return result;
++  }
++#endif
+ 
+   // LINT.IfChange(MacTabStripInsets)
+   // These are empirically determined; feel free to change them if they're
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 3b916a9..542b1d8 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -425,6 +425,7 @@
+ 
+ #if BUILDFLAG(ENABLE_CEF)
+ #include "cef/libcef/browser/chrome/browser_util.h"
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
+ #endif
+ 
+ using base::UserMetricsAction;
+@@ -2228,6 +2229,13 @@ void BrowserView::OnTabDetached(content::WebContents* contents,
+ void BrowserView::ZoomChangedForActiveTab(bool can_show_bubble) {
+   auto* app_menu_control = toolbar_button_provider()->GetAppMenuControl();
+   bool app_menu_showing = app_menu_control && app_menu_control->IsMenuShowing();
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: no zoom bubble without a location bar to anchor it to (it would
++  // show over the page's top corner).
++  if (cef::HidesTopUI(browser_)) {
++    can_show_bubble = false;
++  }
++#endif
+   toolbar_button_provider()->ZoomChangedForActiveTab(can_show_bubble &&
+                                                      !app_menu_showing);
+ }
+@@ -2715,6 +2723,12 @@ void BrowserView::OnWindowDidShow() {
+   if (browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
+     return;
+   }
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: nor for a window without a toolbar to anchor the bubble to.
++  if (cef::HidesTopUI(browser_)) {
++    return;
++  }
++#endif
+ 
+   // Show any pending global error bubble.
+   GlobalErrorService* service =
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+index e032fdd..81d120a 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+@@ -25,6 +25,7 @@
+ #include "ui/views/widget/widget_observer.h"
+ 
+ #if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
+ #include "cef/libcef/browser/chrome/views/chrome_views_util.h"
+ #endif
+ 
+@@ -145,6 +146,17 @@ std::unique_ptr<BrowserViewLayout> BrowserViewLayout::CreateLayout(
+     BrowserWindowInterface* browser,
+     BrowserViewLayoutViews views) {
+   // Browser can be null in unit tests.
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: a normal window without top UI (cef::HidesTopUI) is laid out as a
++  // popup: its toolbar is the popup's (location-only, hidden) one, which the
++  // tabbed layout doesn't support.
++  if (browser &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      cef::HidesTopUI(browser)) {
++    return std::make_unique<BrowserViewPopupLayoutImpl>(std::move(delegate),
++                                                        std::move(views));
++  }
++#endif
+   if (browser) {
+     switch (browser->GetType()) {
+       case BrowserWindowInterface::Type::TYPE_NORMAL:
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 3710780..c5e60ba 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -7,6 +7,7 @@
+ #include "base/callback_list.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+@@ -30,6 +31,10 @@
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/view.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+@@ -166,6 +171,12 @@ bool BrowserViewLayoutDelegateImpl::IsBookmarkBarVisible() const {
+ }
+ 
+ bool BrowserViewLayoutDelegateImpl::IsInfobarVisible() const {
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: no infobars above the web contents of a window Chrome made itself.
++  if (cef::HidesTopUI(browser_view_->browser())) {
++    return false;
++  }
++#endif
+   auto* const container = browser_view_->infobar_container();
+   if (!container || container->IsEmpty()) {
+     return false;
+diff --git a/chrome/browser/ui/views/global_error_bubble_view.cc b/chrome/browser/ui/views/global_error_bubble_view.cc
+index 114713d..6d876d1 100644
+--- a/chrome/browser/ui/views/global_error_bubble_view.cc
++++ b/chrome/browser/ui/views/global_error_bubble_view.cc
+@@ -48,6 +48,12 @@ GlobalErrorBubbleViewBase* GlobalErrorBubbleViewBase::ShowStandardBubbleView(
+       anchor = control->GetAnchor();
+     }
+   }
++  // Dew: without an app menu (a window with no toolbar, e.g. CEF's) the
++  // bubble would have no anchor and float at the screen's corner. The error
++  // stays in the GlobalErrorService.
++  if (!anchor) {
++    return nullptr;
++  }
+   GlobalErrorBubbleView* bubble_view = new GlobalErrorBubbleView(
+       anchor, views::BubbleBorder::TOP_RIGHT, browser, error);
+   if (anchor) {
+diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+index 53ad4fc..0229f54 100644
+--- a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
++++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+@@ -13,6 +13,7 @@
+ 
+ #if BUILDFLAG(ENABLE_CEF)
+ #include "cef/libcef/browser/chrome/browser_delegate.h"
++#include "cef/libcef/browser/chrome/dew_top_ui.h"
+ #endif
+ 
+ DEFINE_USER_DATA(WindowFeatureController);
+@@ -75,17 +76,31 @@ bool WindowFeatureController::IsTrustedSource() const {
+ }
+ 
+ #if BUILDFLAG(IS_MAC)
++namespace {
++// Dew: a window without top UI (cef::HidesTopUI) goes full screen as a
++// popup does, with no immersive overlay windows for its hidden toolbar.
++bool HidesTopUI(const BrowserWindowInterface* browser) {
++#if BUILDFLAG(ENABLE_CEF)
++  return cef::HidesTopUI(browser);
++#else
++  return false;
++#endif
++}
++}  // namespace
++
+ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
+   const bool is_pwa = app_controller_ != nullptr;
+   const bool is_tabbed_window =
+-      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
++      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip) &&
++      !HidesTopUI(browser_);
+   return is_pwa || is_tabbed_window;
+ }
+ 
+ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
+   const bool is_pwa = app_controller_ != nullptr;
+   const bool is_tabbed_window =
+-      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
++      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip) &&
++      !HidesTopUI(browser_);
+   return is_tabbed_window && !is_pwa;
+ }
+ #endif

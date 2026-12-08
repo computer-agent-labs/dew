@@ -1,0 +1,390 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index dd0a558..0034abc 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -633,6 +633,8 @@ source_set("libcef_static") {
+     "libcef/browser/component_updater_impl.h",
+     "libcef/browser/context.cc",
+     "libcef/browser/context.h",
++    "libcef/browser/chrome/extensions/dew_extension_installs.cc",
++    "libcef/browser/chrome/extensions/dew_extension_installs.h",
+     "libcef/browser/context_menu_params_impl.cc",
+     "libcef/browser/context_menu_params_impl.h",
+     "libcef/browser/crashpad_runner.cc",
+diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/browser/download_manager_delegate_impl.cc
+index 3c1e2a7..0034d01 100644
+--- a/cef/libcef/browser/download_manager_delegate_impl.cc
++++ b/cef/libcef/browser/download_manager_delegate_impl.cc
+@@ -379,7 +379,11 @@ void CefDownloadManagerDelegateImpl::OnDownloadCreated(DownloadManager* manager,
+   // This callback may arrive after DetermineDownloadTarget, so we allow
+   // association from either method.
+   CefRefPtr<CefBrowserHostBase> browser = GetOrAssociateBrowser(item);
+-  if (!browser) {
++  // Dew (patch 0035): a Web Store install the app makes into a profile
++  // downloads its CRX in a WebContents with no browser (WebstoreInstaller's):
++  // Chrome's installer takes it, as it does a store page's. Not rejected.
++  if (!browser && item->GetDownloadSource() !=
++                      download::DownloadSource::EXTENSION_INSTALLER) {
+     // If the download is rejected (e.g. ALT+click on an invalid protocol link)
+     // then an "interrupted" download will be started via DownloadManagerImpl::
+     // StartDownloadWithId (originating from CreateInterruptedDownload) with no
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc b/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc
+new file mode 100644
+index 0000000..63de565
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc
+@@ -0,0 +1,285 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: extension installs the app makes into a profile (patch 0035). See
++// the header.
++//
++// A Web Store install is WebstoreInstaller's, with the approval the Web Store's
++// own completeInstall builds once the person said yes
++// (CreateWithNoInstallPrompt, the loose manifest check, the manifest's
++// extension as its dummy_extension, so the shared modules it imports install
++// first) and no post-install UI: it downloads the CRX from the Web Store's
++// download service, and CrxInstaller checks the store's signature, the id and
++// the manifest, and installs it as from the store. WebstoreInstaller needs a
++// WebContents for its download: one with no page, as WebstoreInstallWithPrompt
++// makes, kept until the install ends (CrxInstaller takes the download's
++// WebContents for its client; without one it would open a browser window). CEF
++// rejects a download with no browser of its own
++// (CefDownloadManagerDelegateImpl::OnDownloadCreated): this patch lets
++// WebstoreInstaller's through there.
++//
++// While one runs, it holds its profile alive; the profile going anyway (Chrome
++// shutting down) ends it as PROFILE_GONE.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_installs.h"
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/location.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/extensions/extension_util.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_observer.h"
++#include "components/crx_file/id_util.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/install_approval.h"
++#include "extensions/browser/unpacked_installer.h"
++#include "extensions/browser/webstore_installer.h"
++#include "extensions/common/extension.h"
++
++namespace {
++
++using content::BrowserThread;
++
++Profile* LoadedProfileAt(const char* path) {
++  if (!path || !*path || !g_browser_process) {
++    return nullptr;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  return manager ? manager->GetProfileByPath(base::FilePath(path)) : nullptr;
++}
++
++// One install or load. Reports once (posted), then deletes itself.
++class InstallJob : public ProfileObserver {
++ public:
++  // Null when the profile is already going.
++  static InstallJob* Start(Profile* profile,
++                           std::string extension_id,
++                           void* context,
++                           dew_extension_install_done_v1 done) {
++    std::unique_ptr<ScopedProfileKeepAlive> keep_alive =
++        ScopedProfileKeepAlive::TryAcquire(
++            profile, ProfileKeepAliveOrigin::kCrxInstaller);
++    if (!keep_alive) {
++      return nullptr;
++    }
++    return new InstallJob(profile, std::move(extension_id), context, done,
++                          std::move(keep_alive));
++  }
++
++  InstallJob(const InstallJob&) = delete;
++  InstallJob& operator=(const InstallJob&) = delete;
++
++  ~InstallJob() override = default;
++
++  base::WeakPtr<InstallJob> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
++
++  void set_web_contents(std::unique_ptr<content::WebContents> contents) {
++    web_contents_ = std::move(contents);
++  }
++  content::WebContents* web_contents() { return web_contents_.get(); }
++
++  void Finish(int status, const std::string& extension_id,
++              const std::string& error) {
++    if (finished_) {
++      return;
++    }
++    finished_ = true;
++    observation_.Reset();
++    weak_factory_.InvalidateWeakPtrs();
++    const std::string id = extension_id.empty() ? extension_id_ : extension_id;
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](dew_extension_install_done_v1 done, void* context,
++               int status, std::string id, std::string error) {
++              done(context, status, id.c_str(), error.c_str());
++            },
++            done_, context_, status, id, error));
++    // Its WebContents and keep-alive go after the caller's stack unwinds
++    // (Finish runs inside WebstoreInstaller's and UnpackedInstaller's
++    // callbacks).
++    content::GetUIThreadTaskRunner({})->DeleteSoon(FROM_HERE, this);
++  }
++
++  // ProfileObserver:
++  void OnProfileWillBeDestroyed(Profile* profile) override {
++    // Chrome is shutting down (the keep-alive holds it otherwise): the
++    // installer's callbacks, if any come, find this job gone.
++    web_contents_.reset();
++    Finish(DEW_EXTENSION_PROFILE_GONE, std::string(), "profile gone");
++  }
++
++ private:
++  InstallJob(Profile* profile,
++             std::string extension_id,
++             void* context,
++             dew_extension_install_done_v1 done,
++             std::unique_ptr<ScopedProfileKeepAlive> keep_alive)
++      : extension_id_(std::move(extension_id)),
++        context_(context),
++        done_(done),
++        keep_alive_(std::move(keep_alive)) {
++    observation_.Observe(profile);
++  }
++
++  const std::string extension_id_;
++  void* const context_;
++  const dew_extension_install_done_v1 done_;
++  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;
++  std::unique_ptr<content::WebContents> web_contents_;
++  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
++  bool finished_ = false;
++  base::WeakPtrFactory<InstallJob> weak_factory_{this};
++};
++
++void Report(void* context,
++            dew_extension_install_done_v1 done,
++            int status,
++            const std::string& id) {
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](dew_extension_install_done_v1 done, void* context,
++                        int status, std::string id) {
++                       done(context, status, id.c_str(), "");
++                     },
++                     done, context, status, id));
++}
++
++void OnStoreInstallSucceeded(base::WeakPtr<InstallJob> job,
++                             const std::string& id) {
++  if (job) {
++    job->Finish(DEW_EXTENSION_INSTALLED, id, std::string());
++  }
++}
++
++void OnStoreInstallFailed(base::WeakPtr<InstallJob> job,
++                          const std::string& id,
++                          const std::string& error,
++                          extensions::WebstoreInstaller::FailureReason) {
++  if (job) {
++    job->Finish(DEW_EXTENSION_FAILED, id,
++                error.empty() ? std::string("install failed") : error);
++  }
++}
++
++void OnUnpackedLoaded(base::WeakPtr<InstallJob> job,
++                      const extensions::Extension* extension,
++                      const base::FilePath&,
++                      const std::u16string& error) {
++  if (!job) {
++    return;
++  }
++  if (extension) {
++    job->Finish(DEW_EXTENSION_INSTALLED, extension->id(), std::string());
++  } else {
++    job->Finish(DEW_EXTENSION_FAILED, std::string(),
++                error.empty() ? std::string("load failed")
++                              : base::UTF16ToUTF8(error));
++  }
++}
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_webstore_install_v1(const char* profile_path,
++                            const char* extension_id,
++                            const char* manifest_json,
++                            void* context,
++                            dew_extension_install_done_v1 done) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done ||
++      !extension_id || !manifest_json ||
++      !crx_file::id_util::IdIsValid(extension_id)) {
++    return false;
++  }
++  std::optional<base::DictValue> manifest = base::JSONReader::ReadDict(
++      manifest_json, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  // WebstoreInstaller reads the approval's name without a check.
++  if (!manifest || !manifest->FindString("name")) {
++    return false;
++  }
++  Profile* profile = LoadedProfileAt(profile_path);
++  if (!profile) {
++    return false;
++  }
++  const std::string id(extension_id);
++  // As webstorePrivate does: WebstoreInstaller installs the shared modules this
++  // one imports first (without it, Chrome holds the extension back until an
++  // update check brings them). Not a manifest Chrome can read: not started.
++  std::u16string manifest_error;
++  scoped_refptr<extensions::Extension> dummy = extensions::Extension::Create(
++      base::FilePath(), extensions::mojom::ManifestLocation::kInternal,
++      *manifest, extensions::Extension::FROM_WEBSTORE, id, &manifest_error);
++  if (!dummy) {
++    return false;
++  }
++  if (extensions::ExtensionRegistry::Get(profile)->GetExtensionById(
++          id, extensions::ExtensionRegistry::EVERYTHING)) {
++    Report(context, done, DEW_EXTENSION_ALREADY_INSTALLED, id);
++    return true;
++  }
++
++  InstallJob* job = InstallJob::Start(profile, id, context, done);
++  if (!job) {
++    return false;
++  }
++  job->set_web_contents(content::WebContents::Create(
++      content::WebContents::CreateParams(profile)));
++  std::unique_ptr<extensions::InstallApproval> approval =
++      extensions::InstallApproval::CreateWithNoInstallPrompt(
++          profile, id, std::move(*manifest), /*strict_manifest_check=*/false);
++  approval->skip_post_install_ui = true;
++  approval->dummy_extension = std::move(dummy);
++  auto installer = base::MakeRefCounted<extensions::WebstoreInstaller>(
++      profile, base::BindOnce(&OnStoreInstallSucceeded, job->GetWeakPtr()),
++      base::BindOnce(&OnStoreInstallFailed, job->GetWeakPtr()),
++      job->web_contents(), id, std::move(approval),
++      extensions::WebstoreInstaller::INSTALL_SOURCE_OTHER);
++  installer->Start();
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_unpacked_load_v1(const char* profile_path,
++                         const char* directory,
++                         void* context,
++                         dew_extension_install_done_v1 done) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done ||
++      !directory || !*directory) {
++    return false;
++  }
++  Profile* profile = LoadedProfileAt(profile_path);
++  if (!profile) {
++    return false;
++  }
++  // As chrome://extensions' "Load unpacked" asks for: Chrome keeps an unpacked
++  // extension disabled in a profile that isn't in developer mode.
++  InstallJob* job = InstallJob::Start(profile, std::string(), context, done);
++  if (!job) {
++    return false;
++  }
++  extensions::util::SetDeveloperModeForProfile(profile, true);
++  scoped_refptr<extensions::UnpackedInstaller> installer =
++      extensions::UnpackedInstaller::Create(profile);
++  installer->set_be_noisy_on_failure(false);
++  installer->set_completion_callback(
++      base::BindOnce(&OnUnpackedLoaded, job->GetWeakPtr()));
++  installer->Load(base::FilePath(directory));
++  return true;
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_installs.h b/cef/libcef/browser/chrome/extensions/dew_extension_installs.h
+new file mode 100644
+index 0000000..d8472aa
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_installs.h
+@@ -0,0 +1,63 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: an extension installed into a profile by the app, with no page and
++// no question (patch 0035). The app keeps one extension list for every profile
++// and makes each workspace profile match it: a Web Store extension is
++// installed there from the Web Store itself (a verified store install, which
++// Chrome keeps enabled and updates), an unpacked one loaded from its folder.
++// The app looks these up with dlsym (UI thread only); without them it can't
++// copy extensions into other profiles.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_INSTALLS_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_INSTALLS_H_
++
++extern "C" {
++
++// How an install or load ended.
++enum {
++  DEW_EXTENSION_INSTALLED = 1,
++  DEW_EXTENSION_ALREADY_INSTALLED = 2,
++  DEW_EXTENSION_FAILED = 3,      // |error| says why, in Chrome's words
++  DEW_EXTENSION_PROFILE_GONE = 4,  // the profile went before it ended
++};
++
++// |extension_id|: the extension's id (for a load, the id the folder gave).
++// |error|: empty unless it failed. Called on the UI thread, never from inside
++// the call that started it.
++typedef void (*dew_extension_install_done_v1)(void* context,
++                                                  int status,
++                                                  const char* extension_id,
++                                                  const char* error);
++
++// Installs the Web Store extension |extension_id| into the loaded profile at
++// |profile_path|, as the Web Store's own install does once the person said
++// yes: the CRX comes from the Web Store's download service, signed by the
++// store, checked against |manifest_json| (a copy of its manifest: the same
++// type, and no permission it doesn't ask for), and installed as from the
++// store, the shared modules it imports first. Nothing is shown. Returns
++// false, and never calls |done|, when it can't start: an id that isn't one, a
++// manifest that isn't a JSON object with a name or that Chrome can't read as
++// an extension's, no such loaded profile, not on the UI thread. Otherwise
++// |done| is called exactly once.
++__attribute__((visibility("default"))) bool dew_webstore_install_v1(
++    const char* profile_path,
++    const char* extension_id,
++    const char* manifest_json,
++    void* context,
++    dew_extension_install_done_v1 done);
++
++// Loads the unpacked extension in |directory| into the loaded profile at
++// |profile_path|, as chrome://extensions' "Load unpacked" does, with no file
++// chooser and no message on failure. The profile is put in developer mode
++// first (an unpacked extension is off without it). Same return and |done| as
++// above.
++__attribute__((visibility("default"))) bool dew_unpacked_load_v1(
++    const char* profile_path,
++    const char* directory,
++    void* context,
++    dew_extension_install_done_v1 done);
++
++}  // extern "C"
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_INSTALLS_H_
