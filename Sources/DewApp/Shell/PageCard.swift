@@ -159,6 +159,11 @@ final class PageCard: NSView {
   /// window's modal layer was, under the band (PaneContent's last overlay, `PageCardsLayer`). Not for a page shown
   /// elsewhere (a mini-window, full screen: its cards are there) or Dew's own pages.
   private let cardsLayer = PageCardsLayerView()
+  /// What stands in the page's place while the page is shown elsewhere (`PoppedOutPlaceholder`: the page in a
+  /// mini-window, or in the engine's own fullscreen window), in the page's rounded corners as its container clips the
+  /// page, and cut back with it behind a Peek. Right under the cover, over the page's view and what's drawn on it;
+  /// hidden while it holds nothing.
+  private let standIns = StandInClip()
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
   private(set) var cardInRoot: CGRect = .zero
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
@@ -335,6 +340,7 @@ final class PageCard: NSView {
     addSubview(cover, positioned: .below, relativeTo: band)
     cover.onHidden = { [weak self] in self?.dropCoverBackdrop() }
     addSubview(cardsLayer, positioned: .above, relativeTo: cover)
+    addSubview(standIns, positioned: .below, relativeTo: cover)
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
@@ -697,6 +703,8 @@ final class PageCard: NSView {
       updateHalo()
     }
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
+    LayerMotion.set(standIns, frame: inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    standIns.layer?.cornerRadius = contentRadius
     LayerMotion.set(reportLayer, frame: inside, animation: motion)
     LayerMotion.set(drawerLayer, frame: inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     LayerMotion.set(cardsLayer, frame: inside, animation: motion)
@@ -728,7 +736,8 @@ final class PageCard: NSView {
     // Peek take its spring. `updatePage` then finds each where it goes.
     let cut = contentInClip.insetBy(dx: peekInset, dy: peekInset)
     let moving: [(NSView?, CGRect, Animation?)] = [
-      (poppedOut, cut, peekMotion), (engineFullscreenCard, cut, peekMotion), (errorPage?.view, cut, peekMotion),
+      (poppedOut, standInFrame, peekMotion), (engineFullscreenCard, standInFrame, peekMotion),
+      (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
       (findClip, Self.findClipFrame(inside, band: bandHeight), motion),
       (leavingFindClip, Self.findClipFrame(inside, band: bandHeight), motion),
@@ -1515,15 +1524,15 @@ final class PageCard: NSView {
       let view = poppedOut.flatMap { $0.tab === tab ? $0 : nil } ?? {
         poppedOut?.removeFromSuperview()
         let view = PoppedOutPlaceholder(app: app, tab: tab)
-        addSubview(view, positioned: .below, relativeTo: cover)
         poppedOut = view
         return view
       }()
-      view.frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+      showStandIn(view)
       hideAgentPick()
     } else if let view = poppedOut {
       view.removeFromSuperview()
       poppedOut = nil
+      standIns.isHidden = standIns.subviews.isEmpty
     }
     // A load error: the error page in the page's place (not for a page that's away or closing).
     if !away, !page.pendingDeletion, let error = page.error {
@@ -1589,12 +1598,13 @@ final class PageCard: NSView {
 
 extension PageCard {
   /// "Playing in full screen" while the engine's own window (WebKit's) shows `tab`, or none: over the page's view and
-  /// everything drawn on it, right under the cover (made after them in `applyPage`, so it's put back on top when one
-  /// came in over it). Its click ends the fullscreen, as on the shell's window's card.
+  /// everything drawn on it, right under the cover (`showStandIn`). Its click ends the fullscreen, as on the shell's
+  /// window's card.
   fileprivate func showEngineFullscreenCard(_ tab: BrowserTab?) {
     guard let tab else {
       engineFullscreenCard?.removeFromSuperview()
       engineFullscreenCard = nil
+      standIns.isHidden = standIns.subviews.isEmpty
       return
     }
     if let view = engineFullscreenCard, view.tab !== tab {
@@ -1603,10 +1613,25 @@ extension PageCard {
     }
     let view = engineFullscreenCard ?? PoppedOutPlaceholder(app: app, tab: tab)
     engineFullscreenCard = view
-    if let coverIndex = subviews.firstIndex(of: cover), subviews.firstIndex(of: view) != coverIndex - 1 {
-      addSubview(view, positioned: .below, relativeTo: cover)
+    showStandIn(view)
+  }
+
+  /// `view` in the page's place, in `standIns` (the page's frame there: `contentInClip`, cut back as the clip is). The
+  /// clip goes right under the cover, so it's over the page's view and everything drawn on it, put back there when one
+  /// came in over it (they're made after it in `applyPage`).
+  fileprivate func showStandIn(_ view: PoppedOutPlaceholder) {
+    if view.superview !== standIns { standIns.addSubview(view) }
+    if let coverIndex = subviews.firstIndex(of: cover), subviews.firstIndex(of: standIns) != coverIndex - 1 {
+      addSubview(standIns, positioned: .below, relativeTo: cover)
     }
-    view.frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+    standIns.isHidden = false
+    view.frame = standInFrame
+  }
+
+  /// A stand-in's frame in `standIns`, whose origin is the card's cut back by `peekInset`: the page's place
+  /// (`contentInClip`) cut back as the clip is, in the clip's coordinates.
+  private var standInFrame: CGRect {
+    CGRect(origin: contentInClip.origin, size: contentInClip.insetBy(dx: peekInset, dy: peekInset).size)
   }
 }
 
@@ -1782,6 +1807,28 @@ final class PoppedOutPlaceholder: NSView {
 /// The floating sidebar shows over a page card: no tooltip of its controls through the panel (RootView's
 /// `dewToolTipUnderPanel` on `PaneCard` and `SidePaneCard`).
 extension PageCard: ToolTipUnderPanel {}
+
+/// What stands in a page card's page's place (`PageCard.standIns`): the card's content corners, all four (the band
+/// covers its top), clipping what's in it. It takes no clicks of its own (the page's place is under it), only theirs.
+@MainActor
+final class StandInClip: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    isHidden = true
+    layer?.masksToBounds = true
+    layer?.cornerCurve = WindowCorners.layerCurve
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
 
 /// A page card's find bar's clip (`PageCard.findClip`): it takes no clicks of its own (the page is under it), only the
 /// bar's.
