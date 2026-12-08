@@ -3,7 +3,7 @@ import XCTest
 @testable import DewCore
 
 /// Profiles (`BrowserProfile`): named sets of cookies and sign-ins workspaces are assigned to, a
-/// default for new workspaces, Personal built in, the SigmaOS "Separate Profiles" workspaces adopted without a logout.
+/// default for new workspaces, Personal built in, SigmaOS workspaces with cookies of their own adopted without a logout.
 @MainActor
 final class ProfilesTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -29,10 +29,10 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(home.favoriteScope, .shared)
   }
 
-  func testSeparateProfilesGivesAWorkspaceAProfileOfItsOwnNamedAfterIt() {
+  func testAWorkspacesOwnProfileIsKeyedByItsIDAndNamedAfterIt() {
     let team = Fixture.workspace("Northwind Labs", in: library)
     team.profileID = team.id
-    XCTAssertEqual(team.profileID, team.id, "keyed by the workspace's id: the Chromium profile Separate Profiles gave it")
+    XCTAssertEqual(team.profileID, team.id, "keyed by the workspace's id: the Chromium profile it had of its own")
     XCTAssertEqual(library.profile(withID: team.id)?.name, "Northwind Labs")
     XCTAssertEqual(team.persistentProfile, .isolated(id: team.id.uuidString))
     XCTAssertTrue(team.hasOwnDataStore)
@@ -110,7 +110,7 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(home.favoriteScope, .shared)
     XCTAssertEqual(home.profileID, work.id)
     actions.editWorkspace(home, ownProfile: false, userInitiated: false)
-    XCTAssertEqual(home.profileID, work.id, "Separate Profiles is ignored while incognito")
+    XCTAssertEqual(home.profileID, work.id, "its own profile is ignored while incognito")
     actions.editWorkspace(home, isPrivate: false, userInitiated: false)
     XCTAssertEqual(home.persistentProfile, .isolated(id: work.id.uuidString), "back on its profile, not one of its own")
   }

@@ -99,7 +99,7 @@ final class FavoriteActionsTests: XCTestCase {
     actions.goToFavorite(shared)
     XCTAssertEqual(library.currentWorkspace?.favoriteScope, .shared)
     XCTAssertTrue(library.activeFavorite === shared)
-    // Separate Profiles off: the shared set; the own set is kept for when it's on again.
+    // Its own profile off: the shared set; the own set is kept for when it's on again.
     actions.goToWorkspace(separate)
     actions.goToFavorite(mine)
     actions.editWorkspace(separate, ownProfile: false)

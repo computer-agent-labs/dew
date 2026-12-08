@@ -7,7 +7,7 @@ import Foundation
 ///
 /// Personal is built in (`personalID`): the shared Chromium profile every workspace used before profiles, which can be
 /// renamed and recoloured but not deleted. Every other profile is a separate persistent Chromium profile keyed by its
-/// id (`.isolated(id:)`). A workspace that had Separate Profiles got a profile with the workspace's own id, so its
+/// id (`.isolated(id:)`). A workspace that had cookies of its own got a profile with the workspace's own id, so its
 /// Chromium profile, logins and favorites stayed the same (`BrowserLibrary.adoptProfiles`).
 ///
 /// A profile's `sites` are what an earlier version kept as the sites that always opened in it. They became "always

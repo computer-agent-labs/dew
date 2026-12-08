@@ -177,7 +177,7 @@ public struct SigmaOSImportService {
       if lw.isSharedWithMe { sharedWithMeWentTo = ws.id }
       ws.iconURL = lw.iconURL.flatMap(URL.init(string:))
       ws.isPrivate = lw.isPrivate
-      // SigmaOS's Separate Profiles: a profile of its own, keyed by the workspace's id (its Chromium profile's).
+      // A SigmaOS workspace with cookies of its own (`separateCookies`): a profile of its own, keyed by the workspace's id (its Chromium profile's).
       if !lw.isPrivate && lw.separateCookies { ws.profileID = ws.id }
       ws.closesWhenEmpty = lw.autoClosing && lw.isPrivate
       ws.showBadge = lw.showBadge

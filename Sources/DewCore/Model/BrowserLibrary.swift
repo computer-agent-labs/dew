@@ -567,7 +567,7 @@ public final class BrowserLibrary {
     changeLog.touchProfile(id)
   }
 
-  /// Every workspace's profile is in the list: one the list doesn't have (a workspace that had Separate Profiles, one
+  /// Every workspace's profile is in the list: one the list doesn't have (a workspace that had cookies of its own, one
   /// from the SigmaOS import or a cloud session, one whose profile was deleted while it waited in an undo) is added,
   /// named after the workspace, so the Chromium profile keyed by that id — and the logins in it — stay the workspace's.
   public func adoptProfiles() {

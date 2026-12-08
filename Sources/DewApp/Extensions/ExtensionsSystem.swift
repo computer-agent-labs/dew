@@ -151,7 +151,7 @@ final class ExtensionsSystem {
   /// current workspace's row.
   @ObservationIgnored var rowBrowser: ((UUID) -> (any BrowserHandle)?)?
   /// The workspaces on a profile (its isolated Chromium profile gets their extensions). Until the app sets it: the
-  /// workspace with the profile's id (Separate Profiles).
+  /// workspace with the profile's id (a profile of its own).
   @ObservationIgnored var workspacesOnProfile: (UUID) -> [UUID] = { [$0] }
 
   var env: CommandEnvironment { commands.env }

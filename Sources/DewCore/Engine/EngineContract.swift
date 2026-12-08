@@ -52,8 +52,8 @@ public enum ProfileKind: Hashable, Sendable {
 
   /// Same cookie jar as far as a workspace is concerned: the same persistent profile, or both off the record of the
   /// same profile (a private page and the popups it opened share one context; a page's workspace can't tell them
-  /// apart). A page whose browser isn't `isSameJar` as its workspace's profile is recreated there (Separate Profiles /
-  /// Incognito toggled, or a private workspace moved to another profile).
+  /// apart). A page whose browser isn't `isSameJar` as its workspace's profile is recreated there (its Profile or
+  /// Incognito changed, or a private workspace moved to another profile).
   public func isSameJar(as other: ProfileKind) -> Bool {
     switch (self, other) {
     case (.shared, .shared): return true

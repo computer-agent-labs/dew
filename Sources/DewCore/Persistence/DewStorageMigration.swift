@@ -6,7 +6,7 @@ import GRDB
 /// Before it, the profiles, the deleted profiles' ids, the favorites, the "always open in" rules and the library's settings
 /// were JSON in `appState`, a workspace's folders and dividers were JSON in its row, and the site settings were rewritten
 /// whole on every change, as numbers (pop-outs inverted). It also drops what is no longer used: the pages'
-/// shared flag, sender and receive time, the workspaces' Separate Profiles column (a workspace that had it is on a
+/// shared flag, sender and receive time, the workspaces' `separateCookies` column (a workspace that had it is on a
 /// profile with its own id, as loading made it), and the "quickSearch" open-in value. History visits get an id that is
 /// the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
@@ -120,7 +120,7 @@ enum DewStorageMigration {
   }
 
   static func moveWorkspaces(_ db: Database) throws {
-    // Separate Profiles: on the profile with the workspace's id (the Chromium profile it used), which loading adds; an
+    // `separateCookies`: on the profile with the workspace's id (the Chromium profile it used), which loading adds; an
     // incognito workspace's is kept for when it isn't any more, as loading kept it.
     try db.execute(sql: "UPDATE workspace SET profileId = id WHERE separateCookies = 1 AND profileId IS NULL")
     var seen = Set<String>()

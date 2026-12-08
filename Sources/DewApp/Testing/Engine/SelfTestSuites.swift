@@ -5772,7 +5772,7 @@ extension SelfTestRunner {
   /// Profiles: two private pages never share cookies, a popup keeps its
   /// opener's context (and window.opener), contexts are released with their pages, the shared profile's extensions
   /// run in private pages (content script + messaging, action popup acting on the private page), and toggling a
-  /// workspace's Separate Profiles / Incognito moves its open page to the new cookie jar (TabRuntime, as in the app).
+  /// workspace's own profile / Incognito moves its open page to the new cookie jar (TabRuntime, as in the app).
   func suiteProfiles() async {
     let baseline = incognitoContextCount()
     let tag = String(UUID().uuidString.prefix(6)).lowercased()
@@ -5945,7 +5945,7 @@ extension SelfTestRunner {
           "loaded=\(churnLoaded)/\(churnN) after=\(afterLoaded) contexts=\(incognitoContextCount()) created=\(dc["incognitoContextsCreated"] ?? "?") released=\(dc["incognitoContextsReleased"] ?? "?") liveCefBrowsers=\(dc["liveCefBrowsers"] ?? "?")")
     after.handle.close(force: true)
 
-    // 5. Separate Profiles / Incognito toggled on a workspace with an open page.
+    // 5. A profile of its own / Incognito toggled on a workspace with an open page.
     await profileToggleChecks(tag)
 
     // 6. Chrome's own password, autofill and Translate UI is off in every kind of profile.
@@ -6011,7 +6011,7 @@ extension SelfTestRunner {
     _ = await waitUntil(5) { DewEngineBootstrap.isClosed(t.handle) }
   }
 
-  /// A workspace's page moves to the new cookie jar at once when Separate Profiles / Incognito is toggled (the app's
+  /// A workspace's page moves to the new cookie jar at once when its own profile / Incognito is toggled (the app's
   /// path: `BrowserActions.editWorkspace` → `TabRuntime.workspaceProfileDidChange`), and the separate profile keeps its
   /// data while it is off.
   func profileToggleChecks(_ tag: String) async {

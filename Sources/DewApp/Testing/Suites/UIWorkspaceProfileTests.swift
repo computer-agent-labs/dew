@@ -19,7 +19,7 @@ extension UISuites {
   func addWorkspaceProfileTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
-    s.test("workspace settings: Separate Profiles / Incognito move the shown page to the new profile (own cookies, shown in the pane)",
+    s.test("workspace settings: a profile of its own / Incognito move the shown page to the new profile (own cookies, shown in the pane)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -29,7 +29,7 @@ extension UISuites {
       let host = tab.url?.host() ?? "127.0.0.1"
       ctx.onCleanup {
         app.actions.editWorkspace(ws, ownProfile: false, isPrivate: false, userInitiated: false)
-        // Separate Profiles off keeps the profile it made (with its logins): gone here, not listed in later tests.
+        // Its own profile off keeps the profile it made (with its logins): gone here, not listed in later tests.
         app.actions.deleteProfile(ws.id)
         await app.engine.deleteProfileData(.isolated(id: ws.id.uuidString))
         await app.engine.deleteWebsiteData(sites: [host], profile: .shared)
@@ -58,18 +58,18 @@ extension UISuites {
 
       app.actions.editWorkspace(ws, ownProfile: true, userInitiated: false)
       let (separate, c1) = try await moved(from: first, to: .isolated(id: ws.id.uuidString), "separate-on")
-      ctx.expect(!c1.contains(cookie), "Separate Profiles: the page has the workspace's own cookies", c1)
+      ctx.expect(!c1.contains(cookie), "its own profile: the page has the workspace's own cookies", c1)
       ctx.expectEqual(separate.state.url?.path, "/nav/a.html", "same page reloaded")
 
       app.actions.editWorkspace(ws, ownProfile: false, userInitiated: false)
       let (shared, c2) = try await moved(from: separate, to: .shared, "separate-off")
-      ctx.expect(c2.contains(cookie), "Separate Profiles off: back to the shared cookies", c2)
+      ctx.expect(c2.contains(cookie), "its own profile off: back to the shared cookies", c2)
 
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
       let (priv, c3) = try await moved(from: shared, to: .incognito(id: tab.id.uuidString), "incognito-on")
       ctx.expect(!c3.contains(cookie), "Incognito: the page has cookies of its own", c3)
 
-      // Incognito off with Separate Profiles on (SigmaOS import, older callers): the workspace's own profile.
+      // Incognito off with its own profile on (SigmaOS import, older callers): the workspace's own profile.
       app.actions.editWorkspace(ws, ownProfile: true, isPrivate: false, userInitiated: false)
       _ = try await moved(from: priv, to: .isolated(id: ws.id.uuidString), "incognito-off")
     }
@@ -414,7 +414,7 @@ extension UISuites {
       }
     }
 
-    s.test("profiles: on a private copy of a real profile, every workspace's profile and applet set is listed, the profiles from Separate Profiles kept their logins, pages load in their profile, and its records carry its profiles",
+    s.test("profiles: on a private copy of a real profile, every workspace's profile and applet set is listed, the profiles workspaces had of their own kept their logins, pages load in their profile, and its records carry its profiles",
            timeout: 240, requires: shell.union([.foreground])) { ctx in
       guard E2EPrivacy.enabled else { try ctx.skip("only on a private copy of a real profile (scripts/run-e2e.sh --profile)") }
       let (_, w) = try await ctx.shell()
@@ -428,7 +428,7 @@ extension UISuites {
       let orphanSets = library.favoriteSets.keys.filter { $0 != .shared && library.profile(withID: $0.profileID) == nil }
       ctx.expectEqual(orphanSets.count, 0, "every applet set is the shared one or a listed profile's")
       ctx.log("applets: \(library.allFavorites.count) in \(library.favoriteSets.count) sets")
-      // Logins: each profile with workspaces is the Chromium profile they had (SigmaOS's Separate Profiles filled its folder), so
+      // Logins: each profile with workspaces is the Chromium profile they had (a SigmaOS workspace with cookies of its own filled its folder), so
       // its cookie store is there. On disk only: this test app can't read the copy's cookies (encrypted with the real
       // app's Keychain key).
       for (i, profile) in others.enumerated() {

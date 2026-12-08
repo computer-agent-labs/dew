@@ -135,7 +135,7 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertTrue(f.dividers[1].isCollapsed)
     XCTAssertEqual(h.tabs[1].membership, FolderMembership(folderID: folder, dividerID: divider1))
 
-    // Separate Profiles: on the profile with the workspace's id, named after it (an incognito workspace's too, for when
+    // `separateCookies`: on the profile with the workspace's id, named after it (an incognito workspace's too, for when
     // it isn't any more).
     XCTAssertEqual(library.workspace(withID: separate)?.profileID, separate)
     XCTAssertEqual(library.profile(withID: separate)?.name, "Brain dump")

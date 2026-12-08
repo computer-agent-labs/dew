@@ -3708,7 +3708,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(count, 0, "History won't be saved in an Incognito workspace")
   }
 
-  func testTogglingSeparateProfilesMovesOpenPagesAtOnce() {
+  func testTogglingAWorkspacesOwnProfileMovesOpenPagesAtOnce() {
     let shown = openTab("https://shown.com"), hidden = openTab("https://hidden.com")
     runtime.setVisibleTabs([shown])
     let oldShown = mock(shown), oldHidden = mock(hidden)

@@ -6,7 +6,7 @@ import Foundation
 public enum FavoriteScope: Hashable, Sendable {
   case shared
   /// The favorites of the profile with this id (`BrowserProfile`, never Personal), loaded in it. A profile adopted from a
-  /// workspace with Separate Profiles has that workspace's id, so its set kept its key.
+  /// workspace that had a profile of its own before profiles has that workspace's id, so its set kept its key.
   case profile(UUID)
 
   /// The Chromium profile the scope's favorites load in.
