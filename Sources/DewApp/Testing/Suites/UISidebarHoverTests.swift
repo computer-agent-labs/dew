@@ -97,6 +97,7 @@ extension UISuites {
       for title in ["Mark as done", "Pin", "Rename", "Duplicate", "Move to"] {
         ctx.expect(titles.contains(title), "the menu has “\(title)”", "\(titles)")
       }
+      ctx.expect(!titles.contains("Co-browsing"), "no Co-browsing: Dew doesn't have it", "\(titles)")
       menu.cancelTracking()
       try await ctx.waitUntil("the menu closes", timeout: 2) { menus.closed > closed }
 
@@ -111,6 +112,23 @@ extension UISuites {
       // Near the corner of its box, not on the dots: the menu still opens (the whole highlighted box takes the click).
       let corner = try await openMenu(nearCorner: true)
       corner.cancelTracking()
+
+      // Settings for its site: Website settings opens with that site chosen.
+      let page = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page b")
+      let host = try ctx.unwrap(page.url?.host(), "b's site")
+      let modals = try ctx.unwrap(app.commandSystem?.env.modals, "the command modals")
+      ctx.onCleanup { modals.dismiss() }
+      let siteMenu = try await openMenu()
+      let settings = try ctx.unwrap(siteMenu.items.firstIndex { $0.title == "Settings for \(host)" }, "Settings for \(host)")
+      ctx.expect(siteMenu.items[settings].isEnabled, "Settings for its site can be picked")
+      siteMenu.cancelTracking()
+      siteMenu.performActionForItem(at: settings)
+      try await ctx.waitUntil("Website settings opens on the page's site", timeout: 3) {
+        if case .preferencesList(let chosen)? = modals.modal { return chosen == host }
+        return false
+      }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "website-settings-for-site")
     }
 
     // Found: on the shown page's row, hovering ✓ struck the title through while "double-click to rename" had moved
