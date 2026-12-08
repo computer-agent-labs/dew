@@ -48,7 +48,7 @@ public final class DewAccount {
       name = (try? c.decode(String.self, forKey: .name)) ?? ""
       signInMethod = try? c.decodeIfPresent(DewSignInMethod.self, forKey: .signInMethod)
       profileURL = try? c.decodeIfPresent(URL.self, forKey: .profileURL)
-      providers = (try? c.decodeIfPresent([DewSignInMethod].self, forKey: .providers)) ?? []
+      providers = ((try? c.decodeIfPresent([String].self, forKey: .providers)) ?? nil)?.compactMap(DewSignInMethod.init(rawValue:)) ?? []
       accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
       setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
       hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil

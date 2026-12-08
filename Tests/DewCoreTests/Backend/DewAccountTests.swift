@@ -553,6 +553,22 @@ final class DewAccountTests: XCTestCase {
     XCTAssertFalse(afterLogOut.isSignedIn, "a Log out sticks")
   }
 
+  /// A sign-in method Dew doesn't have, stored with the profile or among `/v1/me`'s providers, reads as none.
+  func testAnUnknownSignInMethodReadsAsNone() async throws {
+    let stored = #"{"userID":"dew_user_1","email":"ann@x.com","name":"Ann","signInMethod":"retired","providers":["retired","google"]}"#
+    let profile = try JSONDecoder().decode(DewAccount.Profile.self, from: Data(stored.utf8))
+    XCTAssertNil(profile.signInMethod)
+    XCTAssertEqual(profile.providers, [.google])
+    defaults.set(Data(stored.utf8), forKey: DewAccount.profileDefaultsKey)
+    let user = DewTestConfig.user(id: "dew_user_1", email: "ann@x.com", name: "Ann", providers: ["email", "retired"])
+    transport.set("GET", "/v1/me", .json(DewTestConfig.me(user: user)))
+    let a = account(token: "dew_moved")
+    await a.checkIn()
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertNil(a.profile?.signInMethod)
+    XCTAssertEqual(a.profile?.providers, [.email])
+  }
+
   func testCachedProfilesFromOlderBuildsStillDecode() throws {
     let old = #"{"userID":"8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D","email":"ann@x.com","name":"Ann","plan":"Pro","status":"Onboarded","isPaying":true}"#
     let profile = try JSONDecoder().decode(DewAccount.Profile.self, from: Data(old.utf8))
