@@ -146,10 +146,8 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(store.load(), "dew_session")
     XCTAssertEqual(a.profile?.email, "ann@x.com")
     XCTAssertEqual(a.profile?.signInMethod, .email)
-    XCTAssertEqual(a.profile?.lastDump?.time, 1_790_706_821.5, "the check-in after sign-in brings the cloud session")
     XCTAssertEqual(a.dewAgentUsage?.used, 0.1)
     XCTAssertEqual(refreshed.count, 1)
-    XCTAssertEqual(refreshed.first?.0.syncHead?.version, 2)
     XCTAssertEqual(refreshed.first?.1, true, "after sign-in")
     XCTAssertFalse(a.isNewAccount)
   }

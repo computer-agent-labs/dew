@@ -16,8 +16,6 @@ public struct DewUser: Decodable, Sendable, Equatable {
   public var providers: [DewSignInMethod]
   /// The account's other yes/no facts the server states, by their key in `user` (`AccountMarks`).
   public var accountMarks: [String: Bool]
-  /// The account's cloud session as of the check-in that brought this user (not part of the user on the wire).
-  public var syncHead: DewSyncHead?
   /// Dew's setup was finished on some Mac. Nil: a server from before the flag.
   public var setupFinished: Bool?
   /// The account's live sync has a workspace: a library a new Mac gets by syncing. Nil: a server from before.
@@ -33,7 +31,7 @@ public struct DewUser: Decodable, Sendable, Equatable {
   }
 
   public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
-              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil, setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil,
+              accountMarks: [String: Bool] = [:], setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil,
               flags: [String]? = nil) {
     self.flags = flags
     self.setupFinished = setupFinished
@@ -45,7 +43,6 @@ public struct DewUser: Decodable, Sendable, Equatable {
     self.createdAt = createdAt
     self.providers = providers
     self.accountMarks = accountMarks
-    self.syncHead = syncHead
   }
 
   public init(from decoder: any Decoder) throws {
@@ -61,11 +58,7 @@ public struct DewUser: Decodable, Sendable, Equatable {
     hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
     flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
     updateChannel = (try? c.decodeIfPresent(String.self, forKey: .updateChannel)) ?? nil
-    syncHead = nil
   }
-
-  /// The cloud session's properties in the shape the sync decisions use (`DewDumpProperties`).
-  public var lastDump: DewDumpProperties? { syncHead?.properties }
 }
 
 /// The account's yes/no facts the server states that this build keeps no field of its own for: every other top-level
@@ -97,7 +90,7 @@ public enum AccountMarks {
   }
 }
 
-/// `GET /v1/me`: the account, its cloud session's head and today's Dew Agent use.
+/// `GET /v1/me`: the account and today's Dew Agent use. Anything else it carries (an old server's `sync`) is left unread.
 public struct DewCheckIn: Decodable, Sendable, Equatable {
   public var user: DewUser
   public var ai: DewAgentUsage?
@@ -105,8 +98,7 @@ public struct DewCheckIn: Decodable, Sendable, Equatable {
   /// version can't read): the app shows nothing of billing.
   public var billing: DewBilling?
 
-  enum CodingKeys: String, CodingKey { case user, sync, ai, billing }
-  struct Sync: Decodable { let head: DewSyncHead? }
+  enum CodingKeys: String, CodingKey { case user, ai, billing }
 
   public init(user: DewUser, ai: DewAgentUsage? = nil, billing: DewBilling? = nil) {
     self.user = user
@@ -117,61 +109,8 @@ public struct DewCheckIn: Decodable, Sendable, Equatable {
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     user = try c.decode(DewUser.self, forKey: .user)
-    user.syncHead = (try? c.decodeIfPresent(Sync.self, forKey: .sync))?.flatMap { $0.head }
     ai = try? c.decodeIfPresent(DewAgentUsage.self, forKey: .ai)
     billing = (try? c.decodeIfPresent(DewBilling.self, forKey: .billing)) ?? nil
-  }
-}
-
-/// The account's current cloud session (`head`).
-public struct DewSyncHead: Codable, Sendable, Equatable {
-  public var id: String
-  /// Goes up by one per commit; a commit names the version it was made on top of.
-  public var version: Int?
-  public var sha256: String
-  public var size: Int
-  public var encoding: String
-  public var format: String
-  public var formatVersion: Int
-  public var appVersion: String
-  public var deviceId: String
-  public var deviceName: String
-  public var includesCookies: Bool
-  public var includesPrivate: Bool
-  /// The session's own `properties.time` (seconds): a download is loaded only if its dump says exactly this.
-  public var clientTime: Double
-  /// Milliseconds since 1970 (server time).
-  public var createdAt: Double
-
-  public init(id: String, version: Int?, sha256: String, size: Int, encoding: String = "deflate", format: String = DewSyncHead.sessionFormat,
-              formatVersion: Int = DewSyncHead.sessionFormatVersion, appVersion: String, deviceId: String, deviceName: String,
-              includesCookies: Bool, includesPrivate: Bool, clientTime: Double, createdAt: Double = Date().timeIntervalSince1970 * 1000) {
-    self.id = id
-    self.version = version
-    self.sha256 = sha256
-    self.size = size
-    self.encoding = encoding
-    self.format = format
-    self.formatVersion = formatVersion
-    self.appVersion = appVersion
-    self.deviceId = deviceId
-    self.deviceName = deviceName
-    self.includesCookies = includesCookies
-    self.includesPrivate = includesPrivate
-    self.clientTime = clientTime
-    self.createdAt = createdAt
-  }
-
-  /// Dew's session snapshots: the dump JSON (`SyncDump`), raw-DEFLATE compressed.
-  public static let sessionFormat = "dew-session"
-  public static let sessionFormatVersion = 1
-
-  /// Whether this build can read it.
-  public var isReadable: Bool { format == Self.sessionFormat && formatVersion <= Self.sessionFormatVersion && ["deflate", "identity"].contains(encoding) }
-
-  public var properties: DewDumpProperties {
-    DewDumpProperties(appBuild: appVersion, time: clientTime, deviceName: deviceName,
-                        options: .init(includeCookies: includesCookies, includePrivate: includesPrivate))
   }
 }
 

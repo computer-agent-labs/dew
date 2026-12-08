@@ -22,8 +22,6 @@ public final class DewAccount {
     public var accountMarks: [String: Bool] = [:]
     /// When the account was made (the server's `createdAt`).
     public var createdAt: Date?
-    /// The account's cloud session as of the last check-in (by any device).
-    public var lastDump: DewDumpProperties?
     /// The server's: setup finished on some Mac, and a synced library (`DewUser`); nil from a server before the flag.
     public var setupFinished: Bool?
     public var hasSyncedLibrary: Bool?
@@ -40,7 +38,7 @@ public final class DewAccount {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-      case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump, setupFinished, hasSyncedLibrary, flags
+      case userID, email, name, signInMethod, profileURL, providers, createdAt, setupFinished, hasSyncedLibrary, flags
     }
 
     public init(from decoder: any Decoder) throws {
@@ -56,7 +54,6 @@ public final class DewAccount {
       hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
       flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
       createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
-      lastDump = try? c.decodeIfPresent(DewDumpProperties.self, forKey: .lastDump)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -69,7 +66,6 @@ public final class DewAccount {
       try c.encodeIfPresent(profileURL, forKey: .profileURL)
       try c.encode(providers, forKey: .providers)
       try c.encodeIfPresent(createdAt, forKey: .createdAt)
-      try c.encodeIfPresent(lastDump, forKey: .lastDump)
       try c.encodeIfPresent(setupFinished, forKey: .setupFinished)
       try c.encodeIfPresent(hasSyncedLibrary, forKey: .hasSyncedLibrary)
       try c.encodeIfPresent(flags, forKey: .flags)
@@ -693,7 +689,6 @@ public final class DewAccount {
   private func apply(_ checkIn: DewCheckIn) {
     var p = profile ?? Profile(email: checkIn.user.email)
     apply(checkIn.user, to: &p)
-    p.lastDump = checkIn.user.lastDump
     profile = p
     dewAgentUsage = checkIn.ai
     if let fresh = checkIn.billing {
