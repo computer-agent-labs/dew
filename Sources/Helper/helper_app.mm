@@ -5599,6 +5599,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         editable = false;
       }
     }
+    // A video or audio element has the focus, or a player holding one (YouTube focuses its player, which holds the
+    // video): the plain keys are its (Space and ↑ ↓ play / pause and change the volume, as in Chrome and Safari).
+    const bool media = !editable && node && node->IsElement() && FocusedNodeIsMedia(node);
     const std::string key = frame->GetIdentifier().ToString();
     if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser) {
       const auto armed_it = armed_subframe_fields_.find(key);
@@ -5627,14 +5630,104 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         }
       }
     }
+    const int state = (editable ? 1 : 0) | (media ? 2 : 0);
     auto it = focus_.find(key);
-    if (it != focus_.end() && it->second == editable) {
+    if (it != focus_.end() && it->second == state) {
       return;
     }
-    focus_[key] = editable;
+    focus_[key] = state;
     CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgFocus);
     msg->GetArgumentList()->SetBool(0, editable);
+    msg->GetArgumentList()->SetBool(1, media);
     frame->SendProcessMessage(PID_BROWSER, msg);
+  }
+
+  static bool IsMediaTag(const CefRefPtr<CefDOMNode>& node) {
+    if (!node || !node->IsElement()) {
+      return false;
+    }
+    const std::string tag = node->GetElementTagName().ToString();
+    return strcasecmp(tag.c_str(), "video") == 0 || strcasecmp(tag.c_str(), "audio") == 0;
+  }
+
+  static bool IsRootTag(const CefRefPtr<CefDOMNode>& node) {
+    const std::string tag = node->GetElementTagName().ToString();
+    return strcasecmp(tag.c_str(), "body") == 0 || strcasecmp(tag.c_str(), "html") == 0;
+  }
+
+  static int64_t BoxArea(const CefRect& r) {
+    return r.width > 0 && r.height > 0 ? int64_t(r.width) * r.height : 0;
+  }
+
+  static int64_t BoxOverlap(const CefRect& a, const CefRect& b) {
+    const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
+    const int x1 = std::min(a.x + a.width, b.x + b.width), y1 = std::min(a.y + a.height, b.y + b.height);
+    return x1 > x0 && y1 > y0 ? int64_t(x1 - x0) * (y1 - y0) : 0;
+  }
+
+  /// The element children of `node`, pushed so the last pushed (popped first) is the first child: a walk in document
+  /// order.
+  static void PushElementChildren(const CefRefPtr<CefDOMNode>& node, std::vector<CefRefPtr<CefDOMNode>>* stack) {
+    const size_t start = stack->size();
+    for (CefRefPtr<CefDOMNode> c = node->GetFirstChild(); c; c = c->GetNextSibling()) {
+      if (c->IsElement()) {
+        stack->push_back(c);
+      }
+    }
+    std::reverse(stack->begin() + start, stack->end());
+  }
+
+  /// Under `root` (its descendant elements in document order, `*budget` of them at most, shared): a video or audio drawn
+  /// under at least half of `box` (`area` its area). A hidden one (no box: an `<audio>` for a chat's sounds) never is.
+  /// Document order finds a player's video first: it comes before the player's menus and overlays (YouTube's
+  /// `.html5-video-container` is `#movie_player`'s first child).
+  static bool MediaUnder(const CefRefPtr<CefDOMNode>& root, const CefRect& box, int64_t area, int* budget) {
+    std::vector<CefRefPtr<CefDOMNode>> stack;
+    PushElementChildren(root, &stack);
+    while (!stack.empty() && (*budget)-- > 0) {
+      CefRefPtr<CefDOMNode> n = stack.back();
+      stack.pop_back();
+      if (IsMediaTag(n) && BoxOverlap(n->GetElementBounds(), box) * 2 >= area) {
+        return true;
+      }
+      PushElementChildren(n, &stack);
+    }
+    return false;
+  }
+
+  /// The focused element is a video or audio element, is inside one, or is mostly drawn over a visible one: a player's
+  /// box (YouTube's `#movie_player`, which the video fills) or a control on top of the video (its play button, its
+  /// progress bar). The video is looked for under the focused element and a few of its ancestors. Never the page's body
+  /// or root, nor a box the video fills only a small part of (a page-wide wrapper a site focuses on a click: a small
+  /// muted video in it doesn't count). A focus inside a shadow root isn't followed out of it: a `<video controls>`' own
+  /// buttons (Space pressed there doesn't reach the page in this engine, so Dew keeps it) and a web component's. The
+  /// walks are bounded: a couple of thousand nodes.
+  static bool FocusedNodeIsMedia(const CefRefPtr<CefDOMNode>& node) {
+    if (IsRootTag(node)) {
+      return false;
+    }
+    int depth = 0;
+    for (CefRefPtr<CefDOMNode> n = node; n && depth < 256; n = n->GetParent(), ++depth) {
+      if (!n->IsElement() || IsRootTag(n)) {
+        break;  // a shadow root, or the page's body
+      }
+      if (IsMediaTag(n)) {
+        return true;
+      }
+    }
+    const CefRect box = node->GetElementBounds();
+    const int64_t area = BoxArea(box);
+    if (area == 0) {
+      return false;
+    }
+    int budget = 2000;
+    int up = 0;
+    for (CefRefPtr<CefDOMNode> n = node; n && n->IsElement() && !IsRootTag(n) && up < 8; n = n->GetParent(), ++up) {
+      if (MediaUnder(n, box, area, &budget)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
@@ -9389,7 +9482,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)
-  std::map<std::string, bool> focus_;
+  std::map<std::string, int> focus_;  // per frame: 1 editable, 2 media (`OnFocusedNodeChanged`)
   // Patch 0026's signal in this renderer: -1 never set (off in the engine), 0 off, 1 on, or kSignalUnknownVersion.
   static constexpr int kSignalUnknownVersion = -2;
   int native_form_signal_ = -1;

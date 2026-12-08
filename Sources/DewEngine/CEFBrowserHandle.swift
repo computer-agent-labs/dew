@@ -138,6 +138,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
     s.isSecure = core.isSecure && !showsCertificateWarning
     s.isEditableFocused = core.isEditableFocused
+    s.isMediaFocused = core.isMediaFocused
     s.isCapturingCamera = core.isCapturingCamera
     s.isCapturingMicrophone = core.isCapturingMicrophone
     s.isCapturingScreen = core.isCapturingScreen

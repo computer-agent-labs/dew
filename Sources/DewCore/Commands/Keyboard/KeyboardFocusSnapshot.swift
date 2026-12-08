@@ -49,9 +49,14 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
   /// The native text field is the right panel's Ask Dew box: Ask Dew's keys with ⌘ close the panel from it
   /// (`KeyEventPipeline` step 9c).
   public var isAskDewField: Bool
+  /// The responding page's focus is a video or audio element, or a player holding one (`BrowserState.isMediaFocused`):
+  /// the plain keys (no ⌘, ⌃ or ⌥) are its (`KeyEventPipeline` step 13b).
+  public var mediaFocused: Bool
 
-  public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false, isAskDewField: Bool = false) {
+  public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false, isAskDewField: Bool = false,
+              mediaFocused: Bool = false) {
     self.window = window; self.responder = responder; self.editableFocused = editableFocused; self.isAskDewField = isAskDewField
+    self.mediaFocused = mediaFocused
   }
 
   public var isWebContent: Bool { if case .webContent = responder { return true }; return false }

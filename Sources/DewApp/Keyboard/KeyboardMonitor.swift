@@ -51,7 +51,48 @@ final class KeyboardFocusResolver {
     let responder = responder(in: window, isMiniWindow: isMiniWindow, isBrowserWindow: kind == .main)
     return KeyboardFocusSnapshot(window: kind, responder: responder,
                                  editableFocused: responder == .findField || editableFocused(in: window, isMiniWindow: isMiniWindow),
-                                 isAskDewField: (window.firstResponder as? DewAgentFieldTextView)?.answersAskDewKeys == true)
+                                 isAskDewField: (window.firstResponder as? DewAgentFieldTextView)?.answersAskDewKeys == true,
+                                 mediaFocused: mediaFocused(in: window, responder: responder))
+  }
+
+  /// The page holding the first responder has a video, audio or a player holding one focused (`BrowserState.isMediaFocused`),
+  /// and the person's last click landed in that page (`lastClickedPage`): a player a page focuses by itself as it
+  /// loads (YouTube's) doesn't take the plain keys from someone walking their pages with ↓.
+  private func mediaFocused(in window: NSWindow, responder: KeyboardFocusSnapshot.Responder) -> Bool {
+    guard case .webContent = responder, let firstResponder = window.firstResponder, firstResponder !== window,
+          let browser = browserContaining(firstResponder), let clicked = lastClickedPage, clicked === browser,
+          pageKeysClicked(browser) != false else { return false }
+    return browser.state.isMediaFocused
+  }
+
+  /// The page's own record of that click (`TabLiveState.videoKeysClicked`, which a page switch clears); nil for a page
+  /// that's no tab (a Peek, an extension popup), where the click alone counts.
+  var pageKeysClicked: (any BrowserHandle) -> Bool? = { _ in nil }
+  /// The click moved to another page, or an Esc took it back (`new` nil): the shell keeps `TabLiveState.videoKeysClicked`.
+  var onClickedPageChanged: ((_ old: (any BrowserHandle)?, _ new: (any BrowserHandle)?) -> Void)?
+
+  /// The page the person's last click (any button) landed in; nil after a click anywhere else in Dew (the sidebar, the
+  /// top bar, another window) or an Esc that gave its video's keys back (`releaseMediaKeys`). Set before the click reaches
+  /// the page (`KeyboardMonitor`'s mouse-down monitor).
+  private(set) weak var lastClickedPage: (any BrowserHandle)?
+
+  /// A mouse-down in `window` (before it's delivered): which page, if any, it lands in.
+  func noteClick(_ event: NSEvent, in window: NSWindow?) {
+    let old = lastClickedPage
+    if let frame = window?.contentView?.superview, let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil)) {
+      lastClickedPage = browserContaining(hit)
+    } else {
+      lastClickedPage = nil
+    }
+    if old != nil || lastClickedPage != nil { onClickedPageChanged?(old, lastClickedPage) }
+  }
+
+  /// Esc to a page whose video has the plain keys: they're Dew's again until the next click in it. Not while the page
+  /// is in full screen, where Esc only takes it out of full screen and the video keeps them.
+  func releaseMediaKeys() {
+    guard let page = lastClickedPage, !page.state.isFullscreen else { return }
+    lastClickedPage = nil
+    onClickedPageChanged?(page, nil)
   }
 
   /// Editable focus of the browser holding the first responder; when no browser holds it, the focused tab's (window /
@@ -123,6 +164,7 @@ final class KeyboardMonitor {
     self.pipeline = pipeline
     self.resolver = resolver
     self.translator = translator
+    pipeline.releaseMediaKeys = { [weak resolver] in resolver?.releaseMediaKeys() }
   }
 
   /// A key typed right behind the pick in ⌥⌘N's bar (↩, then D at once): macOS addressed it to the bar, gone by the time
@@ -164,6 +206,16 @@ final class KeyboardMonitor {
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
       let box = EventBox(event)
       MainActor.assumeIsolated { self?.flagsChanged(box.event!) }
+      return event
+    }) { monitors.append(monitor) }
+    // Pointer action: none — notes which page a click lands in (a focused player there keeps the plain keys); the click
+    // goes on as it was
+    if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown], handler: { [weak self] event in
+      let box = EventBox(event)
+      MainActor.assumeIsolated {
+        guard let self, let event = box.event else { return }
+        self.resolver.noteClick(event, in: event.window)
+      }
       return event
     }) { monitors.append(monitor) }
 

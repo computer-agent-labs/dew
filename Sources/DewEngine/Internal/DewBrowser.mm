@@ -1390,6 +1390,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _devToolsPersistent;
   NSUInteger _devToolsDetachGen;
   std::set<std::string> _editableFrames;
+  /// Frames whose focus is a video, audio or a player holding one (`isMediaFocused`).
+  std::set<std::string> _mediaFocusFrames;
   // Nested cross-origin subframe ancestor arming (patch 0056): (childFrameId, requestId) -> remaining ancestor frameIds.
   struct DewPendingAncestorArm {
     std::set<std::string> waiting;
@@ -1504,7 +1506,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _lastNavigationIsPost;
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
-  BOOL _hasVideo, _hasPlayingVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
+  BOOL _hasVideo, _hasPlayingVideo, _isInPictureInPicture, _isSecure, _isEditableFocused, _isMediaFocused;
   NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
   NSTimeInterval _personInputAt;          // the last click or key into this page (`notePersonInput`)
   NSUInteger _scriptedFocusLeaseDocument;  // _documentGeneration + 1 once a focus without input leased (once a document)
@@ -1858,6 +1860,19 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 }
 - (BOOL)isEditableFocused {
   return _isEditableFocused;
+}
+- (BOOL)isMediaFocused {
+  return _isMediaFocused;
+}
+/// `isEditableFocused` / `isMediaFocused` from the frames that said so; told with `DewStateFieldFocus` when either changes.
+- (void)refreshFocusState {
+  BOOL editable = !_editableFrames.empty();
+  BOOL media = !_mediaFocusFrames.empty();
+  if (editable != _isEditableFocused || media != _isMediaFocused) {
+    _isEditableFocused = editable;
+    _isMediaFocused = media;
+    [self notify:DewStateFieldFocus];
+  }
 }
 - (BOOL)isVisible {
   return _active;
@@ -5972,6 +5987,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
+  _mediaFocusFrames.clear();
   _pendingAncestorArms.clear();
   [self clearFieldTokenBindings];
   [self failPasswordQueries];
@@ -5981,8 +5997,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
       [self notify:history];  // the new page committed: its place in the history
     }
   }
-  if (_isEditableFocused) {
+  if (_isEditableFocused || _isMediaFocused) {
     _isEditableFocused = NO;
+    _isMediaFocused = NO;
     [self notify:DewStateFieldFocus];
   }
 }
@@ -6255,6 +6272,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _mediaFocusFrames.clear();
   _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
@@ -6266,6 +6284,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
+  _isMediaFocused = NO;
   [self clearMediaSession];
   [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldMedia | DewStateFieldFocus |
                DewStateFieldCapture | [self resetMainContent]];
@@ -6396,6 +6415,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _mediaFocusFrames.clear();
   _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
@@ -6405,6 +6425,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
+  _isMediaFocused = NO;
   [self clearMediaSession];
   _capCamera = _capMic = _capScreen = NO;
   // No main content either (a later answer about the freed document is dropped: its generation is gone).
@@ -6817,19 +6838,21 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_FOCUS) {
     bool editable = args && args->GetSize() > 0 && args->GetBool(0);
+    bool media = args && args->GetSize() > 1 && args->GetBool(1);
     if (editable) {
       _editableFrames.insert(frameId);
     } else {
       _editableFrames.erase(frameId);
     }
-    BOOL now = !_editableFrames.empty();
+    if (media) {
+      _mediaFocusFrames.insert(frameId);
+    } else {
+      _mediaFocusFrames.erase(frameId);
+    }
     if (editable) {
       [self leaseExtensionsTyping:NO];
     }
-    if (now != _isEditableFocused) {
-      _isEditableFocused = now;
-      [self notify:DewStateFieldFocus];
-    }
+    [self refreshFocusState];
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
   } else if (name == DEW_MSG_NATIVE_FORM_SIGNAL) {
@@ -7170,6 +7193,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     [self retireFieldFrame:frameId isPasswords:YES];
     [self retireFieldFrame:frameId isPasswords:NO];
     bool changed = _editableFrames.erase(frameId) > 0;
+    changed = _mediaFocusFrames.erase(frameId) > 0 || changed;
     for (auto pit = _pendingAncestorArms.begin(); pit != _pendingAncestorArms.end();) {
       if (pit->first.first == frameId) {
         pit = _pendingAncestorArms.erase(pit);
@@ -7191,11 +7215,7 @@ static NSColor* ParseCSSColor(NSString* s) {
       [self recomputeMediaSession];
     }
     if (changed) {
-      BOOL now = !_editableFrames.empty();
-      if (now != _isEditableFocused) {
-        _isEditableFocused = now;
-        [self notify:DewStateFieldFocus];
-      }
+      [self refreshFocusState];
     }
   } else if (name == "dew.docpip") {
     _docPiP = YES;

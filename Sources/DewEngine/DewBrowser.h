@@ -243,6 +243,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL mediaSessionHasVideo;
 @property(nonatomic, readonly) BOOL isSecure;
 @property(nonatomic, readonly) BOOL isEditableFocused;
+/// The page's focus is a video or audio element, or a player holding one: the plain keys are its.
+@property(nonatomic, readonly) BOOL isMediaFocused;
 @property(nonatomic, readonly) BOOL isCapturingCamera;
 @property(nonatomic, readonly) BOOL isCapturingMicrophone;
 @property(nonatomic, readonly) BOOL isCapturingScreen;

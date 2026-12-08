@@ -196,6 +196,56 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
+  /// A video or a player the page focused gets every plain key, as a page's field does: Space, ↓ and ↑ (play / pause,
+  /// volume, as in Chrome and Safari), and a single key the person put a Dew command on (a player's J). Off it they're
+  /// Dew's (Lazy Search, the next and previous page, the person's J), and with the override key held so are these.
+  func testAFocusedVideoGetsThePlainKeys() {
+    let video = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), mediaFocused: true)
+    let pageSwitches = { self.context.log.filter { $0.hasPrefix("goToNextTab") || $0.hasPrefix("goToPreviousTab") }.count }
+    XCTAssertEqual(press(" ", [], video).down, .passThrough, "Space: play / pause")
+    XCTAssertNil(env.modals.modal, "no Lazy Search")
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow), snapshot: video), .passThrough, "↓: volume")
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.upArrow), snapshot: video), .passThrough, "↑: volume")
+    XCTAssertEqual(pageSwitches(), 0)
+
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow), snapshot: page), .consume, "off the video ↓ is the next page")
+    XCTAssertEqual(pageSwitches(), 1)
+    XCTAssertEqual(press("d", [], video).down, .passThrough, "D goes to the player too")
+    XCTAssertNotEqual(env.lastExecutedCommandID, .doneMainPage)
+
+    // ⇧ counts as plain (YouTube's < > speed): ⇧W, an incognito workspace on a page
+    // (`testShiftWControlWAndShiftCommandNMakeAnIncognitoWorkspace`), is the player's.
+    XCTAssertEqual(press("w", .shift, video).down, .passThrough, "⇧W: the player's")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createWorkspace(") }, "no incognito workspace")
+
+    // A plain J the person moved a Dew command to (off Next page, onto Done) is the player's while it has the keys
+    // (YouTube's back 10 s); Dew's again once they're given back.
+    env.shortcuts.clear(Shortcut("j"), for: .nextPage)
+    env.shortcuts.setShortcuts([Shortcut("j")], for: .doneMainPage)
+    XCTAssertEqual(press("j", [], video).down, .passThrough, "J: the player's")
+    XCTAssertNotEqual(env.lastExecutedCommandID, .doneMainPage)
+    XCTAssertEqual(press("j", [], page).down, .consume, "off the video J is the person's Dew command")
+    XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
+
+    env.keyboard.overrideMode = true
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.upArrow), snapshot: video), .consume, "override held: ↑ is Dew's")
+    XCTAssertEqual(pageSwitches(), 2)
+    env.keyboard.overrideMode = false
+
+    // Esc gives them back to Dew (the shell's `releaseMediaKeys`), and still reaches the page; only a plain Esc to a page
+    // whose video has them.
+    var released = 0
+    pipeline.releaseMediaKeys = { released += 1 }
+    let escape = { (flags: NSEvent.ModifierFlags, snapshot: KeyboardFocusSnapshot) in
+      self.pipeline.handleKeyDown(self.event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1b}", flags: flags), snapshot: snapshot)
+    }
+    XCTAssertEqual(escape([], video), .passThrough, "the page gets the Esc")
+    XCTAssertEqual(released, 1)
+    _ = escape([], page)
+    _ = escape(.shift, video)
+    XCTAssertEqual(released, 1, "not off the video, nor ⇧Esc")
+  }
+
   // MARK: ⇧⌘A, the Workspaces sheet
 
   /// ⇧⌘A opens the Workspaces sheet from the window (⌘A's own step doesn't take every ⌘ … A), and closes it again

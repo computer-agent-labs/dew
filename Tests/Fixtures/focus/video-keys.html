@@ -1,0 +1,79 @@
+<!doctype html>
+<html data-fixture="focus.video-keys">
+<head>
+<meta charset="utf-8">
+<title>Video keys</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>video{background:#000;display:block;margin:8px 0} #player{position:relative;width:320px;padding:6px;background:#222;outline:none} #playerbtn{position:absolute;left:16px;bottom:16px} #wrapper{outline:none} #xframe{display:block;width:360px;height:220px;border:1px solid #bbb} #plain{height:40px}</style>
+</head>
+<body>
+<h1>Video keys</h1>
+<p id="plain">Plain text: a click here leaves the page's focus on its body.</p>
+<!-- A video with the browser's own controls: focused by a click, Space plays / pauses it and ↑ ↓ change its volume. -->
+<video id="native" width="320" height="180" controls muted loop playsinline></video>
+<!-- A player like YouTube's: a focusable box holding the video, whose own key handler plays / pauses on Space and
+     changes the volume on ↑ ↓ while the box has the focus. -->
+<div id="player" tabindex="-1"><video id="inner" width="320" height="180" muted loop playsinline></video><button id="playerbtn">Captions</button></div>
+<!-- A box the page focuses on any click in it (Gatsby's wrapper, a skip link's <main tabindex="-1">), holding a small
+     muted video and a hidden <audio> (a chat's sounds): not a player. -->
+<div id="wrapper" tabindex="-1"><p id="wraptext">Text in a box the page focuses on a click, with a small muted video and a hidden sound beside it.</p>
+<video id="small" width="80" height="45" muted loop playsinline></video><audio id="sounds"></audio></div>
+<div id="log"></div>
+<script>
+(function () {
+  const native = document.getElementById('native');
+  const inner = document.getElementById('inner');
+  const player = document.getElementById('player');
+  native.src = inner.src = document.getElementById('small').src = '/media/test-vp9.webm';
+  // A big player like YouTube's: its menus and overlays come after the video, many more nodes than Dew looks through.
+  const overlays = document.createElement('div');
+  overlays.id = 'overlays';
+  overlays.style.display = 'none';
+  for (let i = 0; i < 3000; i++) overlays.appendChild(document.createElement('div')).appendChild(document.createElement('span'));
+  player.insertBefore(overlays, document.getElementById('playerbtn'));
+  // `?frame=1`: a player on another site, in a frame; the keys it gets come back as messages (`window.__frameKeys`).
+  window.__frameKeys = [];
+  if (F.params.get('frame') === '1') {
+    const frame = document.createElement('iframe');
+    frame.id = 'xframe';
+    frame.src = (F.config.altOrigin || location.origin) + '/focus/video-keys-frame.html';
+    document.body.appendChild(frame);
+    window.addEventListener('message', function (e) {
+      if (e.data && e.data.videoKeysFrame === 'ready') window.__frameReady = true;
+      if (e.data && e.data.videoKeysFrame === 'key') window.__frameKeys.push(e.data.key);
+    });
+  }
+  // Every key-down the page got, in order (`window.__keys`).
+  window.__keys = [];
+  document.addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true);
+  player.addEventListener('keydown', function (e) {
+    if (e.key === ' ') {
+      if (inner.paused) inner.play(); else inner.pause();
+    } else if (e.key === 'ArrowUp') {
+      inner.volume = Math.min(1, inner.volume + 0.25);
+    } else if (e.key === 'ArrowDown') {
+      inner.volume = Math.max(0, inner.volume - 0.25);
+    } else {
+      return;
+    }
+    e.preventDefault();
+  });
+  inner.volume = 0.5;
+  window.__state = function () {
+    const a = document.activeElement;
+    return {
+      active: a ? (a.id || a.tagName.toLowerCase()) : null,
+      nativePaused: native.paused, nativeVolume: native.volume,
+      innerPaused: inner.paused, innerVolume: inner.volume,
+      keys: window.__keys.join(','), scrollY: window.scrollY,
+    };
+  };
+  // `?autofocus=1`: the page focuses its player itself as it loads, as YouTube's watch page does.
+  if (F.params.get('autofocus') === '1') player.focus();
+  Promise.all([native.play(), inner.play()]).catch(function (e) { F.report('playError', F.errorString(e)); }).then(function () { F.ready(); });
+})();
+</script>
+</body>
+</html>

@@ -1544,6 +1544,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
         ?? GoogleBrowserSignInWindow.browser(containing: responder)
     }
+    // Which page the person last clicked in (a focused video there has the plain keys), kept on its tab for the top
+    // bar's "Currently on a video" and the card's look; a page switch clears it there (`TabRuntime`).
+    commands.resolver.pageKeysClicked = { [weak self] browser in
+      self?.services?.runtime.tab(for: browser)?.liveState.videoKeysClicked
+    }
+    commands.resolver.onClickedPageChanged = { [weak self] old, new in
+      guard let runtime = self?.services?.runtime else { return }
+      if let old, let tab = runtime.tab(for: old), tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = false }
+      if let new, let tab = runtime.tab(for: new), !tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = true }
+    }
     // DevTools docked beside a page, in that page's own view: no shortcuts while typing there, as in DevTools' window.
     commands.resolver.isDevTools = { [weak self] responder in
       self?.app(containing: responder)?.browserHandle(containing: responder)?.dockedDevToolsContains(responder) == true

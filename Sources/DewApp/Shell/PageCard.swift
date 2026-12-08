@@ -523,7 +523,8 @@ final class PageCard: NSView {
     let showsIndicator = app.showsTypingIndicator
     let shows = showsIndicator && Self.isFocusedPane(tab)
     i.shows = shows
-    i.fieldFocused = tab?.liveState.displaysEditableFocused == true
+    // A video holding the plain keys shows as a field being typed in does.
+    i.fieldFocused = tab.map { $0.liveState.displaysEditableFocused || $0.liveState.videoHasKeys } == true
     if shows {
       i.accent = app.palette.accent
       i.look = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
@@ -840,11 +841,12 @@ final class PageCard: NSView {
     band.cutBack(by: peekInset, cornerRadius: contentRadius, pane: bounds.size)
   }
 
-  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Classic with single keys off. The
-  /// setting is read first: with the indicator off, the edges observation doesn't track the page's editable focus, so a
+  /// The page has the keyboard in a text field, or a video it holds has the plain keys (PaneCard's `typing`): not in
+  /// Classic with single keys off. The setting is read first: with the indicator off, the edges observation doesn't track the page's editable focus, so a
   /// page moving focus in and out of its fields (TodoMVC, editors) fires nothing.
   private var isTyping: Bool {
-    guard app.showsTypingIndicator, let tab = liveTab, tab.liveState.displaysEditableFocused, let ws = tab.workspace else { return false }
+    guard app.showsTypingIndicator, let tab = liveTab, tab.liveState.displaysEditableFocused || tab.liveState.videoHasKeys,
+          let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
   }
 

@@ -69,6 +69,9 @@ public final class KeyEventPipeline {
   private var devToolsEscape: TimeInterval?
   /// The pages a firm leave put a hold on (`PageFocusScripts.leaveField`), until a click lands in one.
   private var heldPages: Set<UUID> = []
+  /// Set by the shell: Esc gave a video's plain keys back to Dew (`KeyboardFocusSnapshot.mediaFocused` goes false until
+  /// the next click in that page).
+  public var releaseMediaKeys: (@MainActor () -> Void)?
 
   /// Day formatter for the once-a-day "Shortcuts disabled" toast.
   public var today: () -> String = {
@@ -262,6 +265,10 @@ public final class KeyEventPipeline {
         context.selectedTabIDs = []
         return consumed(event)
       }
+      // A video holding the plain keys (step 13b) gives them back to Dew, as Modern's Esc leaves a page's field; the
+      // page still gets the Esc. Not in its full screen (the shell's own window takes the Esc before this: step 1),
+      // where Esc only ends the full screen (`releaseMediaKeys` checks a page in full screen in its pane too).
+      if flags.isEmpty, !event.isARepeat, snapshot.isWebContent, snapshot.mediaFocused { releaseMediaKeys?() }
       if flags.contains(.command) {
         if context.chrome.focusMode { env.run(.focusMode, keyboardShortcut: true) }
       } else if case .webContent(let area) = snapshot.responder,
@@ -400,6 +407,16 @@ public final class KeyEventPipeline {
     // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
     if let dispatch = reservedDispatch(event, keys: keys, snapshot: snapshot) {
       return dispatch
+    }
+
+    // 13b. A video, audio or a player the person put the page's focus on gets every plain key (none of ⌘, ⌃, ⌥; ⇧ is
+    // plain), as a page's field being typed in does: Space and ↑ ↓ play / pause and change the volume as in Chrome and
+    // Safari, and a player's own letters, digits and ⇧ keys (YouTube's J K L, F, M, < >) are its, a person's single-key
+    // shortcuts on them included. Dew's own still run with the override key held, and once the focus leaves the player
+    // (Esc, step 8, or a click elsewhere).
+    if snapshot.isWebContent, snapshot.mediaFocused, !keyboard.overrideMode,
+       flags.subtracting([.function, .shift]).isEmpty {
+      return .passThrough
     }
 
     // 14. Main dispatch.

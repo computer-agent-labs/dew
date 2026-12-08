@@ -171,6 +171,14 @@ public final class TabLiveState {
   public func setDisplayedEditableFocused(_ value: Bool) {
     if displaysEditableFocused != value { displaysEditableFocused = value }
   }
+  /// The page's focus is a video or audio element, or a player holding one (`BrowserState.isMediaFocused`).
+  public var isMediaFocused = false
+  /// The person's last click landed in this page, with no Esc to it since, and it stayed on screen: a focused video here
+  /// has the plain keys (`KeyEventPipeline` step 13b). Set by the shell's key monitor; cleared when the page hides.
+  public var videoKeysClicked = false
+  /// A video here has the plain keys: the top bar's focus slot shows "Currently on a video", the card's typing look
+  /// shows.
+  public var videoHasKeys: Bool { isMediaFocused && videoKeysClicked }
   public var isFullscreen = false
   public var zoomLevel: Double = 0
   public var pageWidthFitFactor: Double?

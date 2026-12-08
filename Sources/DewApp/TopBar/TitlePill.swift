@@ -86,7 +86,7 @@ final class TitlePill: NSView {
   private let incognitoTag = IncognitoTag()
   /// `PageProfileTag`, on a page on its own profile (never a private one: those take no page profile).
   private let profileTag = PageProfileTag()
-  /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently focused").
+  /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently on a video" / "Currently focused").
   private let focusHost = ClickThroughView()
   private lazy var translatorPopover = AppExtras.topBar?.translatorPopover(app: app)
   /// The page the translator's popover is attached for (nil: detached).
@@ -274,8 +274,9 @@ final class TitlePill: NSView {
     /// The page's own `canGoBack` (its change moves the pill on a spring).
     var pageCanGoBack = false
     var canForward = false
-    /// The focus indicator's symbol ("text.cursor" while typing, else the pane's), nil without one: a script moving the
-    /// focus between fields, or on and off one in a pill with no indicator, lays nothing out.
+    /// The focus indicator's symbol ("text.cursor" while typing, "play.rectangle" while a video has the plain keys,
+    /// else the pane's), nil without one: a script moving the focus between fields, or on and off one in a pill with no
+    /// indicator, lays nothing out.
     var focusSymbol: String?
     var showsSummary = false
     var isPrivate = false
@@ -738,8 +739,11 @@ final class TitlePill: NSView {
     // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
     if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side {
       let typing = app.showsTypingIndicator && live.displaysEditableFocused
-      if app.splitScreenShowsSideTab || typing {
-        s.focusSymbol = typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
+      // A video the person clicked has the plain keys (`TabLiveState.videoHasKeys`): "Currently on a video".
+      let video = !typing && app.showsTypingIndicator && live.videoHasKeys
+      if app.splitScreenShowsSideTab || typing || video {
+        s.focusSymbol = typing ? "text.cursor" : video ? "play.rectangle"
+          : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
       }
     }
     s.isPrivate = app.runtime.isPrivate(tab)
@@ -935,7 +939,7 @@ final class TitlePill: NSView {
     let live = tab.liveState
     var focus = false
     if let ws = tab.workspace, ws.liveState.focusedOn != .app, ws.liveState.focusedOn != .secondary {
-      focus = app.splitScreenShowsSideTab || (app.showsTypingIndicator && live.displaysEditableFocused)
+      focus = app.splitScreenShowsSideTab || (app.showsTypingIndicator && (live.displaysEditableFocused || live.videoHasKeys))
     }
     let isPrivate = app.runtime.isPrivate(tab)
     let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
@@ -1212,7 +1216,10 @@ final class TitlePill: NSView {
       },
       ToolTip(on: focusHost, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
-        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.displaysEditableFocused ? "Currently typing" : "Currently focused")]
+        let live = tab.liveState
+        let typing = self.app.showsTypingIndicator && live.displaysEditableFocused
+        let video = self.app.showsTypingIndicator && live.videoHasKeys
+        return [DewToolTip(typing ? "Currently typing" : video ? "Currently on a video" : "Currently focused")]
       },
       // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
       // (crossing one on the way to a button flashed it).

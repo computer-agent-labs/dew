@@ -2001,6 +2001,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
 
+      // MARK: A clicked video or player keeps Space, ↑ and ↓ (UIVideoKeysTests.swift)
+      addVideoKeysTests(s)
+
       // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
       addDragRegionTests(s)
 

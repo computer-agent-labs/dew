@@ -530,6 +530,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.hasVideo = false
     state.isInPictureInPicture = false
     state.isEditableFocused = false
+    state.isMediaFocused = false
     state.mediaSession = nil
     state.mainContentLoadedAt = nil
     state.navigationPendingSince = nil
@@ -931,6 +932,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func simulateEditableFocus(_ focused: Bool) {
     state.isEditableFocused = focused
+    notify(.focus)
+  }
+
+  /// A video, audio or a player holding one takes the page's focus (or leaves it).
+  public func simulateMediaFocus(_ focused: Bool) {
+    state.isMediaFocused = focused
     notify(.focus)
   }
 

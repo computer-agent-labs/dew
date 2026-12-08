@@ -240,6 +240,9 @@ public struct BrowserState: Equatable, Sendable {
   /// An editable element (input/textarea/contenteditable) in the page has keyboard focus.
   /// Drives the shortcut pipeline (single-key shortcuts are suppressed while typing).
   public var isEditableFocused: Bool = false
+  /// The page's focus is a video or audio element, or a player holding one (YouTube's): the plain keys are its (Space
+  /// and ↑ ↓ play / pause and change the volume). Told with `.focus`.
+  public var isMediaFocused: Bool = false
   /// Media capture in use (also exempts the tab from suspension).
   public var isCapturingCamera: Bool = false
   public var isCapturingMicrophone: Bool = false
@@ -272,7 +275,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let zoom = Fields(rawValue: 1 << 8)
     public static let crash = Fields(rawValue: 1 << 9)
     public static let media = Fields(rawValue: 1 << 10)     // hasVideo / hasProtectedVideo / isInPictureInPicture / isPlayingVideo
-    public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
+    public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused / isMediaFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
     public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince

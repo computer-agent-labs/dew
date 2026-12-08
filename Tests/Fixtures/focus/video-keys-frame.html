@@ -1,0 +1,24 @@
+<!doctype html>
+<html data-fixture="focus.video-keys-frame">
+<head>
+<meta charset="utf-8">
+<title>Video keys frame</title>
+<style>body{margin:0;background:#111} #player{width:340px;height:200px;outline:none} video{display:block;width:340px;height:200px;background:#000}</style>
+</head>
+<body>
+<!-- A player on another site (video-keys.html?frame=1 frames it): a focusable box holding its video, with its own key
+     handler; each key it gets goes to the page that frames it. -->
+<div id="player" tabindex="-1"><video id="inner" muted loop playsinline src="/media/test-vp9.webm"></video></div>
+<script>
+(function () {
+  const inner = document.getElementById('inner');
+  document.addEventListener('keydown', function (e) {
+    parent.postMessage({videoKeysFrame: 'key', key: e.key}, '*');
+    if (e.key === ' ') { if (inner.paused) inner.play(); else inner.pause(); e.preventDefault(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+  }, true);
+  inner.play().catch(function () {}).then(function () { parent.postMessage({videoKeysFrame: 'ready'}, '*'); });
+})();
+</script>
+</body>
+</html>

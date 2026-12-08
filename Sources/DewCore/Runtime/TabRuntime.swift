@@ -1471,7 +1471,11 @@ public final class TabRuntime {
       // Hidden now: an agent's page in the hub goes back to its one size once out of its window.
       if !visible, visibleTabIDs.contains(id) {
         leftAt[id] = now
-        if let tab = findTab(id) { syncDetachedSize(of: tab, handle) }
+        if let tab = findTab(id) {
+          syncDetachedSize(of: tab, handle)
+          // Off screen, a video's plain keys go back to Dew: shown again, it takes them only after a click.
+          if tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = false }
+        }
       }
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
@@ -3558,6 +3562,7 @@ public final class TabRuntime {
         live.isEditableFocused = state.isEditableFocused
         updateDisplayedEditableFocus(for: tab, focused: state.isEditableFocused)
       }
+      if live.isMediaFocused != state.isMediaFocused { live.isMediaFocused = state.isMediaFocused }
     }
     if live.isSecure != state.isSecure { live.isSecure = state.isSecure }
     // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
@@ -4311,6 +4316,8 @@ public final class TabRuntime {
       editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
       tab.liveState.setDisplayedEditableFocused(false)
       if tab.liveState.isEditableFocused { tab.liveState.isEditableFocused = false }
+      if tab.liveState.isMediaFocused { tab.liveState.isMediaFocused = false }
+      if tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = false }
       setMediaSession(nil, of: tab)
       tab.liveState.mediaDismissed = false
       tab.liveState.mediaPausedAt = nil
