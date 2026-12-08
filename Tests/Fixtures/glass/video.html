@@ -1,0 +1,35 @@
+<!doctype html>
+<html data-fixture="glass.video">
+<head>
+<meta charset="utf-8">
+<title>Video page</title>
+<!-- Page corners (UIMiniWindowCornerTests): a playing H.264 video fills the page to its edges, corners included, in
+     the fixtures' one flat colour (magenta-h264.mp4, a dark box moving in its middle so it keeps drawing frames). A
+     decoded video can be drawn in a layer of its own outside the page's other content; a capture tells it from the
+     frame around the page at the corners. #plain is a link in the middle, for a Peek. -->
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ff00ff; font: 15px system-ui; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; background: #ff00ff; }
+  #plain { position: fixed; left: 50%; top: 30%; transform: translateX(-50%); color: #fff; font-size: 20px; }
+</style>
+</head>
+<body>
+<video id="video" src="/glass/magenta-h264.mp4" muted loop autoplay playsinline></video>
+<a id="plain" href="/glass/solid.html">A link</a>
+<script>
+  const video = document.getElementById('video');
+  let done = false;
+  function ready(playing) {
+    if (done) return;
+    done = true;
+    F.report('playing', playing);
+    F.ready();
+  }
+  video.addEventListener('playing', () => ready(true));
+  video.play().catch(() => {});
+  setTimeout(() => ready(!video.paused), 5000);
+</script>
+</body>
+</html>

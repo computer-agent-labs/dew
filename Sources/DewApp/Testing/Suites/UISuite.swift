@@ -2126,6 +2126,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: opens on the display in use, ⌥⌘N's bar's (UIMiniWindowDisplayTests.swift)
       addMiniWindowDisplayTests(s)
 
+      // MARK: Mini-window: the page keeps its rounded corners (UIMiniWindowCornerTests.swift)
+      addMiniWindowCornerTests(s)
+
       // MARK: Air Traffic: "always open in" rules for links from other apps (UIAirTrafficTests.swift)
       addAirTrafficTests(s)
       addMiniWindowPolishTests(s)
