@@ -20,7 +20,7 @@ fixtures are synthetic.
 | flush | `BrowserEngine.flushCookies(profile:)` | CefCookieManager::FlushStore |
 | where stores are | `WebKitCookieStores`, `SigmaOSStoreLocator`, `SigmaOSCookieImportPlan` | |
 | SigmaOS import | `SigmaOSCookieImportPlan` + `SigmaOSCookieImporter` (`Import/SigmaOSCookieImport.swift`), `SigmaOSImportFlow` | counts only |
-| cloud session | `SyncDump.Cookie` ↔ `CookieRecord` (`SyncDumpBuilder.cookieDumps`, `SyncDumpReader`), then `ChromiumCookieRules.prepare` and `importCookies` (`SyncSessionReplacer.mergeCookies`) | partitioned cookies arrive unpartitioned (Limitations) |
+| live sync | `LiveCookies`: `CookieRecord` ↔ one record per profile and site (`LiveCookieValue`), then `ChromiumCookieRules.prepare` and `importCookies` (`LiveCookies.apply`) | persistent cookies only; never a partitioned one (Limitations) |
 
 Readers describe the source faithfully; target-specific changes happen only in `ChromiumCookieRules`,
 which returns a `CookieConversionReport` (counts) explaining every cookie that doesn't arrive.
@@ -220,9 +220,8 @@ count is taken off the main thread just before the sheet or the offer shows, nev
 ## Limitations
 
 - Chromium side via CEF: creation / last-access time become the import time, partition keys
-  can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned, which
-  is how one reaches a cloud session: without its key, so it loads as an ordinary cookie on the other Mac. That is the
-  one place a cookie is widened.
+  can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned, so
+  live sync never sends one: without its key it would load as an ordinary cookie on the other Mac.
 - WebKit → Chromium SameSite: WebKit sent unspecified-SameSite cookies cross-site; Chromium treats them as Lax. Embedded
   cross-site logins that relied on such cookies (or on non-Secure `SameSite=None` ones) need a new sign-in there.
 - Cookies Chromium refuses (values with `;`, public-suffix domains, broken prefixes) are counted, not converted.
