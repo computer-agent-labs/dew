@@ -53,6 +53,8 @@ public final class KeyEventPipeline {
   /// on Dvorak – QWERTY ⌘).
   private var holdingQuitKeyCode: UInt16?
   private let quitTimer = DelayedAction()
+  /// Returns once the ⌘Q hold timer's action has run or been dropped (tests).
+  func quitTimerSettled() async { await quitTimer.settled() }
   private let longPressTimer = DelayedAction()
   /// A key was pressed while the modifiers now held were down (⌥⌫): they made a shortcut, not a tap, so their release
   /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.

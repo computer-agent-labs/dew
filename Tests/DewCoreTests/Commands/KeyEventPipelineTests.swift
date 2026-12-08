@@ -855,7 +855,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   func testCommandQTapThenWaitDismisses() async throws {
     _ = press("q", .command, page)
-    try await Task.sleep(nanoseconds: 150_000_000)
+    await pipeline.quitTimerSettled()
     XCTAssertNil(env.modals.modal)
     XCTAssertEqual(terminated, 0)
   }

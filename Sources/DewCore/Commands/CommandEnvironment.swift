@@ -28,6 +28,9 @@ public final class DelayedAction {
   }
 
   public var isScheduled: Bool { task != nil && !(task?.isCancelled ?? true) }
+
+  /// Returns once the scheduled action has run or been dropped (tests: no wall-clock wait for it).
+  func settled() async { await task?.value }
 }
 
 /// Root of the command system: owns settings, shortcut mappings, the modal state and keyboard modes, and runs commands
