@@ -46,19 +46,40 @@ public struct ShellGeometry: Equatable, Sendable {
     /// The sidebar is on the window's right edge (`SidebarPlacement.right`): everything about it mirrored, the split
     /// screen's side card between the main card and it.
     public var sidebarOnRight: Bool
+    /// The sidebar is a strip across the window's top (`SidebarPlacement.top`): docked, it takes the window's top and
+    /// everything under it moves down; floating, a panel over the page's top. The column rects are still laid out, unused.
+    public var stripAtTop: Bool
+    /// The strip across the window's bottom (`SidebarPlacement.bottom`), the top's mirror: docked, it takes the window's
+    /// bottom and the cards end above it; floating, a panel over the page's bottom. The title row stays at the top.
+    public var stripAtBottom: Bool
+    /// With the strip docked: the workspaces and favorites in a rail down the window's left (the workspace column,
+    /// Classic sidebar on); off, they're at the strip's start.
+    public var stripRail: Bool
 
     public init(windowSize: CGSize, sidebarWidth: CGFloat, sidebarDocked: Bool, sidebarVisible: Bool, topBarDocked: Bool = true,
                 topBarVisible: Bool = true, rightPanelWidth: CGFloat = 0, rightPanelOverlay: Bool = false, edgeToEdge: Bool = false,
                 topBarShift: CGFloat = 0, windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius,
-                sidebarOnRight: Bool = false) {
+                sidebarOnRight: Bool = false, stripAtTop: Bool = false, stripAtBottom: Bool = false, stripRail: Bool = false) {
       self.windowSize = windowSize; self.sidebarWidth = sidebarWidth; self.sidebarDocked = sidebarDocked
       self.sidebarVisible = sidebarVisible; self.topBarDocked = topBarDocked; self.topBarVisible = topBarVisible
       self.rightPanelWidth = rightPanelWidth; self.rightPanelOverlay = rightPanelOverlay; self.edgeToEdge = edgeToEdge
       self.topBarShift = topBarShift; self.windowCornerRadius = windowCornerRadius; self.sidebarOnRight = sidebarOnRight
+      self.stripAtTop = stripAtTop; self.stripAtBottom = stripAtBottom; self.stripRail = stripRail
     }
   }
 
   public static let topBarHeight: CGFloat = Metrics.topBarHeight
+  /// The slim toolbar band for a strip placement (top or bottom): 30 pt row, 3 pt above and below.
+  public static let stripToolbarBand: CGFloat = 36
+  /// The gap between a strip and the cards: the column placements' margin so every side keeps one gutter in every
+  /// state (2026-12-07).
+  public static let stripCardGap: CGFloat = margin
+  /// The title row with a strip (top or bottom): the margin plus the 36 pt slim band.
+  public static let stripTopBarHeight: CGFloat = stripToolbarBand + stripCardGap
+  /// The sidebar's strip across the top or bottom: its pills 30 pt, 7 pt above and below.
+  public static let stripHeight: CGFloat = 44
+  /// The rail down the left beside a docked top strip: the workspace tiles' column (44 pt) and its margins.
+  public static let railWidth: CGFloat = 60
   public static let margin: CGFloat = 8
   public static let handleColumn: CGFloat = 8
   /// macOS 26+ window corner radius (the app reads the real one, `WindowCorners`).
@@ -141,9 +162,32 @@ public struct ShellGeometry: Equatable, Sendable {
   /// Where the cards end on the right: the window's width, or the left edge of a docked right sidebar's column plus the
   /// margin it keeps inside it (`SideCardHost` slides the side card out under it there).
   public var cardsMaxX: CGFloat
+  /// The strip at the top or bottom (`Input.stripAtTop`, `stripAtBottom`): where it is when shown, docked or the
+  /// floating panel (laid out while hidden too: it waits past the window's edge); nil with a column.
+  public var strip: CGRect?
+  /// The strip is the bottom one (`Input.stripAtBottom`): it hides below the window and its drawers open upward.
+  public var stripAtBottom: Bool { input.stripAtBottom && !input.stripAtTop }
+  /// Where the cards start under the title row's top (the column margin `m`): `TopBar.rowTop`.
+  public var topBarCardGap: CGFloat
+  public var dockedStrip: CGRect
+  public var floatingStrip: CGRect
+  /// The strip is on screen.
+  public var stripShown: Bool
+  /// The rail down the left under a docked strip (the workspace tiles, then the applets); laid out while hidden too
+  /// (it waits past the window's left edge); nil without one.
+  public var rail: CGRect?
   /// The left segment (stoplights, sidebar toggle, clean-up, Command Line, Lazy Search) shows: with the top bar, and over a visible
   /// docked sidebar while the top bar is hidden (it heads the sidebar column). The floating sidebar's panel has its own.
   public var showsTopBarLeftSegment: Bool
+  /// A strip at the top is on screen (docked or revealed) and has the window's stoplights.
+  public var topBarStoplightsInStrip: Bool
+  /// With a strip the title row's left segment is the stoplights alone: the sidebar's buttons are in the strip.
+  public var topBarLeftLightsOnly: Bool
+  /// A strip on screen, docked or revealed from its edge, has the title row's right-hand buttons too (focus mode,
+  /// downloads, the side page's and the person's own, `ButtonLayout.Place.topBar`), so the slim row keeps the page's title
+  /// pill alone; in focus mode the strip brought in from its edge still has focus mode's button to leave it by. Hidden,
+  /// the title row has them: they never go with the strip.
+  public var stripHoldsTopBarButtons: Bool
   /// The URL row (back/forward, title pill, focus mode, Dew Agent, downloads, split screen) shows: only with the top bar.
   public var showsTopBarMainSegment: Bool
   /// The shown top bar floats over the page (revealed from auto-hide / focus mode): the cards' toolbar bands cover the
@@ -182,21 +226,45 @@ public struct ShellGeometry: Equatable, Sendable {
     let m: CGFloat = input.edgeToEdge ? 0 : Self.margin
     margin = m
     cornerRadius = input.edgeToEdge ? 0 : Self.cardCornerRadius(windowCornerRadius: input.windowCornerRadius)
-    let barH = Self.topBarHeight
-    let contentTop: CGFloat = input.topBarDocked ? barH + input.topBarShift : m
-    let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
-    topBar = CGRect(x: 0, y: input.topBarShift, width: w, height: barH)
-    let dockedSidebarShown = input.sidebarDocked && input.sidebarVisible
-    let onRight = input.sidebarOnRight
-    // On the right the strip's left segment is the stoplights alone, on the main card's band; the sidebar's own buttons
-    // head its column at the strip's other end (`topBarSidebarSegmentWidth`).
+    // A docked strip at the top takes the window's top: the top bar and everything under it start below it. One at the
+    // bottom takes the window's bottom: the cards end above it, and the title row stays at the top.
+    let atTop = input.stripAtTop
+    let atBottom = input.stripAtBottom && !atTop
+    let stripMode = atTop || atBottom
+    // Top and bottom strips keep the column placements' margin (`m`) on every side in every state: bar shown, bar
+    // hidden, Side page open or closed, in and out of full screen (2026-12-07). The slim title row keeps its 36 pt band.
+    let cardGap = m
+    let topGap = m
+    let barH = stripMode ? Self.stripToolbarBand + m : Self.topBarHeight
+    topBarCardGap = topGap
+    let stripDockedShown = atTop && input.sidebarDocked && input.sidebarVisible
+    let stripInset: CGFloat = stripDockedShown ? Self.stripHeight : 0
+    // The floating strip, revealed from the top edge, comes with the top bar right under it, never over it (one reveal at
+    // the top, not two): the bar and the cards' bands move down past the panel while it's out; the page
+    // doesn't move, so they cover its top as a revealed floating bar does.
+    let stripFloatingShown = atTop && !input.sidebarDocked && input.sidebarVisible
+    let stripOverlay: CGFloat = stripFloatingShown ? Self.floatingSidebarInset + Self.stripHeight : 0
+    let barShift = input.topBarShift + stripInset
+    let contentTop: CGFloat = input.topBarDocked ? barH + barShift : topGap + stripInset
+    let holeTop: CGFloat = input.topBarDocked ? contentTop + stripOverlay
+      : (input.topBarVisible ? barH + barShift + stripOverlay : topGap + stripInset)
+    topBar = CGRect(x: 0, y: barShift + stripOverlay, width: w, height: barH)
+    // A column down the window (left or right), docked and shown; never with a strip.
+    let dockedSidebarShown = !stripMode && input.sidebarDocked && input.sidebarVisible
+    let onRight = input.sidebarOnRight && !stripMode
+    // On the right the left segment holds the stoplights alone; the toggle and Ask Dew head the right column (2026-12-07).
     topBarLeftSegmentWidth = dockedSidebarShown && !onRight ? input.sidebarWidth : nil
     topBarSidebarSegmentWidth = dockedSidebarShown && onRight ? input.sidebarWidth : nil
     let topBarShown = input.topBarDocked || input.topBarVisible
     showsTopBarMainSegment = topBarShown
-    showsTopBarLeftSegment = topBarShown || (dockedSidebarShown && !onRight)
+    // With a strip the sidebar's buttons are in it, so the title row's left segment is the stoplights alone: at the
+    // bottom always, at the top only while the strip is off screen (a bar shown without it); a shown top strip has them.
+    showsTopBarLeftSegment = atTop ? topBarShown && !input.sidebarVisible : topBarShown || (dockedSidebarShown && !onRight)
+    topBarStoplightsInStrip = atTop && input.sidebarVisible
+    topBarLeftLightsOnly = stripMode
+    stripHoldsTopBarButtons = stripMode && input.sidebarVisible
     showsTopBarSidebarSegment = onRight && dockedSidebarShown
-    topBarOverlaysPage = !input.topBarDocked && input.topBarVisible
+    topBarOverlaysPage = (!input.topBarDocked && input.topBarVisible) || (topBarShown && stripFloatingShown)
 
     // A docked top bar takes everything under it down with it below a full-screen menu bar, at the same size: the bottom
     // runs past the window's edge until the menu bar goes, rather than the pages resizing each time it shows. A floating
@@ -213,19 +281,48 @@ public struct ShellGeometry: Equatable, Sendable {
     floatingSidebarPanel = CGRect(x: panelX, y: topBar.minY + inset, width: Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) - inset,
                                   height: max(0, windowBottom - topBar.minY - 2 * inset))
     floatingSidebarColumn = CGRect(x: panelX, y: sidebarTop, width: sidebarW, height: max(0, floatingSidebarPanel.maxY - sidebarTop))
-    sidebarPanel = input.sidebarDocked ? nil : floatingSidebarPanel
+    sidebarPanel = input.sidebarDocked || stripMode ? nil : floatingSidebarPanel
     sidebar = input.sidebarDocked ? dockedSidebarColumn : floatingSidebarColumn
+
+    // The strip: docked across the window's top (below a full-screen menu bar's shift), or floating as a panel over the
+    // page's top, 4 pt in; at the bottom, the same against the window's bottom edge (a full-screen menu bar doesn't move
+    // it). The rail beside a docked one when the workspace column is on.
+    if atBottom {
+      dockedStrip = CGRect(x: 0, y: h - Self.stripHeight, width: w, height: Self.stripHeight)
+      floatingStrip = CGRect(x: inset, y: h - inset - Self.stripHeight, width: max(0, w - 2 * inset), height: Self.stripHeight)
+    } else {
+      let stripTop = input.topBarShift
+      dockedStrip = CGRect(x: 0, y: stripTop, width: w, height: Self.stripHeight)
+      floatingStrip = CGRect(x: inset, y: stripTop + inset, width: max(0, w - 2 * inset), height: Self.stripHeight)
+    }
+    strip = stripMode ? (input.sidebarDocked ? dockedStrip : floatingStrip) : nil
+    stripShown = stripMode && input.sidebarVisible
+    let stripBottomDockedShown = atBottom && input.sidebarDocked && input.sidebarVisible
+    // Laid out whenever the workspace column is on (it slides out with a docked strip, `SidebarStrip`); it moves
+    // the cards only while the strip is docked and shown. At the bottom it runs from under the title row to the strip.
+    if stripMode && input.stripRail {
+      let railTop = atBottom ? topBar.maxY : dockedStrip.maxY
+      let railBottom = atBottom ? dockedStrip.minY : windowBottom
+      rail = CGRect(x: 0, y: railTop, width: Self.railWidth, height: max(0, railBottom - railTop))
+    } else {
+      rail = nil
+    }
 
     // Only a docked sidebar moves the page cards; the floating one's panel lies over them. `right` is where the window's
     // right edge is for the cards: the window's, or the docked right sidebar's left edge (its column keeps the gap to
     // the card inside it, as the left one does).
-    let holeLeft: CGFloat = dockedSidebarShown && !onRight ? sidebarW : m
+    let railShown = (stripDockedShown || stripBottomDockedShown) && input.stripRail
+    let holeLeft: CGFloat = dockedSidebarShown && !onRight ? sidebarW : railShown ? Self.railWidth : m
     let right: CGFloat = dockedSidebarShown && onRight ? w - sidebarW + m : w
     cardsMaxX = right
-    let bottom = windowBottom - m
+    // Above a docked bottom strip, the strip's gap; else the margin.
+    let bottom = stripBottomDockedShown ? dockedStrip.minY - cardGap : windowBottom - m
 
     // The cards start at the top margin under a shown top bar; the band fills the strip's height below that margin.
-    let cardTop: CGFloat = topBarShown ? topBar.minY + m : holeTop
+    // Under a revealed floating strip, never below the page's own top: the bar brought down under it over a docked page
+    // reaches up to it (the page's view is laid out from the card, and starting under it moved the page). Elsewhere as
+    // ever (a full-screen menu bar's shift moves a revealed floating bar's card with it).
+    let cardTop: CGFloat = topBarShown ? (stripFloatingShown ? min(topBar.minY + topGap, contentTop) : topBar.minY + topGap) : holeTop
     toolbarBand = holeTop - cardTop
 
     // Never past the main card's left edge (plus the handle's gutter): the side card can't cover the docked sidebar, even
@@ -253,9 +350,8 @@ public struct ShellGeometry: Equatable, Sendable {
     let midY = mainHole.midY
     handle = CGRect(x: handleX, y: midY - 20, width: 4, height: 40)
 
-    // The docked column's resize edge: 8 pt across its inner edge on the left (as it always was); on the right, inside
-    // the column's own gap to the card, so it covers none of the page (its scrollbar), and clear of the split screen's
-    // handle where that waits in the same gap with the panel closed (its band, 6 pt above and below, stays the handle's).
+    // The docked column's resize edge: 8 pt across its inner edge on the left; on the right, inside the column's own
+    // gap to the card, so it covers none of the page (its scrollbar). The right placement has no Side Page handle.
     if dockedSidebarShown {
       let top = topBar.maxY
       let edge = onRight
@@ -263,7 +359,7 @@ public struct ShellGeometry: Equatable, Sendable {
         : CGRect(x: dockedSidebarColumn.maxX - 4, y: top, width: 8, height: max(0, h - top))
       sidebarResizeEdge = edge
       let band = handle.insetBy(dx: 0, dy: -6)
-      sidebarResizeGap = edge.intersects(handle) ? band.minY...band.maxY : nil
+      sidebarResizeGap = !onRight && edge.intersects(handle) ? band.minY...band.maxY : nil
     } else {
       sidebarResizeEdge = nil
       sidebarResizeGap = nil
@@ -326,14 +422,15 @@ public extension ShellGeometry {
 
 extension ShellGeometry.Input {
   /// The main window's input from the layout state (`RootView`): sidebar shown when `showLeftPanel` or held open by a
-  /// drag / popover; top bar docked unless floating (focus mode / "Always show top bar" off), shown per
+  /// drag / popover; top bar docked unless floating (focus mode / "Always show top bar" off, or a hidden strip at the
+  /// top: `LayoutState.topBarFloating`), shown per
   /// `currentShowTopBar`.
   /// - Parameters:
   ///   - sidebarWidth: live resize width, if a resize drag is in progress (else `savedLeftPanelWidth`).
   ///   - hasNotch: the screen has a notch (menu-bar shift amount).
   @MainActor
   public init(layout: LayoutState, windowSize: CGSize, sidebarWidth: CGFloat? = nil, rightPanelWidth: CGFloat = 0,
-              rightPanelOverlay: Bool = false, edgeToEdge: Bool = false, hasNotch: Bool = false) {
+              rightPanelOverlay: Bool = false, edgeToEdge: Bool = false, hasNotch: Bool = false, stripRail: Bool = true) {
     self.init(windowSize: windowSize,
               sidebarWidth: sidebarWidth ?? layout.savedLeftPanelWidth,
               sidebarDocked: !layout.leftPanelFloatingEnabled,
@@ -345,7 +442,10 @@ extension ShellGeometry.Input {
               edgeToEdge: edgeToEdge,
               topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch),
               windowCornerRadius: layout.windowCornerRadius,
-              sidebarOnRight: layout.sidebarOnRight)
+              sidebarOnRight: layout.sidebarOnRight,
+              stripAtTop: layout.sidebarPlacement == .top,
+              stripAtBottom: layout.sidebarPlacement == .bottom,
+              stripRail: stripRail)
   }
 }
 

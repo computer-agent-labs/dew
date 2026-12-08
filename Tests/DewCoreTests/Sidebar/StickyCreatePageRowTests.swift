@@ -95,33 +95,33 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertFalse(kinds(rows()).contains("lockDrop"), "nor without a drag once a page is locked")
   }
 
-  /// A page shown in the Pinned section, on the area or among the pinned pages, takes the area's place: the area
-  /// leaves its room past a
-  /// page's row, so the hairline doesn't move. With no pinned page there's no slot, and the area is where it lands.
-  func testAPageShownInThePinnedSectionTakesThePinDropAreasPlace() {
+  /// With a pinned page there's no "Drop here to lock" in a drag (2026-12-06): a page shown in the Pinned section stands
+  /// among the pinned rows, and no area or room comes and goes to move the hairline. With nothing pinned the area shows,
+  /// and with no pinned page to place a slot by it's where the page lands.
+  func testWithAPinnedPageAPageShownInThePinnedSectionStandsAmongThemAndNoAreaShows() {
     let l = tab("l", pinned: true); let a = tab("a"); tab("b")
     let drag = TabDragSession(draggingTab: a)
     drag.enterPinnedSection(in: ws)
     var shown = rows(drag: drag)
-    XCTAssertEqual(kinds(shown), ["header.main", "tab", "tab", "lockRoom", "actions", "create.main", "tab", "header.side", "empty.side"])
-    XCTAssertEqual(shown[2].tab, a, "the page at the Locked section's end, in the area's place")
+    XCTAssertEqual(kinds(shown), ["header.main", "tab", "tab", "actions", "create.main", "tab", "header.side", "empty.side"])
+    XCTAssertEqual(shown[2].tab, a, "the page at the Pinned section's end")
     XCTAssertEqual(drag.hoveredTarget, .pinnedSection)
 
     // Among the pinned pages, the same.
     XCTAssertTrue(drag.updateVertical(over: l, fractionY: 0.2))
     shown = rows(drag: drag)
-    XCTAssertEqual(kinds(shown).prefix(5), ["header.main", "tab", "tab", "lockRoom", "actions"])
+    XCTAssertEqual(kinds(shown).prefix(4), ["header.main", "tab", "tab", "actions"])
     XCTAssertEqual(shown[1].tab, a)
 
-    // Under the hairline again: the area is back.
+    // Under the hairline again: still no area.
     drag.enterCreatePage(section: .main, in: ws)
-    XCTAssertEqual(kinds(rows(drag: drag)).prefix(5), ["header.main", "tab", "lockDrop", "actions", "create.main"])
+    XCTAssertEqual(kinds(rows(drag: drag)).prefix(4), ["header.main", "tab", "actions", "create.main"])
 
     l.pinned = false
     let alone = TabDragSession(draggingTab: a)
     alone.enterPinnedSection(in: ws)
-    XCTAssertNil(alone.draggedPosition, "no locked page to place a slot by")
-    XCTAssertTrue(kinds(rows(drag: alone)).contains("lockDrop"), "the area stays the target")
+    XCTAssertNil(alone.draggedPosition, "no pinned page to place a slot by")
+    XCTAssertTrue(kinds(rows(drag: alone)).contains("lockDrop"), "nothing pinned: the area shows and is the target")
   }
 
   /// A workspace without pages has only the button: an empty workspace doesn't need the line.

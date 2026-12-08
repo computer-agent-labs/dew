@@ -77,7 +77,9 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   public var contentHeight: CGFloat { 2 * top + CGFloat(allRows) * pitch }
 
   /// How many tiles fit across `width`, `gap` apart at least.
-  public static func across(width: CGFloat) -> Int { max(3, Int((width - 2 * edge + gap) / (cell + gap))) }
+  public static func across(width: CGFloat, minimum: Int = 3) -> Int {
+    max(minimum, Int((width - 2 * edge + gap) / (cell + gap)))
+  }
 
   /// - Parameters:
   ///   - workspaces: the regular workspaces, in the row's order.
@@ -91,7 +93,7 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
       cells = workspaces.enumerated().map { Cell(id: $1, column: 0, row: $0) }
       return
     }
-    let across = max(3, across)
+    let across = max(1, across)
     func rowsNeeded(_ count: Int, per: Int) -> Int { max(1, Int((Double(count) / Double(per)).rounded(.up))) }
     if workspaces.count <= across {
       columns = across

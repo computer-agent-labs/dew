@@ -1047,7 +1047,7 @@ enum GeneralPreferences {
                                    thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
                                    editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
-    // Every window's, this Mac's only (`SidebarPlacement`): Theme's cards for the two sides.
+    // Every window's, this Mac's only (`SidebarPlacement`): Theme's cards for the four places.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
     let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
@@ -1069,9 +1069,20 @@ enum GeneralPreferences {
           Settings.Row(title: "Animations", subtitle: Self.animationsLine,
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
                                             set: { ctx.setBoolPreference(.enableAnimations, $0) })),
+        ] + (ctx.sidebarPlacement.topBarHidesWithSidebar ? [] : [
+          // Not with the sidebar at the top, where the top bar goes with the sidebar (`SidebarPlacement.topBarHidesWithSidebar`).
           Settings.Row(title: "Always show the top bar", subtitle: "When off, hover the top of the window to show it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
                                             set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0) })),
+        ]) + (ctx.sidebarPlacement.isHorizontal ? [
+          // The strip's own hide (the column's is its button in the title row; the strip has none): off, it waits past the
+          // window's edge and comes in from it, as the hidden sidebar does (`setLeftPanel`, floating).
+          Settings.Row(title: "Always show the tab bar",
+                       subtitle: "When off, hover the \(ctx.sidebarPlacement == .bottom ? "bottom" : "top") of the window to show it.",
+                       control: .toggle(id: nil, disabled: false, disabledValue: false,
+                                        get: { ctx.chrome.leftPanelShowing && !ctx.chrome.leftPanelFloating },
+                                        set: { ctx.setLeftPanel(showing: $0, floating: !$0) })),
+        ] : []) + [
           Settings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
                                             set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),

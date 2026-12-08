@@ -30,7 +30,7 @@ final class MainWindow: StaysClosedWindow {
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
   /// turn them back on in the middle of a page drag).
-  enum CursorRectsHold: Hashable { case motion, drag, strip }
+  enum CursorRectsHold: Hashable { case motion, drag, strip, stripDrag }
 
   /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
   /// with the last.

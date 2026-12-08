@@ -61,6 +61,11 @@ final class DragPreviewPanel: DragPreviewPanelBase {
   /// Drops the preview (and the drag session it references) once hidden.
   override func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
 
+  /// Whether the active tab/group preview is currently presenting its exterior mini-window shape (2026-12-07).
+  var showsMiniWindowPreview: Bool {
+    host.subviews.compactMap { $0 as? TabDragPreview }.first?.showsMiniWindowPreview == true
+  }
+
   /// The step arm's scale (`DEW_GULP_SWIFTUI=1`): the preview's layer (`gulpScaler`) scaled about the cursor point at
   /// once, as the Core Animation arm's shrink is (`FolderGulpPath.pivotTranslation`); whole again at 1.
   override func stepScaleChanged() {
@@ -199,6 +204,9 @@ final class TabDragPreview: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// Whether this preview is currently presenting its exterior mini-window shape.
+  var showsMiniWindowPreview: Bool { shown.isOutside && (miniGroup.layer?.opacity ?? 0) > 0.5 }
 
   private func shadow(_ layer: CALayer, appearance: NSAppearance, opacity: CGFloat) {
     layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
@@ -379,9 +387,10 @@ private final class RowGroup: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// `DragCountBadge` in AppKit: a 20 pt accent circle with the number in 14 pt background colour.
+/// `DragCountBadge` in AppKit: a 20 pt accent circle with the number in 14 pt background colour. (The strip's carried
+/// pill shows it too: `StripCarriedCount`.)
 @MainActor
-private final class DragCountBadge: NSView {
+final class DragCountBadge: NSView {
   private let label = Label(labelWithString: "")
 
   init() {

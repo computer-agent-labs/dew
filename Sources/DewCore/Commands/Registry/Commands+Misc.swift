@@ -326,8 +326,9 @@ extension Commands {
         CommandRow(title: "Change ad blocker", icon: .symbol("shield.checkerboard"), category: .settingsPrivacy, keywords: "set default adblock ublock", priority: .low)
       }) { inv in inv.modals.present(.chooseDefaultAdBlocker(source: .commandLine), keyboardShortcut: inv.keyboardShortcut) },
 
+      // Not with the sidebar at the top, where the top bar goes with the sidebar (`SidebarPlacement.topBarHidesWithSidebar`).
       CommandDefinition(.autoHideTopbar, row: { env in
-        CommandRow(title: "Always show top bar", subtitle: env.context.boolPreference(.enableAutoHideTopbar) ? "Off" : "On",
+        env.context.sidebarPlacement.topBarHidesWithSidebar ? nil : CommandRow(title: "Always show top bar", subtitle: env.context.boolPreference(.enableAutoHideTopbar) ? "Off" : "On",
                    icon: .symbol("menubar.arrow.up.rectangle"), category: .settingsPrivacy,
                    keywords: "settings preferences topbar top bar hide remove auto hide", priority: .low)
       }) { inv in inv.context.setBoolPreference(.enableAutoHideTopbar, !inv.context.boolPreference(.enableAutoHideTopbar)) },

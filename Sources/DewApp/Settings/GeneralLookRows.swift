@@ -268,17 +268,20 @@ final class AppIconPickerRow: NSView, ListRow {
   }
 }
 
-/// Appearance's Sidebar position: Theme's cards for the two sides, in Theme's first two columns. Each card's picture is
-/// the top of the whole Dew window in the theme picked (`SettingsLookPicture` with `sidebar`), the sidebar on that side,
-/// following the theme as it changes; its name with the check when it's the side, and its line. A click sets
-/// `sidebarPlacement` (every window, this Mac's only). The cards are `preferences.sidebarPosition.<side>`, selected when
-/// picked; the pick made elsewhere (`dew settings sidebar-position`, the command bar) shows while it's open.
+/// Appearance's Sidebar position: Theme's cards for the four places (Left, Right, and the strip at the Top or Bottom),
+/// wider, so the four span Theme's and App icon's five with their gap (2026-12-08). Each card's picture is the whole Dew
+/// window in the theme picked (`SettingsLookPicture` with `sidebar`), the sidebar there, following the theme as it
+/// changes; its name with the check when it's the side, and its line. A click sets `sidebarPlacement` (every window, this
+/// Mac's only). The cards are `preferences.sidebarPosition.<side>`, selected when picked; the pick made elsewhere
+/// (`dew settings sidebar-position`, the command bar) shows while it's open.
 @MainActor
 final class SidebarPlacementPickerRow: NSView, ListRow {
   private let app: AppState
   private let context: any CommandContext
   private let text = SettingsRowText(title: "Sidebar position", subtitle: nil)
   private var tiles: [(side: SidebarPlacement, tile: SettingsChoiceTile, picture: SettingsLookPicture)] = []
+  /// The pictures' width the cards were made at (a picture draws at its own width: a new width makes new cards).
+  private var pictureWidth: CGFloat = 0
   /// The palette, the theme the pictures show and the side picked, while in a window.
   private var observation: StateObservation?
 
@@ -294,9 +297,35 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
+    // Made for Appearance's usual card (671 pt); a row laid out wider or narrower makes them again (`layout`).
+    makeTiles(pictureWidth: Self.pictureWidth(rowWidth: 671))
+  }
+
+  /// Where Theme's five cards end, from the row's left inset, in a row `rowWidth` wide.
+  static func span(rowWidth: CGFloat) -> CGFloat {
+    let count = CGFloat(ThemePickerRow.looks.count)
+    return count * ThemePickerRow.tileWidth + (count - 1) * ThemePickerRow.gap(width: rowWidth, count: ThemePickerRow.looks.count)
+  }
+
+  /// A card's width in a row `rowWidth` wide: the four with Theme's gap end where Theme's five do.
+  static func tileWidth(rowWidth: CGFloat) -> CGFloat {
+    let gap = ThemePickerRow.gap(width: rowWidth, count: ThemePickerRow.looks.count)
+    let sides = CGFloat(SidebarPlacement.allCases.count)
+    return max(ThemePickerRow.tileWidth, ((span(rowWidth: rowWidth) - (sides - 1) * gap) / sides).rounded(.down))
+  }
+
+  static func pictureWidth(rowWidth: CGFloat) -> CGFloat { tileWidth(rowWidth: rowWidth) - 2 * ThemePickerRow.tilePadding }
+
+  /// The setup's thumbnails' shape (130 × 69), as Theme's.
+  static func pictureHeight(_ pictureWidth: CGFloat) -> CGFloat { pictureWidth * 69 / 130 }
+
+  private func makeTiles(pictureWidth width: CGFloat) {
+    for entry in tiles { entry.tile.removeFromSuperview() }
+    tiles = []
+    pictureWidth = width
     for side in SidebarPlacement.allCases {
-      let picture = SettingsLookPicture(app: app, look: context.colorScheme, width: ThemePickerRow.pictureWidth, sidebar: side)
-      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight, title: side.title,
+      let picture = SettingsLookPicture(app: app, look: context.colorScheme, width: width, sidebar: side)
+      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: Self.pictureHeight(width), title: side.title,
                                     detail: Self.detail(side)) { [weak self] in self?.pick(side) }
       tile.setAccessibilityLabel("Sidebar on the \(side.title.lowercased())")
       tile.setAccessibilityIdentifier("preferences.sidebarPosition.\(side.rawValue)")
@@ -304,6 +333,7 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
       addSubview(tile)
       tiles.append((side, tile, picture))
     }
+    if window != nil { apply() }
   }
 
   @available(*, unavailable)
@@ -311,11 +341,13 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
 
   override var isFlipped: Bool { true }
 
-  /// Each card's line.
+  /// Each card's line: the names chosen for the four layouts (2026-12-04; Right's and Bottom's renamed 2026-12-08).
   static func detail(_ side: SidebarPlacement) -> String {
     switch side {
-    case .left: return "Default"
-    case .right: return "Mirrored"
+    case .left: return "New gen"
+    case .right: return "The streamer"
+    case .top: return "Old school"
+    case .bottom: return "But, why?"
     }
   }
 
@@ -325,19 +357,26 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
   }
 
   func height(width: CGFloat) -> CGFloat {
-    let tileHeight = tiles.first?.tile.height ?? 0
+    // The cards as tall as they'll be at this width (their pictures' height changes with it).
+    let made = tiles.first?.tile.height ?? 0
+    let tileHeight = made - Self.pictureHeight(pictureWidth) + Self.pictureHeight(Self.pictureWidth(rowWidth: width))
     return max(40, 10 + text.height(width: width - 28) + 12 + tileHeight + 10)
   }
 
   override func layout() {
     super.layout()
+    let wanted = Self.pictureWidth(rowWidth: bounds.width)
+    if bounds.width > 0, wanted != pictureWidth { makeTiles(pictureWidth: wanted) }
     let th = text.height(width: bounds.width - 28)
     text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
     let y = 10 + th + 12
-    // Theme's columns, so the two cards stand under its first two.
-    let gap = ThemePickerRow.gap(width: bounds.width, count: ThemePickerRow.looks.count)
+    // Theme's gap (and the part point the whole-point cards leave), the cards wider: the last ends under Theme's and App
+    // icon's last (2026-12-08).
+    let tileWidth = Self.tileWidth(rowWidth: bounds.width)
+    let count = CGFloat(tiles.count)
+    let gap = count > 1 ? (Self.span(rowWidth: bounds.width) - count * tileWidth) / (count - 1) : 0
     for (k, entry) in tiles.enumerated() {
-      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (ThemePickerRow.tileWidth + gap), y: y, width: ThemePickerRow.tileWidth,
+      entry.tile.frame = CGRect(x: (14 + CGFloat(k) * (tileWidth + gap)).rounded(), y: y, width: tileWidth,
                                 height: entry.tile.height)
     }
   }

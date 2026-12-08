@@ -180,11 +180,21 @@ final class CardShadow: NSView {
         // A card smaller than two corners (a Lazy Search with one or two rows: 107 pt for the 128 the slices need) had no
         // shadow at all: its whole shadow drawn at its own size, on the first piece.
         layers.forEach { $0.isHidden = true }
-        if let whole = Self.whole(style, size: card.rect.size, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark,
+        // Drawn for the card no longer than both corners need along a side longer than that (the strip at the top: the
+        // window's width, 44 pt tall), the layer stretching its middle row or column, which is the same all along: drawn
+        // at the window's width it took a 3 s main-thread stall on the first show (a plane the width squared, blurred on
+        // the CPU).
+        let corners = (2 * (max(card.cornerRadius, 1.53 * card.coverRadius) + style.reach) + 2).rounded(.up)
+        let drawn = CGSize(width: min(card.rect.width, corners), height: min(card.rect.height, corners))
+        if let whole = Self.whole(style, size: drawn, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark,
                                   scale: scale), let piece = layers.first {
           piece.isHidden = false
           piece.contents = whole.image
           piece.contentsScale = scale
+          let px = CGFloat(whole.image.width), py = CGFloat(whole.image.height)
+          let stretchX = card.rect.width > drawn.width, stretchY = card.rect.height > drawn.height
+          piece.contentsCenter = CGRect(x: stretchX ? (px / 2).rounded(.down) / px : 0, y: stretchY ? (py / 2).rounded(.down) / py : 0,
+                                        width: stretchX ? 1 / px : 1, height: stretchY ? 1 / py : 1)
           LayerMotion.set(piece, frame: card.rect.insetBy(dx: -whole.reach, dy: -whole.reach), animation: animation, gated: gated)
         }
         continue
@@ -192,6 +202,8 @@ final class CardShadow: NSView {
       let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
       for (index, piece) in layers.enumerated() {
         piece.isHidden = false
+        // A short card's stretch (above) undone.
+        if piece.contentsCenter != CGRect(x: 0, y: 0, width: 1, height: 1) { piece.contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1) }
         piece.contents = slice.pieces[index]
         piece.contentsScale = scale
         LayerMotion.set(piece, frame: frames[index], animation: animation, gated: gated)

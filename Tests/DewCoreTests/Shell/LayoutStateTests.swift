@@ -261,6 +261,41 @@ final class LayoutStateTests: ShellTestCase {
     XCTAssertTrue(layout.currentShowTopBar)
   }
 
+  /// With the sidebar at the top the bar goes with it, whatever "Always show top bar"
+  /// says: docked, both stay; hidden, both go; a reveal that brought the bar doesn't keep it past the next hide; back on
+  /// the left, the setting rules again.
+  func testTopStripTakesTheTopBarWithIt() {
+    for autoHide in [false, true] {
+      let layout = makeLayout(autoHideTopBar: autoHide)
+      layout.sidebarPlacement = .top
+      layout.leftPanelFloatingEnabled = false
+      layout.showLeftPanel = true
+      XCTAssertFalse(layout.topBarFloating, "docked, auto-hide \(autoHide)")
+      XCTAssertTrue(layout.currentShowTopBar, "docked, auto-hide \(autoHide)")
+
+      layout.toggleLeftPanel(focusMode: false)
+      XCTAssertTrue(layout.leftPanelFloatingEnabled)
+      XCTAssertTrue(layout.topBarFloating, "hidden, auto-hide \(autoHide)")
+      XCTAssertFalse(layout.currentShowTopBar, "hidden, auto-hide \(autoHide)")
+
+      // The top edge's reveal brings both; the toggle docks them; hiding again takes the bar too.
+      layout.showLeftPanel = true
+      layout.showTopBar = true
+      layout.toggleLeftPanel(focusMode: false)
+      XCTAssertTrue(layout.currentShowTopBar, "docked from a reveal, auto-hide \(autoHide)")
+      layout.toggleLeftPanel(focusMode: false)
+      XCTAssertFalse(layout.currentShowTopBar, "hidden after a reveal, auto-hide \(autoHide)")
+
+      // Moved to the left from docked after a reveal: the setting rules, not the reveal's hold.
+      layout.showLeftPanel = true
+      layout.showTopBar = true
+      layout.toggleLeftPanel(focusMode: false)
+      layout.sidebarPlacement = .left
+      XCTAssertEqual(layout.topBarFloating, autoHide, "left, auto-hide \(autoHide)")
+      XCTAssertEqual(layout.currentShowTopBar, !autoHide, "left, auto-hide \(autoHide)")
+    }
+  }
+
   func testShiftTopBarAmount() {
     let layout = makeLayout()
     XCTAssertEqual(layout.shiftTopBarAmount(hasNotch: true), 0)

@@ -175,30 +175,25 @@ extension UISuites {
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the lock drop area")
 
-      // With a pinned page, the page shows at the Pinned section's end and takes the area's place: one drop area, and
-      // the hairline stays put.
+      // With a pinned page there's no "Drop here to lock" (2026-12-06): no row comes in to move the list. The pinned page's
+      // own row takes the page: by its lower edge the slot shows right under it, and let go there, r is pinned there.
       let m = try await ctx.workspace(d, "One target lock slot", tree: [("p", []), ("q", []), ("r", [])])
       if let p = adapter.tab(m["p"]), !p.pinned { app.actions.togglePin(p, notify: false) }
       try await ctx.waitUntil("p locked, first in the list", timeout: 3) {
         ctx.tab(d, m["p"])?.isPinned == true && ctx.order(d, m.ws).first == m["p"]
       }
-      // The list shows it: "Drop here to lock" (there until a page is pinned) gone and the rows under
-      // it moved up into its room, so r is picked up where its row is drawn.
-      try await ctx.waitUntil("the list shows p locked: the lock drop area gone", timeout: 3) {
-        row("lockDrop") == nil && list.rows.first?.tab?.id.uuidString == m["p"]
-      }
+      try await ctx.waitUntil("the list shows p locked", timeout: 3) { list.rows.first?.tab?.id.uuidString == m["p"] }
       await E2EInput.settle(0.3)
       before = d.e2eWorkspaces()
       g = try await pickUp(m["r"])
-      let hairline = try ctx.unwrap(row("actions"), "the hairline").y
-      ctx.expect(row("lockDrop") != nil, "the area shows while the page is under the hairline")
-      over = try await hover(g, over: { row("lockDrop") }, "the lock drop area")
-      ctx.expectEqual(over.target, "lockedSection", "the area is the target")
-      ctx.expectEqual(over.slot.flatMap(\.anchorTabID), m["p"], "the page shows right under the locked page")
-      ctx.expect(row("lockDrop") == nil && row("lockRoom") != nil, "the page took the area's place",
+      ctx.expect(row("lockDrop") == nil && row("lockRoom") == nil, "no lock drop area with a page pinned",
                  list.rows.map(\.debugID).joined(separator: " "))
-      ctx.expectEqual(row("actions")?.y, hairline, "the hairline didn't move")
-      ctx.capture(w, "lock-slot-replaces-area")
+      @MainActor func pLowerEdge() -> NSPoint? {
+        rowIndex(m["p"]).flatMap { list.rowRectInWindow($0) }.map { NSPoint(x: $0.midX, y: $0.minY + $0.height * 0.15) }
+      }
+      over = try await hover(g, over: pLowerEdge, "p's lower edge")
+      ctx.expectEqual(over.slot.flatMap(\.anchorTabID), m["p"], "the page shows right under the locked page")
+      ctx.capture(w, "lock-slot-under-pinned")
       try await release(g)
       try await ctx.waitUntil("r is locked, right under p", timeout: 3) {
         ctx.tab(d, m["r"])?.isPinned == true && Array(ctx.order(d, m.ws).prefix(2)) == [m["p"], m["r"]]

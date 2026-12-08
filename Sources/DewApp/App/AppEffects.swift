@@ -634,7 +634,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func setSplitScreen(open: Bool) {
-    if open { app.rightPanel.sideViewType = .sideWebView }
+    if open {
+      if app.rightPanel.showHover { app.rightPanel.showHover = false }
+      app.rightPanel.sideViewType = .sideWebView
+    }
     app.rightPanel.showing = open
     if open { app.fitAgentPageAtOpen() }
     app.refreshDisplayedTabs()
@@ -650,8 +653,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return RightPanelShown(showing: app.rightPanel.isShowingOrOpening, view: app.rightPanel.sideViewType)
   }
 
+  var isRightPanelHoverPreview: Bool { app.rightPanel.showHover }
+
   func restoreRightPanel(_ shown: RightPanelShown) {
-    guard rightPanelShown != shown else { return }
+    guard rightPanelShown != shown || app.rightPanel.showHover else { return }
+    if app.rightPanel.showHover { app.rightPanel.showHover = false }
     if shown.showing {
       app.rightPanel.sideViewType = shown.view
       app.rightPanel.showing = true
@@ -672,6 +678,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // The window went to this page: a Peek over another page here closes on the refresh (`closePeekIfWindowMovedOn`).
     app.pageActivatedSinceRefresh = tab.id
     app.refreshDisplayedTabs(nextTurn: true)
+  }
+
+  func willSwitchWorkspace(from: Workspace?, to: Workspace) {
+    // End any active strip-origin drag and its provisional hover before `followPair` reads or opens the destination
+    // workspace's right panel, preserving any pre-existing `beforePair` snapshot on `to` (2026-12-07).
+    app.dragController.strip?.cancelDragForWorkspaceSwitch(beforeFollowPair: true)
   }
 
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {

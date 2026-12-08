@@ -134,10 +134,15 @@ public protocol ActionEffects: AnyObject {
   /// What the window's right panel shows now: whether it's out, and its view (the split screen, Dew Agent, Downloads…).
   /// `nil` without a window. A Side New Page keeps it as it takes the panel, to put it back if it leaves unused.
   var rightPanelShown: RightPanelShown? { get }
+  /// True while the right panel is open only as a drag-to-split hover preview (`RightPanelState.showHover`), used so
+  /// Undo of an actual Side delivery records that the panel was closed before the drag while non-Side drops stay as before.
+  var isRightPanelHoverPreview: Bool { get }
   /// Puts the right panel back as `shown` says (`rightPanelShown`).
   func restoreRightPanel(_ shown: RightPanelShown)
   /// The tab became the active page of its pane in the current workspace.
   func didActivate(_ tab: BrowserTab)
+  /// The window is about to switch workspaces (before the destination workspace applies its pair/panel state).
+  func willSwitchWorkspace(from: Workspace?, to: Workspace)
   /// The current workspace changed.
   func didSwitchWorkspace(from: Workspace?, to: Workspace)
   /// The person is going into the Agents hub after a while away (`AgentHub.wantsNewChat`), just before the switch: its New
@@ -181,8 +186,10 @@ public extension ActionEffects {
   var isSplitScreenOpen: Bool { false }
   func showSideHome() {}
   var rightPanelShown: RightPanelShown? { nil }
+  var isRightPanelHoverPreview: Bool { false }
   func restoreRightPanel(_ shown: RightPanelShown) {}
   func didActivate(_ tab: BrowserTab) {}
+  func willSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func hubEnteredAfterAway(_ hub: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
@@ -212,8 +219,10 @@ final class UndoMutedEffects: ActionEffects {
   var isSplitScreenOpen: Bool { base.isSplitScreenOpen }
   func showSideHome() { base.showSideHome() }
   var rightPanelShown: RightPanelShown? { base.rightPanelShown }
+  var isRightPanelHoverPreview: Bool { base.isRightPanelHoverPreview }
   func restoreRightPanel(_ shown: RightPanelShown) { base.restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { base.didActivate(tab) }
+  func willSwitchWorkspace(from: Workspace?, to: Workspace) { base.willSwitchWorkspace(from: from, to: to) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
   func hubEnteredAfterAway(_ hub: Workspace) { base.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
@@ -286,7 +295,12 @@ public final class RecordingEffects: ActionEffects {
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
   public func setSplitScreen(open: Bool) {
     splitScreenOpen = open
-    if open { panel = RightPanelShown(showing: true, view: .sideWebView) } else { panel?.showing = false }
+    if open {
+      isRightPanelHoverPreview = false
+      panel = RightPanelShown(showing: true, view: .sideWebView)
+    } else {
+      panel?.showing = false
+    }
   }
   public var isSplitScreenOpen: Bool { splitScreenOpen == true }
   /// How many times the side panel's home was shown (no side page).
@@ -294,6 +308,7 @@ public final class RecordingEffects: ActionEffects {
   public func showSideHome() { sideHomeShown += 1 }
   /// The right panel as the app would have it: set by the test, moved by `setSplitScreen` and `restoreRightPanel`.
   public var panel: RightPanelShown?
+  public var isRightPanelHoverPreview = false
   public var rightPanelShown: RightPanelShown? { panel }
   public func restoreRightPanel(_ shown: RightPanelShown) {
     panel = shown

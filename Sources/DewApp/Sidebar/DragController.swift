@@ -17,13 +17,27 @@ final class DragController {
   unowned let app: AppState
   weak var window: NSWindow?
   weak var tabList: TabListController?
+  weak var strip: SidebarStrip? {
+    didSet {
+      let mounted = strip != nil
+      if app.sidebar.stripMounted != mounted { app.sidebar.stripMounted = mounted }
+    }
+  }
+  /// Monotonic clock for drag age thresholds (`CACurrentMediaTime` in production; tests may inject a controlled clock).
+  var clock: @MainActor () -> CFTimeInterval = { CACurrentMediaTime() }
   private var monitor: Any?
   var reusablePanel: DragPreviewPanel?
   var panel: DragPreviewPanel?
   private var lastMouseUpNumber: Int?
   /// The closed folder or divider this drop goes into: the preview goes into its icon (`beginDropIn`).
   private var gulpTarget: UUID?
+  /// The preview on its way into a closed folder's icon (`finish`), for `endLandingFlight`.
+  private weak var flying: DragPreviewPanel?
   private var cursorPushed = false
+  /// True while `handleMouseUp` or `commitAt` is committing a drop (prevents workspace/layout observers from finishing re-entrantly).
+  private(set) var isCommitting = false
+  /// True while this shared drag was handed off from a strip-origin gesture (2026-12-07).
+  private var isStripOriginDrag = false
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "drag")
   /// Per-event processing durations (ms) for perf reports.
   private(set) var eventDurations: [Double] = []
@@ -35,26 +49,33 @@ final class DragController {
 
   // MARK: Start
 
-  func beginTabDrag(_ tab: BrowserTab) {
+  func beginTabDrag(_ tab: BrowserTab, adoptingHoverSplit: Bool = false, existingSession: TabDragSession? = nil,
+                    startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true, fromStrip: Bool = false) {
     guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
     // A thread's chat stays first in its folder, in Agents: it isn't picked up.
     if tab.dewPage == .agentThread, tab.workspace?.isAgents == true { return }
+    isStripOriginDrag = fromStrip
     notePickUp(inList: tabList?.rowIndex(ofTab: tab.id) != nil)
-    let session = attachTabDrag(tab)
+    let session = attachTabDrag(tab, existingSession: existingSession, startedAt: startedAt)
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end), and for a side page picked out
     // of its pair (dropped on Side it stays a side page, loose). Not for a page of another
     // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
     // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens.)
-    if (!tab.displayInSideView || tab.attachedToID != nil) && !app.rightPanel.showing && tab.workspace === app.currentWorkspace
+    if adoptingHoverSplit {
+      session.openedSplitScreenForDrag = true
+    } else if (!tab.displayInSideView || tab.attachedToID != nil) && !app.rightPanel.showing && tab.workspace === app.currentWorkspace
       && tab.workspace?.isAgents != true {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
       session.openedSplitScreenForDrag = true
     }
+    if app.sidebar.addressDragTabID == tab.id {
+      strip?.row.drag.beginExternal(tab: tab, favorite: false, session: session, startedAt: tabDragStart, app: app)
+    }
     showPanel(for: .tab(session), in: window)
     installMonitor()
-    if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
+    if trackCurrentEvent, let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
   /// A page picked up by its title in the top bar (`PageAddressHandleNSView`): the same drag as from
@@ -85,34 +106,43 @@ final class DragController {
 
   /// A folder picked up by its row: its pages (if any) move together, the folder with them, in this list only
   /// (no workspace tile, split screen, favorites or mini-windows).
-  func beginFolderDrag(_ folder: PageFolder) {
+  func beginFolderDrag(_ folder: PageFolder, existingSession: TabDragSession? = nil,
+                       startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true, fromStrip: Bool = false) {
     // A thread's folder in Agents isn't moved by hand: the sections follow the threads.
     guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true else { return }
+    isStripOriginDrag = fromStrip
     // One without pages too: the drag carries the folder itself (`TabDragSession.draggingTab` nil).
-    let session = TabDragSession(draggingFolder: folder)
+    let session = existingSession ?? TabDragSession(draggingFolder: folder)
+    if existingSession != nil { session.leaveTargets() }
     beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol,
-                                             open: !folder.isCollapsed))
+                                             open: !folder.isCollapsed),
+                   startedAt: startedAt, trackCurrentEvent: trackCurrentEvent)
   }
 
   /// A divider picked up by its row (one with pages): the same, its pages moving with it.
-  func beginDividerDrag(_ divider: PageDivider) {
+  func beginDividerDrag(_ divider: PageDivider, existingSession: TabDragSession? = nil,
+                        startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true, fromStrip: Bool = false) {
     guard !app.sidebar.isDragging, divider.folder?.workspace === app.currentWorkspace,
-          let session = TabDragSession(draggingDivider: divider) else { return }
+          let session = existingSession ?? TabDragSession(draggingDivider: divider) else { return }
+    isStripOriginDrag = fromStrip
+    if existingSession != nil { session.leaveTargets() }
     let title = divider.name.isEmpty ? "Divider" : divider.name
-    beginGroupDrag(session, preview: .folder(session, title: title, icon: divider.icon, fallback: PageDivider.defaultSymbol, open: false))
+    beginGroupDrag(session, preview: .folder(session, title: title, icon: divider.icon, fallback: PageDivider.defaultSymbol, open: false),
+                   startedAt: startedAt, trackCurrentEvent: trackCurrentEvent)
   }
 
-  private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject) {
+  private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject,
+                              startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true) {
     guard let window else { return }
     notePickUp(inList: tabList?.rowIndex(ofDragged: session) != nil)
-    tabDragStart = CACurrentMediaTime()
+    tabDragStart = startedAt ?? clock()
     splitDropAreaRetrackScheduled = false
     session.draggingTab?.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     app.layout.isDraggingSidebarItem = true
     showPanel(for: preview, in: window)
     installMonitor()
-    if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
+    if trackCurrentEvent, let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
   func beginWorkspaceDrag(_ workspace: Workspace) {
@@ -130,6 +160,7 @@ final class DragController {
     guard !app.sidebar.isDragging, let window, let session = FavoriteDragSession(draggingFavorite: tab) else { return }
     app.sidebar.favoriteDrag = session
     app.layout.isDraggingSidebarItem = true
+    strip?.row.drag.beginExternal(tab: tab, favorite: true, startedAt: clock(), app: app)
     showPanel(for: .favorite(tab), in: window)
     installMonitor()
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
@@ -161,10 +192,9 @@ final class DragController {
     guard isDragging else { return false }
     switch event.type {
     case .leftMouseDragged:
-      // Not consumed: the view that started the drag keeps receiving its events and ends normally (so the row's button
-      // never stays pressed); it can't fire its action, as starting the drag let go of its press.
-      handleDragged(event)
-      return false
+      // The view that started the drag still gets its events. On a strip return the controller has already tracked
+      // this move in the strip, so skip delivering it a second time (2026-12-07).
+      return handleDragged(event)
     case .leftMouseUp:
       guard lastMouseUpNumber != event.eventNumber else { return true }
       lastMouseUpNumber = event.eventNumber
@@ -193,30 +223,39 @@ final class DragController {
     return w.convertPoint(toScreen: event.locationInWindow)
   }
 
-  func handleDragged(_ event: NSEvent) {
+  @discardableResult
+  func handleDragged(_ event: NSEvent) -> Bool {
     let start = recordTimings ? CACurrentMediaTime() : 0
     let state = signposter.beginInterval("dragEvent")
     defer {
       signposter.endInterval("dragEvent", state)
       if recordTimings { eventDurations.append((CACurrentMediaTime() - start) * 1000) }
     }
-    guard let window, let point = topLeftPoint(event) else { return }
+    guard let window, let point = topLeftPoint(event) else { return false }
     panel?.follow(screenPoint(event))
     let size = window.contentView?.bounds.size ?? .zero
     let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
     lastDragPoint = (point, outside)
-    track(at: point, outside: outside)
+    let reclaimed = event.type == .leftMouseDragged && isStripOriginDrag
+      && strip?.row.drag.reclaimAndTrack(atWindowTopLeft: point, outside: outside, app: app) == true
+    if !reclaimed { track(at: point, outside: outside) }
     onDragEventTracked?(point)
+    onDragEventProcessed?(event.timestamp, point, app.sidebar.tabDrag)
+    return reclaimed
   }
 
   /// E2E: told as each drag event has been tracked, with its point (window, top-left), so a test reads what that event
   /// found before anything tracks again (`UISidebarDropFramesTests`).
   var onDragEventTracked: (@MainActor (CGPoint) -> Void)?
+  /// E2E: told right after each drag event is tracked, with the event's timestamp, window top-left point, and active
+  /// session, so posted-event assertions capture the exact target decision for that event before any timer or mouse-up
+  /// runs (2026-12-07).
+  var onDragEventProcessed: (@MainActor (_ timestamp: TimeInterval, _ point: CGPoint, _ session: TabDragSession?) -> Void)?
 
   /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
   private func track(at point: CGPoint, outside: Bool) {
     // The workspace row: a page held on the title opens it; a page or tile near its ends scrolls it.
-    let row = app.workspaceRow.isOn ? app.workspaceRow! : nil
+    let row = app.workspaceRow.handlesWorkspaceTiles ? app.workspaceRow! : nil
     if let row {
       row.dragMoved(to: point)
       if row.isInteractive { row.view?.autoscroll(atWindowTopLeft: point) }
@@ -256,6 +295,7 @@ final class DragController {
     let outsideWindow = outside && app.sidebar.addressDragTabID == nil
     if session.isOutsideWindow != outsideWindow { session.isOutsideWindow = outsideWindow }
     guard !outside else {
+      strip?.row.drag.leaveExternal()
       session.leaveTargets()
       if session.keptEmpty != nil { session.keptEmpty = nil }
       highlightTile(nil)
@@ -267,12 +307,27 @@ final class DragController {
     // target for it. The current workspace's tile is.
     // Over the workspace row (laid over the list's first rows): the row's tiles are the targets, never the pages under it,
     // and the list doesn't scroll. While the row moves it's no target at all.
-    let overRow = app.workspaceRow.isOn && app.workspaceRow.occludes(point)
+    let overRow = app.workspaceRow.handlesWorkspaceTiles && app.workspaceRow.occludes(point)
+    if overRow { strip?.row.drag.leaveExternal() }
     if overRow, !app.workspaceRow.isInteractive {
       session.leaveTargets()
       updateEdgeScroll(at: point, overList: false)
       highlightTile(nil)
       return
+    }
+    // A title-bar drag (external to the strip) carried onto the visible strip or its drawer uses the strip's own targets
+    // (pills, inline favorites well/cell, pin/main/side cells, drawer), except over the workspace chip/row (2026-12-06).
+    if !overRow, let strip, strip.isShownOnScreen, strip.row.drag.isExternal {
+      let overChip = app.workspaceRow.isStripWorkspaceDropTarget(atWindowTopLeft: point)
+      if !overChip, session.workspace === app.currentWorkspace,
+         strip.containsStripOrDrawer(windowTopLeft: point, externalPage: session.draggingTab) {
+        if !strip.row.drag.isExternalActive { session.leaveTargets() }
+        highlightTile(nil)
+        updateEdgeScroll(at: point, overList: false)
+        strip.row.drag.trackExternal(atWindowTopLeft: point, app: app)
+        return
+      }
+      strip.row.drag.leaveExternal()
     }
     let listTakesIt = !overRow && (app.sidebar.favoriteDrag != nil || session.workspace === app.currentWorkspace)
     updateEdgeScroll(at: point, overList: listTakesIt)
@@ -473,6 +528,29 @@ final class DragController {
     let tab = session.draggingFavorite
     let section = app.sidebar.dropFrames.favorites
     let overFavorites = section?.contains(point) == true
+    // Docked rail favorite drag: over the visible strip or its drawer, unfavorite into the strip's targets (2026-12-06).
+    if let strip, strip.isShownOnScreen {
+      if !overFavorites, !outside, let ws = app.currentWorkspace, app.actions.canUnfavorite(tab, into: ws),
+         strip.containsStripOrDrawer(windowTopLeft: point) {
+        strip.row.drag.trackExternal(atWindowTopLeft: point, app: app)
+        updateEdgeScroll(at: point, overList: false)
+        return
+      }
+      strip.row.drag.leaveExternal()
+      if !overFavorites || outside {
+        updateEdgeScroll(at: point, overList: false)
+        return
+      }
+      updateEdgeScroll(at: point, overList: false)
+      let count = tab.favoriteScope.map { app.library.favorites(in: $0).count } ?? 0
+      let railPlaces = strip.railFavoriteTileFrames
+      if !railPlaces.isEmpty {
+        if let place = railPlaces.firstIndex(where: { $0.contains(point) }), place < count, session.update(overPlace: place) {
+          performHaptic()
+        }
+        return
+      }
+    }
     // Over the pages (once there, until it's back over the tiles or out of the window): the list shows where it would
     // land, only in the current workspace's list when that can take it (shows its set, editable).
     if !overFavorites, !outside, app.sidebar.tabDrag != nil || tabListHit(point) != nil,
@@ -505,9 +583,11 @@ final class DragController {
 
   /// A page drag of `tab` (the list shows its projection): a page picked up, or a favorite off the tiles, which is
   /// unpinned where it's dropped.
-  private func attachTabDrag(_ tab: BrowserTab) -> TabDragSession {
-    let session = TabDragSession(draggingTab: tab)
-    tabDragStart = CACurrentMediaTime()
+  private func attachTabDrag(_ tab: BrowserTab, existingSession: TabDragSession? = nil,
+                             startedAt: CFTimeInterval? = nil) -> TabDragSession {
+    let session = existingSession ?? TabDragSession(draggingTab: tab)
+    if existingSession != nil { session.leaveTargets() }
+    tabDragStart = startedAt ?? clock()
     splitDropAreaRetrackScheduled = false
     tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
@@ -543,7 +623,7 @@ final class DragController {
 
   /// Whether the pick-up band still holds the page in its place; the page is tracked again once the hold is over.
   private func pickUpHolds() -> Bool {
-    let left = Self.pickUpHold - (CACurrentMediaTime() - tabDragStart)
+    let left = Self.pickUpHold - (clock() - tabDragStart)
     guard left > 0 else { return false }
     if !pickUpRetrackScheduled, let session = app.sidebar.tabDrag {
       pickUpRetrackScheduled = true
@@ -584,7 +664,7 @@ final class DragController {
   /// Whether the split screen's drop area still waits. It's tracked again once it stops waiting, so a page held still
   /// over it lights it then, and what it shows stays what a release does.
   private func splitDropAreaWaits() -> Bool {
-    let left = Self.splitDropAreaDelay - (CACurrentMediaTime() - tabDragStart)
+    let left = Self.splitDropAreaDelay - (clock() - tabDragStart)
     guard left > 0 else { return false }
     if !splitDropAreaRetrackScheduled, let session = app.sidebar.tabDrag {
       splitDropAreaRetrackScheduled = true
@@ -705,7 +785,7 @@ final class DragController {
 
   /// Haptics fired by drags so far (E2E: a trackpad tick can't be observed from outside).
   private(set) var hapticCount = 0
-  private func performHaptic() {
+  func performHaptic() {
     hapticCount += 1
     Haptics.perform(.alignment)
   }
@@ -755,17 +835,22 @@ final class DragController {
   /// (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
+    // Only a list shown in the drag's window: with the sidebar at the top or bottom the column's list isn't on screen,
+    // and a page pulled down from the strip's pill was hit on its rows (its stuck labels too).
+    func shown(_ table: NSTableView) -> Bool {
+      guard let scroll = table.enclosingScrollView else { return false }
+      return !scroll.isHidden && scroll.window === window
+    }
     // Check Main's stuck "Drop here to lock" / hairline BEFORE edge-scroll clamping and shifted scroll-view bounds,
     // because `container.main.scroll` shifts down while the stuck drop box is expanded.
     let rawWindowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
-    if let mainTable = tabList.table, let stuckRow = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
+    if let mainTable = tabList.table, shown(mainTable), let stuckRow = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
       let localX = mainTable.convert(rawWindowPoint, from: nil).x - mainTable.bounds.minX
       return ListHit(row: stuckRow, fractionY: 0.5, localX: localX, width: mainTable.bounds.width)
     }
     // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - tabList.dragHitY(point.y, zone: edgeScroll.currentZone))
-    for table in tabList.tables {
-      guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
+    for table in tabList.tables where shown(table) {
       var local = table.convert(windowPoint, from: nil)
       // Route against the stationary part frame (not the shifted scroll frame) so Main's lock-drop shift never steals Side.
       guard tabList.containsPart(of: table, at: windowPoint), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
@@ -850,8 +935,9 @@ final class DragController {
       }
     }
     // "Attach to" over the main card: last too, and never over the sidebar's column (a floating sidebar over the card).
-    if let f = frames.pairCard, f.contains(point), tabList?.isInRowsColumn(point) != true, let tab = app.sidebar.tabDrag?.draggingTab,
-       Self.pairTakes(tab, app: app) {
+    if let f = frames.pairCard, f.contains(point), tabList?.isInRowsColumn(point) != true,
+       let session = app.sidebar.tabDrag, let tab = session.draggingTab,
+       Self.pairTakes(tab, rootsCount: session.roots.count, app: app) {
       return .pairWithMain
     }
     return nil
@@ -866,12 +952,34 @@ final class DragController {
       && app.rightPanel.showing && !app.rightPanel.showHover && [.sideWebView, .home].contains(app.rightPanel.sideViewType)
   }
 
+  /// The non-group, non-favorite page currently being dragged by either the shared controller or the strip locally
+  /// (`SplitDropTarget` and `pairTakes` read this so pane and "Attach to" cards appear immediately on strip lift, 2026-12-06).
+  static func activePageDrag(app: AppState) -> (tab: BrowserTab, rootsCount: Int)? {
+    if let session = app.sidebar.tabDrag {
+      guard !session.movesGroup, app.sidebar.favoriteDrag == nil, let tab = session.draggingTab else { return nil }
+      return (tab, session.roots.count)
+    }
+    if let stripDrag = app.dragController.strip?.row.drag, let lifted = stripDrag.lifted, !lifted.favorite,
+       case .page(let page) = lifted.dragged {
+      let rootsCount = stripDrag.carriedSession?.roots.count ?? TabDragSession(draggingTab: page).roots.count
+      return (page, rootsCount)
+    }
+    return nil
+  }
+
   /// Whether the main card's "Attach to" area takes `tab`: one page of the current workspace (not
   /// several: only one page attaches; not Agents'; not a folder or divider), that can attach to the main page shown
   /// and isn't attached to it already, over hover mode's drop area or with the split screen open on a page or its home.
-  static func pairTakes(_ tab: BrowserTab, app: AppState) -> Bool {
-    guard let session = app.sidebar.tabDrag, session.draggingTab === tab, !session.movesGroup, session.roots.count == 1,
-          app.sidebar.favoriteDrag == nil, let workspace = tab.workspace, workspace === app.currentWorkspace, !workspace.isAgents,
+  static func pairTakes(_ tab: BrowserTab, rootsCount: Int? = nil, app: AppState) -> Bool {
+    let count: Int
+    if let rootsCount {
+      count = rootsCount
+    } else {
+      guard let active = activePageDrag(app: app), active.tab === tab else { return false }
+      count = active.rootsCount
+    }
+    guard count == 1,
+          let workspace = tab.workspace, workspace === app.currentWorkspace, !workspace.isAgents,
           let main = app.mainPaneTab, main.workspace === workspace, main !== tab, workspace.attachedMain(of: tab) !== main
     else { return false }
     // With the split screen open the main card takes a side page to Main (`otherPaneTakes`): only a main page attaches there.
@@ -896,11 +1004,32 @@ final class DragController {
   func handleMouseUp(_ event: NSEvent) {
     FolderDropIn.mark("mouse up")
     releaseTime = CACurrentMediaTime()
+    // Strip-origin drag released in another Dew window (not the drag's own window or its preview panel): cancel cleanly
+    // instead of converting that window's coordinates into an exterior tear-out; column drags keep their own behavior (2026-12-06).
+    if isStripOriginDrag, let eventWindow = event.window, eventWindow !== window, eventWindow !== panel {
+      finish()
+      strip?.row.drag.cancel()
+      return
+    }
+    if isStripOriginDrag, let stripDrag = strip?.row.drag,
+       let point = topLeftPoint(event), let size = window?.contentView?.bounds.size {
+      let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
+      if stripDrag.reclaimAndCommitOnRelease(atWindowTopLeft: point, outside: outside, app: app) {
+        FolderDropIn.mark("drop done")
+        return
+      }
+    }
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
-    defer { signposter.endInterval("dropCommit", state) }
+    isCommitting = true
+    defer {
+      isCommitting = false
+      signposter.endInterval("dropCommit", state)
+    }
     if let session = app.sidebar.favoriteDrag {
-      if let list = app.sidebar.tabDrag {
+      if let strip, strip.row.drag.isExternalActive {
+        strip.row.drag.commitExternal(app: app)
+      } else if let list = app.sidebar.tabDrag {
         // Released on a place in the list: unpinned there (anywhere else it stays pinned, in its place).
         if let ws = app.currentWorkspace, list.hoveredTarget != nil || list.draggedPosition != nil {
           TabDropResolver.dropFavoriteOnList(list, in: ws, actions: app.actions)
@@ -910,58 +1039,10 @@ final class DragController {
         session.drop(in: app.library)
       }
     } else if let session = app.sidebar.tabDrag {
-      let actions = app.actions
-      if session.isOutsideWindow {
-        // A folder or divider doesn't become mini-windows.
-        if !session.movesGroup { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
-      } else {
-        // A slot in a closed folder or divider: its row takes the pages in (the drop-in, once they've gone in).
-        let closedRow = session.hoveredTarget == nil ? session.closedRowID.flatMap { closedRowCount($0, in: session) } : nil
-        defer { if let closedRow { beginDropIn(closedRow, session: session) } }
-        // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
-        switch session.hoveredTarget {
-        case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
-        case .workspace(let id):
-          if let ws = app.library.workspace(withID: id) {
-            TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions)
-          }
-        case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
-        case .favorites: TabDropResolver.dropOnFavorites(session: session, actions: actions)
-        case .splitScreen(let toSide):
-          session.openedSplitScreenForDrag = false
-          TabDropResolver.dropOnSplitScreen(session: session, actions: actions, toSide: toSide)
-        case .pairWithMain:
-          // Paired with the page on the main card. Hover mode this drag opened closes first, so the pair's Undo finds the
-          // split screen as it was before the drag; the pair opens it again to show itself.
-          if let main = app.mainPaneTab {
-            if session.openedSplitScreenForDrag {
-              app.rightPanel.showHover = false
-              app.rightPanel.showing = false
-              session.openedSplitScreenForDrag = false
-            }
-            if let tab = session.draggingTab { actions.attach(tab, to: main) }
-          }
-        case .createPage(let section):
-          TabDropResolver.dropOnCreatePage(section, session: session, actions: actions)
-        case .pinnedSection:
-          TabDropResolver.dropOnPinnedSection(session: session, actions: actions)
-        case .folder(let id):
-          if let folder = session.workspace?.folder(withID: id) {
-            TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
-          }
-        case nil:
-          // (A lit page's or folder's row takes the pages even with no slot in the list: `TabDragSession.holdsRow`.)
-          if session.draggedPosition != nil || session.holdsRow,
-             case .madeFolder(let id) = TabDropResolver.dropOnList(session, actions: actions) {
-            // A folder made on a page's row: its name ready to type, as New Folder's.
-            app.sidebar.renamingFolderItemID = id
-            actions.hints.signal(.folderMade)
-          }
-        }
-      }
+      commitTabDrag(session)
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
-        if app.workspaceRow.isOn {
+        if app.workspaceRow.handlesWorkspaceTiles {
           // The row: only on a regular tile (Dew's own and the "+" in the bottom bar, and the row's padding leave the order
           // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
           // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
@@ -976,6 +1057,87 @@ final class DragController {
     }
     finish()
     FolderDropIn.mark("drop done")
+  }
+
+  /// Tracks at a release point handed over directly from `StripDrag.ended` and commits once through the shared path (2026-12-06).
+  func commitAt(windowPoint point: CGPoint, outside: Bool) {
+    releaseTime = CACurrentMediaTime()
+    lastDragPoint = (point, outside)
+    track(at: point, outside: outside)
+    isCommitting = true
+    if let session = app.sidebar.tabDrag { commitTabDrag(session) }
+    isCommitting = false
+    finish()
+  }
+
+  private func commitTabDrag(_ session: TabDragSession) {
+    let actions = app.actions
+    let mainRootsBefore = Set(session.roots.filter { !$0.displayInSideView }.map(\.id))
+    let wasPairedSide = session.draggingTab.map { $0.displayInSideView && $0.attachedToID != nil } == true
+    defer {
+      // A committed move into Side (any Main root moved to Side, or a paired Side page detached onto Side) keeps the
+      // split screen open showing the moved page instead of closing a drag-opened hover preview (2026-12-07).
+      let movedMainToSide = session.roots.contains {
+        $0.workspace === app.currentWorkspace && $0.displayInSideView && mainRootsBefore.contains($0.id)
+      }
+      let detachedToSide = wasPairedSide
+        && session.draggingTab.map { $0.workspace === app.currentWorkspace && $0.displayInSideView && $0.attachedToID == nil } == true
+      if movedMainToSide || detachedToSide {
+        session.openedSplitScreenForDrag = false
+      }
+    }
+    if session.isOutsideWindow {
+      // A folder or divider doesn't become mini-windows.
+      if !session.movesGroup { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
+      return
+    }
+    if let strip, strip.row.drag.isExternalActive {
+      strip.row.drag.commitExternal(app: app)
+      return
+    }
+    // A slot in a closed folder or divider: its row takes the pages in (the drop-in, once they've gone in).
+    let closedRow = session.hoveredTarget == nil ? session.closedRowID.flatMap { closedRowCount($0, in: session) } : nil
+    defer { if let closedRow { beginDropIn(closedRow, session: session) } }
+    // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
+    switch session.hoveredTarget {
+    case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
+    case .workspace(let id):
+      if let ws = app.library.workspace(withID: id) {
+        TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions)
+      }
+    case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
+    case .favorites: TabDropResolver.dropOnFavorites(session: session, actions: actions)
+    case .splitScreen(let toSide):
+      session.openedSplitScreenForDrag = false
+      TabDropResolver.dropOnSplitScreen(session: session, actions: actions, toSide: toSide)
+    case .pairWithMain:
+      // Paired with the page on the main card. Hover mode this drag opened closes first, so the pair's Undo finds the
+      // split screen as it was before the drag; the pair opens it again to show itself.
+      if let main = app.mainPaneTab {
+        if session.openedSplitScreenForDrag {
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          session.openedSplitScreenForDrag = false
+        }
+        if let tab = session.draggingTab { actions.attach(tab, to: main) }
+      }
+    case .createPage(let section):
+      TabDropResolver.dropOnCreatePage(section, session: session, actions: actions)
+    case .pinnedSection:
+      TabDropResolver.dropOnPinnedSection(session: session, actions: actions)
+    case .folder(let id):
+      if let folder = session.workspace?.folder(withID: id) {
+        TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
+      }
+    case nil:
+      // (A lit page's or folder's row takes the pages even with no slot in the list: `TabDragSession.holdsRow`.)
+      if session.draggedPosition != nil || session.holdsRow,
+         case .madeFolder(let id) = TabDropResolver.dropOnList(session, actions: actions) {
+        // A folder made on a page's row: its name ready to type, as New Folder's.
+        app.sidebar.renamingFolderItemID = id
+        actions.hints.signal(.folderMade)
+      }
+    }
   }
 
   /// A closed folder's or divider's row and how many pages it has (`TabDragSession.closedRowID`).
@@ -997,6 +1159,8 @@ final class DragController {
 
   /// The page is in: the row's bounce and glow, and its count up (`FolderDropIn`).
   private func landDropIn(_ id: UUID) {
+    // (A landing the strip committed for this preview is the strip's to land, by its own number: `landPreview`.)
+    if StripLandings.landShared(into: id, in: app.sidebar) { return }
     guard app.sidebar.dropIn?.itemID == id else { return }
     FolderDropIn.mark("landed")
     app.sidebar.dropIn = nil
@@ -1004,7 +1168,8 @@ final class DragController {
   }
 
   /// Ends the drag (drop or cancel): restores the split panel, cursor, hover.
-  func finish() {
+  func finish(preservingPanel: Bool = false) {
+    isStripOriginDrag = false
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     stopEdgeScroll()
@@ -1025,6 +1190,7 @@ final class DragController {
       // Into the closed folder's icon (`beginDropIn`), then hidden. Read again at each frame: the row moves up as the
       // drag's section labels go.
       FolderDropIn.mark("gulp")
+      flying = panel
       panel.gulp(into: { [weak window] in window.flatMap { FolderIconAnchors.screenCenter(of: id, in: $0) } },
                  duration: Motion.duration(FolderDropIn.gulpDuration), landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
     } else {
@@ -1037,11 +1203,12 @@ final class DragController {
     // after a page drag re-rendered every workspace tile and the root view).
     app.workspaceRow.dragEnded()
     app.workspaceRow.view?.stopAutoscroll()
-    if let session = app.sidebar.tabDrag {
-      if app.rightPanel.showHover { app.rightPanel.showHover = false }
-      // Hover mode this drag opened closes unless a drop kept it (a drop on Side or "Attach to" clears the mark): a side
-      // page picked out of its pair and let go elsewhere too.
-      if session.openedSplitScreenForDrag {
+    if !preservingPanel, let session = app.sidebar.tabDrag {
+      let wasHover = app.rightPanel.showHover
+      if wasHover { app.rightPanel.showHover = false }
+      // Hover mode this drag opened closes unless a drop kept it (a drop on Side or "Attach to" clears the mark,
+      // or opening a real Side page cleared `showHover`): a side page picked out of its pair and let go elsewhere too.
+      if session.openedSplitScreenForDrag, wasHover {
         app.rightPanel.showing = false
       } else if session.draggingTab?.displayInSideView == true {
         if app.rightPanel.sideViewType != .sideWebView { app.rightPanel.sideViewType = .sideWebView }
@@ -1053,6 +1220,7 @@ final class DragController {
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
     if app.sidebar.favoriteDrag != nil { app.sidebar.favoriteDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
+    strip?.row.drag.endExternal()
     app.refreshDisplayedTabs()
     // The list's rows for the drop (or the cancel) don't wait for a frame: they come before the run loop goes on.
     tabList?.dragEnded()
@@ -1582,5 +1750,45 @@ class DragPreviewPanelBase: NSPanel {
   static func reset() {
     (gulps, steps, ticks, retargets, resizes, cancels) = (0, 0, 0, 0, 0, 0)
     (began, landed, ended) = (0, 0, 0)
+  }
+}
+
+extension DragController {
+  /// The strip committed this drag's drop into a closed folder's pill or under a closed divider's heading in its drawer
+  /// (`StripDrag.commitExternal`: a page's title or a favorite released over the strip): the preview goes into that
+  /// icon and the icon lands it, as for a drop on the column's closed row (`beginDropIn`). Before `finish()`, which
+  /// plays it (the preview only went away there, with no landing).
+  ///
+  /// The landing is one of the strip's, with its own number (`StripLandings`): `landDropIn` hands it there, since by the
+  /// folder alone a pill dropped right after into the same folder had its count let go by this landing, and one dropped
+  /// into another folder took this one's bounce (2026-12-07). The column's own landings are as they were.
+  func landPreview(into took: StripLanding) {
+    guard FolderDropIn.plays(app), let window, FolderIconAnchors.screenCenter(of: took.id, in: window) != nil else { return }
+    gulpTarget = took.id
+    StripLandings.beginShared(took, in: app.sidebar)
+  }
+}
+
+extension DragController {
+  /// A landing of the strip's begins in this window (`StripRow.landCarried`): this controller's preview still on its
+  /// way into a folder's icon is in now, and gone, as the strip's own landing before is (`StripLandingFlight.finish`).
+  /// Its count is the strip's to land already (`StripLandings.begin`); only the preview flew on (2026-12-07).
+  func endLandingFlight() {
+    flying?.finishGulp()
+    flying = nil
+  }
+}
+
+extension DragPreviewPanelBase {
+  /// In at once: the page lands (once) and the preview is gone, wherever it was on its way.
+  final func finishGulp() {
+    if let gulp = running {
+      endGulp(gulp.generation)
+    } else if gulpTask != nil {
+      // Not begun yet (it starts on the next turn): it won't, and its landing is told then.
+      gulpTask?.cancel()
+      orderOut(nil)
+      clear()
+    }
   }
 }

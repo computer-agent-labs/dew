@@ -479,9 +479,11 @@ extension BrowserActions {
     // The folder itself, first: it never shows in the source again while its pages go (nor goes with an incognito
     // workspace that closes once its last page has left).
     let side = FolderLayout.entries(of: target).filter { !$0.families.isEmpty && (!pinned || PinnedSection.holds($0)) }
+    let previousMembership = folder.workspaceMembershipRevision
     source.removeFolder(folder)
     folder.setAnchor(FolderAnchor(after: side.last?.families.last?.root.id))
     target.insertFolder(folder)
+    let movedMembership = folder.workspaceMembershipRevision
 
     // Undo, one chain: this step on top ("Undo Move Folder") puts the folder back first, with its lock and place, and the
     // pages that stayed back in it; the pages' own steps then put them back by their neighbours, in it; the step at the
@@ -521,9 +523,11 @@ extension BrowserActions {
       // Moved out of the tour's Playground, which was put away since: it stays where it is (its pages do too). An
       // incognito workspace that closed once empty comes back with its pages' steps, right after this one.
       if source.isPlayground, !self.library.contains(source) { return }
-      if folder.workspace !== source {
-        folder.workspace?.removeFolder(folder)
-        source.insertFolder(folder)
+      folder.undoWorkspaceMembershipChange(in: source, restoring: previousMembership, ifCurrent: movedMembership) {
+        if folder.workspace !== source {
+          folder.workspace?.removeFolder(folder)
+          source.insertFolder(folder)
+        }
       }
       if folder.isPinned != pinned, !source.isQuick { folder.isPinned = pinned }
       folder.setAnchor(anchor)
@@ -594,13 +598,19 @@ extension BrowserActions {
     // thread (`deleteAgentThread`), never by itself.
     if workspace.isAgents, library.agentThread(folder: folder.id) != nil { return }
     let snapshot = FolderSnapshot(workspace)
+    let previousMembership = folder.workspaceMembershipRevision
     for page in FolderLayout.rootPages(in: folder) { page.setMembership(nil) }
     // Pages elsewhere (the split screen, closed, pinned) forget it too.
     for page in workspace.tabs where page.folderID == folder.id { page.setMembership(nil) }
     workspace.removeFolder(folder)
+    let removedMembership = folder.workspaceMembershipRevision
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Folder removed", menuName: "Remove Folder", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
-                    cleanup: nil)
+    fx.registerUndo(title: "Folder removed", menuName: "Remove Folder", stack: false, scope: .orderOf([workspace]), undo: { [weak workspace] in
+      guard let workspace else { return }
+      folder.undoWorkspaceMembershipChange(in: workspace, restoring: previousMembership, ifCurrent: removedMembership) {
+        snapshot.restore()
+      }
+    }, cleanup: nil)
     fx.present(toast: .init(title: "Folder removed", icon: "folder", primary: true, showsUndo: true))
   }
 
@@ -695,11 +705,33 @@ struct FolderSnapshot {
     order = workspace.tabs
   }
 
+  /// The saved order of surviving folders in their current slots, leaving new folders where they are (2026-12-06).
+  func savedFolderOrder(in workspace: Workspace) -> [PageFolder] {
+    let surviving = folders.map(\.folder).filter { $0.workspace === workspace }
+    let ids = Set(surviving.map(\.id))
+    var remaining = surviving.makeIterator()
+    return workspace.folders.map { ids.contains($0.id) ? remaining.next() ?? $0 : $0 }
+  }
+
+  /// Undo moves only the dragged folder, keeping the current order of every other folder (2026-12-07).
+  func restoreOrder(of moving: PageFolder, in workspace: Workspace) {
+    guard let oldIndex = folders.firstIndex(where: { $0.folder === moving }),
+          let currentIndex = workspace.folders.firstIndex(of: moving) else { return }
+    var current = workspace.folders
+    current.remove(at: currentIndex)
+    let before = folders[..<oldIndex].reversed().lazy.compactMap { current.firstIndex(of: $0.folder) }.first
+    let after = folders.dropFirst(oldIndex + 1).lazy.compactMap { current.firstIndex(of: $0.folder) }.first
+    if (before.map { currentIndex > $0 } ?? true) && (after.map { currentIndex <= $0 } ?? true) { return }
+    guard let index = before.map({ $0 + 1 }) ?? after else { return }
+    current.insert(moving, at: index)
+    workspace.reorderFolders(current)
+  }
+
   /// Back as it was: the folders, their dividers and their anchors, each page's section, and the order of the pages still
   /// there. A page added since stays by the page it's after now (so one opened right under a page that goes back down
   /// goes down with it). (A page's folder gone since, by sync, shows it outside folders: `FolderLayout.resolve`.)
   /// `keepingAdditions` (a lock's Undo, which made and removed no folder): the folders and dividers stay
-  /// as they are, one made since too; only the anchors of the ones still there go back.
+  /// as they are, one made since too; the anchors of the saved folders go back.
   func restore(keepingAdditions: Bool = false) {
     guard let workspace else { return }
     if keepingAdditions {

@@ -220,6 +220,7 @@ public final class BrowserActions {
     if leavesPrevious, let previous { windowDidLeave(previous) }
     // A pair shown here: its split screen isn't the next workspace's general one.
     let leftPair = previous.map { p in p.primaryTab.flatMap { p.attachedSide(of: $0) }.map { $0 === p.secondaryTab } ?? false }
+    if leavesPrevious { fx.willSwitchWorkspace(from: previous, to: workspace) }
     // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
     // page opened there from another workspace was set while the window didn't show it. Before the window shows the
     // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.

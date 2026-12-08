@@ -350,12 +350,14 @@ final class SettingsLookPicture: NSView {
     var spec = SetupPreviewSpec.example
     spec.workspaceRow = workspaceRow
     spec.sidebarOnRight = sidebar == .right
+    spec.strip = sidebar == .top ? .top : sidebar == .bottom ? .bottom : nil
     spec.frameTint = face.tint.map { SetupPreviewColor($0) }
     spec.customTheme = face.custom
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil
-    spec.items = []
+    // The strip keeps the example's pages: they're its pills (the column's rows are left out).
+    if spec.strip == nil { spec.items = [] }
     spec.pageVeil = 0
     return spec
   }
@@ -373,8 +375,6 @@ final class SettingsLookPicture: NSView {
     if let custom = key.custom, custom != app.palette.customTheme { return }
     let t0 = CACurrentMediaTime()
     let size = pictureSize(width: key.width)
-    // A Sidebar position tile: the window's whole width in the picture.
-    let scale = key.sidebar == nil ? appScale(width: key.width) : key.width / SetupPreviewSpec.windowSize.width
     var images: [CGImage] = []
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -392,19 +392,28 @@ final class SettingsLookPicture: NSView {
     for (index, face) in shownFaces.enumerated() {
       let preview: PreviewWindow
       let made: Bool
+      /// How far the picture is moved up: the bottom strip's tile shows its window's bottom.
+      var shiftUp: CGFloat = 0
       if !lent.isEmpty {
         preview = lent[index]
         made = false
       } else {
-        preview = PreviewWindow(app: app, spec: appSpec(face, workspaceRow: key.workspaceRow, sidebar: key.sidebar))
+        let spec = appSpec(face, workspaceRow: key.workspaceRow, sidebar: key.sidebar)
+        let window = spec.shownWindowSize
+        // A Sidebar position tile: the window's whole width in the picture (Left, Right). A strip's shows the left half of
+        // its window, twice as large, so the strip reads (across the whole width it was a few points tall): the top's
+        // top-left, the bottom's bottom-left.
+        let shownWidth = spec.strip == nil ? window.width : window.width / 2
+        let scale = key.sidebar == nil ? appScale(width: key.width) : key.width / shownWidth
+        preview = PreviewWindow(app: app, spec: spec)
         preview.appearance = NSAppearance(named: face.dark ? .darkAqua : .aqua)
         preview.scale = scale
-        let window = SetupPreviewSpec.windowSize
         preview.frame = CGRect(x: 0, y: 0, width: window.width * scale, height: window.height * scale)
         host.addSubview(preview)
         made = true
+        if spec.strip == .bottom { shiftUp = max(0, preview.frame.height - size.height) }
       }
-      let image = picture(of: preview, size: size, scale: key.scale)
+      let image = picture(of: preview, size: size, scale: key.scale, shiftUp: shiftUp)
       if made { preview.removeFromSuperview() }
       guard let image else { return }
       images.append(image)
@@ -438,7 +447,7 @@ final class SettingsLookPicture: NSView {
   /// that rect: `render(in:)` draws contents, sublayers, transforms and shadows (the setup's stage copy and Archived
   /// workspaces' rest picture draw the same way). Where the app draws nothing the image is clear, so the live frame
   /// shows through as it does round the live app.
-  private static func picture(of view: NSView, size: CGSize, scale: CGFloat) -> CGImage? {
+  private static func picture(of view: NSView, size: CGSize, scale: CGFloat, shiftUp: CGFloat = 0) -> CGImage? {
     view.layoutSubtreeIfNeeded()
     view.displayIfNeeded()
     let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
@@ -450,6 +459,8 @@ final class SettingsLookPicture: NSView {
     // The app is flipped: it draws top-down.
     context.translateBy(x: 0, y: size.height)
     context.scaleBy(x: 1, y: -1)
+    // Top-down now: up by `shiftUp`, so that much of the view's top is left out and its bottom shows.
+    context.translateBy(x: 0, y: -shiftUp)
     render(view, in: context)
     return context.makeImage()
   }

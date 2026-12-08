@@ -358,6 +358,7 @@ enum UIScenarios {
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       sideswitchframes,
+      stripfolder, stripallpages, fullscreenmenubar,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
@@ -2161,6 +2162,28 @@ enum UIScenarios {
           break
         }
         try? await Task.sleep(for: .milliseconds(600))
+      case .fullscreenmenubar:
+        // Full screen with the menu bar down (as the pointer at the top brings it) and the auto-hidden top bar revealed,
+        // with `--ui-sidebar-placement=left|top|bottom`: the cards go down with the bar, a bottom strip stays on the
+        // window's bottom.
+        window.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(1.6))
+        app.layout.autoHideTopBar = true
+        app.layout.shiftTopBar = true
+        withAppAnimation(nil) { app.layout.showTopBar = true }
+        try? await Task.sleep(for: .milliseconds(700))
+      case .stripfolder, .stripallpages:
+        // The sidebar at the top (`--ui-sidebar-placement=top`): a folder's pill's drop-down, or the ☰ list of every page.
+        DemoContent.seedFavorites(app: app, count: 4)
+        if let ws { DemoContent.seedFolder(app: app, in: ws) }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(600))
+        if self == .stripallpages {
+          app.sidebar.stripDropDown = SidebarUIState.stripAllPagesID
+        } else {
+          app.sidebar.stripDropDown = ws?.folders.first?.id
+        }
+        try? await Task.sleep(for: .milliseconds(700))
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
         // Every part of the sidebar at once: favorites, the title, pages with subpages, a
         // pinned page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
@@ -2687,6 +2710,16 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         NSApp.appearance = nil
         app.updatePalette()
+      case .fullscreenmenubar:
+        app.layout.shiftTopBar = false
+        app.layout.showTopBar = false
+        app.layout.autoHideTopBar = false
+        NSApp.mainWindow?.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(1.5))
+      case .stripfolder, .stripallpages:
+        app.sidebar.stripDropDown = nil
+        if let ws = app.currentWorkspace { DemoContent.clearFolder(app: app, in: ws) }
+        DemoContent.clearFavorites(app: app)
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
         if let ws = app.currentWorkspace {
           for tab in ws.tabs { tab.liveState.sidebarHover = .none }

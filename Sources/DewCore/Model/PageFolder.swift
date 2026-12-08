@@ -31,7 +31,13 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   /// by any means stays in its place.
   @ObservationIgnored public internal(set) var anchor = FolderAnchor() { didSet { if oldValue != anchor { touch() } } }
 
-  @ObservationIgnored public internal(set) weak var workspace: Workspace?
+  @ObservationIgnored public internal(set) weak var workspace: Workspace? {
+    didSet {
+      if oldValue !== workspace { workspaceMembershipRevision = UUID() }
+    }
+  }
+  /// Tracks removal and reinsertion of this object for the lifetime of an Undo step (2026-12-07).
+  @ObservationIgnored private(set) var workspaceMembershipRevision = UUID()
   /// Its place in its workspace's list of folders (a new folder goes last; one leaving changes no other folder's).
   @ObservationIgnored public internal(set) var sortKey: Double = 0
 
@@ -50,6 +56,13 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated static func == (lhs: PageFolder, rhs: PageFolder) -> Bool { lhs === rhs }
   public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
   public nonisolated var description: String { "Folder(\(id.uuidString.prefix(8)))" }
+
+  /// An earlier drop can be undone after a local Undo returns the folder. A later workspace change breaks that chain (2026-12-07).
+  func undoWorkspaceMembershipChange(in workspace: Workspace, restoring previous: UUID, ifCurrent change: UUID, _ undo: () -> Void) {
+    let ownsChange = workspaceMembershipRevision == change
+    undo()
+    if ownsChange, self.workspace === workspace { workspaceMembershipRevision = previous }
+  }
 
   func touch() { workspace?.library?.changeLog.touch(self) }
 

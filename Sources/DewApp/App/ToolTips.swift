@@ -38,6 +38,11 @@ enum ToolTipGate {
     DewToolTipCenter.shared.coveredByPanel = { [weak services = app.services] window, point in
       guard let app = services?.windows.open.first(where: { $0.window === window }),
             app.layout.leftPanelFloatingEnabled, app.layout.sidebarVisible else { return false }
+      // A strip's panel: the band it covers across the window, not a column's width.
+      if app.layout.sidebarPlacement.isHorizontal, let size = window.contentView?.bounds.size {
+        let strip = ShellGeometry(ShellGeometry.Input(app: app, size: size)).strip
+        return strip?.contains(CGPoint(x: point.x, y: size.height - point.y)) ?? false
+      }
       let width = app.sidebar.liveResizeWidth ?? app.layout.savedLeftPanelWidth
       return ShellGeometry.isOverFloatingSidebar(point.x, windowWidth: window.frame.width, sidebarWidth: width,
                                                  sidebarOnRight: app.layout.sidebarOnRight)

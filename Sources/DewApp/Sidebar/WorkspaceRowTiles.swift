@@ -28,7 +28,7 @@ class WorkspaceRowTileContainer: NSView {
     wantsLayer = true
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
-      _ = WorkspaceRowSlots.plan(self.app, width: self.controller.rowFrame.width)
+      _ = WorkspaceRowSlots.plan(self.app, width: self.controller.rowFrame.width, fitsNarrowWidth: self.controller.fitsNarrowWidth)
       _ = WorkspaceRowSlots.numbers(self.app)
       _ = self.controller.rowFrame.width
       _ = self.controller.isInteractive
@@ -54,7 +54,7 @@ class WorkspaceRowTileContainer: NSView {
 
   private func sync() {
     let width = controller.rowFrame.width
-    let plan = WorkspaceRowSlots.plan(app, width: width)
+    let plan = WorkspaceRowSlots.plan(app, width: width, fitsNarrowWidth: controller.fitsNarrowWidth)
     shownPlan = (plan, width)
     let byID = WorkspaceRowSlots.byID(app)
     let numbers = WorkspaceRowSlots.numbers(app)
@@ -389,7 +389,10 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       guard let self, !self.inBottomBar, !self.shown.list, self.controller.isSettledIdle else { return [] }
       return [self.tip]
     }
-    tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
+    tip.showWhen = { [weak self] in
+      guard let self else { return false }
+      return self.controller.tooltipTile == self.workspace.id
+    }
     tooltip = tip
     show(Shown(self))
     startObservation()

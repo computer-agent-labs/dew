@@ -139,6 +139,10 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.site-search", label: "Site Search", tab: .general, group: "Lazy Search",
                         subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.", keywords: "keywords shortcuts",
                         settingKey: "site-search", opens: .siteSearch),
+    // Shows while the sidebar is a strip (Sidebar position at the top or the bottom); otherwise the jump lands on that.
+    SettingsSearchEntry(anchor: "preferences.find.always-show-tab-bar", label: "Always show the tab bar", tab: .appearance,
+                        group: appearanceWindowGroup, keywords: "strip pills hide sidebar top bottom",
+                        revealedBy: "settings.sidebar-position"),
     SettingsSearchEntry(anchor: "preferences.find.buttons", label: "Your buttons", tab: .appearance, group: "Buttons",
                         keywords: "toolbar customize"),
     // Under Buttons while the layout or the icons differ from Dew's own (`shownNow`).

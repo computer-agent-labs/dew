@@ -231,17 +231,25 @@ public final class TabDragSession {
   /// ignored. Returns true when a haptic `.alignment` should fire (slot changed, but not when merely
   /// crossing the same visual gap: "below A" → "above B").
   @discardableResult
-  public func updateVertical(over tab: BrowserTab, fractionY: Double) -> Bool {
+  public func updateVertical(over tab: BrowserTab, fractionY: Double, openFolderID: UUID? = nil) -> Bool {
     guard !isSelected(tab) else { return false }
     // The page peeking out of a closed folder or divider: as its row, the end of its section.
-    if let folder = FolderLayout.folder(of: tab), folder.isCollapsed { return intoEnd(of: folder, divider: nil) }
+    if let folder = FolderLayout.folder(of: tab), folder.isCollapsed, folder.id != openFolderID {
+      return intoEnd(of: folder, divider: nil)
+    }
     if let divider = FolderLayout.divider(of: tab), divider.isCollapsed, let folder = divider.folder {
-      return intoEnd(of: folder, divider: divider)
+      return intoEnd(of: folder, divider: divider, isOpen: folder.id == openFolderID ? true : nil)
     }
     // A dragged folder or divider shows right there, in another folder too (a folder dropped between two pages becomes
     // a divider right there).
     let slot = DropSlot(tab: tab, above: fractionY < 0.5)
     return move(to: movesGroup ? betweenFamilies(slot) : slot)
+  }
+
+  /// Places a measured gap from the horizontal strip, with the same group boundaries as a column row.
+  @discardableResult
+  public func place(at slot: DropSlot) -> Bool {
+    move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
   /// Over row `tab`: the page (or the selection), from either section, held over the middle of a main page's row (30–70 %
@@ -364,29 +372,43 @@ public final class TabDragSession {
   /// 45–55 % keeps the previous value. Indenting is not allowed at the very top slot of a section, nor of a folder's
   /// section (the page above is in another one).
   @discardableResult
-  public func updateHorizontal(fractionX: Double) -> Bool {
-    // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show), nor a
-    // side page pulled out of its pair: picked up on its row's right half, it would land as a subpage at once.
-    var subtabAllowed = !movesGroup && !inClosedSection && !leavesPair && !(draggedPosition.map { isSelected($0.tab) } ?? false)
-    if subtabAllowed, let pos = draggedPosition, let list = pos.tab.workspace?.tabList(for: pos.tab) {
-      if FolderLayout.isMain(pos.tab) {
-        // Under the page above, in the slot's section and on its side of the hairline (a section's end below a page of
-        // the one before, or the first place under the hairline below the last pinned page: not its subpage).
-        subtabAllowed = pos.above
-          ? FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, pinned: pos.pinned,
-                                   excluding: { self.isSelected($0) }) != nil
-          : FolderLayout.membership(of: pos.tab) == pos.membership && PinnedSection.contains(pos.tab) == pos.pinned
-      } else if pos.above {
-        let filtered = list.filter { !isSelected($0) }
-        if filtered.firstIndex(of: pos.tab) == 0 { subtabAllowed = false }
-      }
-    }
-    if fractionX < 0.45 || !subtabAllowed {
+  public func updateHorizontal(fractionX: Double, openFolderID: UUID? = nil, openDividerID: UUID? = nil) -> Bool {
+    if fractionX < 0.45 || !canIndent(at: draggedPosition, openFolderID: openFolderID, openDividerID: openDividerID) {
       if draggedIsSubTab != false { draggedIsSubTab = false; return true }
     } else if fractionX > 0.55 {
       if draggedIsSubTab != true { draggedIsSubTab = true; return true }
     }
     return false
+  }
+
+  /// The explicit Subpage target in the horizontal strip uses the same indent eligibility as the column (2026-12-07).
+  func subpageSlot(under parent: BrowserTab) -> DropSlot? {
+    guard let workspace, parent.workspace === workspace, parent.parent == nil, !isSelected(parent) else { return nil }
+    // Mixed-pane families can have children in the other pane. Use the same pane as the visible pill (2026-12-07).
+    let peers = parent.displayInSideView ? workspace.secondaryTabs : workspace.primaryTabs
+    let end = peers.last { $0.parent === parent && !$0.liveState.pendingDeletion && !isSelected($0) } ?? parent
+    let slot = DropSlot(tab: end, above: false, membership: FolderLayout.membership(of: parent), pinned: PinnedSection.contains(parent))
+    return canIndent(at: slot, openFolderID: nil) ? slot : nil
+  }
+
+  private func canIndent(at position: DropSlot?, openFolderID: UUID?, openDividerID: UUID? = nil) -> Bool {
+    // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show), nor a
+    // side page pulled out of its pair: picked up on its row's right half, it would land as a subpage at once.
+    guard !movesGroup, !inClosedSection(at: position, openFolderID: openFolderID, openDividerID: openDividerID), !leavesPair,
+          position.map({ !isSelected($0.tab) }) ?? true else { return false }
+    if let pos = position, let list = pos.tab.workspace?.tabList(for: pos.tab) {
+      if FolderLayout.isMain(pos.tab) {
+        // Under the page above, in the slot's section and on its side of the hairline (a section's end below a page of
+        // the one before, or the first place under the hairline below the last pinned page: not its subpage).
+        return pos.above
+          ? FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, pinned: pos.pinned,
+                                   excluding: { self.isSelected($0) }) != nil
+          : FolderLayout.membership(of: pos.tab) == pos.membership && PinnedSection.contains(pos.tab) == pos.pinned
+      } else if pos.above {
+        return list.first(where: { !isSelected($0) }) !== pos.tab
+      }
+    }
+    return true
   }
 
   /// Entering the "New Page" drop target: the top of that list, right under the button (in Main: the first place under
@@ -461,9 +483,9 @@ public final class TabDragSession {
   /// A row that can't hold this drag (a dragged folder, its left indent) places it as before, and so does the folder the
   /// pages are all in already: its middle keeps them in it until it lights.
   @discardableResult
-  public func updateOverFolderRow(_ folder: PageFolder, fractionY: Double) -> Bool {
+  public func updateOverFolderRow(_ folder: PageFolder, fractionY: Double, isOpen: Bool? = nil) -> Bool {
     if Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder), !allIn(folder) { return false }
-    return updateOverFolder(folder, fractionY: fractionY)
+    return updateOverFolder(folder, fractionY: fractionY, isOpen: isOpen)
   }
 
   /// Over a folder's row (`rowOf` the folder's rows). A closed folder's row is placed by as a page's is: its top is right
@@ -473,12 +495,14 @@ public final class TabDragSession {
   /// dragged ones. One without pages is one target, its drop area lit.
   /// Returns true when a haptic should fire.
   @discardableResult
-  public func updateOverFolder(_ folder: PageFolder, fractionY: Double) -> Bool {
+  public func updateOverFolder(_ folder: PageFolder, fractionY: Double, isOpen: Bool? = nil) -> Bool {
     // The dragged folder's own row (its place in the list): the slot stays.
     guard folder !== draggedFolder else { return false }
-    if folder.isCollapsed {
+    if !(isOpen ?? !folder.isCollapsed) {
       // One without pages: its whole row takes them in, as an open one's drop area does (and as before).
-      if FolderLayout.pages(in: folder).isEmpty || Self.isRowMiddle(fractionY) { return intoEnd(of: folder, divider: nil) }
+      if FolderLayout.pages(in: folder).isEmpty || Self.isRowMiddle(fractionY) {
+        return intoEnd(of: folder, divider: nil, isOpen: isOpen)
+      }
       return outside(folder, below: fractionY >= 0.7)
     }
     // An open folder without any pages: its "Drop pages here" lights up.
@@ -486,7 +510,7 @@ public final class TabDragSession {
     if fractionY < 0.5 { return outside(folder, below: false) }
     let hasPages = FolderLayout.pages(in: folder).contains { !isSelected($0) }
     guard hasPages, let gap = FolderLayout.gap(in: folder, divider: nil, atEnd: false, excluding: { self.isSelected($0) }) else {
-      return intoEnd(of: folder, divider: nil)
+      return intoEnd(of: folder, divider: nil, isOpen: isOpen)
     }
     return update(to: gap, pinned: PinnedSection.isPinned(folder))
   }
@@ -520,7 +544,7 @@ public final class TabDragSession {
   /// closed divider, or one without other pages, takes the pages at its end (`intoEnd`). A dragged folder or divider
   /// never goes in one: right above it, or right after it.
   @discardableResult
-  public func updateOverDivider(_ divider: PageDivider, fractionY: Double) -> Bool {
+  public func updateOverDivider(_ divider: PageDivider, fractionY: Double, openFolderID: UUID? = nil) -> Bool {
     // The dragged divider's own row (its place in the list): the slot stays.
     guard let folder = divider.folder, divider !== draggedDivider else { return false }
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
@@ -529,9 +553,10 @@ public final class TabDragSession {
       above.membership = FolderMembership(folderID: folder.id)
       return update(to: above, pinned: PinnedSection.isPinned(folder))
     }
-    if movesGroup { return intoEnd(of: folder, divider: divider) }
+    let isOpen = folder.id == openFolderID ? true : nil
+    if movesGroup { return intoEnd(of: folder, divider: divider, isOpen: isOpen) }
     let hasPages = FolderLayout.pages(under: divider).contains { !isSelected($0) }
-    guard !divider.isCollapsed, hasPages, let top else { return intoEnd(of: folder, divider: divider) }
+    guard !divider.isCollapsed, hasPages, let top else { return intoEnd(of: folder, divider: divider, isOpen: isOpen) }
     return update(to: top, pinned: PinnedSection.isPinned(folder))
   }
 
@@ -539,7 +564,7 @@ public final class TabDragSession {
   /// out stand for. The dragged page shows there, on the card, as in any slot (the same dashed drop
   /// area as pages); a dragged folder or divider goes right after the divider, loose. With no page to place a slot by
   /// (Main empty but for the folder), an open folder is one target and a closed one takes nothing.
-  private func intoEnd(of folder: PageFolder, divider: PageDivider?) -> Bool {
+  private func intoEnd(of folder: PageFolder, divider: PageDivider?, isOpen: Bool? = nil) -> Bool {
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
     let found = movesGroup ? (divider.flatMap { FolderLayout.gap(after: $0, excluding: excluded) }
                               ?? FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: excluded))
@@ -553,7 +578,7 @@ public final class TabDragSession {
         return move(to: DropSlot(tab: first, above: false, membership: gap.membership, pinned: PinnedSection.isPinned(folder)))
       }
       // A page from elsewhere with Main empty: a closed folder has nothing to show it by, so it takes nothing.
-      if folder.isCollapsed {
+      if !(isOpen ?? !folder.isCollapsed) {
         leaveTargets()
         return false
       }
@@ -569,12 +594,13 @@ public final class TabDragSession {
   }
 
   /// The slot is in a closed folder or divider (not a subpage's own place, where it keeps its indent).
-  private var inClosedSection: Bool {
-    guard let slot = draggedPosition, slot != pickUp || draggingTab?.isSubTab != true, let m = slot.membership,
+  private func inClosedSection(at position: DropSlot?, openFolderID: UUID? = nil, openDividerID: UUID? = nil) -> Bool {
+    guard let slot = position, slot != pickUp || draggingTab?.isSubTab != true, let m = slot.membership,
           let folder = slot.tab.workspace?.folder(withID: m.folderID) else {
       return false
     }
-    return folder.isCollapsed || m.dividerID.flatMap(folder.divider(withID:))?.isCollapsed == true
+    return (folder.id != openFolderID && folder.isCollapsed)
+      || (m.dividerID != openDividerID && m.dividerID.flatMap(folder.divider(withID:))?.isCollapsed == true)
   }
 
   /// The row standing for the closed folder or divider the slot is in: the folder's when it's closed (its dividers don't
@@ -582,7 +608,7 @@ public final class TabDragSession {
   public var closedRowID: UUID? {
     // Held on a folder's row: that folder takes them, at its end (the drop-in when it's closed).
     if let folderTarget { return folderTarget.isCollapsed ? folderTarget.id : nil }
-    guard inClosedSection, let m = draggedPosition?.membership,
+    guard inClosedSection(at: draggedPosition), let m = draggedPosition?.membership,
           let folder = draggedPosition?.tab.workspace?.folder(withID: m.folderID) else { return nil }
     return folder.isCollapsed ? folder.id : m.dividerID
   }

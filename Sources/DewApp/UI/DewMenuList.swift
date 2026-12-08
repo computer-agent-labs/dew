@@ -101,6 +101,13 @@ final class DewMenuList: NSView, NSPopoverDelegate {
   private var selected: Int? { didSet { if selected != oldValue { for view in views { (view as? RowView)?.needsLayout = true } } } }
   private weak var popover: DewPopover?
   private var onClose: (() -> Void)?
+  /// The selection is the pointer's (a hover), not the keys': a scroll moves it with the rows under the pointer.
+  private var selectedByPointer = false
+  nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
+
+  deinit {
+    if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+  }
 
   init(app: AppState, items: [DewMenuItem], id: String, label: String, hiddenFromAgents: Bool = false, wholeRows: Bool = false) {
     self.app = app
@@ -122,7 +129,16 @@ final class DewMenuList: NSView, NSPopoverDelegate {
     }
     super.init(frame: .zero)
     wantsLayer = true
-    if let scroll { addSubview(scroll) }
+    if let scroll {
+      addSubview(scroll)
+      // Scrolled (momentum too) under a still pointer, no row hears an enter or exit: the row under the pointer is the
+      // hovered one, so the highlight follows the rows (it stayed on one that slid away, and missed the one under it).
+      scroll.contentView.postsBoundsChangedNotifications = true
+      scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                                              queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.hoverRowUnderPointer() }
+      }
+    }
     let container: NSView = scroll == nil ? self : document
     let leading = rows.contains { row in
       guard case .action(let item, _) = row else { return false }
@@ -302,7 +318,30 @@ final class DewMenuList: NSView, NSPopoverDelegate {
 
   override func cancelOperation(_ sender: Any?) { close() }
 
-  private func move(_ step: Int) { selected = DewMenuListRows.move(selected, by: step, in: rows) }
+  private func move(_ step: Int) {
+    selected = DewMenuListRows.move(selected, by: step, in: rows)
+    selectedByPointer = false
+  }
+
+  /// After a scroll: the row under the pointer lit (or none, off the rows), unless the keys picked the selection. A
+  /// scroll is the pointer's own act, so it lights the row even before the first move (`HoverAfterMove`).
+  private func hoverRowUnderPointer() {
+    // A real wheel or trackpad scroll is the pointer's again, even over a selection the keys made.
+    let wheel = NSApp.currentEvent?.type == .scrollWheel
+    guard let scroll, let window, wheel || selectedByPointer || selected == nil else { return }
+    let point = scroll.contentView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    guard scroll.contentView.bounds.contains(point) else {
+      if selectedByPointer { selected = nil }
+      return
+    }
+    let index = views.firstIndex { $0 is RowView && $0.frame.contains(document.convert(point, from: scroll.contentView)) }
+    guard let index, rows[index].runs else {
+      if selectedByPointer { selected = nil }
+      return
+    }
+    selected = index
+    selectedByPointer = true
+  }
 
   private func runSelected() {
     guard let row = DewMenuListRows.pick(selected, in: rows) else { return }
@@ -318,10 +357,19 @@ final class DewMenuList: NSView, NSPopoverDelegate {
   }
 
   fileprivate func hover(_ index: Int, inside: Bool) {
-    if inside, rows[index].runs { selected = index } else if selected == index { selected = nil }
+    if inside, rows[index].runs {
+      selected = index
+      selectedByPointer = true
+    } else if selected == index {
+      selected = nil
+    }
   }
 
   fileprivate func isSelected(_ index: Int) -> Bool { selected == index }
+
+#if DEW_E2E
+  var e2eSelectedIndex: Int? { selected }
+#endif
 
   /// One row that runs (`actionRow` with `DewMenuRowStyle`).
   private final class RowView: NSView {

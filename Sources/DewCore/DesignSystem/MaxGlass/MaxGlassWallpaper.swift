@@ -2453,8 +2453,9 @@ public final class MaxGlassFrameUnderlay: NSView {
     root.addSublayer(inner)
     inner.addSublayer(tint)
     root.mask = shapeMask
+    // No hole until one is given (`setHole`): the hole's mask without a path showed nothing of the picture, so an owner
+    // that never cuts one (the top strip's revealed panel) was left see-through to the page under it.
     holeMask.fillRule = .evenOdd
-    inner.mask = holeMask
     isHidden = true
   }
 

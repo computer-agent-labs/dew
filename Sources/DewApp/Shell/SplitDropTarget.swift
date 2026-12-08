@@ -93,12 +93,29 @@ final class SplitDropTarget: NSView {
   }
 
   /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no favorite), and that pane's card takes it; the pair's:
-  /// `DragController.pairTakes`.
+  /// `DragController.pairTakes`. Observes `app.sidebar.stripMounted` so a newly mounted strip binds local lift before
+  /// the first strip drag (design rule R5), while ordinary left-column Main/Side cards skip `roots` and layout-drag observation (2026-12-07).
   private func readWanted() -> Bool {
-    if slot == .pairCard { return app.sidebar.tabDrag?.draggingTab.map { DragController.pairTakes($0, app: app) } ?? false }
+    let tab: BrowserTab
+    if let session = app.sidebar.tabDrag {
+      guard !session.movesGroup, app.sidebar.favoriteDrag == nil, let dragged = session.draggingTab else { return false }
+      tab = dragged
+      if slot == .pairCard { return DragController.pairTakes(tab, rootsCount: session.roots.count, app: app) }
+    } else if app.sidebar.stripMounted {
+      _ = app.layout.isDraggingSidebarItem
+      guard let stripDrag = app.dragController.strip?.row.drag,
+            let lifted = stripDrag.lifted, !lifted.favorite,
+            case .page(let page) = lifted.dragged else { return false }
+      tab = page
+      if slot == .pairCard {
+        let count = stripDrag.carriedSession?.roots.count ?? TabDragSession(draggingTab: page).roots.count
+        return DragController.pairTakes(tab, rootsCount: count, app: app)
+      }
+    } else {
+      return false
+    }
     // A side page picked out of its pair: the side card takes it too, to stay there unpaired.
-    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.favoriteDrag == nil,
-          tab.displayInSideView != slot.toSide || (slot == .sideCard && tab.attachedToID != nil) else { return false }
+    guard tab.displayInSideView != slot.toSide || (slot == .sideCard && tab.attachedToID != nil) else { return false }
     return DragController.otherPaneTakes(tab, app: app)
   }
 

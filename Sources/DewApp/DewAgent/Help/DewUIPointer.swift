@@ -34,7 +34,9 @@ enum DewUIPointer {
     let topBar = id.hasPrefix("topbar.") && !layout.currentShowTopBar
     let inSidebar = id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.")
       || id.hasPrefix("workspaceTitle.")
-    return (topBar, inSidebar && !layout.sidebarVisible)
+    // A strip (the sidebar at the top or bottom) has no page rows, title or applets' grid: nothing to hold it out for (the
+    // card then says its target isn't on screen, as for anything else missing).
+    return (topBar, inSidebar && !layout.sidebarVisible && !layout.sidebarPlacement.isHorizontal)
   }
 
   /// Where a card of `size` goes beside `target` (screen) in `window`, clear of it and of `avoid`, and its notch towards

@@ -2526,18 +2526,11 @@ final class TabRow: NSView {
     // The 18 pt grid centred in the icon slot, its origin on whole pixels (at 8.5 pt every dot was drawn over two
     // pixels).
     let scale = window?.backingScaleFactor ?? 2
-    let origin = CGPoint(x: Pixel.round(Metrics.tabPadding + (RowSize.iconSlot - 18) / 2, scale: scale),
-                         y: Pixel.round((bounds.height - 18) / 2, scale: scale))
-    let path = CGMutablePath()
-    var cells = [(1, 2), (2, 2), (2, 3)]
-    if active { cells.append((2, 4)) }
-    for (row, col) in cells {
-      path.addEllipse(in: CGRect(x: origin.x + CGFloat(col) * 4, y: origin.y + CGFloat(row) * 4, width: 2, height: 2))
-    }
+    let origin = SubpageDots.origin(slotStart: Metrics.tabPadding, rowHeight: bounds.height, scale: scale)
     subTabDots.frame = bounds
-    subTabDots.path = path
-    subTabDots.fillColor = (active ? shown.tabColor(opaque: true) : NSColor.labelColor).cgColor(in: appearance)
-    let opacity: CGFloat = active || hovered ? 1 : 0.35
+    subTabDots.path = SubpageDots.path(at: origin, active: active)
+    subTabDots.fillColor = SubpageDots.color(active: active, accent: shown.tabColor(opaque: true)).cgColor(in: appearance)
+    let opacity = SubpageDots.opacity(active: active, hovered: hovered)
     if appearing, motion != nil {
       CATransaction.begin()
       CATransaction.setDisableActions(true)

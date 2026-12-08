@@ -257,9 +257,10 @@ public enum SidebarRowsBuilder {
     rows += main.pinned
     if !isEmpty {
       // "Drop here to lock" for a page that isn't above the hairline already (the model's: it doesn't come and go
-      // with the slot).
+      // with the slot), and only while nothing is pinned (2026-12-06): with pinned rows the section takes the page
+      // itself, its slot among them or a folder on one, and no row comes in to move the list under the hand.
       // (Not in Quick: nothing is pinned there.)
-      if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
+      if let drag, main.pinned.isEmpty, !startsAboveHairline(drag), base.workspace?.isQuick != true {
         rows.append(.init(kind: .pinDropArea(taken: slotIsInPinnedSection(drag))))
       // Nothing pinned yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
       } else if drag == nil, revealPinDropArea, main.pinned.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {

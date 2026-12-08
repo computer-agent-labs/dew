@@ -95,6 +95,21 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertFalse(shown(pinArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
   }
 
+  /// "Drop here to lock" comes with a drag only while nothing is pinned (2026-12-06): with pinned rows the section takes
+  /// the page itself (its slot among them, or a folder on one), and no row comes in to move the list.
+  func testDropHereToLockShowsInADragOnlyWhileNothingIsPinned() {
+    let a = tab("a"); tab("b")
+    func offersArea(_ page: BrowserTab) -> Bool {
+      SidebarRowsBuilder.rows(for: ws, drag: TabDragSession(draggingTab: page)).contains {
+        if case .pinDropArea = $0.kind { return true }
+        return false
+      }
+    }
+    XCTAssertTrue(offersArea(a), "nothing pinned: the area shows")
+    actions.togglePin(named("b"))
+    XCTAssertFalse(offersArea(a), "a page pinned: no area, the section takes it")
+  }
+
   /// The Side section has no line and nothing pinned (`PinnedSection.canPin`): Pin on a side page is
   /// refused, a selection pins its Main pages only, and a side page pinned on a Mac on an earlier build lets go of its
   /// pin at launch and after a sync batch (`repair`).

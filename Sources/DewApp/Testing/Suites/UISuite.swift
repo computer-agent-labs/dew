@@ -315,6 +315,611 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after mini-window round trip")
       }
 
+      // Column regression guards: fresh pickup indent inside 300 ms, closed-panel loose Side
+      // reorder keeping the panel closed, and column exterior tear-out when mouse-up reports another Dew window.
+      s.test("drag: column preserves pickup indent, closed-panel Side reorder, and second-window exterior tear-out",
+             timeout: 120, requires: shell.union([.foreground])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let t = try await ctx.workspace(d, "ColR3", tree: [("A", []), ("B", []), ("C", [])])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["A"] }, "tab A")
+        let b = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["B"] }, "tab B")
+        let c = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["C"] }, "tab C")
+        let otherWS = app.actions.createWorkspace(title: "ColR3 Other", icon: "star", goTo: false)
+        var secondApp: AppState?
+        ctx.onCleanup {
+          if let secondApp, !secondApp.isClosed { secondApp.window?.close() }
+          for tab in [a, b, c] {
+            if tab.liveState.miniWindowID != nil { app.effects.returnFromMiniWindow(tab) }
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.actions.deleteWorkspace(otherWS, undoable: false)
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.goToTab(a)
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        await ctx.sleep(0.35)
+
+        // 1. Bug 1: lift B and move right past 55% of its row at the same height inside the 300 ms pickup band.
+        let bRow = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "row B for pickup indent")
+        let g1 = await E2EDragGesture.begin(at: NSPoint(x: bRow.minX + bRow.width * 0.22, y: bRow.midY), in: w)
+        await g1.move(to: NSPoint(x: bRow.minX + bRow.width * 0.78, y: bRow.midY), duration: 0.08)
+        let hadSlot = app.sidebar.tabDrag?.draggedPosition != nil
+        let hadIndent = app.sidebar.tabDrag?.draggedIsSubTab == true
+        await g1.release()
+        try await ctx.waitUntil("Bug 1: drag finished", timeout: 2) { d.e2eDragProjection() == nil }
+        ctx.expect(hadSlot && hadIndent, "Bug 1: fresh column pickup keeps its slot lit and indents within 300 ms",
+                   "slot=\(hadSlot) indent=\(hadIndent)")
+        ctx.expect(b.parent === a, "Bug 1: B becomes A's child on release")
+        if b.parent != nil { app.actions.removeSubtab(b, canUndo: false) }
+        await ctx.sleep(0.25)
+
+        // 2. Bug 2: reorder two loose Side pages with the right panel closed; the panel must stay closed.
+        app.actions.sendPagesAcross([b, c], toSide: true)
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        try await ctx.waitUntil("Bug 2: right panel closed", timeout: 3) {
+          !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+        }
+        await ctx.sleep(0.3)
+        try ctx.require(ws.secondaryTabs.count >= 2, "Bug 2: two loose Side pages")
+        let firstSide = ws.secondaryTabs[0]
+        let secondSide = ws.secondaryTabs[1]
+        let secondRow = try ctx.unwrap(await ctx.rowFrame(d, secondSide.id.uuidString), "second side row")
+        let g2 = await E2EDragGesture.begin(at: NSPoint(x: secondRow.minX + secondRow.width * 0.3, y: secondRow.midY), in: w)
+        await g2.move(to: NSPoint(x: secondRow.minX + secondRow.width * 0.3, y: secondRow.midY + 14), duration: 0.1)
+        try await ctx.waitUntil("Bug 2: Side drag started", timeout: 2) { d.e2eDragProjection() != nil }
+        // Re-read the target row after drag-start rows (Pin / headers) shift the list.
+        let liveFirstRow = try ctx.unwrap(await ctx.rowFrame(d, firstSide.id.uuidString), "live first side row")
+        await g2.move(to: NSPoint(x: liveFirstRow.minX + liveFirstRow.width * 0.3, y: liveFirstRow.maxY - 4), duration: 0.25)
+        await g2.hover(0.1)
+        await g2.release()
+        try await ctx.waitUntil("Bug 2: second Side page moved before first in Side", timeout: 3) {
+          let sideIDs = ws.secondaryTabs.map(\.id)
+          guard let si = sideIDs.firstIndex(of: secondSide.id), let fi = sideIDs.firstIndex(of: firstSide.id) else { return false }
+          return si < fi && d.e2eDragProjection() == nil
+        }
+        await ctx.sleep(0.25)
+        ctx.expect(!app.rightPanel.showing && !app.rightPanel.isShowingOrOpening,
+                   "Bug 2: column loose Side reorder preserves closed right panel")
+
+        // 3. Bug 8: column exterior drag released with a second Dew window as event.window still tears out.
+        app.actions.sendPagesAcross([b, c], toSide: false)
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        await ctx.sleep(0.3)
+        let second = app.services.windows.openWindow(showing: otherWS,
+                                                     frame: NSRect(x: w.frame.maxX + 40, y: w.frame.minY, width: 520, height: 420),
+                                                     makeKey: false)
+        secondApp = second
+        let w2 = try ctx.unwrap(second.window, "second Dew window")
+        w.makeKeyAndOrderFront(nil)
+        await ctx.sleep(0.25)
+        let bMain = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "main row B for tear-out")
+        let start = NSPoint(x: bMain.minX + bMain.width * 0.3, y: bMain.midY)
+        if let down = E2EInput.mouseEvent(.leftMouseDown, at: start, in: w, pressure: 1) { E2EInput.dispatch(down) }
+        await ctx.sleep(0.08)
+        if let drag1 = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: start.x + 14, y: start.y), in: w, pressure: 1) {
+          E2EInput.dispatch(drag1)
+        }
+        try await ctx.waitUntil("Bug 8: column drag started", timeout: 2) { app.sidebar.tabDrag?.draggingTab === b }
+        if let dragOut = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: -100, y: start.y), in: w, pressure: 1) {
+          E2EInput.dispatch(dragOut)
+        }
+        await ctx.sleep(0.08)
+        let outsideInW2 = w2.convertPoint(fromScreen: NSPoint(x: w.frame.minX - 100, y: w.frame.midY))
+        if let up = E2EInput.mouseEvent(.leftMouseUp, at: outsideInW2, in: w2, pressure: 0) { E2EInput.dispatch(up) }
+        try await ctx.waitUntil("Bug 8: column drag still tears out to mini-window on second-window mouse-up", timeout: 3) {
+          b.liveState.miniWindowID != nil && !app.sidebar.isDragging
+        }
+        app.effects.returnFromMiniWindow(b)
+        w2.close()
+        secondApp = nil
+      }
+
+      // Ordinary left-column Main -> empty Side list drop and Side pane-card Undo keep pre-PR (e2bfe39bf)
+      // right-panel behavior.
+      s.test("drag: column empty Side list drop and pane-card Undo keep pre-PR right-panel state", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "AppState")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let t = try await ctx.workspace(d, "ColR4", tree: [("A", []), ("B", []), ("C", [])])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["A"] }, "tab A")
+        let b = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["B"] }, "tab B")
+        let c = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["C"] }, "tab C")
+        ctx.onCleanup {
+          for tab in [a, b, c] {
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        @MainActor func emptySideDropRect() -> NSRect? {
+          guard let tabList = app.dragController.tabList, let sideTable = tabList.sideTable else { return nil }
+          for i in 0..<sideTable.numberOfRows {
+            if case .emptyDropArea(.side)? = tabList.row(i, in: sideTable)?.kind {
+              return sideTable.convert(sideTable.rect(ofRow: i), to: nil)
+            }
+          }
+          return nil
+        }
+
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.goToTab(a)
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        try await ctx.waitUntil("Bug 1: right panel closed before column empty-Side drop", timeout: 3) {
+          !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+        }
+        await ctx.sleep(0.3)
+
+        // 1. Lift Main page B, wait for hover split, drop on the empty Side list area: B moves to Side and the split
+        // screen stays open showing B; Undo puts B back in Main and closes the panel as before the drag (2026-12-07).
+        let bRow1 = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "row B for empty Side list drop")
+        let gEmpty = await E2EDragGesture.begin(at: NSPoint(x: bRow1.minX + bRow1.width * 0.3, y: bRow1.midY), in: w)
+        await gEmpty.move(to: NSPoint(x: bRow1.minX + bRow1.width * 0.3 + 12, y: bRow1.midY), duration: 0.08)
+        try await ctx.waitUntil("Bug 1: drag started with hover split open", timeout: 2) {
+          app.sidebar.tabDrag?.draggingTab === b && app.rightPanel.showing && app.rightPanel.showHover
+        }
+        await ctx.sleep(0.35)
+        let sideArea = try ctx.unwrap(emptySideDropRect(), "column empty Side drop area")
+        await gEmpty.move(to: NSPoint(x: sideArea.midX, y: sideArea.midY), duration: 0.2)
+        try await ctx.waitUntil("Bug 1: empty Side list area lit", timeout: 2) {
+          app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side)
+        }
+        await gEmpty.release()
+        try await ctx.waitUntil("Bug 1: B moved to Side via empty Side list area and split stays open showing B", timeout: 3) {
+          b.displayInSideView && ws.secondaryTab === b && !app.sidebar.isDragging
+            && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.25)
+        app.undo()
+        try await ctx.waitUntil("Bug 1: Undo after column empty-Side drop returns B to Main with panel closed", timeout: 3) {
+          !b.displayInSideView && ws.secondaryTab == nil
+            && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
+        }
+        await ctx.sleep(0.25)
+
+        // 2. Lift Main page B, wait for hover split, drop on the Side pane card, then Undo: B returns to Main and Undo
+        // closes the panel back to its pre-drag state (2026-12-07).
+        let bRow2 = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "row B for Side pane card drop")
+        let gCard = await E2EDragGesture.begin(at: NSPoint(x: bRow2.minX + bRow2.width * 0.3, y: bRow2.midY), in: w)
+        await gCard.move(to: NSPoint(x: bRow2.minX + bRow2.width * 0.3 + 12, y: bRow2.midY), duration: 0.08)
+        try await ctx.waitUntil("Bug 1: pane-card drag started with hover split and target", timeout: 3) {
+          app.sidebar.tabDrag?.draggingTab === b && app.rightPanel.showing && app.rightPanel.showHover
+            && d.e2eSplitDropTargetFrame() != nil
+        }
+        let splitCard = try ctx.unwrap(d.e2eSplitDropTargetFrame(), "Side pane card frame")
+        await gCard.move(to: NSPoint(x: splitCard.midX, y: splitCard.midY), duration: 0.25)
+        try await ctx.waitUntil("Bug 1: Side pane card lit", timeout: 2) {
+          app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
+        }
+        await gCard.release()
+        try await ctx.waitUntil("Bug 1: B moved to Side via pane card and panel stays open", timeout: 3) {
+          b.displayInSideView && ws.secondaryTab === b && !app.sidebar.isDragging
+            && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.25)
+        app.undo()
+        try await ctx.waitUntil("Bug 1: Undo after column Side pane-card drop returns B to Main with panel closed", timeout: 3) {
+          !b.displayInSideView && ws.secondaryTab == nil
+            && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
+        }
+        await ctx.sleep(0.25)
+
+        // 3. Column populated Side, panel closed: with B in Side and right panel closed, dragging
+        // background Main C beside B keeps the split open showing C; Undo restores B and closes the panel (2026-12-07).
+        app.actions.sendPagesAcross([b], toSide: true)
+        app.actions.goToTab(a)
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        try await ctx.waitUntil("Decision 1 column: panel closed with B in Side", timeout: 3) {
+          b.displayInSideView && ws.secondaryTab === b && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+        }
+        await ctx.sleep(0.25)
+        let cRowClosed = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C for closed-panel populated Side drop")
+        let gPopClosed = await E2EDragGesture.begin(at: NSPoint(x: cRowClosed.minX + cRowClosed.width * 0.3, y: cRowClosed.midY), in: w)
+        await gPopClosed.move(to: NSPoint(x: cRowClosed.minX + cRowClosed.width * 0.3, y: cRowClosed.midY - 14), duration: 0.08)
+        try await ctx.waitUntil("Decision 1 column: hover split opened for C", timeout: 2) {
+          app.sidebar.tabDrag?.draggingTab === c && app.rightPanel.showing && app.rightPanel.showHover
+        }
+        let bRowClosed = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "live Side row B (panel closed)")
+        await gPopClosed.move(to: NSPoint(x: bRowClosed.minX + bRowClosed.width * 0.3, y: bRowClosed.minY + 4), duration: 0.25)
+        await gPopClosed.hover(0.1)
+        await gPopClosed.release()
+        try await ctx.waitUntil("Decision 1 column: C moved to populated Side keeping split open showing C", timeout: 3) {
+          c.displayInSideView && ws.secondaryTab === c && !app.sidebar.isDragging
+            && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.25)
+        app.undo()
+        try await ctx.waitUntil("Decision 1 column: Undo after populated Side drop restores B and closes panel", timeout: 3) {
+          !c.displayInSideView && ws.secondaryTab === b
+            && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
+        }
+        await ctx.sleep(0.25)
+
+        // 4. Column cancelled drag: lifting Main C opens hover split; releasing back on C closes
+        // the preview and leaves C in Main (2026-12-07).
+        let cRowCancel = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C for cancelled column drag")
+        let gCancel = await E2EDragGesture.begin(at: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3, y: cRowCancel.midY), in: w)
+        await gCancel.move(to: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3 + 12, y: cRowCancel.midY), duration: 0.08)
+        try await ctx.waitUntil("Decision 1 column cancel: hover split opened", timeout: 2) {
+          app.sidebar.tabDrag?.draggingTab === c && app.rightPanel.showing && app.rightPanel.showHover
+        }
+        await gCancel.move(to: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3, y: cRowCancel.midY), duration: 0.1)
+        await gCancel.release()
+        try await ctx.waitUntil("Decision 1 column cancel: cancelled drag closes hover split", timeout: 3) {
+          !c.displayInSideView && !app.sidebar.isDragging
+            && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
+        }
+        await ctx.sleep(0.25)
+
+        // 5. Column populated Side with Downloads open: dropping background Main C beside B shows
+        // C in .sideWebView, and Undo restores Downloads and B (2026-12-07).
+        app.actions.goToTab(a)
+        app.rightPanel.sideViewType = .downloadManager
+        app.rightPanel.showing = true
+        try await ctx.waitUntil("F4 column: Downloads open with B in Side", timeout: 3) {
+          b.displayInSideView && ws.secondaryTab === b && app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        }
+        await ctx.sleep(0.25)
+        let cRow = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C for column background Main -> Side")
+        let gBg = await E2EDragGesture.begin(at: NSPoint(x: cRow.minX + cRow.width * 0.3, y: cRow.midY), in: w)
+        await gBg.move(to: NSPoint(x: cRow.minX + cRow.width * 0.3, y: cRow.midY - 14), duration: 0.08)
+        try await ctx.waitUntil("F4 column: drag started", timeout: 2) { app.sidebar.tabDrag?.draggingTab === c }
+        let liveBRow = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "live Side row B")
+        await gBg.move(to: NSPoint(x: liveBRow.minX + liveBRow.width * 0.3, y: liveBRow.minY + 4), duration: 0.25)
+        await gBg.hover(0.1)
+        await gBg.release()
+        try await ctx.waitUntil("Decision 1 column: background C moved to Side showing C in .sideWebView", timeout: 3) {
+          c.displayInSideView && ws.secondaryTab === c && !app.sidebar.isDragging
+            && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.25)
+        app.undo()
+        try await ctx.waitUntil("Decision 1 column: Undo restores Downloads and B", timeout: 3) {
+          !c.displayInSideView && ws.secondaryTab === b
+            && app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        }
+      }
+
+      // F6 in the real left column: returning a displayed Side page to Main through a positional gap keeps its dormant
+      // pair asleep (matches e2bfe39bf verbatim).
+      s.test("drag: column Side-to-Main keeps dormant pair asleep", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "AppState")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let t = try await ctx.workspace(d, "ColF6", tree: [("A", []), ("M", []), ("S", []), ("R", [])],
+                                        urls: [
+                                          URL(string: "https://a.f6.example")!,
+                                          URL(string: "https://m.f6.example")!,
+                                          URL(string: "https://s.f6.example")!,
+                                          URL(string: "https://r.f6.example")!,
+                                        ])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["A"] }, "tab A")
+        let m = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["M"] }, "tab M")
+        let s = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["S"] }, "tab S")
+        let r = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["R"] }, "tab R")
+        ctx.onCleanup {
+          for tab in [a, m, s, r] {
+            tab.attachedToID = nil
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.toggleTabInSideView(s)
+        app.actions.toggleTabInSideView(r)
+        app.actions.goToTab(m)
+        try ctx.require(app.actions.attach(s, to: m), "F6: paired S with M")
+        // Send M to Side and keep a dormant attachment ID on S (as when synced/restored while M is in Side), arrange M
+        // above loose R, with M showing in Side.
+        app.actions.toggleTabInSideView(m, roundTrip: true)
+        s.attachedToID = m.id
+        try ctx.require(s.attachedToID == m.id && ws.attachedSide(of: m) == nil, "F6: dormant pair S on Side M")
+        app.actions.moveTab(m, relativeTo: r, isAbove: true, updateSection: false)
+        app.actions.setSecondary(m, in: ws)
+        app.rightPanel.sideViewType = .sideWebView
+        app.rightPanel.showing = true
+        await ctx.sleep(0.35)
+
+        let mRow = try ctx.unwrap(await ctx.rowFrame(d, t["M"]), "row M in Side")
+        let gF6 = await E2EDragGesture.begin(at: NSPoint(x: mRow.minX + mRow.width * 0.3, y: mRow.midY), in: w)
+        await gF6.move(to: NSPoint(x: mRow.minX + mRow.width * 0.3, y: mRow.midY + 14), duration: 0.08)
+        try await ctx.waitUntil("F6: M lifted in column", timeout: 2) { app.sidebar.tabDrag?.draggingTab === m }
+        let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["A"]), "row A in Main")
+        await gF6.move(to: NSPoint(x: aRow.minX + aRow.width * 0.3, y: aRow.minY + 4), duration: 0.25)
+        await gF6.hover(0.1)
+        await gF6.release()
+        try await ctx.waitUntil("F6: M returned to Main leaving loose successor R showing, not dormant pair S", timeout: 3) {
+          !m.displayInSideView && ws.primaryTab === m && ws.secondaryTab === r && !app.sidebar.isDragging
+        }
+      }
+
+      // H1 in the real left column: dropping an untouched active New Page N with a background page B beside Side S
+      // preserves both page identities in both pickup orders ([N, B] and [B, N]) with one Undo.
+      s.test("drag: column grouped active New Page and background page beside Side preserves both (H1)", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "AppState")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let t = try await ctx.workspace(d, "ColH1", tree: [("A", []), ("B", []), ("S", [])],
+                                        urls: [
+                                          URL(string: "https://a.h1.example")!,
+                                          URL(string: "https://b.h1.example")!,
+                                          URL(string: "https://s.h1.example")!,
+                                        ])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["A"] }, "tab A")
+        let b = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["B"] }, "tab B")
+        let s = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["S"] }, "tab S")
+        ctx.onCleanup {
+          ws.liveState.selection = []
+          for tab in ws.tabs {
+            tab.attachedToID = nil
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.toggleTabInSideView(s)
+        app.actions.setSecondary(s, in: ws)
+        let n = try ctx.unwrap(app.actions.newPage(openCommandBar: false), "fresh New Page N")
+        try ctx.require(n.isFreshNewPage && ws.primaryTab === n && ws.primaryTabs.map(\.id) == [n.id, a.id, b.id],
+                        "H1 setup: N, A, B in Main with active fresh New Page N")
+        app.rightPanel.showHover = false
+        app.rightPanel.sideViewType = .sideWebView
+        app.rightPanel.showing = false
+        await ctx.sleep(0.35)
+
+        for (label, lifted) in [("lift N ([N, B])", n), ("lift B ([B, N])", b)] {
+          ws.liveState.selection = [n, b]
+          await ctx.sleep(0.2)
+          let changeBefore = app.undoChangeCount
+          let liftRow = try ctx.unwrap(await ctx.rowFrame(d, lifted.id.uuidString), "\(label) lift row")
+          let g = await E2EDragGesture.begin(at: NSPoint(x: liftRow.minX + liftRow.width * 0.3, y: liftRow.midY), in: w)
+          await g.move(to: NSPoint(x: liftRow.minX + liftRow.width * 0.3, y: liftRow.midY - 14), duration: 0.08)
+          try await ctx.waitUntil("H1 \(label): lifted with both N and B selected", timeout: 2) {
+            app.sidebar.tabDrag?.draggingTab === lifted
+              && app.sidebar.tabDrag?.roots.map(\.id).contains(n.id) == true
+              && app.sidebar.tabDrag?.roots.map(\.id).contains(b.id) == true
+          }
+          let sRow = try ctx.unwrap(await ctx.rowFrame(d, t["S"]), "\(label) row S in Side")
+          await g.move(to: NSPoint(x: sRow.minX + sRow.width * 0.3, y: sRow.minY + 4), duration: 0.25)
+          await g.hover(0.1)
+          await g.release()
+          try await ctx.waitUntil("H1 \(label): both N and B survive in Side with Side open", timeout: 3) {
+            !app.sidebar.isDragging
+              && n.workspace === ws && !n.liveState.pendingDeletion && n.displayInSideView
+              && b.workspace === ws && !b.liveState.pendingDeletion && b.displayInSideView
+              && ws.primaryTab === a && ws.secondaryTab === n
+              && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+          }
+          ctx.expectEqual(app.undoChangeCount, changeBefore + 1, "H1 \(label): one Undo step")
+          app.undo()
+          try await ctx.waitUntil("H1 \(label): Undo restores N and B to Main and closes Side", timeout: 3) {
+            ws.primaryTabs.map(\.id) == [n.id, a.id, b.id]
+              && !n.displayInSideView && !b.displayInSideView
+              && ws.primaryTab === n && ws.secondaryTab === s
+              && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+          }
+          await ctx.sleep(0.25)
+        }
+      }
+
+      // H5 in the real left column: opening Side (⌘→) between two inverse Main-only reorders within 5s still coalesces
+      // Drop 1's Undo, matching e2bfe39bf.
+      s.test("drag: column inverse Main reorders with Side toggle between them coalesce Undo (H5)", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "AppState")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let t = try await ctx.workspace(d, "ColH5", tree: [("A", []), ("B", []), ("C", []), ("S", []), ("Z", [])],
+                                        urls: [
+                                          URL(string: "https://a.h5.example")!,
+                                          URL(string: "https://b.h5.example")!,
+                                          URL(string: "https://c.h5.example")!,
+                                          URL(string: "https://s.h5.example")!,
+                                          URL(string: "https://z.h5.example")!,
+                                        ])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["A"] }, "tab A")
+        let b = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["B"] }, "tab B")
+        let c = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["C"] }, "tab C")
+        let s = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["S"] }, "tab S")
+        let sentinel = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["Z"] }, "tab Z")
+        ctx.onCleanup {
+          for tab in [a, b, c, s, sentinel] {
+            tab.attachedToID = nil
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.toggleTabInSideView(s)
+        app.actions.setSecondary(s, in: ws)
+        app.actions.goToTab(a)
+        // Push a known prior Undo step (closing sentinel Z) so we can verify ⌘Z after Drop 2 restores Z instead of
+        // re-moving B after C, even if the global undo stack is at capacity.
+        app.actions.removeTab(sentinel)
+        app.rightPanel.showHover = false
+        app.rightPanel.sideViewType = .sideWebView
+        app.rightPanel.showing = true
+        await ctx.sleep(0.3)
+        // Close Side with ⌘→ while its view is `.sideWebView`.
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("H5 setup: Side closed with view sideWebView", timeout: 3) {
+          !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.25)
+
+        let changeBefore = app.undoChangeCount
+        // Drop 1: drag B after C in Main (hover preview opens during drag, closes on finish).
+        let r1 = try await ctx.drag(d, w, t["B"], onto: t["C"], above: false, indent: false, duration: 0.3)
+        try ctx.require(r1.projectionMatched, "H5 Drop 1: projection matched below C")
+        try await ctx.waitUntil("H5 Drop 1: B moved after C and hover closed", timeout: 3) {
+          !app.sidebar.isDragging && ws.primaryTabs.map(\.id) == [a.id, c.id, b.id]
+            && !app.rightPanel.showing && !app.rightPanel.showHover
+        }
+        ctx.expectEqual(app.undoChangeCount, changeBefore + 1, "H5 Drop 1: registered 1 Undo")
+
+        // Open Side with ⌘→ (adds no Undo, leaves primary/secondary IDs intact).
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("H5: Side opened with ⌘→", timeout: 3) {
+          app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+            && ws.primaryTab === a && ws.secondaryTab === s
+        }
+        ctx.expectEqual(app.undoChangeCount, changeBefore + 1, "H5: panel toggle adds no Undo")
+
+        // Drop 2 (within 5s): drag B back before C at root depth.
+        let r2 = try await ctx.drag(d, w, t["B"], onto: t["C"], above: true, indent: false, duration: 0.3)
+        try ctx.require(r2.projectionMatched, "H5 Drop 2: projection matched above C")
+        try await ctx.waitUntil("H5 Drop 2: B restored before C", timeout: 3) {
+          !app.sidebar.isDragging && ws.primaryTabs.map(\.id) == [a.id, b.id, c.id]
+        }
+        // Coalescing removed Drop 1's Undo instead of stacking a 2nd step: ⌘Z now restores sentinel Z, NOT B after C.
+        app.undo()
+        try await ctx.waitUntil("H5: ⌘Z restores prior closed page Z and keeps [A, B, C] order", timeout: 3) {
+          !sentinel.liveState.pendingDeletion && ws.tabs.contains { $0 === sentinel }
+            && ws.primaryTabs.prefix(3).map(\.id) == [a.id, b.id, c.id]
+        }
+      }
+
+      // In the real left column: Main has fresh active New Page N, A, M (paired with P), and loose Side T.
+      // Selecting N, lifting P from M's right half, and dropping level beside T preserves both P and N, keeps Side open,
+      // and restores N in Main plus P's pair on M with one Undo.
+      s.test("drag: column detached paired Side half with selected active New Page beside Side preserves both and restores pair on Undo (H1)",
+             requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "AppState")
+        let priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        let tTree = try await ctx.workspace(d, "ColR12H1", tree: [("A", []), ("M", []), ("P", []), ("T", [])],
+                                            urls: [
+                                              URL(string: "https://a.r12h1.example")!,
+                                              URL(string: "https://m.r12h1.example")!,
+                                              URL(string: "https://p.r12h1.example")!,
+                                              URL(string: "https://t.r12h1.example")!,
+                                            ])
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tTree.ws }, "column workspace")
+        let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tTree["A"] }, "tab A")
+        let m = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tTree["M"] }, "tab M")
+        let p = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tTree["P"] }, "tab P")
+        let t = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tTree["T"] }, "tab T")
+        ctx.onCleanup {
+          ws.liveState.selection = []
+          for tab in ws.tabs {
+            tab.attachedToID = nil
+            if tab.parent != nil { app.actions.removeSubtab(tab, canUndo: false) }
+            if tab.displayInSideView { app.actions.toggleTabInSideView(tab) }
+          }
+          app.rightPanel.showHover = false
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+
+        try await ctx.env.ensureForeground(w)
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        app.actions.goToWorkspace(ws)
+        app.actions.toggleTabInSideView(p)
+        app.actions.toggleTabInSideView(t)
+        try ctx.require(app.actions.attach(p, to: m), "H1 setup: pair P with M")
+        let n = try ctx.unwrap(app.actions.newPage(openCommandBar: false), "fresh New Page N")
+        app.actions.setSecondary(t, in: ws)
+        try ctx.require(n.isFreshNewPage && ws.primaryTab === n && ws.primaryTabs.map(\.id) == [n.id, a.id, m.id]
+                          && p.attachedToID == m.id && ws.secondaryTab === t,
+                        "H1 setup: N, A, M(paired P) in Main; loose T in Side")
+        app.rightPanel.showHover = false
+        app.rightPanel.sideViewType = .sideWebView
+        app.rightPanel.showing = false
+        await ctx.sleep(0.35)
+
+        // Select N only, then lift P from the right half of M's row and drop level beside T.
+        ws.liveState.selection = [n]
+        await ctx.sleep(0.2)
+        let changeBefore = app.undoChangeCount
+        let mRow = try ctx.unwrap(await ctx.rowFrame(d, tTree["M"]), "paired row M")
+        let start = NSPoint(x: mRow.minX + mRow.width * 0.72, y: mRow.midY)
+        let g = await E2EDragGesture.begin(at: start, in: w)
+        await g.move(to: NSPoint(x: start.x, y: start.y - 14), duration: 0.08)
+        try await ctx.waitUntil("H1 column: paired half P lifted carrying [P, N]", timeout: 2) {
+          app.sidebar.tabDrag?.draggingTab === p
+            && app.sidebar.tabDrag?.roots.map(\.id) == [p.id, n.id]
+        }
+        let tRow = try ctx.unwrap(await ctx.rowFrame(d, tTree["T"]), "Side row T")
+        await g.move(to: NSPoint(x: tRow.minX + tRow.width * 0.25, y: tRow.minY + 4), duration: 0.25)
+        await g.hover(0.1)
+        await g.release()
+
+        try await ctx.waitUntil("H1 column: both P and N survive in Side with Side open", timeout: 3) {
+          !app.sidebar.isDragging
+            && p.workspace === ws && !p.liveState.pendingDeletion && p.displayInSideView && p.attachedToID == nil
+            && n.workspace === ws && !n.liveState.pendingDeletion && n.displayInSideView
+            && ws.primaryTab === a && ws.secondaryTab === n
+            && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
+        }
+        ctx.expectEqual(app.undoChangeCount, changeBefore + 1, "H1 column: one Undo step")
+        app.undo()
+        try await ctx.waitUntil("H1 column: Undo restores N in Main, P's pair on M, and closes Side", timeout: 3) {
+          ws.primaryTabs.map(\.id) == [n.id, a.id, m.id]
+            && !n.displayInSideView && n.workspace === ws && !n.liveState.pendingDeletion
+            && p.displayInSideView && p.attachedToID == m.id
+            && ws.primaryTab === n && ws.secondaryTab === t
+            && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+        }
+      }
+
       // MARK: Links, popup modal (mock engine draws links; real engine uses fixtures)
 
       s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell) { ctx in
@@ -1724,6 +2329,11 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The sidebar on the right, the left one's mirror image (UIRightSidebarTests.swift)
       addRightSidebarTests(s)
+      // MARK: The sidebar as a strip at the top (UITopStripTests.swift, UITopStripFoldersTests.swift)
+      addTopStripTests(s)
+      addTopStripFolderTests(s)
+      addTopStripFeedbackTests(s)
+      addStripMouseReview(s)
 
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)

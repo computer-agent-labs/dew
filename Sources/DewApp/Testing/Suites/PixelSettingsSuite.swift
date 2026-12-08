@@ -230,6 +230,10 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             await px.hover("preferences.theme.magic")
             await px.shot("general-theme-cards/hover/\(look.name)", park: false)
           }
+          // Sidebar position: its four tiles, each the window with the sidebar there (Top and Bottom: the strip of pills).
+          if await px.reveal("preferences.sidebarPosition.bottom", in: "preferences.appearance.list") {
+            await px.shot("general-sidebar-position/\(look.name)")
+          }
           // App icon: the second choice picked (it's put back after).
           let icons = UIAnchors.ids(prefix: "preferences.appIcon.", in: px.w)
           if icons.count > 1, await px.reveal(icons[1], in: "preferences.appearance.list") {

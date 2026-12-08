@@ -55,9 +55,10 @@ final class Strikethrough {
   }
 
   /// Across `text` (a label: 2 pt of its frame each side are padding), in `color`; the text at `baseOpacity` (half that
-  /// while struck through).
-  func update(_ visible: Bool, over text: NSView, color: NSColor, baseOpacity: CGFloat = 1, appearance: NSAppearance) {
-    let width = max(0, text.frame.width - 4)
+  /// while struck through). `textWidth`: the text's own width with that padding, where the label is wider than its text.
+  func update(_ visible: Bool, over text: NSView, color: NSColor, baseOpacity: CGFloat = 1, appearance: NSAppearance,
+              textWidth: CGFloat? = nil) {
+    let width = max(0, (textWidth ?? text.frame.width) - 4)
     bar.backgroundColor = color.cgColor(in: appearance)
     bar.position = CGPoint(x: text.frame.minX + 2, y: text.frame.midY + 1)
     let target = CGRect(x: 0, y: 0, width: visible ? width : 0, height: 2)

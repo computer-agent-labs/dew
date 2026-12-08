@@ -67,20 +67,27 @@ final class TopBar: NSView {
   private var panelWasShown = false
   /// The left segment's width as last laid out (its controls stay put while it leaves).
   private var laidLeftWidth: CGFloat = 0
-  /// With the sidebar on the right (`TopBarLeftSegment`'s mirrored parts): the left segment is the stoplights alone, and
-  /// the sidebar's buttons (its row, then the toggle on the outer edge) head a docked right column in a segment of their
-  /// own on the frame (`topbar.dragStrip.sidebar`, coming and going with `.transition(.opacity)`), or end the right-hand
-  /// cluster (only their room, under a floating panel at opacity 0, taking no clicks).
+  /// A docked right sidebar keeps its toggle at its left and Ask Dew's row at its right end on the frame
+  /// (`topbar.dragStrip.sidebar`, 2026-12-07). Hidden, both sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
   private let sidebarChrome = TopBarChromeNSView()
   private let sidebarFade = OpacityTransition()
   private enum ButtonsHome { case left, sidebar, inline }
   private var buttonsHome = ButtonsHome.left
-  /// The right sidebar's buttons at the cluster's end, under its floating panel: drawn clear, no clicks.
+  /// The right sidebar's inline buttons are covered when the floating panel shows its own.
   private var inlineCovered = false
 
   /// Space between a card's edge and the controls on its band (TopBarView's).
   static let cardInset: CGFloat = 7
+  /// Uniform gap between adjacent top bar buttons (43 pt centre to centre for 35 pt buttons; 2026-12-07).
+  static let topBarButtonGap: CGFloat = 8
+  /// Equal halves of `topBarButtonGap` on each side of the page/sidebar boundary when the sidebar is on the right,
+  /// keeping Side Page and the sidebar toggle at the same 43 pt centre-to-centre pitch as the page buttons (2026-12-07).
+  static let rightCardInset: CGFloat = topBarButtonGap / 2
+  static let rightToggleInset: CGFloat = topBarButtonGap / 2
+  /// The title row's ends with a strip (`TopBar.layout`): its first and last glyphs 20 pt in from the page card's edges.
+  static let stripRowLeading: CGFloat = 7
+  static let stripRowTrailing: CGFloat = 10
   /// Space between the window's edge and the first control on the frame when there are no stoplights before it: the
   /// sidebar toggle in full screen, a right sidebar's toggle from the window's right edge.
   static let edgeInset: CGFloat = 15
@@ -100,7 +107,7 @@ final class TopBar: NSView {
     focusMode = TopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
     dewAgent = DewAgentButton.make(app: app)
     sidebarDewAgent = DewAgentButton.make(app: app, raised: true)
-    splitScreen = TopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
+    splitScreen = TopBarButton(symbol: BarButtons.sidePageSymbol, identifier: "topbar.splitScreen")
     downloads = TopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     downloads.progressFrameID = "topbar.downloads.progress"
     mainPill = TitlePill(app: app, side: false)
@@ -174,12 +181,7 @@ final class TopBar: NSView {
         app.actions.hints.signal(.sidebarHidden)
       }
     }
-    focusMode.action = { [weak app] in
-      guard let app else { return }
-      let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
-      if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
-      DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
-    }
+    focusMode.action = { [weak app] in app.map { Self.toggleFocusMode($0) } }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
     shown = readShown()
     tints = readTints()
@@ -239,7 +241,7 @@ final class TopBar: NSView {
     ]
     // The left segment's two (the toggle and its Ask Dew) first.
     toolTips.insert(DewAgentButton.toolTip(on: sidebarDewAgent, app: app), at: Self.leftTipCount - 1)
-    // The left segment's under the floating panel or leaving: the panel's header has its own.
+    // The sidebar's buttons' tooltips: while their segment is live and uncovered by the floating panel.
     for tip in toolTips.prefix(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.sidebarButtonsLive ?? false } }
     // The page row's: while their row shows (not under its wipe).
     for tip in toolTips.dropFirst(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
@@ -247,6 +249,14 @@ final class TopBar: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Focus mode's button (here, and the strip's while it has the right-hand buttons): in or out, its toast, and Tips
+  /// learn it was entered.
+  static func toggleFocusMode(_ app: AppState) {
+    let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+    if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
+    DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
+  }
 
   /// "Your buttons" changed what a place shows: the bar laid out again at once, its buttons gliding on `motion` (the
   /// layout's `.animationWrapper(.fastSnap, value: buttonLayout)`).
@@ -265,8 +275,7 @@ final class TopBar: NSView {
   /// and Split View; the right strip. A control's cell counts as its control (the title's text and the fig light's
   /// system button are read through their cells: they sorted last before).
   override func accessibilityChildren() -> [Any]? {
-    // The right sidebar's buttons at the cluster's end under its floating panel: only their room (`.accessibilityHidden`),
-    // the panel's header has them.
+    // The floating right panel has its own toggle and Ask Dew row.
     let children = (super.accessibilityChildren() ?? []).filter { child in
       !(inlineCovered && (AccessibilityFixes.isIn(child, sidebarToggle) || AccessibilityFixes.isIn(child, sidebarRow)))
     }
@@ -276,6 +285,7 @@ final class TopBar: NSView {
       if AccessibilityFixes.isIn(child, mainChrome) { return 3 }
       if AccessibilityFixes.isIn(child, rightChrome) { return 5 }
       if AccessibilityFixes.isIn(child, sidebarSegment) { return 6 }
+      if buttonsHome == .inline, AccessibilityFixes.isIn(child, sidebarToggle) || AccessibilityFixes.isIn(child, sidebarRow) { return 6 }
       if child is TitlePill || AccessibilityFixes.view(of: child).flatMap({ TitlePill.pill(of: $0) }) != nil { return 2 }
       return 4
     }
@@ -290,8 +300,7 @@ final class TopBar: NSView {
     return hit === self ? nil : hit
   }
 
-  /// The sidebar's toggle and row show and take the pointer: in the left segment, the right column's segment, or at the
-  /// cluster's end (not under a floating panel).
+  /// The sidebar's buttons on the left, over the docked right column, or on the exposed right-hand page band.
   private var sidebarButtonsLive: Bool {
     switch buttonsHome {
     case .left: return leftSegment.isLive
@@ -300,18 +309,29 @@ final class TopBar: NSView {
     }
   }
 
-  /// The toggle, the row and its probe into the view that holds them for the sidebar's side.
+  /// Move the sidebar's buttons (probe, toggle and row) between segments as the sidebar changes placement or docks,
+  /// keeping them inside each segment's moving content layer above its drag chrome.
   private func moveSidebarButtons(to home: ButtonsHome) {
-    guard home != buttonsHome else { return }
     buttonsHome = home
-    let holder: NSView = home == .left ? leftSegment : home == .sidebar ? sidebarSegment : mainSegment
-    for view in [sidebarProbe, sidebarToggle, sidebarRow] as [NSView] {
-      view.removeFromSuperview()
-      holder.addSubview(view)
+    for view in [sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { view.removeFromSuperview() }
+    switch home {
+    case .left:
+      leftSegment.insertControl(sidebarProbe, positioned: .above, relativeTo: leftChrome)
+      leftSegment.insertControl(sidebarToggle, positioned: .above, relativeTo: sidebarProbe)
+      leftSegment.insertControl(sidebarRow, positioned: .above, relativeTo: sidebarToggle)
+    case .sidebar:
+      sidebarSegment.addSubview(sidebarProbe, positioned: .above, relativeTo: sidebarChrome)
+      sidebarSegment.addSubview(sidebarToggle, positioned: .above, relativeTo: sidebarProbe)
+      sidebarSegment.addSubview(sidebarRow, positioned: .above, relativeTo: sidebarToggle)
+    case .inline:
+      mainSegment.insertControl(sidebarProbe, positioned: .above, relativeTo: nil)
+      mainSegment.insertControl(sidebarToggle, positioned: .above, relativeTo: nil)
+      mainSegment.insertControl(sidebarRow, positioned: .above, relativeTo: nil)
     }
     inlineCovered = false
-    // Whole again wherever they go (under a floating panel at the cluster's end they were drawn clear).
-    for view in [sidebarToggle, sidebarRow] as [NSView] { LayerMotion.set(view.layer!, "opacity", to: 1, animation: nil) }
+    for view in [sidebarToggle, sidebarRow] as [NSView] {
+      LayerMotion.set(view.layer!, "opacity", to: 1, animation: nil)
+    }
   }
 
   // MARK: The title-bar strip's drag
@@ -369,7 +389,8 @@ final class TopBar: NSView {
     // Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press, so the
     // window server drags nothing from it.
     if let hit = hitTest(superview.convert(point, from: nil)), !hit.isInNativeZoomButton {
-      if window.isMovable { window.isMovable = false }
+      // Shared with the sidebar strip's hold (`WindowMoveHold`): the bar's exit doesn't free the window under the strip.
+      WindowMoveHold.hold(window, by: self)
       heldWindow = window
     } else {
       releaseWindow()
@@ -379,7 +400,7 @@ final class TopBar: NSView {
   private func releaseWindow() {
     guard let held = heldWindow else { return }
     heldWindow = nil
-    if !held.isMovable { held.isMovable = true }
+    WindowMoveHold.release(held, by: self)
   }
 
   /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
@@ -424,108 +445,8 @@ final class TopBar: NSView {
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
-  /// A right sidebar hidden in split screen, the side page showing: the right-hand buttons and the sidebar's row as one
-  /// row with one "…" (`SidebarRowFold`); nil otherwise (each folds on its own, as while customizing). The pill's room:
-  /// from the side row's start (the handle's column and the card's inset past the main card) to the toggle at `end`,
-  /// less the toggle and the 30 pt after the pill; the buttons take theirs with 10 pt after each group that shows. The
-  /// pill's parts: its minimum and the 5 pt its title keeps off them. Worked out in the bar's layout (a change, not
-  /// each frame of its motion).
-  private func sideRowSplit(_ geometry: ShellGeometry, end: CGFloat)
-    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?, compactDewAgent: Bool)? {
-    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay, let sidePill, sidePill.tab != nil,
-          !app.buttonEditing.isEditing else { return nil }
-    let sections = [rightCluster.state.items, sidebarRow.state.items]
-    // Worked out again only when what it's worked out from changes (the bar lays out on many passes of a slide).
-    // A few answers kept: a toggle goes back and forth between two layouts, and a held shortcut between them many times.
-    let key = SidebarRowFoldKey(end: end, start: geometry.mainCard.maxX - geometry.topBar.minX, rowItems: sections[1],
-                                clusterItems: sections[0], pill: ObjectIdentifier(sidePill), pillShown: sidePill.shownVersion,
-                                pillLeft: sidePill.laidMins?.left ?? -1, pillRight: sidePill.laidMins?.right ?? -1,
-                                pillProject: sidePill.laidProjectWidth)
-    let fit: SidebarRowFit
-    if let known = sidebarRowFoldAnswers[key] {
-      fit = known
-    } else {
-      let measure = { [rightCluster, sidebarRow] (shown: [[ButtonLayout.Item]], overflow: Bool) -> CGFloat in
-        let cluster = shown[0].isEmpty ? 0 : rightCluster.wholeWidth(shown: shown[0], overflow: false)
-        let row = shown[1].isEmpty && !overflow ? 0 : sidebarRow.wholeWidth(shown: shown[1], overflow: overflow)
-        return (cluster > 0 ? cluster + 10 : 0) + (row > 0 ? row + 10 : 0)
-      }
-      // A local page's project button in the side pill goes first: to its icon, then into the row's "…".
-      let project = sidePill.projectWidths
-      let dewAgentWords = sidebarRow.dewAgentWordsExtra
-      let widths = SidebarRowFold.steps(rowWidths: SidebarRowFold.widths(sections, measure: measure),
-                                        rowWithOverflow: measure(sections, true), project: project, dewAgentWords: dewAgentWords)
-      let start = key.start + ShellGeometry.handleColumn + Self.cardInset
-      let room = end - Self.buttonSize(sidebarToggle).width - 30 - start
-      // The pill's own parts as it lays them out (at least its minimum wide): what its words don't get, less its project
-      // button as laid out (which `widths` counts).
-      let laid = max(room - (widths.last ?? 0), sidePill.minimumWidth)
-      let parts = laid - sidePill.wordsRoom(width: laid) - (sidePill.laidMins == nil ? 0 : sidePill.laidProjectWidth)
-      let depends = SidebarRowFold.dependsOnTitle(room: room, parts: parts, reserve: Self.sidePillReserve, widths: widths)
-      fit = SidebarRowFit(room: room, parts: parts, widths: widths, dependsOnTitle: depends, project: project != nil,
-                          dewAgentWords: (dewAgentWords ?? 0) > 0)
-      if sidebarRowFoldAnswers.count >= 8 { sidebarRowFoldAnswers.removeAll(keepingCapacity: true) }
-      sidebarRowFoldAnswers[key] = fit
-    }
-    // The title is read (and measured, once per title) only where its width can change the answer; there a new title
-    // lays the bar out again.
-    let count = fit.folded(titleWidth: fit.dependsOnTitle ? sidePill.titleWordsWidth : 0)
-    lastSidebarRowFit = (fit, count)
-    watchTitle(fit.dependsOnTitle, of: sidePill)
-    return SidebarRowFold.split(sections, folding: count, project: fit.project, dewAgentWords: fit.dewAgentWords)
-  }
-
-  /// A new side title lays the bar out again only while its width can change how many fold, and only when it does at the
-  /// room the row last had (`lastSidebarRowFit`); set or taken off only on a change.
-  private func watchTitle(_ watching: Bool, of pill: TitlePill) {
-    if watching, pill.onTitleWidthChange == nil {
-      pill.onTitleWidthChange = { [weak self, weak pill] in
-        guard let self, let pill, let last = self.lastSidebarRowFit else { return }
-        if last.fit.folded(titleWidth: pill.titleWordsWidth) != last.count { self.needsLayout = true }
-      }
-    }
-    if !watching, pill.onTitleWidthChange != nil { pill.onTitleWidthChange = nil }
-  }
-  /// The room `sideRowSplit` last worked out from, and how many it folded.
-  private var lastSidebarRowFit: (fit: SidebarRowFit, count: Int)?
-  /// What the fold is worked out from beside the side page: the pill's room with no buttons, its own parts, the buttons'
-  /// width with each count folded, and whether the title's width can change the answer.
-  private struct SidebarRowFit {
-    var room: CGFloat
-    var parts: CGFloat
-    var widths: [CGFloat]
-    var dependsOnTitle: Bool
-    /// The side pill has a project button (`widths` start with its two steps).
-    var project: Bool
-    /// Ask Dew's words are the first step.
-    var dewAgentWords: Bool
-
-    func folded(titleWidth: CGFloat) -> Int {
-      let need = SidebarRowFold.pillNeed(parts: parts, titleNeed: SidebarRowFold.need(titleWidth: titleWidth), reserve: TopBar.sidePillReserve)
-      return SidebarRowFold.folded(room: room, need: need, widths: widths)
-    }
-  }
-
-  /// What `sideRowSplit` worked out, by what it worked it out from.
-  private var sidebarRowFoldAnswers: [SidebarRowFoldKey: SidebarRowFit] = [:]
-  private struct SidebarRowFoldKey: Hashable {
-    var end: CGFloat
-    var start: CGFloat
-    var rowItems: [ButtonLayout.Item]
-    var clusterItems: [ButtonLayout.Item]
-    var pill: ObjectIdentifier
-    var pillShown: Int
-    var pillLeft: CGFloat
-    var pillRight: CGFloat
-    var pillProject: CGFloat
-  }
-
-  /// The sidebar's buttons' new ink and look, fading over on `motion` (`TopBarButton.changeMotion`). The curve
-  /// stays on them until the move is over: a new look reaches a button after this layout (AppKit tells it its appearance
-  /// changed then), and with the curve already gone the toggle and Lazy Search, whose ink is the band's look alone,
-  /// switched at once.
-  /// A layout without a move leaves a fade under way as it is.
-  private func fadesSidebarButtons(_ motion: Animation?, _ change: () -> Void) {
+  /// Keep the sidebar buttons' ink transition through the move, including the appearance update from AppKit.
+  private func fadeSidebarButtons(_ motion: Animation?, _ change: () -> Void) {
     guard let motion else { return change() }
     sidebarFadeToken &+= 1
     let token = sidebarFadeToken
@@ -571,6 +492,8 @@ final class TopBar: NSView {
     var fullScreen = false
     var focusMode = false
     var alwaysShowTopBar = true
+    /// Its menu offers "Always show top bar": not with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`).
+    var offersAlwaysShowTopBar = true
     /// A Peek shows: the page's row and the right-hand buttons hide at once and take no clicks.
     var peek = false
     var dewAgentActive = false
@@ -597,6 +520,8 @@ final class TopBar: NSView {
     var savedSidebarWidth: CGFloat = 0
     /// The person's icon for the sidebar button (`BarButtons.chosen`).
     var toggleIcon = ChosenGlyph()
+    /// The sidebar toggle's symbol: the side the sidebar is on (`SidebarPlacement.toggleSymbol`).
+    var toggleSymbol = "sidebar.left"
   }
 
   private var shown = Shown()
@@ -656,6 +581,7 @@ final class TopBar: NSView {
     s.fullScreen = app.isFullScreen
     s.focusMode = app.focus.focusMode
     s.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
+    s.offersAlwaysShowTopBar = !app.layout.sidebarPlacement.topBarHidesWithSidebar
     s.peek = ModalLayerPeek.peekShown(app)
     s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
@@ -680,6 +606,7 @@ final class TopBar: NSView {
     }
     s.savedSidebarWidth = app.layout.savedLeftPanelWidth
     s.toggleIcon = BarButtons.chosen(.sidebarToggle, app: app)
+    s.toggleSymbol = app.layout.sidebarPlacement.toggleSymbol
     return s
   }
 
@@ -740,15 +667,33 @@ final class TopBar: NSView {
   /// Which Ask Dew Tips point at, as last tagged (`tagDewAgent`).
   private var shownDewAgentInSidebar = true
   private var taggedDewAgentLive: Bool?
+  /// The strip has the right-hand buttons (`ShellGeometry.stripHoldsTopBarButtons`): theirs are the ones found then.
+  private var stripHoldsButtons = false
+  private var taggedStripHolds: Bool?
 
   /// Tips point at the Ask Dew in its place: the top bar's buttons', or the sidebar's row's while its segment is live
   /// (under the floating panel, the panel header's copy has the tag; both registered, Tips could point at the covered one).
+  /// The strip has the right-hand buttons or gives them back: the ones found (E2E frames, Tips) are where they show.
+  private func holdButtonsInStrip(_ holds: Bool) {
+    guard holds != stripHoldsButtons else { return }
+    stripHoldsButtons = holds
+    let ids: [(NSView, String)] = [(rightCluster, "topbar.buttons"), (focusMode, "topbar.focusMode"),
+                                   (splitScreen, "topbar.splitScreen"), (downloads, "topbar.downloads"), (dewAgent, "topbar.dewAgent")]
+    for (view, id) in ids {
+      if holds { ViewAnchors.untag(view, id: id) } else { ViewAnchors.tag(view, id) }
+    }
+    HintAnchors.tag(focusMode, .focusModeButton, when: !holds)
+    tagDewAgent()
+  }
+
   private func tagDewAgent() {
     let live = sidebarButtonsLive
-    guard shown.dewAgentInSidebar != shownDewAgentInSidebar || live != taggedDewAgentLive else { return }
+    guard shown.dewAgentInSidebar != shownDewAgentInSidebar || live != taggedDewAgentLive || stripHoldsButtons != taggedStripHolds
+    else { return }
     shownDewAgentInSidebar = shown.dewAgentInSidebar
     taggedDewAgentLive = live
-    HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
+    taggedStripHolds = stripHoldsButtons
+    HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar && !stripHoldsButtons)
     HintAnchors.tag(sidebarDewAgent.hintTarget, .dewAgentButton, when: shownDewAgentInSidebar && live)
   }
 
@@ -824,12 +769,15 @@ final class TopBar: NSView {
   /// folding as it would over the sidebar at its saved width (`bandRoom`). Left out when it has nothing to show (and
   /// isn't being customized). Narrower than `wholeRowWidth`, what has no room hides, with no "…". Returns where the
   /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
-  static func placeSidebarRow(toggle: TopBarButton, row: ButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
+  static func placeSidebarRow(toggle: TopBarButton?, row: ButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
                               width: CGFloat?, bandRoom: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
     let rowHeight = Metrics.topBarRowHeight
-    let toggleSize = buttonSize(toggle)
-    put(toggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    var end = x + toggleSize.width
+    var end = x
+    if let toggle {
+      let size = buttonSize(toggle)
+      put(toggle, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+      end += size.width
+    }
     let showsRow = !row.state.items.isEmpty || row.state.editing
     let wasOverflow = row.showsOverflow
     row.showsOverflow = (width ?? .infinity) >= wholeRowWidth
@@ -842,7 +790,7 @@ final class TopBar: NSView {
         rowX = max(end + leftRowGap, width - Metrics.appMargin - rowWidth)
       } else {
         rowWidth = row.fit(room: bandRoom)
-        rowX = end + 10
+        rowX = end + (toggle == nil ? 0 : leftRowGap)
       }
       let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
       let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
@@ -863,7 +811,8 @@ final class TopBar: NSView {
   /// The sidebar toggle's tooltip (`TopBarLeftSegment.sidebarToggleTitle`): "left panel", or "sidebar" with it on the right.
   static func sidebarToggleTitle(_ app: AppState) -> String {
     let layout = app.layout
-    let name = layout.sidebarOnRight ? "sidebar" : "left panel"
+    // "sidebar" anywhere but on the left (`TopBarLeftSegment.sidebarToggleTitle`).
+    let name = layout.sidebarPlacement == .left ? "left panel" : "sidebar"
     if layout.showLeftPanel { return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock \(name)" : "Hide \(name)" }
     return "Show \(name)"
   }
@@ -877,33 +826,67 @@ final class TopBar: NSView {
     })])
   }
 
-  /// The sidebar's buttons mirrored (TopBarLeftSegment's `.sidebarButtons` / `.inlineSidebarButtons` parts, the sidebar on
-  /// the window's right): the row, then the toggle ending at `maxX` on the outer edge. Heading a right sidebar's column or
-  /// its floating panel the row starts at `minX` (`HStack(spacing: 10) { row; Spacer(minLength: 0); toggle }`); `packed`
-  /// (the end of the right-hand cluster) it sits right before the toggle, 10 pt apart, as wide as its buttons. Returns
-  /// where the buttons start.
-  /// `fold`: packed, what it shows and its "…" lists, decided with the right-hand buttons (`SidebarRowFold`); nil, all
-  /// of its buttons out.
-  static func placeSidebarRowMirrored(toggle: TopBarButton, row: ButtonCluster, probe: NSView, minX: CGFloat, maxX: CGFloat,
-                                      rowTop: CGFloat, packed: Bool, fold: ButtonFold? = nil, put: (NSView, CGRect) -> Void) -> CGFloat {
+  /// The right sidebar's header (docked column and floating panel): sidebar toggle at its left (`minX + rightToggleInset`,
+  /// keeping the same 43 pt pitch from Side Page across the card/sidebar boundary) and Ask Dew's row at its right end
+  /// (`minX + width - Metrics.appMargin`; 2026-12-07).
+  static func placeRightSidebarHeader(toggle: TopBarButton, row: ButtonCluster, probe: NSView, minX: CGFloat, width: CGFloat,
+                                      rowTop: CGFloat, put: (NSView, CGRect) -> Void) {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
-    let toggleX = maxX - toggleSize.width
+    let toggleX = minX + rightToggleInset
     put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    var start = toggleX
-    let showsRow = !row.state.items.isEmpty || row.state.editing || fold.map { !$0.folded.isEmpty || row.overflowProject != nil } == true
-    row.showsOverflow = !packed || fold != nil
+    let toggleEnd = toggleX + toggleSize.width
+    var end = toggleEnd
+    let showsRow = !row.state.items.isEmpty || row.state.editing
+    let wasOverflow = row.showsOverflow
+    row.showsOverflow = width >= wholeRowWidth
     row.isHidden = !showsRow
     if showsRow {
-      let rowWidth = packed ? fold.map { row.show($0) } ?? row.fit(room: .infinity) : row.fit(room: max(0, toggleX - leftRowGap - minX))
-      let rowX = packed ? toggleX - 10 - rowWidth : minX
-      put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
-      row.needsLayout = true
-      row.layoutSubtreeIfNeeded()
-      start = rowX
+      let rightEdge = minX + width - Metrics.appMargin
+      let room = rightEdge - toggleEnd - leftRowGap
+      let rowWidth = row.fit(room: max(0, room))
+      let rowX = max(toggleEnd + leftRowGap, rightEdge - rowWidth)
+      let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
+      let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
+      put(row, nextFrame)
+      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+      }
+      end = rowX + rowWidth
     }
-    probe.frame = CGRect(x: start, y: rowTop, width: max(0, maxX - start), height: rowHeight)
-    return start
+    probe.frame = CGRect(x: toggleX, y: rowTop, width: max(0, end - toggleX), height: rowHeight)
+  }
+
+  /// Hidden right sidebar's inline buttons on the page band: Ask Dew's row at the far right (`maxX`), with the sidebar
+  /// toggle `leftRowGap` before it so the page buttons can sit at the uniform `topBarButtonGap` before the toggle
+  /// (2026-12-07). Returns the toggle's `minX`.
+  @discardableResult
+  static func placeRightSidebarInline(toggle: TopBarButton, row: ButtonCluster, probe: NSView, maxX: CGFloat, bandRoom: CGFloat,
+                                      rowTop: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
+    let rowHeight = Metrics.topBarRowHeight
+    let toggleSize = buttonSize(toggle)
+    let showsRow = !row.state.items.isEmpty || row.state.editing
+    let wasOverflow = row.showsOverflow
+    row.showsOverflow = true
+    row.isHidden = !showsRow
+    var toggleMaxX = maxX
+    if showsRow {
+      let rowWidth = row.fit(room: bandRoom)
+      let rowX = maxX - rowWidth
+      let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
+      let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
+      put(row, nextFrame)
+      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+      }
+      toggleMaxX = rowX - leftRowGap
+    }
+    let toggleX = toggleMaxX - toggleSize.width
+    put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    probe.frame = CGRect(x: toggleX, y: rowTop, width: max(0, maxX - toggleX), height: rowHeight)
+    return toggleX
   }
 
   /// The sidebar's row's room on the band (`TopBarLeftSegment.bandRoom`): what it would have over the sidebar at its saved
@@ -915,11 +898,18 @@ final class TopBar: NSView {
 
   /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
   nonisolated static let sidePillReserve: CGFloat = 120
+  /// Minimum clickable width reserved for the Side title (at least Back) while a revealed floating right sidebar leaves
+  /// part of the Side card uncovered (2026-12-07).
+  static let floatingSidePillReserve: CGFloat = TitlePill.navigationWidth
 
-  /// The row's top in the strip: 3 pt under the window's margin and 5 pt above the strip's end, the stoplights' centre
-  /// 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt).
+  /// The row's top in the bar: under the card's top (the margin, or a strip's 4 pt gap), centred in the rest of the
+  /// bar's height, the column's row then lifted (`Metrics.topBarRowLift`): 3 pt under the window's margin and 5 pt above
+  /// the band's end, the stoplights' centre 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt). With a
+  /// strip the slim row stays centred in its 36 pt band, 3 pt above and below.
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
-    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2 - Metrics.topBarRowLift
+    let gap = geometry.topBarCardGap
+    let lift = geometry.topBarLeftLightsOnly ? 0 : Metrics.topBarRowLift
+    return (gap + (geometry.topBar.height - gap - Metrics.topBarRowHeight) / 2).rounded() - lift
   }
 
   /// A control's appearance: its band's colour scheme (nil: the window's), set only when it changes (setting it lays
@@ -942,25 +932,25 @@ final class TopBar: NSView {
   }
 
   /// Each segment's liveness as its tooltips last followed it (`tipsFollowSegments`).
-  private var tipsLeftLive = false
+  private var tipsSidebarButtonsLive = false
   private var tipsMainLive = false
 
   /// A tooltip already up goes when its segment is covered or starts leaving (its gate is only read as one opens; the
   /// page row's buttons stay drawn under the wipe until it ends): `.onChange(of: hidden)`'s dismiss, once per change.
   /// The dismiss reads and writes the tooltips' observable state, so it runs after the layout, not in it.
   private func tipsFollowSegments() {
-    let left = sidebarButtonsLive, main = mainSegment.isLive
-    let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
-    // Ask Dew's tag follows the left segment (it registers with Tips, so after the layout too).
-    if left != tipsLeftLive { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.tagDewAgent() } } }
-    tipsLeftLive = left
+    let buttons = sidebarButtonsLive, main = mainSegment.isLive
+    let buttonsWent = tipsSidebarButtonsLive && !buttons, mainWent = tipsMainLive && !main
+    // Ask Dew's tag follows the sidebar buttons' segment (it registers with Tips, so after the layout too).
+    if buttons != tipsSidebarButtonsLive { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.tagDewAgent() } } }
+    tipsSidebarButtonsLive = buttons
     tipsMainLive = main
-    guard leftWent || mainWent else { return }
+    guard buttonsWent || mainWent else { return }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self else { return }
         // Still gone (not back within the turn).
-        if leftWent, !self.sidebarButtonsLive { self.toolTips.prefix(Self.leftTipCount).forEach { $0.dismiss() } }
+        if buttonsWent, !self.sidebarButtonsLive { self.toolTips.prefix(Self.leftTipCount).forEach { $0.dismiss() } }
         if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(Self.leftTipCount).forEach { $0.dismiss() } }
       }
     }
@@ -990,70 +980,68 @@ final class TopBar: NSView {
     let leftArriving = geometry.showsTopBarLeftSegment && !leftSegment.isShown
     let mainArriving = geometry.showsTopBarMainSegment && !mainSegment.isShown
 
-    // Left segment. Under the floating panel, which has its own, it keeps its width (the page's row stays put) and fades
-    // out: its controls would show through the panel's glass, and be found twice. Leaving, it keeps its last layout.
-    // The sidebar on the right: the stoplights alone (none in full screen); the floating panel doesn't cover them.
+    // On the right, the stoplights stay alone on the top left; the sidebar's header puts the toggle at its left and
+    // Ask Dew's row at its right end (docked, floating, or inline when hidden; 2026-12-07).
     let onRight = geometry.input.sidebarOnRight
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
-    // Docking in place, the sidebar's buttons stay where the floating panel covers them until it lands (`heldUnderPanel`).
     let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
-    let homeBefore = buttonsHome
-    // Set (once) by `sideRowSplit` while the side title's width can fold the row; taken off otherwise.
-    if !(onRight && inline && geometry.sideCard != nil), sidePill?.onTitleWidthChange != nil { sidePill?.onTitleWidthChange = nil }
     let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
-    // Moved to another band, they take its look as they're moved in (AppKit works out a view's appearance again as it
-    // joins its new superview), before the ink below: on the move's curve too, or the toggle and Lazy Search switched
-    // colour at once.
-    if home != buttonsHome { fadesSidebarButtons(motion) { moveSidebarButtons(to: home) } } else { moveSidebarButtons(to: home) }
-    // Back from the band beside the page (a right sidebar shown again): they slide to the column's head, so the segment
-    // they land in is there at once. Fading in from clear, it hid them on the way: the toggle and Lazy Search went from
-    // the band and came back in the sidebar a frame or two later.
-    let buttonsSlideHome = homeBefore == .inline && buttonsHome == .sidebar
-    sidebarToggle.symbol = onRight ? "sidebar.right" : "sidebar.left"
-    sidebarToggle.chosen = shown.toggleIcon
+    let buttonsSlideHome = buttonsHome == .inline && home == .sidebar
+    if home != buttonsHome { fadeSidebarButtons(motion) { moveSidebarButtons(to: home) } }
+    sidebarToggle.symbol = s.toggleSymbol
+    sidebarToggle.chosen = s.toggleIcon
     let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
-    // Customized only while the segment shows and the floating panel (which has its own row) doesn't cover it: the two
-    // would register the same drop area.
+    // With a strip the sidebar's buttons are the strip's (`StripRow`), with only the stoplights at the bottom.
+    let lightsOnly = geometry.topBarLeftLightsOnly
+    holdButtonsInStrip(geometry.stripHoldsTopBarButtons)
     switch buttonsHome {
-    case .left: sidebarRow.editable = showsLeft && !covered
-    case .sidebar: sidebarRow.editable = true
+    case .left: sidebarRow.editable = showsLeft && !covered && !lightsOnly
+    case .sidebar: sidebarRow.editable = geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel
     case .inline: sidebarRow.editable = geometry.showsTopBarMainSegment && !geometry.sidebarPanelShown && !heldUnderPanel
     }
-    if showsLeft, onRight {
-      let x = Self.cardStoplightsInset
-      lights.isHidden = false
+    if showsLeft, onRight || lightsOnly {
+      if lightsOnly {
+        sidebarToggle.isHidden = true
+        sidebarRow.isHidden = true
+      }
+      let x = s.fullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
+      lights.isHidden = s.fullScreen
       let size = lights.intrinsicContentSize
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       Self.look(lights, mainLook)
       rowEnd = x + size.width + 5
     } else if showsLeft {
-      sidebarToggle.isHidden = false
-      let onFrame = sidebarVisible
-      var x = s.fullScreen ? Self.edgeInset : onFrame ? Self.stoplightsInset : Self.cardStoplightsInset
-      lights.isHidden = s.fullScreen
+      var x = s.fullScreen ? Self.edgeInset : sidebarVisible ? Self.stoplightsInset : Self.cardStoplightsInset
+      lights.isHidden = s.fullScreen || geometry.topBarStoplightsInStrip
       if !s.fullScreen {
         let size = lights.intrinsicContentSize
         put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
         x = lights.frame.maxX + 5 + 10
       }
       let segmentInk = sidebarVisible ? nil : mainInk
+      let segmentLook = sidebarVisible ? nil : mainLook
+      Self.look(lights, segmentLook)
+      sidebarToggle.isHidden = false
       sidebarToggle.ink = segmentInk
+      Self.look(sidebarToggle, segmentLook)
       sidebarRow.ink = segmentInk
-      for view in [lights, sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      for view in [sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, segmentLook) }
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: segmentInk,
-                           appearance: (sidebarVisible ? nil : mainLook) ?? effectiveAppearance)
+                         appearance: segmentLook ?? effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
-      rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x, rowTop: rowTop,
-                                    width: geometry.topBarLeftSegmentWidth,
+      rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x,
+                                    rowTop: rowTop, width: geometry.topBarLeftSegmentWidth,
                                     bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen), put: put)
     }
 
     let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, rowEnd + Metrics.appMargin) : 0
     if showsLeft {
-      put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
+      // Beside a strip's rail, its drag surface starts at the card's edge: the rail's tiles keep their clicks.
+      let chromeStart = geometry.topBarStoplightsInStrip ? max(0, geometry.mainCard.minX - geometry.topBar.minX) : 0
+      put(leftChrome, CGRect(x: chromeStart, y: 0, width: max(0, leftWidth - chromeStart), height: bounds.height))
       laidLeftWidth = leftWidth
     }
     // How it comes and goes: the way of the update that brings it, kept until it goes; it leaves by the last way it showed in.
@@ -1072,26 +1060,26 @@ final class TopBar: NSView {
     panelWasShown = covered
     // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
     // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
-    lights.zoomActive = leftSegment.isLive
+    lights.zoomActive = leftSegment.isLive && !geometry.topBarStoplightsInStrip
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
-    // A right sidebar docked and shown: its buttons head its column on the frame, the toggle 15 pt in from the window's
-    // right edge (`.sidebarButtons(outset: 0)`).
+    // A docked right sidebar puts the toggle at its left (next to Side Page) and Ask Dew's row at its right end.
     sidebarSegment.frame = bounds
     if buttonsHome == .sidebar, let width = rightColumnWidth {
-      let minX = bounds.width - width
-      put(sidebarChrome, CGRect(x: minX, y: 0, width: width, height: bounds.height))
+      let colMinX = bounds.width - width
+      put(sidebarChrome, CGRect(x: colMinX, y: 0, width: width, height: bounds.height))
       sidebarToggle.isHidden = false
-      // Back from the side card's band (the sidebar shown again): their ink fades over on the shell's curve as they slide.
-      fadesSidebarButtons(layoutMotion) {
+      fadeSidebarButtons(layoutMotion) {
         sidebarToggle.ink = nil
         sidebarRow.ink = nil
-        for view in [sidebarToggle, sidebarRow] as [NSView] { Self.look(view, nil) }
+        for view in [sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, nil) }
       }
+      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
+                          appearance: effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
-      _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
-                                       maxX: bounds.width - Self.edgeInset, rowTop: rowTop, packed: false, put: put)
+      Self.placeRightSidebarHeader(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: colMinX, width: width,
+                                   rowTop: rowTop, put: put)
     }
     sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
                      animation: buttonsSlideHome ? nil : motion)
@@ -1100,8 +1088,14 @@ final class TopBar: NSView {
     let wipe = TopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
     mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
     tipsFollowSegments()
-    for chrome in [leftChrome, mainChrome, rightChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
-    guard geometry.showsTopBarMainSegment else { return }
+    for chrome in [leftChrome, mainChrome, rightChrome, sidebarChrome] {
+      chrome.alwaysShowTopBar = s.alwaysShowTopBar
+      chrome.offersAlwaysShowTopBar = s.offersAlwaysShowTopBar
+    }
+    guard geometry.showsTopBarMainSegment else {
+      app.edgeReveal.rightFloatingControlsBand = nil
+      return
+    }
     layoutMotion = mainArriving ? nil : motion
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
     // Behind a Peek, the page's row and the right-hand buttons hide at once and take no clicks, the band under them
@@ -1111,9 +1105,30 @@ final class TopBar: NSView {
     rightChrome.isHidden = !showsMain
     let sideInk = t.sideInk
     let sideLook = t.sideScheme?.appearance
-    let onSide = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // Before a docked right column or revealed floating right panel, inset half of `topBarButtonGap` so Side Page and
+    // the right sidebar's toggle share the uniform 43 pt pitch without the panel covering the page buttons; hidden on
+    // the right, the toggle sits `topBarButtonGap` after Side Page with Ask Dew at the far right (2026-12-07).
+    let floatingRightPanelMinX = onRight && geometry.sidebarPanelShown
+      ? geometry.sidebarPanel.map { $0.minX - geometry.topBar.minX } : nil
+    let inlineEnd = bounds.width - Self.edgeInset
+    var end = rightColumnWidth.map { bounds.width - $0 - Self.rightCardInset }
+      ?? floatingRightPanelMinX.map { $0 - Self.rightCardInset }
+      ?? inlineEnd
+    let mainMaxX = geometry.mainCard.maxX - geometry.topBar.minX
+    let sideMinX = mainMaxX + ShellGeometry.handleColumn
+    // With a Side page open and a floating right panel revealed, the panel can cover Side entirely (placing the page
+    // buttons over Main) or leave only part of Side uncovered to its left. Budget and ink the group from the band that
+    // actually holds it (2026-12-07).
+    let floatingCoversSide = floatingRightPanelMinX != nil && split && end <= mainMaxX
+    let floatingOnSide = floatingRightPanelMinX != nil && split && !floatingCoversSide
+    let floatingInkOnMain = floatingRightPanelMinX != nil && split
+      && (end <= mainMaxX || end - Metrics.topBarButtonMaxWidth / 2 <= mainMaxX)
+    let onSide = split && !floatingInkOnMain
     let rightInk = onSide ? sideInk : mainInk
     let rightLook = onSide ? sideLook : mainLook
+    let inlineInk = split ? sideInk : mainInk
+    let inlineLook = split ? sideLook : mainLook
     // On the shell's curve: a button moving to a band of the other scheme fades its glyph over (`changeMotion`).
     for button in [splitScreen, dewAgent, focusMode, downloads] {
       button.changeMotion = layoutMotion
@@ -1126,74 +1141,63 @@ final class TopBar: NSView {
     let rewording = s.rewording
     DewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: rewording, ink: rightInk, appearance: rightLook ?? effectiveAppearance,
                          pulse: false)
+    splitScreen.symbol = BarButtons.sidePageSymbol
     splitScreen.isEnabled = s.hasWorkspace
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = rightInk }
     rightCluster.ink = rightInk
     lookDownloads(shown: showsMain, ink: rightInk, look: rightLook)
-    // "Your buttons" (`TopBarRightButtons`): the person's order, folded into a "…" when the row is short of room. Its room:
-    // what the page's row leaves at its least (`TopBarRowLayout`: the pill's least, the card's inset and the 30 pt before
-    // the buttons), or in split screen the side card's row less the side page's pill's least and the 30 pt between.
-    let splitRow = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
-    // Where the cluster ends: 15 pt from the window's right edge; before a docked right column's segment, the card's inset
-    // from its edge; with a right sidebar's buttons at its end, 10 pt before them.
-    var end = rightColumnWidth.map { bounds.width - $0 - Self.cardInset } ?? bounds.width - 15
     inlineCovered = false
-    // Beside the side page with a right sidebar's buttons after them: the right-hand buttons that show, decided with
-    // the sidebar's row (`sideRowSplit`).
-    var clusterShown: [ButtonLayout.Item]?
-    if buttonsHome != .inline {
-      sidebarRow.overflowBefore = nil
-      sidebarRow.overflowProject = nil
-      sidePill?.projectFold = nil
-    }
     if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
       inlineCovered = geometry.sidebarPanelShown || heldUnderPanel
-      // Onto the band beside the page (the sidebar hidden): their ink fades over on the shell's curve as they slide there,
-      // as the right-hand buttons' does; at once, they switched colour on the first frame (a recording).
-      fadesSidebarButtons(layoutMotion) {
-        sidebarToggle.ink = rightInk
-        sidebarRow.ink = rightInk
-        for view in [sidebarToggle, sidebarRow] as [NSView] { Self.look(view, rightLook) }
+      fadeSidebarButtons(layoutMotion) {
+        sidebarToggle.ink = inlineInk
+        sidebarRow.ink = inlineInk
+        for view in [sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, inlineLook) }
       }
+      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: inlineInk,
+                          appearance: inlineLook ?? effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
-      // Held under a panel docking in place they keep their place and take no room: the page's row gets the docked
-      // layout's on the change's curve, not at the landing.
       if showsMain, !heldUnderPanel {
-        let split = sideRowSplit(geometry, end: end)
-        sidebarRow.overflowBefore = nil
-        sidePill?.projectFold = split?.project
-        sidebarRow.overflowProject = split?.project == .folded ? sidePill?.tab : nil
-        sidebarRow.openProject = { [weak self] anchor in self?.sidePill?.openProjectCard(from: anchor) }
-        let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,
-                                                 rowTop: rowTop, packed: true,
-                                                 fold: split.map { ButtonFold(shown: $0.shown[1], folded: $0.folded, compactDewAgent: $0.compactDewAgent) },
-                                                 put: put)
-        clusterShown = split?.shown[0]
-        // 10 pt before the toggle's group; with none of the right-hand buttons showing, the pill's 30 pt before it.
-        end = start - (clusterShown?.isEmpty == true ? 0 : 10)
+        let toggleX = Self.placeRightSidebarInline(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, maxX: inlineEnd,
+                                                   bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen),
+                                                   rowTop: rowTop, put: put)
+        if floatingRightPanelMinX == nil { end = toggleX - Self.topBarButtonGap }
       } else if !showsMain {
         sidebarRow.isHidden = true
       }
-      // Under the panel only their room (`.opacity(covered ? 0 : 1)`), on the change's curve.
       for view in [sidebarToggle, sidebarRow] as [NSView] {
         LayerMotion.set(view.layer!, "opacity", to: inlineCovered ? 0 : 1, animation: layoutMotion)
       }
     }
+    // "Your buttons" (`TopBarRightButtons`): the person's order, folded into a "…" when the row is short of room. Its room:
+    // what the page's row leaves at its least (`TopBarRowLayout`: the pill's least, the card's inset and the 30 pt before
+    // the buttons), or in split screen the side card's row less the side page's pill's least and the 30 pt between.
     let room: CGFloat
-    if splitRow {
-      let sideWidth = max(0, end - (geometry.mainCard.maxX - geometry.topBar.minX))
-      room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
+    if split && !floatingCoversSide {
+      if floatingOnSide {
+        // Uncovered band of the Side card to the left of the floating panel: reserve the 30 pt title gap only when the
+        // Side row displays a page or extension title, plus Back's width for a Side page (2026-12-08).
+        let sideShowsTitle = s.splitShowsSide || extensionTitle != nil
+        let titleReserve: CGFloat = (sideShowsTitle ? 30 : 0) + (s.splitShowsSide ? Self.floatingSidePillReserve : 0)
+        room = max(0, end - sideMinX - Self.cardInset - titleReserve)
+      } else {
+        let sideWidth = max(0, end - mainMaxX)
+        room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
+      }
     } else {
       let start = showsLeft ? leftWidth : 0
       let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + 30 + s.mainPillMinimum
       room = end - start - minimum
     }
+    // A docked strip on screen has them (`stripHoldsTopBarButtons`): the page's title pill takes the slim row.
+    let inStrip = stripHoldsButtons
+    rightCluster.editable = !inStrip
     rightCluster.layoutMotion = layoutMotion
-    let clusterWidth = clusterShown.map { rightCluster.show(ButtonFold(shown: $0, folded: [])) } ?? rightCluster.fit(room: max(0, room))
-    rightCluster.isHidden = !showsMain
+    let clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, room))
+    rightCluster.isHidden = !showsMain || inStrip
     var right = end - clusterWidth
-    if showsMain {
+    if showsMain, !inStrip {
       let nextFrame = CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight)
       let sizeChanged = abs(rightCluster.frame.width - nextFrame.width) > 0.5 || abs(rightCluster.frame.height - nextFrame.height) > 0.5
       put(rightCluster, nextFrame)
@@ -1204,18 +1208,27 @@ final class TopBar: NSView {
     } else {
       right = end
     }
+    if let panelMinX = floatingRightPanelMinX, showsMain, !inStrip, clusterWidth > 0 {
+      // Match the control row's real vertical bounds (and its horizontal bridge to the panel) so the blank window
+      // margin above the controls does not cancel the panel's hide timer (2026-12-07).
+      app.edgeReveal.rightFloatingControlsBand = CGRect(x: geometry.topBar.minX + right,
+                                                        y: geometry.topBar.minY + rowTop,
+                                                        width: max(0, panelMinX - right),
+                                                        height: rowHeight)
+    } else {
+      app.edgeReveal.rightFloatingControlsBand = nil
+    }
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
     dewAgent.pulsing = rewording
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons;
-    // in split screen, to the main card's edge.
-    let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // in split screen, to the main card's edge (or the floating-right buttons when they sit over Main).
     // The two chromes split the band where TopBarView's HStack does: the page's row's (`topbar.dragStrip`) up to the
     // right-hand buttons' group, which starts at its first button, or in split screen at the main card's right edge
     // (`sideRowWidth`); the buttons' (`topbar.dragStrip.right`) from there to the window's edge.
-    let rightStart = min(bounds.width, max(leftWidth, split ? geometry.mainCard.maxX - geometry.topBar.minX : right))
+    let rightStart = min(bounds.width, max(leftWidth, split ? min(mainMaxX, floatingRightPanelMinX != nil ? right : .infinity) : right))
     put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, rightStart - leftWidth), height: bounds.height))
-    // To a docked right column's own segment, else the window's edge.
-    let chromeEnd = rightColumnWidth.map { bounds.width - $0 } ?? bounds.width
+    // To a docked right column's or revealed floating right panel's edge, else the window's edge.
+    let chromeEnd = rightColumnWidth.map { bounds.width - $0 } ?? floatingRightPanelMinX ?? bounds.width
     put(rightChrome, CGRect(x: rightStart, y: 0, width: max(0, chromeEnd - rightStart), height: bounds.height))
     // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
     // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
@@ -1259,16 +1272,26 @@ final class TopBar: NSView {
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil
     if showsMain {
-      let start = (showsLeft ? leftWidth : 0) + (sidebarVisible ? Self.cardInset : 0)
-      let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
+      let cardLeft = geometry.mainCard.minX - geometry.topBar.minX
+      var start = showsLeft ? leftWidth + (sidebarVisible ? Self.cardInset : 0) : cardLeft + Self.cardInset
+      var end = split
+        ? min(geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset, floatingRightPanelMinX != nil ? right - 30 : .infinity)
+        : right - 30
+      // With a strip the row is the page card's own: back's ‹ 20 pt in from the card's left edge (the pill 7 in, the
+      // glyph centred in its 35 pt button), never left of the card or over the rail; with the right-hand buttons in the
+      // strip, copy link's glyph 20 pt in from its right edge (the pill 10 in, the 24 pt button 5 from the pill's end).
+      if lightsOnly {
+        start = max(showsLeft ? leftWidth : 0, cardLeft + Self.stripRowLeading)
+        if stripHoldsButtons, !split { end = geometry.mainCard.maxX - geometry.topBar.minX - Self.stripRowTrailing }
+      }
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
       // The row's frame, padding included: from the left segment's end to the right-hand buttons, or in split screen to
       // the main card's edge. A pill that needs more lays out from its leading edge and the row cuts it there. Up and
       // down, past the row by the smaller of its top and bottom padding (kept symmetric: the pill's layer may be
       // flipped); nothing in it draws that far.
-      let rowStart = showsLeft ? leftWidth : 0
-      let rowEnd = split ? geometry.mainCard.maxX - geometry.topBar.minX : right
+      let rowStart = showsLeft ? leftWidth : cardLeft
+      let rowEnd = split ? min(mainMaxX, floatingRightPanelMinX != nil ? right : .infinity) : right
       let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
       mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
       put(mainPill, CGRect(x: start, y: rowTop, width: max(end - start, mainPill.minimumWidth), height: rowHeight))
@@ -1337,6 +1360,12 @@ final class TopBarSegment: NSView {
 
   /// Controls go into the moving content.
   override func addSubview(_ view: NSView) { content.addSubview(view) }
+
+  /// Inserts a control into the moving content, positioned relative to a sibling already in `content` (2026-12-07).
+  func insertControl(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo other: NSView? = nil) {
+    let sibling = other?.superview === content ? other : nil
+    content.addSubview(view, positioned: place, relativeTo: sibling)
+  }
 
   override func layout() {
     super.layout()
@@ -1557,7 +1586,8 @@ extension ShellGeometry.Input {
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0,
+      stripRail: !app.workspaceRow.isOn)
   }
 }
 

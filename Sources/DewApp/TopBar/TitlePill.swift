@@ -1970,12 +1970,14 @@ final class TitlePill: NSView {
         self?.showSitePreferences()
       },
       .divider,
-      .menu("Preferences", [
+      // Always show top bar: not with the sidebar at the top, where the bar goes with it (`topBarHidesWithSidebar`).
+      .menu("Preferences", (app.layout.sidebarPlacement.topBarHidesWithSidebar ? [] as [DewMenuItem] : [
         .button("Always show top bar", checked: !app.preferences.enableAutoHideTopBar) { [weak app] in
           guard let app else { return }
           // Every window follows (`preferenceDidChange`), not just this one.
           app.setBoolPreference(.enableAutoHideTopbar, !app.preferences.enableAutoHideTopBar)
         },
+      ]) + [
         .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
       ]),
     ] + (showsOwnButtons ? [.divider, .button("Customize Buttons") { [weak app] in app?.customizeButtons() }] : []))

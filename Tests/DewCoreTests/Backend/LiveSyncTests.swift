@@ -493,6 +493,30 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
   }
 
+  func testATiedEmptyFolderDropKeepsItsOrderLocal() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let anchor = Fixture.tab("https://example.com/anchor", title: "Anchor", in: work)
+    let first = PageFolder(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "First")
+    let second = PageFolder(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Second")
+    for folder in [first, second] {
+      work.insertFolder(folder)
+      folder.setAnchor(FolderAnchor(after: anchor.id))
+    }
+    try await a.start()
+    try await b.start()
+    let remote = try XCTUnwrap(b.workspace("Work"))
+    @MainActor func shown(in workspace: Workspace) -> [UUID] { SidebarStripItems.items(for: workspace).map(\.id) }
+    XCTAssertEqual(shown(in: remote), [anchor.id, first.id, second.id])
+
+    let actions = BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects())
+    let row = SidebarStripRow.strip(for: work, dragged: .folder(second))
+    let gap = try XCTUnwrap(row.entries.first { $0.id == first.id }?.gapBefore)
+    XCTAssertTrue(row.drop(.folder(second), at: .gap(gap), actions: actions))
+    XCTAssertEqual(shown(in: work), [anchor.id, second.id, first.id])
+    try await exchange()
+    XCTAssertEqual(shown(in: remote), [anchor.id, first.id, second.id], "the receiving Mac keeps its own order for the tied folders")
+  }
+
   func testEditsGoBothWaysWithoutAFullSession() async throws {
     let work = Fixture.workspace("Work", in: a.library)
     let page = Fixture.tab("https://example.com/a", title: "A", in: work)

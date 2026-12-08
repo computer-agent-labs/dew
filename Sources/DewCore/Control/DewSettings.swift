@@ -547,6 +547,7 @@ public enum DewSettings {
     "preferences.find.page-features": "a sheet of the six page features' switches, each its own ai- setting",
     "preferences.find.reset-buttons": "Dew Agent's buttons tool resets them",
     "preferences.find.reset-icons": "Dew Agent's buttons tool resets them",
+    "preferences.find.always-show-tab-bar": "the strip's show and hide is the sidebar's: the Toggle Sidebar command does it",
     // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
     "preferences.waypoints": "a list of rules, on its own page",
     "preferences.find.never-translate": "a list the translator's Don't show for… adds to",
@@ -640,18 +641,23 @@ public enum DewSettings {
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
     if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
+    if key == "always-show-top-bar", env.context.sidebarPlacement.topBarHidesWithSidebar {
+      return "with the sidebar at the top, the top bar shows and hides with the sidebar."
+    }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
   }
 
   /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
   /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`), and Nightly updates in a copy
-  /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`). Not in Settings or Lazy Search, `dew settings set`
-  /// refuses it, and so does Dew Agent before any card.
+  /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`); or one that doesn't apply now: Always show top bar
+  /// with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`, its value kept for the other placements).
+  /// Not in Settings or Lazy Search, `dew settings set` refuses it, and so does Dew Agent before any card.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
       || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
       || (key == "nightly-updates" && env.context.nightlyUpdatesDefaults == nil)
+      || (key == "always-show-top-bar" && env.context.sidebarPlacement.topBarHidesWithSidebar)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

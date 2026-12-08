@@ -40,6 +40,16 @@ final class WorkspaceColumn: NSView {
   private let scroll = NSScrollView()
   private let column = Column()
   private var observation: StateObservation?
+  /// Under the tiles and their "+", scrolling with them (`WorkspaceListView(afterTiles:)`: the top strip's rail puts the
+  /// applets there), 2 pt under the "+"'s frame, centred; as tall as its `intrinsicContentSize`.
+  var afterTiles: NSView? {
+    didSet {
+      guard afterTiles !== oldValue else { return }
+      oldValue?.removeFromSuperview()
+      if let afterTiles { column.addSubview(afterTiles) }
+      needsLayout = true
+    }
+  }
 
   /// What the column shows (WorkspaceListView's inputs), read in its observation: `layout()` reads only this and the
   /// tiles made from it.
@@ -282,7 +292,15 @@ final class WorkspaceColumn: NSView {
     }
     // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
     // (The VStack's −3 top and bottom: its last tile's bottom padding is past its end.)
-    let contentHeight = plus.isHidden ? max(0, y - 6) : y + 1 + Metrics.workspaceTileSize + 1
+    var contentHeight = plus.isHidden ? max(0, y - 6) : y + 1 + Metrics.workspaceTileSize + 1
+    if let afterTiles {
+      let size = afterTiles.intrinsicContentSize
+      let height = afterTiles.isHidden ? 0 : max(0, size.height)
+      // Under the "+"'s whole frame (3 pt past what `contentHeight` counts) and 2 pt: `afterTiles.padding(.top, 2)`.
+      afterTiles.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: contentHeight + 3 + 2, width: max(0, size.width),
+                                height: height)
+      if height > 0 { contentHeight += 3 + 2 + height }
+    }
     // The pinned part: the special tiles, then All workspaces, each in the 44 pt pitch.
     let room = max(0, bounds.height - 7 - CGFloat(shown.special.count + 1) * Metrics.workspaceTilePitch)
     scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: room)
@@ -341,6 +359,32 @@ final class WorkspaceColumn: NSView {
     reportedViewport = nil
     reportedPlus = nil
     reportedScrollingIDs = nil
+  }
+
+  /// Out of the window (the column's sidebar leaving it for the strip at the top, `RootView.updateSidebarKind`), its
+  /// targets go with it: the tiles', the visible part's and the "+"'s it wrote, each only while it's still the one it
+  /// wrote (another column or the workspace row may have written its own since), so a page dragged from the strip can't
+  /// land on a tile that isn't on screen.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window == nil else { return }
+    var frames = app.sidebar.dropFrames
+    var changed = false
+    for (id, frame) in reportedTiles where frames.workspaces[id] == frame {
+      frames.workspaces[id] = nil
+      frames.scrollingWorkspaceIDs.remove(id)
+      changed = true
+    }
+    if let viewport = reportedViewport, frames.workspaceListViewport == viewport {
+      frames.workspaceListViewport = nil
+      changed = true
+    }
+    if frames.newWorkspaceButtonOwner == plusOwner {
+      frames.unregisterNewWorkspaceButton(owner: plusOwner)
+      changed = true
+    }
+    forgetReported()
+    if changed { app.sidebar.dropFrames = frames }
   }
 
   /// The drag controller's targets: each tile's frame, the "+" tile's, the column's visible part, in the window's

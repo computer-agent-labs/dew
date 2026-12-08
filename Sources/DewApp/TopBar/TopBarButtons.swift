@@ -112,11 +112,15 @@ enum BarButtons {
   private static func ownLiveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
+    case .splitScreen: return .symbol(sidePageSymbol)
     case .dewAgent: return .custom(DewMark.symbol)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon
     }
   }
+
+  /// Side Page uses the split icon in every placement (2026-12-07).
+  static let sidePageSymbol = "rectangle.split.2x1"
 
   /// A built-in's tooltip away from its own place, as its own says it.
   static func toolTip(_ b: ButtonLayout.BuiltIn, app: AppState) -> DewToolTip {
@@ -135,16 +139,9 @@ enum BarButtons {
     }
   }
 
-  /// A new group at downloads, and at the side page's button unless downloads is just before it (the cluster's two
-  /// groups as they always were).
+  /// Each top bar button is its own evenly spaced slot (2026-12-07).
   static func groups(_ items: [ButtonLayout.Item]) -> [[ButtonLayout.Item]] {
-    var groups: [[ButtonLayout.Item]] = []
-    for item in items {
-      let starts = item == .builtIn(.downloads) || (item == .builtIn(.splitScreen) && groups.last?.last != .builtIn(.downloads))
-      if starts || groups.isEmpty, groups.last?.isEmpty != true { groups.append([]) }
-      groups[groups.count - 1].append(item)
-    }
-    return groups
+    items.map { [$0] }
   }
 }
 

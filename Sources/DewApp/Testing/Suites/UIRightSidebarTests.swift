@@ -5,12 +5,244 @@ import AppKit
 import DewCore
 
 /// The sidebar on the right (Settings › General "Sidebar position", `SidebarPlacement.right`): the left sidebar's
-/// mirror image. Docked, its column ends at the window's right edge with the
-/// workspace tiles on that edge and the page card beside it; its buttons head the column, the stoplights stay at the
-/// window's top left. Split screen opens between the page and the sidebar, the side card ending where the column
+/// mirror image. Docked, its column ends at the window's right edge with the workspace tiles and sidebar toggle on
+/// that edge. The stoplights and Ask Dew stay at the window's top left. Split screen opens between the page and the sidebar, the side card ending where the column
 /// starts. Hidden, it waits past the window's right edge; floating, its panel comes over the page from there.
 extension UISuites {
   func addRightSidebarTests(_ s: E2ESuite) {
+    s.test("sidebar on the right: Side Page controls and toolbar order", timeout: 90,
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let content = try ctx.unwrap(w.contentView, "window content")
+      let savedLayout = E2ESidebarLayout(app.layout)
+      let (savedFrame, savedButtons, savedPlacement) = (w.frame, app.preferences.buttonLayout, app.sidebarPlacement)
+      let download = app.downloads.start(AccountDataSuites.RunningDownload())
+      ctx.onCleanup {
+        download.state = .cancelled
+        app.downloads.clearInactive()
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.sidebarPlacement = savedPlacement
+        app.preferences.buttonLayout = savedButtons
+        w.setFrame(savedFrame, display: true)
+        savedLayout.restore(app.layout)
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      app.preferences.buttonLayout = .standard
+      app.sidebarPlacement = .left
+      try await PixelScreen.moveToTwoX(w, ctx)
+      if let screen = w.screen {
+        let width = min(w.frame.width, 1200)
+        let x = min(w.frame.minX, max(screen.visibleFrame.minX, screen.visibleFrame.maxX - width - 380))
+        w.setFrame(NSRect(x: x, y: w.frame.minY, width: width, height: w.frame.height), display: true)
+      }
+      app.setLeftPanel(showing: true, floating: false)
+      let ids = try await ctx.workspace(d, "Sidebar placement", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainBrowser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 100), in: w)
+
+      @MainActor func button(_ name: String) -> NSRect? { E2EViewFrames.frame("topbar.\(name)", in: w) }
+      @MainActor func topBarButton(_ name: String) -> TopBarButton? {
+        E2EViewFrames.tagged("topbar.\(name)", in: w)?.view.superview as? TopBarButton
+      }
+      @MainActor func symbol(_ name: String) -> String? { topBarButton(name)?.symbol }
+      @MainActor func mainCard() -> NSRect? { mainBrowser.view.superview.map { $0.convert($0.bounds, to: nil) } }
+      @MainActor func downloadsDividerRect() -> NSRect? {
+        guard let cluster = topBarButton("downloads")?.superview as? ButtonCluster,
+              let layer = Mirror(reflecting: cluster).children.first(where: { $0.label == "downloadsDivider" })?.value as? CALayer,
+              !layer.isHidden else { return nil }
+        return cluster.convert(layer.frame, to: nil)
+      }
+      @MainActor func expectDownloadsDividerCentred(_ label: String) {
+        guard let dl = button("downloads"), let split = button("splitScreen") else {
+          ctx.expect(false, "\(label): downloads and splitScreen frames found for divider check")
+          return
+        }
+        guard let div = downloadsDividerRect() else {
+          ctx.expect(false, "\(label): Downloads separator layer is present and visible")
+          return
+        }
+        let gapCenter = (dl.maxX + split.minX) / 2
+        ctx.expect(abs(div.width - 1) <= 0.5, "\(label): Downloads separator is 1 pt wide", NSStringFromRect(div))
+        ctx.expect(abs(div.midX - gapCenter) <= 0.5, "\(label): Downloads separator is centred in the 8 pt gap",
+                   String(format: "div midX %.1f vs gap centre %.1f (dl.maxX %.1f, split.minX %.1f)",
+                          div.midX, gapCenter, dl.maxX, split.minX))
+      }
+      @MainActor func findHandle(_ view: NSView) -> SplitHandle? {
+        if let handle = view as? SplitHandle { return handle }
+        return view.subviews.lazy.compactMap(findHandle).first
+      }
+      let handle = try ctx.unwrap(findHandle(content), "Side Page handle view")
+      @MainActor func handleShows() -> Bool { !handle.isHiddenOrHasHiddenAncestor && !handle.visibleRect.isEmpty }
+      @MainActor func checkEvenSpacing(_ names: [String], label: String) {
+        let frames = names.compactMap { name in button(name).map { (name, $0) } }
+        ctx.expectEqual(frames.count, names.count, "\(label): all buttons found (\(names.joined(separator: ", ")))")
+        guard frames.count == names.count, frames.count >= 2 else { return }
+        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
+        let pitches = zip(frames, frames.dropFirst()).map { $1.1.midX - $0.1.midX }
+        for (i, pitch) in pitches.enumerated() {
+          ctx.expect(abs(pitch - expectedPitch) <= 0.5,
+                     "\(label): \(frames[i].0) → \(frames[i + 1].0) centre distance is \(Int(expectedPitch)) pt",
+                     String(format: "%.1f vs %.1f (pitches: %@)", pitch, expectedPitch, pitches.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
+        }
+      }
+      @MainActor func checkRightOrder(_ label: String, expectedAskEdge: CGFloat) {
+        let names = ["focusMode", "downloads", "splitScreen", "sidebarToggle", "dewAgent"]
+        let frames = names.compactMap { name in button(name).map { (name, $0) } }
+        let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
+        ctx.expectEqual(order, names, "\(label): page controls, sidebar toggle, then Ask Dew at the right end")
+        if let ask = button("dewAgent") {
+          ctx.expect(ask.minX > content.bounds.midX, "\(label): Ask Dew is on the right, leaving stoplights alone on the left",
+                     NSStringFromRect(ask))
+          let edge = content.bounds.width - ask.maxX
+          ctx.expect(abs(edge - expectedAskEdge) <= 1.0, "\(label): Ask Dew sits at the right edge",
+                     String(format: "%.1f pt vs expected %.1f pt", edge, expectedAskEdge))
+        }
+        checkEvenSpacing(["focusMode", "downloads", "splitScreen", "sidebarToggle"], label: label)
+        ctx.expectEqual(symbol("splitScreen"), "rectangle.split.2x1", "\(label): Side Page shows the split icon")
+        ctx.expectEqual(symbol("sidebarToggle"), "sidebar.right", "\(label): the sidebar toggle shows the right sidebar icon")
+      }
+
+      try await ctx.waitUntil("the left toolbar is laid out", timeout: 3) { button("downloads") != nil }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c14-left-downloads-divider")
+      ctx.expectEqual(symbol("splitScreen"), "rectangle.split.2x1", "left: Side Page uses the split icon")
+      checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "left docked")
+      expectDownloadsDividerCentred("left docked")
+      // Person's own chosen icon still wins over the default split icon.
+      _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .toggleRightPanel)
+      try await ctx.waitUntil("chosen icon wins on Side Page", timeout: 3) {
+        topBarButton("splitScreen")?.chosen.icon == .emoji("🚀")
+      }
+      ctx.expectEqual(BarButtons.liveIcon(.splitScreen, app: app), CommandIcons.spec(.emoji("🚀")), "liveIcon honours the person's chosen icon")
+      _ = app.preferences.buttonLayout.setIcon(nil, for: .toggleRightPanel)
+      try await ctx.waitUntil("chosen icon cleared", timeout: 3) {
+        topBarButton("splitScreen")?.chosen.icon == nil
+      }
+      ctx.expectEqual(BarButtons.liveIcon(.splitScreen, app: app), .symbol("rectangle.split.2x1"),
+                      "clearing chosen icon restores the split icon")
+
+      app.sidebarPlacement = .right
+      try await ctx.waitUntil("the right sidebar is docked", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w).map { $0.minX > content.bounds.midX } ?? false
+      }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-docked")
+      checkRightOrder("right docked", expectedAskEdge: Metrics.appMargin)
+      expectDownloadsDividerCentred("right docked")
+      ctx.expect(!handleShows(), "the closed Side Page handle leaves the right sidebar's divider free")
+
+      // Hidden right sidebar (single page): page controls, sidebar toggle at the same pitch, then Ask Dew at the far right.
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.6)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-hidden")
+      checkRightOrder("right hidden", expectedAskEdge: TopBar.edgeInset)
+      expectDownloadsDividerCentred("right hidden")
+      let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
+
+      // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the
+      // panel at 43 pt pitch with the toggle, Ask Dew sits at panel right, the page card does not move, and moving onto
+      // the exposed Side Page button keeps the panel revealed so a click after a pause hits it (2026-12-07).
+      for _ in 0..<3 where !app.layout.showLeftPanel {
+        await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
+        await ctx.sleep(0.12)
+      }
+      try await ctx.waitUntil("the floating right sidebar is revealed by hover", timeout: 3) {
+        app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled && app.edgeReveal.revealedByHover
+          && (E2EViewFrames.frame("sidebar", in: w).map { $0.maxX <= content.bounds.width - ShellGeometry.floatingSidebarInset + 1 } ?? false)
+      }
+      await ctx.sleep(0.4)
+      let floatingCard = try ctx.unwrap(mainCard(), "page card with right sidebar floating")
+      ctx.expect(floatingCard == hiddenCard, "right floating: page card stays stationary",
+                 "\(NSStringFromRect(hiddenCard)) → \(NSStringFromRect(floatingCard))")
+      if let panel = E2EViewFrames.frame("sidebar", in: w), let toggle = button("sidebarToggle"), let ask = button("dewAgent"),
+         let split = button("splitScreen") {
+        ctx.expect(split.maxX < panel.minX, "right floating: page buttons sit clear to the left of the floating panel",
+                   "split \(NSStringFromRect(split)), panel \(NSStringFromRect(panel))")
+        ctx.expect(toggle.minX >= panel.minX - 1 && toggle.maxX < ask.minX && abs(panel.maxX - ask.maxX - Metrics.appMargin) <= 1.0,
+                   "right floating: toggle at panel left, Ask Dew at panel right",
+                   "panel \(NSStringFromRect(panel)), toggle \(NSStringFromRect(toggle)), ask \(NSStringFromRect(ask))")
+        let names = ["focusMode", "downloads", "splitScreen", "sidebarToggle", "dewAgent"]
+        let frames = names.compactMap { name in button(name).map { (name, $0) } }
+        let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
+        ctx.expectEqual(order, names, "right floating: Focus, Downloads, Side Page, sidebar toggle, then Ask Dew")
+        checkEvenSpacing(["focusMode", "downloads", "splitScreen", "sidebarToggle"], label: "right floating")
+        expectDownloadsDividerCentred("right floating")
+        // Move pointer onto the newly exposed Side Page button, pause past the 100 ms hide timer, and click it.
+        await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: w)
+        await ctx.sleep(0.35)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-hover")
+        ctx.expect(app.layout.showLeftPanel && app.edgeReveal.revealedByHover,
+                   "right floating: resting on Side Page button keeps the hover-revealed panel open")
+        if let splitAfter = button("splitScreen") {
+          ctx.expect(abs(splitAfter.minX - split.minX) <= 1.0,
+                     "right floating: Side Page button stays put under the pointer",
+                     "\(NSStringFromRect(split)) → \(NSStringFromRect(splitAfter))")
+        } else {
+          ctx.expect(false, "right floating: Side Page button remains visible under the pointer")
+        }
+        await E2EInput.click(at: NSPoint(x: split.midX, y: split.midY), in: w)
+        try await ctx.waitUntil("right floating: clicking the steady Side Page button opens Side Page", timeout: 3) {
+          app.rightPanel.isShowingOrOpening
+        }
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("Side Page closes again", timeout: 3) { !app.rightPanel.isShowingOrOpening }
+        // Moving off the buttons onto the page still hides the hover-revealed panel.
+        await E2EInput.hover(to: NSPoint(x: split.midX, y: 120), in: w)
+        try await ctx.waitUntil("right floating: moving off the buttons hides the panel", timeout: 3) {
+          !app.layout.showLeftPanel
+        }
+        // Re-reveal by right-edge hover: the horizontal bridge at the control row's height keeps the panel open,
+        // while moving into the blank window margin above the controls hides it (2026-12-07).
+        for _ in 0..<3 where !app.layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
+          await ctx.sleep(0.12)
+        }
+        try await ctx.waitUntil("right floating: panel re-revealed for vertical hover-band check", timeout: 3) {
+          app.layout.showLeftPanel && app.edgeReveal.revealedByHover
+        }
+        await ctx.sleep(0.35)
+        let bridgeX = (split.maxX + panel.minX) / 2
+        await E2EInput.hover(to: NSPoint(x: bridgeX, y: split.midY), in: w)
+        await ctx.sleep(0.25)
+        ctx.expect(app.layout.showLeftPanel && app.edgeReveal.revealedByHover,
+                   "right floating: horizontal bridge at control-row height keeps the panel open")
+        await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: w)
+        await ctx.sleep(0.15)
+        await E2EInput.hover(to: NSPoint(x: split.midX, y: content.bounds.height - 2), in: w)
+        await ctx.sleep(0.45)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c16-right-floating-margin")
+        let marginDeadline = Date().addingTimeInterval(1.0)
+        while app.layout.showLeftPanel && Date() < marginDeadline { await ctx.sleep(0.05) }
+        ctx.expect(!app.layout.showLeftPanel,
+                   "right floating: moving into the blank window margin above the controls hides the panel",
+                   "band \(app.edgeReveal.rightFloatingControlsBand.map(NSStringFromRect) ?? "nil"), x \(Int(split.midX)), yFromTop 2")
+      } else {
+        ctx.expect(false, "right floating: panel, splitScreen, toggle, and Ask Dew frames found")
+      }
+
+      // Open Side Page on the right: no Side Page grip between the pages.
+      app.setLeftPanel(showing: true, floating: false)
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                       displayInSideView: true), "side page")
+      try await ctx.waitUntil("the Side Page opens and loads", timeout: 10) {
+        guard let browser = d.e2eBrowser(tabID: side.id.uuidString) else { return false }
+        return app.rightPanel.showing && browser.view.window === w && !browser.state.isLoading && browser.state.url != nil
+      }
+      ctx.expect(!handleShows(), "the right placement has no handle between the open pages")
+
+      app.sidebarPlacement = .left
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("the left sidebar is docked again", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w).map { $0.minX < content.bounds.midX } ?? false
+      }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-left-placement-open")
+      checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "left open")
+      ctx.expectEqual(symbol("splitScreen"), "rectangle.split.2x1", "left open: Side Page uses the split icon")
+      ctx.expect(handleShows(), "the left placement still has the handle between the open pages")
+    }
+
     // In front: the drag from the right column starts from a press in the key window (the row never starts one from the
     // press that makes its window key, and a background run's window never is), and the title's click and the edge's
     // reveal below run too.
@@ -196,8 +428,7 @@ extension UISuites {
       ctx.expect(floatingCard == hiddenCard, "the panel lies over the page; the card doesn't move",
                  "\(NSStringFromRect(hiddenCard)) → \(NSStringFromRect(floatingCard))")
 
-      // Customize Buttons with the sidebar hidden: its buttons end the right-hand cluster; their drop area and the top
-      // bar's don't meet.
+      // Customize Buttons with the sidebar hidden: Ask Dew's row stays on the left with its own drop area.
       // (The pointer off the edge first: in a key window the edge revealed it, and left there it would again.)
       await E2EInput.hover(to: NSPoint(x: width / 2, y: height / 2), in: w)
       app.setLeftPanel(showing: false, floating: true)
@@ -212,7 +443,7 @@ extension UISuites {
           ctx.expect(!frame.intersects(sidebarRow), "the sidebar's drop area and the \(place.rawValue)'s don't meet",
                      "\(NSStringFromRect(sidebarRow)) / \(NSStringFromRect(frame))")
         }
-        ctx.expect(sidebarRow.midX > width / 2, "the sidebar's buttons are at the right end", NSStringFromRect(sidebarRow))
+        ctx.expect(sidebarRow.midX > width / 2, "the sidebar's buttons are at the right end of the bar", NSStringFromRect(sidebarRow))
       }
       app.buttonEditing.done(refocus: false)
       try await ctx.waitUntil("done customizing", timeout: 3) { !app.buttonEditing.isEditing }
@@ -273,6 +504,548 @@ extension UISuites {
       try await ctx.waitUntil("wide again, it docks on the right", timeout: 3) {
         !layout.leftPanelFloatingEnabled && (sidebar().map { near($0.maxX, width) } ?? false)
       }
+    }
+
+    s.test("sidebar on the right and hidden: Side Page controls fold without moving Ask Dew or the sidebar toggle",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      let panel = app.rightPanel
+      let (floating, shown, wasShowing, wasWidth, wasSideViewType, placement) = (
+        layout.leftPanelFloatingEnabled, layout.showLeftPanel, panel.showing, panel.width, panel.sideViewType, app.sidebarPlacement)
+      let (savedFrame, savedSidebarWidth, savedButtons) = (w.frame, layout.savedLeftPanelWidth, app.preferences.buttonLayout)
+      var runningDownload: AccountDataSuites.RunningDownload?
+      ctx.onCleanup {
+        if let dl = runningDownload {
+          dl.cancel()
+          app.downloads.clearInactive()
+        }
+        if panel.extensionSidePanelID != nil { panel.hideExtensionSidePanel() }
+        panel.sideViewType = wasSideViewType
+        if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
+        if wasShowing { panel.width = wasWidth }
+        layout.leftPanelWidth = savedSidebarWidth
+        app.preferences.buttonLayout = savedButtons
+        w.setFrame(savedFrame, display: true)
+        app.setLeftPanel(showing: shown, floating: floating)
+        app.sidebarPlacement = placement
+      }
+      try await PixelScreen.moveToTwoX(w, ctx)
+      app.preferences.buttonLayout = .standard
+      let ids = try await ctx.workspace(d, "Right sidebar fold", tree: [("main", [])], urls: [try ctx.fixture("/theme/cream.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainBrowser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/a.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the side page opens and loads its first history entry", timeout: 15) {
+        guard panel.showing, let browser = d.e2eBrowser(tabID: side.id.uuidString) else { return false }
+        return browser.view.window === w && !browser.state.isLoading && browser.state.url?.path == "/nav/a.html"
+      }
+      let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "side browser")
+      try await ctx.loadFixture(sideBrowser, "/theme/night.html")
+      try await ctx.waitUntil("the side page shows its title, Back history, and opposite band colour", timeout: 20) {
+        panel.showing && side.drawnTitle == "Theme night" && side.liveState.canGoBack
+          && PaneToolbarTint.main(app, palette: app.palette).colorScheme == .light
+          && PaneToolbarTint.side(app, palette: app.palette).colorScheme == .dark
+      }
+      app.sidebarPlacement = .right
+      app.setLeftPanel(showing: false, floating: true)
+      @MainActor func frame(_ name: String) -> NSRect? { E2EViewFrames.frame("topbar.\(name)", in: w) }
+      @MainActor func clusterView() -> ButtonCluster? {
+        E2EViewFrames.tagged("topbar.buttons", in: w)?.view.superview as? ButtonCluster
+      }
+      @MainActor func overflowButton() -> TopBarButton? {
+        E2EViewFrames.tagged("topbar.overflow.topBar", in: w)?.view.superview as? TopBarButton
+      }
+      @MainActor func cardRect(_ browser: BrowserHandle) -> NSRect? {
+        browser.view.superview.map { $0.convert($0.bounds, to: nil) }
+      }
+      panel.width = 240
+      try await ctx.waitUntil("the page controls need an overflow menu", timeout: 3) { frame("overflow.topBar") != nil }
+      let more = try ctx.unwrap(frame("overflow.topBar"), "page buttons' overflow")
+      let ask = try ctx.unwrap(frame("dewAgent"), "Ask Dew")
+      let toggle = try ctx.unwrap(frame("sidebarToggle"), "sidebar toggle")
+      ctx.expect(more.maxX < toggle.minX && toggle.maxX < ask.minX, "page overflow, sidebar toggle, and Ask Dew stay in order")
+      ctx.expect(frame("overflow.sidebar") == nil, "the sidebar row does not fold at a narrow Side Page width")
+
+      panel.width = 520
+      try await ctx.waitUntil("the page controls fit again", timeout: 3) {
+        frame("overflow.topBar") == nil && frame("splitScreen") != nil
+      }
+      ctx.expectEqual(frame("dewAgent"), ask, "Ask Dew stays in place as the Side Page widens")
+      ctx.expectEqual(frame("sidebarToggle"), toggle, "the toggle stays in place as the Side Page widens")
+
+      // Floating right sidebar revealed over an open Side page at 1200 pt window / 315 pt sidebar (2026-12-07):
+      // - At Side 520, Focus, Downloads and Side Page all fit on Side's uncovered band with Side's ink.
+      // - At Side 240, the floating panel covers Side completely, so the page controls sit on Main with Main's budget
+      //   and ink (and overflow over Main in a narrow window also uses Main's ink).
+      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: max(w.frame.height, 760)), display: true)
+      layout.leftPanelWidth = 315
+      app.setLeftPanel(showing: false, floating: true)
+      let dl = AccountDataSuites.RunningDownload()
+      _ = app.downloads.start(dl)
+      runningDownload = dl
+      let content = try ctx.unwrap(w.contentView, "window content")
+      try await ctx.waitUntil("window settled at 1200 pt with downloads button", timeout: 3) {
+        abs(content.bounds.width - 1200) <= 2 && frame("downloads") != nil
+      }
+      @MainActor func hoverRevealRight() async throws {
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
+          await ctx.sleep(0.12)
+        }
+        try await ctx.waitUntil("floating right panel revealed by hover", timeout: 3) {
+          layout.showLeftPanel && layout.leftPanelFloatingEnabled && app.edgeReveal.revealedByHover
+            && (E2EViewFrames.frame("sidebar", in: w).map { $0.maxX <= content.bounds.width - ShellGeometry.floatingSidebarInset + 1 } ?? false)
+        }
+        await ctx.sleep(0.35)
+      }
+
+      // 1. Side 520 with floating right panel revealed.
+      panel.width = 520
+      try await hoverRevealRight()
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-side520")
+      let sideTint = PaneToolbarTint.side(app, palette: app.palette)
+      let mainTint = PaneToolbarTint.main(app, palette: app.palette)
+      ctx.expect(frame("overflow.topBar") == nil, "floating right + Side 520: page controls do not fold into overflow")
+      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
+         let sideToggle = frame("sidebarToggle"), let sidebarPanel = E2EViewFrames.frame("sidebar", in: w),
+         let sideRect = cardRect(sideBrowser), let cluster = clusterView() {
+        ctx.expect(focus.minX >= sideRect.minX - 2 && split.maxX < sidebarPanel.minX,
+                   "floating right + Side 520: all three buttons sit on Side's uncovered band beside the panel",
+                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), side \(NSStringFromRect(sideRect)), panel \(NSStringFromRect(sidebarPanel))")
+        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
+        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
+                              ("downloads→split", split.midX - dl.midX),
+                              ("split→toggle", sideToggle.midX - split.midX)] {
+          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side 520: \(pair) pitch is 43 pt",
+                     String(format: "%.1f", pitch))
+        }
+        ctx.expectEqual(cluster.ink, sideTint.ink, "floating right + Side 520: controls use Side's ink")
+        ctx.expectEqual(cluster.appearance?.name, sideTint.colorScheme?.appearance?.name,
+                        "floating right + Side 520: controls use Side's appearance")
+      } else {
+        ctx.expect(false, "floating right + Side 520: Focus, Downloads, Side Page and toggle are all visible")
+      }
+
+      // 2. Side 240 with floating right panel revealed: panel covers Side, so controls sit on Main with Main's budget and ink.
+      panel.width = 240
+      try await ctx.waitUntil("Side 240 settled with floating right panel", timeout: 3) {
+        (cardRect(sideBrowser).map { $0.width <= 240 } ?? false) && layout.showLeftPanel
+      }
+      await ctx.sleep(0.35)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-side240")
+      ctx.expect(frame("overflow.topBar") == nil, "floating right + Side 240 at 1200 pt: controls use Main's budget and do not fold")
+      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
+         let sideToggle = frame("sidebarToggle"), let mainRect = cardRect(mainBrowser), let cluster = clusterView() {
+        ctx.expect(focus.minX >= mainRect.minX && split.maxX <= mainRect.maxX + 2,
+                   "floating right + Side 240: controls sit over Main",
+                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), main \(NSStringFromRect(mainRect))")
+        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
+        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
+                              ("downloads→split", split.midX - dl.midX),
+                              ("split→toggle", sideToggle.midX - split.midX)] {
+          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side 240: \(pair) pitch is 43 pt",
+                     String(format: "%.1f", pitch))
+        }
+        ctx.expectEqual(cluster.ink, mainTint.ink, "floating right + Side 240: controls use Main's ink")
+        ctx.expectEqual(cluster.appearance?.name, mainTint.colorScheme?.appearance?.name,
+                        "floating right + Side 240: controls use Main's appearance")
+      } else {
+        ctx.expect(false, "floating right + Side 240: Focus, Downloads, Side Page and toggle are all visible over Main")
+      }
+
+      // 3. Narrow window (640 pt) with Side 240 and floating right panel: overflow drawn over Main uses Main's ink.
+      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 640, height: w.frame.height), display: true)
+      try await ctx.waitUntil("window narrowed to 640 pt", timeout: 3) { abs(content.bounds.width - 640) <= 2 }
+      try await hoverRevealRight()
+      try await ctx.waitUntil("narrow floating right + Side 240 folds to overflow", timeout: 3) {
+        frame("overflow.topBar") != nil
+      }
+      if let moreRect = frame("overflow.topBar"), let moreBtn = overflowButton(), let mainRect = cardRect(mainBrowser),
+         let cluster = clusterView() {
+        ctx.expect(moreRect.maxX <= mainRect.maxX + 2, "narrow floating right + Side 240: overflow sits over Main",
+                   "overflow \(NSStringFromRect(moreRect)), main \(NSStringFromRect(mainRect))")
+        ctx.expectEqual(moreBtn.ink, mainTint.ink, "narrow floating right + Side 240: overflow uses Main's ink")
+        ctx.expectEqual(cluster.appearance?.name, mainTint.colorScheme?.appearance?.name,
+                        "narrow floating right + Side 240: overflow uses Main's appearance")
+      } else {
+        ctx.expect(false, "narrow floating right + Side 240: overflow button found")
+      }
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 120), in: w)
+      try await ctx.waitUntil("floating right panel hides when pointer leaves", timeout: 3) { !layout.showLeftPanel }
+
+      // 4. Side 470 at 1200 pt with 315 pt floating right sidebar and active download: controls fold to keep a usable
+      // Side-title hit area (including Back), overflow still holds the panel while open, and Back navigates on a real
+      // click while the floating panel is revealed (2026-12-07).
+      @MainActor func waitUntilQuiet(timeout: TimeInterval, _ check: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !check() && Date() < deadline { await ctx.sleep(0.05) }
+        return check()
+      }
+      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: w.frame.height), display: true)
+      panel.width = 470
+      try await ctx.waitUntil("window restored to 1200 pt with Side 470", timeout: 3) {
+        abs(content.bounds.width - 1200) <= 2
+          && (cardRect(sideBrowser).map { abs($0.width - (470 - ShellGeometry.margin)) <= 6 } ?? false)
+      }
+      try await hoverRevealRight()
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c16-right-floating-side470")
+      let sidePill = E2EViewFrames.tagged("topbar.side.titleBar", in: w)?.view.superview as? TitlePill
+      let clipWidth = sidePill?.rowClip?.width ?? 0
+      ctx.expect(clipWidth >= TitlePill.navigationWidth,
+                 "floating right + Side 470: Side title keeps a usable hit area (at least Back)",
+                 String(format: "rowClip width %.1f pt", clipWidth))
+      let backRect = try ctx.unwrap(frame("side.back"), "floating right + Side 470: Side Back frame")
+      let backView = E2EViewFrames.tagged("topbar.side.back", in: w)?.view.superview
+      let backHit = content.superview?.hitTest(NSPoint(x: backRect.midX, y: backRect.midY))
+      ctx.expect(backHit != nil && backView != nil && (backHit === backView || backHit!.isDescendant(of: backView!)),
+                 "floating right + Side 470: Side Back button takes hits while floating panel is revealed",
+                 "back \(NSStringFromRect(backRect)), hit \(backHit.map { "\(type(of: $0))" } ?? "none")")
+      if let moreRect = frame("overflow.topBar"), let moreBtn = overflowButton(), let cluster = clusterView() {
+        ctx.expectEqual(moreBtn.ink, sideTint.ink, "floating right + Side 470: overflow uses Side's ink")
+        ctx.expectEqual(cluster.appearance?.name, sideTint.colorScheme?.appearance?.name,
+                        "floating right + Side 470: overflow uses Side's appearance")
+        await E2EInput.click(at: NSPoint(x: moreRect.midX, y: moreRect.midY), in: w)
+        let opened = await waitUntilQuiet(timeout: 2) { layout.showingLeftPanelPopover }
+        ctx.expect(opened, "floating right + Side 470: clicking overflow opens its popover and holds the panel")
+        if opened {
+          await E2EInput.hover(to: NSPoint(x: moreRect.midX, y: content.bounds.height - 140), in: w)
+          await ctx.sleep(0.30)
+          ctx.expect(layout.showLeftPanel && layout.showingLeftPanelPopover,
+                     "floating right + Side 470: open overflow menu keeps the floating panel open")
+          await E2EInput.click(at: NSPoint(x: moreRect.midX, y: moreRect.midY), in: w)
+          _ = await waitUntilQuiet(timeout: 2) { !layout.showingLeftPanelPopover }
+          await E2EInput.hover(to: NSPoint(x: moreRect.midX, y: content.bounds.height - 2), in: w)
+          let hidAfterClose = await waitUntilQuiet(timeout: 1.5) { !layout.showLeftPanel }
+          ctx.expect(hidAfterClose, "floating right + Side 470: blank margin hides the panel once overflow closes")
+        }
+      } else {
+        ctx.expect(false, "floating right + Side 470: controls fold to overflow so Side title stays clickable")
+      }
+      if !layout.showLeftPanel { try await hoverRevealRight() }
+      ctx.expect(layout.showLeftPanel, "floating right + Side 470: panel revealed before clicking Side Back")
+      await E2EInput.click(at: NSPoint(x: backRect.midX, y: backRect.midY), in: w, holdFor: 0.02)
+      let wentBack = await waitUntilQuiet(timeout: 3) { side.url?.path == "/nav/a.html" }
+      ctx.expect(wentBack,
+                 "floating right + Side 470: real click on Side Back navigates back while floating panel is revealed",
+                 "url \(side.url?.absoluteString ?? "nil")")
+
+      // 5. Side Home at 470 pt (same 1200 pt window, 315 pt floating right sidebar, active download): the Side row shows
+      // no title, so the 30 pt title gap is not reserved and all three page controls fit on Side's uncovered band without
+      // folding into overflow; an extension side panel title in that row still reserves the 30 pt gap (2026-12-08).
+      panel.sideViewType = .home
+      try await ctx.waitUntil("Side Home shown at 470 pt", timeout: 3) {
+        panel.showing && panel.sideViewType == .home && !app.splitScreenShowsSideTab
+      }
+      if layout.showLeftPanel {
+        await E2EInput.hover(to: NSPoint(x: content.bounds.width - 20, y: content.bounds.midY), in: w)
+        await ctx.sleep(0.35)
+      }
+      if !layout.showLeftPanel { try await hoverRevealRight() }
+      let homeSideTint = PaneToolbarTint.side(app, palette: app.palette)
+      ctx.expect(frame("overflow.topBar") == nil,
+                 "floating right + Side Home 470: page controls fit without folding into overflow")
+      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
+         let sideToggle = frame("sidebarToggle"), let sidebarPanel = E2EViewFrames.frame("sidebar", in: w),
+         let sideRect = E2EViewFrames.frame("rightPanel.sideCard", in: w), let cluster = clusterView() {
+        ctx.expect(focus.minX >= sideRect.minX - 2 && split.maxX < sidebarPanel.minX,
+                   "floating right + Side Home 470: all three buttons sit on Side's uncovered band beside the panel",
+                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), side \(NSStringFromRect(sideRect)), panel \(NSStringFromRect(sidebarPanel))")
+        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
+        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
+                              ("downloads→split", split.midX - dl.midX),
+                              ("split→toggle", sideToggle.midX - split.midX)] {
+          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side Home 470: \(pair) pitch is 43 pt",
+                     String(format: "%.1f", pitch))
+        }
+        ctx.expectEqual(cluster.ink, homeSideTint.ink, "floating right + Side Home 470: controls use Side's ink")
+        ctx.expectEqual(cluster.appearance?.name, homeSideTint.colorScheme?.appearance?.name,
+                        "floating right + Side Home 470: controls use Side's appearance")
+      } else {
+        ctx.expect(false, "floating right + Side Home 470: Focus, Downloads, Side Page and toggle are all visible")
+      }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c17-right-floating-side470-home")
+
+      if app.extensions != nil {
+        panel.showExtensionSidePanel("e2e-side-panel")
+        try await ctx.waitUntil("extension side panel title shown at 470 pt", timeout: 3) {
+          panel.extensionSidePanelID == "e2e-side-panel" && E2EViewFrames.frame("extension.sidePanel.title", in: w) != nil
+        }
+        if !layout.showLeftPanel { try await hoverRevealRight() }
+        await ctx.sleep(0.15)
+        if let moreRect = frame("overflow.topBar"),
+           let buttonsRect = frame("buttons"),
+           let extTitle = E2EViewFrames.frame("extension.sidePanel.title", in: w) {
+          ctx.expect(extTitle.width >= 28 && extTitle.maxX <= buttonsRect.minX - 29.5,
+                     "floating right + extension side panel 470: reserves the 30 pt gap and keeps the title visible",
+                     "title \(NSStringFromRect(extTitle)), buttons \(NSStringFromRect(buttonsRect)), overflow \(NSStringFromRect(moreRect))")
+        } else {
+          ctx.expect(false, "floating right + extension side panel 470: folds to overflow so the extension title keeps room")
+        }
+        panel.hideExtensionSidePanel()
+        try await ctx.waitUntil("extension side panel closed", timeout: 3) { panel.extensionSidePanelID == nil }
+      }
+    }
+
+    // F4: the sidebar toggle stays inside its segment's moving content layer across Right <-> Left switches, so the
+    // inline right toggle hides/reveals with the top bar and the returning left toggle stays above the drag surface
+    // and receives genuine clicks.
+    s.test("sidebar on the right: inline toggle hides with top bar and Right to Left toggle stays clickable",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let content = try ctx.unwrap(w.contentView, "window content")
+      let savedLayout = E2ESidebarLayout(app.layout)
+      let (savedPlacement, savedAutoHide) = (app.sidebarPlacement, app.preferences.enableAutoHideTopBar)
+      ctx.onCleanup {
+        app.setBoolPreference(.enableAutoHideTopbar, savedAutoHide)
+        app.sidebarPlacement = savedPlacement
+        savedLayout.restore(app.layout)
+      }
+      let ids = try await ctx.workspace(d, "RightLeftToggle", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      app.sidebarPlacement = .left
+      app.setLeftPanel(showing: true, floating: false)
+      await ctx.sleep(0.35)
+
+      @MainActor func toggleView() -> NSView? {
+        E2EViewFrames.tagged("topbar.sidebarToggle", in: w)?.view.superview
+      }
+
+      // 1. Switch to Right and hide the column -> inline right toggle lives inside `mainSegment.content`.
+      app.sidebarPlacement = .right
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("F4: right inline toggle shown", timeout: 3) {
+        guard let f = E2EViewFrames.frame("topbar.sidebarToggle", in: w) else { return false }
+        return f.minX > content.bounds.midX
+      }
+      await ctx.sleep(0.3)
+      let inlineToggle = try ctx.unwrap(toggleView(), "inline right sidebar toggle view")
+      ctx.expect(inlineToggle.superview?.superview is TopBarSegment,
+                 "F4: inline right toggle lives inside mainSegment's moving content")
+
+      // Hide the top bar (auto-hide on, pointer down in page): inline toggle hides with mainSegment.content.
+      app.setBoolPreference(.enableAutoHideTopbar, true)
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 120), in: w)
+      try await ctx.waitUntil("F4: inline right toggle hides with mainSegment", timeout: 3) {
+        inlineToggle.isHiddenOrHasHiddenAncestor
+      }
+      // Reveal the top bar again: inline toggle returns and a genuine click opens the right sidebar.
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      try await ctx.waitUntil("F4: inline right toggle reveals with mainSegment", timeout: 3) {
+        !inlineToggle.isHiddenOrHasHiddenAncestor && E2EViewFrames.frame("topbar.sidebarToggle", in: w) != nil
+      }
+      let inlineRect = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "revealed inline toggle")
+      await E2EInput.click(at: NSPoint(x: inlineRect.midX, y: inlineRect.midY), in: w)
+      try await ctx.waitUntil("F4: genuine click on revealed inline right toggle opens right sidebar", timeout: 3) {
+        app.layout.showLeftPanel
+      }
+      await ctx.sleep(0.3)
+
+      // 2. Switch Right -> Left, hide the left column with top bar visible: toggle returns inside `leftSegment.content`
+      // above `leftChrome`, and a genuine click beside the traffic lights opens the left column.
+      app.sidebarPlacement = .left
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("F4: returning left toggle shown beside traffic lights", timeout: 3) {
+        guard let f = E2EViewFrames.frame("topbar.sidebarToggle", in: w) else { return false }
+        return f.maxX < content.bounds.midX && !app.layout.showLeftPanel
+      }
+      await ctx.sleep(0.35)
+      let leftToggle = try ctx.unwrap(toggleView(), "returning left sidebar toggle view")
+      let leftContent = try ctx.unwrap(leftToggle.superview, "left toggle superview")
+      ctx.expect(leftContent.superview is TopBarSegment,
+                 "F4: returning left toggle lives inside leftSegment's moving content")
+      if let chrome = leftContent.subviews.first(where: { $0.accessibilityIdentifier() == "topbar.dragStrip.left" }),
+         let toggleIdx = leftContent.subviews.firstIndex(where: { $0 === leftToggle }),
+         let chromeIdx = leftContent.subviews.firstIndex(where: { $0 === chrome }) {
+        ctx.expect(toggleIdx > chromeIdx, "F4: returning left toggle sits above leftChrome drag surface")
+      } else {
+        ctx.expect(false, "F4: leftChrome and sidebarToggle are siblings in leftSegment.content")
+      }
+      let leftRect = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "returning left toggle rect")
+      await E2EInput.click(at: NSPoint(x: leftRect.midX, y: leftRect.midY), in: w)
+      try await ctx.waitUntil("F4: genuine click on returning left toggle opens left sidebar", timeout: 3) {
+        app.layout.showLeftPanel
+      }
+    }
+
+    s.test("sidebar on the right: Side-page actions use the split icon and respect command icon overrides",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let savedButtons = app.preferences.buttonLayout
+      let savedPeek = app.preferences.peekPinnedPageLinks
+      let (wasSideType, wasSideShowing) = (app.rightPanel.sideViewType, app.rightPanel.showing)
+      let ids = try await ctx.workspace(d, "Side-page icons", tree: [("page", [])], urls: [try ctx.fixture("/popup/links.html")])
+      let pageID = try ctx.unwrap(ids["page"], "page")
+      let tab = try ctx.unwrap(UUID(uuidString: pageID).flatMap(app.findTab), "page tab")
+      @MainActor func closeOverlayCard() {
+        if case .popup(let handle, _)? = app.cards.top {
+          app.runtime.closePopup(handle)
+          app.cards.topList.dismissPopup(browserID: handle.id)
+        }
+        if let list = PageCards.existingPresenter(for: tab.id), case .popup(let handle, _)? = list.current {
+          app.runtime.closePopup(handle)
+          list.dismissPopup(browserID: handle.id)
+        }
+      }
+      ctx.onCleanup {
+        closeOverlayCard()
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = savedPeek
+        app.preferences.buttonLayout = savedButtons
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = wasSideType
+        if wasSideShowing { app.rightPanel.showing = true }
+        await d.e2eDeleteWorkspace(id: ids.ws)
+      }
+      try await PixelScreen.moveToTwoX(w, ctx)
+      app.preferences.buttonLayout = .standard
+      app.preferences.peekPinnedPageLinks = true
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let browser = try await ctx.readyBrowser(d, w, pageID, fixtureReady: false)
+      try await ctx.loadFixture(browser, "/popup/links.html")
+
+      // 1. Command palette row & shortcut listing: Send page to side and Open link as side page use the split icon,
+      // and Send page to side honours a command override.
+      ctx.expectEqual(env.row(.sendToSideView)?.icon, .symbol("rectangle.split.2x1"),
+                      "command palette: Send page to side uses the split icon")
+      ctx.expectEqual(env.row(.openLinkInSplitScreen)?.icon, .symbol("rectangle.split.2x1"),
+                      "shortcut listing: Open link as side page uses the split icon")
+      _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
+      ctx.expectEqual(env.row(.sendToSideView)?.icon, CommandIcons.spec(.emoji("🚀")),
+                      "command palette: Send page to side honours a command icon override")
+      _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
+
+      // 1b. Page context menu: "Shift to Side page" uses the split icon by default and honours .sendToSideView's
+      // command icon override (both SF Symbol and emoji), while "Shift to Main area" keeps its own glyph (2026-12-07).
+      @MainActor func shiftMenuItem(for targetTab: BrowserTab) -> DewMenuItem? {
+        TabRowMenu.items(for: targetTab, app: app).first {
+          $0.title == "Shift to Side page" || $0.title == "Shift to Main area"
+        }
+      }
+      if let item = shiftMenuItem(for: tab) {
+        ctx.expectEqual(item.title, "Shift to Side page", "page context menu: main page offers Shift to Side page")
+        ctx.expectEqual(item.systemImage, "rectangle.split.2x1", "page context menu: Shift to Side page uses the split icon")
+        ctx.expect(item.image == nil, "page context menu: default Shift to Side page uses system symbol")
+      } else {
+        ctx.expect(false, "page context menu: Shift to Side page item found")
+      }
+      _ = app.preferences.buttonLayout.setIcon(.symbol("star.fill"), for: .sendToSideView)
+      if let item = shiftMenuItem(for: tab) {
+        ctx.expectEqual(item.systemImage, "star.fill", "page context menu: SF Symbol override wins on Shift to Side page")
+        ctx.expect(item.image == nil, "page context menu: SF Symbol override uses system symbol")
+      }
+      _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
+      if let item = shiftMenuItem(for: tab) {
+        ctx.expect(item.systemImage == nil && item.image != nil,
+                   "page context menu: emoji override renders an image on Shift to Side page")
+        let built = Menus.menu([item]).items.first
+        ctx.expect(built?.image === item.image, "page context menu: built NSMenuItem carries the override image")
+      }
+      let wasSide = tab.displayInSideView
+      tab.displayInSideView = true
+      if let item = shiftMenuItem(for: tab) {
+        ctx.expectEqual(item.title, "Shift to Main area", "page context menu: side page offers Shift to Main area")
+        ctx.expectEqual(item.systemImage, "rectangle.lefthalf.inset.fill",
+                        "page context menu: Shift to Main area keeps its own glyph despite .sendToSideView override")
+      }
+      tab.displayInSideView = wasSide
+      _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
+      if let item = shiftMenuItem(for: tab) {
+        ctx.expectEqual(item.systemImage, "rectangle.split.2x1",
+                        "page context menu: clearing override restores the split icon")
+        ctx.expect(item.image == nil, "page context menu: clearing override clears custom image")
+      }
+
+      @MainActor func waitBrief(_ check: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<20 {
+          if check() { return true }
+          await ctx.sleep(0.1)
+        }
+        return check()
+      }
+
+      // 2. Empty Side view's "Send page to side" row uses the split icon and honours an override.
+      app.rightPanel.sideViewType = .home
+      app.rightPanel.showing = true
+      try await ctx.waitUntil("Side home shows Send page to side", timeout: 4) {
+        E2EViewFrames.frame("sideView.home.sendToSide", in: w) != nil
+      }
+      await ctx.sleep(0.4)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c14-sidehome-send-to-side")
+      if let row = E2EViewFrames.tagged("sideView.home.sendToSide", in: w)?.view.superview {
+        let iconName = Mirror(reflecting: row).children.first { $0.label == "icon" }?.value as? String
+        ctx.expectEqual(iconName, "rectangle.split.2x1", "Side home: Send page to side uses the split icon")
+        _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
+        let applied = await waitBrief {
+          (Mirror(reflecting: row).children.first { $0.label == "chosenIcon" }?.value as? IconSpec) == CommandIcons.spec(.emoji("🚀"))
+        }
+        ctx.expect(applied, "Side home: Send page to side picks up command icon override")
+        _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
+      } else {
+        ctx.expect(false, "Side home: Send page to side row found")
+      }
+      app.rightPanel.showing = false
+      try await ctx.waitUntil("Side home closed", timeout: 3) { !app.rightPanel.showing }
+
+      // 3. Peek's "Open as side page" button uses the split icon and honours a command icon override.
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: browser), in: w)
+      try await ctx.waitUntil("Peek shows Open as side page", timeout: 8) {
+        E2EViewFrames.frame("peek.sendToSide", in: w) != nil
+      }
+      await ctx.sleep(0.5)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c14-peek-send-to-side")
+      if let peekButton = E2EViewFrames.tagged("peek.sendToSide", in: w)?.view.superview {
+        let symbolName = Mirror(reflecting: peekButton).children.first { $0.label == "symbol" }?.value as? String
+        ctx.expectEqual(symbolName, "rectangle.split.2x1", "Peek: Open as side page uses the split icon")
+        _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
+        let applied = await waitBrief {
+          guard let btn = E2EViewFrames.tagged("peek.sendToSide", in: w)?.view.superview else { return false }
+          return (Mirror(reflecting: btn).children.first { $0.label == "chosen" }?.value as? CommandIcon) == .emoji("🚀")
+        }
+        ctx.expect(applied, "Peek: Open as side page picks up command icon override")
+        _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
+      } else {
+        ctx.expect(false, "Peek: Open as side page button found")
+      }
+      closeOverlayCard()
+      tab.pinned = false
+      try await ctx.waitUntil("Peek closed", timeout: 4) { E2EViewFrames.frame("peek.sendToSide", in: w) == nil }
+
+      // 4. Pop-up's "Open as side page" button uses the split icon and honours a command icon override.
+      try await ctx.loadFixture(browser, "/popup/opener.html")
+      try await ctx.waitForJS(browser, "window.__ready === true", timeout: 20)
+      _ = try await ctx.js(browser, "(document.getElementById('open-manual').click(), true)", userGesture: true)
+      try await ctx.waitUntil("Pop-up shows Open as side page", timeout: 8) {
+        E2EViewFrames.frame("popup.sendToSide", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c14-popup-send-to-side")
+      if let popupButton = E2EViewFrames.tagged("popup.sendToSide", in: w)?.view.superview as? TopBarButton {
+        ctx.expectEqual(popupButton.symbol, "rectangle.split.2x1", "Pop-up: Open as side page uses the split icon")
+        _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
+        let applied = await waitBrief { popupButton.chosen.icon == .emoji("🚀") }
+        ctx.expect(applied, "Pop-up: Open as side page picks up command icon override")
+        _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
+        let cleared = await waitBrief { popupButton.chosen.icon == nil }
+        ctx.expect(cleared, "Pop-up: clearing override restores default icon")
+      } else {
+        ctx.expect(false, "Pop-up: Open as side page button found")
+      }
+      closeOverlayCard()
     }
   }
 }

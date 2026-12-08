@@ -28,6 +28,9 @@ final class RootView: NSView {
   /// Extensions controlling the shown pages, on the cards' edges after the agents' labels.
   private let extensionMarkers: ExtensionEdgeMarkers
   private let sidebar: Sidebar
+  /// The sidebar as a strip across the top (`SidebarPlacement.top`), in the column's place while it's there: the column's
+  /// sidebar is out of the window meanwhile, as today's isn't built (`updateSidebarKind`).
+  private var strip: SidebarStrip?
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: PageCard
   private let sidePanel: PanelGlass
@@ -219,6 +222,23 @@ final class RootView: NSView {
     updateStandInDesktops()
     updatePresence()
     prepareSideView()
+    updateSidebarKind()
+  }
+
+  /// With the sidebar at the top, the strip (`SidebarStrip`) made and put in
+  /// the column's place (the column's sidebar out of the window), or gone and the column back. Outside layout.
+  private func updateSidebarKind() {
+    if state.input.stripAtTop || state.input.stripAtBottom {
+      guard strip == nil else { return }
+      let view = SidebarStrip(app: app)
+      sidebar.removeFromSuperview()
+      addSubview(view, positioned: .below, relativeTo: sidebarDivider)
+      strip = view
+    } else if let view = strip {
+      view.removeFromSuperview()
+      strip = nil
+      addSubview(sidebar, positioned: .below, relativeTo: sidebarDivider)
+    }
   }
 
   /// The corner layer, made once, right above the page questions' layer (`MainWindowController.makeCornerLayer`).
@@ -743,8 +763,11 @@ final class RootView: NSView {
       mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
       sidePaneDropTarget.place(shown ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
     }
-    // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
-    step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
+    // The Side Page handle shares the right sidebar's edge when closed. Hide it in this placement (2026-12-07).
+    splitHandle.isHidden = geo.input.sidebarOnRight
+    if !splitHandle.isHidden {
+      step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
+    }
     // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
     let shadowMotion = peek != shadowPeek
       ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
@@ -784,10 +807,12 @@ final class RootView: NSView {
     step("extensionMarkers") {
       extensionMarkers.place(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
     }
-    step("sidebar") { sidebar.place(geo, motion: motion) }
-    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
-    sidebarDivider.isHidden = geo.sidebarResizeEdge == nil
-    if let edge = geo.sidebarResizeEdge {
+    step("sidebar") {
+      if let strip { strip.place(geo, motion: motion) } else { sidebar.place(geo, motion: motion) }
+    }
+    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar (a strip has none).
+    sidebarDivider.isHidden = geo.sidebarResizeEdge == nil || strip != nil
+    if !sidebarDivider.isHidden, let edge = geo.sidebarResizeEdge {
       sidebarDivider.place(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
     }
     // "Customize Buttons": the pages' shields and the panel, centred on the main card under the top bar.
@@ -912,7 +937,8 @@ final class RootView: NSView {
         rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
         rightPanelOverlay: app.rightPanel.showHover,
         edgeToEdge: app.isFullScreen && app.focus.focusMode,
-        hasNotch: false)
+        hasNotch: false,
+        stripRail: !app.workspaceRow.isOn)
       topBarShiftWithNotch = app.layout.shiftTopBarAmount(hasNotch: true)
       sideShowsPage = PaneToolbarTint.sideShowsPage(app)
       sideViewType = app.rightPanel.sideViewType
@@ -1148,6 +1174,7 @@ final class RootView: NSView {
         }
       }
       if old.showsStandInDesktop != new.showsStandInDesktop { self.updateStandInDesktops() }
+      if old.input.stripAtTop != new.input.stripAtTop || old.input.stripAtBottom != new.input.stripAtBottom { self.updateSidebarKind() }
       self.prepareSideView()
       self.needsLayout = true
     })
@@ -1294,10 +1321,10 @@ final class RootView: NSView {
       view.isHidden = view.isHidden || shows
       // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
       // Self-hiding idle overlays (`sideHost`, `mainDim`, `sideDim`, `agentGlows`, `agentLabels`, `extensionMarkers`,
-      // `workspaceSwitcher`, `splitDropTarget`, `pairDropTarget`, `mainPaneDropTarget`, `sidePaneDropTarget`)
+      // `workspaceSwitcher`, `splitHandle`, `splitDropTarget`, `pairDropTarget`, `mainPaneDropTarget`, `sidePaneDropTarget`)
       // stay hidden when unused and un-hide themselves on active state.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle || view === cornerLayer || view === buttonEditor
+        || view === strip || view === cornerLayer || view === buttonEditor
         || view is MissionControlBlur {  // neither un-hides itself
         view.isHidden = false
       }

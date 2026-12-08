@@ -59,13 +59,16 @@ final class WorkspaceRowController {
   /// under a still pointer, or was hidden as the row closed, would never hear the pointer leave, so its tooltip would
   /// stay up, or come back with the row.
   private(set) var hoveredTile: UUID?
-  /// The tiles moved (a scroll, a new plan, the row's frame): no tile is hovered until they have been still this long,
-  /// so a tooltip closes and its wait starts again, at the tile's new place.
+  /// A tile can light while scrolling, but its tooltip waits for the tiles to settle.
+  private(set) var tooltipTile: UUID?
+  /// A tooltip closes on a scroll or a new plan and starts its wait again at the tile's new place.
   @ObservationIgnored private var tilesMovedAt: CFTimeInterval = 0
   private static let hoverSettle: CFTimeInterval = 0.1
 
   /// The setting is on.
   var isOn: Bool { app.preferences.enableWorkspaceRow }
+  /// The floating strip can show its workspace chip even with the column setting on.
+  var handlesWorkspaceTiles: Bool { stripDrop?.isAvailable ?? isOn }
   /// The row is out over the title's Tidy and Clear: they take no hover or tooltip from a pointer on its tiles
   /// (otherwise hovering a tile would light Clear under it). Their hover asks this, as it doesn't know the row lies
   /// over them; the page list's own hover asks the window what's on top (`isFrontmost`).
@@ -99,15 +102,19 @@ final class WorkspaceRowController {
 
   // MARK: Geometry (sidebar coordinates, from the title)
 
-  @ObservationIgnored private var titleFrame: CGRect = .zero
-  @ObservationIgnored private var identityFrame: CGRect = .zero
-  @ObservationIgnored private var nameFrame: CGRect = .zero
-  @ObservationIgnored private(set) var iconFrame: CGRect = .zero
+  @ObservationIgnored private var columnTitleFrame: CGRect = .zero
+  @ObservationIgnored private var columnIdentityFrame: CGRect = .zero
+  @ObservationIgnored private var columnNameFrame: CGRect = .zero
+  @ObservationIgnored private var columnIconFrame: CGRect = .zero
+  private var titleFrame: CGRect { stripDrop?.chipFrame ?? columnTitleFrame }
+  private var identityFrame: CGRect { stripDrop?.chipFrame ?? columnIdentityFrame }
+  private var nameFrame: CGRect { stripDrop?.chipFrame ?? columnNameFrame }
+  var iconFrame: CGRect { stripDrop?.iconFrame ?? columnIconFrame }
 
   /// Read the actual native anchor after the final workspace has laid out. Geometry callbacks are not guaranteed
   /// to repeat when the same title stays in the same place (cancel), or when only its glyph width changes.
   func currentGlyphFrame() -> CGRect {
-    if let anchor = glyphAnchor, let view, anchor.window === view.window {
+    if stripDrop == nil, let anchor = glyphAnchor, let view, anchor.window === view.window {
       let local = anchor.convert(anchor.bounds, to: view)
       return local.offsetBy(dx: rowFrame.minX, dy: rowFrame.minY)
     }
@@ -115,8 +122,35 @@ final class WorkspaceRowController {
   }
 
   /// The row's view (it converts window points into the sidebar's coordinates and runs the animations).
-  @ObservationIgnored weak var view: WorkspaceRowView? {
-    didSet { if view != nil { startPendingOpen() } }
+  @ObservationIgnored private weak var columnView: WorkspaceRowView?
+  @ObservationIgnored private weak var stripDrop: StripWorkspaceDrop?
+  var fitsNarrowWidth: Bool { stripDrop != nil }
+  var view: WorkspaceRowView? {
+    get { stripDrop?.row ?? columnView }
+    set {
+      columnView = newValue
+      if newValue != nil { startPendingOpen() }
+    }
+  }
+
+  func attachStripDrop(_ drop: StripWorkspaceDrop) {
+    resetAll()
+    stripDrop = drop
+    stripLaidOut()
+  }
+
+  func detachStripDrop(_ drop: StripWorkspaceDrop) {
+    guard stripDrop === drop else { return }
+    resetAll()
+    stripDrop = nil
+    refreshRowFrame()
+  }
+
+  func stripLaidOut() {
+    guard let stripDrop else { return }
+    if !stripDrop.isAvailable, state.isVisible { resetAll() }
+    refreshRowFrame()
+    startPendingOpen()
   }
 
   // MARK: Timers
@@ -160,6 +194,7 @@ final class WorkspaceRowController {
   func install() {
     // Pointer action: workspace-swipe
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited, .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .scrollWheel,
+                                                          .otherMouseDown, .otherMouseUp,
                                                           .keyDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       let consumed = MainActor.assumeIsolated { self?.handle(e) ?? false }
@@ -264,15 +299,16 @@ final class WorkspaceRowController {
     pendingOpen = nil
     keyboardFocus = nil
     if hoveredTile != nil { hoveredTile = nil }
+    if tooltipTile != nil { tooltipTile = nil }
     uncovered = nil
     let wasVisible = state.isVisible
     lastRegularWorkspaceCount = -1
+    clearDropFrames()
     state.reset()
     sampleSuppressions()
     if wasVisible { view?.snapHidden() }
     revealOwned = false
     reconcileLeases()
-    clearDropFrames()
     publish()
   }
 
@@ -301,7 +337,7 @@ final class WorkspaceRowController {
   }
 
   private func liveStateChanged() {
-    guard isOn else { return }
+    guard handlesWorkspaceTiles else { return }
     let before = state.suppressions
     sampleSuppressions()
     if state.suppressions != before {
@@ -333,7 +369,7 @@ final class WorkspaceRowController {
     set(.rename, app.sidebar.renamingTabID != nil || app.sidebar.renamingFolderItemID != nil)
     set(.modal, app.isSidebarUnderModal)
     // Hidden with nothing holding it out (a drag keeps a hidden floating sidebar laid out).
-    set(.unavailable, !app.layout.sidebarVisible && heldLeases.isEmpty)
+    set(.unavailable, (!app.layout.sidebarVisible && heldLeases.isEmpty) || stripDrop?.isAvailable == false)
   }
 
   // MARK: Geometry from the title
@@ -352,11 +388,12 @@ final class WorkspaceRowController {
       deferredTitle = (title, identity, name, icon)
       return
     }
-    let changed = title != titleFrame
-    titleFrame = title
-    identityFrame = identity
-    nameFrame = name
-    iconFrame = icon
+    let changed = title != columnTitleFrame
+    columnTitleFrame = title
+    columnIdentityFrame = identity
+    columnNameFrame = name
+    columnIconFrame = icon
+    guard stripDrop == nil else { return }
     if changed { refreshRowFrame() }
     // The icon may come after the title: an open waiting for it goes now.
     startPendingOpen()
@@ -367,11 +404,17 @@ final class WorkspaceRowController {
   /// height it gets): the list's six lines are taller than the grid's three rows (at the smallest window the
   /// last lines hung past the window's bottom, out of reach; a row and a peek as the least reached into the player card).
   private func refreshRowFrame() {
-    let title = titleFrame
-    let plan = WorkspaceRowSlots.plan(app, width: title.width)
-    let top = title.maxY + Self.gap
-    let height = min(plan.height, max(plan.cellHeight, columnEnd - top))
-    let frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
+    let frame: CGRect
+    if let stripDrop {
+      frame = stripDrop.dropFrame
+      if stripDrop.row.frame != frame { stripDrop.row.frame = frame }
+    } else {
+      let title = titleFrame
+      let plan = WorkspaceRowSlots.plan(app, width: title.width)
+      let top = title.maxY + Self.gap
+      let height = min(plan.height, max(plan.cellHeight, columnEnd - top))
+      frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
+    }
     if frame != rowFrame {
       rowFrame = frame
       // Moved under a row that's out (a switch changed the favorites' height), or taller or shorter: at once.
@@ -389,9 +432,14 @@ final class WorkspaceRowController {
 
   /// The tiles are somewhere else on screen (`WorkspaceRowView`: a scroll, a new layout): whichever was hovered isn't
   /// until they're still again.
-  func tilesMoved() {
+  func tilesMoved(followScroll: Bool = false) {
     tilesMovedAt = CACurrentMediaTime()
-    if hoveredTile != nil { hoveredTile = nil }
+    if tooltipTile != nil { tooltipTile = nil }
+    if followScroll, stripDrop != nil {
+      updateHoveredTile(at: livePointer())
+    } else if hoveredTile != nil {
+      hoveredTile = nil
+    }
   }
 
   /// `hoveredTile` for a pointer at `p` (the sidebar's coordinates; nil: none). Only in Dew while it's the active app
@@ -400,13 +448,16 @@ final class WorkspaceRowController {
   private func updateHoveredTile(at p: CGPoint?) {
     Self.tileSamples += 1
     var tile: UUID?
-    if let p, isSettledIdle, !swipe.isActive, swipeSession == nil, CACurrentMediaTime() - tilesMovedAt >= Self.hoverSettle,
+    let settled = CACurrentMediaTime() - tilesMovedAt >= Self.hoverSettle
+    if let p, isSettledIdle, !app.sidebar.isDragging, !swipe.isActive, swipeSession == nil, settled || stripDrop != nil,
        NSApp.isActive, let view, let window = view.window,
        let under = view.tile(at: CGPoint(x: p.x - rowFrame.minX, y: p.y - rowFrame.minY)),
        isUnderPointer(window, over: under) {
       tile = under
     }
     if hoveredTile != tile { hoveredTile = tile }
+    let tip = settled ? tile : nil
+    if tooltipTile != tip { tooltipTile = tip }
   }
 
   // MARK: The window under the pointer, once per 0.1 s
@@ -484,6 +535,23 @@ final class WorkspaceRowController {
     rowFrameInWindow?.contains(point) == true
   }
 
+  /// The strip's page drag hands off on the chip, the open row, or the narrow gap between their facing horizontal edges,
+  /// without covering visible pills beside a narrower chip (2026-12-06).
+  func isStripWorkspaceDropTarget(atWindowTopLeft point: CGPoint) -> Bool {
+    guard let stripDrop, stripDrop.isAvailable, !app.isSidebarUnderModal,
+          let local = sidebarPoint(windowTopLeft: point) else { return false }
+    let chip = stripDrop.chipFrame
+    if chip.contains(local) { return true }
+    guard state.isVisible else { return false }
+    if rowFrame.contains(local) { return true }
+    let gapMinY = min(chip.maxY, rowFrame.maxY)
+    let gapMaxY = max(chip.minY, rowFrame.minY)
+    guard gapMaxY > gapMinY else { return false }
+    let minX = min(chip.minX, rowFrame.minX)
+    let maxX = max(chip.maxX, rowFrame.maxX)
+    return CGRect(x: minX, y: gapMinY, width: maxX - minX, height: gapMaxY - gapMinY).contains(local)
+  }
+
   // MARK: Pointer
 
   /// The keys the row acts on while no presentation is held (`keyPressed`): Esc, ← →, Return, keypad Enter, Space.
@@ -493,7 +561,7 @@ final class WorkspaceRowController {
     // Any other key, with no presentation held, is never the row's: it returns before the window checks.
     // `DEW_KEY_PATH_FULL=1`: every check, as before.
     if !KeyPathSwitch.full, event.type == .keyDown, app.presentationHold == nil, !Self.rowKeyCodes.contains(event.keyCode) { return false }
-    guard isOn, let window = view?.window, window.isKeyWindow else { return false }
+    guard handlesWorkspaceTiles, let window = view?.window, window.isKeyWindow else { return false }
     switch event.type {
     case .mouseMoved:
       if !app.sidebar.isDragging, let p = sidebarPoint(event) { pointerMoved(to: p) }
@@ -502,7 +570,9 @@ final class WorkspaceRowController {
       // Off to another app's window or the menu bar: no more moves come.
       if let p = livePointer() { pointerMoved(to: p) }
       return false
-    case .leftMouseDown, .rightMouseDown:
+    case .otherMouseDown where stripDrop == nil, .otherMouseUp where stripDrop == nil:
+      return false
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       pointerPressed = true
       // A page sliding in after a swipe lands before the click is handled; a swipe still "in progress" is over.
       view?.finishListSlide()
@@ -518,7 +588,7 @@ final class WorkspaceRowController {
       }
       if let p = sidebarPoint(event) { pressed(at: p) } else if state.isVisible, !(event.window is HintPanel) { dismiss() }
       return false
-    case .leftMouseUp, .rightMouseUp:
+    case .leftMouseUp, .rightMouseUp, .otherMouseUp:
       pointerPressed = false
       return false
     case .scrollWheel:
@@ -541,6 +611,10 @@ final class WorkspaceRowController {
   }
 
   private func pressed(at p: CGPoint) {
+    if let stripDrop, stripDrop.createMenuIsOpen {
+      if stripDrop.createMenuContains(p) { return }
+      if !stripDrop.createButtonContains(p) { stripDrop.closeCreateMenu() }
+    }
     if nameFrame.contains(p) { return }
     // The icon/title button toggles the row, the row's own tiles act: a press elsewhere closes it.
     guard state.isVisible, !iconFrame.contains(p), !rowFrame.contains(p) else { return }
@@ -559,6 +633,11 @@ final class WorkspaceRowController {
 
   private func keyPressed(_ event: NSEvent) -> Bool {
     guard state.isVisible else { return false }
+    if let stripDrop, stripDrop.createMenuIsOpen {
+      guard event.keyCode == 53 else { return false }
+      stripDrop.closeCreateMenu()
+      return true
+    }
     let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     // Esc (a menu or the popover take theirs first: they track before this).
     if event.keyCode == 53, !state.has(.workspaceDrag), !state.has(.pageDrag) {
@@ -584,7 +663,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var keyboardMode = false
 
   /// The ring's order, as the tiles read.
-  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width).order }
+  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width, fitsNarrowWidth: fitsNarrowWidth).order }
 
   private func moveKeyboardFocus(_ step: Int) {
     let order = keyboardOrder
@@ -624,6 +703,11 @@ final class WorkspaceRowController {
 
   /// A workspace picked in the row. With ⌘ held the row stays out, for ⌘2, ⌘3… or another click.
   func picked(_ workspace: Workspace) {
+    if stripDrop != nil {
+      dismiss()
+      app.pickWorkspace(workspace)
+      return
+    }
     app.pickWorkspace(workspace)
     state.dismiss(keepCommand: true)
     endFeedback()
@@ -657,7 +741,7 @@ final class WorkspaceRowController {
   /// A workspace switch to show (a swipe, or a switch with the sidebar hidden): the row (and a hidden sidebar) comes out,
   /// and stays 600 ms once it's open; another switch starts the 600 ms again.
   func requestSwitchFeedback() {
-    guard isOn, !state.has(.command) else { return }
+    guard isOn, !state.has(.command), stripDrop == nil else { return }
     feedbackGeneration += 1
     feedbackExpiry?.cancel(); feedbackExpiry = nil
     state.add(.switchFeedback)
@@ -689,7 +773,7 @@ final class WorkspaceRowController {
   /// drop it on another workspace), and the row stays while it is on the title, the gap or the row. Not a divider: it
   /// only moves in its list.
   func dragMoved(to point: CGPoint) {
-    guard isOn else { return }
+    guard handlesWorkspaceTiles else { return }
     if app.sidebar.workspaceDrag != nil {
       if state.isVisible, !state.has(.workspaceDrag) { state.add(.workspaceDrag); apply() }
       return
@@ -746,7 +830,7 @@ final class WorkspaceRowController {
   // MARK: Menus
 
   private func menuBegan() {
-    guard isOn, view?.window?.isKeyWindow == true else { return }
+    guard handlesWorkspaceTiles, view?.window?.isKeyWindow == true else { return }
     openMenus += 1
     state.add(.menu)
     apply()
@@ -768,6 +852,7 @@ final class WorkspaceRowController {
     guard let window = view?.window, event.window === window else { return false }
     let began = event.phase.contains(.began)
       || event.phase.contains(.mayBegin) && scrollRoute == .idle
+      || stripDrop != nil && event.phase.contains(.changed) && scrollRoute == .idle
       || event.phase == [] && event.momentumPhase == []
     if began {
       // Fingers that never reported lifting (the window lost the gesture's end): let go where they left it.
@@ -778,9 +863,9 @@ final class WorkspaceRowController {
       let height = window.contentView?.bounds.height ?? 0
       let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
       recognizer.reset()
-      if openMenus > 0 || app.layout.showingLeftPanelPopover || app.layout.showingExtensionPopover || app.isAnyModalShowing {
+      if openMenus > 0 || app.layout.showingExtensionPopover || app.isAnyModalShowing {
         scrollRoute = .other
-      } else if occludes(p) {
+      } else if occludes(p), stripDrop != nil || !app.layout.showingLeftPanelPopover {
         scrollRoute = .row
       } else if app.sidebar.frameInWindow?.contains(p) == true, app.layout.showLeftPanel, !app.sidebar.isDragging,
                 !app.isAnyModalShowing, !app.layout.showingLeftPanelPopover, openMenus == 0, state.suppressions.isEmpty {
@@ -802,7 +887,7 @@ final class WorkspaceRowController {
       return false
     case .row:
       // Wherever the pointer has gone since: still the row's (its pinned part and edges included).
-      view?.scrollRow(with: event)
+      view?.scrollRow(with: event, fromStrip: stripDrop != nil)
       return true
     case .sidebar:
       if began { recognizer.nativeTracking = Self.nativeSwipes }
@@ -1025,6 +1110,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var chainSettle: Task<Void, Never>?
 
   private func lostFocus() {
+    if stripDrop != nil, state.isVisible { dismiss() }
     if swipeSession != nil || swipe.isActive { abandonSwipe() }
     app.releasePresentation(fade: false)
   }
@@ -1296,7 +1382,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var pointerPoll: Timer?
 
   private func updatePointerPoll() {
-    let want = isOn && state.isVisible
+    let want = handlesWorkspaceTiles && state.isVisible
     if want, pointerPoll == nil {
       let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
@@ -1326,6 +1412,7 @@ final class WorkspaceRowController {
   private func publish(bubble: Bool? = nil) {
     updatePointerPoll()
     let visible = state.isVisible
+    stripDrop?.setHolding(visible)
     let raised = (bubble ?? debugBubble) || visible
     if bubbleRaised != raised { bubbleRaised = raised }
     if phase != state.phase { phase = state.phase }
@@ -1334,6 +1421,7 @@ final class WorkspaceRowController {
     let idle = state.isInteractive && !app.sidebar.isDragging && openMenus == 0
     if isSettledIdle != idle { isSettledIdle = idle }
     if !idle, hoveredTile != nil { hoveredTile = nil }
+    if !idle, tooltipTile != nil { tooltipTile = nil }
     let pinned = state.has(.pinned)
     if isPinned != pinned { isPinned = pinned }
     if !pinned {
@@ -1348,7 +1436,7 @@ final class WorkspaceRowController {
   /// (the row's view going away after the switch would clear them). The "+" is never the row's
   /// (the sidebar's bottom-right corner, `SidebarCreateButton`, or the column's): its frame is left to its owner.
   func clearDropFrames() {
-    guard isOn else { return }
+    guard isOn || (stripDrop != nil && state.isVisible) else { return }
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []

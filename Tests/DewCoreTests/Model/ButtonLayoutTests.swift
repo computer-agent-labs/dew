@@ -595,4 +595,30 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(SidebarRowFold.dependsOnTitle(room: 100, parts: 52, reserve: 120, widths: widths))
     XCTAssertTrue(SidebarRowFold.dependsOnTitle(room: widths[0] + 125, parts: 52, reserve: 120, widths: widths))
   }
+
+  /// Side Page and Send page to side use the split icon (`rectangle.split.2x1`) by default in the button layout,
+  /// command registry, and symbol preview neighbours, while a command's own icon override still wins (2026-12-07).
+  func testSidePageUsesSplitIconEverywhere() {
+    XCTAssertEqual(ButtonLayout.BuiltIn.splitScreen.icon, .symbol("rectangle.split.2x1"),
+                   "built-in Side Page button uses the split icon")
+    let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
+    XCTAssertEqual(env.row(.toggleRightPanel)?.icon, .symbol("rectangle.split.2x1"),
+                   "Side Page command row uses the split icon")
+    XCTAssertEqual(env.row(.sendToSideView)?.icon, .symbol("rectangle.split.2x1"),
+                   "Send page to side command row uses the split icon")
+    XCTAssertEqual(env.row(.openLinkInSplitScreen)?.icon, .symbol("rectangle.split.2x1"),
+                   "Open link as side page shortcut listing uses the split icon")
+    var layout = ButtonLayout.standard
+    XCTAssertTrue(layout.setIcon(.emoji("🚀"), for: .sendToSideView))
+    env.chosenIcon = { CommandIcons.icon(for: $0, in: layout) }
+    XCTAssertEqual(env.row(.sendToSideView)?.icon, CommandIcons.spec(.emoji("🚀")),
+                   "command icon override wins on Send page to side")
+    XCTAssertEqual(env.row(.sendToSideView)?.iconChosen, true)
+    XCTAssertEqual(env.row(.toggleRightPanel)?.icon, .symbol("rectangle.split.2x1"),
+                   "overriding Send page to side leaves Open side page at the split icon")
+    XCTAssertTrue(DrawnSymbolPreview.defaultNeighbours.contains("rectangle.split.2x1"),
+                  "symbol preview neighbours include the split icon")
+    XCTAssertFalse(DrawnSymbolPreview.defaultNeighbours.contains("sidebar.right"),
+                   "symbol preview neighbours no longer show sidebar.right for Side Page")
+  }
 }

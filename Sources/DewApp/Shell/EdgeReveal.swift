@@ -26,6 +26,9 @@ final class EdgeRevealController {
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
+  /// The page buttons moved beside a revealed floating right sidebar panel (in top-down window coordinates), kept inside
+  /// the panel's hover region so moving onto them does not hide the panel before a click (2026-12-07).
+  var rightFloatingControlsBand: CGRect?
 
   /// What holds the hidden sidebar out besides the edge (workspace row only).
   enum Lease: Hashable {
@@ -83,7 +86,7 @@ final class EdgeRevealController {
   private var layout: LayoutState { app.layout }
 
   private func handle(_ event: NSEvent) {
-    guard let window, window.isKeyWindow, !app.sidebar.isDragging else { return }
+    guard let window, window.isKeyWindow, !(app.sidebar.isDragging || layout.isDraggingSidebarItem) else { return }
     // Full screen: with the pointer held at the screen's edge, macOS hands the move to its title-bar window
     // (`NSToolbarFullScreenWindow`) instead of this one (seen on macOS 27: at x = 0 every move went there), and the
     // hidden sidebar never came in. Those moves count for the sidebar, in this window's coordinates.
@@ -103,6 +106,8 @@ final class EdgeRevealController {
     if event.type == .mouseMoved { lastMove = p }
     let needsSidebar = layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil
     let needsTopBar = app.isFullScreen || layout.topBarFloating || layout.shiftTopBar
+    // A strip at the top docked from its reveal (its toggle) took the bar with it: the bar didn't come with a reveal now.
+    if !stripLeadsTopEdge { topBarCameWithStrip = false }
     guard needsSidebar || needsTopBar else { return }
     let size = window.frame.size
     if needsSidebar {
@@ -126,9 +131,23 @@ final class EdgeRevealController {
       cancelSidebarTimers()
       return
     }
-    // In from the sidebar's own edge of the window: the left one's, or the right one's mirrored.
-    let x = ShellGeometry.inFromSidebarEdge(windowX, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
-    let inside = yFromTop >= 0 && yFromTop <= size.height
+    // In from the sidebar's own edge of the window: the left one's, the right one's mirrored, or the top's. A strip at
+    // the top is the top edge's one reveal (never a second hover for the bar): it comes below a
+    // full-screen menu bar's shift with the top bar under it (`ShellGeometry.floatingStrip`), and both reach that far.
+    // A strip at the bottom mirrors it: in from the window's bottom edge, its panel's reach (the title row stays at the
+    // top, on its own).
+    let top = layout.sidebarPlacement == .top
+    let bottom = layout.sidebarPlacement == .bottom
+    let strip = top || bottom
+    let shift = top ? layout.shiftTopBarAmount(hasNotch: hasNotch) : 0
+    let x = top ? yFromTop - shift
+      : bottom ? size.height - yFromTop
+      : ShellGeometry.inFromSidebarEdge(windowX, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
+    let inside = strip ? windowX >= 0 && windowX <= size.width : yFromTop >= 0 && yFromTop <= size.height
+    let reach = top ? Self.topRevealReach
+      : bottom ? ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight
+      : ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+    let across = strip ? size.height : size.width
     if !layout.showLeftPanel {
       if x <= 1 && x >= -200 && inside {
         restWork?.cancel()
@@ -143,10 +162,11 @@ final class EdgeRevealController {
       }
       return
     }
-    // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`).
-    let overPanel = x >= 0 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth) && inside
+    // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`), plus the page buttons
+    // moved beside a revealed floating right panel so moving onto them keeps the panel out (2026-12-07).
+    let overPanel = (x >= 0 && x <= reach && inside) || overRightFloatingControls(x: windowX, yFromTop: yFromTop)
     guard revealedByHover, leases.isEmpty else { return }
-    if x < -200 || !inside || x > size.width {
+    if x < -200 || !inside || x > across {
       hide()
     } else if overPanel || x <= 1 {
       hideTask?.cancel()
@@ -160,9 +180,24 @@ final class EdgeRevealController {
     cancelSidebarTimers()
     guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
     revealedByHover = true
-    withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+    withAppAnimation(.fastSnap) {
+      layout.showLeftPanel = true
+      // A strip at the top brings an auto-hidden top bar with it, under it.
+      if stripLeadsTopEdge, layout.topBarFloating, !layout.showTopBar {
+        layout.showTopBar = true
+        topBarCameWithStrip = true
+      }
+    }
     app.updateMouseShield()
   }
+
+  /// A floating strip at the top owns the top edge: the top bar comes and goes with it (`reveal`, `hide`).
+  private var stripLeadsTopEdge: Bool { layout.sidebarPlacement == .top && layout.leftPanelFloatingEnabled }
+  /// The top bar showed because the strip did: it hides with it.
+  private var topBarCameWithStrip = false
+  /// How far down a revealed strip at the top holds (below the menu bar's shift): its panel and the top bar under it.
+  private static let topRevealReach = ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight + ShellGeometry.topBarHeight
+  private var hasNotch: Bool { (window?.screen?.safeAreaInsets.top ?? 0) > 0 }
 
   private func hide() {
     hideTask?.cancel()
@@ -174,7 +209,12 @@ final class EdgeRevealController {
     guard leases.isEmpty else { revealedByHover = false; return }
     guard revealedByHover, layout.leftPanelFloatingEnabled else { revealedByHover = false; return }
     revealedByHover = false
-    withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
+    let barToo = topBarCameWithStrip
+    topBarCameWithStrip = false
+    withAppAnimation(.fastSnap) {
+      layout.showLeftPanel = false
+      if barToo, layout.topBarFloating { layout.showTopBar = false }
+    }
     app.updateMouseShield()
   }
 
@@ -204,6 +244,8 @@ final class EdgeRevealController {
   /// always out; nothing while a drag owns the pointer).
   @discardableResult
   func acquire(_ lease: Lease, onSettled: (@MainActor () -> Void)? = nil) -> Bool {
+    // A strip has no workspace row to open (⌘ held would bring a hidden strip out and leave it there).
+    if layout.sidebarPlacement.isHorizontal { return false }
     if !layout.leftPanelFloatingEnabled {
       // Docked: on screen already.
       if layout.showLeftPanel { onSettled?() }
@@ -257,7 +299,7 @@ final class EdgeRevealController {
     revealedByLease = false
     // Locked meanwhile (⌘S docks it), or hidden already: not the leases' to hide.
     guard byLease, layout.leftPanelFloatingEnabled, layout.showLeftPanel else { return }
-    if pointerOnPanel || layout.showingLeftPanelPopover || app.sidebar.isDragging {
+    if pointerOnPanel || layout.showingLeftPanelPopover || (app.sidebar.isDragging || layout.isDraggingSidebarItem) {
       revealedByHover = true
       return
     }
@@ -282,9 +324,23 @@ final class EdgeRevealController {
     guard let window, let p = livePointer(in: window) ?? lastMove else { return false }
     let size = window.frame.size
     let y = size.height - p.y
+    if layout.sidebarPlacement == .top {
+      return p.x >= 0 && p.x <= size.width && y >= -200 && y <= layout.shiftTopBarAmount(hasNotch: hasNotch) + Self.topRevealReach
+    }
+    if layout.sidebarPlacement == .bottom {
+      let up = size.height - y
+      return p.x >= 0 && p.x <= size.width && up >= -200 && up <= ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight
+    }
     guard y >= 0, y <= size.height else { return false }
+    if overRightFloatingControls(x: p.x, yFromTop: y) { return true }
     let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
     return x >= -200 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+  }
+
+  private func overRightFloatingControls(x windowX: CGFloat, yFromTop: CGFloat) -> Bool {
+    guard layout.sidebarOnRight, layout.leftPanelFloatingEnabled, layout.showLeftPanel,
+          let band = rightFloatingControlsBand else { return false }
+    return windowX >= band.minX && windowX <= band.maxX && yFromTop >= band.minY && yFromTop <= band.maxY
   }
 
   // MARK: Top bar
@@ -322,9 +378,18 @@ final class EdgeRevealController {
   // Pointer action: top-bar-edge
   private func handleTopBar(yFromTop: CGFloat, size: CGSize) {
     guard app.isFullScreen || layout.topBarFloating || layout.shiftTopBar else { return }
-    let hasNotch = (window?.screen?.safeAreaInsets.top ?? 0) > 0
+    let hasNotch = self.hasNotch
     handleMenuBarShift(yFromTop: yFromTop, hasNotch: hasNotch)
+    if !stripLeadsTopEdge { topBarCameWithStrip = false }
     guard layout.topBarFloating else { return }
+    // A hidden floating strip at the top reveals the bar with it, and hides it again if it did (`reveal`, `hide`). A
+    // strip out some other way (focus mode and the toggle, the override key) leaves the top edge to the bar, which comes
+    // under it (or it couldn't come back); a bar shown some other way still hides past its bottom below.
+    if stripLeadsTopEdge, topBarCameWithStrip || (!layout.showLeftPanel && !layout.showTopBar) {
+      topRevealTask?.cancel(); topRevealTask = nil
+      topHideTask?.cancel(); topHideTask = nil
+      return
+    }
     if !layout.showTopBar {
       if yFromTop <= 1 + layout.shiftTopBarAmount(hasNotch: hasNotch) {
         if topRevealTask == nil {
@@ -337,7 +402,11 @@ final class EdgeRevealController {
         topRevealTask?.cancel(); topRevealTask = nil
       }
     } else {
-      if yFromTop > ShellGeometry.topBarHeight + layout.shiftTopBarAmount(hasNotch: hasNotch) {
+      // Under a docked strip at the top the bar sits a strip lower: it hides only past its own bottom.
+      // Under the floating strip's panel, out, a panel's reach lower.
+      let strip: CGFloat = layout.sidebarPlacement != .top || !layout.sidebarVisible ? 0
+        : layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight : ShellGeometry.stripHeight
+      if yFromTop > ShellGeometry.topBarHeight + strip + layout.shiftTopBarAmount(hasNotch: hasNotch) {
         if topHideTask == nil {
           topHideTask = delayed(hasNotch ? .milliseconds(300) : .milliseconds(200)) { [weak self] in
             self?.topHideTask = nil
@@ -366,7 +435,7 @@ extension AppState {
   /// hover events, nor a page under its own card (`PageCards`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
-      || pointerOnHintCard
+      || pointerOnHintCard || pointerOnStripDrawer
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
       // "Send to Agent" picking: Dew's overlay takes the pointer, and the page mustn't hover under it (`ShellExtras.isPicking`).
       runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id) || AppExtras.shell?.isPicking(tab.id, app: self) == true)

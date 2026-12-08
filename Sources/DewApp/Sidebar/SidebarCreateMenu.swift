@@ -24,6 +24,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
   private var popover: DewPopover?
+  weak var stripDrop: StripWorkspaceDrop?
+  var plusRotation: CGFloat { CGFloat((plus.value(forKeyPath: "transform.rotation.z") as? NSNumber)?.doubleValue ?? 0) }
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   /// The menu is out (`SidebarCreateMenuModel.isOpen`). Opening or closing under the pointer puts the hand back
   /// (`HeldPointingHand`'s `trigger`).
@@ -285,8 +287,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // The click that just closed it from outside (on this "×"): its own close comes first.
     if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
     guard sidebarShown, window != nil, !isHiddenOrHasHiddenAncestor else { return }
-    // One thing out at a time: the workspace row closes under the menu.
-    if app.workspaceRow.isVisible { app.workspaceRow.dismiss() }
+    // The column shows one thing at a time. The strip gives the row and its menu separate places.
+    if stripDrop == nil, app.workspaceRow.isVisible { app.workspaceRow.dismiss() }
     DewToolTipCenter.shared.dismissAll()
     app.layout.showingSidebarCreateMenu = true
     isOpen = true
@@ -300,6 +302,10 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   /// The menu in a popover above the "+" (`arrowEdge: .top`), on the theme's background at the frame's glass fill.
   private func present() {
     let menu = SidebarCreateMenu(app: app, pick: { [weak self] in self?.pick($0) }, dismiss: { [weak self] in self?.close() })
+    if let stripDrop {
+      stripDrop.showCreateMenu(menu)
+      return
+    }
     let controller = NSViewController()
     controller.view = menu
     menu.frame = CGRect(origin: .zero, size: menu.fittingSize)
@@ -330,14 +336,15 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     }
   }
 
-  private func close() {
+  func close() {
     let wasOpen = isOpen
     isOpen = false
-    if app.layout.showingSidebarCreateMenu { app.layout.showingSidebarCreateMenu = false }
     if wasOpen {
+      app.layout.showingSidebarCreateMenu = false
       updateAccessibility()
       needsLayout = true
     }
+    stripDrop?.removeCreateMenu()
     // Gone: its `popoverDidClose` runs whatever was picked from it.
     popover?.performClose(nil)
   }
@@ -364,6 +371,11 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     let (number, earlier) = picks.pick(item)
     if let earlier { Self.run(earlier, in: app) }
     close()
+    if stripDrop != nil {
+      if item == .workspace || item == .incognitoWorkspace { app.workspaceRow.dismiss() }
+      runPicked(number)
+      return
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.runPicked(number) }
   }
 
@@ -524,6 +536,9 @@ final class SidebarCreateMenu: NSView {
   /// The rows that can run (read as it opens).
   private let enabled: [Item]
   private var rows: [Item: Row] = [:]
+  private var inWindowEmboss: Emboss?
+  private var surfaceColor = NSColor.clear
+  private var surfaceObservation: StateObservation?
   private var hairlines: [StillLayer] = []
   private(set) var selected: Item? { didSet { if selected != oldValue { for row in rows.values { row.isSelected = row.item == selected } } } }
 
@@ -573,6 +588,27 @@ final class SidebarCreateMenu: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The strip hosts the same menu in its own window, so the menu supplies its surface there.
+  func useInWindowSurface() {
+    let emboss = Emboss()
+    inWindowEmboss = emboss
+    layer?.masksToBounds = false
+    clipsToBounds = false
+    layer?.insertSublayer(emboss.shadow, at: 0)
+    layer?.addSublayer(emboss.light)
+    surfaceColor = app.palette.background
+    surfaceObservation = StateObservation(value: { [weak self] in self?.app.palette.background ?? .clear }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.surfaceColor = self.app.palette.background
+      self.needsLayout = true
+    })
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   private static func height(_ item: Item) -> CGFloat { item.subtitle == nil ? rowHeight : rowHeight + 8 }
 
   override var fittingSize: NSSize {
@@ -593,6 +629,15 @@ final class SidebarCreateMenu: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
+    if let emboss = inWindowEmboss {
+      let radius = DewPopover.cornerRadius
+      let dark = ColorMath.isDark(appearance)
+      let fill = surfaceColor.cgColor(in: appearance)
+      layer?.backgroundColor = fill.copy(alpha: 1) ?? fill
+      layer?.cornerCurve = .continuous
+      layer?.cornerRadius = radius
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
+    }
     var y = Self.padding
     var line = 0
     for item in Item.allCases {

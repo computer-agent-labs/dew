@@ -6,8 +6,12 @@ import DewCore
 
 final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
+  /// The menu has "Always show top bar": not with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`).
+  var offersAlwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
   var customizeButtons: (@MainActor () -> Void)?
+  /// The sidebar's empty-space menu, on the strip at the top's own drag surface (`SidebarEmptySpaceMenu`).
+  var emptySpaceMenu: (@MainActor () -> NSMenu?)?
 
   /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
   /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
@@ -39,15 +43,17 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
 
   // Pointer action: top-bar-menu
   override func menu(for event: NSEvent) -> NSMenu? {
+    if let emptySpaceMenu { return emptySpaceMenu() }
     guard setAlwaysShowTopBar != nil else { return nil }
-    let menu = TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    let menu = offersAlwaysShowTopBar
+      ? TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar)) : NSMenu()
     if customizeButtons != nil {
-      menu.addItem(.separator())
+      if !menu.items.isEmpty { menu.addItem(.separator()) }
       let item = NSMenuItem(title: "Customize Buttons", action: #selector(customize), keyEquivalent: "")
       item.target = self
       menu.addItem(item)
     }
-    return menu
+    return menu.items.isEmpty ? nil : menu
   }
 
   @objc private func toggleAlwaysShowTopBar() {

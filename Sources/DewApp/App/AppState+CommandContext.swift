@@ -903,7 +903,14 @@ extension AppState: CommandContext {
       guard newValue != preferences.sidebarPlacement else { return }
       // Outside any animation; nothing in the shell animates the side changing by itself (`ShellAnimations`).
       preferences.sidebarPlacement = newValue
-      for app in allWindows { app.layout.sidebarOnRight = newValue.isRight }
+      for app in allWindows {
+        app.layout.sidebarPlacement = newValue
+        // A strip's drop-down isn't kept for when it's back.
+        app.sidebar.stripDropDown = nil
+        app.layout.showingStripDropDown = false
+        // Back to a column: a small window's sidebar floats again.
+        if let width = app.window?.frame.width { app.layout.updateWindowWidth(width) }
+      }
       for app in allWindows { app.updateMouseShield() }
     }
   }

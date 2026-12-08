@@ -228,7 +228,7 @@ extension Commands {
       },
 
       documentationRow(.openLinkAsSubpage, "Open link as subpage", icon: "chevron.right", fixed: Shortcut(fake: "click", .command)),
-      documentationRow(.openLinkInSplitScreen, "Open link as side page", icon: "rectangle.portrait.and.arrow.right", shift: true,
+      documentationRow(.openLinkInSplitScreen, "Open link as side page", icon: "rectangle.split.2x1", shift: true,
                        fixed: Shortcut(fake: "click", .shift)),
       documentationRow(.openLinkInSeparatePage, "Open link in separate page", icon: "doc.on.doc", shift: true,
                        fixed: Shortcut(fake: "click", [.command, .option])),
@@ -503,7 +503,7 @@ extension Commands {
       CommandDefinition(.toggleRightPanel, global: true, row: { env in
         let showing = env.context.chrome.rightPanelShowing
         // Old quirk kept: the row is disabled while the split screen shows.
-        return CommandRow(title: "\(showing ? "Close" : "Open") side page", icon: .symbol("sidebar.right"), disabled: showing, shiftOption: true,
+        return CommandRow(title: "\(showing ? "Close" : "Open") side page", icon: .symbol("rectangle.split.2x1"), disabled: showing, shiftOption: true,
                           category: .splitScreen, keywords: "hide right panel split screen", priority: .critical)
       }) { inv in inv.context.toggleSplitScreen() },
 
@@ -511,7 +511,7 @@ extension Commands {
         // "left panel" where it's on the left, as it always said; "sidebar" elsewhere.
         let onLeft = env.context.sidebarPlacement == .left
         return CommandRow(title: "\(env.context.chrome.leftPanelShowing ? "Close" : "Open") \(onLeft ? "left panel" : "sidebar")",
-                          icon: .symbol(onLeft ? "sidebar.left" : "sidebar.right"), shiftOption: true,
+                          icon: .symbol(env.context.sidebarPlacement.toggleSymbol), shiftOption: true,
                           category: .splitScreen, keywords: "hide left panel sidebar", priority: .critical)
       }) { inv in
         let chrome = inv.context.chrome
@@ -542,8 +542,20 @@ extension Commands {
                           keywords: "sidebar position side right panel layout")
       }) { inv in inv.context.sidebarPlacement = .right },
 
+      CommandDefinition(.sidebarToTop, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .top else { return nil }
+        return CommandRow(title: "Move sidebar to the top", icon: .symbol("rectangle.topthird.inset.filled"), category: .splitScreen,
+                          keywords: "sidebar position top tab strip tabs horizontal layout")
+      }) { inv in inv.context.sidebarPlacement = .top },
+
+      CommandDefinition(.sidebarToBottom, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .bottom else { return nil }
+        return CommandRow(title: "Move sidebar to the bottom", icon: .symbol("rectangle.bottomthird.inset.filled"), category: .splitScreen,
+                          keywords: "sidebar position bottom tab strip tabs horizontal layout")
+      }) { inv in inv.context.sidebarPlacement = .bottom },
+
       CommandDefinition(.sendToSideView, row: { env in
-        CommandRow(title: "Send page to side", icon: .symbol("rectangle.righthalf.inset.fill.arrow.right"), disabled: env.context.primaryTabID == nil,
+        CommandRow(title: "Send page to side", icon: .symbol("rectangle.split.2x1"), disabled: env.context.primaryTabID == nil,
                    shiftOption: true, category: .splitScreen, keywords: "move tab", priority: .high)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in

@@ -841,6 +841,9 @@ final class CardSlice: NSView {
   private let light = StillGradientLayer()
   private let lightMask = StillShapeLayer()
   private let box = StillShapeLayer()
+  /// The card's corner radius; nil: the folder card's (`FolderMetrics.cardCornerRadius`). A well around one row of
+  /// tiles takes the pills' (the strip's favorites).
+  var cornerRadius: CGFloat?
 
   override init(frame: NSRect) {
     let launchTally = LaunchTally.begin()
@@ -885,7 +888,7 @@ final class CardSlice: NSView {
   func show(_ edges: SidebarRow.CardEdges, colors: CardColors) {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let r = FolderMetrics.cardCornerRadius
+    let r = cornerRadius ?? FolderMetrics.cardCornerRadius
     let lead = FolderMetrics.indent - FolderMetrics.cardInset + edges.shift
     let rect = CGRect(x: lead, y: 0, width: max(0, bounds.width - lead), height: bounds.height)
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)

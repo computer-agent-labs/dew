@@ -624,6 +624,9 @@ CLEAR_OVER_THE_FRAME = {
 CLEAR_OVER_ITS_UNDERLAY = {
     ("DewApp/Sidebar/WorkspaceRowView.swift", "WorkspaceRowView.RestBackground"):
         (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
+    ("DewApp/Sidebar/FloatingPanel.swift", "FloatingPanel"):
+        (1, "the top strip's panel revealed from the top edge, over the top bar (`showsFramePicture`; the floating "
+            "sidebar's panel keeps live glass)"),
 }
 # The glass's own machinery: not a surface, each read for what it passes on.
 GLASS_MACHINERY = {

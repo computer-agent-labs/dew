@@ -285,8 +285,8 @@ final class ShellGeometryTests: XCTestCase {
   }
 
   /// A sidebar on the right (`SidebarPlacement.right`) is the left one's mirror image: the column, the floating panel and
-  /// the page card, docked, floating and hidden; the strip's left segment is the stoplights alone and the sidebar's
-  /// buttons head its docked column.
+  /// the page card, docked, floating and hidden. The left segment is on the card's band and the sidebar toggle heads
+  /// the docked right column.
   func testRightSidebar_mirrorsTheLeft() {
     func mirror(_ r: CGRect) -> CGRect { CGRect(x: size.width - r.maxX, y: r.minY, width: r.width, height: r.height) }
     for (docked, visible) in [(true, true), (true, false), (false, true), (false, false)] {
@@ -300,7 +300,7 @@ final class ShellGeometryTests: XCTestCase {
       XCTAssertEqual(right.mainCard, mirror(left.mainCard), state)
       XCTAssertEqual(right.mainHole, mirror(left.mainHole), state)
       XCTAssertEqual(right.sidebarPanelShown, left.sidebarPanelShown, state)
-      XCTAssertNil(right.topBarLeftSegmentWidth, "\(state): the stoplights alone, on the main card's band")
+      XCTAssertNil(right.topBarLeftSegmentWidth, "\(state): the left segment is on the main card's band")
       XCTAssertEqual(right.topBarSidebarSegmentWidth, docked && visible ? 315 : nil, state)
       XCTAssertEqual(right.showsTopBarSidebarSegment, docked && visible, state)
       XCTAssertEqual(right.cardsMaxX, docked && visible ? 1440 - 315 + 8 : 1440, state)
@@ -311,7 +311,7 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertFalse(ShellGeometry.isOverFloatingSidebar(1439, windowWidth: 1440, sidebarWidth: 315, sidebarOnRight: false))
   }
 
-  /// Split screen with the sidebar on the right: page, handle, side page, then the docked column; the side card never
+  /// Split screen with the sidebar on the right: page, gutter, side page, then the docked column; the side card never
   /// covers the column, even for a width that doesn't fit; hidden, the side card goes to the window's edge again.
   func testRightSidebar_splitScreenSitsBetweenThePageAndTheSidebar() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400,
@@ -333,27 +333,170 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(hidden.sideHole, CGRect(x: 1040, y: 46, width: 392, height: 846), "as with the sidebar on the left")
   }
 
-  /// The docked column's resize edge: on the left, across the column's edge; on the
-  /// right inside the column's gap, over none of the page, and never over the split screen's handle, which waits in that
-  /// gap while the panel is closed.
-  func testResizeEdgeLeavesThePageAndTheSplitHandleAlone() {
+  /// The docked column's resize edge: on the left, across the column's edge; on the right, wholly inside its gap to
+  /// the page. The full right edge takes the pointer whether the Side Page is open or closed.
+  func testResizeEdgeStaysInsideTheRightColumn() {
     let left = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
     XCTAssertEqual(left.sidebarResizeEdge, CGRect(x: 311, y: 46, width: 8, height: 854))
     XCTAssertEqual(left.sidebarResizeHitAreas, [CGRect(x: 311, y: 46, width: 8, height: 854)], "nothing in its way")
 
     let right = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, sidebarOnRight: true))
-    let areas = right.sidebarResizeHitAreas
-    XCTAssertEqual(areas.count, 2, "split around the closed handle's band")
-    for area in areas {
-      XCTAssertFalse(area.intersects(right.handle.insetBy(dx: 0, dy: -5)), "\(area) over the handle \(right.handle)")
-      XCTAssertGreaterThanOrEqual(area.minX, right.mainCard.maxX, "\(area): none of the page (its scrollbar)")
-      XCTAssertGreaterThanOrEqual(area.minX, right.dockedSidebarColumn.minX)
-    }
+    let rightEdge = CGRect(x: right.dockedSidebarColumn.minX, y: 46, width: ShellGeometry.handleColumn, height: 854)
+    XCTAssertGreaterThanOrEqual(rightEdge.minX, right.mainCard.maxX, "clear of the page's scrollbar")
+    XCTAssertEqual(right.sidebarResizeHitAreas, [rightEdge], "the full edge works with the Side Page closed")
 
     let split = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400,
                                     sidebarOnRight: true))
-    XCTAssertEqual(split.sidebarResizeHitAreas.count, 1, "the handle is between the pages then")
+    XCTAssertEqual(split.sidebarResizeHitAreas, [rightEdge], "the full edge works with the Side Page open")
     XCTAssertNil(ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true)).sidebarResizeEdge,
                  "a floating panel has none")
+  }
+
+  /// The sidebar as a strip at the top (`SidebarPlacement.top`): docked, it takes the window's top and the title row and
+  /// the cards start under it with the column margin (`8 pt`, a slim 36 pt band: the sidebar's buttons are the strip's), the rail
+  /// (workspace column on) down the left beside them; floating, a panel over the page's top that moves nothing; hidden, a
+  /// bar shown without it has only the stoplights. The column's rects never move the cards.
+  func testStripAtTop() {
+    let none = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
+    let docked = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                     stripAtTop: true, stripRail: true))
+    XCTAssertEqual(docked.strip, CGRect(x: 0, y: 0, width: 1440, height: ShellGeometry.stripHeight))
+    XCTAssertTrue(docked.stripShown)
+    XCTAssertEqual(docked.topBar.minY, ShellGeometry.stripHeight, "the title row starts under the strip")
+    XCTAssertEqual(docked.topBar.height, ShellGeometry.stripTopBarHeight, "slimmer than the column's 46")
+    XCTAssertEqual(docked.mainCard.minY, ShellGeometry.stripHeight + ShellGeometry.margin, "the card sits one margin under the strip")
+    XCTAssertEqual(docked.toolbarBand, 36, "a 36 pt band")
+    XCTAssertEqual(docked.mainHole.minY, ShellGeometry.stripHeight + ShellGeometry.stripTopBarHeight)
+    XCTAssertEqual(docked.mainCard.maxY, none.mainCard.maxY, "the cards end at the window's bottom margin, as ever")
+    XCTAssertEqual(docked.rail, CGRect(x: 0, y: ShellGeometry.stripHeight, width: ShellGeometry.railWidth, height: 900 - ShellGeometry.stripHeight))
+    XCTAssertEqual(docked.mainCard.minX, ShellGeometry.railWidth, "beside the rail")
+    XCTAssertFalse(docked.showsTopBarLeftSegment, "the sidebar's buttons are the strip's, and the stoplights")
+    XCTAssertTrue(docked.topBarStoplightsInStrip, "the strip has the stoplights")
+    XCTAssertNil(docked.topBarLeftSegmentWidth)
+    XCTAssertNil(docked.sidebarPanel)
+
+    let noRail = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                     stripAtTop: true, stripRail: false))
+    XCTAssertNil(noRail.rail, "the workspace row: the workspaces are in the strip")
+    XCTAssertEqual(noRail.mainCard.minX, none.mainCard.minX)
+
+    let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
+                                     stripAtTop: true, stripRail: true))
+    let floating = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                       stripAtTop: true, stripRail: true))
+    XCTAssertEqual(floating.strip, CGRect(x: 4, y: 4, width: 1432, height: ShellGeometry.stripHeight), "a panel 4 pt in")
+    XCTAssertNotNil(floating.rail, "laid out, out of the window: it slides with a docked strip")
+    // One reveal at the top: the revealed strip and the title row stacked, never overlapping; the bar ("Always
+    // show top bar" on here) comes down past the panel over the page's top, and the page doesn't move.
+    XCTAssertEqual(floating.topBar.minY, floating.strip!.maxY, "the title row right under the panel")
+    XCTAssertEqual(floating.mainContent, hidden.mainContent, "the page stays where it was")
+    XCTAssertEqual(floating.mainHole.minY, floating.topBar.maxY, "the band covers the page's top under the bar")
+    XCTAssertTrue(floating.topBarOverlaysPage)
+    XCTAssertLessThanOrEqual(floating.mainCard.minY, floating.mainContent.minY, "the card never starts below the page")
+    // The left sidebar, full screen with the menu bar down and the auto-hidden bar revealed: its card goes down with the
+    // bar, never up under the menu bar.
+    let leftShifted = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                          topBarDocked: false, topBarVisible: true, topBarShift: 30))
+    XCTAssertEqual(leftShifted.mainCard.minY, 30 + ShellGeometry.margin)
+    XCTAssertFalse(floating.showsTopBarLeftSegment, "the panel has the stoplights and the sidebar's buttons")
+    XCTAssertTrue(floating.topBarStoplightsInStrip, "the panel has the stoplights")
+    let floatingAutoHidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                                 topBarDocked: false, topBarVisible: true, stripAtTop: true, stripRail: true))
+    XCTAssertEqual(floatingAutoHidden.topBar.minY, floatingAutoHidden.strip!.maxY, "an auto-hidden bar revealed with it, under it")
+    XCTAssertEqual(floatingAutoHidden.mainHole.minY, floatingAutoHidden.topBar.maxY)
+
+    XCTAssertFalse(hidden.stripShown)
+    XCTAssertTrue(hidden.showsTopBarLeftSegment && hidden.topBarLeftLightsOnly, "a bar shown without the strip: the stoplights alone")
+    XCTAssertFalse(hidden.topBarStoplightsInStrip, "the title row has the stoplights")
+    XCTAssertEqual(hidden.topBar.minY, none.topBar.minY)
+    XCTAssertEqual(hidden.mainCard.minY, ShellGeometry.margin, "collapsed top bar keeps the same margin at the top")
+
+    let shifted = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, topBarShift: 30,
+                                      stripAtTop: true, stripRail: true))
+    XCTAssertEqual(shifted.strip?.minY, 30, "below a full-screen menu bar, as the top bar")
+    XCTAssertEqual(shifted.topBar.minY, 30 + ShellGeometry.stripHeight)
+    // The title row's right-hand buttons: the strip's while it's on screen, docked or revealed (focus mode's button
+    // there to leave it by); the title row's while it's hidden.
+    XCTAssertTrue(shifted.stripHoldsTopBarButtons, "docked and shown: in the strip")
+    XCTAssertTrue(floating.stripHoldsTopBarButtons, "revealed from the edge: in the strip")
+    XCTAssertFalse(hidden.stripHoldsTopBarButtons, "hidden: in the title row")
+  }
+
+  /// The strip at the bottom (`SidebarPlacement.bottom`), the top's mirror: docked, it takes the window's bottom and the
+  /// cards end one margin above it, the title row (its stoplights alone) staying at the top and the rail between them; floating, a
+  /// panel 4 pt in from the bottom edge over the page, which doesn't move; hidden, the cards reach the bottom margin.
+  func testStripAtBottom() {
+    let docked = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                     stripAtBottom: true, stripRail: true))
+    XCTAssertEqual(docked.strip, CGRect(x: 0, y: 900 - ShellGeometry.stripHeight, width: 1440, height: ShellGeometry.stripHeight))
+    XCTAssertTrue(docked.stripShown && docked.stripAtBottom)
+    XCTAssertEqual(docked.topBar.minY, 0, "the title row stays at the top")
+    // Top's mirror: the window's 8 pt margin above the card (as at the sides), the same 36 pt band, 8 pt above the strip.
+    XCTAssertEqual(docked.mainCard.minY, ShellGeometry.margin, "the margin above the card, as at the sides")
+    XCTAssertEqual(docked.toolbarBand, 36, "the top strip's 36 pt band")
+    XCTAssertEqual(docked.topBar.height, ShellGeometry.margin + docked.toolbarBand)
+    XCTAssertEqual(docked.mainCard.maxY, 900 - ShellGeometry.stripHeight - ShellGeometry.margin, "one margin above the strip")
+    XCTAssertEqual(docked.rail, CGRect(x: 0, y: docked.topBar.maxY, width: ShellGeometry.railWidth,
+                                       height: 900 - ShellGeometry.stripHeight - docked.topBar.maxY), "between the title row and the strip")
+    XCTAssertEqual(docked.mainCard.minX, ShellGeometry.railWidth)
+    XCTAssertTrue(docked.showsTopBarLeftSegment && docked.topBarLeftLightsOnly, "the title row keeps the stoplights alone")
+    XCTAssertFalse(docked.topBarStoplightsInStrip)
+    XCTAssertNil(docked.sidebarPanel)
+    XCTAssertTrue(docked.stripHoldsTopBarButtons, "the title row's right-hand buttons in the strip, as at the top")
+
+    let floating = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                       stripAtBottom: true, stripRail: true))
+    let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
+                                     stripAtBottom: true, stripRail: true))
+    XCTAssertEqual(floating.strip, CGRect(x: 4, y: 900 - 4 - ShellGeometry.stripHeight, width: 1432, height: ShellGeometry.stripHeight),
+                   "a panel 4 pt in from the bottom")
+    XCTAssertEqual(floating.mainContent, hidden.mainContent, "the page doesn't move under the revealed panel")
+    XCTAssertEqual(hidden.mainCard.maxY, 900 - ShellGeometry.margin, "hidden, the cards reach the bottom margin")
+    XCTAssertEqual(hidden.mainCard.minY, ShellGeometry.margin, "and keep the margin at the top")
+    XCTAssertFalse(hidden.stripShown)
+    XCTAssertEqual(hidden.mainCard.minX, ShellGeometry.margin, "the rail goes with the strip")
+    XCTAssertTrue(floating.stripHoldsTopBarButtons, "revealed from the edge: the strip has them")
+    XCTAssertFalse(hidden.stripHoldsTopBarButtons, "hidden: the title row has them")
+    let column = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    XCTAssertFalse(column.stripHoldsTopBarButtons, "a column: never")
+  }
+
+  /// Top and bottom placements keep one equal gutter (`ShellGeometry.margin`, or 0 edge to edge) on every side in every
+  /// state: bar shown or hidden, Side page open or closed, in and out of full screen (2026-12-07).
+  func testTopAndBottomStripKeepEqualGuttersInEveryState() {
+    XCTAssertEqual(ShellGeometry.stripCardGap, ShellGeometry.margin, "strip gutter uses the column placements' margin")
+    for atTop in [true, false] {
+      let atBottom = !atTop
+      for shown in [true, false] {
+        for sideWidth: CGFloat in [0, 400] {
+          for (edgeToEdge, topBarShift) in [(false, CGFloat(0)), (false, CGFloat(30)), (true, CGFloat(0))] {
+            let expected: CGFloat = edgeToEdge ? 0 : ShellGeometry.margin
+            // Top collapses the title row with the strip; bottom keeps the title row docked unless edge to edge.
+            let topBarDocked = atTop ? shown : !edgeToEdge
+            let topBarVisible = topBarDocked
+            let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: shown, sidebarVisible: shown,
+                                        topBarDocked: topBarDocked, topBarVisible: topBarVisible, rightPanelWidth: sideWidth,
+                                        edgeToEdge: edgeToEdge, topBarShift: topBarShift, stripAtTop: atTop,
+                                        stripAtBottom: atBottom, stripRail: false))
+            let label = "\(atTop ? "top" : "bottom") shown=\(shown) side=\(Int(sideWidth)) edge=\(edgeToEdge) shift=\(Int(topBarShift))"
+            let topBoundary: CGFloat = (atTop && shown) ? g.dockedStrip.maxY : (topBarDocked ? topBarShift : 0)
+            let bottomBoundary: CGFloat = (atBottom && shown) ? g.dockedStrip.minY : (size.height + (topBarDocked ? topBarShift : 0))
+            let topGutter = g.mainCard.minY - topBoundary
+            let bottomGutter = bottomBoundary - g.mainCard.maxY
+            let leftGutter = g.mainCard.minX
+            let rightGutter = size.width - (g.sideCard?.maxX ?? g.mainCard.maxX)
+            XCTAssertEqual(topGutter, expected, "\(label): top gutter")
+            XCTAssertEqual(bottomGutter, expected, "\(label): bottom gutter")
+            XCTAssertEqual(leftGutter, expected, "\(label): left gutter")
+            XCTAssertEqual(rightGutter, expected, "\(label): right gutter")
+            if let side = g.sideCard {
+              XCTAssertEqual(side.minY, g.mainCard.minY, "\(label): side card shares top")
+              XCTAssertEqual(side.maxY, g.mainCard.maxY, "\(label): side card shares bottom")
+              XCTAssertEqual(side.minX - g.mainCard.maxX, ShellGeometry.handleColumn, "\(label): side gutter")
+            }
+          }
+        }
+      }
+    }
   }
 }

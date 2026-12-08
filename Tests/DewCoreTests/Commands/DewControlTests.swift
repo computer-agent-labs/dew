@@ -109,6 +109,15 @@ final class DewControlTests: XCTestCase {
     // Stored inverted.
     XCTAssertEqual(try DewSettings.set("always-show-top-bar", to: "yes", env: env), "true")
     XCTAssertEqual(context.boolPreferences[.enableAutoHideTopbar], false)
+    // With the sidebar at the top the bar goes with the sidebar: the switch doesn't apply, and its value is kept for the
+    // other placements.
+    context.sidebarPlacement = .top
+    XCTAssertTrue(DewSettings.isHidden("always-show-top-bar", env: env))
+    XCTAssertThrowsError(try DewSettings.set("always-show-top-bar", to: "off", env: env)) {
+      guard case .unavailable = $0 as? DewSettingError else { return XCTFail("\($0)") }
+    }
+    XCTAssertEqual(context.boolPreferences[.enableAutoHideTopbar], false)
+    context.sidebarPlacement = .left
     XCTAssertEqual(try DewSettings.set("quit-protection", to: "off", env: env), "false")
     XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)
   }

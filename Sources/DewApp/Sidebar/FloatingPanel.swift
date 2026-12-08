@@ -13,6 +13,22 @@ final class FloatingPanel: NSView {
   private let outline = StillShapeLayer()
   private var observation: StateObservation?
   var cornerRadius: CGFloat = 16 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  /// The frame's own picture laid under the panel (`MaxGlassFrameUnderlay`), its glass clear over it: one sheet with the
+  /// frame beside it, nothing of the page under it reading through. The top strip's panel (revealed from the top edge it
+  /// looks as it does docked); off, the panel's glass is live over what's under it (the floating sidebar).
+  var showsFramePicture = false {
+    didSet {
+      guard showsFramePicture != oldValue else { return }
+      if showsFramePicture, underlay == nil {
+        let view = MaxGlassFrameUnderlay()
+        view.onShowingChange = { [weak self] _ in self?.sync() }
+        underlay = view
+      }
+      underlay?.active = showsFramePicture
+      sync()
+    }
+  }
+  private var underlay: MaxGlassFrameUnderlay?
 
   init(app: AppState) {
     self.app = app
@@ -51,12 +67,32 @@ final class FloatingPanel: NSView {
       glass = nil
       if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
     }
+    // The frame's picture under everything; the glass clear over it while it shows (`MaxGlassFrameUnderlay.canShow`).
+    // Over it the fill is the underlay's tint (below), not the fill view's.
+    let overPicture = showsFramePicture && (underlay?.isShowing ?? false) && MaxGlassFrameUnderlay.canShow(in: window)
+    if let underlay {
+      if showsFramePicture {
+        if underlay.superview !== self || subviews.first !== underlay { addSubview(underlay, positioned: .below, relativeTo: nil) }
+      } else {
+        underlay.removeFromSuperview()
+      }
+    }
+    if #available(macOS 26, *), let view = glass as? GlassView {
+      view.overDesktop = overPicture
+    }
     // On glass: the frame colour opaque, the whole fill (`ThemeFrameFill`) faded as one picture, clipped to the shape
     // (the fill view's opacity), plain colour or not: the opacity in the colour instead puts every dark and private
     // floating panel a level off.
-    let fillOpacity = onGlass ? palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance)) : 1
+    let glassFill = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+    let fillOpacity = overPicture ? 0 : onGlass ? glassFill : 1
     fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
     fill.alphaValue = fillOpacity
+    // Over the picture the frame's glass fill is the underlay's tint, inside its cut (as the workspace row's,
+    // `MaxGlassFrameUnderlay.tint`): the picture alone read lighter than the frame beside it.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    underlay?.tint.backgroundColor = overPicture ? palette.background.cgColor(in: appearance).copy(alpha: CGFloat(glassFill)) : nil
+    CATransaction.commit()
     // The gradient and grain (they resize with the fill's layer).
     ThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     needsLayout = true
@@ -76,6 +112,10 @@ final class FloatingPanel: NSView {
       fill.frame = view.bounds
     } else {
       fill.frame = bounds
+    }
+    if let underlay, underlay.superview === self {
+      underlay.frame = bounds
+      underlay.setShape(Shapes.continuous(bounds, radius: cornerRadius))
     }
     fill.layer?.cornerRadius = cornerRadius
     fill.layer?.cornerCurve = WindowCorners.layerCurve

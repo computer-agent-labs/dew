@@ -50,6 +50,12 @@ extension UIAnchors {
     Entry("tabRow.done.<page>", "Mark as done (closes the page), in a page's row while the pointer is on it."),
     Entry("tabRow.options.<page>", "Page options (⋯), in a page's row while the pointer is on it."),
     Entry("applets", "The favorites at the top of the sidebar: sites kept there, one click away."),
+    Entry("strip.pill.<item>", "A page's or a folder's pill in the sidebar's strip (the sidebar at the top): opens it; its ▾ shows what's inside."),
+    Entry("strip.drawer", "A folder's drawer, hanging from its pill in the sidebar's strip: its pages as the sidebar's rows."),
+    Entry("strip.workspace", "The workspace's chip at the start of the sidebar's strip (Classic sidebar off): lists the workspaces."),
+    Entry("strip.newPage", "New Page, near the end of the sidebar's strip."),
+    Entry("strip.allPages", "All Pages (☰), near the end of the sidebar's strip: every page of the workspace in one list."),
+    Entry("sidebar.rail", "The rail down the left beside the sidebar's strip (Classic sidebar on): the workspaces, then the favorites."),
     Entry("applets.add", "Drop here to add a favorite: at the top of the sidebar while a page is dragged and there are none yet."),
     // Workspaces
     Entry("workspaceRow.toggle", "The workspace's name above its pages (Classic sidebar off): shows the other workspaces."),

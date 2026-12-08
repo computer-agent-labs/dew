@@ -18,6 +18,7 @@ extension ShellGeometry.Input {
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0,
+      stripRail: !app.workspaceRow.isOn)
   }
 }

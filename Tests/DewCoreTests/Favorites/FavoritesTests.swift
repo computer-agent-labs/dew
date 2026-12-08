@@ -612,6 +612,32 @@ final class FavoriteActionsTests: XCTestCase {
     XCTAssertTrue(x.displayInSideView)
   }
 
+  func testDropOnFavoritesClearsMultiRootSelectionAndOnlyConvertsLiftedPage() {
+    let a = tab("a"), b = tab("b"), c = tab("c")
+    ws.liveState.selection = [a, b]
+    let session = TabDragSession(draggingTab: a)
+    XCTAssertEqual(session.roots.count, 2)
+    XCTAssertEqual(TabDropResolver.dropOnFavorites(session: session, actions: actions), .madeFavorite)
+    XCTAssertTrue(a.isFavorite)
+    XCTAssertFalse(b.isFavorite)
+    XCTAssertFalse(c.isFavorite)
+    XCTAssertTrue(ws.liveState.selection.isEmpty, "dropping on favorites clears the entire source selection")
+  }
+
+  func testFavoriteDroppedOnEmptyMainAndPinnedSectionAppliesSectionAndLock() {
+    let a = tab("a")
+    actions.togglePin(a, notify: false)
+    let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(listDrag(x, slot: nil, target: .emptyArea(.main)), in: ws, actions: actions), .unfavorited)
+    XCTAssertFalse(x.isFavorite)
+    XCTAssertFalse(x.displayInSideView)
+    XCTAssertFalse(x.pinned, "empty Main clears pin")
+    let y = actions.addFavorite(url: URL(string: "https://y.com")!, title: "y", open: false)!
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(listDrag(y, slot: nil, target: .pinnedSection), in: ws, actions: actions), .unfavorited)
+    XCTAssertFalse(y.isFavorite)
+    XCTAssertTrue(y.pinned, "pinned section locks the unfavorited page")
+  }
+
   func testNoPlaceOrAnotherSetLeavesItPinned() {
     let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x", open: false)!
     XCTAssertEqual(TabDropResolver.dropFavoriteOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)

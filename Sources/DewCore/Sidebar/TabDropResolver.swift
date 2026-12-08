@@ -57,8 +57,17 @@ public enum TabDropResolver {
   private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
     guard let workspace = session.workspace else { return drop() }
     return actions.undoableDrop(in: workspace) {
+      let detachedPair = session.draggingTab?.attachedToID != nil
       leavePair(session)
       let outcome = drop()
+      // A paired Side page dragged out of its pair onto Side stays in Side, shown with the split screen open (2026-12-07).
+      // Keep an already-selected carried Side page (e.g. a fresh New Page companion) instead of replacing and pruning it.
+      if detachedPair, let tab = session.draggingTab, tab.displayInSideView, tab.workspace === workspace {
+        if workspace.secondaryTab.map({ session.isSelected($0) }) != true {
+          actions.setSecondary(tab, in: workspace)
+        }
+        actions.fx.setSplitScreen(open: true)
+      }
       unpinInSide(session, actions: actions)
       return outcome
     }
@@ -247,11 +256,28 @@ public enum TabDropResolver {
     let list = ws.tabList(for: overTab)
     guard let overIndex = list.firstIndex(of: overTab) else { return }
 
+    func moveForDrop(_ tab: BrowserTab, relativeTo target: BrowserTab, isAbove: Bool) {
+      let toSide = !tab.displayInSideView && target.displayInSideView
+      let wasShownInMain = toSide && (ws.primaryTab === tab || ws.primaryTab?.parent === tab)
+      actions.moveTab(tab, relativeTo: target, isAbove: isAbove)
+      // Decision 1 (2026-12-07): a background Main page dragged into populated Side opens Side showing it while
+      // keeping `BrowserActions.moveTab` identical to e2bfe39bf (for non-drag callers and Side -> Main drops). When
+      // Side already shows another carried page from this drag's batch (e.g. an active New Page lifted with a
+      // background companion), keep that carried page selected instead of replacing it mid-batch and pruning it.
+      if toSide, !wasShownInMain, tab.workspace === ws, tab.displayInSideView {
+        if ws.secondaryTab.map(excluded) != true {
+          actions.setSecondary(tab, in: ws)
+        }
+        actions.fx.setSplitScreen(open: true)
+        actions.hints.sideOpened((ws.secondaryTab ?? tab).id)
+      }
+    }
+
     if sub {
       if slot.above {
         // The visual row above the gap (skipping the dragged tab and its selection).
         guard let above = list[..<overIndex].last(where: { $0 !== tab && !excluded($0) }) else {
-          if list[safe: overIndex - 1] == nil { actions.moveTab(tab, relativeTo: overTab, isAbove: true) }
+          if list[safe: overIndex - 1] == nil { moveForDrop(tab, relativeTo: overTab, isAbove: true) }
           return
         }
         overTab = above
@@ -260,7 +286,7 @@ public enum TabDropResolver {
       let realParent = overTab.parent ?? overTab
       guard realParent !== tab else { return }
       leaveFamily(tab, toSectionOf: overTab, actions: actions)
-      actions.moveTab(tab, relativeTo: overTab, isAbove: false)
+      moveForDrop(tab, relativeTo: overTab, isAbove: false)
       tab.parent = realParent
       for child in tab.childTabs { child.parent = realParent }
     } else {
@@ -276,7 +302,7 @@ public enum TabDropResolver {
       }
       leaveFamily(tab, toSectionOf: overTab, actions: actions)
       guard overTab !== tab else { return }
-      actions.moveTab(tab, relativeTo: overTab, isAbove: moveAbove)
+      moveForDrop(tab, relativeTo: overTab, isAbove: moveAbove)
     }
   }
 

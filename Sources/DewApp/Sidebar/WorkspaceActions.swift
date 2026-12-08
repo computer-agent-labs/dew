@@ -56,14 +56,6 @@ final class WorkspaceActions: NSView {
     addSubview(clear)
     addSubview(pinMark)
     addSubview(dropHint)
-    broom.action = { [weak self] in
-      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
-      self.app.tidyWorkspace(ws.id)
-    }
-    clear.action = { [weak self] in
-      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
-      self.app.actions.confirmClearWorkspace(ws)
-    }
     cleanUpHoverIntent.onChange = { [weak self] on in
       guard let self else { return }
       if on {
@@ -79,9 +71,10 @@ final class WorkspaceActions: NSView {
         if self.app.sidebar.hoveringCleanUp { self.app.sidebar.hoveringCleanUp = false }
       }
     }
-    clear.onHover = { [weak self] on in
-      self?.cleanUpHoverIntent.setHovering(on)
-    }
+    toolTips = Self.wire(broom: broom, clear: clear, app: app, side: .trailing,
+                         workspace: { [weak self] in self.flatMap { $0.workspace ?? $0.app.currentWorkspace } },
+                         tipsShow: { [weak app] in app.map { !$0.workspaceRow.coversActionsRow } ?? false },
+                         onClearHover: { [weak self] on in self?.cleanUpHoverIntent.setHovering(on) })
     ViewAnchors.tag(clear, "sidebar.cleanUp")
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
     // The broom's own frame and id (`.e2eFrame("sidebar.tidy")`, `.accessibilityIdentifier("sidebar.tidy")`).
@@ -97,21 +90,85 @@ final class WorkspaceActions: NSView {
     for button in [broom, clear] {
       button.canHover = { [weak app] in app.map { !$0.sidebar.isDragging && !$0.workspaceRow.coversActionsRow } ?? false }
     }
-    toolTips = [
-      ToolTip(on: broom, app: app, side: .trailing) { [weak self] in
-        guard let self, !self.app.workspaceRow.coversActionsRow else { return [] }
-        let ws = self.workspace ?? self.app.currentWorkspace
-        let busy = ws.map { AppExtras.sidebar?.isTidying($0, app: self.app) == true } ?? false
+    observe()
+  }
+
+  // MARK: Tidy and Clear, shared with the strip's pair (`StripTidyClear`)
+
+  /// What Tidy and Clear show for a workspace: the line's and the strip's pair read it alike.
+  struct TidyClearState: Equatable {
+    /// Clear closes the unpinned pages under the line, the split screen's too, except the open ones
+    /// (`PinnedSection.clearTargets`).
+    var clearEnabled = false
+    /// No broom in a private workspace, or with Tidy off.
+    var showsBroom = false
+    var tidying = false
+    var canTidy = false
+    /// Junk drawer's broom is Organize.
+    var organizes = false
+  }
+
+  static func tidyClearState(_ app: AppState, _ ws: Workspace) -> TidyClearState {
+    var s = TidyClearState()
+    s.clearEnabled = ws.tabs.contains(where: PinnedSection.closedByClear)
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
+      s.showsBroom = true
+      s.tidying = tidy.tidying
+      s.organizes = ws.isQuick
+      s.canTidy = tidy.canTidy
+    }
+    return s
+  }
+
+  /// A broom and a Clear wired as the line's: Tidy (Organize in Junk drawer) and Clear's question for `workspace`,
+  /// Clear's hover previewing what it closes (`hoveringCleanUp`), and their tooltips (shown while `tipsShow`).
+  static func wire(broom: ChipButton, clear: ChipButton, app: AppState, side: DewToolTipSide,
+                   workspace: @escaping () -> Workspace?, tipsShow: @escaping () -> Bool,
+                   onClearHover: ((Bool) -> Void)? = nil) -> [ToolTip] {
+    broom.action = { [weak app] in
+      guard let app, let ws = workspace() else { return }
+      app.tidyWorkspace(ws.id)
+    }
+    clear.action = { [weak app] in
+      guard let app, let ws = workspace() else { return }
+      app.actions.confirmClearWorkspace(ws)
+    }
+    clear.onHover = onClearHover ?? { [weak app] on in
+      guard let app, app.sidebar.hoveringCleanUp != on else { return }
+      app.sidebar.hoveringCleanUp = on
+    }
+    return [
+      ToolTip(on: broom, app: app, side: side) { [weak app] in
+        guard let app, tipsShow() else { return [] }
+        let ws = workspace()
+        let busy = ws.map { AppExtras.sidebar?.isTidying($0, app: app) == true } ?? false
         // Quick's broom is Organize.
         if ws?.isQuick == true { return [DewToolTip(busy ? "Organizing…" : "Organize: find these pages a home")] }
         return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
       },
-      ToolTip(on: clear, app: app, side: .trailing) { [weak app] in
-        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
+      ToolTip(on: clear, app: app, side: side) {
+        guard tipsShow() else { return [] }
         return [DewToolTip("Close the unpinned pages under this line, except the open ones")]
       },
     ]
-    observe()
+  }
+
+  /// The broom's and Clear's words to accessibility.
+  static func label(broom: ChipButton, clear: ChipButton, _ state: TidyClearState, pinnedSectionSetting: Bool) {
+    clear.setAccessibilityHelp(pinnedSectionSetting ? "Closes this workspace's unpinned pages except the open ones. Pinned pages, above the line, stay."
+                                                    : "Closes this workspace's unpinned pages except the open ones.")
+    broom.setAccessibilityLabel(state.organizes ? (state.tidying ? "Organizing" : "Organize") : (state.tidying ? "Tidying" : "Tidy"))
+    broom.setAccessibilityHelp(state.organizes
+      ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
+      : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
+  }
+
+  /// Applies `state` to a broom and a Clear: Clear enabled with something to clear, the broom sweeping while Tidy works
+  /// (still under Reduce Motion or with animations off), enabled while it works or could.
+  static func apply(_ state: TidyClearState, broom: ChipButton, clear: ChipButton) {
+    clear.isEnabled = state.clearEnabled
+    broom.sweeping = state.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
+    broom.isEnabled = state.tidying || state.canTidy
   }
 
   /// The chips for the person's own buttons, made and dropped as the layout changes (`syncLabels`, from `observe`).
@@ -235,15 +292,12 @@ final class WorkspaceActions: NSView {
       shown.dropHint = true
       shown.dropHintTargeted = drag.hoveredTarget == .pinnedSection
     }
-    // Clear closes the unpinned pages under the line, the split screen's too (`PinnedSection.clearTargets`).
-    shown.clearEnabled = ws.tabs.contains(where: PinnedSection.closedByClear)
-    // Junk drawer's broom is Organize.
-    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
-      shown.showsBroom = true
-      shown.tidying = tidy.tidying
-      shown.organizes = ws.isQuick
-      shown.canTidy = tidy.canTidy
-    }
+    let tidy = Self.tidyClearState(app, ws)
+    shown.clearEnabled = tidy.clearEnabled
+    shown.showsBroom = tidy.showsBroom
+    shown.tidying = tidy.tidying
+    shown.organizes = tidy.organizes
+    shown.canTidy = tidy.canTidy
     shown.pagesAbove = shown.pinnedSection && PinnedSection.isShown(in: ws)
     return shown
   }
@@ -252,12 +306,8 @@ final class WorkspaceActions: NSView {
   private func syncLabels() {
     syncOwnChips()
     setAccessibilityLabel(shown.pinnedSectionSetting ? "Pinned pages are above this line" : "")
-    clear.setAccessibilityHelp(shown.pinnedSectionSetting ? "Closes this workspace's unpinned pages except the open ones. Pinned pages, above the line, stay."
-                                                          : "Closes this workspace's unpinned pages except the open ones.")
-    broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
-    broom.setAccessibilityHelp(shown.organizes
-      ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
-      : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
+    Self.label(broom: broom, clear: clear, TidyClearState(tidying: shown.tidying, organizes: shown.organizes),
+               pinnedSectionSetting: shown.pinnedSectionSetting)
   }
 
   @available(*, unavailable)
@@ -317,10 +367,8 @@ final class WorkspaceActions: NSView {
       return
     }
     dropHint.isHidden = true
-    clear.isEnabled = shown.clearEnabled
+    Self.apply(TidyClearState(clearEnabled: shown.clearEnabled, tidying: shown.tidying, canTidy: shown.canTidy), broom: broom, clear: clear)
     clear.ground = shown.frame
-    broom.sweeping = shown.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
-    broom.isEnabled = shown.tidying || shown.canTidy
     // From the trailing edge, in the layout's order read backwards: each button 4 pt from the next, a space a broom's
     // room. Main's line (Tidy, Clear) is Clear at the edge and the broom 4 pt before it. One that would leave the line
     // under 24 pt isn't drawn, nor any left of it.

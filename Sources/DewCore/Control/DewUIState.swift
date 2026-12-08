@@ -196,8 +196,13 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public var topBar: Rect
     /// The command modal shown in the main window.
     public var modalCard: ModalCard?
-    /// Where the sidebar sits (`SidebarPlacement`'s raw value: "left", "right"); its frames above are there.
+    /// Where the sidebar sits (`SidebarPlacement`'s raw value: "left", "right", "top"); its frames above are there.
     public var sidebarPosition: String?
+    /// The sidebar as a strip (at the top): the strip, docked or the floating panel, while it shows; `sidebar` and
+    /// `sidebarPanel` are nil then.
+    public var strip: Rect?
+    /// The rail beside a docked strip (the workspace column on), while it shows.
+    public var rail: Rect?
     public init(window: Rect, sidebar: Rect? = nil, sidebarPanel: Rect? = nil, mainCard: Rect, sideCard: Rect? = nil, topBar: Rect,
                 modalCard: ModalCard? = nil, sidebarPosition: String? = nil) {
       self.window = window; self.sidebar = sidebar; self.sidebarPanel = sidebarPanel; self.mainCard = mainCard; self.sideCard = sideCard
@@ -209,10 +214,14 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public init(_ geo: ShellGeometry, modalCard: ModalCard? = nil) {
       let size = geo.input.windowSize
       let shown = geo.input.sidebarVisible
+      let strip = geo.input.stripAtTop
+      let position: SidebarPlacement = strip ? .top : geo.input.sidebarOnRight ? .right : .left
       self.init(window: Rect(x: 0, y: 0, width: Double(size.width), height: Double(size.height)),
-                sidebar: shown ? Rect(geo.sidebar) : nil, sidebarPanel: shown ? geo.sidebarPanel.map(Rect.init) : nil,
+                sidebar: shown && !strip ? Rect(geo.sidebar) : nil, sidebarPanel: shown && !strip ? geo.sidebarPanel.map(Rect.init) : nil,
                 mainCard: Rect(geo.mainCard), sideCard: geo.sideCard.map(Rect.init), topBar: Rect(geo.topBar), modalCard: modalCard,
-                sidebarPosition: (geo.input.sidebarOnRight ? SidebarPlacement.right : .left).rawValue)
+                sidebarPosition: position.rawValue)
+      self.strip = shown ? geo.strip.map(Rect.init) : nil
+      self.rail = shown && geo.input.sidebarDocked ? geo.rail.map(Rect.init) : nil
     }
 
     /// `modal`'s card as `CommandModalLayer` places it in a window `windowSize` big whose top bar ends at
@@ -357,6 +366,8 @@ public struct DewUIState: Codable, Equatable, Sendable {
       if let sidebar = layout.sidebar {
         parts.insert("sidebar " + (layout.sidebarPosition.map { "(\($0)) " } ?? "") + frame(sidebar), at: 0)
       }
+      if let strip = layout.strip { parts.insert("sidebar strip (\(layout.sidebarPosition ?? "top")) " + frame(strip), at: 0) }
+      if let rail = layout.rail { parts.insert("rail " + frame(rail), at: 1) }
       if let panel = layout.sidebarPanel { parts.insert("sidebar panel " + frame(panel), at: 1) }
       if let side = layout.sideCard { parts.append("side card " + frame(side)) }
       if let card = layout.modalCard {

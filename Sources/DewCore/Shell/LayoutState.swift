@@ -162,7 +162,13 @@ public final class LayoutState {
 
   /// `true` = overlay sidebar revealed on edge hover; `false` = docked (pushes content).
   public var leftPanelFloatingEnabled: Bool {
-    didSet { if !focusModeActive { store.set(leftPanelFloatingEnabled, DefaultsKey.leftPanelFloatingEnabled) } }
+    didSet {
+      if !focusModeActive { store.set(leftPanelFloatingEnabled, DefaultsKey.leftPanelFloatingEnabled) }
+      guard oldValue != leftPanelFloatingEnabled, sidebarPlacement.topBarHidesWithSidebar else { return }
+      // The bar goes with the sidebar: a reveal that brought it (or a hover on it while docked) doesn't keep it.
+      if leftPanelFloatingEnabled { showTopBar = false }
+      recalculateCurrentShowTopBar()
+    }
   }
 
   /// Small-window mode (window narrower than `smallWindowWidthThreshold`): hides the sidebar and forces
@@ -208,11 +214,25 @@ public final class LayoutState {
     return docked
   }
 
-  /// The sidebar is on the window's right edge (`SidebarPlacement`, an app-wide preference the app hands every window's
-  /// layout; not saved here). The left panel's state above is the sidebar's on either side.
-  public var sidebarOnRight: Bool = false
+  /// Where the sidebar is (`SidebarPlacement`, an app-wide preference the app hands every window's layout; not saved
+  /// here). The left panel's state above is the sidebar's wherever it is. A strip across the window takes no width, so a
+  /// small window doesn't force it floating: going horizontal leaves small-window mode (docking it again if it was
+  /// docked), and the app feeds the window's width back in when it goes vertical again.
+  public var sidebarPlacement: SidebarPlacement = .left {
+    didSet {
+      guard oldValue != sidebarPlacement else { return }
+      // Whether the bar floats can change (`topBarFloating`): a hover's or a reveal's hold from before doesn't carry over.
+      showTopBar = false
+      recalculateCurrentShowTopBar()
+      guard sidebarPlacement.isHorizontal, isSmallWindow else { return }
+      isSmallWindow = false
+    }
+  }
+
+  /// The sidebar is on the window's right edge.
+  public var sidebarOnRight: Bool { sidebarPlacement.isRight }
   /// The placement as this window shows it.
-  public var sidebarPlacementShown: SidebarPlacement { sidebarOnRight ? .right : .left }
+  public var sidebarPlacementShown: SidebarPlacement { sidebarPlacement }
 
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false
@@ -223,11 +243,16 @@ public final class LayoutState {
   /// menu, a folder's or divider's icon picker, or the button row's "…" list. Setting it is the settings popovers' own flag: one closing late never
   /// clears another's hold (or the other way).
   public var showingLeftPanelPopover: Bool {
-    get { showingSidebarSettingsPopover || showingSidebarCreateMenu || sidebarIconPickerHold != nil || sidebarButtonOverflowID != nil }
+    get {
+      showingSidebarSettingsPopover || showingSidebarCreateMenu || sidebarIconPickerHold != nil || sidebarButtonOverflowID != nil
+        || showingStripDropDown || showingStripWorkspaceRow
+    }
     set { showingSidebarSettingsPopover = newValue }
   }
   /// A workspace's settings popover hangs from the sidebar's title (`showingLeftPanelPopover`'s setter).
   public var showingSidebarSettingsPopover: Bool = false
+  /// The shared workspace row is open from the top or bottom strip's chip.
+  public var showingStripWorkspaceRow: Bool = false
   /// The create menu hangs from the sidebar's bottom-right "+" (`SidebarCreateButton`).
   public var showingSidebarCreateMenu: Bool = false
   /// A folder's or divider's icon picker (Change Icon) hangs beside its row (`IconPickerPresenter`): its showing's own
@@ -237,6 +262,8 @@ public final class LayoutState {
   /// The sidebar's button row's "…" list is open (`ButtonCluster`, its place the sidebar): it hangs below the "…" and
   /// reaches past a narrow panel. By the row's own id: the floating panel's row and the strip's are two.
   public var sidebarButtonOverflowID: UUID?
+  /// A drop-down hangs from the sidebar's strip (a pill's drawer, ☰; `SidebarStrip`).
+  public var showingStripDropDown: Bool = false
 
   /// An extension popup hangs from its icon in the top bar's title pill: keeps a floating top bar shown (opened with a
   /// shortcut while it's hidden) until the popup closes.
@@ -318,7 +345,7 @@ public final class LayoutState {
 
   /// Feeds the window width (on resize) into small-window mode.
   public func updateWindowWidth(_ width: CGFloat) {
-    let small = width < Self.smallWindowWidthThreshold
+    let small = width < Self.smallWindowWidthThreshold && !sidebarPlacement.isHorizontal
     if small != isSmallWindow {
       isSmallWindow = small
     }
@@ -389,9 +416,11 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
-  /// Top bar overlays the page and is hidden until hovered: `focusMode || autoHideTopBar`.
+  /// Top bar overlays the page and is hidden until hovered: `focusMode || autoHideTopBar`. With the sidebar at the top it
+  /// goes with the sidebar instead (`SidebarPlacement.topBarHidesWithSidebar`): floating while the sidebar is (hidden,
+  /// or out from the top edge), whatever "Always show top bar" says.
   public var topBarFloating: Bool {
-    focusModeActive || autoHideTopBar
+    focusModeActive || (sidebarPlacement.topBarHidesWithSidebar ? leftPanelFloatingEnabled : autoHideTopBar)
   }
 
   /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover ||

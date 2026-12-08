@@ -953,9 +953,10 @@ final class PeekButtons: NSView {
     return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycaps(for:)) ?? []
   }
 
-  /// A button's symbol, label, E2E id and key caps (Equatable: its tooltip and label follow a remap).
+  /// A button's symbol, chosen icon override, label, E2E id and key caps (Equatable: its tooltip, icon and label follow changes).
   private struct Spec: Equatable {
     var symbol: String
+    var chosen: CommandIcon?
     var label: String
     var id: String
     var keys: [String]
@@ -974,7 +975,8 @@ final class PeekButtons: NSView {
     if !inMiniWindow {
       specs.append(Spec(symbol: "arrow.up.left.and.arrow.down.right", label: "Keep as a page", id: "peek.keep",
                         keys: keys(.keepPopupAsPage, preferring: classic ? Shortcut("o", .command) : nil)))
-      specs.append(Spec(symbol: "rectangle.righthalf.inset.fill.arrow.right", label: "Open as side page", id: "peek.sendToSide",
+      let sideChosen = app.preferences.buttonLayout.icons[.sendPopupToSideView] ?? app.preferences.buttonLayout.icons[.sendToSideView]
+      specs.append(Spec(symbol: BarButtons.sidePageSymbol, chosen: sideChosen, label: "Open as side page", id: "peek.sendToSide",
                         keys: keys(.sendPopupToSideView)))
     }
     specs.append(Spec(symbol: "pip.exit", label: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
@@ -993,12 +995,13 @@ final class PeekButtons: NSView {
       specObservation = StateObservation(value: { [weak self] in self?.readSpecs() ?? [] }, changed: { [weak self] _ in self?.takeSpecs() })
     }
     guard next != specs else { return }
-    // The same buttons (only words or keys changed, as the fit's amount): updated in place, so a hover or a tooltip on
-    // the column stays; the tooltips read `specs` when they show.
+    // The same buttons (only words, icons or keys changed, as the fit's amount): updated in place, so a hover or a
+    // tooltip on the column stays; the tooltips read `specs` when they show.
     let same = next.map(\.id) == specs.map(\.id)
     specs = next
     if same {
       for (button, spec) in zip(buttons, next) {
+        button.chosen = spec.chosen
         button.setAccessibilityLabel(spec.label)
         button.setAccessibilityHelp(spec.hint)
       }
@@ -1006,7 +1009,7 @@ final class PeekButtons: NSView {
     }
     buttons.forEach { $0.removeFromSuperview() }
     buttons = next.map { spec in
-      let button = Button(app: app, symbol: spec.symbol, action: { [weak self] in self?.perform(spec.id) })
+      let button = Button(app: app, symbol: spec.symbol, chosen: spec.chosen, action: { [weak self] in self?.perform(spec.id) })
       button.setAccessibilityLabel(spec.label)
       button.setAccessibilityIdentifier(spec.id)
       if let hint = spec.hint { button.setAccessibilityHelp(hint) }
@@ -1071,7 +1074,8 @@ final class PeekButtons: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
-    private let symbol: String
+    let symbol: String
+    var chosen: CommandIcon? { didSet { if chosen != oldValue { needsLayout = true } } }
     private let action: () -> Void
     private let fill = StillLayer()
     private let tint = StillLayer()
@@ -1087,10 +1091,12 @@ final class PeekButtons: NSView {
     private var fillColor: NSColor = .staticBackground
     private var tintColor: NSColor = .clear
     private var colorObservation: StateObservation?
+    private var iconsWatch: CommandIconsWatch?
 
-    init(app: AppState, symbol: String, action: @escaping () -> Void) {
+    init(app: AppState, symbol: String, chosen: CommandIcon? = nil, action: @escaping () -> Void) {
       self.app = app
       self.symbol = symbol
+      self.chosen = chosen
       self.action = action
       super.init(frame: .zero)
       takeColors()
@@ -1101,6 +1107,7 @@ final class PeekButtons: NSView {
         r.add(app?.palette.accent)
         return r
       }, changed: { [weak self] _ in self?.takeColors() })
+      iconsWatch = CommandIconsWatch { [weak self] in self?.needsLayout = true }
       wantsLayer = true
       for l in [fill, tint, hover] as [CALayer] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
@@ -1154,13 +1161,21 @@ final class PeekButtons: NSView {
       // The emboss stays laid out pressed too: the face fades it (`face`) instead of hiding it.
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true)
       face(animation: nil)
-      if let image = SymbolImages.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
+      let scale = window?.backingScaleFactor ?? 2
+      if let chosenSpec = chosen.flatMap(CommandIcons.spec),
+         let drawn = IconGlyph.draw(chosenSpec, .init(color: .labelColor, fontSize: 14, weight: .semibold, size: 0, height: 0),
+                                    cache: nil, offline: true, appearance: appearance, scale: scale) {
+        drawn.apply(to: glyph)
+        glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+        let frame = Pixel.centred(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        glyph.position = CGPoint(x: frame.midX, y: frame.midY)
+      } else if let image = SymbolImages.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
+                                               scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         // Centred with its top-left on a whole pixel (centred exactly, the glyph fell between pixels
         // and came out soft, half a pixel off).
-        let frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        let frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: frame.midX, y: frame.midY)
       }
     }
@@ -1538,15 +1553,19 @@ final class PopupStack: NSView {
     /// which on a 30 pt bar reads as a capsule (`PopupActionBar.cornerRadius`). Its own literal, not
     /// `ShellGeometry.minimumCornerRadius`: the cards' floor may move without this bar.
     static let cornerRadius: CGFloat = 8
+    private let app: AppState
     private let glass: PanelGlass
     private let done = TopBarButton(symbol: "checkmark", identifier: "popup.done")
     private let popOut = TopBarButton(symbol: "pip.exit", identifier: "popup.popOut")
-    private let side = TopBarButton(symbol: "rectangle.righthalf.inset.fill.arrow.right", identifier: "popup.sendToSide")
+    private let side = TopBarButton(symbol: BarButtons.sidePageSymbol, identifier: "popup.sendToSide")
     private let dividers = [StillLayer(), StillLayer()]
     private var toolTips: [ToolTip] = []
     private var entrance: BrowserID?
+    private var iconObservation: StateObservation?
+    private var iconsWatch: CommandIconsWatch?
 
     init(app: AppState) {
+      self.app = app
       glass = PanelGlass(app: app)
       super.init(frame: .zero)
       wantsLayer = true
@@ -1562,6 +1581,16 @@ final class PopupStack: NSView {
       ]
       for tip in toolTips { tip.layer = .modal }
       ViewAnchors.tag(self, "popup.actionBar")
+      syncSideIcon()
+      iconObservation = StateObservation(value: { [weak app] in
+        app?.preferences.buttonLayout.icons[.sendPopupToSideView] ?? app?.preferences.buttonLayout.icons[.sendToSideView]
+      }, changed: { [weak self] _ in self?.syncSideIcon() })
+      iconsWatch = CommandIconsWatch { [weak self] in self?.side.redrawIcon() }
+    }
+
+    private func syncSideIcon() {
+      side.chosen = ChosenGlyph(icon: app.preferences.buttonLayout.icons[.sendPopupToSideView]
+        ?? app.preferences.buttonLayout.icons[.sendToSideView])
     }
 
     @available(*, unavailable)

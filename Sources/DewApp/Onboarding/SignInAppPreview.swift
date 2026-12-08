@@ -360,8 +360,22 @@ final class PreviewWindow: NSView {
   private var right: Bool { spec.sidebarOnRight }
   private var sx: CGFloat { right ? (row ? 564 : 513) : 0 }
   private var wsX: CGFloat { right ? SetupPreviewSpec.windowSize.width - 11 - Metrics.workspaceTileSize : 11 }
-  /// Where the page card is: `pageFrame`, or on the window's left with the sidebar on the right.
-  private var pageRect: CGRect { right ? Self.pageFrame.offsetBy(dx: 8 - Self.pageFrame.minX, dy: 0) : Self.pageFrame }
+  /// Where the page card is: `pageFrame`, or on the window's left with the sidebar on the right, or across the strip's
+  /// window (`stripPageRect`).
+  private var pageRect: CGRect {
+    if let edge = spec.strip { return Self.stripPageRect(edge) }
+    return right ? Self.pageFrame.offsetBy(dx: 8 - Self.pageFrame.minX, dy: 0) : Self.pageFrame
+  }
+  /// The page card with the strip (`SetupPreviewSpec.strip`), in `stripWindowSize`: the window's width less its margins
+  /// (`ShellGeometry.margin`), the same margin from the strip (`ShellGeometry.stripCardGap`), and from the window's other edge as
+  /// far as `pageFrame` is (9 at the top, 8 at the foot).
+  static func stripPageRect(_ edge: SetupPreviewSpec.StripEdge) -> CGRect {
+    let window = SetupPreviewSpec.stripWindowSize
+    let stripRoom = ShellGeometry.stripHeight + ShellGeometry.stripCardGap
+    let top = edge == .top ? stripRoom : pageFrame.minY
+    let bottom = window.height - (edge == .bottom ? stripRoom : SetupPreviewSpec.windowSize.height - pageFrame.maxY)
+    return CGRect(x: ShellGeometry.margin, y: top, width: window.width - 2 * ShellGeometry.margin, height: bottom - top)
+  }
   /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
   private let footBox = ClutterBoxGlyph()
   /// The window's stoplights (`TrafficLightsView`): raspberry, mandarin and fig in the preview's appearance.
@@ -577,9 +591,10 @@ final class PreviewWindow: NSView {
   }
 
   private func placeSlotProbes() {
+    let shows = spec.dashedEmpty && spec.strip == nil
     for (index, probe) in slotProbes.enumerated() {
-      probe.isHidden = !spec.dashedEmpty
-      if spec.dashedEmpty { probe.frame = favoritePlaceFrame(index) }
+      probe.isHidden = !shows
+      if shows { probe.frame = favoritePlaceFrame(index) }
     }
   }
 
@@ -627,13 +642,20 @@ final class PreviewWindow: NSView {
     layers.begin(inner)
     targets = []
     titleBar(d, t)
-    if row { sidebarFoot(d, t) } else { workspaces(d, t) }
-    favorites(d, t)
-    title(d, t)
-    pages(d, t)
+    if spec.strip != nil {
+      // The strip in the column's place: none of the column's parts (workspaces, foot, favorites' grid, title, rows, rings).
+      strip(d, t)
+    } else {
+      if row { sidebarFoot(d, t) } else { workspaces(d, t) }
+      favorites(d, t)
+      title(d, t)
+      pages(d, t)
+    }
     page(d, t)
+    // With the strip at the bottom the stoplights stay top left, over the page's bar: drawn after it, so they're on it.
+    if spec.strip == .bottom { stoplights(d, t, key: "lights.overPage", y: 26, overPage: true) }
     pageVeil(d, t)
-    highlights(d, t)
+    if spec.strip == nil { highlights(d, t) }
     layers.end()
     placeSlotProbes()
     placePanes(inner)
@@ -720,16 +742,15 @@ final class PreviewWindow: NSView {
     // light's centre as far in as the app's over a docked sidebar (`TopBar.stoplightsInset`), centred on the picture's
     // row: 26 pt down in its 46 pt bar (3 pt under the 8 pt margin, the 30 pt row, 5 pt), as the app's; the sidebar
     // toggle keeps its 17 pt after them. Everything under the bar sits 2 pt higher than the 48 pt bar it was drawn with.
-    let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
-    let lightsFrame = CGRect(x: TopBar.stoplightsInset, y: 26 - size / 2, width: 3 * size + 2 * gap, height: size)
-    let lights = d.group("lights", in: root, frame: lightsFrame)
-    // With the sidebar on the right they sit over the page's bar (`page`), as the app's top bar has them alone there.
-    stoplights = lights
-    targets.append((part: .previewStoplights, layer: lights))
-    for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
-      let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
-      d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
+    // The strip at the top has them at its start, on its middle; at the bottom they're drawn over the page (`build`).
+    switch spec.strip {
+    case .top?: stoplights(d, t, key: "lights", y: ShellGeometry.stripHeight / 2)
+    case .bottom?: break
+    case nil: stoplights(d, t, key: "lights", y: 26)
     }
+    // The strip's title row has only the page's own buttons (the toggle on the page's bar: `page`); the rest is the strip's.
+    guard spec.strip == nil else { return }
+    let lightsFrame = Self.lightsFrame(y: 26)
     var tools: [(name: String, size: CGFloat, x: CGFloat)] = [(right ? "sidebar.right" : "sidebar.left", 16, lightsFrame.maxX + 17),
                                                               ("tornado", 15, 237)]
     if row { tools.remove(at: 1) }
@@ -738,6 +759,214 @@ final class PreviewWindow: NSView {
       let box = d.group("tool.\(k)", in: root, frame: CGRect(x: tool.x + sx, y: 11, width: 30, height: 30))
       targets.append((part: .previewToolbar, layer: box))
       d.ink("tool.\(k).glyph", d.symbol(tool.name, size: tool.size, color: t.icon), in: box, center: CGPoint(x: 15, y: 15))
+    }
+  }
+
+  /// The stoplights' frame, centred on `y`.
+  private static func lightsFrame(y: CGFloat) -> CGRect {
+    let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
+    return CGRect(x: TopBar.stoplightsInset, y: y - size / 2, width: 3 * size + 2 * gap, height: size)
+  }
+
+  /// The window's stoplights, centred on `y`; `overPage`: drawn after the page, kept over it (their order's place).
+  private func stoplights(_ d: PreviewDraw, _ t: PreviewTheme, key: String, y: CGFloat, overPage: Bool = false) {
+    let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
+    let lights = d.group(key, in: base.content, frame: Self.lightsFrame(y: y))
+    // With the sidebar on the right they sit over the page's bar (`page` lifts them there), as the app's top bar has them
+    // alone there.
+    if !overPage { self.stoplights = lights }
+    targets.append((part: .previewStoplights, layer: lights))
+    for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
+      let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
+      d.shape("\(key).\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
+    }
+  }
+
+  /// The sidebar as a strip across the window's top or bottom (`SetupPreviewSpec.strip`), in `StripRow`'s order and sizes,
+  /// 44 pt tall with its parts on its middle: the stoplights (at the top only), the workspace's chip (its icon, name and ▾
+  /// on a flat fill, r10), the favorites' icons in their carved-in well (30 × 22 places, 4 pt in, 6 apart), the pinned
+  /// pages as icons and their rule, the even pills (`SidebarStripItems.pillWidths`: the shown one raised in the accent as
+  /// the column's selected row, the others a hairline; a folder's and a page with subpages' "⌄ n"), + after the last, then
+  /// Ask Dew's raised key, the title row's focus mode and side page, and ☰ at its end. Drawn with the column's parts.
+  private func strip(_ d: PreviewDraw, _ t: PreviewTheme) {
+    guard let edge = spec.strip else { return }
+    let window = spec.shownWindowSize
+    let height = ShellGeometry.stripHeight
+    let g = d.group("strip", in: base.content, frame: CGRect(x: 0, y: edge == .top ? 0 : window.height - height, width: window.width, height: height))
+    func centred(_ h: CGFloat) -> CGFloat { ((height - h) / 2).rounded() }
+    let spacing: CGFloat = 6
+    let radius = Metrics.tabRowCornerRadius
+    // After the stoplights (at the top), else on the cards' edge.
+    var x = edge == .top ? Self.lightsFrame(y: 0).maxX + 4 + spacing : ShellGeometry.margin
+
+    // The workspace's chip: its icon in a 22 pt box, its name (13 semibold), ▾, 6 apart.
+    let name = d.text(spec.title, size: 13, weight: .semibold, color: t.text)
+    let chevron = d.symbol("chevron.down", size: 9, weight: .bold, color: t.icon)
+    let chipWidth = StripWorkspaceChip.tileInset + 22 + 6 + (name?.size.width ?? 0) + 6 + (chevron?.size.width ?? 0) + StripWorkspaceChip.chevronInset
+    let chipFrame = CGRect(x: x, y: centred(30), width: chipWidth, height: 30)
+    let chip = d.group("strip.chip", in: g, frame: chipFrame)
+    let chipLocal = CGRect(origin: .zero, size: chipFrame.size)
+    d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewFavoriteEmboss.fill(dark: t.dark))
+    if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .labelColor, d: d) }) {
+      d.ink("strip.chip.icon", icon, in: chip, center: CGPoint(x: StripWorkspaceChip.tileInset + 11, y: 15))
+    }
+    d.ink("strip.chip.name", name, in: chip, origin: CGPoint(x: StripWorkspaceChip.tileInset + 28, y: 15 - (name?.size.height ?? 0) / 2))
+    if let chevron {
+      d.ink("strip.chip.chevron", chevron, in: chip, origin: CGPoint(x: chipWidth - StripWorkspaceChip.chevronInset - chevron.size.width,
+                                                                     y: 15 - chevron.size.height / 2))
+    }
+    let favorites = spec.favorites.compactMap { $0 }
+    x = chipFrame.maxX + (favorites.isEmpty ? 8 : 12)
+
+    // The favorites' icons (16 pt) in their well, as tall as the pills and on their band.
+    if !favorites.isEmpty {
+      let pad: CGFloat = 4, gap: CGFloat = 6, place = StripFavoriteTile.wellSize
+      let count = CGFloat(favorites.count)
+      let well = CGRect(x: x, y: centred(place.height + 2 * pad), width: 2 * pad + count * place.width + (count - 1) * gap,
+                        height: place.height + 2 * pad)
+      PreviewCarvedCard.draw("strip.well", in: g, frame: well, fill: t.folderCard, cornerRadius: radius, d: d)
+      for (i, icon) in favorites.enumerated() {
+        let placeX = well.minX + pad + CGFloat(i) * (place.width + gap)
+        PreviewFavicon.draw("strip.favorite.\(i)", icon, size: 16, in: g,
+                            origin: CGPoint(x: placeX + (place.width - 16) / 2, y: well.minY + pad + (place.height - 16) / 2), d: d)
+      }
+      x = well.maxX + 12
+    }
+
+    // From the end: ☰, the title row's focus mode and side page, then Ask Dew's key, each button 35 wide.
+    let button = Metrics.topBarButtonMaxWidth
+    func glyph(_ key: String, _ symbol: String, at buttonX: CGFloat) {
+      d.ink(key, d.symbol(symbol, size: 16, color: t.icon), in: g, center: CGPoint(x: buttonX + button / 2, y: height / 2))
+    }
+    var end = window.width - ShellGeometry.margin - button
+    glyph("strip.allPages", "list.bullet", at: end)
+    end -= spacing + 2 * button
+    glyph("strip.focusMode", "circle.circle", at: end)
+    glyph("strip.splitScreen", "rectangle.split.2x1", at: end + button)
+    let words = d.text("Ask Dew", size: 13, weight: .medium, color: t.text)
+    let keyWidth = (words?.size.width ?? 0) + 2 * Metrics.dewAgentKeyWordsInset
+    end -= spacing + keyWidth
+    let key = CGRect(x: end, y: centred(Metrics.dewAgentKeyHeight), width: keyWidth, height: Metrics.dewAgentKeyHeight)
+    PreviewFavoriteEmboss.draw("strip.dewAgent", in: g, frame: key, fill: PreviewFavoriteEmboss.fill(dark: t.dark),
+                               cornerRadius: Metrics.dewAgentKeyCornerRadius, d: d)
+    d.ink("strip.dewAgent.words", words, in: g, center: CGPoint(x: key.midX, y: key.midY))
+
+    // The pills take what's between, leaving + its room.
+    let (pinned, pills) = stripPills()
+    let pillsX = x
+    let pillsEnd = max(x, end - 2 * spacing - button)
+    let pinnedWidth = CGFloat(pinned.count) * 40 + (pinned.isEmpty ? 0 : 12)
+    let shown = pills.firstIndex(where: \.shown)
+    let widths = SidebarStripItems.pillWidths(count: max(1, pills.count), selected: shown == nil ? nil : 0, room: pillsEnd - pillsX - pinnedWidth)
+    let even = widths.count > 1 ? widths[1] : widths.first ?? 112
+    let shownWidth = max(widths.first ?? even, even)
+    var first = true
+    func advance(_ width: CGFloat) -> CGFloat {
+      if !first { x += 4 }
+      first = false
+      defer { x += width }
+      return x
+    }
+    for (i, icon) in pinned.enumerated() {
+      let at = advance(36)
+      PreviewFavicon.draw("strip.pinned.\(i)", icon, in: g, origin: CGPoint(x: at + (36 - Metrics.faviconSize) / 2, y: centred(Metrics.faviconSize)), d: d)
+    }
+    if !pinned.isEmpty {
+      // The Pinned section's line: a 1 × 18 rule (primary 12 %) in its 9 pt place.
+      let at = advance(9)
+      let rule = d.group("strip.pinnedRule", in: g, frame: CGRect(x: at + 4, y: centred(18), width: 1, height: 18))
+      d.layers.color(rule, "backgroundColor", d.cg(t.text.withAlphaComponent(t.text.alphaComponent * 0.12)))
+    }
+    for (i, pill) in pills.enumerated() {
+      let w = pill.shown ? shownWidth : even
+      // Past the room the row scrolls in the app: the picture shows what fits.
+      guard x + (first ? 0 : 4) + w <= pillsEnd else { break }
+      let frame = CGRect(x: advance(w), y: centred(30), width: w, height: 30)
+      stripPill("strip.pill.\(i)", pill, frame: frame, in: g, d, t)
+    }
+    let used = x - pillsX
+    glyph("strip.newPage", "plus", at: pillsX + used + (used > 0 ? 2 : 0))
+  }
+
+  /// A pill of the strip (`StripPill`), its parts as the column's.
+  private struct StripPillShown {
+    var icon: SetupPreviewSpec.Icon?
+    var folderIcon: String?
+    var title: String
+    /// A folder's pages, or a page's subpages: "⌄ n".
+    var count = 0
+    /// The page shown (in it).
+    var shown = false
+  }
+
+  /// The strip's entries from `spec.items` (`SidebarStripItems`): the pinned pages as icons; a pill per page with its
+  /// subpages and per folder; New Page is the strip's +.
+  private func stripPills() -> (pinned: [SetupPreviewSpec.Icon], pills: [StripPillShown]) {
+    var pinned: [SetupPreviewSpec.Icon] = []
+    var pills: [StripPillShown] = []
+    func isSelected(_ item: SetupPreviewSpec.Item) -> Bool {
+      if case .page(_, _, _, true, _) = item { return true } else { return false }
+    }
+    for item in spec.items {
+      switch item {
+      case let .page(icon, title, isPinned, selected, child):
+        if child, !pills.isEmpty {
+          pills[pills.count - 1].count += 1
+          if selected { pills[pills.count - 1].shown = true }
+        } else if isPinned {
+          pinned.append(icon)
+        } else {
+          pills.append(StripPillShown(icon: icon, title: title, shown: selected))
+        }
+      case let .folder(icon, name, pages):
+        pills.append(StripPillShown(folderIcon: icon ?? "folder", title: name, count: pages.count, shown: pages.contains(where: isSelected)))
+      case .newPage:
+        continue
+      }
+    }
+    return (pinned, pills)
+  }
+
+  /// One pill: the shown one raised in the accent (the column's selected row), the others a 1 pt hairline (primary 6 %);
+  /// its icon 9 pt in (a page's favicon, 15 pt, or a folder's in a 16 pt box), its title (13), "⌄ n" on a capsule at its
+  /// end (11 medium, primary 7 %, 18 tall); under 60 pt, its icon alone, centred.
+  private func stripPill(_ key: String, _ pill: StripPillShown, frame: CGRect, in parent: CALayer, _ d: PreviewDraw, _ t: PreviewTheme) {
+    let g = d.group(key, in: parent, frame: frame)
+    let local = CGRect(origin: .zero, size: frame.size)
+    let radius = Metrics.tabRowCornerRadius
+    if pill.shown {
+      PreviewEmbossed.draw("\(key).lit", in: g, frame: local, fill: accent(t), d: d)
+    } else {
+      d.shape("\(key).edge", in: g, frame: local, path: Shapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5), fill: nil,
+              stroke: t.text.withAlphaComponent(t.text.alphaComponent * 0.06), lineWidth: 1)
+    }
+    let iconOnly = frame.width < 60
+    let box: CGFloat = pill.folderIcon == nil ? Metrics.faviconSize : 16
+    let iconX = iconOnly ? ((frame.width - box) / 2).rounded() : 9
+    let iconRect = CGRect(x: iconX, y: ((frame.height - box) / 2).rounded(), width: box, height: box)
+    if let icon = pill.icon {
+      PreviewFavicon.draw("\(key).icon", icon, in: g, origin: iconRect.origin, d: d)
+    } else if let folder = pill.folderIcon {
+      d.ink("\(key).icon", PreviewWorkspaceIcon.drawn(folder, size: 13, color: t.icon, d: d), in: g, center: CGPoint(x: iconRect.midX, y: iconRect.midY))
+    }
+    guard !iconOnly else { return }
+    var trailing = frame.width - 9
+    if pill.count > 0, let number = d.text("\(pill.count)", size: 11, weight: .medium, color: t.text) {
+      let chevron = d.symbol("chevron.down", size: 8, weight: .bold, color: t.text)
+      let width = 5 + (chevron?.size.width ?? 0) + 2 + number.size.width + 5
+      let capsule = CGRect(x: trailing - width, y: ((frame.height - 18) / 2).rounded(), width: width, height: 18)
+      d.shape("\(key).count", in: g, frame: capsule, path: Shapes.continuous(CGRect(origin: .zero, size: capsule.size), radius: Metrics.tabActionCornerRadius),
+              fill: t.text.withAlphaComponent(t.text.alphaComponent * 0.07))
+      if let chevron {
+        d.ink("\(key).count.chevron", chevron, in: g, origin: CGPoint(x: capsule.minX + 5, y: capsule.midY - chevron.size.height / 2))
+      }
+      d.ink("\(key).count.number", number, in: g, origin: CGPoint(x: capsule.maxX - 5 - number.size.width, y: capsule.midY - number.size.height / 2))
+      trailing = capsule.minX - 2
+    }
+    trailing -= 6
+    let titleX = iconRect.maxX + 6
+    if let title = d.text(pill.title, size: 13, color: t.text, maxWidth: max(0, trailing - titleX)) {
+      d.ink("\(key).title", title, in: g, origin: CGPoint(x: titleX, y: (frame.height - title.size.height) / 2))
     }
   }
 
@@ -968,7 +1197,8 @@ final class PreviewWindow: NSView {
     let width = frame.width, height = frame.height, barHeight: CGFloat = 38
     // Design exception P4 (X16): the bar's row is centred on the lights' line (26 pt down the picture), as the app's page
     // row and lights share one line, rather than on the band's middle (1 pt lower).
-    let rowMid = 26 - frame.minY
+    // With the strip at the top the bar's row is as far down the card as it is under the window's own top (the page's 9).
+    let rowMid = spec.strip == .top ? 26 - Self.pageFrame.minY : 26 - frame.minY
     let g = d.group("page", in: base.content, frame: frame)
     targets.append((part: .page, layer: g))
     // With the sidebar on the right the stoplights are over the page's bar: drawn before it (each layer stacks in the
@@ -1004,12 +1234,22 @@ final class PreviewWindow: NSView {
     let middleX = (width - middleWidth) / 2
     PreviewFavicon.draw("page.bar.icon", icon, size: 14, in: bar, origin: CGPoint(x: middleX, y: rowMid - 7), d: d)
     if let label { d.ink("page.bar.title", label, in: bar, origin: CGPoint(x: middleX + 20, y: rowMid - label.size.height / 2)) }
-    if let reader = d.symbol("doc.plaintext", size: 15, color: t.icon) {
-      // Past the stoplights, 19 pt after them, when they're over the bar (the sidebar on the right).
-      let lightsEnd = TopBar.stoplightsInset + 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing - frame.minX
-      d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: right ? lightsEnd + 19 : 16, y: rowMid - reader.size.height / 2))
+    // Past the stoplights, 19 pt after them, when they're over the bar (the sidebar on the right, the strip at the bottom).
+    let lightsEnd = TopBar.stoplightsInset + 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing - frame.minX
+    let afterLights = right || spec.strip == .bottom
+    if let edge = spec.strip {
+      // The strip's title row: the sidebar toggle (its symbol the strip's side) at the bar's start, the link alone at its
+      // end (Ask Dew is the strip's).
+      if let toggle = d.symbol(edge.placement.toggleSymbol, size: 16, color: t.icon) {
+        d.ink("page.bar.toggle", toggle, in: bar, origin: CGPoint(x: afterLights ? lightsEnd + 19 : 16, y: rowMid - toggle.size.height / 2))
+      }
+      if let link = d.symbol("link", size: 14, color: t.icon) {
+        d.ink("page.bar.link", link, in: bar, origin: CGPoint(x: width - 16 - link.size.width, y: rowMid - link.size.height / 2))
+      }
+    } else if let reader = d.symbol("doc.plaintext", size: 15, color: t.icon) {
+      d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: afterLights ? lightsEnd + 19 : 16, y: rowMid - reader.size.height / 2))
     }
-    if let mark = d.symbol(DewMark.symbol, size: 15, color: t.icon) {
+    if spec.strip == nil, let mark = d.symbol(DewMark.symbol, size: 15, color: t.icon) {
       let x = width - 16 - mark.size.width
       d.ink("page.bar.dewAgent", mark, in: bar, origin: CGPoint(x: x, y: rowMid - mark.size.height / 2))
       // The HStack's own spacing (8) and the mark's 12 pt leading padding.
@@ -1178,7 +1418,7 @@ final class PreviewWindow: NSView {
     clip.masksToBounds = true
     clip.cornerRadius = 10
     clip.cornerCurve = .continuous
-    let white = d.group("veil.white", in: clip, frame: CGRect(x: 0, y: 38, width: Self.pageFrame.width, height: Self.pageFrame.height - 38))
+    let white = d.group("veil.white", in: clip, frame: CGRect(x: 0, y: 38, width: pageRect.width, height: pageRect.height - 38))
     d.layers.color(white, "backgroundColor", d.cg(NSColor.white.withAlphaComponent(spec.pageVeil)))
   }
 

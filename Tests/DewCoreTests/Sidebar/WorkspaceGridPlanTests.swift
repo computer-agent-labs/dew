@@ -105,5 +105,11 @@ final class WorkspaceGridPlanTests: XCTestCase {
     XCTAssertEqual(WorkspaceGridPlan.across(width: 250), 5)
     XCTAssertEqual(WorkspaceGridPlan.across(width: 288), 6)
     XCTAssertEqual(WorkspaceGridPlan.across(width: 100), 3)
+    for (width, columns) in [(86.0, 1), (98.0, 2), (144.0, 3)] {
+      let p = plan(10, across: WorkspaceGridPlan.across(width: width, minimum: 1))
+      XCTAssertEqual(p.columns, columns, "\(width) pt")
+      XCTAssertEqual(p.rows, WorkspaceGridPlan.maximumRows)
+      XCTAssertTrue(p.scrolls)
+    }
   }
 }

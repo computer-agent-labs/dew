@@ -34,8 +34,12 @@ enum WorkspaceRowSlots {
   }
 
   /// Where the tiles go across `width` (`WorkspaceGridPlan`).
-  @MainActor static func plan(_ app: AppState, width: CGFloat) -> WorkspaceGridPlan {
-    WorkspaceGridPlan(regular(app).map(\.id), across: WorkspaceGridPlan.across(width: width), list: WorkspaceRowLayout.shared.isList)
+  @MainActor static func plan(_ app: AppState, width: CGFloat, fitsNarrowWidth: Bool = false) -> WorkspaceGridPlan {
+    plan(regular(app).map(\.id), width: width, list: WorkspaceRowLayout.shared.isList, fitsNarrowWidth: fitsNarrowWidth)
+  }
+
+  static func plan(_ ids: [UUID], width: CGFloat, list: Bool, fitsNarrowWidth: Bool) -> WorkspaceGridPlan {
+    WorkspaceGridPlan(ids, across: WorkspaceGridPlan.across(width: width, minimum: fitsNarrowWidth ? 1 : 3), list: list)
   }
 
   @MainActor static func byID(_ app: AppState) -> [UUID: Workspace] {

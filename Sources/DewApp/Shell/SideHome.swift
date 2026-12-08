@@ -260,9 +260,9 @@ final class SplitHome: NSView {
       Row(app: app, icon: "puzzlepiece.extension", title: "Extensions", keys: { app.keycaps(.toggleExtensionsManager) },
           id: "sideView.home.extensions", action: show(.extensions)),
       Row(app: app, icon: "arrow.down.circle", title: "Downloads", keys: { nil }, id: "sideView.home.downloads", action: show(.downloadManager)),
-      // The command bar's own icon for it.
-      Row(app: app, icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", keys: { app.keycaps(.sendToSideView) },
-          id: "sideView.home.sendToSide") { [weak app] in
+      // The command bar's own icon for it (split icon by default, respecting a command icon override; 2026-12-07).
+      Row(app: app, icon: BarButtons.sidePageSymbol, command: .sendToSideView, title: "Send page to side",
+          keys: { app.keycaps(.sendToSideView) }, id: "sideView.home.sendToSide") { [weak app] in
         guard let app, let tab = app.currentWorkspace?.primaryTab else { return }
         app.actions.sendPagesAcross([tab], toSide: true)
       },
@@ -289,6 +289,7 @@ final class SplitHome: NSView {
     reads.add(app.keycaps(.lazySearchInSide))
     reads.add(app.keycaps(.newPageInSide))
     reads.add(app.currentWorkspace?.primaryTab != nil)
+    reads.add(app.preferences.buttonLayout.icons[.sendToSideView])
     return reads
   }
 
@@ -451,26 +452,32 @@ final class SplitHome: NSView {
   /// short, design rule W10); clear at rest, primary 8 % hovered, 14 % pressed, no scale.
   final class Row: StandardButton {
     private let app: AppState
-    private let icon: String
+    let icon: String
+    private let command: CommandID?
     private let title = Label(labelWithString: "")
     private let glyph = StillLayer()
     private let keys: () -> [String]?
     private var caps: [CALayer] = []
-    /// Its keys and the palette's colours as its home's observation last stored them.
+    /// Its keys, chosen icon override, and the palette's colours as its home's observation last stored them.
     private var shownKeys: [String]?
+    private(set) var chosenIcon: IconSpec?
     private var colors = PaletteColors()
+    private var iconsWatch: CommandIconsWatch?
 
     func currentKeys() -> [String]? { keys() }
 
     func take(colors: PaletteColors) {
       self.colors = colors
       shownKeys = keys()
+      chosenIcon = command.flatMap { CommandIcons.icon(for: $0, in: app.preferences.buttonLayout) }
       needsLayout = true
     }
 
-    init(app: AppState, icon: String, title: String, keys: @escaping () -> [String]?, id: String, action: @escaping () -> Void) {
+    init(app: AppState, icon: String, command: CommandID? = nil, title: String, keys: @escaping () -> [String]?, id: String,
+         action: @escaping () -> Void) {
       self.app = app
       self.icon = icon
+      self.command = command
       self.keys = keys
       super.init(frame: .zero)
       radius = 8
@@ -489,6 +496,13 @@ final class SplitHome: NSView {
       setAccessibilityLabel(title)
       setAccessibilityIdentifier(id)
       ViewAnchors.tag(self, id)
+      if command != nil {
+        iconsWatch = CommandIconsWatch { [weak self] in
+          guard let self else { return }
+          self.chosenIcon = self.command.flatMap { CommandIcons.icon(for: $0, in: self.app.preferences.buttonLayout) }
+          self.needsLayout = true
+        }
+      }
     }
 
     override func layout() {
@@ -498,7 +512,14 @@ final class SplitHome: NSView {
       let mid = bounds.height / 2
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+      if let chosenIcon,
+         let drawn = IconGlyph.draw(chosenIcon, .init(color: .labelColor, fontSize: SplitHome.iconSize, weight: .regular, size: 0, height: 0),
+                                    cache: nil, offline: true, appearance: appearance, scale: scale) {
+        drawn.apply(to: glyph)
+        glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+        glyph.position = CGPoint(x: Pixel.round(SplitHome.iconX + SplitHome.iconBox / 2, scale: scale),
+                                 y: Pixel.round(mid, scale: scale))
+      } else if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         // The ink's middle on the box's middle and on the words' (a picture, the Dew mark, by its own middle).

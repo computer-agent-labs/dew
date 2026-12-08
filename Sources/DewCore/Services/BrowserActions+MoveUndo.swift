@@ -52,13 +52,17 @@ extension BrowserActions {
   /// A page drop in the sidebar: one step as `undoableMove`, or none when it puts everything back as it was before the
   /// drop step just before it (see above).
   @discardableResult
-  public func undoableDrop<T>(in workspace: Workspace, _ drop: () -> T) -> T {
+  public func undoableDrop<T>(in workspace: Workspace, reordering folder: PageFolder? = nil, _ drop: () -> T) -> T {
     guard undoMuted == 0 else { return drop() }
     let now = clock()
     let countBefore = fx.undoChangeCount
-    let snapshot = PageMoveSnapshot(workspace, actions: self)
+    let hoverPreviewBefore = fx.isRightPanelHoverPreview
+    let snapshot = PageMoveSnapshot(workspace, actions: self, reordering: folder)
     let result = mutingUndo(drop)
     guard snapshot.changed else { return result }
+    // Scope the provisional hover-preview panel adjustment to an actual delivery into Side so Main-only drops keep
+    // e2bfe39bf's exact panel snapshot and inverse-reorder coalescing (2026-12-07).
+    if hoverPreviewBefore, snapshot.deliveredToSide { snapshot.markPanelClosedBeforeDrop() }
     if let last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind == .drop,
        last.snapshot.isAsBefore(using: self) {
       fx.removeLastUndo()
@@ -195,10 +199,13 @@ final class PageMoveSnapshot {
   private let collapsed: [(tab: BrowserTab, collapsed: Bool)]
   /// The main page each side page was attached to (a page leaving Side lets go of it, `BrowserTab.displayInSideView`).
   private let attached: [(tab: BrowserTab, to: UUID?)]
-  private let before: Panes
+  private var before: Panes
   /// The panes as the move left them: Undo puts a pane back only when it still shows what the move left there (a page
   /// picked since stays).
   private var after: Panes
+  private let reorderedFolder: PageFolder?
+  private var reorderedFolderAfter: (anchor: FolderAnchor, pinned: Bool, membershipRevision: UUID)?
+  private var movedFolderOrder = false
 
   weak var workspace: Workspace? { pages.workspace }
 
@@ -217,8 +224,9 @@ final class PageMoveSnapshot {
     }
   }
 
-  init(_ workspace: Workspace, actions: BrowserActions) {
+  init(_ workspace: Workspace, actions: BrowserActions, reordering folder: PageFolder? = nil) {
     pages = PinSnapshot(workspace)
+    reorderedFolder = folder
     collapsed = workspace.tabs.map { ($0, $0.collapseChildren) }
     attached = workspace.tabs.map { ($0, $0.attachedToID) }
     before = Panes(workspace, actions: actions)
@@ -234,8 +242,25 @@ final class PageMoveSnapshot {
       || attached.contains { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
       || pages.pages.contains { $0.tab.parent !== $0.parent || $0.tab.displayInSideView != $0.side }
       || folders.memberships.contains { $0.tab.membership != $0.membership }
+      || (reorderedFolder != nil && !workspace.folders.elementsEqual(folders.savedFolderOrder(in: workspace), by: ===))
       || folders.folders.contains { $0.folder.anchor != $0.anchor }
       || folders.dividerAnchors.contains { $0.divider.anchor != $0.anchor }
+  }
+
+  /// True when this drop actually delivered a page into Side (a Main page moved to Side, or a paired Side page detached
+  /// onto Side).
+  var deliveredToSide: Bool {
+    guard let workspace else { return false }
+    return pages.pages.contains { $0.tab.workspace === workspace && !$0.side && $0.tab.displayInSideView }
+      || attached.contains { $0.tab.workspace === workspace && $0.to != nil && $0.tab.attachedToID == nil && $0.tab.displayInSideView }
+  }
+
+  /// Records that the right panel was closed before a drag that had only opened a provisional hover preview (`showHover`),
+  /// so Undo of an actual Side delivery closes the split screen (2026-12-07).
+  func markPanelClosedBeforeDrop() {
+    if let panel = before.panel, panel.showing {
+      before.panel = RightPanelShown(showing: false, view: panel.view)
+    }
   }
 
   /// Everything as before the move: the pages (`changed`), the page each pane shows and the window's right panel (a
@@ -249,10 +274,18 @@ final class PageMoveSnapshot {
   func noteMoved(by actions: BrowserActions) {
     guard let workspace else { return }
     after = Panes(workspace, actions: actions)
+    if let reorderedFolder, reorderedFolder.workspace === workspace {
+      reorderedFolderAfter = (reorderedFolder.anchor, reorderedFolder.isPinned, reorderedFolder.workspaceMembershipRevision)
+      movedFolderOrder = !workspace.folders.elementsEqual(pages.folders.savedFolderOrder(in: workspace), by: ===)
+    }
   }
 
   func restore(using actions: BrowserActions) {
     guard let workspace else { return }
+    if let reorderedFolder {
+      restoreEmptyFolder(reorderedFolder, in: workspace)
+      return
+    }
     let current = Panes(workspace, actions: actions)
     let primaryBack = current.primary === after.primary && before.primary !== after.primary
     let secondaryBack = current.secondary === after.secondary && before.secondary !== after.secondary
@@ -314,5 +347,29 @@ final class PageMoveSnapshot {
     }
     actions.letGoOfAttached(in: workspace, panel: nil)
     if workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil { workspace.liveState.beforePair = nil }
+  }
+}
+
+extension PageMoveSnapshot {
+  /// An empty-folder drop changes only that folder's placement. Later edits to the surrounding pages and folders stay (2026-12-07).
+  private func restoreEmptyFolder(_ folder: PageFolder, in workspace: Workspace) {
+    guard folder.workspace === workspace, let after = reorderedFolderAfter,
+          folder.workspaceMembershipRevision == after.membershipRevision else { return }
+    if movedFolderOrder { pages.folders.restoreOrder(of: folder, in: workspace) }
+    if let before = pages.folders.folders.first(where: { $0.folder === folder })?.anchor, folder.anchor == after.anchor {
+      folder.setAnchor(before)
+    }
+    if let before = pages.folderPins.first(where: { $0.folder === folder })?.pinned,
+       folder.isPinned == after.pinned, before != after.pinned {
+      let sidePages = Set(pages.pages.filter(\.side).map { $0.tab.id })
+      let dormantMembers = Set(pages.folders.memberships.compactMap { saved in
+        saved.membership?.folderID == folder.id && sidePages.contains(saved.tab.id) ? saved.tab.id : nil
+      })
+      // A Side member present at pickup never took the folder's new pin. Any other current member can depend on it.
+      guard !workspace.tabs.contains(where: {
+        $0.folderID == folder.id && (!$0.displayInSideView || !dormantMembers.contains($0.id))
+      }) else { return }
+      folder.isPinned = before
+    }
   }
 }

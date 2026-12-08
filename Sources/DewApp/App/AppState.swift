@@ -192,6 +192,8 @@ final class AppState {
   /// The pointer is on this window's Tips card (`HintPresenter`): the card covers the page under it, which gets no
   /// moves meanwhile (`updateMouseShield`).
   @ObservationIgnored var pointerOnHintCard = false
+  /// The pointer is on the strip's open drawer: it covers the page under it, which gets no moves meanwhile.
+  @ObservationIgnored var pointerOnStripDrawer = false
   /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
   /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
@@ -311,7 +313,7 @@ final class AppState {
     Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
-    layout.sidebarOnRight = preferences.sidebarPlacement.isRight
+    layout.sidebarPlacement = preferences.sidebarPlacement
     // Dew's own text at the chosen size before anything is drawn (the same size again is nothing).
     DewType.apply(TextSize.launchOverride ?? preferences.textSize)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
@@ -1397,6 +1399,12 @@ final class SidebarUIState {
   /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
   /// has left the bar (`TitlePill`).
   var addressDragTabID: UUID?
+  /// The strip's open drop-down (`SidebarStrip`): a pill's drawer (its item's id) or the ☰ list's (`stripAllPagesID`).
+  var stripDropDown: UUID?
+  /// True while a `SidebarStrip` is mounted in this window (`DragController.strip`), so pane drop targets bind strip
+  /// observations before the first strip drag without observing layout flags in left-column windows (2026-12-07).
+  var stripMounted = false
+  static let stripAllPagesID = UUID(uuidString: "00000000-0000-0000-0000-0000000057A1")!
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?
   /// The folder or divider whose icon picker is open.

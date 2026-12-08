@@ -23,8 +23,8 @@ final class PanelHeader: NSView {
   /// Its row's top inside it, and the panel's left edge in the window.
   private var rowTop: CGFloat = 0
   private var minX: CGFloat = 0
-  /// The sidebar on the right: no stoplights (they stay on the top bar's left), the sidebar's buttons mirrored, the toggle
-  /// where the top bar has it at its right end (`outset`: the panel's right edge to the window's).
+  /// A right sidebar keeps no stoplights in its floating header; it places the sidebar toggle at its left and Ask Dew's
+  /// row at its right end (2026-12-07). `outset` is the gap to the window edge.
   private var mirrored = false
   private var outset: CGFloat = 0
   /// Laid out over the docked column's place (`place(docking:)`).
@@ -126,6 +126,7 @@ final class PanelHeader: NSView {
     // Out, none of them (its row's are gated the same way, `tipsShowWhen`).
     for tip in toolTips { tip.showWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) } }
     shown = readShown()
+    sidebarToggle.symbol = shown.toggleSymbol
     chrome.alwaysShowTopBar = shown.alwaysShowTopBar
     sidebarToggle.chosen = shown.toggleIcon
     tagDewAgent()
@@ -135,6 +136,7 @@ final class PanelHeader: NSView {
       let wasFullScreen = self.shown.fullScreen
       let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
       self.shown = self.readShown()
+      self.sidebarToggle.symbol = self.shown.toggleSymbol
       self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
       self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
@@ -161,6 +163,8 @@ final class PanelHeader: NSView {
     var dewAgentInSidebar = true
     /// The person's icon for the sidebar button (`BarButtons.chosen`).
     var toggleIcon = ChosenGlyph()
+    /// The toggle's symbol: the side the sidebar is on (`SidebarPlacement.toggleSymbol`).
+    var toggleSymbol = "sidebar.left"
   }
 
   private var shown = Shown()
@@ -170,7 +174,8 @@ final class PanelHeader: NSView {
           dewAgentActive: app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
-          toggleIcon: BarButtons.chosen(.sidebarToggle, app: app))
+          toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),
+          toggleSymbol: app.layout.sidebarPlacement.toggleSymbol)
   }
 
   /// Tips point at its Ask Dew while it shows and the row has it.
@@ -191,8 +196,9 @@ final class PanelHeader: NSView {
     self.docking = docking
     if self.mirrored != mirrored {
       self.mirrored = mirrored
-      sidebarToggle.symbol = mirrored ? "sidebar.right" : "sidebar.left"
       chrome.setAccessibilityIdentifier(mirrored ? "topbar.dragStrip.sidebar" : "topbar.dragStrip.left")
+      row.editable = panelShown && !isHiddenWhenOut
+      tagDewAgent()
     }
     self.outset = outset
     needsLayout = true
@@ -207,12 +213,11 @@ final class PanelHeader: NSView {
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
     if mirrored {
-      // `.sidebarButtons(outset:)`: 8 pt in, the toggle 15 pt in from the window's right edge.
       lights.isHidden = true
+      DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
       row.layoutMotion = layoutMotion
-      _ = TopBar.placeSidebarRowMirrored(toggle: sidebarToggle, row: row, probe: rowProbe, minX: Metrics.appMargin,
-                                             maxX: bounds.width - (TopBar.edgeInset - outset), rowTop: rowTop,
-                                             packed: false, put: put)
+      TopBar.placeRightSidebarHeader(toggle: sidebarToggle, row: row, probe: rowProbe, minX: 0, width: bounds.width,
+                                     rowTop: rowTop, put: put)
       if isHiddenWhenOut { row.isHidden = true }
       chrome.frame = bounds
       return

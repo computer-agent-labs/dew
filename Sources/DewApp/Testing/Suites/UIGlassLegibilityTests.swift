@@ -8,7 +8,7 @@ import DewCore
 /// it read through, nor does any other glass surface. The open workspace row, at rest, held mid-pour and in a
 /// window with live glass, is opened over the ink fixture (`Tests/Fixtures/glass/ink.html`: long row titles in the
 /// sidebar, a bright page of large black text), light and dark, and may let through no more of that text than Apple's
-/// glass does (`E2EGlassLegibility.limit`, calibrated on Apple's glass). One table: a new surface is one more
+/// glass does (`E2EGlassLegibility.limit`, calibrated on Apple's glass); the top strip revealed over the top bar too. One table: a new surface is one more
 /// `GlassSurface` line. And while it pours out and back, the row is the rest look's tint, never the bare desktop
 /// picture.
 ///
@@ -129,7 +129,48 @@ extension UISuites {
         try await Self.closeRow(rig)
         try await Self.showBackdrop(rig, live: false)
       }, reference: { rig in try await Self.showBackdrop(rig, live: true) }),
+
+      // The sidebar at the top, hidden, its strip revealed from the top edge: over the top bar (the shown page's title,
+      // which goes with the rows' titles). The ink pages in one folder, so the strip's middle has no pills of its own.
+      GlassSurface(name: "top strip, revealed", over: "rows", open: { rig in
+        try await Self.hiddenTopStrip(rig)
+        try await rig.ctx.env.ensureForeground(rig.w)
+        let content = try rig.ctx.unwrap(rig.w.contentView, "content").bounds
+        await E2EInput.hover(to: NSPoint(x: content.midX, y: content.height - 1), in: rig.w)
+        try await rig.ctx.waitUntil("the strip revealed from the top edge", timeout: 4) {
+          guard let f = E2EViewFrames.frame("sidebar", in: rig.w) else { return false }
+          return f.maxY <= content.height && f.maxY >= content.height - 8
+        }
+        await rig.ctx.sleep(0.6)
+        let strip = try rig.ctx.unwrap(E2EViewFrames.frame("sidebar", in: rig.w), "the strip")
+        return (rig.w, NSRect(x: strip.minX + strip.width * 0.35, y: strip.minY + 8, width: strip.width * 0.3, height: strip.height - 16))
+      }, close: { rig in
+        await E2EInput.hover(to: rig.away, in: rig.w)
+        rig.app.setLeftPanel(showing: true, floating: false)
+        rig.app.sidebarPlacement = .left
+        if let folder = FolderLayout.folder(of: rig.tabs[0]) { rig.app.actions.removeFolder(folder) }
+        try await rig.ctx.waitUntil("the sidebar back on the left", timeout: 4) {
+          (E2EViewFrames.frame("sidebar", in: rig.w)?.height ?? 0) > 200
+        }
+        await rig.ctx.sleep(0.4)
+      }, reference: { rig in try await Self.hiddenTopStrip(rig) }),
     ]
+  }
+
+  /// The ink pages (not the pinned ones) in one folder, the sidebar at the top and hidden above the window, the pointer
+  /// on the page: the top bar at the window's top, the shown page's title in it.
+  @MainActor static func hiddenTopStrip(_ rig: GlassRig) async throws {
+    let app = rig.app
+    if FolderLayout.folder(of: rig.tabs[0]) == nil { _ = app.actions.group(rig.tabs.filter { !$0.pinned }) }
+    app.sidebarPlacement = .top
+    // Auto-hidden (floating): the top edge brings it in as the panel.
+    app.setLeftPanel(showing: false, floating: true)
+    await E2EInput.hover(to: rig.away, in: rig.w)
+    let height = rig.w.contentView?.bounds.height ?? rig.w.frame.height
+    try await rig.ctx.waitUntil("the strip hidden above the window", timeout: 4) {
+      (E2EViewFrames.frame("sidebar", in: rig.w, pastLeftEdge: true)?.minY ?? 0) >= height
+    }
+    await rig.ctx.sleep(0.5)
   }
 
   /// The open row's rect (window, bottom-left), its emboss and rounded corners left out.

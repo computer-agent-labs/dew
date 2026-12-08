@@ -479,8 +479,8 @@ final class EditableDecor {
 /// the sidebar's row): the first of `ButtonFold.variants` that fits, its "…" listing the rest (a popover, Dew's own,
 /// `ButtonOverflowList`). A built-in in its own place is drawn by the bar's own button for it (`home`); anything
 /// else as `TopBarItemButton` (a built-in moved here runs its command; one of the person's own; a space). The top bar
-/// groups its buttons (a new group at downloads and at the side page's button, 8 pt apart, a hairline after downloads);
-/// the sidebar's row has its buttons 5 pt apart. While customizing it's laid out as at rest, every button editable, a
+/// spaces its buttons evenly (8 pt apart, with the Downloads hairline centred in the 8 pt gap; 2026-12-07) and keeps
+/// the packed strip's 1 pt Downloads hairline; the sidebar's row has its buttons 5 pt apart. While customizing it's laid out as at rest, every button editable, a
 /// drop area even when empty (a button wide), with its dashed outline.
 @MainActor
 final class ButtonCluster: NSView {
@@ -495,6 +495,18 @@ final class ButtonCluster: NSView {
   var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
   /// Narrower than `TopBar.wholeRowWidth`, the sidebar's row hides what has no room, with no "…".
   var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
+  /// The top bar's buttons as one group, evenly 35 pt apart, with no 8 pt between the top bar's groups (the strip's row,
+  /// where they sit beside the sidebar's buttons and ☰ in one even run).
+  var oneGroup = false { didSet { if oneGroup != oldValue { needsLayout = true } } }
+
+  /// The top bar's groups (`BarButtons.groups`), or all of them as one (`oneGroup`).
+  private func barGroups(_ items: [ButtonLayout.Item]) -> [[ButtonLayout.Item]] {
+    oneGroup ? (items.isEmpty ? [] : [items]) : BarButtons.groups(items)
+  }
+
+  /// Items of its place it doesn't show here (the strip's row leaves out Lazy Search: its + opens a new page in it);
+  /// all of them while customizing, so a drop lands where the layout says. Empty by default.
+  var leavesOut: Set<ButtonLayout.Item> = [] { didSet { if leavesOut != oldValue { refresh(animation: nil, notify: false) } } }
   /// A local page whose project button folded into this "…" (`SidebarRowFold`, the side page's beside a right sidebar's
   /// row): the "…" shows for it alone too, its list has its row first, and `openProject` opens its card from the "…".
   var overflowProject: BrowserTab? {
@@ -630,6 +642,7 @@ final class ButtonCluster: NSView {
     // Read whether editable or not, so the observation hears customizing start once this place becomes editable.
     let editing = app.buttonEditing.isEditing
     s.editing = editable && editing
+    if !s.editing, !leavesOut.isEmpty { s.items.removeAll { leavesOut.contains($0) } }
     if let drag = app.buttonEditing.drag, drag.source == place { s.dragged = drag.item }
     let env = app.commandSystem?.env
     for item in s.items where homeView(item) == nil {
@@ -784,14 +797,14 @@ final class ButtonCluster: NSView {
     return min(Metrics.topBarButtonMaxWidth, button.intrinsicContentSize.width)
   }
 
-  /// The variant's width with each button `width(item)` wide: the top bar's groups (8 pt apart, the hairline after
-  /// downloads within its group) or the row's buttons 5 pt apart, and the "…" after them.
+  /// The variant's width with each button `width(item)` wide: the top bar's buttons (8 pt apart, or packed into one
+  /// group in the strip with downloads' 1 pt hairline) or the row's buttons 5 pt apart, and the "…" after them.
   /// `more`: whether the "…" counts (nil: as it shows, `hasMore`).
   private func width(_ fold: ButtonFold, _ width: (ButtonLayout.Item) -> CGFloat, overflowWidth: CGFloat, more: Bool? = nil) -> CGFloat {
-    let gap: CGFloat = place == .topBar ? 8 : 5
+    let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : 5
     var parts: [CGFloat] = []
     if place == .topBar {
-      for group in BarButtons.groups(fold.shown) {
+      for group in barGroups(fold.shown) {
         var w: CGFloat = 0
         for (i, item) in group.enumerated() {
           w += width(item)
@@ -827,12 +840,12 @@ final class ButtonCluster: NSView {
   }
 
   /// `fold`'s widths in `proposal`, shared out by `stack`: the top bar's groups 8 pt apart, each its buttons with no
-  /// gap (and downloads' 1 pt hairline), or the row's buttons 5 pt apart; the "…" after them. Each shown item's width,
+  /// gap, or the row's buttons 5 pt apart; the "…" after them. Each shown item's width,
   /// the "…"'s, and the whole.
   private func widths(_ fold: ButtonFold, proposal: CGFloat, more: Bool? = nil) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
-    let gap: CGFloat = place == .topBar ? 8 : 5
-    let groups: [[ButtonLayout.Item]] = place == .topBar ? BarButtons.groups(fold.shown) : fold.shown.map { [$0] }
-    // A group's parts: its items, and the hairline after downloads (nil).
+    let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : 5
+    let groups: [[ButtonLayout.Item]] = place == .topBar ? barGroups(fold.shown) : fold.shown.map { [$0] }
+    // A group's parts: its items, and downloads' 1 pt hairline within a packed group (nil).
     let groupParts: [[(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)]] = groups.map { group in
       var parts: [(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)] = []
       for (i, item) in group.enumerated() {
@@ -873,7 +886,7 @@ final class ButtonCluster: NSView {
   /// `compact`: Ask Dew's key (the sidebar's row) with its glyph, not its words.
   func wholeWidth(shown: [ButtonLayout.Item], overflow: Bool, compact: Bool = true) -> CGFloat {
     let fold = ButtonFold(shown: shown, folded: [])
-    let gap: CGFloat = place == .topBar ? 8 : 5
+    let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : 5
     // With room for all, each its whole width (what `widths` with no limit comes to, without asking each button its
     // ideal width: this is worked out for every way the side card's row can fold).
     let buttons = width(fold, { self.fullWidth($0, compact: compact) }, overflowWidth: 0, more: false)
@@ -966,7 +979,7 @@ final class ButtonCluster: NSView {
     let sized = widths(fold, proposal: bounds.width)
     func w(_ item: ButtonLayout.Item) -> CGFloat { sized.items[item] ?? idealWidth(item, compact: fold.compactDewAgent) }
     var x: CGFloat = 0
-    let gap: CGFloat = place == .topBar ? 8 : 5
+    let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : 5
     downloadsDivider.isHidden = true
     let appearance = effectiveAppearance
     // The buttons' own height (the outline goes round them, not round the row).
@@ -1001,16 +1014,26 @@ final class ButtonCluster: NSView {
       x += size.width
     }
     if self.place == .topBar {
-      for (g, group) in BarButtons.groups(fold.shown).enumerated() {
+      let groups = barGroups(fold.shown)
+      let scale = window?.backingScaleFactor ?? 2
+      for (g, group) in groups.enumerated() {
         if g > 0 { x += gap }
         for (i, item) in group.enumerated() {
           lay(item)
-          if item == .builtIn(.downloads), i < group.count - 1 {
-            // `Divider().padding(.vertical, 5).opacity(0.5)`.
-            downloadsDivider.isHidden = false
-            downloadsDivider.frame = CGRect(x: x, y: 5, width: 1, height: height - 10)
-            downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
-            x += 1
+          if item == .builtIn(.downloads) {
+            if i < group.count - 1 {
+              // Packed strip (`oneGroup`): 1 pt hairline between adjacent buttons, as before.
+              downloadsDivider.isHidden = false
+              downloadsDivider.frame = CGRect(x: x, y: 5, width: 1, height: height - 10)
+              downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+              x += 1
+            } else if g < groups.count - 1 {
+              // Top bar: 1 pt hairline centred in the 8 pt gap without changing button pitch (2026-12-07).
+              downloadsDivider.isHidden = false
+              let dividerX = Pixel.round(x + (gap - 1) / 2, scale: scale)
+              downloadsDivider.frame = CGRect(x: dividerX, y: 5, width: 1, height: height - 10)
+              downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+            }
           }
         }
       }
@@ -1150,12 +1173,13 @@ final class ButtonCluster: NSView {
       if let app, app.layout.sidebarButtonOverflowID == hold { app.layout.sidebarButtonOverflowID = nil }
     }
     overflowPopover = popover
-    // The floating sidebar panel's row (`PanelHeader`) holds the panel out while its list is open, as the sidebar's other
-    // popovers do: the pointer going down the list, past the panel's edge, could hide the panel from under it. Not the
-    // top bar's strip (the same place's row while the panel is hidden): held, the hidden panel would come out over it.
+    // The floating sidebar panel's row (`PanelHeader`), and the top bar's controls moved beside a floating right panel,
+    // hold the panel out while their overflow list is open, as the sidebar's other popovers do: the pointer going down
+    // the list, past the panel's edge, could hide the panel from under it (2026-12-07).
     let layout = app.layout
     if popover.isShown, layout.leftPanelFloatingEnabled, layout.showLeftPanel,
-       sequence(first: self as NSView, next: \.superview).contains(where: { $0 is PanelHeader }) {
+       (sequence(first: self as NSView, next: \.superview).contains(where: { $0 is PanelHeader })
+        || (place == .topBar && layout.sidebarOnRight)) {
       layout.sidebarButtonOverflowID = hold
       // Taken back (the panel hidden on purpose, `LayoutState.showLeftPanel`): the list goes with the panel.
       overflowHoldWatch = StateObservation(value: { [weak layout] in layout?.sidebarButtonOverflowID }, changed: { [weak self, weak popover] _ in

@@ -64,6 +64,29 @@ enum Menus {
     return item.systemImage.flatMap { NSImage.symbol(named: $0) }
   }
 
+  /// A menu item's icon for `command`: the person's override from `layout` when set (SF Symbol by name, or emoji /
+  /// drawn symbol rendered at the menu's font size), else `defaultSymbol` (2026-12-07).
+  static func commandIcon(for command: CommandID, defaultSymbol: String, in layout: ButtonLayout) -> (systemImage: String?, image: NSImage?) {
+    guard let chosen = CommandIcons.icon(for: command, in: layout) else { return (defaultSymbol, nil) }
+    if case .symbol(let name) = chosen, CommandIcons.symbolExists(name) { return (name, nil) }
+    // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).
+    let pointSize = NSFont.menuFont(ofSize: 0).pointSize
+    let style = IconGlyph.Style(color: .labelColor, fontSize: pointSize, weight: .regular, size: 16, height: 16)
+    guard let drawn = IconGlyph.draw(chosen, style, cache: nil, offline: true, appearance: NSApp.effectiveAppearance, scale: 2) else {
+      return (defaultSymbol, nil)
+    }
+    let size = drawn.frame.size
+    let image = NSImage(size: size, flipped: false) { rect in
+      let appearance = NSAppearance.currentDrawing()
+      guard let rendered = IconGlyph.draw(chosen, style, cache: nil, offline: true, appearance: appearance, scale: 2),
+            let context = NSGraphicsContext.current?.cgContext else { return false }
+      context.draw(rendered.image, in: rect)
+      return true
+    }
+    if case .drawn = chosen { image.isTemplate = true }
+    return (nil, image)
+  }
+
   @MainActor
   private final class Target: NSObject {
     let perform: @MainActor () -> Void
@@ -259,8 +282,11 @@ enum TabRowMenu {
       })
     }
     items.append(.divider)
+    let shiftIcon: (systemImage: String?, image: NSImage?) = tab.displayInSideView
+      ? ("rectangle.lefthalf.inset.fill", nil)
+      : Menus.commandIcon(for: .sendToSideView, defaultSymbol: BarButtons.sidePageSymbol, in: app.preferences.buttonLayout)
     items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
-                         systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill") {
+                         systemImage: shiftIcon.systemImage, image: shiftIcon.image) {
       // One Undo for them all.
       app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     })

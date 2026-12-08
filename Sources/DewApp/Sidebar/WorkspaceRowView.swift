@@ -18,6 +18,7 @@ import QuartzCore
 @MainActor
 final class WorkspaceRowView: NSView {
   weak var controller: WorkspaceRowController?
+  var opensUp = false
   private weak var app: AppState?
   /// The row's material while it moves: its fill and its emboss shadow, from the one path. Over the frame's picture its
   /// fill is the underlay's `tint` (one edge with the picture), and this layer keeps the shadow.
@@ -50,6 +51,7 @@ final class WorkspaceRowView: NSView {
   private let shelf = Flipped()
   /// The tiles (faded in after the material).
   private let content = Flipped()
+  private var footer: (view: NSView, height: CGFloat)?
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: WorkspaceRowStrip?
   private var colors = Colors()
@@ -203,6 +205,13 @@ final class WorkspaceRowView: NSView {
     regularHost?.stop()
   }
 
+  /// The strip puts the sidebar's corner controls below the scrollable tiles.
+  func installFooter(_ view: NSView, height: CGFloat) {
+    footer = (view, height)
+    content.addSubview(view)
+    needsLayout = true
+  }
+
   private func syncColors() {
     guard let app else { return }
     setColors(.current(app, dark: ColorMath.isDark(effectiveAppearance)))
@@ -280,8 +289,8 @@ final class WorkspaceRowView: NSView {
 
   /// The old frames go at once (a drop never lands on a tile that moved); the new ones once laid out, one pass per turn.
   private func refreshDropGeometry() {
-    guard controller?.isInteractive == true else { return }
-    controller?.clearDropFrames()
+    guard let controller, controller.view === self, controller.isInteractive else { return }
+    controller.clearDropFrames()
     guard !refreshQueued else { return }
     refreshQueued = true
     DispatchQueue.main.async { [weak self] in
@@ -298,7 +307,8 @@ final class WorkspaceRowView: NSView {
   /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`).
   private var plan: WorkspaceGridPlan {
     // `WorkspaceRowSlots.plan(app, width:)`, from the ids its observation kept.
-    WorkspaceGridPlan(planIDs.regular, across: WorkspaceGridPlan.across(width: bounds.width), list: planIDs.list)
+    WorkspaceRowSlots.plan(planIDs.regular, width: bounds.width, list: planIDs.list,
+                           fitsNarrowWidth: controller?.fitsNarrowWidth == true)
   }
 
   // The row moved (its favorites above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
@@ -324,7 +334,9 @@ final class WorkspaceRowView: NSView {
     content.frame = b
     // All the workspaces' rows, the plan's rows of them in view.
     let width = max(1, b.width)
-    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    let tilesHeight = max(0, b.height - (footer?.height ?? 0))
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(tilesHeight, plan.height))
+    if let footer { footer.view.frame = CGRect(x: 0, y: tilesHeight, width: width, height: footer.height) }
     regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
     regularHost?.rowWidth = b.width
     materialHost.frame = b
@@ -349,6 +361,7 @@ final class WorkspaceRowView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    shownVisibleSlots = nil
     // An open that waited for the view to be in a window.
     DispatchQueue.main.async { [weak self] in self?.controller?.startPendingOpen() }
   }
@@ -363,9 +376,10 @@ final class WorkspaceRowView: NSView {
   @objc private func clipScrolled() {
     // The tiles' icons back onto the window's pixels: a scroll moves them without moving their frames.
     resnapTiles()
-    controller?.tilesMoved()
+    guard let controller, controller.view === self else { return }
+    controller.tilesMoved(followScroll: true)
     updateVisibleSlots()
-    if controller?.isInteractive == true { registerDropFrames() }
+    if controller.isInteractive { registerDropFrames() }
   }
 
   private var maxScroll: CGFloat { max(0, (regularHost?.frame.height ?? 0) - scroll.contentView.bounds.height) }
@@ -424,7 +438,7 @@ final class WorkspaceRowView: NSView {
     let last = Int(((clip.maxY - below - edge - plan.cellHeight) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     // Compared with what it last wrote, not read back from the controller (app state, in a layout pass).
-    if shownVisibleSlots != range {
+    if shownVisibleSlots != range, controller?.view === self {
       shownVisibleSlots = range
       controller?.fullyVisibleSlots = range
     }
@@ -494,8 +508,9 @@ final class WorkspaceRowView: NSView {
 
   /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
-    guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
+    guard let controller, controller.view === self, controller.isInteractive, let window, let contentView = window.contentView,
           let regularHost else { return }
+    let app = controller.app
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
@@ -535,10 +550,10 @@ final class WorkspaceRowView: NSView {
   /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now: a scrolling one only where
   /// it's in view (`WorkspaceRowController.hoveredTile`).
   func tile(at point: CGPoint) -> UUID? {
-    guard bounds.contains(point) else { return nil }
+    guard bounds.contains(point), let regularHost,
+          scroll.contentView.bounds.contains(scroll.contentView.convert(point, from: self)) else { return nil }
     let plan = plan
-    guard scroll.frame.contains(point) else { return nil }
-    let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
+    let local = regularHost.convert(point, from: self)
     return plan.cells.first { cell(plan.slot($0, width: bounds.width), list: plan.isList).contains(local) }?.id
   }
 
@@ -559,8 +574,14 @@ final class WorkspaceRowView: NSView {
   override func scrollWheel(with event: NSEvent) {}
 
   /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
-  func scrollRow(with event: NSEvent) {
-    scroll.scrollWheel(with: event)
+  func scrollRow(with event: NSEvent, fromStrip: Bool) {
+    guard fromStrip else { return scroll.scrollWheel(with: event) }
+    // The strip's monitor owns the gesture. Apply its delivered deltas to the clip instead of asking
+    // AppKit's scroll view to start another gesture while the window is still dispatching this one.
+    let y = event.scrollingDeltaY
+    guard abs(y) >= abs(event.scrollingDeltaX) || !event.momentumPhase.isEmpty else { return }
+    let scale = event.hasPreciseScrollingDeltas ? 1 : scroll.verticalLineScroll
+    scroll(to: scroll.contentView.bounds.minY - y * scale)
   }
 
   /// The page list's slide after a swipe ends at once (a click or a drag comes).
@@ -633,7 +654,8 @@ final class WorkspaceRowView: NSView {
     guard let controller else { return nil }
     let glyph = controller.currentGlyphFrame()
     let origin = controller.rowFrame.origin
-    return CGPoint(x: glyph.midX - origin.x, y: glyph.midY - origin.y)
+    let y = glyph.midY - origin.y
+    return CGPoint(x: glyph.midX - origin.x, y: opensUp ? bounds.height - y : y)
   }
 
   /// Where the drip's timeline is now (a reversal continues from there).
@@ -738,10 +760,11 @@ final class WorkspaceRowView: NSView {
     let hole = CGMutablePath()
     hole.addRect(bounds.insetBy(dx: -200, dy: -200))
     let rh = geometry.sourceRadius - 0.5
-    hole.addEllipse(in: CGRect(x: geometry.source.x - rh, y: geometry.source.y - rh, width: 2 * rh, height: 2 * rh))
+    let y = opensUp ? bounds.height - geometry.source.y : geometry.source.y
+    let glyph = CGRect(x: geometry.source.x - rh, y: y - rh, width: 2 * rh, height: 2 * rh)
+    hole.addEllipse(in: glyph)
     materialMask.path = hole
-    frameUnderlay.setHole(CGPath(ellipseIn: CGRect(x: geometry.source.x - rh, y: geometry.source.y - rh, width: 2 * rh, height: 2 * rh),
-                                 transform: nil))
+    frameUnderlay.setHole(CGPath(ellipseIn: glyph, transform: nil))
   }
 
   fileprivate func drawDrip() {
@@ -764,7 +787,10 @@ final class WorkspaceRowView: NSView {
       frameUnderlay.setShape(nil)
     } else {
       // The tiles' mask only once they show (it costs a pass of the tiles every frame), set before they do.
-      setShape(frame.path, mask: frame.contentAlpha > 0)
+      // Mirror only the animated glass. The tiles and their scroll view keep their normal order and coordinates.
+      var mirror = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height)
+      let path = opensUp ? frame.path.copy(using: &mirror) ?? frame.path : frame.path
+      setShape(path, mask: frame.contentAlpha > 0)
       content.layer?.opacity = Float(frame.contentAlpha)
       // The last moments, with the shape already the row's: the still background (the page rows' emboss and light, opaque,
       // the same colour) is fully there under the moving one, which fades off it, so the light ramps in rather than popping

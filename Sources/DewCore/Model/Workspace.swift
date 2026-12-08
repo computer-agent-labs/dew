@@ -318,6 +318,14 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     }
   }
 
+  /// Changes the tie order of existing folders at the same page anchor (2026-12-06).
+  func reorderFolders(_ ordered: [PageFolder]) {
+    guard !folders.elementsEqual(ordered, by: ===) else { return }
+    let keys = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.sortKey) })
+    restoreFolders(ordered)
+    for folder in ordered where keys[folder.id] != folder.sortKey { folder.touch() }
+  }
+
   private func assignSortKey(at i: Int) {
     let lower = i > 0 ? tabs[i - 1].sortKey : nil
     let upper = i + 1 < tabs.count ? tabs[i + 1].sortKey : nil

@@ -426,6 +426,13 @@ final class DewLogsTests: XCTestCase {
                                                       sidebarVisible: true, sidebarOnRight: true)))
     XCTAssertEqual(right.sidebarPosition, "right")
     XCTAssertEqual(right.sidebar?.x, 1200 - 315)
+    // At the top: the strip and the rail, not the column laid out unused.
+    let top = DewUIState.Layout(ShellGeometry(.init(windowSize: CGSize(width: 1440, height: 900), sidebarWidth: 315, sidebarDocked: true,
+                                                    sidebarVisible: true, stripAtTop: true, stripRail: true)))
+    XCTAssertEqual(top.sidebarPosition, "top")
+    XCTAssertNil(top.sidebar)
+    XCTAssertEqual(top.strip, DewUIState.Rect(x: 0, y: 0, width: 1440, height: Double(ShellGeometry.stripHeight)))
+    XCTAssertEqual(top.rail?.width, Double(ShellGeometry.railWidth))
     XCTAssertTrue(state.text.contains("; side card "), state.text)
   }
 

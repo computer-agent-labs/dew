@@ -135,6 +135,12 @@
     },
     {
       "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.always-show-tab-bar",
+      "name" : "Always show the tab bar",
+      "place" : "Settings › Appearance › Window"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
       "id" : "preferences.find.buttons",
       "name" : "Your buttons",
       "place" : "Settings › Appearance › Buttons"
@@ -707,6 +713,36 @@
       "description" : "The favorites at the top of the sidebar: sites kept there, one click away.",
       "id" : "applets",
       "name" : "The favorites at the top of the sidebar",
+      "place" : "in the sidebar"
+    },
+    {
+      "description" : "A folder's drawer, hanging from its pill in the sidebar's strip: its pages as the sidebar's rows.",
+      "id" : "strip.drawer",
+      "name" : "A folder's drawer",
+      "place" : "not on screen now"
+    },
+    {
+      "description" : "The workspace's chip at the start of the sidebar's strip (Classic sidebar off): lists the workspaces.",
+      "id" : "strip.workspace",
+      "name" : "The workspace's chip at the start of the sidebar's strip",
+      "place" : "not on screen now"
+    },
+    {
+      "description" : "New Page, near the end of the sidebar's strip.",
+      "id" : "strip.newPage",
+      "name" : "New Page",
+      "place" : "not on screen now"
+    },
+    {
+      "description" : "All Pages (☰), near the end of the sidebar's strip: every page of the workspace in one list.",
+      "id" : "strip.allPages",
+      "name" : "All Pages",
+      "place" : "not on screen now"
+    },
+    {
+      "description" : "The rail down the left beside the sidebar's strip (Classic sidebar on): the workspaces, then the favorites.",
+      "id" : "sidebar.rail",
+      "name" : "The rail down the left beside the sidebar's strip",
       "place" : "in the sidebar"
     },
     {

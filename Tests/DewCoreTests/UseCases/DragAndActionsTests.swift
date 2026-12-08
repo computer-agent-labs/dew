@@ -695,6 +695,42 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(effects.undoStack.isEmpty)
   }
 
+  func testColumnDropsThatCancelEachOtherIgnoreAnIndependentFolderTieReorder() {
+    let a = tab("a"), b = tab("b"), anchor = tab("anchor"), side = tab("side")
+    side.displayInSideView = true
+    actions.setPrimary(anchor, in: ws)
+    actions.setSecondary(side, in: ws)
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    let elsewhere = Fixture.workspace("Elsewhere", in: library)
+    let f = PageFolder(name: "F"), g = PageFolder(name: "G")
+    for folder in [f, g] {
+      ws.insertFolder(folder)
+      folder.setAnchor(FolderAnchor(after: anchor.id))
+    }
+
+    let first = TabDragSession(draggingTab: a)
+    first.updateVertical(over: b, fractionY: 0.8)
+    TabDropResolver.dropOnList(first, actions: actions)
+    XCTAssertEqual(order, ["b", "a", "anchor", "side"])
+    XCTAssertEqual(effects.undoStack.count, 1)
+
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: library))
+    let key = LiveRecordKey(LiveSyncRecords.folder, f.id.uuidString)
+    XCTAssertTrue(applier.apply(LiveApplyPlan(upserts: [key: ["workspace": LiveValue(elsewhere.id)]])).0.failed.isEmpty)
+    XCTAssertTrue(applier.apply(LiveApplyPlan(upserts: [key: [
+      "workspace": LiveValue(ws.id), "before": .null, "after": LiveValue(anchor.id),
+    ]])).0.failed.isEmpty)
+    XCTAssertEqual(ws.folders, [g, f])
+    XCTAssertEqual(effects.undoStack.count, 1, "remote folder updates register no local Undo")
+
+    let reverse = TabDragSession(draggingTab: a)
+    reverse.updateVertical(over: b, fractionY: 0.2)
+    TabDropResolver.dropOnList(reverse, actions: actions)
+    XCTAssertEqual(order, ["a", "b", "anchor", "side"])
+    XCTAssertEqual(ws.folders, [g, f])
+    XCTAssertTrue(effects.undoStack.isEmpty, "the two column page drops cancel, as before the strip")
+  }
+
   func testADropIntoAFolderIsUndone() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = PageFolder(name: "F")
@@ -2053,6 +2089,252 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === a, "wraps")
     actions.goToPreviousTab()
     XCTAssertTrue(ws.primaryTab === b)
+  }
+
+  /// Dropping any Main page (including a background one) next to a Side page opens the split screen showing the moved
+  /// page, and Undo restores both the previous Side page and the exact pre-drag panel state (2026-12-07).
+  func testBackgroundMainDroppedIntoPopulatedSideOpensSplitAndUndoRestoresPanel() {
+    let a = tab("a"); let b = tab("b"); let s1 = tab("s1"); s1.displayInSideView = true
+    actions.setPrimary(a, in: ws)
+    actions.setSecondary(s1, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .home)
+
+    let dragClosed = TabDragSession(draggingTab: b)
+    dragClosed.updateVertical(over: s1, fractionY: 0.8)
+    dragClosed.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(dragClosed, actions: actions)
+    XCTAssertTrue(b.displayInSideView && ws.secondaryTab === b, "background Main page becomes shown in Side")
+    XCTAssertTrue(ws.primaryTab === a, "Main keeps a")
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView), "split screen opens showing b")
+
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === s1, "previous Side page restored")
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .home), "Undo closes split screen back to prior state")
+
+    // With Downloads open: dropping b into populated Side switches to Side showing b, and Undo restores Downloads.
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    let dragDownloads = TabDragSession(draggingTab: b)
+    dragDownloads.updateVertical(over: s1, fractionY: 0.8)
+    dragDownloads.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(dragDownloads, actions: actions)
+    XCTAssertTrue(b.displayInSideView && ws.secondaryTab === b)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === s1)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .downloadManager), "Undo restores Downloads")
+
+    // Non-drag `moveTab(_:relativeTo:)` (commands, menus, shortcuts, sync) keeps pre-PR e2bfe39bf behavior: moving a
+    // background Main page next to a Side tab does NOT hijack `secondaryTab` or open a closed split screen (2026-12-07).
+    effects.panel = RightPanelShown(showing: false, view: .home)
+    actions.moveTab(b, relativeTo: s1, isAbove: false)
+    XCTAssertTrue(b.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === s1, "non-drag moveTab keeps existing Side tab")
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .home), "non-drag moveTab does not open closed split screen")
+  }
+
+  /// F6: returning a displayed Side page to Main through a positional gap matches e2bfe39bf and does NOT resurrect its
+  /// dormant pair; ordinary `moveTab` also preserves e2bfe39bf's `lastLooseSide` behavior (2026-12-07).
+  func testDisplayedSidePageReturnedToMainDoesNotResurrectDormantPair() {
+    let a = tab("a"); let m = tab("m")
+    let s = tab("s"); s.displayInSideView = true
+    let r = tab("r"); r.displayInSideView = true
+    actions.setPrimary(m, in: ws)
+    XCTAssertTrue(actions.attach(s, to: m))
+    XCTAssertEqual(s.attachedToID, m.id)
+
+    // Send M to Side and keep a dormant attachment ID on S (as when synced/restored while M is in Side), with loose R
+    // as M's normal Side successor.
+    actions.toggleTabInSideView(m, roundTrip: true)
+    s.attachedToID = m.id
+    XCTAssertTrue(m.displayInSideView && ws.secondaryTab === m)
+    XCTAssertEqual(s.attachedToID, m.id)
+    XCTAssertNil(ws.attachedSide(of: m), "dormant while M is in Side")
+    actions.moveTab(m, relativeTo: r, isAbove: true, updateSection: false)
+    actions.setSecondary(m, in: ws)
+
+    // Drag displayed M onto a positional Main gap beside A: R becomes shown in Side; dormant pair S is NOT resurrected.
+    let dragBack = TabDragSession(draggingTab: m)
+    dragBack.updateVertical(over: a, fractionY: 0.8)
+    dragBack.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(dragBack, actions: actions)
+    XCTAssertFalse(m.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === m)
+    XCTAssertTrue(ws.secondaryTab === r, "F6: returning displayed Side page to Main must leave successor R showing, not resurrect dormant pair S")
+
+    // Baseline callback ordering on ordinary relative move: moving shown Main page A into Side leaves `lastLooseSide` untouched.
+    actions.setPrimary(a, in: ws, followsPair: false)
+    ws.liveState.lastLooseSide = r
+    actions.moveTab(a, relativeTo: r, isAbove: false)
+    XCTAssertTrue(a.displayInSideView && ws.secondaryTab === a)
+    XCTAssertTrue(ws.liveState.lastLooseSide === r, "ordinary moveTab preserves e2bfe39bf lastLooseSide ordering")
+  }
+
+  /// H1 / R2 / R8 guard: dropping an untouched active New Page N with a background page B beside Side page S preserves
+  /// both page identities in both pickup orders ([N, B] and [B, N]) with one Undo; dropping an inactive favorite onto
+  /// Main preserves the baseline Undo stack (2026-12-07).
+  func testGroupedSideDropKeepsFreshNewPageAndFavoriteMainDropKeepsBaselineUndo() throws {
+    let a = tab("a"); let b = tab("b"); let s = tab("s"); s.displayInSideView = true
+    let fresh = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    // Order: N, A, B in Main; S in Side (matches review 9 H1).
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [fresh.id, a.id, b.id])
+    XCTAssertTrue(fresh.isFreshNewPage)
+    actions.setPrimary(fresh, in: ws)
+    actions.setSecondary(s, in: ws)
+    let closed = RightPanelShown(showing: false, view: .sideWebView)
+
+    // Pickup order 1 (H1): lift N with B selected -> [N, B] beside S. Both N and B survive in Side; 1 Undo restores both.
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    effects.isRightPanelHoverPreview = true
+    ws.liveState.selection = [fresh, b]
+    let undoBefore1 = effects.undoStack.count
+    let dragN = TabDragSession(draggingTab: fresh)
+    dragN.updateVertical(over: s, fractionY: 0.8)
+    dragN.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(dragN, actions: actions)
+    XCTAssertTrue(fresh.displayInSideView && b.displayInSideView)
+    XCTAssertTrue(fresh.workspace === ws && !fresh.liveState.pendingDeletion, "H1 [N, B]: fresh New Page N survives")
+    XCTAssertTrue(b.workspace === ws && !b.liveState.pendingDeletion, "H1 [N, B]: companion B survives")
+    XCTAssertTrue(ws.tabs.contains { $0 === fresh } && ws.tabs.contains { $0 === b })
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertTrue(ws.secondaryTab === fresh)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+    XCTAssertEqual(effects.undoStack.count, undoBefore1 + 1, "H1 [N, B]: one Undo step")
+    effects.performUndo()
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [fresh.id, a.id, b.id])
+    XCTAssertFalse(fresh.displayInSideView || b.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === fresh && ws.secondaryTab === s)
+    XCTAssertEqual(effects.panel, closed, "H1 [N, B]: Undo closes Side opened from hover preview")
+
+    // Pickup order 2 (opposite order): lift B with N selected -> [B, N] beside S. Both survive; 1 Undo restores both.
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    effects.isRightPanelHoverPreview = true
+    ws.liveState.selection = [fresh, b]
+    let undoBefore2 = effects.undoStack.count
+    let dragB = TabDragSession(draggingTab: b)
+    dragB.updateVertical(over: s, fractionY: 0.8)
+    dragB.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(dragB, actions: actions)
+    XCTAssertTrue(b.displayInSideView && fresh.displayInSideView)
+    XCTAssertTrue(fresh.workspace === ws && !fresh.liveState.pendingDeletion, "H1 [B, N]: fresh New Page N survives")
+    XCTAssertTrue(b.workspace === ws && !b.liveState.pendingDeletion, "H1 [B, N]: lifted B survives")
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertTrue(ws.secondaryTab === fresh)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+    XCTAssertEqual(effects.undoStack.count, undoBefore2 + 1, "H1 [B, N]: one Undo step")
+    effects.performUndo()
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [fresh.id, a.id, b.id])
+    XCTAssertFalse(fresh.displayInSideView || b.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === fresh && ws.secondaryTab === s)
+    XCTAssertEqual(effects.panel, closed)
+    ws.liveState.selection = []
+
+    // R8: left-only favorite drop onto Main adds no conversion Undo step over an earlier edit.
+    let fav = tab("fav")
+    let unrelated = tab("unrelated")
+    actions.setPrimary(a, in: ws)
+    XCTAssertTrue(actions.makeFavorite(fav))
+    actions.removeTab(unrelated)
+    let undoDepthBefore = effects.undoStack.count
+    let favMain = TabDragSession(draggingTab: fav)
+    favMain.updateVertical(over: a, fractionY: 0.8)
+    favMain.updateHorizontal(fractionX: 0.1)
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(favMain, in: ws, actions: actions), .unfavorited)
+    XCTAssertEqual(effects.undoStack.count, undoDepthBefore, "R8: favorite -> Main drop adds no conversion Undo step")
+  }
+
+  /// H5: scoping the provisional hover-preview panel adjustment to an actual Side delivery preserves e2bfe39bf's
+  /// inverse-reorder coalescing when Side is toggled open between two Main-only drops, while still closing Side on Undo
+  /// of an actual Side delivery (2026-12-07).
+  func testMainOnlyInverseDropsWithSideToggleCoalesceUndoWhileSideDeliveryRecordsClosedPanel() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let s = tab("s"); s.displayInSideView = true
+    actions.setPrimary(a, in: ws)
+    actions.setSecondary(s, in: ws)
+
+    // Drop 1: Main-only reorder B after C while hover preview is up (Side was closed before lift).
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    effects.isRightPanelHoverPreview = true
+    let drop1 = TabDragSession(draggingTab: b)
+    drop1.updateVertical(over: c, fractionY: 0.8)
+    drop1.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(drop1, actions: actions)
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [a.id, c.id, b.id])
+    XCTAssertEqual(effects.undoStack.count, 1)
+
+    // Hover closes on finish, then user opens real Side (⌘→): same view `.sideWebView`, real open panel, no Undo.
+    effects.isRightPanelHoverPreview = false
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+
+    // Drop 2 (within 5s): inverse Main-only reorder B back before C -> removes Drop 1's Undo instead of adding a 2nd.
+    let drop2 = TabDragSession(draggingTab: b)
+    drop2.updateVertical(over: c, fractionY: 0.2)
+    drop2.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(drop2, actions: actions)
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [a.id, b.id, c.id])
+    XCTAssertTrue(effects.undoStack.isEmpty, "H5: inverse Main reorder after opening Side coalesces Drop 1's Undo")
+
+    // Actual Side delivery while hover preview is up DOES record closed panel so Undo closes Side.
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    effects.isRightPanelHoverPreview = true
+    let toSide = TabDragSession(draggingTab: b)
+    toSide.updateVertical(over: s, fractionY: 0.8)
+    toSide.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(toSide, actions: actions)
+    XCTAssertTrue(b.displayInSideView && ws.secondaryTab === b)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView),
+                   "Side delivery from hover preview records closed panel for Undo")
+  }
+
+  /// Lifting paired Side half P while fresh active New Page N is selected ([P, N]) and dropping level
+  /// beside loose Side page T must preserve both P and N (not prune N during pair finalization), keep Side open, and
+  /// restore both N in Main and P's pair on M with one Undo (2026-12-07).
+  func testDetachedPairedSideHalfWithSelectedFreshNewPagePreservesBothAndUndoRestoresPair() throws {
+    let a = tab("a"); let m = tab("m")
+    let p = tab("p"); p.displayInSideView = true
+    let t = tab("t"); t.displayInSideView = true
+    XCTAssertTrue(actions.attach(p, to: m))
+    XCTAssertEqual(p.attachedToID, m.id)
+
+    let fresh = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [fresh.id, a.id, m.id])
+    XCTAssertTrue(fresh.isFreshNewPage && ws.primaryTab === fresh)
+    actions.setSecondary(t, in: ws)
+
+    // Select N only; lifting unselected paired Side half P carries [P, N].
+    ws.liveState.selection = [fresh]
+    effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+    effects.isRightPanelHoverPreview = true
+    let undoBefore = effects.undoStack.count
+    let drag = TabDragSession(draggingTab: p)
+    XCTAssertEqual(drag.roots.map(\.id), [p.id, fresh.id])
+    drag.updateVertical(over: t, fractionY: 0.8)
+    drag.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(drag, actions: actions)
+
+    XCTAssertNil(p.attachedToID, "H1: P detached from M")
+    XCTAssertTrue(p.displayInSideView && fresh.displayInSideView)
+    XCTAssertTrue(fresh.workspace === ws && !fresh.liveState.pendingDeletion, "H1: fresh New Page N survives")
+    XCTAssertTrue(p.workspace === ws && !p.liveState.pendingDeletion, "H1: detached Side page P survives")
+    XCTAssertTrue(ws.tabs.contains { $0 === fresh } && ws.tabs.contains { $0 === p })
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertTrue(ws.secondaryTab === fresh)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+    XCTAssertEqual(effects.undoStack.count, undoBefore + 1, "H1: one Undo step")
+
+    effects.performUndo()
+    XCTAssertEqual(ws.primaryTabs.map(\.id), [fresh.id, a.id, m.id])
+    XCTAssertFalse(fresh.displayInSideView)
+    XCTAssertTrue(p.displayInSideView && p.attachedToID == m.id, "H1: Undo restores P's pair on M")
+    XCTAssertTrue(ws.primaryTab === fresh && ws.secondaryTab === t)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView),
+                   "H1: Undo closes Side opened from hover preview")
   }
 }
 

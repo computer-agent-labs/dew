@@ -6,7 +6,7 @@ import Foundation
 /// exactly what the app shows.
 public enum DrawnSymbolPreview {
   /// Beside it at real size when the place gives none: the top bar's own glyphs.
-  public static let defaultNeighbours = ["circle.circle", "arrow.down.circle", "sidebar.right", "magnifyingglass"]
+  public static let defaultNeighbours = ["circle.circle", "arrow.down.circle", "rectangle.split.2x1", "magnifyingglass"]
 
   static let paper = CGColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
   static let night = CGColor(srgbRed: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255, alpha: 1)

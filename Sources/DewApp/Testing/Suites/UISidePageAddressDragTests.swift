@@ -375,7 +375,7 @@ extension UISuites {
 
 /// Real mouse input: HID-level CGEvents, through the window server as a person's mouse (a posted NSEvent skips the window
 /// server, and so its title-bar drags).
-@MainActor private enum RealMouse {
+@MainActor enum RealMouse {
   /// As `UITitleBarDoubleClickTests`'s real pointer, which reaches the app and the window server on physical test Macs.
   static let source = CGEventSource(stateID: .hidSystemState)
 

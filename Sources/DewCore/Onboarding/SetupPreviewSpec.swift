@@ -163,6 +163,23 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// left, the sidebar's parts on the right with the workspace column on the outer edge, the stoplights still top left
   /// (over the page's bar, as the app's top bar has them alone there).
   public var sidebarOnRight = false
+  /// The sidebar as one strip of pills across the window (`SidebarPlacement.top`, `.bottom`: Settings › Appearance's Top
+  /// and Bottom tiles): the page card the window's width, the strip across its top (the stoplights at its start) or its
+  /// bottom (the stoplights then stay top left, over the page's bar, as the app's title row has them). No column, foot,
+  /// list rows or rings. Nil: the column (`sidebarOnRight` says which side).
+  public var strip: StripEdge?
+  public enum StripEdge: Hashable, Sendable {
+    case top, bottom
+    /// The app's placement it stands for.
+    public var placement: SidebarPlacement { self == .top ? .top : .bottom }
+  }
+
+  /// The window a strip draws, in points: wider than the column's (`windowSize`), so the pills have about the room a
+  /// real window gives them (the app's own even widths, `SidebarStripItems.pillWidths`, at 880 made them icons), and the
+  /// shape of Settings' tiles (130 × 69), so the whole window shows in one, the bottom strip too.
+  public static let stripWindowSize = CGSize(width: 1280, height: 1280 * 69 / 130)
+  /// The window drawn: `windowSize`, or `stripWindowSize` with the strip.
+  public var shownWindowSize: CGSize { strip == nil ? Self.windowSize : Self.stripWindowSize }
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
   /// The Pinned section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
