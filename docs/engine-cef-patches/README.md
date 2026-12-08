@@ -605,4 +605,17 @@ feature default or touches os_crypt, the cookie store's code or profile storage,
 Dew's side (on main since 2026-12-07, before this engine): a PDF renderer always runs at the display's full rate (the helper's
 `DewMainFrameRate.h`), since its PDF moves only on main frames.
 
+0016's, 0019's, 0029's, 0035's and 0059's updates joined the 158 release engine (2026-12-08): engine
+`4C4C4473-5555-3144-A197-59120EEDA03C` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. Each update changes
+comments only, so the engine compiles to the same code; none changes a feature default or touches os_crypt, the cookie
+store's code or profile storage, and no export changes.
+
+- `0016-extension-priority-lease.patch` and `0035-extension-installs-in-embedder.patch` (updated from `4C4C44BD`:
+  comments only). Dew's own new files start with no copyright line, so each new-file hunk is a line shorter.
+- `0019-chrome-windows-without-top-ui.patch` (updated from `4C4C44BD`: comment only). Its new file's license line
+  drops the copyright and is rewrapped.
+- `0029-webauthn-dialog-in-embedder.patch` and `0059-fedcm-bubble-in-narrow-pages.patch` (updated from `4C4C44BD`:
+  comments only). Their new files drop the copyright and keep CEF's notice, rewrapped.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
