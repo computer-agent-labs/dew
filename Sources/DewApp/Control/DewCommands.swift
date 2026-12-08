@@ -936,6 +936,7 @@ extension DewCommands {
     data["focusMode"] = app.chrome.focusMode
     data["sidebarShowing"] = app.chrome.leftPanelShowing
     data["pumpFreezes"] = Self.pumpFreezeData(freezes)
+    data["pumpStats"] = DewEngineBootstrap.pumpStatus(app.engine)
     data["mainFreezes"] = Self.mainFreezeData(mainFreezes)
     return Output(lines.joined(separator: "\n"), data: data)
   }

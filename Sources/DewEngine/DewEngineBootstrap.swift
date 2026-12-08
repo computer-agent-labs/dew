@@ -275,6 +275,11 @@ public enum DewEngineBootstrap {
   /// Tests: CEF's own --disable-features as CEF wrote it, before Dew merged its list in.
   @MainActor public static var cefOwnDisabledFeatures: String { DewEngineCore.cefOwnDisabledFeatures() }
 
+  /// Pump turns, fallback arms and last activity age. Reading them leaves the pump's state alone.
+  @MainActor public static func pumpStatus(_ engine: any BrowserEngine) -> [String: Any] {
+    (engine.underlying as? CEFBrowserEngine)?.core.pumpStatus() ?? [:]
+  }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {

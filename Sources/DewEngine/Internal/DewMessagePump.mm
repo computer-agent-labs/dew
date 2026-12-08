@@ -652,6 +652,16 @@ uint64_t PumpScheduleCount() {
   return g_schedule_count.load();
 }
 
+NSDictionary* PumpStatus() {
+  return @{
+    @"turns" : @(g_work_count),
+    @"idleBoundMs" : @(g_bound_old ? kWatchdogMs : g_pump_timer.rest_bound_ms()),
+    @"busyWindowMs" : @(kPumpBusyWindowMs),
+    @"activityAgeMs" : @(PumpNowMs() - g_activity_ms.load(std::memory_order_relaxed)),
+    @"fallbackArms" : @{@"busy" : @(g_stats.fallback_busy), @"idle" : @(g_stats.fallback_idle)},
+  };
+}
+
 NSDictionary* PumpStats() {
   if (!g_commit_observer && g_main_loop) {
     InstallCommitObserver();

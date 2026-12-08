@@ -406,6 +406,7 @@ uint64_t PumpWorkCount();
 // Launch marks: every pump turn's total ms (0 when off), count and longest since the process started.
 void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms);
 uint64_t PumpScheduleCount();
+NSDictionary* PumpStatus();           // main thread: reads counters and activity without installing observers or resetting stats
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
 bool PumpInWork();                    // any thread: a CefDoMessageLoopWork is running
 bool PumpReentered();                 // any thread: a pump call came during it and was deferred

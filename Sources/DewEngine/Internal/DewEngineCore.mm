@@ -4633,6 +4633,10 @@ static NSInteger DewFileDescriptorLimit() {
   return dew::NativePasskeyGateExported() && getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr && getenv("DEW_PASSKEY_JS_GATE") == nullptr;
 }
 
+- (NSDictionary<NSString*, id>*)pumpStatus {
+  return dew::PumpStatus();
+}
+
 - (NSDictionary<NSString*, id>*)pumpStats {
   return dew::PumpStats();
 }
