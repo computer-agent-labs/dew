@@ -114,9 +114,6 @@ public final class AnalyticsClient {
   public var isOn: @MainActor () -> Bool = { true }
   /// The signed-in account's id (the server's user id); nil signed out.
   public var accountID: @MainActor () -> String? = { nil }
-  /// The signed-in account's email and name, kept on its person in PostHog so the team knows whose usage it is: sent
-  /// when the account joins (`$identify`) and with each day's snapshot, never on a signed-out Mac's events.
-  public var accountPerson: @MainActor () -> (email: String, name: String)? = { nil }
   /// A private workspace is in front: only the app's own life is sent (`AnalyticsEvent.sentInPrivate`).
   public var isPrivate: @MainActor () -> Bool = { false }
   /// The day's "who" snapshot, read when `active_day` is sent.
@@ -356,9 +353,11 @@ public final class AnalyticsClient {
     properties["signed_in"] = accountID() != nil
     properties["by"] = (by ?? actor()).rawValue
     var person = person
-    if name == "$identify" || !person.isEmpty, distinctID == accountID(), let who = accountPerson(), !who.email.isEmpty {
-      person["email"] = who.email
-      if !who.name.isEmpty { person["name"] = who.name }
+    // The account's id is all that links its events to it: no email or name. What the account's person in PostHog
+    // still holds from builds that sent them is cleared whenever this Mac speaks for that person (its join and each
+    // day's snapshot), since PostHog copies a person's properties onto every event it stores after.
+    if name == "$identify" || !person.isEmpty, distinctID == accountID() {
+      properties["$unset"] = Self.clearedFromAccountPerson
     }
     if !person.isEmpty {
       person["app_version"] = config.appVersion
@@ -410,6 +409,9 @@ public final class AnalyticsClient {
       saveQueue()
     }
   }
+
+  /// The person properties an account's PostHog person no longer keeps (`$unset`).
+  static let clearedFromAccountPerson = ["email", "name"]
 
   static func request(_ batch: [[String: Any]], config: Config) -> URLRequest? {
     let body: [String: Any] = ["api_key": config.projectKey, "batch": batch]

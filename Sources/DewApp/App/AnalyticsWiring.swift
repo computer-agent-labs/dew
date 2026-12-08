@@ -22,10 +22,6 @@ extension AppDelegate {
       guard let account = self?.appState?.backend?.account, account.isSignedIn else { return nil }
       return account.profile?.userID
     }
-    client.accountPerson = { [weak self] in
-      guard let account = self?.appState?.backend?.account, account.isSignedIn, let profile = account.profile else { return nil }
-      return (profile.email, profile.name)
-    }
     client.isPrivate = { [weak self] in self?.appState?.currentWorkspace?.isPrivate ?? false }
     client.who = { [weak self] in self?.analyticsWho() ?? AnalyticsWho() }
     // While a `dew` command runs (or its input is handled), what happens is the agent's doing, or Dew Agent's.

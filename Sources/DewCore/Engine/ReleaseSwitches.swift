@@ -43,7 +43,7 @@ public enum ReleaseSwitches {
   /// somewhere else: another Dew server (`dew-api`, which also moves the session token, the history key, Hindsight's key
   /// and the seals' keys into files in the data root), Chromium's mock keychain (`use-mock-keychain`: the key that encrypts cookies and
   /// site data becomes a fixed one), the account's pages kept outside its folder (`account-data`), usage analytics with
-  /// the account's address sent to the project `DEW_POSTHOG_KEY` names (`analytics`), and passwords, passkeys and
+  /// the account's id sent to the project `DEW_POSTHOG_KEY` names (`analytics`), and passwords, passkeys and
   /// AutoFill kept in memory with no Touch ID (`passwords-test-store`). A copy with the released app's bundle id reads
   /// them only in a test run (`honoursTestRunSwitches`); `LaunchOptions` leaves them out otherwise and logs it.
   public static let testRunOnly: Set<String> = ["dew-api", "use-mock-keychain", "account-data", "analytics",

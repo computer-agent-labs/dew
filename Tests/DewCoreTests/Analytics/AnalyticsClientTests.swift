@@ -8,7 +8,6 @@ final class AnalyticsClientTests: XCTestCase {
   private var defaults: UserDefaults!
   private var transport: FakeDewTransport!
   private var account: String?
-  private var person: (email: String, name: String)?
   private var on = true
   private var privateInFront = false
   private var doer = AnalyticsActor.person
@@ -37,7 +36,6 @@ final class AnalyticsClientTests: XCTestCase {
     let client = AnalyticsClient(config: config, transport: transport, defaults: defaults, queueFile: queueFile)
     client.isOn = { [unowned self] in self.on }
     client.accountID = { [unowned self] in self.account }
-    client.accountPerson = { [unowned self] in self.person }
     client.isPrivate = { [unowned self] in self.privateInFront }
     client.now = { [unowned self] in self.date }
     client.calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
@@ -93,7 +91,6 @@ final class AnalyticsClientTests: XCTestCase {
     client.capture(.appLaunched(first: true))
     let anonymous = try XCTUnwrap(defaults.string(forKey: AnalyticsClient.Keys.anonymousID))
     account = "user_1"
-    person = ("ada@example.com", "Ada")
     client.capture(.signedIn(method: "google"))
     client.capture(.pageClosed)
     client.becameActive()
@@ -101,17 +98,25 @@ final class AnalyticsClientTests: XCTestCase {
 
     XCTAssertEqual(names(sent), ["app_launched", "$identify", "signed_in", "page_closed", "active_day"],
                    "joined once, before the account's first event")
-    XCTAssertEqual((properties(sent[4])["$set"] as? [String: Any])?["email"] as? String, "ada@example.com", "and with each day's snapshot")
     XCTAssertNil(properties(sent[3])["$set"], "not on every event")
     XCTAssertEqual(sent[0]["distinct_id"] as? String, anonymous)
     XCTAssertEqual(properties(sent[0])["signed_in"] as? Bool, false)
     XCTAssertEqual(sent[1]["distinct_id"] as? String, "user_1")
     XCTAssertEqual(properties(sent[1])["$anon_distinct_id"] as? String, anonymous)
-    let joined = properties(sent[1])["$set"] as? [String: Any]
-    XCTAssertEqual(joined?["email"] as? String, "ada@example.com", "the account says who it is as it joins")
-    XCTAssertEqual(joined?["name"] as? String, "Ada")
     XCTAssertNil(properties(sent[0])["$set"], "nothing of the account on what the Mac sent signed out")
     XCTAssertEqual(sent[3]["distinct_id"] as? String, "user_1")
+
+    // The id is the only link to the account: no email or name, and what the account's person kept from earlier builds
+    // is cleared as it joins and with each day's snapshot, so PostHog stops copying it onto new events.
+    for event in sent {
+      let p = properties(event)
+      let set = p["$set"] as? [String: Any] ?? [:]
+      for key in ["email", "name"] { XCTAssertNil(p[key] ?? set[key], "\(event["event"] ?? "") carries no \(key)") }
+    }
+    XCTAssertEqual(properties(sent[1])["$unset"] as? [String], ["email", "name"], "cleared as the account joins")
+    XCTAssertEqual(properties(sent[4])["$unset"] as? [String], ["email", "name"], "and with each day's snapshot")
+    XCTAssertEqual((properties(sent[4])["$set"] as? [String: Any])?["app_build"] as? String, "34", "the snapshot still goes")
+    XCTAssertEqual(sent.filter { properties($0)["$unset"] != nil }.count, 2, "only when this Mac speaks for the account's person")
   }
 
   func testSigningOutStartsANewAnonymousIdSoTheNextPersonIsntTheLastAccount() async throws {
@@ -167,7 +172,6 @@ final class AnalyticsClientTests: XCTestCase {
     let client = makeClient()
     client.capture(.setupPageShown("look"))
     account = "user_1"
-    person = ("ada@example.com", "Ada")
     client.capture(.pageClosed)
     on = false
     client.switchChanged()
@@ -395,7 +399,6 @@ final class AnalyticsClientTests: XCTestCase {
   func testALaunchTellsTheLaunchTheDayAndABuildChange() async {
     var client = makeClient()
     client.who = { var w = AnalyticsWho(); w.workspaces = 4; w.pages = 31; w.searchEngine = "google"; return w }
-    person = ("ada@example.com", "Ada")  // a profile still on the Mac, signed out: not this Mac's anonymous person
     client.launched()
     await client.flush()
     XCTAssertEqual(names(sent), ["app_launched", "active_day"])
@@ -406,7 +409,7 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertEqual(who?["search_engine"] as? String, "google")
     XCTAssertEqual(who?["app_version"] as? String, "0.1.2")
     XCTAssertEqual(who?["mac_model"] as? String, "Mac16,1")
-    XCTAssertNil(who?["email"], "signed out: no email")
+    XCTAssertNil(properties(sent[1])["$unset"], "signed out: this Mac's anonymous person never had an email or name to clear")
 
     // The same day again: the launch only. Another build: says so.
     defaults.set("33", forKey: AnalyticsClient.Keys.lastBuild)

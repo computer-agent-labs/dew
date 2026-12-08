@@ -40,7 +40,9 @@ copy, to try events out.
 
 ## As whom
 
-- Signed in: your Dew account's id, with the account's email and name, so the team knows whose usage it is.
+- Signed in: your Dew account's id, and nothing else about the account: never its email or name. Dew clears any email
+  or name an earlier version left on the account's person in PostHog (`$unset`, sent with the join and each day's
+  snapshot), so later events don't carry them either.
 - Signed out: a random id made on this Mac. At sign-in its events join your account (PostHog's `$identify`). After a
   sign-out the Mac gets a new one, so the next person isn't taken for you.
 - Either way, kept on the person with the day's snapshot: the Dew version and build, the macOS version and the Mac's
