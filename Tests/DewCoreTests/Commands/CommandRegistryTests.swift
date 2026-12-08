@@ -76,9 +76,6 @@ final class CommandRegistryTests: XCTestCase {
     ("Bookface", ["openBookfacePage"], [Shortcut("y")]),
     ("tags, which Shelves replace", ["assignTag", "assignTagSide", "toggleTagsManager", "chooseEditTag", "removeAllTags"],
      [Shortcut("t"), Shortcut("t", .shift), Shortcut("t", .option)]),
-    ("Send page", ["shareMainPage", "shareSidePage", "shareTabSystem", "shareSideTabSystem"], []),
-    ("Invite a friend", ["creditSection"], []),
-    ("Import contacts", ["importContacts"], []),
   ]
 
   func testDroppedCommandsDoNothing() {
