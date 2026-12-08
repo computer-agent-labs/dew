@@ -314,8 +314,9 @@ final class AppState {
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
     layout.sidebarPlacement = preferences.sidebarPlacement
-    // Dew's own text at the chosen size before anything is drawn (the same size again is nothing).
+    // Dew's own text and sidebar row spacing at the chosen size before anything is drawn (the same size again is nothing).
     DewType.apply(TextSize.launchOverride ?? preferences.textSize)
+    DewSidebarSpacing.apply(preferences.sidebarSpacing)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
     let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)
     // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).

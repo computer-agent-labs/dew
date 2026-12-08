@@ -182,6 +182,12 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(try DewSettings.set("sidebar-position", to: "Right", env: env), "right")
     XCTAssertEqual(context.sidebarPlacement, .right)
     XCTAssertThrowsError(try DewSettings.set("sidebar-position", to: "middle", env: env))
+    XCTAssertEqual(try DewSettings.set("sidebar-spacing", to: "Spacious", env: env), "spacious")
+    XCTAssertEqual(context.sidebarSpacing, .spacious)
+    XCTAssertEqual(try DewSettings.set("sidebar-spacing", to: "default", env: env), "default")
+    XCTAssertEqual(context.sidebarSpacing, .default)
+    XCTAssertThrowsError(try DewSettings.set("sidebar-spacing", to: "cozy", env: env))
+    XCTAssertFalse(DewSettings.syncs("sidebar-spacing"), "this Mac's own")
     // Text size by the slider's stop names; this Mac's own, as the sidebar's side.
     XCTAssertEqual(try DewSettings.set("text-size", to: "Larger", env: env), "larger")
     XCTAssertEqual(context.textSize, .larger)

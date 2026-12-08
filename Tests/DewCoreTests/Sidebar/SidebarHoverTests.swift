@@ -26,43 +26,57 @@ final class SidebarHoverTests: XCTestCase {
     tracker = SidebarHoverTracker()
   }
 
+  override func tearDown() async throws {
+    DewSidebarSpacing.apply(.default)
+    try await super.tearDown()
+  }
+
   // MARK: Geometry
 
   func testThePillIsCentredInTheRowAndASubPageStartsAfterItsIndicator() {
-    let row = CGRect(x: 0, y: 80, width: 250, height: Metrics.tabRowPitch)
-    XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: row, isSubTab: false), CGRect(x: 0, y: 82, width: 250, height: 36))
-    XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: row, isSubTab: true), CGRect(x: 30, y: 82, width: 220, height: 36))
+    for spacing in SidebarSpacing.allCases {
+      DewSidebarSpacing.apply(spacing)
+      let row = CGRect(x: 0, y: 80, width: 250, height: spacing.rowPitch)
+      XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: row, isSubTab: false),
+                     CGRect(x: 0, y: 80 + spacing.pillInset, width: 250, height: spacing.pillHeight), "\(spacing)")
+      XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: row, isSubTab: true),
+                     CGRect(x: 30, y: 80 + spacing.pillInset, width: 220, height: spacing.pillHeight), "\(spacing)")
+    }
   }
 
   func testZones() {
-    let row = CGRect(x: 0, y: 80, width: 300, height: Metrics.tabRowPitch)
-    func zone(_ x: CGFloat, _ y: CGFloat, sub: Bool = false) -> SidebarRowHover {
-      SidebarHoverGeometry.zone(at: CGPoint(x: x, y: y), inRow: row, isSubTab: sub)
+    for spacing in SidebarSpacing.allCases {
+      DewSidebarSpacing.apply(spacing)
+      let row = CGRect(x: 0, y: 80, width: 300, height: spacing.rowPitch)
+      let midY = row.midY
+      func zone(_ x: CGFloat, _ y: CGFloat, sub: Bool = false) -> SidebarRowHover {
+        SidebarHoverGeometry.zone(at: CGPoint(x: x, y: y), inRow: row, isSubTab: sub)
+      }
+      // The 2 pt gaps between pills aren't any row's.
+      XCTAssertEqual(zone(150, row.minY + 1), .none, "\(spacing)")
+      XCTAssertEqual(zone(150, row.maxY - 1), .none, "\(spacing)")
+      XCTAssertEqual(zone(150, row.minY + spacing.pillInset), .row, "\(spacing)")
+      // Left third of the pill: the grip.
+      XCTAssertEqual(zone(10, midY), .grip, "\(spacing)")
+      XCTAssertEqual(zone(99, midY), .grip, "\(spacing)")
+      XCTAssertEqual(zone(100, midY), .row, "\(spacing)")
+      XCTAssertEqual(zone(299, midY), .row, "\(spacing)")
+      // A sub-page: its indicator isn't its pill, and the third is the pill's (270 pt from x 30).
+      XCTAssertEqual(zone(20, midY, sub: true), .none, "\(spacing)")
+      XCTAssertEqual(zone(31, midY, sub: true), .grip, "\(spacing)")
+      XCTAssertEqual(zone(119, midY, sub: true), .grip, "\(spacing)")
+      XCTAssertEqual(zone(120, midY, sub: true), .row, "\(spacing)")
+      // A pair's row: its right half is the side page's; the grip is the left third of the main page's half.
+      func paired(_ x: CGFloat) -> SidebarRowHover {
+        SidebarHoverGeometry.zone(at: CGPoint(x: x, y: midY), inRow: row, isSubTab: false, paired: true)
+      }
+      XCTAssertEqual(paired(10), .grip, "\(spacing)")
+      XCTAssertEqual(paired(49), .grip, "\(spacing)")
+      XCTAssertEqual(paired(50), .row, "\(spacing)")
+      XCTAssertEqual(paired(149), .row, "\(spacing)")
+      XCTAssertEqual(paired(150), .pairSide, "\(spacing)")
+      XCTAssertEqual(paired(299), .pairSide, "\(spacing)")
     }
-    // The 2 pt gaps between pills aren't any row's.
-    XCTAssertEqual(zone(150, 81), .none)
-    XCTAssertEqual(zone(150, 119), .none)
-    XCTAssertEqual(zone(150, 82), .row)
-    // Left third of the pill: the grip.
-    XCTAssertEqual(zone(10, 100), .grip)
-    XCTAssertEqual(zone(99, 100), .grip)
-    XCTAssertEqual(zone(100, 100), .row)
-    XCTAssertEqual(zone(299, 100), .row)
-    // A sub-page: its indicator isn't its pill, and the third is the pill's (270 pt from x 30).
-    XCTAssertEqual(zone(20, 100, sub: true), .none)
-    XCTAssertEqual(zone(31, 100, sub: true), .grip)
-    XCTAssertEqual(zone(119, 100, sub: true), .grip)
-    XCTAssertEqual(zone(120, 100, sub: true), .row)
-    // A pair's row: its right half is the side page's; the grip is the left third of the main page's half.
-    func paired(_ x: CGFloat) -> SidebarRowHover {
-      SidebarHoverGeometry.zone(at: CGPoint(x: x, y: 100), inRow: row, isSubTab: false, paired: true)
-    }
-    XCTAssertEqual(paired(10), .grip)
-    XCTAssertEqual(paired(49), .grip)
-    XCTAssertEqual(paired(50), .row)
-    XCTAssertEqual(paired(149), .row)
-    XCTAssertEqual(paired(150), .pairSide)
-    XCTAssertEqual(paired(299), .pairSide)
     // Scaled Text Size (taller pill + wider sub-page indent): no bottom/top dead band and indent matches.
     let tallRow = CGRect(x: 0, y: 100, width: 300, height: 48)
     XCTAssertEqual(SidebarHoverGeometry.pillRect(inRow: tallRow, isSubTab: false, pillHeight: 44, subPageIndent: 36),

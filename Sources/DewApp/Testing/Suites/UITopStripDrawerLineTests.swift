@@ -577,7 +577,7 @@ extension UISuites {
         ctx.expectEqual(hovered.symbol, "arrowtriangle.right.fill", "\(edge): the chevron is the column's caret glyph")
         ctx.expect(abs(hovered.frame.midX - rest.midX) < 0.6 && abs(hovered.frame.midY - pRow.midY) < 0.6,
                    "\(edge): it stands where the favicon stood", "chevron \(hovered.frame), the favicon was at \(rest)")
-        ctx.expect(abs(hovered.frame.width - RowSize.iconSlot) < 0.6 && abs(hovered.frame.height - (RowSize.pill - 2 * Metrics.tabPadding)) < 0.6,
+        ctx.expect(abs(hovered.frame.width - RowSize.iconSlot) < 0.6 && abs(hovered.frame.height - (RowSize.pill - 2 * RowSize.pillPadding)) < 0.6,
                    "\(edge): in the column's icon slot box", "\(hovered.frame.size)")
         ctx.expect(hovered.open, "\(edge): turned down while p's subpage shows")
         ctx.expect(qView.chevronForTesting == nil && qView.faviconFrameForTesting != nil, "\(edge): q keeps its favicon")

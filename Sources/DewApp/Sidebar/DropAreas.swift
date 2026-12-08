@@ -309,7 +309,7 @@ final class FolderDropArea: NSView {
   private let app: AppState
   private(set) var folder: PageFolder
   private var card: SidebarRow.CardEdges
-  private let slice = CardSlice()
+  private let slice = CardSlice(outerMargins: true)
   private let outline = DropOutline()
   private let text = Label(labelWithString: "Drop pages here")
   private var observation: StateObservation?
@@ -399,7 +399,7 @@ final class FolderDropArea: NSView {
     let top = card.paddingTop
     let row = CGRect(x: FolderMetrics.indent, y: top, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                      height: max(0, bounds.height - top - card.paddingBottom))
-    let area = row.insetBy(dx: 0, dy: 2)
+    let area = row.insetBy(dx: 0, dy: RowSize.pillInset)
     outline.update(area, in: bounds, color: shown.accent, lit: lit, appearance: appearance)
     let ink = shown.accent.highlighted(.mild)
     if ink != shownInk {

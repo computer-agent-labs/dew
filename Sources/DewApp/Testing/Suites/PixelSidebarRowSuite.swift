@@ -243,18 +243,18 @@ enum PixelSidebarRow {
     // be moved (a virtual test Mac), they're skipped.
     await spacingHoverShots(rig, "rest", name: true)
     await setScheme(rig, .light)
-    // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
+    // Window coordinates (y up). Rows are `RowSize.pitch` with `RowSize.pill` inset by `RowSize.pillInset`.
     let title = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
     var pinnedPills: [NSRect] = []
     for page in pinned {
-      pinnedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: 2))
+      pinnedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: RowSize.pillInset))
     }
     let firstPinned = try ctx.unwrap(pinnedPills.max { $0.maxY < $1.maxY }, "the first locked row")
     ctx.log("spacing: title \(title) first locked \(firstPinned) applets \(String(describing: frame(rig, "applets")))")
-    ctx.expect(abs(title.minY - firstPinned.maxY - 10) < 1,
-               "10 pt from the title's pill to the first locked page's", "\(title.minY - firstPinned.maxY)")
+    ctx.expect(abs(title.minY - firstPinned.maxY - Sidebar.titleToFirstPage) < 1,
+               "titleToFirstPage from the title's pill to the first locked page's", "\(title.minY - firstPinned.maxY)")
     if let favorites = frame(rig, "applets") {
-      ctx.expect(abs(favorites.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
+      ctx.expect(abs(favorites.minY - title.maxY - Sidebar.favoritesToTitle) < 1, "favoritesToTitle from the applets to the title's pill",
                  "\(favorites.minY - title.maxY)")
     }
     if let name = frame(rig, "workspaceRow.titleText") {
@@ -278,12 +278,12 @@ enum PixelSidebarRow {
     let titleNow = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
     var pills: [NSRect] = []
     for page in rig.pages {
-      if let r = await ctx.rowFrame(rig.d, page.id.uuidString) { pills.append(r.insetBy(dx: 0, dy: 2)) }
+      if let r = await ctx.rowFrame(rig.d, page.id.uuidString) { pills.append(r.insetBy(dx: 0, dy: RowSize.pillInset)) }
     }
     let firstPage = try ctx.unwrap(pills.max { $0.maxY < $1.maxY }, "the first page's row")
-    let toFirst: CGFloat = 10 + 22 + 8 + 40   // `titleToActions`, the hairline's row, `actionsToFirstPage`, New Page's row
+    let toFirst: CGFloat = Sidebar.titleToActions + TabListRowMetrics.actionsHeight + Sidebar.actionsToFirstPage + RowSize.pitch
     ctx.log("spacing divider: title \(titleNow) first page \(firstPage)")
-    ctx.expect(abs(titleNow.minY - firstPage.maxY - toFirst) < 1, "the hairline's row and New Page between the title and the first page (80 pt)",
+    ctx.expect(abs(titleNow.minY - firstPage.maxY - toFirst) < 1, "the hairline's row and New Page between the title and the first page",
                "\(titleNow.minY - firstPage.maxY)")
   }
 

@@ -44,11 +44,11 @@ extension UISuites {
       }
       let label = try ctx.unwrap(container.main.label, "the stuck button")
       // The hairline's row is the list's first (no pinned pages): its top-of-list height.
-      ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + Metrics.tabRowPitch, "the hairline's row and a page row")
+      ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + RowSize.pitch, "the hairline's row and a page row")
       ctx.expect(container.sticky == nil, "not on the bottom edge too")
       let stuck = container.convert(NSRect(x: 0, y: label.top, width: container.bounds.width, height: label.height), to: nil)
       // On the button: the unit's lower row.
-      let point = NSPoint(x: stuck.minX + 70, y: stuck.minY + Metrics.tabRowPitch / 2)
+      let point = NSPoint(x: stuck.minX + 70, y: stuck.minY + RowSize.pitch / 2)
       let hit = w.contentView.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) }
       ctx.expect(hit.map { $0.isDescendant(of: container) && !$0.isDescendant(of: container.scroll) } ?? false,
                  "a click there reaches the stuck button, not a page under it", "\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
@@ -174,7 +174,7 @@ extension UISuites {
       let sticky = try ctx.unwrap(container.sticky, "pin")
       let copy = container.convert(NSRect(x: 0, y: sticky.top, width: container.bounds.width, height: sticky.height), to: nil)
       // (On the button: the copy's lower row, under the hairline's.)
-      await E2EInput.click(at: NSPoint(x: copy.minX + 70, y: copy.minY + Metrics.tabRowPitch / 2), in: w)
+      await E2EInput.click(at: NSPoint(x: copy.minX + 70, y: copy.minY + RowSize.pitch / 2), in: w)
       try await ctx.waitUntil("a New Page was opened", timeout: 3) { ctx.order(d, shared.ws).count == shared.order.count + 1 }
       let added = try ctx.unwrap(ctx.order(d, shared.ws).first { !shared.order.contains($0) }, "new page")
       ctx.expectEqual(ctx.order(d, shared.ws).firstIndex(of: added), 36, "right after the Locked section, before the unlocked pages")
@@ -227,7 +227,7 @@ extension UISuites {
 
       let line = try ctx.unwrap(list.rows.firstIndex { $0.debugID == "actions" }, "the line's row")
       scroll(to: table.rect(ofRow: line).maxY + 60)
-      let unit = WorkspaceActionsRow.rowHeight(atTop: false) + Metrics.tabRowPitch
+      let unit = WorkspaceActionsRow.rowHeight(atTop: false) + RowSize.pitch
       try await ctx.waitUntil("past the line: the line and New Page under the title", timeout: 3) {
         abs((container.main.label?.height ?? 0) - (title + unit)) < 0.5
       }

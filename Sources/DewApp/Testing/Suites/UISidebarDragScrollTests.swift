@@ -228,7 +228,7 @@ extension UISuites {
 
       // 5b. Scrolled to the appended empty Side header in Main's scroll document: hovering the "Side" label routes to
       //     Main's end (never drops into Side), and releasing keeps the page in Main.
-      let fromMiddle = try ctx.unwrap(mainOrder(long.ws).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }, "a page in view")
+      let fromMiddle = try ctx.unwrap(mainOrder(long.ws).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }, "a page in view")
       g = try await pickUp(fromMiddle)
       scrollMainToEnd()
       let sideHeaderRect = try ctx.unwrap(appendedSideRow("header.side"), "appended Side header")
@@ -306,8 +306,9 @@ extension UISuites {
       let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
       let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
       let stuckHeight = try ctx.unwrap(container.main.label?.height, "the stuck rows' height")
-      // Main's title stays too.
-      ctx.expectEqual(stuckHeight, TabListDividerView.height(atTop: true) + WorkspaceActionsRow.rowHeight(atTop: false) + Metrics.tabRowPitch,
+      // Main's title stays too (the hairline sits directly under it, centred between the label and New Main Page).
+      ctx.expectEqual(stuckHeight, TabListDividerView.height(atTop: true)
+                        + TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true) + RowSize.pitch,
                       "Main's title, the hairline's row under it and the button")
       ctx.expect(firstFrame.maxY <= mainView.maxY - stuckHeight + 1, "the first page in view starts under the stuck hairline and button")
       ctx.capture(w, "stuck-label-main")
@@ -332,7 +333,7 @@ extension UISuites {
       await g.hover(0.08)
       ctx.expect(container.main.label?.section == .main, "the button is stuck while dragging")
       @MainActor func firstWhollyUnder() -> String? {
-        order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }
+        order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }
       }
       let under = try ctx.unwrap(firstWhollyUnder(), "the first page wholly under it")
       /// The slot is the gap right above `id`: above it, or below the page before it (the same gap, named from the page
@@ -412,14 +413,14 @@ extension UISuites {
       try await ctx.waitUntil("both parts scrolled", timeout: 2) { offsets().main > 100 && offsets().side > 40 }
       await ctx.sleep(0.3)
 
-      let dragged = try ctx.unwrap(order(long.ws, .main).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }, "a page in view")
+      let dragged = try ctx.unwrap(order(long.ws, .main).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }, "a page in view")
       let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: dragged), "its row")
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
       await g.hover(0.3)
       // The Side section's label is its New Side Page button (stuck on its top edge: it's scrolled).
-      let sideLabel = inView(container.side).maxY - Metrics.tabRowPitch / 2
+      let sideLabel = inView(container.side).maxY - RowSize.pitch / 2
 
       // Main's last page in view, just above the Side section's label: no zone.
       _ = await hold(g, at: inView(container.main).midY, for: 0.15)
@@ -666,7 +667,7 @@ extension UISuites {
       await ctx.sleep(0.25)
       captureWithOverlays("04-scrolled-rest")
 
-      let visibleLong = research.order.filter { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }
+      let visibleLong = research.order.filter { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }
       let midID = try ctx.unwrap(visibleLong[safe: 2] ?? visibleLong.first, "visible middle page")
       let botID = try ctx.unwrap(visibleLong.last, "visible bottom page")
       let botBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: botID), "bottom visible row at rest")
@@ -826,6 +827,40 @@ extension UISuites {
       ctx.log("Bug2 lower hairline: p1=\(p1LowerHair.minY) u1=\(u1LowerHair.minY)")
       ctx.expect(p1LowerHair.minY > u1LowerHair.minY, "p1 landed right above u1 at Top of Main")
       try await releaseCleanly(gP1Down, on: p1Start)
+
+      // 6f. Regression: dragging the only pinned page into Main in a split workspace keeps the Tidy/Clear row's
+      // pre-drag height throughout the drag (0 pt shift on untouched rows below), then resizes cleanly on drop.
+      let splitPin = try await ctx.workspace(d, "SplitPin", tree: [("Only pinned", []), ("Main A", []), ("Main B", []), ("Side A", [])])
+      if let tab = adapter.tab(splitPin.order[0]), !tab.pinned { app.actions.togglePin(tab, notify: false) }
+      if let tab = adapter.tab(splitPin.order[3]) { app.actions.toggleTabInSideView(tab) }
+      try await ctx.waitUntil("split pinned workspace ready", timeout: 2) {
+        adapter.tab(splitPin.order[0])?.pinned == true && adapter.tab(splitPin.order[3])?.displayInSideView == true
+      }
+      await ctx.sleep(0.25)
+      let sp = splitPin.order[0], sm1 = splitPin.order[1], sm2 = splitPin.order[2]
+      let sm2Rest = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: sm2), "sm2 at rest")
+      let sm1Rest = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: sm1), "sm1 at rest")
+      let (gSplitPin, _) = try await startHorizontalDrag(tabID: sp)
+      await gSplitPin.move(to: NSPoint(x: sm1Rest.midX, y: sm1Rest.maxY - 6), duration: 0.15)
+      try await ctx.waitUntil("only pinned page dragged into Main", timeout: 2) {
+        app.sidebar.tabDrag?.draggedPosition?.pinned == false
+      }
+      await gSplitPin.hover(0.15)
+      let sm2During = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: sm2), "sm2 during split unpin drag")
+      ctx.log("Split last-pinned drag sm2 delta: \(sm2During.minY - sm2Rest.minY) pt")
+      ctx.expect(abs(sm2During.minY - sm2Rest.minY) < 1, "untouched row below did not shift mid-drag",
+                 "\(sm2During.minY - sm2Rest.minY) pt")
+      await gSplitPin.release()
+      try await ctx.waitUntil("only pinned page unpinned after drop", timeout: 2) {
+        !app.sidebar.isDragging && adapter.tab(sp)?.pinned == false
+      }
+      await ctx.sleep(0.2)
+      let sm2After = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: sm2), "sm2 after drop")
+      let expectedDropDelta = TabListRowMetrics.actionsRowHeight(atTop: false)
+        - TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true)
+      ctx.log("Split last-pinned drop sm2 delta: \(sm2After.minY - sm2Rest.minY) pt (expected \(expectedDropDelta) pt)")
+      ctx.expect(abs((sm2After.minY - sm2Rest.minY) - expectedDropDelta) < 1, "actions row resized cleanly after drop",
+                 "\(sm2After.minY - sm2Rest.minY) pt")
     }
   }
 }

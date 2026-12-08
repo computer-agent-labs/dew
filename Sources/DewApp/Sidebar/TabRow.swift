@@ -868,7 +868,7 @@ final class TabRow: NSView {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
       if shown {
-        button.frame = CGRect(x: x, y: pillRect.minY + Metrics.tabPadding, width: w, height: pillRect.height - 2 * Metrics.tabPadding)
+        button.frame = CGRect(x: x, y: pillRect.minY + RowSize.pillPadding, width: w, height: pillRect.height - 2 * RowSize.pillPadding)
         x += w
       }
       button.isEnabled = shown
@@ -2054,8 +2054,8 @@ final class TabRow: NSView {
     let beforeDepth = depthMotion == nil ? nil : partsSnapshot((layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline })
     defer { if let beforeDepth, let depthMotion { slideParts(from: beforeDepth, motion: depthMotion, key: "dew.depth.position") } }
     let leading: CGFloat = subTab ? RowSize.iconSlot + Metrics.tabPadding : 0
-    // The pill: 2 pt inside the 40 pt row, 36 pt tall (taller at a bigger Text size, `RowSize`).
-    let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: RowSize.pill)
+    // The pill: centred inside the row with `RowSize.pillInset` above and below.
+    let pillRect = CGRect(x: leading, y: RowSize.pillInset, width: max(0, bounds.width - leading), height: RowSize.pill)
     // The fill grows with the shown page's loading ((x² + 0.3) / 1.3 of `displayedLoadProgress`), on an interactive
     // spring. (Its steps while the page loads move only the fill: `moveLoadFill`.)
     // Becoming or leaving the shown page: no spring of its own (the spring is keyed on the progress itself).
@@ -2141,7 +2141,7 @@ final class TabRow: NSView {
     gripPlace?.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
     let handWas = openHandRect
     switch face {
-    case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + Metrics.tabPadding, width: 15, height: slot.height - 2 * Metrics.tabPadding)
+    case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + RowSize.pillPadding, width: 15, height: slot.height - 2 * RowSize.pillPadding)
     case .favicon?, .emoji?, .rename?:
       openHandRect = CGRect(x: slot.midX - faviconSide / 2, y: slot.midY - faviconSide / 2, width: faviconSide, height: faviconSide)
     default: openHandRect = nil
@@ -2380,7 +2380,7 @@ final class TabRow: NSView {
       pairHalf = half
     }
     half.isHidden = false
-    let inset = Metrics.tabPadding - (subTab ? 0.5 : 0)
+    let inset = RowSize.pillPadding - (subTab ? 0.5 : 0)
     half.frame = CGRect(x: pillRect.midX, y: pillRect.minY + inset,
                         width: max(0, pillRect.maxX - Metrics.tabPadding - pillRect.midX), height: pillRect.height - 2 * inset)
     half.take(PairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide,
@@ -2697,8 +2697,8 @@ final class TabRow: NSView {
       backAfter = button
       return button
     }()
-    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding, width: RowSize.iconSlot,
-                          height: slot.height - 2 * Metrics.tabPadding)
+    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + RowSize.pillPadding, width: RowSize.iconSlot,
+                          height: slot.height - 2 * RowSize.pillPadding)
     button.isEnabled = shows
     if backAfterShown != shows {
       let animation = backAfterShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
@@ -2712,7 +2712,7 @@ final class TabRow: NSView {
   /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the pinned
   /// page, the grip's dots or a report's emoji. The rename's icon (`layoutRenameIcon`) wins over all of them.
   private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) -> SlotFace {
-    let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
+    let box = CGRect(x: slot.minX, y: slot.minY + RowSize.pillPadding, width: slot.width, height: slot.height - 2 * RowSize.pillPadding)
     let shown = self.shown
     let selectMode = shown.selectMode
     // A hub chat's caret is its thread's: shown while it has pages on its card.

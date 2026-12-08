@@ -399,7 +399,7 @@ final class FolderRow: NSView {
     peek.follow()
     let shown = self.shown
     let appearance = effectiveAppearance
-    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill)
+    let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     Shapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
     // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
     let base = shown.accent
@@ -418,8 +418,8 @@ final class FolderRow: NSView {
     layoutHoldOutline(pill: pill, appearance: appearance)
     // The icon's column (a page's favicon's): 25 pt after 5 pt of padding, the inner box 5 pt in from the pill's top and
     // bottom. The icon there, the caret instead while hovered (not dragged, renaming or held on by a page).
-    let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: RowSize.iconSlot,
-                        height: pill.height - 2 * Metrics.tabPadding)
+    let column = CGRect(x: Metrics.tabPadding, y: pill.minY + RowSize.pillPadding, width: RowSize.iconSlot,
+                        height: pill.height - 2 * RowSize.pillPadding)
     // Its box (a page caret's 25 × 26 pt) takes the hover: primary 8 % behind it, the glyph from 85 % to full.
     caret.frame = column
     do {
@@ -845,9 +845,14 @@ final class CardSlice: NSView {
   /// tiles takes the pills' (the strip's favorites).
   var cornerRadius: CGFloat?
 
-  override init(frame: NSRect) {
+  /// Whether this slice belongs to a sidebar folder card row and applies `FolderMetrics.cardOuterTop` / `cardOuterBottom`
+  /// inside its row bounds. Standalone carved wells (strip favorites, search input, setup preview) keep `false`.
+  private let outerMargins: Bool
+
+  init(frame: NSRect = .zero, outerMargins: Bool = false) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("cardSlice.init", launchTally) }
+    self.outerMargins = outerMargins
     super.init(frame: frame)
     wantsLayer = true
     for l in [shape, carve, light, lightMask, box] as [CALayer] {
@@ -890,21 +895,24 @@ final class CardSlice: NSView {
     let dark = ColorMath.isDark(appearance)
     let r = cornerRadius ?? FolderMetrics.cardCornerRadius
     let lead = FolderMetrics.indent - FolderMetrics.cardInset + edges.shift
-    let rect = CGRect(x: lead, y: 0, width: max(0, bounds.width - lead), height: bounds.height)
+    let outerTop = outerMargins ? edges.outerTop : 0
+    let outerBottom = outerMargins ? edges.outerBottom : 0
+    let rect = CGRect(x: lead, y: outerTop, width: max(0, bounds.width - lead),
+                      height: max(0, bounds.height - outerTop - outerBottom))
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
     shape.frame = bounds
     shape.path = path
     shape.fillColor = colors.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
     carve.isHidden = !edges.tinted
     light.isHidden = !(edges.tinted && edges.bottom)
-    // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark) from a point before the pills to a point past
-    // them, rounded like the pills at the box's first row and its last, a point inside them there.
+    // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark), aligned cleanly to the inner pills with equal
+    // `FolderMetrics.cardInset` (4 pt) padding on all four sides inside the carved folder card.
     box.isHidden = !(edges.inDivider && edges.tinted)
     if !box.isHidden {
       let br = Metrics.tabRowCornerRadius
-      let topInset = (edges.dividerStart ? 1 : 0) + edges.paddingTop
-      let bottomInset = (edges.dividerEnd ? 1 : 0) + edges.paddingBottom
-      let boxRect = CGRect(x: FolderMetrics.indent - 1, y: topInset, width: max(0, bounds.width - (FolderMetrics.indent - 1) - (FolderMetrics.cardInset - 1)),
+      let topInset = (edges.dividerStart ? RowSize.pillInset : 0) + edges.paddingTop
+      let bottomInset = (edges.dividerEnd ? RowSize.pillInset : 0) + edges.paddingBottom
+      let boxRect = CGRect(x: FolderMetrics.indent, y: topInset, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                            height: max(0, bounds.height - topInset - bottomInset))
       box.frame = bounds
       box.path = Self.path(boxRect, top: edges.dividerStart ? br : 0, bottom: edges.dividerEnd ? br : 0)
@@ -917,7 +925,8 @@ final class CardSlice: NSView {
                              height: rect.height - (edges.top ? 0 : open) - (edges.bottom ? 0 : open))
     carve.frame = bounds
     let scale = window?.backingScaleFactor ?? 2
-    let key = CarveKey(size: bounds.size, top: edges.top, bottom: edges.bottom, dark: dark, scale: scale)
+    let key = CarveKey(size: bounds.size, top: edges.top, bottom: edges.bottom, outerTop: outerTop, outerBottom: outerBottom,
+                       dark: dark, scale: scale)
     if key != carveKey {
       carveKey = key
       carve.contents = Self.bakeCarve(size: bounds.size, scale: scale,
@@ -925,15 +934,15 @@ final class CardSlice: NSView {
                                       clip: path, ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
       carve.contentsScale = scale
     }
-    // The bottom light: a 0.75 pt line inside the edge, from clear at the middle to white at the bottom.
-    light.frame = bounds
+    // The bottom light: a 0.75 pt line inside the card's bottom edge, from clear at the card's middle to white at its bottom.
+    light.frame = rect
     light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.6).cgColor]
     light.startPoint = CGPoint(x: 0.5, y: 0.5)
     light.endPoint = CGPoint(x: 0.5, y: 1)
-    lightMask.frame = bounds
-    let inner = outlineRect.insetBy(dx: 0.375, dy: 0.375)
-    lightMask.path = Self.path(CGRect(x: inner.minX, y: rect.minY + (edges.top ? 0.375 : open), width: inner.width,
-                                      height: rect.maxY - 0.375 - (rect.minY + (edges.top ? 0.375 : open))),
+    lightMask.frame = light.bounds
+    let maskTop: CGFloat = edges.top ? 0.375 : open
+    lightMask.path = Self.path(CGRect(x: 0.375, y: maskTop, width: max(0, rect.width - 0.75),
+                                      height: max(0, rect.height - 0.375 - maskTop)),
                                top: edges.top ? r - 0.375 : 0, bottom: r - 0.375)
   }
 
@@ -941,6 +950,8 @@ final class CardSlice: NSView {
     var size: CGSize
     var top: Bool
     var bottom: Bool
+    var outerTop: CGFloat
+    var outerBottom: CGFloat
     var dark: Bool
     var scale: CGFloat
   }
@@ -1021,7 +1032,7 @@ final class CardSlice: NSView {
 @MainActor
 final class CardedFolderRow: NSView {
   let row: FolderRow
-  private let slice = CardSlice()
+  private let slice = CardSlice(outerMargins: true)
   private let app: AppState
   private var edges: SidebarRow.CardEdges
 
@@ -1074,7 +1085,7 @@ final class CardedFolderRow: NSView {
 @MainActor
 final class CardedTabRow: NSView {
   let row: TabRow
-  private let slice = CardSlice()
+  private let slice = CardSlice(outerMargins: true)
   private let app: AppState
   private var edges: SidebarRow.CardEdges
 

@@ -226,6 +226,8 @@ public final class Preferences {
   public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
   /// Where the sidebar sits (`SidebarPlacement`): app-wide, this Mac's only (live sync doesn't carry it).
   public var sidebarPlacement: SidebarPlacement { didSet { defaults.set(sidebarPlacement.rawValue, forKey: Keys.sidebarPlacement) } }
+  /// Vertical spacing of page rows in the sidebar (`SidebarSpacing`): app-wide, this Mac's only (live sync doesn't carry it).
+  public var sidebarSpacing: SidebarSpacing { didSet { defaults.set(sidebarSpacing.rawValue, forKey: Keys.sidebarSpacing) } }
   /// How big Dew's own text is (`TextSize`): app-wide, this Mac's only (live sync doesn't carry it).
   public var textSize: TextSize { didSet { defaults.set(textSize.rawValue, forKey: Keys.textSize) } }
   /// "Notifications — From webpages" (default: show all).
@@ -400,6 +402,7 @@ public final class Preferences {
     enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
+    sidebarSpacing = defaults.string(forKey: Keys.sidebarSpacing).flatMap(SidebarSpacing.init(rawValue:)) ?? .default
     textSize = defaults.string(forKey: Keys.textSize).flatMap(TextSize.init(rawValue:)) ?? .default
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
@@ -564,6 +567,7 @@ public final class Preferences {
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
     public static let sidebarPlacement = "sidebarPlacement"
+    public static let sidebarSpacing = "sidebarSpacing"
     public static let textSize = "textSize"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"

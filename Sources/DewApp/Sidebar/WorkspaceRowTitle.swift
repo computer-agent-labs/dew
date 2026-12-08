@@ -387,15 +387,15 @@ final class WorkspaceRowTitle: NSView {
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
-    // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
-    more.frame = moreFrame.insetBy(dx: 0, dy: Metrics.tabPadding)
+    // `.padding(.vertical, RowSize.pillPadding)` round the button: its chip and its clicks inside that.
+    more.frame = moreFrame.insetBy(dx: 0, dy: RowSize.pillPadding)
     lastMoreFrame = more.frame
     more.editing = editing != nil
-    // Lit in the accent while the tour's card names it: a 22 % fill with a 1 pt accent line, 5 pt in from the title's
-    // top and bottom.
+    // Lit in the accent while the tour's card names it: a 22 % fill with a 1 pt accent line, `RowSize.pillPadding` in from
+    // the title's top and bottom.
     tourLit.isHidden = !shown.tourPointsAtSettings
     if shown.tourPointsAtSettings {
-      let lit = moreFrame.insetBy(dx: 0, dy: 5)
+      let lit = moreFrame.insetBy(dx: 0, dy: RowSize.pillPadding)
       tourLit.frame = bounds
       tourLit.path = Shapes.continuousAsSwiftUI(lit.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabActionCornerRadius - 0.5)
       tourLit.fillColor = shown.accent.opacity(0.22).cgColor(in: appearance)
@@ -471,9 +471,9 @@ final class WorkspaceRowTitle: NSView {
     let nameMiddleY = Self.middleLine(of: name)
     // The hat's ink on the name's middle line too (design rule S6).
     if let hatPlace { hat.frame = onWindowPixels(hatPlace.rect.offsetBy(dx: 0, dy: nameMiddleY - hatPlace.inkMid)) }
-    // The name's own frame (`.frame(height: Metrics.tabPillHeight)` on the `Text`): its words' width, the pill's height.
-    nameMark.frame = CGRect(x: x, y: (bounds.height - RowSize.pill) / 2, width: min(room, ceil(words.size().width)),
-                            height: RowSize.pill)
+    // The name's own frame: its words' width, the title's height.
+    nameMark.frame = CGRect(x: x, y: (bounds.height - RowSize.title) / 2, width: min(room, ceil(words.size().width)),
+                            height: RowSize.title)
     // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
     let box = RowSize.workspaceTitleIcon
     if let workspaceIcon = shown.icon {
@@ -527,8 +527,8 @@ final class WorkspaceRowTitle: NSView {
     LayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
     LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron
-    // The icon's slot: the favicon column, the pill's height, centred on the title.
-    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - RowSize.pill) / 2, width: column.width, height: RowSize.pill)
+    // The icon's slot: the favicon column, the title's height, centred on the title.
+    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - RowSize.title) / 2, width: column.width, height: RowSize.title)
     // The bubble: a 30 pt circle centred on the glyph's ink: across on the glyph, down on the name's middle line.
     bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: nameMiddleY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
     let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging

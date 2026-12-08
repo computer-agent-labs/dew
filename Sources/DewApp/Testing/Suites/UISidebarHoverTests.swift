@@ -987,8 +987,8 @@ extension UISuites {
       let stuckLabel = try ctx.unwrap(container.main.label, "stuck label")
       let baseStuckHeight = stuckLabel.height
       let stuckRect = container.convert(NSRect(x: 0, y: stuckLabel.top, width: container.bounds.width, height: stuckLabel.height), to: nil)
-      // Hairline sits directly above the 40 pt New Page button at the bottom of the stuck unit.
-      let stuckHairlinePoint = NSPoint(x: stuckRect.minX + 44, y: stuckRect.minY + Metrics.tabRowPitch + WorkspaceActionsRow.height / 2)
+      // Hairline sits directly above the `RowSize.pitch` New Page button at the bottom of the stuck unit.
+      let stuckHairlinePoint = NSPoint(x: stuckRect.minX + 44, y: stuckRect.minY + RowSize.pitch + WorkspaceActionsRow.height / 2)
       await E2EInput.hover(to: stuckHairlinePoint, in: w)
       try await ctx.waitUntil("hovering the stuck hairline reveals Drop here to lock", timeout: 2) {
         app.sidebar.hoveringPinDropArea && (container.main.label?.height ?? 0) > baseStuckHeight + 30

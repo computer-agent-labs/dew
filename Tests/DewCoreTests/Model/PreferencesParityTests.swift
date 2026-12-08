@@ -73,6 +73,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.highRefreshRate, .pluggedIn, "High refresh rate: When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")
+    XCTAssertEqual(prefs.sidebarSpacing, .default, "compact, evenly gridded sidebar spacing by default")
     XCTAssertEqual(prefs.textSize, .default, "text at today's sizes")
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
@@ -372,14 +373,17 @@ final class PreferencesParityTests: XCTestCase {
     prefs.notificationSetting = .currentWorkspace
     prefs.preferredLanguage = "French"
     prefs.sidebarPlacement = .right
+    prefs.sidebarSpacing = .spacious
     prefs.textSize = .larger
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarSpacing), "spacious")
     let reloaded = Preferences(defaults: defaults)
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
     XCTAssertEqual(reloaded.sidebarPlacement, .right)
+    XCTAssertEqual(reloaded.sidebarSpacing, .spacious)
     XCTAssertEqual(reloaded.textSize, .larger)
   }
 

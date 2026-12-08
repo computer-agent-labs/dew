@@ -754,6 +754,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// When Side started empty on a full Main list during a drag, keep Side's drop area appended to Main's scroll
   /// document (`sideStart == rows.count`) so it never covers Main's bottom rows on pickup (0 pt shift).
   private var sideInMainScroll = false
+  /// Frozen `.actions` position context during a drag so dragging the last pinned page into Main never shrinks the
+  /// Tidy/Clear row mid-drag (0 pt shift on untouched rows below); cleared on drop or cancel.
+  private var frozenActionsLayout: (atTop: Bool, followsHeader: Bool)?
 
   private func splitIndex(for newRows: [SidebarRow]) -> Int {
     if sideInMainScroll { return newRows.count }
@@ -861,6 +864,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     trackHoverInputs()
     rowFeed?.linkView = { [weak self] in self?.container }
     DewType.observe(self) { [weak self] in self?.textSizeChanged() }
+    DewSidebarSpacing.observe(self) { [weak self] in self?.textSizeChanged() }
   }
 
   // MARK: Text size
@@ -1181,9 +1185,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if dragging { dragFrames.didPass(on: container) } else if dragFrames.stop() { rebuildScheduled = false }
     let dragJustEnded = builtDuringDrag && !dragging
     let dragStarted = dragging && !builtDuringDrag
+    let previousFrozenActionsLayout = frozenActionsLayout
     if dragStarted {
       // Cancel any idle pin-drop hover immediately on pickup so it can never shift rows mid-grab.
       if pinDropReveal != .none { setPinDropReveal(.none, overPill: false) }
+      let baseRows = rows.filter { if case .pinDropArea = $0.kind { return false }; return true }
+      if let actionsIdx = baseRows.firstIndex(where: { Self.isActions($0) }) {
+        let followsHeader: Bool
+        if actionsIdx == 1, case .header(.main)? = baseRows.first?.kind { followsHeader = true } else { followsHeader = false }
+        frozenActionsLayout = (atTop: actionsIdx == 0, followsHeader: followsHeader)
+      } else {
+        frozenActionsLayout = nil
+      }
       if !base.hasSecondaryTabs, let container, let table {
         let mainH = Self.contentHeight(of: table)
         let sideNaturalH = TabListRowMetrics.dividerHeight(atTop: false)
@@ -1194,6 +1207,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     } else if !dragging {
       sideInMainScroll = false
+      frozenActionsLayout = nil
     }
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     let shownBefore = container?.main.shownScrollShift ?? 0
@@ -1202,7 +1216,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // Both drag start (in-place target swap, 0 pt shift) and drop apply immediately without row ghosts or slides.
     let update: RowUpdate = !animated ? (switchingSidebars ? .keep : .reload) : (dragStarted || dragJustEnded) ? .snap : .animated
     let stickyRowTops = container?.stickyRowTops
-    let pinDropOnly = apply(newRows, update: update, dragModeChanged: dragStarted || dragJustEnded)
+    let pinDropOnly = apply(newRows, update: update, dragModeChanged: dragStarted || dragJustEnded,
+                            previousFrozenActionsLayout: previousFrozenActionsLayout)
     let animate = update == .animated && app.preferences.enableAnimations
     if !animate { container?.endSlides() }
     placeSideSection(animated: animate, smoothPinDrop: pinDropOnly)
@@ -1305,7 +1320,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   @discardableResult
-  private func apply(_ newRows: [SidebarRow], update: RowUpdate, dragModeChanged: Bool = false) -> Bool {
+  private func apply(_ newRows: [SidebarRow], update: RowUpdate, dragModeChanged: Bool = false,
+                     previousFrozenActionsLayout: (atTop: Bool, followsHeader: Bool)? = nil) -> Bool {
     clearPinDropTransitionLayers()
     guard let table, let sideTable else { rows = newRows; return false }
     let old = rows, oldStart = sideStart
@@ -1379,11 +1395,20 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       plan(table, from: oldMain, to: newMain, animate: animate, smoothPinDrop: pinDropOnly),
       plan(sideTable, from: Array(old[oldStart...]), to: Array(newRows[newStart...]), animate: animate),
     ]
-    // When `.actions` flips between row 0 (no top padding) and below `.pinDropArea` (+actionsRoomBelow top padding), record
-    // its old bottom edge (with any in-flight slide) so the hairline itself slides smoothly with the rows below it
-    // instead of snapping by 6 pt on frame 0.
-    let wasFirst = Self.isActions(old.first), isFirst = Self.isActions(newRows.first)
-    let actionsHeightRow: Int? = wasFirst != isFirst ? newMain.firstIndex(where: { Self.isActions($0) }) : nil
+    // When `.actions` changes height context (row 0 under title, row 1 under "Main", or under pinned rows),
+    // re-configure its row and notify the table so its height and bar position update immediately (and when sliding for
+    // lock-drop reveal, record its old bottom edge so the hairline slides smoothly with the rows below).
+    enum ActionsLayoutKind: Equatable { case none, atTop, afterHeader, normal }
+    func actionsKind(in list: [SidebarRow], frozen: (atTop: Bool, followsHeader: Bool)?) -> ActionsLayoutKind {
+      guard let i = list.firstIndex(where: { Self.isActions($0) }) else { return .none }
+      if let frozen { return frozen.atTop ? .atTop : frozen.followsHeader ? .afterHeader : .normal }
+      if i == 0 { return .atTop }
+      if i == 1, case .header(.main) = list[0].kind { return .afterHeader }
+      return .normal
+    }
+    let oldKind = actionsKind(in: oldMain, frozen: previousFrozenActionsLayout)
+    let newKind = actionsKind(in: newMain, frozen: frozenActionsLayout)
+    let actionsHeightRow: Int? = oldKind != newKind ? newMain.firstIndex(where: { Self.isActions($0) }) : nil
     var actionsOldBottom: CGFloat?
     if actionsHeightRow != nil, let oldActionsIdx = oldMain.firstIndex(where: { Self.isActions($0) }),
        oldActionsIdx < table.numberOfRows {
@@ -1401,6 +1426,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
               actionsHeightRow: idx == 0 ? actionsHeightRow : nil,
               actionsOldBottom: idx == 0 ? actionsOldBottom : nil,
               smoothPinDrop: idx == 0 && pinDropOnly)
+    }
+    if let i = actionsHeightRow, i < table.numberOfRows, i < newMain.count {
+      let handledInLayout: Bool
+      if case .layout = changes[0] { handledInLayout = true } else { handledInLayout = false }
+      if !handledInLayout {
+        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView {
+          configure(cell, for: newMain[i], atTop: isActionsAtTop(i, in: table))
+        }
+        Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i)) }
+      }
     }
     // On drag start/end, `.createPage` keeps its RowID while morphing between "+ New Page" and the quiet drop strip:
     // reconfigure kept cells in both tables and update heights immediately (0 pt shift).
@@ -1474,7 +1509,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
       for i in plan.keptOthers {
         guard let cell = part.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView else { continue }
-        configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
+        configure(cell, for: partRows[i], atTop: rowAtTop(partRows[i], index: i, in: part))
       }
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0
@@ -1597,7 +1632,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       if let layer = rowView.layer {
         for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
       }
-      configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
+      configure(cell, for: partRows[i], atTop: rowAtTop(partRows[i], index: i, in: part))
       given += 1
     }
     SidebarCellCounters.switchRowsGivenInPlace += given
@@ -1647,16 +1682,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
       guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
-      configure(cell, for: row, atTop: isListTop(index, in: table))
-    }
-    // The hub's labels: one under a card's last row is taller (`followsCard`), which a card's end changing above it moves.
-    for (i, row) in rows.enumerated() {
-      guard case .hubHeader = row.kind, let (table, index) = place(ofRow: i) else { continue }
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0
-        ctx.allowsImplicitAnimation = false
-        table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
-      }
+      configure(cell, for: row, atTop: rowAtTop(row, index: index, in: table))
     }
   }
 
@@ -1671,7 +1697,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let i = offset + index
         guard i < rows.count, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
               cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth(card: rows[i].card) == true else { return }
-        configure(cell, for: rows[i], atTop: isListTop(index, in: table))
+        configure(cell, for: rows[i], atTop: rowAtTop(rows[i], index: index, in: table))
       }
     }
   }
@@ -1823,7 +1849,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // from the data source when they are created.
       for i in changed {
         if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView {
-          configure(cell, for: newRows[i], atTop: isListTop(i, in: table))
+          configure(cell, for: newRows[i], atTop: rowAtTop(newRows[i], index: i, in: table))
         }
       }
       if heightsChanged {
@@ -1862,7 +1888,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         table.endUpdates()
         if let i = actionsHeightRow {
           if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView {
-            configure(cell, for: newRows[i], atTop: i == 0)
+            configure(cell, for: newRows[i], atTop: isActionsAtTop(i, in: table))
           }
           table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i))
         }
@@ -1889,6 +1915,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return index == 0 || (index == 1 && Self.isActions(rows.first))
   }
 
+  /// Effective `atTop` flag for `row` (uses `isActionsAtTop` for `.actions` so frozen drag layouts stay in sync).
+  private func rowAtTop(_ row: SidebarRow, index: Int, in table: NSTableView) -> Bool {
+    Self.isActions(row) ? isActionsAtTop(index, in: table) : isListTop(index, in: table)
+  }
+
+  /// `.actions` as row 0 directly under the workspace title (`Sidebar.titleToActions` sits above it).
+  private func isActionsAtTop(_ index: Int, in table: NSTableView) -> Bool {
+    guard table === self.table else { return false }
+    if let frozen = frozenActionsLayout { return frozen.atTop }
+    return index == 0
+  }
+
+  /// `.actions` at row 1 directly under Main's section label (no pinned pages): centres the hairline symmetrically between
+  /// the "Main" label and "New Main Page".
+  private func isActionsAfterHeader(_ index: Int, in table: NSTableView) -> Bool {
+    guard table === self.table else { return false }
+    if let frozen = frozenActionsLayout { return frozen.followsHeader }
+    guard index == 1, case .header(.main)? = rows.first?.kind else { return false }
+    return true
+  }
+
   /// The tour's sidebar step is on: the drop areas say what their parts are for, and are as tall as that takes.
   private var explainsSections: Bool {
     app.sidebar.tabDrag == nil && workspace?.liveState.showsSections == true && !HintLook.sidebarOneAtATime
@@ -1902,27 +1949,30 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   private func plainHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     switch row.kind {
-    case .header: return TabListRowMetrics.dividerHeight(atTop: isListTop(index, in: table))
-    case .actions: return TabListRowMetrics.actionsRowHeight(atTop: index == 0)
+    case .header:
+      return TabListRowMetrics.dividerHeight(atTop: isListTop(index, in: table))
+    case .actions:
+      return TabListRowMetrics.actionsRowHeight(atTop: isActionsAtTop(index, in: table),
+                                                followsHeader: isActionsAfterHeader(index, in: table))
     case .pinDropArea(let taken):
       if app.sidebar.tabDrag != nil {
         let hasCreate = !(base?.hidesCreatePage ?? app.preferences.buttonLayout.hides(.newPageRow))
-        return TabListRowMetrics.inPlacePinDropHeight(atTop: index == 0, hasCreatePage: hasCreate)
+        return TabListRowMetrics.inPlacePinDropHeight(atTop: isActionsAtTop(index, in: table),
+                                                      followsHeader: isActionsAfterHeader(index, in: table),
+                                                      hasCreatePage: hasCreate)
       }
       let height = TabListRowMetrics.pinDropAreaHeight(width: table.bounds.width, explains: explainsSections)
       return taken ? height - RowSize.pitch : height
     case .createPage(.main):
       if app.sidebar.tabDrag != nil, table === self.table, index > 0,
          case .pinDropArea? = self.row(index - 1, in: table)?.kind {
-        return TabListRowMetrics.mainDragStripHeight(atTop: index - 1 == 0)
+        return TabListRowMetrics.mainDragStripHeight(atTop: isActionsAtTop(index - 1, in: table))
       }
       return RowSize.pitch
     case .tab, .createPage, .folder, .folderDropArea: return RowSize.pitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .newChat, .liveWall: return RowSize.pitch
-    // Under a folder's card, the card's room more above it: its label as far under the card's edge
-    // as Chats' is under New chat's row.
-    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
+    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     case .emptyDropArea(let section):
       let natural = TabListRowMetrics.emptyDropAreaHeight(for: section, width: table.bounds.width,
                                                           quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
@@ -1964,14 +2014,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The rows (of `rows`) whose height follows the list's width: the empty and lock drop areas, found once per row
   /// change, so a width change looks at those alone.
   private var widthRows: [Int]?
-
-  /// Row `index` of `table` comes right under a folder's card (its last row, with the card's room under it), in the list's
-  /// order: the Side section's first row is under Main's last.
-  private func followsCard(_ index: Int, in table: NSTableView) -> Bool {
-    let i = (table === sideTable ? sideStart : 0) + index
-    guard i > 0, let above = rows[safe: i - 1]?.card else { return false }
-    return above.paddingBottom > 0
-  }
 
   // MARK: The Side section's place
 
@@ -3037,15 +3079,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let titleH: CGFloat = titleRow(in: table).map { table.rect(ofRow: $0).height } ?? 0
     guard yInLabel >= titleH else { return nil }
     let hasCreate = !(base?.hidesCreatePage ?? app.preferences.buttonLayout.hides(.newPageRow))
-    let atTop = titleH == 0 && (anchors(in: table).first?.row == 0)
+    let anchorRow = anchors(in: table).first?.row
+    let atTop = titleH == 0 && anchorRow.map { isActionsAtTop($0, in: table) } == true
+    let followsHeader = anchorRow.map { isActionsAfterHeader($0, in: table) } == true
     if label.pinDrag {
-      let pinH = TabListRowMetrics.inPlacePinDropHeight(atTop: atTop, hasCreatePage: hasCreate)
+      let pinH = TabListRowMetrics.inPlacePinDropHeight(atTop: atTop, followsHeader: followsHeader, hasCreatePage: hasCreate)
       guard yInLabel < titleH + pinH else { return nil }
       let fraction = Double(max(0, min(1, (yInLabel - titleH) / max(1, pinH))))
       return (SidebarRow(kind: .pinDropArea(taken: false)), fraction)
     }
     guard PinnedSection.isEnabled else { return nil }
-    let actionsH = TabListRowMetrics.actionsRowHeight(atTop: atTop)
+    let actionsH = TabListRowMetrics.actionsRowHeight(atTop: atTop, followsHeader: followsHeader)
     guard yInLabel < titleH + actionsH else { return nil }
     let fraction = Double(max(0, min(1, (yInLabel - titleH) / max(1, actionsH))))
     return (SidebarRow(kind: .actions), fraction)
@@ -3202,7 +3246,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                             revealed: Bool = false, pinDrag: Bool = false, dragging: Bool = false) -> RowContent {
     let anchor = anchors(in: table).first { $0.section == section }
     return makeAnchoredCopy(section, titleAtTop: title.map { isListTop($0, in: table) }, unit: unit, line: (anchor?.count ?? 1) > 1,
-                            lineAtTop: anchor?.row == 0 && !revealed, pinDrag: pinDrag, dragging: dragging)
+                            lineAtTop: anchor.map { isActionsAtTop($0.row, in: table) } == true && !revealed,
+                            lineFollowsHeader: anchor.map { isActionsAfterHeader($0.row, in: table) } == true && !revealed,
+                            pinDrag: pinDrag, dragging: dragging)
   }
 
   /// Sticks a copy of the part's anchored unit on the part's top edge while its own rows are
@@ -3244,8 +3290,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
           pinDropReveal == .stuckLabel && mainCanRevealPinDrop,
           let anchor, anchor.section == .main, anchor.count > 1 else { return (0, 0) }
     let dropH = TabListRowMetrics.pinDropAreaHeight(width: table.bounds.width, explains: false)
-    let topDelta: CGFloat = anchor.row == 0
-      ? TabListRowMetrics.actionsRowHeight(atTop: false) - TabListRowMetrics.actionsRowHeight(atTop: true) : 0
+    let topDelta: CGFloat
+    if isActionsAtTop(anchor.row, in: table) {
+      topDelta = TabListRowMetrics.actionsRowHeight(atTop: false) - TabListRowMetrics.actionsRowHeight(atTop: true)
+    } else if isActionsAfterHeader(anchor.row, in: table) {
+      topDelta = TabListRowMetrics.actionsRowHeight(atTop: false) - TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true)
+    } else {
+      topDelta = 0
+    }
     return (dropH, dropH + topDelta)
   }
 
@@ -3455,7 +3507,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCellView) ?? HostingCellView(identifier: id)
     if (tableView as? TabListNSTableView)?.flattensAccessibility == true { cell.setAccessibilityElement(false) }
-    configure(cell, for: r, atTop: isListTop(row, in: tableView))
+    configure(cell, for: r, atTop: rowAtTop(r, index: row, in: tableView))
     return cell
   }
 

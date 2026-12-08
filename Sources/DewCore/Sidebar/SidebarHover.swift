@@ -22,8 +22,9 @@ public enum SidebarHoverGeometry {
   /// A page on a folder's card is indented by `folderIndent` more, and ends `trailingInset` short of the row's edge.
   /// Pass the live Text-size-scaled `pillHeight` and `subPageIndent` when sampling drawn rows.
   public static func pillRect(inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0, trailingInset: CGFloat = 0,
-                              pillHeight: CGFloat = Metrics.tabPillHeight, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> CGRect {
-    let inset = max(0, (row.height - pillHeight) / 2)
+                              pillHeight: CGFloat? = nil, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> CGRect {
+    let pill = pillHeight ?? DewType.height(DewSidebarSpacing.current.pillHeight)
+    let inset = max(0, (row.height - pill) / 2)
     let indent = min((isSubTab ? subPageIndent : 0) + folderIndent, row.width)
     return CGRect(x: row.minX + indent, y: row.minY + inset, width: max(0, row.width - indent - trailingInset), height: row.height - 2 * inset)
   }
@@ -33,7 +34,7 @@ public enum SidebarHoverGeometry {
   /// of that half reaches its buttons.
   public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0,
                           trailingInset: CGFloat = 0, paired: Bool = false,
-                          pillHeight: CGFloat = Metrics.tabPillHeight, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> SidebarRowHover {
+                          pillHeight: CGFloat? = nil, subPageIndent: CGFloat = SidebarHoverGeometry.subPageIndent) -> SidebarRowHover {
     let pill = pillRect(inRow: row, isSubTab: isSubTab, folderIndent: folderIndent, trailingInset: trailingInset,
                         pillHeight: pillHeight, subPageIndent: subPageIndent)
     guard pill.contains(point) else { return .none }

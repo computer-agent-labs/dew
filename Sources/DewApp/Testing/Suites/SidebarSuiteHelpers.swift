@@ -23,7 +23,9 @@ enum PinDropAreaView {
 /// `WorkspaceActionsRow.rowHeight(atTop:)` (Rows/WorkspaceActionsRow.swift): the Tidy and Clear hairline's row.
 enum WorkspaceActionsRow {
   static let height = TabListRowMetrics.actionsHeight
-  static func rowHeight(atTop: Bool) -> CGFloat { TabListRowMetrics.actionsRowHeight(atTop: atTop) }
+  static func rowHeight(atTop: Bool, followsHeader: Bool = false) -> CGFloat {
+    TabListRowMetrics.actionsRowHeight(atTop: atTop, followsHeader: followsHeader)
+  }
 }
 
 

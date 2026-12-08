@@ -174,10 +174,11 @@ extension UISuites {
       // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
       // under Main, which would put a Main page under the pointer and the slot back, at each move.
-      let pitch = Metrics.tabRowPitch
-      // Main's rows while dragging: its label, the in-place Pin target (same height as the hairline), the New Page row,
-      // and the pages; the empty Side section is its label and its drop area.
-      let aboveMainsPages = TabListDividerView.height(atTop: true) + WorkspaceActionsRow.rowHeight(atTop: false) + pitch
+      let pitch = RowSize.pitch
+      // Main's rows while dragging: its label, the in-place Pin target (same height as the hairline after Main's
+      // header), the New Page row, and the pages; the empty Side section is its label and its drop area.
+      let aboveMainsPages = TabListDividerView.height(atTop: true)
+        + WorkspaceActionsRow.rowHeight(atTop: false, followsHeader: true) + pitch
       let fitting = Int(((container.bounds.height - aboveMainsPages - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })
       makeSidePages([threshold["t0"]])
@@ -222,12 +223,12 @@ extension UISuites {
         sideFitsItsPages() && order(long.ws, .side).count == 2
       }
       ctx.log("long, 2 side pages: Side at \(sideTopInWindow() ?? -1) pt (\(sideHeight()) pt tall), Main \(mainHeight()) pt in a \(container.main.frame.height) pt part")
-      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * Metrics.tabRowPitch, "its label, New Side Page and the two pages")
+      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * RowSize.pitch, "its label, New Side Page and the two pages")
       ctx.expectEqual(list.row(0, in: sideTable)?.debugID, "header.side", "its label first")
       ctx.expectEqual(list.row(1, in: sideTable)?.debugID, "create.side", "then New Side Page")
       // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
       // bar under the list, so the edge is higher than the workspace column's).
-      ctx.expect((sideTopInWindow() ?? 0) > mark + Metrics.tabRowPitch, "well under the mark")
+      ctx.expect((sideTopInWindow() ?? 0) > mark + RowSize.pitch, "well under the mark")
       ctx.expect(container.side.sticky == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
       ctx.expect(mainHeight() > container.main.frame.height, "Main runs past it")
       // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
@@ -272,7 +273,7 @@ extension UISuites {
       ctx.expect(dropArea() == nil, "no drop area in a Side section with pages")
       ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, lastSide, "the placeholder at the last side page")
       ctx.expect(sideFitsItsPages(), "on the bottom edge, as tall as its rows")
-      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 4 * Metrics.tabRowPitch, "its label, New Side Page, the two pages and the placeholder")
+      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 4 * RowSize.pitch, "its label, New Side Page, the two pages and the placeholder")
       await g.hover(0.3)  // the slides (0.1 s) settled
       ctx.capture(w, "side-long-drag")
       let beforeLong = d.e2eWorkspaces()
@@ -283,7 +284,7 @@ extension UISuites {
       ctx.expect(E2ETabInvariants.conservation(before: beforeLong, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the long Side section")
       try await ctx.waitUntil("the Side section back on the bottom edge, as tall as its three pages", timeout: 3) {
-        sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 4 * Metrics.tabRowPitch)) < 0.5
+        sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 4 * RowSize.pitch)) < 0.5
       }
 
       // No side pages under the long Main: to keep zero layout shift and avoid covering Main's bottom rows on pickup,
@@ -309,7 +310,7 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, toSide)?.area == .side }
       try await ctx.waitUntil("the Side section on the bottom edge, as tall as its page", timeout: 3) {
-        sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 2 * Metrics.tabRowPitch)) < 0.5
+        sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 2 * RowSize.pitch)) < 0.5
       }
     }
 

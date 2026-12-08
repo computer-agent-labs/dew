@@ -186,11 +186,11 @@ extension UISuites {
       @MainActor func order(_ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, t.ws).filter { ctx.tab(d, $0)?.area == area } }
       // The workspace column's last tile: All workspaces, under Quick's and Agents'.
       @MainActor func tile() -> NSRect? { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) }
-      /// A part's pinned row's pill (36 pt, 2 pt inside its 40 pt row), window coordinates.
+      /// A part's pinned row's pill (`RowSize.pill`, `RowSize.pillInset` inside its `RowSize.pitch` row), window coordinates.
       @MainActor func pill(_ part: TabListContainerView.Part) -> NSRect? {
         guard let sticky = part.sticky else { return nil }
         let row = NSRect(x: 0, y: part.frame.minY + sticky.top, width: container.bounds.width, height: sticky.height)
-        return container.convert(row, to: nil).insetBy(dx: 0, dy: (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
+        return container.convert(row, to: nil).insetBy(dx: 0, dy: RowSize.pillInset)
       }
 
       try await ctx.waitUntil("Main's New Page row pinned", timeout: 3) { container.sticky?.section == .main && tile() != nil }
@@ -364,19 +364,20 @@ extension UISuites {
       try await ctx.waitUntil("the title, the actions row and the applets are on screen", timeout: 3) {
         title() != nil && actions() != nil && favorites() != nil
       }
-      // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
+      // Window coordinates (y up). Rows are `RowSize.pitch` with the `RowSize.pill` pill inset by `RowSize.pillInset`.
       let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(favorites(), "applets"), row = try ctx.unwrap(actions(), "actions row")
-      let pill1 = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
-      let pill2 = try ctx.unwrap(await ctx.rowFrame(d, second), "second row").insetBy(dx: 0, dy: 2)
+      let pill1 = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: RowSize.pillInset)
+      let pill2 = try ctx.unwrap(await ctx.rowFrame(d, second), "second row").insetBy(dx: 0, dy: RowSize.pillInset)
       ctx.log("applets \(ap) title \(t) actions \(row) first \(pill1) second \(pill2)")
-      ctx.expect(abs(t.width - pill1.width) < 1 && abs(t.height - pill1.height) < 1 && abs(t.minX - pill1.minX) < 1,
-                 "the title's pill is a page's pill (36 pt high, as wide)", "title \(t.size) page \(pill1.size)")
+      ctx.expect(abs(t.width - pill1.width) < 1 && abs(t.height - RowSize.title) < 1 && abs(t.minX - pill1.minX) < 1,
+                 "the title's pill matches the page column width and RowSize.title height", "title \(t.size) page \(pill1.size) expectedH \(RowSize.title)")
       ctx.expect(ap.minY > t.maxY && t.minY > row.maxY && row.minY > pill1.maxY, "applets, then the title, the actions row, the first page")
-      ctx.expect(abs(ap.minY - t.maxY - 23) < 1, "23 pt from the applets to the title", "\(ap.minY - t.maxY)")
-      ctx.expect(abs(t.minY - row.maxY - 10) < 1 && abs(row.height - 22) < 1 && abs(row.minY - pill1.maxY - 8) < 1,
-                 "the 22 pt actions row 10 pt under the title, 8 pt above the first page",
+      ctx.expect(abs(ap.minY - t.maxY - Sidebar.favoritesToTitle) < 1, "favoritesToTitle from the applets to the title", "\(ap.minY - t.maxY)")
+      ctx.expect(abs(t.minY - row.maxY - Sidebar.titleToActions) < 1 && abs(row.height - TabListRowMetrics.actionsHeight) < 1
+                   && abs(row.minY - pill1.maxY - Sidebar.actionsToFirstPage) < 1,
+                 "the actions row sits symmetrically between the title and the first page",
                  "\(t.minY - row.maxY) / \(row.height) / \(row.minY - pill1.maxY)")
-      ctx.expect(abs(pill1.minY - pill2.maxY - 4) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
+      ctx.expect(abs(pill1.minY - pill2.maxY - RowSize.gap) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
       _ = ctx.capture(w, "workspace-title-applets")
 
       // A private workspace has no favorites: the title is at the top, centred on the first workspace tile like the
@@ -386,7 +387,7 @@ extension UISuites {
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
       try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { favorites() == nil && title() != nil }
       try await ctx.waitUntil("the title moved up", timeout: 3) { (title()?.maxY ?? 0) > t.maxY + 1 }
-      let tp = try ctx.unwrap(title(), "title"), pillP = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
+      let tp = try ctx.unwrap(title(), "title"), pillP = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: RowSize.pillInset)
       ctx.log("private: title \(tp) first \(pillP)")
       // Where the first tile is with the column at its top (its laid-out frame moves when the column is scrolled).
       let column = try ctx.unwrap((d as? E2EShellAdapter)?.e2eWorkspaceListViewport(), "workspace column")
@@ -394,7 +395,8 @@ extension UISuites {
       ctx.log("workspace column \(column), first tile \(String(describing: app.library.visibleWorkspaces.first { !$0.isSpecial }.flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }))")
       ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centred on the first workspace tile's place",
                  "title \(tp), tile centre \(tileMidY)")
-      ctx.expect(abs(tp.minY - pillP.maxY - (10 + 22 + 8)) < 1, "still 40 pt to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
+      let actionsGap = Sidebar.titleToActions + TabListRowMetrics.actionsHeight + Sidebar.actionsToFirstPage
+      ctx.expect(abs(tp.minY - pillP.maxY - actionsGap) < 1, "same gap to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
       _ = ctx.capture(w, "workspace-title-private")
     }
 

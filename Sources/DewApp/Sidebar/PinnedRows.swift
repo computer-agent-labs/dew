@@ -205,8 +205,9 @@ final class ActionsListRow: NSView {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("actionsRow.layout", launchTally) }
     super.layout()
-    let top = atTop ? 0 : TabListRowMetrics.actionsRoomBelow
-    actions.frame = CGRect(x: 0, y: top, width: bounds.width, height: TabListRowMetrics.actionsHeight)
+    let barHeight = TabListRowMetrics.actionsHeight
+    let top = atTop ? 0 : max(0, bounds.height - TabListRowMetrics.actionsRoomBelow - barHeight)
+    actions.frame = CGRect(x: 0, y: top, width: bounds.width, height: barHeight)
   }
 }
 

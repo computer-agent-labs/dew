@@ -629,6 +629,7 @@ final class WorkspaceColumnPreview: NSView {
       guard let self, let ws = self.workspace else { return Shown() }
       return Shown(self.app, ws)
     }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.stateChanged(shown) })
+    DewSidebarSpacing.observe(self) { [weak self] in self?.refresh() }
   }
 
   private func stateChanged(_ given: Shown) {
@@ -770,8 +771,9 @@ final class WorkspaceColumnPreview: NSView {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
       // as the list's; a folder's drop area clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
+      let actionsTop = index == 0 || (index == 1 && { if case .header(.main) = built[0].kind { return true } else { return false } }())
       if case .actions = row.kind {
-        view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
+        view = ActionsPreviewRow(info: shown.actions, atTop: actionsTop)
       } else if case .pinDropArea(taken: false) = row.kind {
         // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
         // it isn't among them at rest (it shows only on hover or during a drag).
@@ -839,15 +841,16 @@ final class WorkspaceColumnPreview: NSView {
   }
 
   /// `PreviewRow`'s heights: the list's (an empty drop area's, which wraps to the width: `emptyAreaHeight`).
-  static func height(_ row: SidebarRow, atTop: Bool) -> CGFloat {
+  static func height(_ row: SidebarRow, atTop: Bool, followsHeader: Bool = false) -> CGFloat {
     let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
     switch row.kind {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
-    case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
+    case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop, followsHeader: followsHeader)
     case .pinDropArea(taken: false): return TabListRowMetrics.pinDropAreaHeight(width: 0)
     case .pinDropArea: return RowSize.pitch
     case .tab, .folder: return RowSize.pitch + card
-    case .createPage, .emptyDropArea, .folderDropArea: return RowSize.pitch
+    case .createPage, .emptyDropArea: return RowSize.pitch
+    case .folderDropArea: return RowSize.pitch + card
     case .divider: return FolderMetrics.dividerRowHeight + card
     case .newChat, .liveWall: return RowSize.pitch
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
@@ -880,7 +883,14 @@ final class WorkspaceColumnPreview: NSView {
     }
     // The rows at the column's width (the list's insets put them there).
     for (index, (view, row)) in zip(rows, rowsBuilt).enumerated() {
-      let h = emptyAreaHeight(row, width: width) ?? Self.height(row, atTop: index == 0)
+      let atTop = index == 0
+      let followsHeader: Bool
+      if case .actions = row.kind, index == 1, case .header(.main) = rowsBuilt[0].kind {
+        followsHeader = true
+      } else {
+        followsHeader = false
+      }
+      let h = emptyAreaHeight(row, width: width) ?? Self.height(row, atTop: atTop, followsHeader: followsHeader)
       view.frame = CGRect(x: 0, y: y, width: width, height: h)
       y += h
     }
@@ -1140,7 +1150,9 @@ final class WorkspaceColumnPreview: NSView {
 
     override func layout() {
       super.layout()
-      line.frame = CGRect(x: 0, y: atTop ? 0 : TabListRowMetrics.actionsRoomBelow, width: bounds.width, height: TabListRowMetrics.actionsHeight)
+      let barH = TabListRowMetrics.actionsHeight
+      line.frame = CGRect(x: 0, y: atTop ? 0 : max(0, bounds.height - TabListRowMetrics.actionsRoomBelow - barH),
+                          width: bounds.width, height: barH)
     }
   }
 

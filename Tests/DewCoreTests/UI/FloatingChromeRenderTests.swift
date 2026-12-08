@@ -9,16 +9,22 @@ final class FloatingChromeRenderTests: XCTestCase {
 
   override func tearDown() {
     DewType.apply(.default)
+    DewSidebarSpacing.apply(.default)
     super.tearDown()
   }
 
-  /// At every Text size: the card picked up is a page row's pill at that size (36 pt at Default), and the panel holds it.
+  /// At every Sidebar spacing and Text size: the card picked up is a page row's pill at that size (32 pt in Default,
+  /// 36 pt in Spacious at Default Text size), and the panel holds it.
   func testDragPanelHoldsTheWholePreview() {
-    for stop in [TextSize.default, .largest] {
-      DewType.apply(stop)
-      XCTAssertEqual(L.rowCardFrame(rowWidth: 200).height, DewType.height(Metrics.tabPillHeight), "\(stop)")
-      if stop == .default { XCTAssertEqual(L.rowHeight, 36) } else { XCTAssertGreaterThan(L.rowHeight, 36) }
-      checkPanel()
+    for spacing in SidebarSpacing.allCases {
+      DewSidebarSpacing.apply(spacing)
+      for stop in [TextSize.default, .largest] {
+        DewType.apply(stop)
+        let base = spacing.pillHeight
+        XCTAssertEqual(L.rowCardFrame(rowWidth: 200).height, DewType.height(base), "\(spacing) \(stop)")
+        if stop == .default { XCTAssertEqual(L.rowHeight, base) } else { XCTAssertGreaterThan(L.rowHeight, base) }
+        checkPanel()
+      }
     }
   }
 

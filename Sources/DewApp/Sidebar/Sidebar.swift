@@ -246,11 +246,18 @@ final class Sidebar: NSView {
     controller.trackPointer(in: list)
     super.init(frame: .zero)
     wantsLayer = true
-    // A new Text size: the title's and the actions row's heights, in the same frame (the list's rows: `TabListController`).
+    // A new Text size or Sidebar spacing: the title's, actions row's and list's gaps, in the same frame.
     DewType.observe(self) { [weak self] in
       guard let self else { return }
       self.needsLayout = true
       for view in [self.workspaceTitle, self.actionsRow] as [NSView] { view.needsLayout = true }
+    }
+    DewSidebarSpacing.observe(self) { [weak self] in
+      guard let self else { return }
+      self.shown = self.readShown()
+      self.needsLayout = true
+      for view in [self.workspaceTitle, self.actionsRow] as [NSView] { view.needsLayout = true }
+      self.rowTitle?.needsLayout = true
     }
     addSubview(panelShadow)
     addSubview(panelBackground)
@@ -371,33 +378,29 @@ final class Sidebar: NSView {
   /// A row pass is waiting (the command bar's commit lines, `CommandBarCommits`).
   var hasPendingRows: Bool { controller.hasPendingRebuild }
 
-  /// SidebarView's `titleToActions`: the title's pill 10 pt above the line's 22 pt row (the line 21 pt under the pill, 33
-  /// under the title's icon), or Main's label next to a Side section.
-  static let titleToActions: CGFloat = 21 - 22 / 2
-  /// SidebarView's `titleToFirstPage`: the title's pill 10 pt above a first pinned page's (33 pt icon to icon).
-  static let titleToFirstPage: CGFloat = 10
+  /// SidebarView's `titleToActions`: room from the title's pill bottom to the 22 pt Tidy/Clear bar.
+  static var titleToActions: CGFloat { DewSidebarSpacing.current.titleToActions }
+  /// SidebarView's `titleToFirstPage`: room from the title's pill bottom to a first pinned page's pill top (1.0× pitch centre to centre).
+  static var titleToFirstPage: CGFloat { DewSidebarSpacing.current.titleToFirstPage }
   /// SidebarView's `favoritesToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
-  /// in (`HintPresenter.clearHeight`). The favorites 23 pt above the title's pill, so its icon is 33 pt under the pinned
-  /// pages, as far as from the line or the first pinned page's icon under it.
-  static let favoritesToTitle: CGFloat = 23
-  static let actionsToFirstPage: CGFloat = 8
+  /// in (`HintPresenter.clearHeight`).
+  static var favoritesToTitle: CGFloat { DewSidebarSpacing.current.favoritesToTitle }
+  static var actionsToFirstPage: CGFloat { DewSidebarSpacing.current.actionsToFirstPage }
   /// SidebarView's `rowTopExtra`: with the workspace row on, the column 3 pt lower under the top bar (the buttons about
   /// half as far from the pinned pages as the title is).
   static let rowTopExtra: CGFloat = 3
 
-  /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 10 pt to the line or to Main's
-  /// label (next to a Side section); 10 pt less the row's own 2 pt above its pill to a first pinned page, or to the New
-  /// Page button of a workspace without pages, or to its unused New Page in the button's place. From the model, so it
+  /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. From the model, so it
   /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
-    let toRow = titleToFirstPage - RowSize.gap / 2
+    let toRow = titleToFirstPage - RowSize.pillInset
     // The hub's list starts with New chat, as far from the title as an empty workspace's New Page.
     if workspace.isAgents { return toRow }
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
     // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
     if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
-    if hasMain && hasSide { return titleToActions }
+    if hasMain && hasSide { return DewSidebarSpacing.current.titleToMainHeader }
     return PinnedSection.isShown(in: workspace) ? toRow : titleToActions
   }
 
@@ -1294,9 +1297,11 @@ final class Sidebar: NSView {
       let showTab = shown.showsFavoritesTab && hasWorkspace
       favoritesTab.isHidden = !showTab
       if showTab {
-        // Centered cleanly in the breathing room between Ask Dew (y=38) and workspace title glyphs (y=60), 0 pt shift.
+        // Centered cleanly in the breathing room between Ask Dew (y=38) and workspace title glyphs, 0 pt shift
+        // (uses the base spacing title height so larger Text sizes don't push the pill downward).
         let tabH = FavoritesPill.height
-        favoritesTab.frame = CGRect(x: left - o.x, y: y - o.y - 11, width: columnWidth, height: tabH)
+        favoritesTab.frame = CGRect(x: left - o.x, y: y - o.y + DewSidebarSpacing.current.titleHeight / 2 - 29,
+                                    width: columnWidth, height: tabH)
         favoritesTab.needsLayout = true
       }
       favoritesTab.syncDropFrame(visible: showTab)

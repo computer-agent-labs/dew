@@ -146,6 +146,10 @@ final class PreferencesView: NSView {
       if let editor = self.window?.firstResponder as? NSView, editor.isDescendant(of: page) { return }
       self.showPage()
     }
+    DewSidebarSpacing.observe(self) { [weak self] in
+      guard let self, self.selected == .appearance, let settings = self.page as? SettingsPage else { return }
+      settings.reload()
+    }
   }
 
   private func tabsState() -> TabsState {
@@ -1064,6 +1068,10 @@ enum GeneralPreferences {
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "Sidebar position", custom: { width in (sidebar, sidebar.height(width: width)) }, customIsLive: true),
+          Settings.Row(title: "Sidebar spacing", subtitle: SettingsSearch.sidebarSpacingLine,
+                       control: .picker(id: "Sidebar spacing", titles: SidebarSpacing.allCases.map(\.title),
+                                        selected: { SidebarSpacing.allCases.firstIndex(of: ctx.sidebarSpacing) ?? 0 },
+                                        pick: { k in if SidebarSpacing.allCases.indices.contains(k) { ctx.sidebarSpacing = SidebarSpacing.allCases[k] } })),
         ]),
         Settings.Group(title: Self.windowGroup, footer: nil, rows: [
           Settings.Row(title: "Animations", subtitle: Self.animationsLine,

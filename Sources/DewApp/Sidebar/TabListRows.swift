@@ -17,7 +17,7 @@ struct RowContent {
     case emptyDropArea(TabListSection, workspace: Workspace?)
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
-    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, pinDrag: Bool = false, dragging: Bool = false, workspace: Workspace?)
+    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, lineFollowsHeader: Bool = false, pinDrag: Bool = false, dragging: Bool = false, workspace: Workspace?)
     /// The Pinned section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
     case actions(Workspace, atTop: Bool)
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
@@ -119,9 +119,10 @@ struct RowContent {
         return area
       }
       return FolderDropArea(app: app, folder: folder, card: card)
-    case let .anchored(section, titleAtTop, unit, line, lineAtTop, pinDrag, dragging, workspace):
+    case let .anchored(section, titleAtTop, unit, line, lineAtTop, lineFollowsHeader, pinDrag, dragging, workspace):
       let copy = (current as? AnchoredCopy) ?? AnchoredCopy(app: app)
-      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, pinDrag: pinDrag, dragging: dragging, workspace: workspace)
+      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop,
+                lineFollowsHeader: lineFollowsHeader, pinDrag: pinDrag, dragging: dragging, workspace: workspace)
       return copy
     case let .actions(workspace, atTop):
       if let row = current as? ActionsListRow {
@@ -303,9 +304,9 @@ extension TabListController {
   }
 
   func makeAnchoredCopy(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool,
-                        pinDrag: Bool = false, dragging: Bool = false) -> RowContent {
+                        lineFollowsHeader: Bool = false, pinDrag: Bool = false, dragging: Bool = false) -> RowContent {
     RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop,
-                                         pinDrag: pinDrag, dragging: dragging, workspace: workspace))
+                                         lineFollowsHeader: lineFollowsHeader, pinDrag: pinDrag, dragging: dragging, workspace: workspace))
   }
 
   /// The copy of `section`'s label stuck on a part's top edge (Main's title over the revealed "Drop here to lock" too):
@@ -376,6 +377,7 @@ final class AnchoredCopy: NSView {
   private var unit = true
   private var line = false
   private var lineAtTop = false
+  private var lineFollowsHeader = false
   private var pinDrag = false
   private var dragging = false
   private var section: TabListSection = .main
@@ -396,13 +398,14 @@ final class AnchoredCopy: NSView {
   /// (`.accessibilityHidden(true)`: VoiceOver reads the rows themselves, not their copy.)
   override func accessibilityChildren() -> [Any]? { [] }
 
-  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, pinDrag: Bool = false,
-            dragging: Bool = false, workspace: Workspace?) {
+  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool,
+            lineFollowsHeader: Bool = false, pinDrag: Bool = false, dragging: Bool = false, workspace: Workspace?) {
     self.section = section
     self.titleAtTop = titleAtTop
     self.unit = unit
     self.line = line
     self.lineAtTop = lineAtTop
+    self.lineFollowsHeader = lineFollowsHeader
     self.pinDrag = pinDrag
     self.dragging = dragging
     if let titleAtTop {
@@ -465,8 +468,8 @@ final class AnchoredCopy: NSView {
     }
     if let lineView {
       let h = pinDrag
-        ? TabListRowMetrics.inPlacePinDropHeight(atTop: lineAtTop, hasCreatePage: create != nil)
-        : TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
+        ? TabListRowMetrics.inPlacePinDropHeight(atTop: lineAtTop, followsHeader: lineFollowsHeader, hasCreatePage: create != nil)
+        : TabListRowMetrics.actionsRowHeight(atTop: lineAtTop, followsHeader: lineFollowsHeader)
       lineView.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }

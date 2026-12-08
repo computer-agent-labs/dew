@@ -185,8 +185,13 @@ final class StripDrawer: NSView {
     })
     shown = readShown()
     sync()
-    // A new Text size: rows as tall as the column's (`RowSize`), the header measured again.
+    // A new Text size or Sidebar spacing: rows as tall as the column's (`RowSize`), the header measured again.
     DewType.observe(self) { [weak self] in self?.needsLayout = true }
+    DewSidebarSpacing.observe(self) { [weak self] in
+      guard let self else { return }
+      self.heightChanged?()
+      self.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -811,6 +816,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     setAccessibilityRole(.button)
     Pointer.button(self) { true }
     DewType.observe(self) { [weak self] in self?.needsLayout = true }
+    DewSidebarSpacing.observe(self) { [weak self] in self?.needsLayout = true }
     caretHoverIntent.onChange = { [weak self] _ in self?.needsLayout = true }
     sync()
   }
@@ -954,7 +960,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     // dots, a column icon slot wide, and a subpage's a column indent in, at every size (fixed at 25 and 15,
     // the dots stood 1 pt off the favicon at Largest).
     let iconSlot = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)
-    let caretBox = CGRect(x: iconSlot.minX, y: Metrics.tabPadding, width: iconSlot.width, height: bounds.height - 2 * Metrics.tabPadding)
+    let caretBox = CGRect(x: iconSlot.minX, y: RowSize.pillPadding, width: iconSlot.width, height: bounds.height - 2 * RowSize.pillPadding)
     lastIconSlot = caretBox
     let iconSide = RowSize.favicon
     favicon.tab = tab

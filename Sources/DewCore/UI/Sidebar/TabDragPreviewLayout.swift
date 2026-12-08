@@ -7,8 +7,8 @@ import CoreGraphics
 /// panel exactly as wide as the card, the badge is cut to a sliver, the stacked card disappears and the shadow only
 /// shows in the card's corners (a light box behind the rounded card).
 public enum TabDragPreviewLayout {
-  /// A page row's pill at the person's Text size (`DewType.height`): the card picked up is the row's own height.
-  public static var rowHeight: CGFloat { DewType.height(Metrics.tabPillHeight) }
+  /// A page row's pill at the person's Sidebar spacing and Text size (`DewType.height`): the card picked up is the row's own height.
+  public static var rowHeight: CGFloat { DewType.height(DewSidebarSpacing.current.pillHeight) }
   public static let rowCornerRadius: CGFloat = 10
   /// Stacked card behind a multi-drag row.
   public static let rowStackOffset: CGFloat = 5

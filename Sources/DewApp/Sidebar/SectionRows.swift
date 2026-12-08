@@ -158,7 +158,8 @@ final class SectionLabel: NSView {
     ViewAnchors.tag(label, Self.e2eID(section))
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset - 1 - 2
-    let top: CGFloat = atTop ? 3 : 11
+    let blockTop = max(0, bounds.height - TabListRowMetrics.dividerHeight(atTop: atTop))
+    let top = blockTop + TabListRowMetrics.sectionLabelTop(atTop: atTop)
     label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
     // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`). It shows
     // only while its area has the focus: drawn then, and left as it was while it fades out (the leaving icon keeps its
@@ -331,7 +332,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
   /// a 40 pt row; it was the whole row).
   override func accessibilityFrame() -> NSRect {
     guard let window else { return super.accessibilityFrame() }
-    return window.convertToScreen(convert(CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill), to: nil))
+    return window.convertToScreen(convert(CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill), to: nil))
   }
   /// VoiceOver's press: the click's New Page.
   override func accessibilityPerformPress() -> Bool {
@@ -406,7 +407,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
 
     // Keep "+ New Page" laid out at its resting row geometry inside `contentHost` so it can glide cleanly down & out on
     // drag start and back up & in on drag end with zero frame-0 jump.
-    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill)
+    let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     let on = !hidesForDrag && (hovering || shown.lit)
     let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .secondaryLabelColor
     let title = self.title
@@ -429,8 +430,8 @@ final class CreatePageRow: NSView, HoversUnderModal {
       chip.isHidden = !litOn
       if litOn {
         let accent = inSide ? shown.accentAlt : shown.accent
-        chip.cornerRadius = bounds.height >= 36 ? 10 : 6
-        let chipInset: CGFloat = bounds.height >= 36 ? 2 : 1
+        chip.cornerRadius = bounds.height >= RowSize.pitch ? 10 : 6
+        let chipInset: CGFloat = bounds.height >= RowSize.pitch ? RowSize.pillInset : 1
         chip.frame = CGRect(x: 0, y: chipInset, width: bounds.width, height: max(0, bounds.height - 2 * chipInset))
         chip.backgroundColor = accent.opacity(0.14).cgColor(in: appearance)
         chip.opacity = 1

@@ -126,12 +126,12 @@ extension UISuites {
         ctx.expect(await ctx.poll(timeout: 4, interval: 0.2) {
           guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return false }
           let scale = CGFloat(image.width) / w.frame.width
-          let top = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+          let top = w.frame.height - row.maxY + RowSize.pillInset
           let x = row.minX + row.width * 0.62
           @MainActor func luma(_ y: CGFloat) -> Double? {
             E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale).map(EmbossSample.luminance)
           }
-          guard let middle = luma(top + Metrics.tabPillHeight / 2), let foot = luma(top + Metrics.tabPillHeight - 1) else { return false }
+          guard let middle = luma(top + RowSize.pill / 2), let foot = luma(top + RowSize.pill - 1) else { return false }
           defer { last = (middle, foot) }
           guard (middle > 128) == (scheme == .light), let l = last, abs(l.middle - middle) < 1, abs(l.foot - foot) < 1 else {
             return false
@@ -296,14 +296,14 @@ private struct PillEdges: CustomStringConvertible {
   @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
     guard let row = d.e2eSidebarRowFrame(tabID: tabID), let image = E2ECapture.windowImage(w) else { return nil }
     let scale = CGFloat(image.width) / w.frame.width
-    let pillTop = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let pillTop = w.frame.height - row.maxY + RowSize.pillInset
     func band(_ y: CGFloat) -> Double? {
       let pixels = stride(from: row.midX - 40, through: row.midX + 40, by: 20)
         .compactMap { E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: $0, y: y), scale: scale) }
       guard !pixels.isEmpty else { return nil }
       return pixels.map { 0.299 * Double($0.r) + 0.587 * Double($0.g) + 0.114 * Double($0.b) }.reduce(0, +) / Double(pixels.count)
     }
-    guard let top = band(pillTop + 1), let below = band(pillTop + Metrics.tabPillHeight + 1) else { return nil }
+    guard let top = band(pillTop + 1), let below = band(pillTop + RowSize.pill + 1) else { return nil }
     self.top = top
     self.below = below
   }
@@ -356,8 +356,8 @@ private struct EmbossSample: CustomStringConvertible {
   @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
     guard let row = d.e2eSidebarRowFrame(tabID: tabID), let image = E2ECapture.windowImage(w) else { return nil }
     let scale = CGFloat(image.width) / w.frame.width
-    let top = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
-    let bottom = top + Metrics.tabPillHeight, midY = top + Metrics.tabPillHeight / 2
+    let top = w.frame.height - row.maxY + RowSize.pillInset
+    let bottom = top + RowSize.pill, midY = top + RowSize.pill / 2
     func px(_ x: CGFloat, _ y: CGFloat) -> E2ECapture.Pixel? { E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) }
     guard let light = px(row.midX, top + 0.25), let inside = px(row.midX, top + 4),
           let rightLight = px(row.maxX - 0.25, midY), let rightInside = px(row.maxX - 4, midY),

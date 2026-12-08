@@ -50,6 +50,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public var notificationSetting: WebNotificationSetting = .all
   public var sidebarPlacement: SidebarPlacement = .left
+  public var sidebarSpacing: SidebarSpacing = .default
   public var textSize: TextSize = .default
   public var appIcon: AppIconChoice = .dew
   public var highRefreshRate: HighRefreshRate = .pluggedIn

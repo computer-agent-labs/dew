@@ -831,7 +831,10 @@ final class DragController {
         underHeader = true
       }
       let rect = table.rect(ofRow: index)
-      let fractionY = underHeader ? 0 : Double((local.y - rect.minY) / max(1, rect.height))
+      let padTop = row.card?.paddingTop ?? 0
+      let padBottom = row.card?.paddingBottom ?? 0
+      let innerHeight = max(1, rect.height - padTop - padBottom)
+      let fractionY = underHeader ? 0 : min(1, max(0, Double((local.y - (rect.minY + padTop)) / innerHeight)))
       return ListHit(row: row, fractionY: fractionY, localX: local.x - rect.minX, width: rect.width)
     }
     return nil

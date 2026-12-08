@@ -24,7 +24,7 @@ final class DividerRow: NSView {
   private(set) var divider: PageDivider
   private(set) var folder: PageFolder
   private var card: SidebarRow.CardEdges?
-  private let slice = CardSlice()
+  private let slice = CardSlice(outerMargins: true)
   private let fill = StillLayer()
   private let emboss = Emboss()
   private let dropOutline = StillShapeLayer()
@@ -342,8 +342,8 @@ final class DividerRow: NSView {
     let showsCaret = settled
     let motion = wasHovered == nil || wasHovered == settled ? nil : AnimationPolicy.app(.easeOut(duration: 0.15))
     wasHovered = settled
-    // The hover: half a page's hover tint, r6, 2 pt inside the row.
-    let pill = row.insetBy(dx: 0, dy: 2)
+    // The hover: half a page's hover tint, r6, matching page rows' pill inset inside the row.
+    let pill = row.insetBy(dx: 0, dy: RowSize.pillInset)
     Shapes.fill(fill, pill, radius: Metrics.tabActionCornerRadius)
     let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.opacity(0.25 / 3)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
@@ -361,8 +361,8 @@ final class DividerRow: NSView {
       dropOutline.fillColor = shown.accent.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
       dropOutline.strokeColor = shown.accent.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
-    // The content: 5 pt in at the sides, a page caret's 26 pt box tall.
-    let boxHeight = RowSize.pill - 2 * Metrics.tabPadding
+    // The content: 5 pt in at the sides, matching a page row's vertical button inset.
+    let boxHeight = RowSize.pill - 2 * RowSize.pillPadding
     let content = CGRect(x: row.minX + Metrics.tabPadding, y: row.midY - boxHeight / 2, width: max(0, row.width - 2 * Metrics.tabPadding),
                          height: boxHeight)
     // The icon in its 25 pt column.

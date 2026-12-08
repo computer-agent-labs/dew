@@ -130,10 +130,10 @@ enum StripRowDone {
     return (button, tip)
   }
 
-  /// The ✓'s box at a row's end: a column icon slot wide in the pill's 5 pt padding, as the column's row lays its
+  /// The ✓'s box at a row's end: a column icon slot wide in the pill's vertical padding, as the column's row lays its
   /// actions (`TabRow.layoutActions`); `end`: where the row's content ends; `width`: a pair's half's narrower box.
   static func box(in pill: CGRect, end: CGFloat, width: CGFloat = RowSize.iconSlot) -> CGRect {
-    CGRect(x: end - width, y: pill.minY + Metrics.tabPadding, width: width, height: pill.height - 2 * Metrics.tabPadding)
+    CGRect(x: end - width, y: pill.minY + RowSize.pillPadding, width: width, height: pill.height - 2 * RowSize.pillPadding)
   }
 
   /// Shows or hides a ✓ at once, as the column's comes and goes on its own (no pin changing with it): hidden, it takes

@@ -70,7 +70,7 @@ extension UISuites {
       }
       /// Halfway down the row while the window and the screen have room for that, else its top level with the row's pill.
       @MainActor func expectPlaced(_ layout: PageHoverCardLayout, by row: NSRect, _ label: String) {
-        let pill = w.convertToScreen(row).insetBy(dx: 0, dy: (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
+        let pill = w.convertToScreen(row).insetBy(dx: 0, dy: RowSize.pillInset)
         let screen = w.screen?.visibleFrame ?? w.frame
         let room = w.frame.intersection(screen).insetBy(dx: 0, dy: PageHoverCardMetrics.screenMargin)
         let centred = pill.midY - layout.card.height / 2

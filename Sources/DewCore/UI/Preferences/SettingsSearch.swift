@@ -53,6 +53,7 @@ public enum SettingsSearch {
   /// Settings › Appearance's Text card (Text size, `TextSize`) and its row's line.
   public static let appearanceTextGroup = "Text"
   public static let textSizeLine = "Dew's own text. Web pages keep their own zoom."
+  public static let sidebarSpacingLine = "Vertical space between pages and folders in the sidebar."
   public static let animationsLine = "Smooth motion when the sidebar slides and pages open."
   public static let missionControlLine = "Shows Dew's icon and workspace on each one when windows aren't grouped by app."
   /// Settings › Pages & Links' apps a page's link may open without asking, and its card.
@@ -78,6 +79,8 @@ public enum SettingsSearch {
     "app-icon": Extra(group: "Look", subtitle: "Shown in the Dock while Dew is open.", keywords: "dock"),
     "animations": Extra(group: appearanceWindowGroup, subtitle: animationsLine, keywords: "motion reduce speed snappy"),
     "sidebar-position": Extra(group: "Look", keywords: "left right side"),
+    "sidebar-spacing": Extra(group: "Look", subtitle: sidebarSpacingLine,
+                             keywords: "compact spacious density height rows vertical"),
     "text-size": Extra(group: appearanceTextGroup, subtitle: textSizeLine,
                        keywords: "font bigger smaller larger zoom readable accessibility"),
     "always-show-top-bar": Extra(group: appearanceWindowGroup, subtitle: "When off, hover the top of the window to show it.", keywords: "toolbar hide"),

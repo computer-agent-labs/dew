@@ -367,7 +367,7 @@ extension UISuites {
       }
       let fresh = try ctx.unwrap(content(page).view(reusing: nil) as? TabRow, "a new row for page b")
       let made = fresh.controlsForTesting
-      fresh.frame = NSRect(x: 0, y: 0, width: 260, height: Metrics.tabRowPitch)
+      fresh.frame = NSRect(x: 0, y: 0, width: 260, height: RowSize.pitch)
       fresh.layoutSubtreeIfNeeded()
       let freshRest = fresh.controlsForTesting
       ctx.log("a new row: made [\(made.made.joined(separator: " "))] as made, [\(freshRest.made.joined(separator: " "))] laid out at rest, "

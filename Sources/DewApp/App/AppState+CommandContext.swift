@@ -915,6 +915,16 @@ extension AppState: CommandContext {
     }
   }
 
+  /// Every window's sidebar takes the new row spacing at once (`DewSidebarSpacing.apply`).
+  var sidebarSpacing: SidebarSpacing {
+    get { preferences.sidebarSpacing }
+    set {
+      guard newValue != preferences.sidebarSpacing else { return }
+      preferences.sidebarSpacing = newValue
+      DewSidebarSpacing.apply(newValue)
+    }
+  }
+
   /// Every window's own text takes the new size at once (`DewType.apply`), Settings too while it's open.
   var textSize: TextSize {
     get { preferences.textSize }
