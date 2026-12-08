@@ -1597,10 +1597,9 @@ final class PopupStack: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    /// Each button is a 25 × 30 pt label with 5 pt more on each side, at most 35 pt wide and 28 pt tall
-    /// (`Metrics.topBarButton…`), centred in the 30 pt bar; a 1 pt divider between two (it was 25 pt a button: the
-    /// glyphs crowded the dividers, the bar 30 pt narrower).
-    static let buttonWidth = Metrics.topBarButtonMaxWidth
+    /// Each button is a 25 × 30 pt label with 5 pt more on each side, at most 35 pt wide and 28 pt tall,
+    /// centred in the 30 pt bar; a 1 pt divider between two (kept at 35 pt independent of the main toolbar's 28 pt plate).
+    static let buttonWidth: CGFloat = 35
     override var fittingSize: NSSize { NSSize(width: 3 * Self.buttonWidth + 2, height: Self.height) }
 
     /// The dividers: the separator colour at half its own alpha, in the bar's appearance (`withAlphaComponent(0.5)` set

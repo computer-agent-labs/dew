@@ -25,4 +25,25 @@ public struct ToolbarInk: Equatable, Sendable {
 
   /// A text's opacity on the band: `normal`, or full on a band where faded text doesn't read.
   public func textOpacity(_ normal: Double) -> Double { strong ? 1 : normal }
+
+  /// Neutral plate fill opacity for a main-toolbar button in rest/hover/press/open states, raised on strong bands
+  /// (saturated Magic headers and gradients) so the hover plate stays perceptible over mid-tone fills.
+  public var hoverPlateOpacity: Double { strong ? (isDark ? 0.12 : 0.10) : 0.08 }
+  public var pressPlateOpacity: Double { strong ? (isDark ? 0.20 : 0.16) : 0.14 }
+  public var openPlateOpacity: Double { strong ? (isDark ? 0.14 : 0.12) : 0.10 }
+
+  /// Primary-ink opacity for a disabled navigation glyph on this band: starts at 0.50 on normal bands (0.68 on strong
+  /// saturated/gradient Magic bands) and steps up until the composed ink meets the contrast target (`C10 >= 3:1`,
+  /// strengthened to `3.7:1` on strong bands so thin glyphs stay crisp over saturated fills) while staying dimmer than
+  /// enabled ink.
+  public func disabledIconOpacity(minContrast: Double = Contrast.icon) -> Double {
+    let base = LabelInk.primary(dark: isDark)
+    let target = strong ? max(minContrast, 3.7) : minContrast
+    let cap = strong ? 0.82 : 0.78
+    var opacity = strong ? 0.68 : 0.50
+    while opacity < cap && base.minimumContrast(over: backgrounds, opacity: opacity) < target {
+      opacity = min(cap, ((opacity + 0.04) * 100).rounded() / 100)
+    }
+    return opacity
+  }
 }

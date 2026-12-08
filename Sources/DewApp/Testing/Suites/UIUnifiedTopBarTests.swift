@@ -775,25 +775,30 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let browser = try await ctx.readyBrowser(d, w, tabID)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      @MainActor func buttons() -> (back: NSRect?, forward: NSRect?) {
-        (E2EViewFrames.frame("topbar.back", in: w), E2EViewFrames.frame("topbar.forward", in: w))
+      @MainActor func enabled(_ id: String) -> Bool {
+        E2EViewFrames.frame(id, in: w) != nil && SettingsStills.view(id, in: w)?.isAccessibilityEnabled() == true
       }
-      @MainActor func describe(_ b: (back: NSRect?, forward: NSRect?)) -> String {
-        "back \(b.back.map(NSStringFromRect) ?? "none"), forward \(b.forward.map(NSStringFromRect) ?? "none"); state back=\(tab.liveState.canGoBack) forward=\(tab.liveState.canGoForward)"
+      @MainActor func buttons() -> (back: NSRect?, forward: NSRect?, backEnabled: Bool, forwardEnabled: Bool) {
+        (E2EViewFrames.frame("topbar.back", in: w), E2EViewFrames.frame("topbar.forward", in: w),
+         enabled("topbar.back"), enabled("topbar.forward"))
       }
-      ctx.expect(buttons().back == nil && buttons().forward == nil, "a fresh page: no back / forward", describe(buttons()))
+      @MainActor func describe(_ b: (back: NSRect?, forward: NSRect?, backEnabled: Bool, forwardEnabled: Bool)) -> String {
+        "back \(b.back.map(NSStringFromRect) ?? "none") (en=\(b.backEnabled)), forward \(b.forward.map(NSStringFromRect) ?? "none") (en=\(b.forwardEnabled)); state back=\(tab.liveState.canGoBack) forward=\(tab.liveState.canGoForward)"
+      }
+      ctx.expect(buttons().back != nil && buttons().forward != nil && !buttons().backEnabled && !buttons().forwardEnabled,
+                 "a fresh page: steady back / forward both disabled", describe(buttons()))
 
       // Same-document navigations (pushState, as GitHub / YouTube / Linear do) and their history.back() never load, so
       // Chromium's loading-state callback doesn't run (so back / forward can't come from it).
       _ = try await browser.evaluateJavaScript("history.pushState({}, '', '/theme/red.html?step=2')")
-      try await ctx.waitUntil("back shows after a same-document navigation", timeout: 3) {
-        tab.liveState.canGoBack && buttons().back != nil
+      try await ctx.waitUntil("back enabled after a same-document navigation", timeout: 3) {
+        tab.liveState.canGoBack && buttons().backEnabled
       }
       ctx.log("after pushState: \(describe(buttons()))")
-      ctx.expect(buttons().forward == nil, "no forward after pushState", describe(buttons()))
+      ctx.expect(!buttons().forwardEnabled, "forward disabled after pushState", describe(buttons()))
       _ = try await browser.evaluateJavaScript("history.back()")
-      try await ctx.waitUntil("forward alone after a same-document back", timeout: 3) {
-        !tab.liveState.canGoBack && tab.liveState.canGoForward && buttons().back == nil && buttons().forward != nil
+      try await ctx.waitUntil("forward enabled alone after a same-document back", timeout: 3) {
+        !tab.liveState.canGoBack && tab.liveState.canGoForward && !buttons().backEnabled && buttons().forwardEnabled
       }
       ctx.log("after history.back(): \(describe(buttons()))")
 
@@ -802,9 +807,9 @@ extension UISuites {
       // streaming page commits at once and loads for 4 s (no-store: going back reloads it rather than using the cache).
       let slow = try ctx.fixture("/slow-body", ["ms": "4000", "chunks": "8"])
       browser.load(slow)
-      try await ctx.waitUntil("back alone shows while the first navigation's page is still loading", timeout: 2) {
+      try await ctx.waitUntil("back enabled alone while the first navigation's page is still loading", timeout: 2) {
         tab.liveState.isLoading && browser.state.url?.path == "/slow-body" && tab.liveState.canGoBack && !tab.liveState.canGoForward
-          && buttons().back != nil && buttons().forward == nil
+          && buttons().backEnabled && !buttons().forwardEnabled
       }
       ctx.log("first navigation, page still loading: \(describe(buttons()))")
       ctx.expect((buttons().back?.width ?? 0) >= 20, "back is full size", describe(buttons()))
@@ -814,23 +819,23 @@ extension UISuites {
       // Back to it: Chromium restores it from the back-forward cache (no load at all) …
       try await ctx.loadFixture(browser, "/theme/blue.html")
       browser.goBack()
-      try await ctx.waitUntil("back and forward both show on a page restored from the back-forward cache", timeout: 2) {
+      try await ctx.waitUntil("back and forward both enabled on a page restored from the back-forward cache", timeout: 2) {
         browser.state.url?.path == "/slow-body" && tab.liveState.canGoBack && tab.liveState.canGoForward
-          && buttons().back != nil && buttons().forward != nil
+          && buttons().backEnabled && buttons().forwardEnabled
       }
       ctx.log("back to a cached page (\(tab.liveState.isLoading ? "loading" : "not loading")): \(describe(buttons()))")
-      await ctx.sleep(0.4)  // the buttons scale in
+      await ctx.sleep(0.4)
       let both = buttons()
       ctx.capture(w, "back-and-forward")
       let back = try ctx.unwrap(both.back, "back"), forward = try ctx.unwrap(both.forward, "forward")
       ctx.expect(back.width >= 20 && forward.width >= 20, "both full size", describe(both))
-      ctx.expect(back.maxX <= forward.minX + 1, "side by side, back first", describe(both))
+      ctx.expect(back.maxX <= forward.minX + 5, "side by side, back first", describe(both))
 
-      // A new page opened from the middle of the history drops forward as soon as it commits, not when it has loaded.
+      // A new page opened from the middle of the history disables forward as soon as it commits, not when it has loaded.
       browser.load(try ctx.fixture("/slow-body", ["ms": "4000", "chunks": "8", "n": "2"]))
-      try await ctx.waitUntil("forward goes as soon as a new page commits in the middle of the history", timeout: 2) {
+      try await ctx.waitUntil("forward disables as soon as a new page commits in the middle of the history", timeout: 2) {
         tab.liveState.isLoading && browser.state.url?.query?.contains("n=2") == true && tab.liveState.canGoBack
-          && !tab.liveState.canGoForward && buttons().back != nil && buttons().forward == nil
+          && !tab.liveState.canGoForward && buttons().backEnabled && !buttons().forwardEnabled
       }
       ctx.log("new page from the middle, still loading: \(describe(buttons()))")
     }
@@ -874,15 +879,18 @@ extension UISuites {
       }
       let sideBrowser = try ctx.unwrap(app.runtime.browser(for: side), "side browser")
       try await ctx.loadFixture(sideBrowser, "/theme/green.html")
-      try await ctx.waitUntil("the side row has back", timeout: 5) { side.liveState.canGoBack && frame("topbar.side.back") != nil }
-      await ctx.sleep(0.4)  // the buttons scale in
+      @MainActor func enabled(_ id: String) -> Bool {
+        frame(id) != nil && SettingsStills.view(id, in: w)?.isAccessibilityEnabled() == true
+      }
+      try await ctx.waitUntil("the side row has enabled back", timeout: 5) { side.liveState.canGoBack && enabled("topbar.side.back") }
+      await ctx.sleep(0.4)
       let sidePage = sideBrowser.view.convert(sideBrowser.view.bounds, to: nil)
       let mainPage = mainBrowser.view.convert(mainBrowser.view.bounds, to: nil)
       let sideBack = try ctx.unwrap(frame("topbar.side.back"), "side back")
       let split = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button")
       ctx.log("main page \(NSStringFromRect(mainPage)), side page \(NSStringFromRect(sidePage)), side back \(NSStringFromRect(sideBack)), split button \(NSStringFromRect(split)), main back \(frame("topbar.back").map(NSStringFromRect) ?? "none")")
       ctx.expect(sideBack.minX >= sidePage.minX - 1 && sideBack.maxX <= sidePage.maxX, "the side page's back is on the side card", NSStringFromRect(sideBack))
-      ctx.expect(frame("topbar.back") == nil, "the main page (no history) shows no back", frame("topbar.back").map(NSStringFromRect) ?? "")
+      ctx.expect(!enabled("topbar.back"), "the main page (no history) keeps back disabled", frame("topbar.back").map(NSStringFromRect) ?? "")
       ctx.expect(split.minX >= sidePage.minX && split.maxX <= sidePage.maxX, "the right-hand buttons are on the side card", NSStringFromRect(split))
       ctx.expect(split.minX >= sideBack.maxX, "after the side page's back / forward", NSStringFromRect(split))
       ctx.capture(w, "split-side-row")
@@ -890,8 +898,8 @@ extension UISuites {
       // The side row's back navigates the side page, not the main one.
       await E2EInput.click(at: NSPoint(x: sideBack.midX, y: sideBack.midY), in: w)
       try await ctx.waitForJS(sideBrowser, "location.pathname === '/theme/blue.html' && window.__ready === true", timeout: 10)
-      try await ctx.waitUntil("the side row now has forward", timeout: 5) {
-        side.liveState.canGoForward && !side.liveState.canGoBack && frame("topbar.side.forward") != nil && frame("topbar.side.back") == nil
+      try await ctx.waitUntil("the side row now has enabled forward and disabled back", timeout: 5) {
+        side.liveState.canGoForward && !side.liveState.canGoBack && enabled("topbar.side.forward") && !enabled("topbar.side.back")
       }
       ctx.expect(mainBrowser.state.url?.path == "/theme/red.html", "the main page didn't move", mainBrowser.state.url?.path ?? "-")
 

@@ -171,12 +171,11 @@ final class ExtensionsSystem {
     return popup.extensionID
   }
 
-  /// The icon the anchored popup hangs from, in window coordinates: the title pill's puzzle for a pinned extension in it
-  /// (`ExtensionPillLayout.hidden`), else its own icon.
+  /// The icon the anchored popup hangs from, in window coordinates: its inline pinned icon if visible, else the
+  /// trailing puzzle piece (covering folded pins and unpinned extensions with zero bar jump).
   var popupAnchor: CGRect? {
     guard let popup else { return nil }
-    if let puzzleFrame, let workspace = popup.workspaceID, pillLayout(in: workspace).hidden.contains(popup.extensionID) { return puzzleFrame }
-    return iconFrames[popup.extensionID]
+    return iconFrames[popup.extensionID] ?? puzzleFrame
   }
 
   /// The title pill's puzzle (`ExtensionPillOverflowButton`) in the active window, in window coordinates.

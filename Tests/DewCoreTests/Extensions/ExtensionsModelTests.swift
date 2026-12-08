@@ -177,20 +177,30 @@ final class ExtensionsModelTests: XCTestCase {
   }
 
   func testTitlePillKeepsThreePlacesAndAPuzzleForTheRest() {
-    // A 4th pin turns the first pinned place into a puzzle holding the 3rd and 4th.
-    let three = ExtensionPillLayout(pinned: ["a", "b", "c"], open: nil, newlyInstalled: nil)
+    // Up to 3 pinned icons sit inline before the persistent trailing puzzle; the puzzle does not consume a pin slot.
+    let three = ExtensionPillLayout(pinned: ["a", "b", "c"], open: nil, newlyInstalled: nil, hasInstalled: true)
     XCTAssertEqual([three.inline, three.hidden], [["a", "b", "c"], []])
-    XCTAssertEqual(three.places, 3)
-    let four = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil)
-    XCTAssertEqual([four.inline, four.hidden], [["a", "b"], ["c", "d"]])
-    XCTAssertEqual(four.places, 3, "the puzzle takes the 3rd place: nothing moves")
-    // A pinned one in the puzzle opens from the puzzle; one not pinned shows its own icon while open.
-    XCTAssertNil(ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: "d", newlyInstalled: nil).temporary)
-    let open = ExtensionPillLayout(pinned: ["a"], open: "x", newlyInstalled: "y")
-    XCTAssertEqual([open.temporary, open.ghost], ["x", "y"])
+    XCTAssertTrue(three.showPuzzle)
+    XCTAssertEqual(three.places, 4)
+    let four = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil, hasInstalled: true)
+    XCTAssertEqual([four.inline, four.hidden], [["a", "b", "c"], ["d"]])
+    XCTAssertEqual(four.places, 4, "3 inline pins plus persistent trailing puzzle")
+    // Narrowing folds newest pins into hidden (3 -> 2 -> 1 -> 0) while preserving oldest pin order.
+    let narrow = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil, maxInline: 1, hasInstalled: true)
+    XCTAssertEqual([narrow.inline, narrow.hidden], [["a"], ["b", "c", "d"]])
+    XCTAssertEqual(narrow.places, 2)
+    // Unpinned and folded popups anchor to the persistent puzzle (no temporary icon shift); ghost stays for first install.
+    XCTAssertNil(ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: "d", newlyInstalled: nil, hasInstalled: true).temporary)
+    let open = ExtensionPillLayout(pinned: ["a"], open: "x", newlyInstalled: "y", hasInstalled: true)
+    XCTAssertNil(open.temporary)
+    XCTAssertEqual(open.ghost, "y")
     XCTAssertEqual(open.places, 3)
-    XCTAssertNil(ExtensionPillLayout(pinned: ["a"], open: "y", newlyInstalled: "y").ghost, "the one open is not a ghost too")
-    XCTAssertEqual(ExtensionPillLayout(pinned: [], open: nil, newlyInstalled: nil).places, 0)
+    XCTAssertNil(ExtensionPillLayout(pinned: ["a"], open: "y", newlyInstalled: "y", hasInstalled: true).ghost, "the one open is not a ghost too")
+    // 0 installed hides the puzzle completely; installed with 0 pinned keeps the puzzle reachable.
+    XCTAssertEqual(ExtensionPillLayout(pinned: [], open: nil, newlyInstalled: nil, hasInstalled: false).places, 0)
+    let emptyPins = ExtensionPillLayout(pinned: [], open: nil, newlyInstalled: nil, hasInstalled: true)
+    XCTAssertTrue(emptyPins.showPuzzle)
+    XCTAssertEqual(emptyPins.places, 1)
   }
 
   func testApprovedInstallGetsItsScopeAndThePinPrompt() async throws {

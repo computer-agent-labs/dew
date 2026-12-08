@@ -525,7 +525,7 @@ extension UISuites {
         if panel.extensionSidePanelID != nil { panel.hideExtensionSidePanel() }
         panel.sideViewType = wasSideViewType
         if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
-        if wasShowing { panel.width = wasWidth }
+        panel.width = wasWidth
         layout.leftPanelWidth = savedSidebarWidth
         app.preferences.buttonLayout = savedButtons
         w.setFrame(savedFrame, display: true)

@@ -20,8 +20,41 @@ final class TopBarButton: NSView {
 
   /// Out of the accessibility tree while it isn't drawn (at opacity 0 or hidden).
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && AccessibilityFixes.isDrawn(self) }
+  /// Off-toolbar callers (`FindBar`, `PopupActionBar`) keep the legacy 35 pt / 1.2× hover look; main toolbar and
+  /// floating sidebar header opt into the unified 28×28 r6 Settings-style plate (`usesPlateStyle = true`).
+  static let legacyMaxWidth: CGFloat = 35
+  static let legacyCornerRadius: CGFloat = 5
+  var usesPlateStyle = false {
+    didSet {
+      guard usesPlateStyle != oldValue else { return }
+      layer?.cornerRadius = usesPlateStyle ? Metrics.topBarButtonCornerRadius : Self.legacyCornerRadius
+      plate.isHidden = !usesPlateStyle || keyTitle != nil
+      invalidateIntrinsicContentSize()
+      updatePlate(animated: false)
+      needsLayout = true
+    }
+  }
+  /// Popover open state on a plate-styled button (`primary 10%` open chip).
+  var isOpen = false {
+    didSet {
+      guard isOpen != oldValue else { return }
+      updatePlate(animated: true)
+    }
+  }
+  /// Full Keyboard Access stop (e.g. the extensions puzzle button).
+  var keyboardFocusable = false
+  override var acceptsFirstResponder: Bool { keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled }
+  override func keyDown(with event: NSEvent) {
+    guard keyboardFocusable, isEnabled, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+          event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 else {
+      super.keyDown(with: event)
+      return
+    }
+    action?()
+  }
+
   /// The band's ink (nil: off the band, the secondary ink).
-  var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
+  var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true); updatePlate(animated: false) } } }
   var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
   /// `pulsing(_, intensity: .strong)` (Dew Agent while a page is reworded): an undamped spring (response 1 s, damping 0)
   /// toward 1.1× and −4°, so the glyph swings between 1 and 1.2× and 0 and −8° once a second, for as long as it's on.
@@ -172,11 +205,14 @@ final class TopBarButton: NSView {
     selector == #selector(accessibilityPerformShowMenu) ? contextMenu != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 
+  private let plate = StillLayer()
   private let glyph = StillLayer()
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
   private let content = StillLayer()
   private let track = StillLayer()
   private let bar = StillLayer()
+  private var platePressed = false { didSet { if platePressed != oldValue { updatePlate(animated: true) } } }
+  private let pressBounce = PressBounce(scale: 0.97)
   /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
   var progressTint: NSColor = .controlAccentColor { didSet { if progressTint != oldValue { needsLayout = true } } }
@@ -198,16 +234,20 @@ final class TopBarButton: NSView {
   init(symbol: String, identifier: String, action: (() -> Void)? = nil) {
     self.symbol = symbol
     self.action = action
-    super.init(frame: NSRect(x: 0, y: 0, width: Metrics.topBarButtonMaxWidth, height: Metrics.topBarButtonHeight))
+    super.init(frame: NSRect(x: 0, y: 0, width: Self.legacyMaxWidth, height: Metrics.topBarButtonHeight))
     wantsLayer = true
     hoverIntent.onChange = { [weak self] _ in self?.updateHoverScale() }
     addGestureRecognizer(TitlebarClickClaim(target: nil, action: nil))
-    layer?.cornerRadius = Metrics.topBarButtonCornerRadius
+    layer?.cornerRadius = Self.legacyCornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
-    for l in [glyph, content, track, bar] {
+    plate.cornerRadius = Metrics.topBarButtonCornerRadius
+    plate.cornerCurve = .continuous
+    plate.isHidden = true
+    for l in [plate, glyph, content, track, bar] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "frame": NSNull()]
     }
+    layer?.addSublayer(plate)
     layer?.addSublayer(content)
     content.addSublayer(glyph)
     // Capsules: Core Animation's continuous corner at half the height (Shapes.fill).
@@ -232,11 +272,12 @@ final class TopBarButton: NSView {
     if moved { needsLayout = true }
   }
 
-  /// Its width: the glyph's plus 5 pt on each side, at most 35 pt; on its key, the words' (or the glyph's) and the key's
-  /// inset each side, as wide as that is.
+  /// Its width: 28 pt when plate-styled; legacy callers keep glyph + 5 pt each side up to 35 pt; on its key, the
+  /// words' (or the glyph's) and the key's inset each side.
   override var intrinsicContentSize: NSSize {
     if keyTitle != nil { return NSSize(width: keyWidth(compact: keyCompact), height: Metrics.topBarButtonHeight) }
-    let width = min(Metrics.topBarButtonMaxWidth, glyphSize.width + 10)
+    if usesPlateStyle { return NSSize(width: Metrics.topBarButtonMaxWidth, height: Metrics.topBarButtonHeight) }
+    let width = min(Self.legacyMaxWidth, glyphSize.width + 10)
     return NSSize(width: width, height: Metrics.topBarButtonHeight)
   }
 
@@ -299,6 +340,7 @@ final class TopBarButton: NSView {
     super.viewDidChangeEffectiveAppearance()
     // A move to a band of the other scheme under a shell change fades on its curve, as its ink would.
     updateLook(animated: changeMotion != nil)
+    updatePlate(animated: false)
     // The progress bar's tint resolves again in the new appearance (`progressTint` compares first).
     needsLayout = true
   }
@@ -310,6 +352,14 @@ final class TopBarButton: NSView {
 
   override func layout() {
     super.layout()
+    if usesPlateStyle, keyTitle == nil {
+      plate.isHidden = false
+      plate.frame = bounds
+      plate.cornerRadius = Metrics.topBarButtonCornerRadius
+      updatePlate(animated: false)
+    } else {
+      plate.isHidden = true
+    }
     if let keyFace {
       // Half the foot lower (flipped): the lit part above the foot on the row's middle, with the traffic lights, the
       // sidebar toggle and Lazy Search; the words (and the glyph) stay on the row's middle.
@@ -404,6 +454,25 @@ final class TopBarButton: NSView {
     if window == nil { setHovering(false) }
   }
 
+  private func updatePlate(animated: Bool) {
+    guard usesPlateStyle, keyTitle == nil else { return }
+    let opacity: Double
+    if !isEnabled {
+      opacity = 0
+    } else if platePressed {
+      opacity = ink?.pressPlateOpacity ?? 0.14
+    } else if isOpen {
+      opacity = ink?.openPlateOpacity ?? 0.10
+    } else if hovering {
+      opacity = ink?.hoverPlateOpacity ?? 0.08
+    } else {
+      opacity = 0
+    }
+    let color = NSColor.labelColor.opacity(opacity).cgColor(in: effectiveAppearance)
+    LayerMotion.replace(plate, "backgroundColor", to: color,
+                        animation: animated ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
+  }
+
   private func setHovering(_ on: Bool) {
     let grown = on && isEnabled
     guard grown != hovering else { return }
@@ -415,11 +484,16 @@ final class TopBarButton: NSView {
       updateKeyFace()
       return
     }
+    if usesPlateStyle {
+      hoverIntent.reset()
+      updatePlate(animated: true)
+      return
+    }
     hoverIntent.setHovering(grown)
   }
 
   private func updateHoverScale() {
-    guard keyTitle == nil else { return }
+    guard keyTitle == nil, !usesPlateStyle else { return }
     if hoverIntent.isActive && hovering {
       guard let window, !isHiddenOrHasHiddenAncestor, isEnabled,
             !ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) else {
@@ -433,18 +507,34 @@ final class TopBarButton: NSView {
 
   // Pointer action: none — a button (its key goes flat while held)
   override func mouseDown(with event: NSEvent) {
-    if keyTitle != nil, isEnabled { keyPressed = true }
+    guard isEnabled else { return }
+    if keyTitle != nil {
+      keyPressed = true
+    } else if usesPlateStyle {
+      platePressed = true
+      pressBounce.down(self)
+    }
   }
 
   // Pointer action: none — a button (its key goes flat while held, as `.buttonStyle`'s `isPressed`)
   override func mouseDragged(with event: NSEvent) {
-    guard keyTitle != nil, isEnabled else { return }
-    keyPressed = bounds.contains(convert(event.locationInWindow, from: nil))
+    guard isEnabled else { return }
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    if keyTitle != nil {
+      keyPressed = inside
+    } else if usesPlateStyle {
+      platePressed = inside
+      pressBounce.dragged(event, in: self)
+    }
   }
 
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     keyPressed = false
+    if usesPlateStyle, keyTitle == nil {
+      platePressed = false
+      pressBounce.up(self)
+    }
     guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     action?()
   }

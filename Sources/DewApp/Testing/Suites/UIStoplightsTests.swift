@@ -68,10 +68,11 @@ extension UISuites {
           if let left { ctx.expect(abs(close.minX - left) <= 0.5, "\(place): the close light is \(left) pt from the window's left edge", line) }
           // A mini-window's header: as far in as down (macOS's lights in every window style).
           else { ctx.expect(abs(close.midX - close.midY) <= 0.5, "\(place): the close light's centre is as far in as it is down", line) }
-          if let rowMidY {
-            ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)")
-            ctx.expect(abs(close.midY - Metrics.stoplightCenterInset) <= 0.5, "\(place): the close light's centre is \(Metrics.stoplightCenterInset) pt down, as in macOS's unified toolbar", line)
-          }
+      let expectedMidY = Metrics.appMargin + (Metrics.topBarHeight - Metrics.appMargin) / 2 - Metrics.topBarRowLift
+      if let rowMidY {
+        ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)")
+        ctx.expect(abs(close.midY - expectedMidY) <= 0.5, "\(place): the close light's centre is \(expectedMidY) pt down on the row", line)
+      }
         }
       }
       /// The sidebar toggle's middle, from the window's top (the row's), and that it starts past the lights.
@@ -95,13 +96,15 @@ extension UISuites {
       await settle("docked")
       check("docked", "topbar", in: w, left: TopBar.stoplightsInset,
             rowMidY: toggle("docked", after: TopBar.stoplightsInset + lightsWidth))
-      // Under the row, the sidebar's column starts where the strip ends, the row's 5 pt above it.
+      // Under the row, the sidebar's column starts where the strip ends, symmetric 8 pt under the row.
       if let column = E2EViewFrames.frame("sidebar", in: w) {
         let height = w.contentView?.bounds.height ?? w.frame.height
-        let gap = (height - column.maxY) - (Metrics.stoplightCenterInset + Metrics.topBarRowHeight / 2)
+        let expectedMidY = Metrics.appMargin + (Metrics.topBarHeight - Metrics.appMargin) / 2 - Metrics.topBarRowLift
+        let expectedGap = ShellGeometry.topBarHeight - (expectedMidY + Metrics.topBarRowHeight / 2)
+        let gap = (height - column.maxY) - (expectedMidY + Metrics.topBarRowHeight / 2)
         ctx.log(String(format: "docked: the sidebar's column %.1f pt down, %.1f pt under the row", height - column.maxY, gap))
-        ctx.expect(abs(height - column.maxY - ShellGeometry.topBarHeight) <= 0.5 && abs(gap - 5) <= 0.5,
-                   "docked: the sidebar's column starts \(ShellGeometry.topBarHeight) pt down, 5 pt under the row", String(format: "%.1f", gap))
+        ctx.expect(abs(height - column.maxY - ShellGeometry.topBarHeight) <= 0.5 && abs(gap - expectedGap) <= 0.5,
+                   "docked: the sidebar's column starts \(ShellGeometry.topBarHeight) pt down, \(expectedGap) pt under the row", String(format: "%.1f", gap))
       } else {
         ctx.expect(false, "docked: the sidebar's column is laid out")
       }

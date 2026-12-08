@@ -80,6 +80,7 @@ final class PanelHeader: NSView {
     row.editable = false
     super.init(frame: .zero)
     wantsLayer = true
+    sidebarToggle.usesPlateStyle = true
     for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
     row.barProbe = rowProbe
     row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
@@ -227,7 +228,7 @@ final class PanelHeader: NSView {
     if !fullScreen {
       let size = lights.intrinsicContentSize
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
-      x += size.width + 5 + 10
+      x += size.width + TopBar.lightsGap
     }
     DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
     row.layoutMotion = layoutMotion

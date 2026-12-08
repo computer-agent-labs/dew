@@ -67,39 +67,39 @@ extension UISuites {
         ctx.log("Ask Dew or the sidebar button not drawn (Ask Dew off here?)")
       }
 
-      // Three pinned: each its icon, the first nearest Copy link, all between the title and Copy link.
+      // Three pinned: each its icon after Copy link, oldest nearest the persistent trailing puzzle.
       for info in made.prefix(3) { model.setPinned(info.id, in: wsID, pinned: true) }
       let three = model.pinnedExtensions(in: wsID).map(\.id)
       try ctx.require(three.count == 3, "three pinned", "\(three)")
-      try await ctx.waitUntil("three icons in the pill", timeout: 5) { three.allSatisfy { icon($0) != nil } }
+      try await ctx.waitUntil("three icons and persistent puzzle in the pill", timeout: 5) {
+        three.allSatisfy { icon($0) != nil } && frame(puzzleID) != nil
+      }
       await ctx.sleep(0.4)
       let link = try ctx.unwrap(frame("topbar.button.link"), "Copy link")
       let title = try ctx.unwrap(frame("topbar.title.\(tabID.uuidString)"), "the title")
+      let puzzle = try ctx.unwrap(frame(puzzleID), "the persistent trailing puzzle")
       let slots = try three.map { try ctx.unwrap(icon($0), "icon of \($0)") }
-      ctx.expect(slots[0].maxX <= link.minX + 0.5 && slots[1].maxX <= slots[0].minX + 0.5 && slots[2].maxX <= slots[1].minX + 0.5,
-                 "right to left from Copy link, the first pinned nearest it", "\(slots) link \(link)")
+      ctx.expect(link.maxX <= slots[2].minX + 0.5 && slots[2].maxX <= slots[1].minX + 0.5 && slots[1].maxX <= slots[0].minX + 0.5 && slots[0].maxX <= puzzle.minX + 0.5,
+                 "after Copy link, newest leftmost to oldest nearest the trailing puzzle", "link \(link) slots \(slots) puzzle \(puzzle)")
       ctx.expect(slots.allSatisfy { $0.minX >= title.maxX && abs($0.midY - link.midY) < 2 }, "in the pill, after the title",
                  "\(slots) title \(title)")
-      ctx.expect(frame(puzzleID) == nil, "no puzzle with three")
       await captureBoth("3")
 
-      // A 4th: the third place becomes the puzzle; the first two stay exactly where they were; no icon is added.
+      // A 4th: all three inline icons and the trailing puzzle stay exactly where they were; the 4th lives in the puzzle menu.
       model.setPinned(made[3].id, in: wsID, pinned: true)
       let four = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(four.prefix(3)) == three, "the 4th pinned goes last", "\(four)")
-      try await ctx.waitUntil("the puzzle in the third place", timeout: 5) { frame(puzzleID) != nil && icon(four[2]) == nil }
-      await ctx.sleep(0.4)
-      let puzzle = try ctx.unwrap(frame(puzzleID), "the puzzle")
-      ctx.expect(abs(puzzle.minX - slots[2].minX) < 0.5, "the puzzle where the third icon was", "\(puzzle) vs \(slots[2])")
-      for (k, id) in four.prefix(2).enumerated() {
+      await ctx.sleep(0.5)
+      for (k, id) in four.prefix(3).enumerated() {
         let now = try ctx.unwrap(icon(id), "icon of \(id)")
         ctx.expect(abs(now.minX - slots[k].minX) < 0.5, "pinned \(k + 1) didn't move", "\(now) vs \(slots[k])")
       }
+      ctx.expect(frame(puzzleID).map { abs($0.minX - puzzle.minX) < 0.5 } ?? false, "the puzzle stayed put")
       ctx.expect(icon(four[3]) == nil, "the 4th has no icon of its own in the bar")
       ctx.expect(abs((frame("topbar.button.link")?.minX ?? 0) - link.minX) < 0.5, "Copy link didn't move")
       await captureBoth("4")
 
-      // A 5th: still three places, the puzzle where it was.
+      // A 5th: still three inline icons plus the puzzle, nothing moves.
       model.setPinned(made[4].id, in: wsID, pinned: true)
       let five = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(five.prefix(4)) == four, "the 5th pinned goes last", "\(five)")
@@ -107,25 +107,24 @@ extension UISuites {
       ctx.expect(frame(puzzleID).map { abs($0.minX - puzzle.minX) < 0.5 } ?? false, "the puzzle stays put with a 5th")
       ctx.expect(abs((frame("topbar.button.link")?.minX ?? 0) - link.minX) < 0.5, "Copy link stays put with a 5th")
 
-      // The puzzle's dropdown: the 3rd, 4th and 5th as tiles, no title, no "+".
+      // The puzzle's popover: compact icon-tile grid (ExtensionSettingsTile) for all active extensions + '+' tile.
       @MainActor func openDropdown() async throws {
         await E2EInput.hover(to: NSPoint(x: puzzle.midX, y: puzzle.midY), in: w)
         await ctx.sleep(0.2)
         await E2EInput.click(at: NSPoint(x: puzzle.midX, y: puzzle.midY), in: w)
-        try await ctx.waitUntil("the dropdown with the 3rd, 4th and 5th", timeout: 3) {
-          five.dropFirst(2).allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
+        try await ctx.waitUntil("the popover shows icon tiles for all 5 active extensions and '+'", timeout: 3) {
+          five.allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
+            && windowShowing("workspaceSettings.addExtension") != nil
         }
         await ctx.sleep(0.4)
       }
       try await openDropdown()
-      ctx.expect(windowShowing("workspaceSettings.extension.\(five[0])") == nil, "the ones in the bar aren't in it")
-      ctx.expect(windowShowing("workspaceSettings.addExtension") == nil, "no + in it")
       if let list = windowShowing("extension.overflow.list") { _ = ctx.capture(list.0, "topbar-extensions-dropdown") }
       _ = ctx.capture(w, "topbar-extensions-dropdown-window")
 
-      // The 5th opened from its tile: its popup hangs from the puzzle.
+      // The 5th opened from its icon tile: its popup hangs from the puzzle.
       let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(five[4])"), "the 5th's tile")
-      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: tw)
+      await E2EInput.click(at: NSPoint(x: tile.minX + 24, y: tile.minY + 16), in: tw)
       try await ctx.waitUntil("the 5th's popup hangs from the puzzle", timeout: 10) {
         guard system.popup?.extensionID == five[4], let card = frame("extension.popover") else { return false }
         return card.maxY <= puzzle.minY + 1 && puzzle.minY - card.maxY < 24 && card.minX <= puzzle.midX && puzzle.midX <= card.maxX
@@ -135,16 +134,21 @@ extension UISuites {
       system.closePopup()
       try await ctx.waitUntil("the popup closes", timeout: 3) { system.popup == nil }
 
-      // Unpinned from the dropdown: the puzzle goes, the 3rd is back in its place.
+      // Unpinned from the tile's corner pin badge: order stays steady while open, puzzle stays reachable, pins update.
       try await openDropdown()
       for id in [five[4], five[3]] {
         let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(id)"), "a pin badge")
         await E2EInput.click(at: NSPoint(x: badge.midX, y: badge.midY), in: pw)
-        try await ctx.waitUntil("the badge unpins it", timeout: 3) { !model.isPinned(id, in: wsID) }
+        try await ctx.waitUntil("the pin badge unpins it", timeout: 3) { !model.isPinned(id, in: wsID) }
       }
-      try await ctx.waitUntil("the puzzle goes, the 3rd icon is back", timeout: 3) { frame(puzzleID) == nil && icon(four[2]) != nil }
-      let back = try ctx.unwrap(icon(four[2]), "the 3rd's icon")
-      ctx.expect(abs(back.minX - slots[2].minX) < 0.5, "the 3rd back in its place", "\(back) vs \(slots[2])")
+      if let (rw, tileRect) = windowShowing("workspaceSettings.extension.\(five[1])") {
+        await E2EInput.hover(to: NSPoint(x: tileRect.minX + 24, y: tileRect.minY + 16), in: rw)
+        await ctx.sleep(0.3)
+      }
+      if let list = windowShowing("extension.overflow.list") { _ = ctx.capture(list.0, "topbar-extensions-dropdown-mixed") }
+      ctx.expect(frame(puzzleID) != nil, "persistent puzzle stays visible after unpinning")
+      let thirdNow = try ctx.unwrap(icon(four[2]), "the 3rd's icon")
+      ctx.expect(abs(thirdNow.minX - slots[2].minX) < 0.5, "the 3rd stayed in its place", "\(thirdNow) vs \(slots[2])")
     }
 
     // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front
@@ -248,8 +252,8 @@ extension UISuites {
         await E2EInput.hover(to: middle(bPuzzle), in: w)
         await ctx.sleep(0.2)
         await E2EInput.click(at: middle(bPuzzle), in: w)
-        try await ctx.waitUntil("B's dropdown with the 3rd and B's own", timeout: 3) {
-          four.dropFirst(2).allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
+        try await ctx.waitUntil("B's popover shows icon tiles for B's active extensions", timeout: 3) {
+          four.allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
         }
         await ctx.sleep(0.4)
         ctx.expect(windowShowing("workspaceSettings.extension.\(ownA)") == nil, "A's own isn't in B's dropdown")
@@ -257,20 +261,19 @@ extension UISuites {
       // B's own from its dropdown: its popup is B's, hanging from B's puzzle.
       try await openDropdown()
       let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(ownB)"), "B's own tile")
-      await E2EInput.click(at: middle(tile), in: tw)
+      await E2EInput.click(at: NSPoint(x: tile.minX + 24, y: tile.minY + 16), in: tw)
       try await popupHangs(from: bPuzzle, ownB, "B's puzzle")
 
-      // Its badge unpins it in B (a tile acting on A would unpin nothing): B's puzzle goes and its 3rd icon comes; A keeps
-      // its own pinned and its puzzle.
+      // Its pin badge unpins it in B (never touching A's pins).
       try await openDropdown()
       let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(ownB)"), "B's own pin badge")
       await E2EInput.click(at: middle(badge), in: pw)
-      try await ctx.waitUntil("the badge unpins it in B", timeout: 3) { !model.isPinned(ownB, in: wsB) }
+      try await ctx.waitUntil("the pin badge unpins it in B", timeout: 3) { !model.isPinned(ownB, in: wsB) }
       ctx.expect(model.isPinned(ownA, in: wsA) && model.pinnedExtensions(in: wsA).map(\.id) == fourA, "A's pins as they were")
-      try await ctx.waitUntil("B's puzzle goes, its 3rd icon comes", timeout: 3) { puzzle(b.ws) == nil && icon(b.ws, four[2]) != nil }
+      try await ctx.waitUntil("B keeps its 3 inline icons and persistent puzzle", timeout: 3) { puzzle(b.ws) != nil && icon(b.ws, four[2]) != nil }
       try await front(a, "a")
       try await ctx.waitUntil("A's puzzle back, none of B's", timeout: 5) {
-        puzzle(a.ws) != nil && icon(a.ws, fourA[2]) == nil && icon(b.ws, fourA[0]) == nil
+        puzzle(a.ws) != nil && icon(a.ws, fourA[2]) != nil && icon(b.ws, fourA[0]) == nil
       }
     }
 
@@ -325,10 +328,10 @@ extension UISuites {
           let badge = try ctx.unwrap(E2EViewFrames.frame(badgeID, in: w), "the badge")
           let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
           Self.attachCrop(ctx, image, w, button.insetBy(dx: -30, dy: -6), "topbar-extension-badge-\(name)-\(scheme.rawValue)")
-          // Window coordinates, bottom-left origin: the 17 pt icon is centred in its button.
+          // Window coordinates, bottom-left origin: the 16 pt icon is centred in its 28 × 28 button plate.
           let frames = "badge \(badge), button \(button)"
-          ctx.expect(abs(badge.maxX - (button.midX + 8.5 + 5)) <= 0.5, "badge \(what) ends 5 pt past the icon's right edge", frames)
-          ctx.expect(abs(badge.midY - (button.midY - 8.5)) <= 1, "badge \(what) centred on the icon's bottom edge", frames)
+          ctx.expect(abs(badge.maxX - (button.midX + 8 + 5)) <= 0.5, "badge \(what) ends 5 pt past the icon's right edge", frames)
+          ctx.expect(abs(badge.midY - (button.midY - 8)) <= 1, "badge \(what) centred on the icon's bottom edge", frames)
           ctx.expect(badge.width >= 11.5 && badge.height >= 10.5, "badge \(what) at least 12 × 11 pt", frames)
           let pixels = try ctx.unwrap(E2ERegion(image, w, badge.insetBy(dx: -2, dy: -2)), "the badge's pixels")
           // Its fill at each edge's middle, just inside: what its button cut off shows the bar instead.

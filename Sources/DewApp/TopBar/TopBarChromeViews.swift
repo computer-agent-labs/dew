@@ -172,6 +172,16 @@ class TopBarTrackingNSView: NSView {
 
 final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   var onClick: (@MainActor () -> Void)?
+  var isEnabled = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      if !isEnabled {
+        cancelPress()
+        setHovering(false)
+      }
+      window?.invalidateCursorRects(for: self)
+    }
+  }
   /// A modal was up when the pointer was last seen over it (Settings, Lazy Search, a question): no hover look, tooltip
   /// or pointing hand, as for the buttons beside it.
   private var covered = false {
@@ -182,6 +192,7 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   override var tracksMoves: Bool { true }
 
   override var takesHover: Bool {
+    guard isEnabled else { return false }
     covered = isUnderDewModal
     return !covered
   }
@@ -190,7 +201,7 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   override func mouseMoved(with event: NSEvent) { setHovering(takesHover) }
 
   override func resetCursorRects() {
-    if !covered { super.resetCursorRects() }
+    if isEnabled && !covered { super.resetCursorRects() }
   }
   var onLongPress: (@MainActor (NSView, NSEvent) -> Void)?
   private var pressTask: Task<Void, Never>?
@@ -203,13 +214,14 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
 
   // Pointer action: history-hold
   override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
     longPressFired = false
     pressEvent = event
     setPressed(true)
     pressTask?.cancel()
     pressTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: Self.longPressDuration) } catch { return }
-      guard let self, let event = self.pressEvent else { return }
+      guard let self, self.isEnabled, let event = self.pressEvent else { return }
       self.longPressFired = true
       self.pressTask = nil
       // The history menu takes the mouse from here: no mouse-up comes.
@@ -221,12 +233,13 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   /// Dragged out: no longer looks held (a release there doesn't click; holding still opens the history menu, as before).
   // Pointer action: history-hold
   override func mouseDragged(with event: NSEvent) {
-    guard pressEvent != nil else { return }
+    guard isEnabled, pressEvent != nil else { return }
     setPressed(contains(event) && !longPressFired)
   }
 
   // Pointer action: history-hold
   override func mouseUp(with event: NSEvent) {
+    guard isEnabled else { return }
     let wasLongPress = longPressFired
     setPressed(false)
     cancelPress()

@@ -172,6 +172,9 @@ final class ExtensionIcon: NSView {
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
+      icon.cornerRadius = 3
+      icon.cornerCurve = .continuous
+      icon.masksToBounds = true
       // Centred on whole pixels of the WINDOW: rounded in this view's own space, an icon in a
       // view on a half point (the manager's tiles) sat half a pixel right, both its sides blended (read as ~2 px bigger
       // and softer), and a pixel low.
@@ -181,6 +184,8 @@ final class ExtensionIcon: NSView {
       icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
+      icon.cornerRadius = 0
+      icon.masksToBounds = false
       icon.frame = TextPixels.snapped(Pixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     }
     icon.opacity = needsYou ? 0.6 : 1

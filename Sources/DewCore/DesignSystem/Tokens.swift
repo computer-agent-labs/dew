@@ -17,16 +17,16 @@ public enum Metrics {
   public static let sidebarDefaultWidth: CGFloat = 315
 
   // MARK: Top bar
-  /// Under the window's 8 pt margin: 3 pt, the 30 pt row, 5 pt (`TopBar.rowTop`), so the row's middle (and the
-  /// stoplights') is 26 pt down, as in macOS's unified toolbar. It was 48, the row 2 pt lower.
-  public static let topBarHeight: CGFloat = 46
+  /// Under the window's 8 pt margin: 8 pt, the 30 pt row, 8 pt (`TopBar.rowTop`), giving a 46 pt card band whose row
+  /// middle (and stoplights' vertical centre) is 31 pt down (27 pt edge to edge).
+  public static let topBarHeight: CGFloat = 54
   public static let topBarRowHeight: CGFloat = 30
-  /// The row sits this far above the middle of the strip under the margin: 2 pt higher than it was centred in a 48 pt
-  /// strip, the 5 pt under it (to the page's card and the sidebar's column) kept.
-  public static let topBarRowLift: CGFloat = 1
-  public static let topBarButtonMaxWidth: CGFloat = 35
+  /// Vertical offset from the middle of the strip under the margin (0: symmetric 8 + 30 + 8 padding).
+  public static let topBarRowLift: CGFloat = 0
+  public static let topBarButtonMaxWidth: CGFloat = 28
   public static let topBarButtonHeight: CGFloat = 28
-  public static let topBarButtonCornerRadius: CGFloat = 5
+  public static let topBarButtonCornerRadius: CGFloat = 6
+  public static let topBarPlateGap: CGFloat = 4
   public static let topBarSymbolSize: CGFloat = 16
   /// Ask Dew in the sidebar's row: "Ask Dew" on a raised glass key, 24 pt tall in the
   /// row's 28, at the Lazy Search highlighted row's radius 8; 10 pt either side of the words, 7 either side of the glyph

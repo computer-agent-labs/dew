@@ -24,8 +24,8 @@ extension UISuites {
       }
       try await ctx.clickRow(d, w, t["page"])
       _ = try await ctx.readyBrowser(d, w, t["page"])
-      @MainActor func hovered() -> Bool { E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) != nil }
-      @MainActor func pillFrame() -> NSRect? { E2EViewFrames.frame("topbar.titleBar", in: w) }
+      @MainActor func hovered() -> Bool { (SettingsStills.view("topbar.titleBar", in: w) as? TitlePill)?.isTitleHovered == true }
+      @MainActor func pillFrame() -> NSRect? { E2EViewFrames.frame("topbar.titleArea", in: w) ?? E2EViewFrames.frame("topbar.titleBar", in: w) }
 
       // Full width, its top at the menu bar.
       w.setFrame((w.screen ?? NSScreen.main)?.visibleFrame ?? frame, display: true)

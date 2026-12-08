@@ -125,50 +125,59 @@ final class LocalProjectChip: NSView {
     guard let label else { return }
     let appearance = effectiveAppearance
     let open = cardShown
-    // The slot is the pill's (30 pt); the plate 22 pt, centred; its width the label's less the 4 pt the pill adds.
-    let width = max(0, bounds.width - 4)
+    // Unified top bar plate: 28 pt tall, continuous r6, transparent at rest with neutral hover/press/open fills.
     let badgeWidth = LocalProjectButtonMetrics.badgeWidth(errors)
-    let plateFrame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - LocalProjectButtonMetrics.height) / 2,
-                            width: width, height: LocalProjectButtonMetrics.height)
-    let fill = open ? accent.withAlphaComponent(0.14) : NSColor.labelColor.opacity(hovering ? 0.08 : 0.05)
+    let plateFrame = CGRect(x: 0, y: (bounds.height - LocalProjectButtonMetrics.height) / 2,
+                            width: bounds.width, height: LocalProjectButtonMetrics.height)
+    let fillOpacity: Double = pressed ? (ink?.pressPlateOpacity ?? 0.14)
+      : open ? (ink?.openPlateOpacity ?? 0.10)
+      : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
     plate.frame = plateFrame
-    plate.backgroundColor = fill.cgColor(in: appearance)
-    // The band's icon ink at rest, the accent at 90 % hovered or open (`ink?.accent(accent, opacity: 0.9)`).
-    let inkColor: NSColor = (open || hovering) ? Ink.accent(accent, on: ink, appearance: appearance, opacity: 0.9)
+    plate.cornerRadius = LocalProjectButtonMetrics.cornerRadius
+    plate.backgroundColor = NSColor.labelColor.opacity(fillOpacity).cgColor(in: appearance)
+    // Neutral icon ink at rest and hover; accent only while the project card is open.
+    let inkColor: NSColor = open ? Ink.accent(accent, on: ink, appearance: appearance)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
-    let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .semibold)
+    let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .regular)
     // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     mark.contentTintColor = inkColor
-    var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
-    serverDot.isHidden = label.server == nil
-    if let server = label.server {
-      serverDot.mark = server
-      serverDot.frame = CGRect(x: x, y: plateFrame.midY - 3, width: 6, height: 6)
-      x += LocalProjectButtonMetrics.dotRoom
+    let iconOnly = label.text == nil && label.server == nil && !label.dot && errors == 0
+    if iconOnly {
+      serverDot.isHidden = true
+      dot.isHidden = true
+      mark.frame = plateFrame
+    } else {
+      var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
+      serverDot.isHidden = label.server == nil
+      if let server = label.server {
+        serverDot.mark = server
+        serverDot.frame = CGRect(x: x, y: plateFrame.midY - 3, width: 6, height: 6)
+        x += LocalProjectButtonMetrics.dotRoom
+      }
+      mark.frame = CGRect(x: x, y: plateFrame.minY, width: LocalProjectButtonMetrics.markRoom, height: plateFrame.height)
+      x += LocalProjectButtonMetrics.markRoom
+      if label.text != nil {
+        x += LocalProjectButtonMetrics.spacing
+        words.textColor = inkColor
+        let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
+        let size = words.intrinsicContentSize
+        words.frame = CGRect(x: x - TitlePill.textInset, y: plateFrame.midY - ceil(size.height) / 2,
+                             width: max(0, min(room, ceil(size.width))) + 2 * TitlePill.textInset, height: ceil(size.height))
+        x += min(room, ceil(size.width) - 2 * TitlePill.textInset)
+      }
+      dot.isHidden = !label.dot
+      if label.dot {
+        dot.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 3, width: 6, height: 6)
+        dot.backgroundColor = accent.cgColor(in: appearance)
+        x += LocalProjectButtonMetrics.dotRoom
+      }
+      if errors > 0 {
+        badge.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
+      }
     }
-    mark.frame = CGRect(x: x, y: plateFrame.minY, width: LocalProjectButtonMetrics.markRoom, height: plateFrame.height)
-    x += LocalProjectButtonMetrics.markRoom
-    if label.text != nil {
-      x += LocalProjectButtonMetrics.spacing
-      words.textColor = inkColor
-      let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
-      let size = words.intrinsicContentSize
-      words.frame = CGRect(x: x - TitlePill.textInset, y: plateFrame.midY - ceil(size.height) / 2,
-                           width: max(0, min(room, ceil(size.width))) + 2 * TitlePill.textInset, height: ceil(size.height))
-      x += min(room, ceil(size.width) - 2 * TitlePill.textInset)
-    }
-    dot.isHidden = !label.dot
-    if label.dot {
-      dot.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 3, width: 6, height: 6)
-      dot.backgroundColor = accent.cgColor(in: appearance)
-      x += LocalProjectButtonMetrics.dotRoom
-    }
-    if errors > 0 {
-      badge.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
-    }
-    // Pressed in to 0.96 about its middle (`PressShrinkButtonStyle(scale: 0.96)`).
-    let k: CGFloat = pressed ? 0.96 : 1
+    // Pressed in to 0.97 about its middle, matching unified top bar plates.
+    let k: CGFloat = pressed ? 0.97 : 1
     let c = CGPoint(x: bounds.midX, y: bounds.midY)
     layer?.sublayerTransform = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-c.x, -c.y, 0), CATransform3DMakeScale(k, k, 1)),
                                                    CATransform3DMakeTranslation(c.x, c.y, 0))

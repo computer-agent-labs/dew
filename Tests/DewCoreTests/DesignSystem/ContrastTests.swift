@@ -59,4 +59,33 @@ final class ContrastTests: XCTestCase {
     let blue = RGBA(hex: "0A66C2")!
     XCTAssertGreaterThanOrEqual(blue.minimumContrast(over: ToolbarInk(backgrounds: [white], isDark: false).backgrounds), Contrast.icon)
   }
+
+  /// Disabled navigation glyphs stay visibly dimmed yet pass 3:1 contrast across light, dark, Magic solid,
+  /// Magic multi-stop gradient, and Incognito bands, and hover/press plates step up on strong bands.
+  func testToolbarInkDisabledIconAndPlateOpacitiesAcrossBands() {
+    let cases: [(name: String, backgrounds: [RGBA], isDark: Bool, expectStrong: Bool)] = [
+      ("light", [white], false, false),
+      ("dark", [RGBA(hex: "1E1E22")!], true, false),
+      ("incognito", [RGBA(hex: "18181C")!], true, false),
+      ("magic-red", [RGBA(hex: "FF0000")!], false, true),
+      ("magic-gradient", [RGBA(hex: "FF0000")!, RGBA(hex: "C026D3")!, RGBA(hex: "1D4ED8")!], true, true),
+    ]
+    for c in cases {
+      let ink = ToolbarInk(backgrounds: c.backgrounds, isDark: c.isDark)
+      XCTAssertEqual(ink.strong, c.expectStrong, c.name)
+      let opacity = ink.disabledIconOpacity()
+      let base = LabelInk.primary(dark: c.isDark)
+      if !c.expectStrong {
+        XCTAssertEqual(opacity, 0.50, accuracy: 0.001, c.name)
+        XCTAssertGreaterThanOrEqual(base.minimumContrast(over: c.backgrounds, opacity: opacity), Contrast.icon, c.name)
+        XCTAssertEqual(ink.hoverPlateOpacity, 0.08, accuracy: 0.001, c.name)
+        XCTAssertEqual(ink.pressPlateOpacity, 0.14, accuracy: 0.001, c.name)
+      } else {
+        XCTAssertGreaterThanOrEqual(opacity, 0.68, c.name)
+        XCTAssertLessThan(opacity, 0.85, "\(c.name): stays dimmer than enabled ink")
+        XCTAssertGreaterThan(ink.hoverPlateOpacity, 0.08, c.name)
+        XCTAssertGreaterThan(ink.pressPlateOpacity, 0.14, c.name)
+      }
+    }
+  }
 }

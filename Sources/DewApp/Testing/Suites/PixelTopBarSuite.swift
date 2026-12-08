@@ -29,7 +29,7 @@ enum PixelTopBar {
   static let appearances: [ColorSchemeSetting] = [.light, .dark]
   static let requires: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine, .captures]
 
-  enum Region { case strip, window, card }
+  enum Region { case strip, window, card, top(CGFloat), bottom(CGFloat), rect(NSRect) }
 
   struct Scene {
     let d: any E2EShellDriving
@@ -111,9 +111,19 @@ enum PixelTopBar {
     let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
     switch region {
     case .window: return NSRect(x: 0, y: 0, width: wd, height: h)
-    // The top 55 pt: the bar and 6 pt of the card under it (fixed, not from the page's view, which an error page moves).
-    case .strip: return NSRect(x: 0, y: h - 55, width: wd, height: 55)
+    // The top bar plus 9 pt of the card under it (fixed from Metrics.topBarHeight, not from the page's view).
+    case .strip:
+      let stripH = Metrics.topBarHeight + 9
+      return NSRect(x: 0, y: h - stripH, width: wd, height: stripH)
     case .card: return page.insetBy(dx: -14, dy: -14).intersection(NSRect(x: 0, y: 0, width: wd, height: h))
+    case .top(let height):
+      let clamped = min(h, max(1, height))
+      return NSRect(x: 0, y: h - clamped, width: wd, height: clamped)
+    case .bottom(let height):
+      let clamped = min(h, max(1, height))
+      return NSRect(x: 0, y: 0, width: wd, height: clamped)
+    case .rect(let r):
+      return r.intersection(NSRect(x: 0, y: 0, width: wd, height: h))
     }
   }
 
@@ -231,9 +241,9 @@ enum PixelTopBar {
       }
       try await hover(ctx, sc, "topbar.sidebarToggle")
       await shoot(ctx, sc, "sidebar-toggle", "hover")
-      // The close light: its centre `stoplightCenterInset` in and down (a fixed point: no frame is read for the
-      // stoplights).
-      await E2EInput.hover(to: NSPoint(x: Metrics.stoplightCenterInset, y: sc.w.frame.height - Metrics.stoplightCenterInset), in: sc.w)
+      // The close light: horizontally `stoplightCenterInset` in, vertically centred on the top bar row.
+      let lightY = Metrics.appMargin + (Metrics.topBarHeight - Metrics.appMargin) / 2 - Metrics.topBarRowLift
+      await E2EInput.hover(to: NSPoint(x: Metrics.stoplightCenterInset, y: sc.w.frame.height - lightY), in: sc.w)
       await shoot(ctx, sc, "stoplights", "close-hover")
       await park(sc)
       // Another window takes key: the stoplights go grey.
@@ -343,7 +353,7 @@ enum PixelTopBar {
       await ctx.sleep(1)
       await park(sc)
       await shoot(ctx, sc, "address", "rest")
-      try await hover(ctx, sc, "topbar.titleBar")
+      try await hover(ctx, sc, "topbar.titleArea")
       await shoot(ctx, sc, "address", "hover")
     }
 
@@ -366,7 +376,7 @@ enum PixelTopBar {
         await ctx.sleep(1)
         await park(sc)
         await shoot(ctx, sc, surface, "rest")
-        try await hover(ctx, sc, "topbar.titleBar")
+        try await hover(ctx, sc, "topbar.titleArea")
         await shoot(ctx, sc, surface, "hover")
         await park(sc)
       }
@@ -384,7 +394,7 @@ enum PixelTopBar {
       await ctx.sleep(0.8)
       await park(sc)
       await shoot(ctx, sc, "breadcrumb", "rest")
-      try await hover(ctx, sc, "topbar.titleBar")
+      try await hover(ctx, sc, "topbar.titleArea")
       await shoot(ctx, sc, "breadcrumb", "title-hover")
     }
 
@@ -585,6 +595,115 @@ enum PixelTopBar {
       await shoot(ctx, sc, "your-buttons", "overflow-narrow")
       sc.w.setContentSize(size)
       app.preferences.buttonLayout = .standard
+    }
+
+    s.test("topbar: sidebar placements (left, right, top strip, bottom strip) and split", timeout: 240, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let app = sc.app
+      let savedPlacement = app.sidebarPlacement
+      let wsID = try ctx.unwrap(UUID(uuidString: sc.tree.ws), "workspace id")
+      let system = app.extensions
+      var made: [ExtensionInfo] = []
+      if let system {
+        made = [
+          try await UISuites.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+          try await UISuites.madeExtension(ctx, name: "Password Keeper", symbol: "key.fill", color: .systemBlue),
+          try await UISuites.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+          try await UISuites.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen),
+        ]
+        for info in made {
+          try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { system.model.installed.contains { $0.id == info.id } }
+          system.model.setPinned(info.id, in: wsID, pinned: false)
+        }
+        // Pin two extensions and leave two unpinned so both bars and the puzzle menu show a real mix.
+        for info in made.prefix(2) { system.model.setPinned(info.id, in: wsID, pinned: true) }
+      }
+      ctx.onCleanup {
+        if let system {
+          if system.popup != nil { system.closePopup() }
+          for info in made { system.model.setPinned(info.id, in: wsID, pinned: false) }
+        }
+        app.effects.setSplitScreen(open: false)
+        app.sidebarPlacement = savedPlacement
+      }
+
+      // Open a second tab so horizontal tab strips (top/bottom) show realistic multiple pills.
+      if let ws = app.library.workspace(withID: wsID) {
+        _ = app.actions.createTab(in: ws, url: try ctx.fixture("/nav/b.html"), switchToTab: false)
+      }
+      await ctx.sleep(0.5)
+
+      let placements: [(SidebarPlacement, String, Region)] = [
+        (.left, "left", .top(112)),
+        (.right, "right", .top(112)),
+        (.top, "top-strip", .top(132)),
+        (.bottom, "bottom-strip", .top(96)),
+      ]
+      for (placement, label, region) in placements {
+        app.sidebarPlacement = placement
+        await ctx.sleep(0.9)
+        await park(sc)
+        await shoot(ctx, sc, "placement-\(label)", "rest", region, settle: 0.7)
+        if placement == .bottom {
+          app.colorScheme = .dark
+          await ctx.sleep(0.7)
+          await shot(ctx, sc, "pixel/topbar/placement-bottom-strip/window/dark", .window)
+          app.colorScheme = .light
+          await ctx.sleep(0.5)
+        }
+      }
+
+      // Split screen with left sidebar (dark + light) and right sidebar (dark).
+      app.sidebarPlacement = .left
+      let side = try ctx.unwrap(app.actions.createTab(in: try ctx.unwrap(app.currentWorkspace, "workspace"), url: try ctx.fixture("/nav/b.html"),
+                                                      switchToTab: true, displayInSideView: true), "side page")
+      app.effects.setSplitScreen(open: true)
+      try await ctx.waitUntil("the side page's row", timeout: 8) { E2EViewFrames.frame("topbar.side.titleBar", in: sc.w) != nil }
+      try? await ctx.waitUntil("the side page loaded", timeout: 10) { side.liveState.loadState == .loaded(nil) }
+      await ctx.sleep(0.9)
+      await park(sc)
+      await shoot(ctx, sc, "placement-split-left", "rest", .top(112), settle: 0.7)
+      app.sidebarPlacement = .right
+      await ctx.sleep(0.9)
+      await park(sc)
+      app.colorScheme = .dark
+      await ctx.sleep(0.7)
+      await shot(ctx, sc, "pixel/topbar/placement-split-right/rest/dark", .top(112))
+      app.effects.setSplitScreen(open: false)
+      app.sidebarPlacement = .left
+      await ctx.sleep(0.8)
+
+      // Open the extensions puzzle menu if present (always present after our cleanup).
+      let puzzleID = "extension.overflow.\(sc.tree.ws)"
+      if let puzzle = E2EViewFrames.frame(puzzleID, in: sc.w) {
+        app.colorScheme = .dark
+        await ctx.sleep(0.6)
+        await E2EInput.hover(to: NSPoint(x: puzzle.midX, y: puzzle.midY), in: sc.w)
+        await ctx.sleep(0.2)
+        await E2EInput.click(at: NSPoint(x: puzzle.midX, y: puzzle.midY), in: sc.w)
+        await ctx.sleep(0.7)
+        await shot(ctx, sc, "pixel/topbar/placement-extensions/open/dark", .top(320))
+        if let list = NSApp.windows.first(where: { $0.isVisible && E2EViewFrames.frame("extension.overflow.list", in: $0) != nil }) {
+          await windowShot(ctx, list, "pixel/topbar/placement-extensions/popover/dark")
+        }
+        await park(sc)
+        await E2EInput.click(at: NSPoint(x: sc.w.frame.width / 2, y: sc.w.frame.height / 2), in: sc.w)
+      }
+
+      // Close-up of the uniform 32 pt trailing icon spacing on Right sidebar (light + dark) and trailing bar crop.
+      app.sidebarPlacement = .right
+      await ctx.sleep(0.7)
+      await park(sc)
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.55)
+        if let puzzle = E2EViewFrames.frame(puzzleID, in: sc.w), let toggle = E2EViewFrames.frame("topbar.sidebarToggle", in: sc.w) {
+          let gapCrop = NSRect(x: puzzle.minX - 10, y: sc.w.frame.height - 62, width: (toggle.maxX + 12) - (puzzle.minX - 10), height: 62)
+          await shot(ctx, sc, "pixel/topbar/spacing/right-uniform/\(scheme.rawValue)", .rect(gapCrop))
+        }
+      }
+      app.sidebarPlacement = .left
+      app.colorScheme = .light
     }
   }
 }

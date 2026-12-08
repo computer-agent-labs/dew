@@ -271,6 +271,19 @@ final class ButtonListRow: NSView {
 final class ButtonOverflowList: NSView, NSPopoverDelegate {
   private unowned let app: AppState
   let place: ButtonLayout.Place
+  /// Presentation-only folded actions (e.g. Back, Forward, Reload/Stop in extreme-narrow panes), preserving saved
+  /// `ButtonLayout` tokens and drag targets.
+  struct ExtraRow: Equatable {
+    var id: String
+    var icon: IconSpec
+    var title: String
+    var disabled: Bool
+    var action: () -> Void
+    static func == (lhs: ExtraRow, rhs: ExtraRow) -> Bool {
+      lhs.id == rhs.id && lhs.icon == rhs.icon && lhs.title == rhs.title && lhs.disabled == rhs.disabled
+    }
+  }
+  var extraRows: [ExtraRow] = [] { didSet { if extraRows != oldValue { rebuild() } } }
   var items: [ButtonLayout.Item] { didSet { if items != oldValue { rebuild() } } }
   /// A local page whose project button folded into this "…" (`ProjectFold.folded`): its row first, opening its card
   /// (`openProject`) from the "…" (`ButtonOverflowList.project`).
@@ -319,7 +332,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
 
   /// Its height for what it lists.
   var fittingHeight: CGFloat {
-    let n = CGFloat(items.count) + (editing ? 0 : 1) + (projectRow ? 1 : 0)
+    let n = CGFloat(items.count) + (editing ? 0 : 1 + CGFloat(extraRows.count)) + (projectRow ? 1 : 0)
     let gaps = CGFloat(max(0, rows.count - 1)) * 2 + (editing ? 0 : 9 + 2)
     return 6 + n * ButtonListRow.height + gaps + 6
   }
@@ -382,6 +395,23 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
     rows.forEach { $0.removeFromSuperview() }
     rows.removeAll()
     let env = app.commandSystem?.env
+    if !editing {
+      for extra in extraRows {
+        let row = ButtonListRow(icon: extra.icon, title: extra.title)
+        row.followPalette { [weak app] in app?.palette }
+        row.disabled = extra.disabled
+        row.setAccessibilityIdentifier("buttonOverflow.\(extra.id)")
+        ViewAnchors.tag(row, "buttonOverflow.\(extra.id)")
+        row.action = { [weak self] in
+          guard let self else { return }
+          let app = self.app
+          self.close()
+          BarButtons.giveKeyBack(app)
+          extra.action()
+        }
+        rows.append(row)
+      }
+    }
     if projectRow, let project, let label = TitlePill.projectLabel(tab: project, app: app) {
       let row = ButtonListRow(icon: .symbol(label.mark.rawValue),
                                   title: LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: project)))

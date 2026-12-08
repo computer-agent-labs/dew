@@ -69,10 +69,18 @@ enum SymbolImages {
 
   private static var spoken: [String: (isSymbol: Bool, name: String?)] = [:]
 
+  /// Dew's upright classic extensions puzzle symbol (C1-smooth vector outline matched to the top bar's 1.4 pt stroke).
+  static let extensionsPuzzleSymbol = "dew.extensions.puzzle"
+
   /// Whether `name` is an SF Symbol, and what VoiceOver calls it (its description: "Search", "Forward"); not a symbol
   /// (an emoji, a letter), or one with no description: nil. Looked up once per name.
   static func spokenName(_ name: String) -> (isSymbol: Bool, name: String?) {
     if let known = spoken[name] { return known }
+    if name == Self.extensionsPuzzleSymbol {
+      let found: (isSymbol: Bool, name: String?) = (true, "Extensions")
+      spoken[name] = found
+      return found
+    }
     // Dew's own pin (`DewSymbol.pin`…) is the system's pin turned: VoiceOver says the system symbol's name ("Pin").
     if name.hasPrefix("dew."), DewSymbol(rawValue: name) != nil { return spokenName(String(name.dropFirst(4))) }
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
@@ -268,6 +276,9 @@ enum SymbolImages {
   private static func render(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, appearance: NSAppearance,
                              scale: CGFloat) -> Rendered? {
     let resolved = resolve(color, in: appearance)
+    if name == Self.extensionsPuzzleSymbol {
+      return renderExtensionsPuzzle(pointSize: pointSize, color: resolved, appearance: appearance, scale: scale)
+    }
     // Monochrome: one colour over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
     // `questionmark.circle.fill` came out a plain disc with no "?").
     guard let symbol = symbolImage(name, pointSize: pointSize, weight: weight) else { return nil }
@@ -289,6 +300,76 @@ enum SymbolImages {
     }
     guard let cg = drawn else { return nil }
     return Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)
+  }
+
+  /// Renders Dew's upright classic extensions puzzle (`extensionsPuzzleSymbol`: top knob, right knob, left notch)
+  /// with C1-tangent arcs at the top bar's 1.4 pt rounded outline weight.
+  private static func renderExtensionsPuzzle(pointSize: CGFloat, color: NSColor, appearance: NSAppearance,
+                                             scale: CGFloat) -> Rendered? {
+    let canvas: CGFloat = max(12, (pointSize * 1.45).rounded())
+    let pixels = Int((canvas * scale).rounded(.up))
+    let pixelSize = CGSize(width: CGFloat(pixels) / scale, height: CGFloat(pixels) / scale)
+    let unit = pointSize / 15.5
+    let strokeW = 1.42 * unit
+    let drawn = TintBitmap.image(pixelsWide: pixels, pixelsHigh: pixels, points: pixelSize, inks: [color], appearance: appearance) {
+      guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+      ctx.setStrokeColor(color.cgColor)
+      ctx.setLineWidth(strokeW)
+      ctx.setLineCap(.round)
+      ctx.setLineJoin(.round)
+
+      // Smooth C1-tangent puzzle tab/notch along segment p0 -> p1. For a clockwise path in y-up coords, left normal
+      // (-uy, ux) points outside the polygon (+1 = outward knob, -1 = inward notch, 0 = flat).
+      func addPuzzleSegment(_ path: CGMutablePath, from p0: CGPoint, to p1: CGPoint, tab: Int,
+                            knobR: CGFloat = 1.78, knobD: CGFloat = 1.65, fillet: CGFloat = 0.55) {
+        if tab == 0 { path.addLine(to: p1); return }
+        let dx = p1.x - p0.x, dy = p1.y - p0.y
+        let len = hypot(dx, dy)
+        guard len > 0.01 else { path.addLine(to: p1); return }
+        let ux = dx / len, uy = dy / len
+        let sign = CGFloat(tab)
+        let nx = -uy * sign, ny = ux * sign
+        let mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2
+        let r = knobR * unit, d = knobD * unit, f = fillet * unit
+        let xf = sqrt(max(0.01, (r + f) * (r + f) - (d - f) * (d - f)))
+        let f1 = CGPoint(x: mx - ux * xf + nx * f, y: my - uy * xf + ny * f)
+        let cb = CGPoint(x: mx + nx * d, y: my + ny * d)
+        let f2 = CGPoint(x: mx + ux * xf + nx * f, y: my + uy * xf + ny * f)
+        let e1 = CGPoint(x: mx - ux * xf, y: my - uy * xf)
+        let t1 = CGPoint(x: f1.x + (cb.x - f1.x) * (f / (r + f)), y: f1.y + (cb.y - f1.y) * (f / (r + f)))
+        let t2 = CGPoint(x: f2.x + (cb.x - f2.x) * (f / (r + f)), y: f2.y + (cb.y - f2.y) * (f / (r + f)))
+        let e2 = CGPoint(x: mx + ux * xf, y: my + uy * xf)
+        path.addLine(to: e1)
+        path.addArc(center: f1, radius: f, startAngle: atan2(e1.y - f1.y, e1.x - f1.x),
+                    endAngle: atan2(t1.y - f1.y, t1.x - f1.x), clockwise: sign < 0)
+        path.addArc(center: cb, radius: r, startAngle: atan2(t1.y - cb.y, t1.x - cb.x),
+                    endAngle: atan2(t2.y - cb.y, t2.x - cb.x), clockwise: sign > 0)
+        path.addArc(center: f2, radius: f, startAngle: atan2(t2.y - f2.y, t2.x - f2.x),
+                    endAngle: atan2(e2.y - f2.y, e2.x - f2.x), clockwise: sign < 0)
+        path.addLine(to: p1)
+      }
+
+      let cx = pixelSize.width / 2, cy = pixelSize.height / 2
+      let bw = 11.4 * unit, bh = 11.4 * unit
+      let rect = CGRect(x: cx - bw / 2 - 1.4 * unit, y: cy - bh / 2 - 1.4 * unit, width: bw, height: bh)
+      let x0 = rect.minX, x1 = rect.maxX, y0 = rect.minY, y1 = rect.maxY
+      let r = 2.0 * unit
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: x0 + r, y: y1))
+      addPuzzleSegment(path, from: CGPoint(x: x0 + r, y: y1), to: CGPoint(x: x1 - r, y: y1), tab: 1)
+      path.addArc(center: CGPoint(x: x1 - r, y: y1 - r), radius: r, startAngle: .pi / 2, endAngle: 0, clockwise: true)
+      addPuzzleSegment(path, from: CGPoint(x: x1, y: y1 - r), to: CGPoint(x: x1, y: y0 + r), tab: 1)
+      path.addArc(center: CGPoint(x: x1 - r, y: y0 + r), radius: r, startAngle: 0, endAngle: -.pi / 2, clockwise: true)
+      addPuzzleSegment(path, from: CGPoint(x: x1 - r, y: y0), to: CGPoint(x: x0 + r, y: y0), tab: 0)
+      path.addArc(center: CGPoint(x: x0 + r, y: y0 + r), radius: r, startAngle: -.pi / 2, endAngle: -.pi, clockwise: true)
+      addPuzzleSegment(path, from: CGPoint(x: x0, y: y0 + r), to: CGPoint(x: x0, y: y1 - r), tab: -1)
+      path.addArc(center: CGPoint(x: x0 + r, y: y1 - r), radius: r, startAngle: .pi, endAngle: .pi / 2, clockwise: true)
+      path.closeSubpath()
+      ctx.addPath(path)
+      ctx.strokePath()
+    }
+    guard let cg = drawn else { return nil }
+    return Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: color.alphaComponent)
   }
 }
 

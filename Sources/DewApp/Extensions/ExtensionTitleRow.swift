@@ -2,12 +2,10 @@ import Accessibility
 import AppKit
 import DewCore
 
-/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link
-/// (Extensions/Views/ExtensionTitleRowViews.swift's `ExtensionPillCluster`, `ExtensionPillLayout`): `[ghost] [open, not
-/// pinned] [puzzle] [pinned[1]] [pinned[0]]`, a 28 pt place each (the pill's 24 pt button centred in it) and 2 pt after
-/// the last, the first pinned nearest Copy link, 30 pt tall. Three places at most: four or more pinned, the leftmost
-/// pinned place is the puzzle holding the rest. The open popup hangs from its icon (or, for one in the puzzle, from the
-/// puzzle). Icons coming and going fade on the change's curve (`.transition(.opacity)`); without one, at once.
+/// The workspace's extensions at the trailing edge of the main page's controls (`ExtensionPillCluster`):
+/// `[ghost] [pinned (up to 3, newest leftmost, oldest nearest puzzle)] [puzzle]`, each a uniform 28 × 28 pt plate with
+/// 4 pt gaps (`32 pt` pitch). The persistent puzzle sits at the trailing end whenever extensions are installed and never
+/// consumes a pin slot. Icons coming and going fade on the change's curve; without one, at once.
 @MainActor
 final class ExtensionPillCluster: NSView {
   private let app: AppState
@@ -22,6 +20,31 @@ final class ExtensionPillCluster: NSView {
       observation?.resync()
       sync()
     }
+  }
+  /// Band ink for uniform plates and puzzle glyph legibility across light, dark, Magic, and Incognito bands.
+  var ink: ToolbarInk? {
+    didSet {
+      guard ink != oldValue else { return }
+      for view in icons.values { view.ink = ink }
+      puzzle?.ink = ink
+    }
+  }
+  /// Maximum inline pinned icons allowed by current toolbar width (`0...3`), folding newest-first into the puzzle.
+  var maxInlinePins: Int = ExtensionPillLayout.maxPlaces {
+    didSet {
+      let clamped = max(0, min(maxInlinePins, ExtensionPillLayout.maxPlaces))
+      if clamped != maxInlinePins { maxInlinePins = clamped; return }
+      guard clamped != oldValue else { return }
+      sync()
+    }
+  }
+
+  /// Tears down every icon, puzzle, ghost, observation and anchor before moving or removing the cluster.
+  func leave() {
+    observation?.cancel()
+    observation = nil
+    removeChildren()
+    ViewAnchors.untag(self)
   }
 
   /// Every icon, the puzzle and the ghost (and any still fading out) gone at once: no frame reported, no popover left.
@@ -65,7 +88,7 @@ final class ExtensionPillCluster: NSView {
   }
 
   private func readShown() -> Shown {
-    Shown(layout: system.pillLayout(in: workspaceID), installed: system.model.installed)
+    Shown(layout: system.pillLayout(in: workspaceID, maxInline: maxInlinePins), installed: system.model.installed)
   }
 
   override var isFlipped: Bool { true }
@@ -74,7 +97,7 @@ final class ExtensionPillCluster: NSView {
   /// out on it.
   private func sync(motion: Animation? = nil) {
     let model = system.model
-    let layout = system.pillLayout(in: workspaceID)
+    let layout = system.pillLayout(in: workspaceID, maxInline: maxInlinePins)
     var shown: [NSView] = []
     if let id = layout.ghost, let info = model.info(id) {
       if ghost?.info.id != id {
@@ -94,23 +117,30 @@ final class ExtensionPillCluster: NSView {
       keep.insert(key)
       let view = icons[key] ?? {
         let view = ExtensionIconButton(app: app, system: system, workspaceID: workspaceID)
+        view.ink = ink
         addSubview(view)
         icons[key] = view
         Self.fadeIn(view, motion: motion)
         return view
       }()
+      view.ink = ink
       view.show(info, isTemporary: temporary)
       return view
     }
     if let id = layout.temporary, let info = model.info(id) { shown.append(button(info, temporary: true)) }
-    if !layout.hidden.isEmpty {
+    // Inline pins sit to the puzzle's left, oldest nearest the puzzle so pinning or folding newest-first never moves surviving pins.
+    for info in layout.inline.reversed().compactMap(model.info) { shown.append(button(info, temporary: false)) }
+    if layout.showPuzzle {
       let view = puzzle ?? {
         let view = ExtensionPillOverflowButton(app: app, system: system, workspaceID: workspaceID)
+        view.ink = ink
         addSubview(view)
         puzzle = view
         Self.fadeIn(view, motion: motion)
         return view
       }()
+      view.ink = ink
+      view.inlineIDs = Set(layout.inline)
       view.heldIDs = layout.hidden
       shown.append(view)
     } else if let old = puzzle {
@@ -118,7 +148,6 @@ final class ExtensionPillCluster: NSView {
       old.leave()
       Self.fadeOut(old, motion: motion)
     }
-    for info in layout.inline.reversed().compactMap(model.info) { shown.append(button(info, temporary: false)) }
     for (key, view) in icons where !keep.contains(key) {
       icons[key] = nil
       view.leave()
@@ -151,51 +180,46 @@ final class ExtensionPillCluster: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
   }
 
-  /// Each place's width: a 24 pt button with 2 pt either side. An icon is a 15-17 pt picture filling its button where
-  /// the pill's glyphs are 12-14 pt (reload, copy link), so on the pill's 24 pt pitch the gaps between icons would
-  /// come out 8 pt beside reload's 10.5, and look uneven. 28 pt keeps the gaps about 12 pt; the button and its hover
-  /// stay 24 pt, as the pill's.
-  static let placeWidth: CGFloat = 28
-  /// After the last place, before Copy link: its 14 pt glyph is wider than reload's, so the gap before it needs 2 pt more.
-  static let trailing: CGFloat = 2
+  /// Each place is a uniform 28 × 28 pt plate (`Metrics.topBarButtonMaxWidth`), separated by 4 pt (`Metrics.topBarPlateGap`).
+  static let placeWidth: CGFloat = Metrics.topBarButtonMaxWidth
+  static let gap: CGFloat = Metrics.topBarPlateGap
 
-  /// The cluster's width for `places` icons (`placeWidth` each and `trailing`), nothing without one.
-  static func width(places: Int) -> CGFloat { places > 0 ? CGFloat(places) * placeWidth + trailing : 0 }
+  /// The cluster's width for `places` buttons (28 pt each with 4 pt gaps), nothing without one.
+  static func width(places: Int) -> CGFloat {
+    places > 0 ? CGFloat(places) * placeWidth + CGFloat(places - 1) * gap : 0
+  }
 
-  override var fittingSize: NSSize { NSSize(width: Self.width(places: order.count), height: order.isEmpty ? 0 : 30) }
+  override var fittingSize: NSSize { NSSize(width: Self.width(places: order.count), height: order.isEmpty ? 0 : Metrics.topBarRowHeight) }
 
   override var intrinsicContentSize: NSSize { fittingSize }
 
   override func layout() {
     super.layout()
-    let w = ExtensionIconButton.width
-    var x = (Self.placeWidth - w) / 2
+    var x: CGFloat = 0
+    let size = Self.placeWidth
+    let y = (bounds.height - Metrics.topBarButtonHeight) / 2
     for view in order {
-      // The puzzle fills the 30 pt row; an icon (17 pt, 6 pt above and below) is 29 pt, centred in it.
-      view.frame = view === puzzle ? CGRect(x: x, y: 0, width: w, height: bounds.height)
-        : CGRect(x: x, y: (bounds.height - 29) / 2, width: w, height: 29)
-      x += Self.placeWidth
+      view.frame = CGRect(x: x, y: y, width: size, height: Metrics.topBarButtonHeight)
+      x += size + Self.gap
     }
   }
 }
 
-/// A pinned icon (`ExtensionIconButton`): 17 pt in a 24 pt button (the title pill's) in the tab-text
-/// style (primary at 50 %, 60 % hovered, on primary 8 % hovered, easing 0.1 s; r6); the open popup's icon on primary 10 %
-/// (r7). The page's action state: the icon the extension set and its badge. A tooltip below with the launcher's keys; a
-/// right click: its name, Pin / Unpin, Manage extensions. The open popup hangs from the icon of the active window's current workspace,
-/// which reports its frame in the window.
+/// A pinned icon (`ExtensionIconButton`): 16 pt icon centred in a uniform 28 × 28 pt r6 toolbar plate, with neutral
+/// Settings-style hover/press/open fills (`ToolbarInk`-aware) and `ExtensionBadge` over the corner.
 @MainActor
 final class ExtensionIconButton: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  /// The title pill's buttons' width.
-  static let width: CGFloat = 24
+  /// Uniform main-toolbar plate width.
+  static let width: CGFloat = Metrics.topBarButtonMaxWidth
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID?
   private let interactive: Bool
   private(set) var info: ExtensionInfo?
   private var isTemporary = false
+  var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   /// A click on a non-interactive icon (the ghost's).
   var onTap: (() -> Void)?
   /// `.grayscale(_:)` on the icon (the ghost's 0.8), baked into its picture.
@@ -207,9 +231,10 @@ final class ExtensionIconButton: NSView {
   private let icon: ExtensionIcon
   private var badge: ExtensionBadge?
   private var hovering = false
-  /// The hover as last laid out: only a change of it eases the fill (0.1 s ease-in-out).
-  private var shownHovering: Bool?
-  private var pressed = false
+  /// The hover as last laid out: only a change of it eases the fill (0.1 s ease-out).
+  private var shownPlateOpacity: Double?
+  private var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
+  private let pressBounce = PressBounce(scale: 0.97)
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
   private var observation: StateObservation?
@@ -234,10 +259,10 @@ final class ExtensionIconButton: NSView {
     self.system = system
     self.workspaceID = workspaceID
     self.interactive = interactive
-    icon = ExtensionIcon(system: system, id: "", size: 17)
+    icon = ExtensionIcon(system: system, id: "", size: 16)
     super.init(frame: .zero)
     wantsLayer = true
-    hover.cornerRadius = Metrics.tabActionCornerRadius
+    hover.cornerRadius = Metrics.topBarButtonCornerRadius
     hover.cornerCurve = .continuous
     hover.actions = ["bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(hover)
@@ -367,19 +392,20 @@ final class ExtensionIconButton: NSView {
     let appearance = effectiveAppearance
     let action = state.action
     icon.image = action?.icon
-    icon.frame = CGRect(x: (bounds.width - 17) / 2, y: (bounds.height - 17) / 2, width: 17, height: 17)
-    // The open popup's icon: primary 10 % (r7) under the hover fill.
-    layer?.cornerRadius = 7
+    icon.frame = CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16)
+    layer?.cornerRadius = Metrics.topBarButtonCornerRadius
     layer?.cornerCurve = .continuous
-    layer?.backgroundColor = isOpen ? NSColor.labelColor.opacity(0.1).cgColor(in: appearance) : nil
+    layer?.backgroundColor = nil
     hover.frame = bounds
-    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
-    let hoverChanged = shownHovering.map { $0 != hovering } ?? false
-    shownHovering = hovering
-    LayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance),
-                            animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
-    // `tabActionStyle(.text)`: the label at primary 50 % (60 % hovered); a picture icon isn't tinted.
-    icon.fallbackColor = NSColor.labelColor.opacity(hovering ? 0.6 : 0.5)
+    hover.cornerRadius = Metrics.topBarButtonCornerRadius
+    let plateOpacity: Double = pressed ? (ink?.pressPlateOpacity ?? 0.14)
+      : isOpen ? (ink?.openPlateOpacity ?? 0.10)
+      : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
+    let plateChanged = shownPlateOpacity.map { $0 != plateOpacity } ?? false
+    shownPlateOpacity = plateOpacity
+    LayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(plateOpacity).cgColor(in: appearance),
+                            animation: plateChanged ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
+    icon.fallbackColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
     icon.needsLayout = true
     if let action, !action.badgeText.isEmpty {
       if badge == nil {
@@ -491,11 +517,21 @@ final class ExtensionIconButton: NSView {
   }
 
   // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) { pressed = true }
+  override func mouseDown(with event: NSEvent) {
+    pressed = true
+    pressBounce.down(self)
+  }
+  // Pointer action: none — a button
+  override func mouseDragged(with event: NSEvent) {
+    guard pressed else { return }
+    pressBounce.dragged(event, in: self)
+  }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
-    defer { pressed = false }
-    guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    let wasPressed = pressed
+    pressed = false
+    pressBounce.up(self)
+    guard wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     click()
   }
   override func accessibilityPerformPress() -> Bool { click(); return true }
@@ -641,28 +677,39 @@ final class ExtensionBadge: NSView {
   }
 }
 
-/// The title pill's puzzle (`ExtensionPillOverflowButton`), in the first pinned place once four or more are pinned:
-/// `puzzlepiece.extension` at 13 pt semibold in a 24 × 30 pt tab-icon button, on primary 10 % (r7, 3 pt in above and
-/// below) while its dropdown shows or the open popup is one of its own. Its dropdown (a popover under it) holds the pinned
-/// ones that don't show, as Workspace Settings' tiles (a click opens one, its badge unpins it), with no title or "+".
-/// Their popups hang from it: the active window's current workspace's puzzle reports its frame
-/// (`ExtensionsSystem.reportPuzzleFrame`).
+/// The persistent trailing extensions puzzle (`ExtensionPillOverflowButton`): Dew's upright classic puzzle outline
+/// (`SymbolImages.extensionsPuzzleSymbol`) at 16 pt in a uniform 28 × 28 pt r6 toolbar plate (`TopBarButton` with
+/// `usesPlateStyle = true`). Its popover shows every active extension in the workspace as compact icon tiles
+/// (`ExtensionSettingsTile`, pinned first in pin order, then unpinned A-Z) plus the `+` add/manage tile
+/// (`AddExtensionTile`). Unpinned and folded popups hang from it (`ExtensionsSystem.reportPuzzleFrame`).
 @MainActor
 final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
-  /// The pinned ones it holds, in pin order.
+  /// Inline pinned ids shown beside the puzzle (any open extension NOT in this set lights the puzzle chip).
+  var inlineIDs: Set<String> = [] {
+    didSet {
+      guard inlineIDs != oldValue else { return }
+      takeState()
+    }
+  }
+  /// Pinned ids folded past the inline slots, in pin order.
   var heldIDs: [String] = [] {
     didSet {
       guard heldIDs != oldValue else { return }
-      list?.show(heldIDs)
+      list?.syncPins()
       observation?.resync()
       takeState()
     }
   }
-  private let button = TabActionButton(symbol: "puzzlepiece.extension")
-  private let chip = StillLayer()
+  var ink: ToolbarInk? {
+    didSet {
+      guard ink != oldValue else { return }
+      button.ink = ink
+    }
+  }
+  private let button = TopBarButton(symbol: SymbolImages.extensionsPuzzleSymbol, identifier: "extension.overflow")
   private var popover: DewPopover?
   private var list: ExtensionPillOverflowList?
   private var tip: ToolTip?
@@ -675,7 +722,7 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   private var lastReported: CGRect?
   private let ancestorObservers = ObserverBag()
 
-  /// Whether the open popup is one of its own, and whether it reports its frame (the active window's current workspace).
+  /// Whether the open popup hangs from this puzzle, and whether it reports its frame (the active window's current workspace).
   private struct State: Equatable {
     var open = false
     var reports = false
@@ -687,18 +734,12 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     self.workspaceID = workspaceID
     super.init(frame: .zero)
     wantsLayer = true
-    chip.cornerRadius = 7
-    chip.cornerCurve = .continuous
-    chip.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-    layer?.addSublayer(chip)
-    button.weight = .semibold
-    button.setAccessibilityLabel("More extensions")
-    button.setAccessibilityIdentifier("extension.overflow")
+    button.usesPlateStyle = true
+    button.setAccessibilityLabel("Extensions")
     button.action = { [weak self] in self?.toggle() }
-    // A Full Keyboard Access stop (Tab reaches it, Space opens its dropdown, a focus ring on it).
     button.keyboardFocusable = true
     addSubview(button)
-    tip = ToolTip(on: button, app: app) { [DewToolTip("More extensions")] }
+    tip = ToolTip(on: button, app: app) { [DewToolTip("Extensions")] }
     ViewAnchors.tag(self, "extension.overflow.\(workspaceID.uuidString)")
     observation = StateObservation(value: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.takeState() })
     state = readState()
@@ -712,17 +753,20 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
 
   private func readState() -> State {
-    State(open: system.openExtensionID(in: workspaceID).map { heldIDs.contains($0) } ?? false,
-          reports: app.isActiveWindow && workspaceID == system.currentWorkspaceID)
+    let openID = system.openExtensionID(in: workspaceID)
+    let anchoredHere = openID.map { !inlineIDs.contains($0) } ?? false
+    return State(open: anchoredHere, reports: app.isActiveWindow && workspaceID == system.currentWorkspaceID)
   }
 
   private func takeState() {
     let old = state
     state = readState()
     if state.reports != old.reports {
-      // Its window gone to the back: its frame goes, unless another window's puzzle reported since. Back in front: its
-      // puzzle is the one popups hang from now (`.onChange(of: reports)`), reported again at the next layout.
-      if !state.reports, lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
+      if !state.reports {
+        if lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
+        // Close the list automatically if the active workspace or owning window changes so a stale click cannot act on another workspace.
+        popover?.close()
+      }
       lastReported = nil
     }
     needsLayout = true
@@ -744,10 +788,7 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     button.frame = bounds
-    let lit = (popover?.isShown == true) || state.open
-    chip.isHidden = !lit
-    chip.frame = bounds.insetBy(dx: 0, dy: 3)
-    chip.backgroundColor = NSColor.labelColor.opacity(0.1).cgColor(in: effectiveAppearance)
+    button.isOpen = (popover?.isShown == true) || state.open
     report()
     // Its dropdown hangs from it: moved in the window (the pill folding again, the window resizing), it follows.
     if let popover, popover.isShown, window != nil {
@@ -801,7 +842,6 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     super.viewDidMoveToWindow()
     watchAncestors()
     if window == nil {
-      // `.onDisappear { reportPuzzleFrame(nil, owner:) }`.
       system.reportPuzzleFrame(nil, owner: owner)
       lastReported = nil
       popover?.close()
@@ -810,19 +850,17 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     }
   }
 
-  /// `.dewPopover(isPresented: $showing, arrowEdge: .bottom)`.
+  /// Opens or closes the extensions list popover under the puzzle piece.
   private func toggle() {
     if let popover, popover.isShown {
       popover.close()
       return
     }
     let content = ExtensionPillOverflowList(app: app, system: system, workspaceID: workspaceID) { [weak self] in self?.popover?.close() }
-    content.show(heldIDs)
     let controller = NSViewController()
     controller.view = content
     let popover = DewPopover()
     popover.behavior = .transient
-    // In the window's light or dark, not the page band's (`inWindowAppearance`), again at a theme switch.
     content.appearanceChanged = { [weak popover] in popover?.appearance = $0 }
     content.followAppearance()
     popover.contentViewController = controller
@@ -837,7 +875,6 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     self.popover = popover
     list = content
     placedAt = window.map { _ in convert(bounds, to: nil) }
-    // The dropdown's window takes the keyboard as it opens; with Full Keyboard Access its first tile has it, ringed.
     if let first = content.firstKeyView { content.window?.makeFirstResponder(first) }
     needsLayout = true
   }
@@ -850,22 +887,35 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   }
 }
 
-/// The puzzle's dropdown: the pinned ones that don't show in the pill as Workspace Settings' tiles (48 × 32 pt, 8 pt
-/// apart, `ExtensionSettingsTile`), 5 pt kept on the right and below for their pin badges, 12 pt in; on the popover's own
-/// glass filled with the theme's background.
+/// The puzzle's icon-tile popover: shows every active extension in the workspace as Workspace Settings' compact tiles
+/// (`ExtensionSettingsTile`: 48 × 32 pt r8 plates with 18 pt icon, hover tooltip, and corner pin/unpin badge), pinned
+/// first in pin order then unpinned A-Z on open (keeping order steady while pinning/unpinning), followed by the `+`
+/// add/manage tile (`AddExtensionTile`), on frosted theme glass. Wraps neatly at 4 columns (scrolling past 3 rows).
 @MainActor
 final class ExtensionPillOverflowList: NSView {
+  private static let maxPerRow = 4
+  private static let maxVisibleRows = 3
+  private static let colGap: CGFloat = 8
+  private static let rowGap: CGFloat = 10
+  private static let inset: CGFloat = 12
+  private static let badgeOverhang: CGFloat = 5
+
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
   private let close: () -> Void
+  /// Snapshot order captured on open so toggling pins never jumps tiles under the pointer.
+  private var snapshot: [String] = []
   private var tiles: [String: ExtensionSettingsTile] = [:]
-  private var ordered: [ExtensionSettingsTile] = []
-  /// The theme's colours (read by `paletteObservation`, not in `layout()`).
+  private var ordered: [NSView] = []
+  private let add: AddExtensionTile
+  private let scroll = NSScrollView()
+  private let grid = ExtensionSuggestionsFlipped()
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
-  /// Its size changed (a tile came or went): the popover follows.
+  private var activeObservation: StateObservation?
   var sizeChanged: (() -> Void)?
+  var appearanceChanged: ((NSAppearance?) -> Void)?
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID, close: @escaping () -> Void) {
     self.app = app
@@ -873,21 +923,41 @@ final class ExtensionPillOverflowList: NSView {
     self.workspaceID = workspaceID
     self.close = close
     colors = PaletteColors(app.palette)
+    add = AddExtensionTile(app: app, system: system, workspaceID: workspaceID, onDismiss: close)
     super.init(frame: .zero)
     wantsLayer = true
     ViewAnchors.tag(self, "extension.overflow.list")
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Extensions")
+    setAccessibilityIdentifier("extension.overflow.list")
+
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.verticalScrollElasticity = .allowed
+    scroll.documentView = grid
+    addSubview(scroll)
+    grid.addSubview(add)
+
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.followAppearance()
       self?.needsLayout = true
     }
+    activeObservation = StateObservation(
+      value: { [weak self] in self?.activeIDs() ?? [] },
+      changed: { [weak self] _ in self?.rebuild(preserveOrder: true) }
+    )
+    rebuild(preserveOrder: false)
   }
 
-  /// The popover's appearance, given to it as the theme switches (`followAppearance`).
-  var appearanceChanged: ((NSAppearance?) -> Void)?
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 
-  /// The window's light or dark (`inWindowAppearance`; the high-contrast one with Increase contrast), on the list and its
-  /// popover.
+  override var isFlipped: Bool { true }
+
   func followAppearance() {
     let dark = app.palette.resolvedColorScheme == .dark
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -899,21 +969,49 @@ final class ExtensionPillOverflowList: NSView {
     needsLayout = true
   }
 
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
+  /// Called when pin state changes externally; tiles observe pin state themselves without reordering while open.
+  func syncPins() {
+    needsLayout = true
+  }
 
-  override var isFlipped: Bool { true }
+  /// The first tile, when it takes the keyboard (Full Keyboard Access on).
+  var firstKeyView: NSView? { ordered.first.flatMap { $0.acceptsFirstResponder ? $0 : nil } }
 
-  /// The tiles for `ids`, in their order.
-  func show(_ ids: [String]) {
-    let infos = ids.compactMap(system.model.info)
+  private func activeIDs() -> [String] {
+    system.model.activeExtensions(in: workspaceID).map(\.id)
+  }
+
+  private func orderedExtensions(preserveOrder: Bool) -> [ExtensionInfo] {
+    let active = system.model.activeExtensions(in: workspaceID)
+    let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+    if preserveOrder, !snapshot.isEmpty {
+      var result = snapshot.compactMap { byID[$0] }
+      let seen = Set(result.map(\.id))
+      let added = active.filter { !seen.contains($0.id) }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+      result.append(contentsOf: added)
+      snapshot = result.map(\.id)
+      return result
+    }
+    let pinnedIDs = system.model.pinnedExtensions(in: workspaceID).map(\.id)
+    let pinned = pinnedIDs.compactMap { byID[$0] }
+    let pinnedSet = Set(pinned.map(\.id))
+    let unpinned = active.filter { !pinnedSet.contains($0.id) }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    let all = pinned + unpinned
+    snapshot = all.map(\.id)
+    return all
+  }
+
+  private func rebuild(preserveOrder: Bool) {
+    let infos = orderedExtensions(preserveOrder: preserveOrder)
     var keep: Set<String> = []
-    ordered = infos.map { info in
+    var views: [NSView] = infos.map { info in
       keep.insert(info.id)
       let tile = tiles[info.id] ?? {
         let tile = ExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID)
         tile.onOpen = { [weak self] in self?.close() }
-        addSubview(tile)
+        grid.addSubview(tile)
         tiles[info.id] = tile
         return tile
       }()
@@ -924,6 +1022,8 @@ final class ExtensionPillOverflowList: NSView {
       tile.removeFromSuperview()
       tiles[id] = nil
     }
+    views.append(add)
+    ordered = views
     let size = fittingSize
     if frame.size != size {
       frame.size = size
@@ -932,13 +1032,25 @@ final class ExtensionPillOverflowList: NSView {
     needsLayout = true
   }
 
-  /// The first tile, when it takes the keyboard (Full Keyboard Access on).
-  var firstKeyView: NSView? { ordered.first.flatMap { $0.acceptsFirstResponder ? $0 : nil } }
+  private var columnCount: Int { max(1, min(Self.maxPerRow, ordered.count)) }
+  private var rowCount: Int { max(1, (ordered.count + columnCount - 1) / columnCount) }
+
+  private var contentGridSize: NSSize {
+    let tile = PinnedExtensionsSection.tile
+    let cols = CGFloat(columnCount), rows = CGFloat(rowCount)
+    let w = cols * tile.width + max(0, cols - 1) * Self.colGap + Self.badgeOverhang
+    let h = rows * tile.height + max(0, rows - 1) * Self.rowGap + Self.badgeOverhang
+    return NSSize(width: w, height: h)
+  }
+
+  private var visibleGridHeight: CGFloat {
+    let tile = PinnedExtensionsSection.tile
+    let shownRows = CGFloat(min(rowCount, Self.maxVisibleRows))
+    return shownRows * tile.height + max(0, shownRows - 1) * Self.rowGap + Self.badgeOverhang
+  }
 
   override var fittingSize: NSSize {
-    let n = CGFloat(ordered.count)
-    let tile = PinnedExtensionsSection.tile
-    return NSSize(width: 12 + n * tile.width + max(0, n - 1) * 8 + 5 + 12, height: 12 + tile.height + 5 + 12)
+    NSSize(width: Self.inset * 2 + contentGridSize.width, height: Self.inset * 2 + visibleGridHeight)
   }
 
   override func viewDidMoveToSuperview() {
@@ -948,12 +1060,19 @@ final class ExtensionPillOverflowList: NSView {
 
   override func layout() {
     super.layout()
-    // `popoverFill(theme.background)`: the popover's own colour, over the arrow too.
-    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(colors), under: self,
-                         appearance: effectiveAppearance)
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(colors), under: self, appearance: effectiveAppearance)
     let tile = PinnedExtensionsSection.tile
+    let full = contentGridSize
+    let shownH = visibleGridHeight
+    scroll.frame = CGRect(x: Self.inset, y: Self.inset, width: full.width, height: shownH)
+    grid.frame = CGRect(x: 0, y: 0, width: full.width, height: full.height)
+    let cols = columnCount
     for (index, view) in ordered.enumerated() {
-      view.frame = CGRect(x: 12 + CGFloat(index) * (tile.width + 8), y: 12, width: tile.width + 5, height: tile.height + 5)
+      let col = index % cols, row = index / cols
+      view.frame = CGRect(x: CGFloat(col) * (tile.width + Self.colGap),
+                          y: CGFloat(row) * (tile.height + Self.rowGap),
+                          width: tile.width + Self.badgeOverhang,
+                          height: tile.height + Self.badgeOverhang)
     }
   }
 }
@@ -1685,6 +1804,7 @@ final class AddExtensionTile: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
+  private let onDismiss: (() -> Void)?
   private let plate = StillLayer()
   private let glyph = StillLayer()
   private var hovered = false
@@ -1692,10 +1812,11 @@ final class AddExtensionTile: NSView {
   private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
 
-  init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
+  init(app: AppState, system: ExtensionsSystem, workspaceID: UUID, onDismiss: (() -> Void)? = nil) {
     self.app = app
     self.system = system
     self.workspaceID = workspaceID
+    self.onDismiss = onDismiss
     super.init(frame: .zero)
     wantsLayer = true
     plate.cornerRadius = 8
@@ -1753,11 +1874,14 @@ final class AddExtensionTile: NSView {
       }))
       items.append(.divider)
     }
+    let onDismiss = onDismiss
     items.append(.button("Find extensions", systemImage: "magnifyingglass") { [weak app] in
+      onDismiss?()
       app?.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
       app?.createTab(url: URL(string: "https://chromewebstore.google.com")!, options: TabOpenOptions(workspaceID: workspaceID))
     })
     items.append(.button("Manage extensions", systemImage: "puzzlepiece.extension") { [weak app, weak system] in
+      onDismiss?()
       app?.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
       system?.toggleManager()
     })

@@ -5,25 +5,26 @@ import DewCore
 @MainActor
 enum LocalProjectButtonMetrics {
   static var font: NSFont { DewType.font(12, weight: .medium) }
-  static let horizontalPadding: CGFloat = 8
+  static let horizontalPadding: CGFloat = 6
   static let dotRoom: CGFloat = 11
-  static let markRoom: CGFloat = 13
+  static let markRoom: CGFloat = 14
   /// Between the mark, the words and the dot.
   static let spacing: CGFloat = 5
   /// Longest label before it's cut: the pill's title keeps its room.
   static let maxWidth: CGFloat = 200
-  static let height: CGFloat = 22
-  static let cornerRadius: CGFloat = 7
+  static let height: CGFloat = Metrics.topBarButtonHeight
+  static let cornerRadius: CGFloat = Metrics.topBarButtonCornerRadius
 
   /// The button's width in the pill, from its label (the pill adds up its buttons' room before laying them out).
   static func width(_ label: LocalProjectButton) -> CGFloat {
     let text = label.text.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + spacing } ?? 0
-    return min(maxWidth, markRoom + text + horizontalPadding * 2 + (label.dot ? dotRoom : 0)) + 4
+    return max(Metrics.topBarButtonMaxWidth, min(maxWidth, markRoom + text + horizontalPadding * 2 + (label.dot ? dotRoom : 0)))
   }
 
   /// The button's width with the server Dew runs for it (its dot before the mark).
   static func width(_ label: LocalProjectChipLabel) -> CGFloat {
-    width(label.button) + (label.server != nil ? dotRoom : 0)
+    let base = width(label.button)
+    return label.server != nil ? max(Metrics.topBarButtonMaxWidth, base + dotRoom) : base
   }
 
   /// A watched page's errors on the button: a red "2 errors" after the label, 11 pt semibold in white, 5 pt across,
@@ -41,8 +42,8 @@ enum LocalProjectButtonMetrics {
   /// The button's width with its errors' badge.
   static func width(_ label: LocalProjectChipLabel, errors: Int) -> CGFloat { width(label) + badgeWidth(errors) }
 
-  /// The mark's point size (the branch glyph a point larger than the project's `</>`).
-  static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 11 : 10 }
+  /// The mark's point size (balanced with the unified toolbar's 16 pt regular glyphs).
+  static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 13 : 12 }
 }
 
 /// The project button's label: its mark and state (`LocalProjectButton`: never the project's name), and the server Dew

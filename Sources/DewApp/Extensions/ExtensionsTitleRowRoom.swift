@@ -18,9 +18,10 @@ extension ExtensionsSystem {
 
 extension ExtensionsSystem {
   /// The pill's extensions for the workspace in front (`ExtensionPillLayout`).
-  func pillLayout(in workspaceID: UUID) -> ExtensionPillLayout {
+  func pillLayout(in workspaceID: UUID, maxInline: Int = ExtensionPillLayout.maxPlaces) -> ExtensionPillLayout {
     let current = workspaceID == currentWorkspaceID
     return ExtensionPillLayout(pinned: model.pinnedExtensions(in: workspaceID).map(\.id), open: openExtensionID(in: workspaceID),
-                               newlyInstalled: current ? model.newlyInstalledID : nil)
+                               newlyInstalled: current ? model.newlyInstalledID : nil,
+                               maxInline: maxInline, hasInstalled: !model.installed.isEmpty)
   }
 }

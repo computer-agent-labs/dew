@@ -98,7 +98,26 @@ final class TitlePill: NSView {
   var showsWorkspace = true { didSet { if showsWorkspace != oldValue { refresh() } } }
   /// A mini-window's pill (`MiniWindowHeaderView`): the breadcrumb always (with `showsWorkspace`), no focus indicator,
   /// and a fill under the title while it's hovered (6 %, 10 % held); its controls' ids start `miniWindow.`.
-  var miniWindow = false { didSet { if miniWindow != oldValue { refresh() } } }
+  var miniWindow = false { didSet { if miniWindow != oldValue { applyBarStyle(); refresh() } } }
+  /// Main-window unified top bar style (`!miniWindow`): steady left nav + centred bare title + 28×28 r6 plates.
+  private var usesUnifiedBar: Bool { !miniWindow }
+  /// Optical horizontal centre of the owning page card in pill coordinates; when set, the title centres on its card
+  /// and clamps cleanly between leading nav controls and trailing actions.
+  var cardCenterX: CGFloat? { didSet { if cardCenterX != oldValue { needsLayout = true } } }
+  /// Whether this pill hosts the workspace's pinned extensions + puzzle (`mainPill` in single pane, `sidePill` in split).
+  var hostsExtensions: Bool { didSet { if hostsExtensions != oldValue { refresh() } } }
+  /// Cap on `LocalProjectChip` expansion so left and right split panes always share the same chip form.
+  var maxProjectFold: ProjectFold = .whole { didSet { if maxProjectFold != oldValue { needsLayout = true } } }
+  /// Whether this pill currently has a local project chip.
+  var hasProject: Bool { shown.project != nil }
+  /// Extreme-narrow split flags read by `TopBar` (main-band `< 76 pt` for overflow, `< 44 pt` for puzzle).
+  private(set) var needsSideBandOverflow = false
+  private(set) var needsSideBandPuzzle = false
+  /// In split screen, `TopBar` may host main overflow / puzzle on the side band when main card width cannot fit them.
+  var externalHostsOverflow = false { didSet { if externalHostsOverflow != oldValue { needsLayout = true } } }
+  var externalHostsPuzzle = false { didSet { if externalHostsPuzzle != oldValue { needsLayout = true } } }
+  private var extraOverflowRows: [ButtonOverflowList.ExtraRow] = []
+  private var trailingGapRange: ClosedRange<CGFloat>?
   private let hoverFill = StillShapeLayer()
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
@@ -109,6 +128,8 @@ final class TitlePill: NSView {
   private var hoverZone: HoverZone?
   /// Short hover-intent wait so sweeping up to the menu bar or across the top bar doesn't flash reload / shift the URL.
   private let pillHoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
+  /// Whether the pointer is currently over the clickable title/URL zone (for hover-reset E2E tests).
+  var isTitleHovered: Bool { hoverZone == .center }
   /// The zones as last laid out (pill points).
   private var zones: (left: CGRect, center: CGRect, right: CGRect) = (.zero, .zero, .zero)
   private var tracking: NSTrackingArea?
@@ -214,8 +235,17 @@ final class TitlePill: NSView {
   enum HoverZone { case left, center, right }
 
   static let iconWidth: CGFloat = 24
+  static let legacyNavigationWidth: CGFloat = 35
+  static let unifiedNavGap: CGFloat = 12
   /// The Summarize button is off for now (`TitlePill.summaryButtonShown`): back and forward take its place.
   static let summaryButtonShown = false
+
+  /// Whether `.reload` sits in its default leading slot (present in `.titleBar` and not relocated after `.copyLink`).
+  static func isReloadLeading(_ items: [ButtonLayout.Item]) -> Bool {
+    guard let reloadIdx = items.firstIndex(of: .builtIn(.reload)) else { return false }
+    guard let copyIdx = items.firstIndex(of: .builtIn(.copyLink)) else { return reloadIdx == 0 || (reloadIdx == 1 && items.first == .builtIn(.backForward)) }
+    return reloadIdx < copyIdx
+  }
 
   /// Everything the pill lays out from, read in its observation and compared as a whole: a page writing the same title,
   /// address or loading phase again while it runs (a load's progress) lays nothing out.
@@ -290,6 +320,7 @@ final class TitlePill: NSView {
   init(app: AppState, side: Bool) {
     self.app = app
     self.side = side
+    self.hostsExtensions = !side
     favicon = Favicon(app: app)
     // The tab shown: an agent thread's icon in the label's colour (`TabFaviconView(tab:lit: true)`).
     favicon.lit = true
@@ -328,6 +359,7 @@ final class TitlePill: NSView {
                   profileTag, focusHost] as [NSView?]).compactMap({ $0 }) {
       addSubview(view)
     }
+    applyBarStyle()
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
     pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
@@ -465,6 +497,7 @@ final class TitlePill: NSView {
       view = SpaceSlot(frame: CGRect(x: 0, y: 0, width: SpaceSlot.pillWidth, height: 30))
     default:
       let made = PillIconButton(symbol: "ellipsis")
+      made.usesPlateStyle = usesUnifiedBar
       made.setAccessibilityLabel("More buttons")
       made.setAccessibilityIdentifier(side ? "topbar.side.overflow.titleBar" : "topbar.overflow.titleBar")
       ViewAnchors.tag(made, side ? "topbar.side.overflow.titleBar" : "topbar.overflow.titleBar")
@@ -472,10 +505,19 @@ final class TitlePill: NSView {
       ownTips[button] = ToolTip(on: made, app: app) { [DewToolTip("More buttons")] }
       view = made
     }
+    if let pillBtn = view as? PillIconButton { pillBtn.usesPlateStyle = usesUnifiedBar }
     view.isHidden = true
     addSubview(view)
     ownViews[button] = view
     return view
+  }
+
+  private func applyBarStyle() {
+    let plate = usesUnifiedBar
+    back.usesPlateStyle = plate
+    forward.usesPlateStyle = plate
+    for button in [reload, copyLink, translator, pip, passwords, widthFit] { button.usesPlateStyle = plate }
+    for view in ownViews.values { (view as? PillIconButton)?.usesPlateStyle = plate }
   }
 
   private func decor(_ item: ButtonLayout.Item, host: NSView) -> EditableDecor {
@@ -528,9 +570,10 @@ final class TitlePill: NSView {
         return host
       }
     }
+    overflowList?.extraRows = extraOverflowRows
     overflowList?.items = fold?.folded ?? []
     overflowList?.project = laidProject == .folded ? tab : nil
-    if fold?.folded.isEmpty != false, laidProject != .folded { overflowPopover?.close() }
+    if fold?.folded.isEmpty != false, laidProject != .folded, extraOverflowRows.isEmpty { overflowPopover?.close() }
   }
 
   /// Its "…" lists a folded project: not a side pill's whose project the side card's row decides (it's in that row's).
@@ -538,14 +581,20 @@ final class TitlePill: NSView {
 
   /// The "…"'s list of the folded buttons (`ButtonOverflowList` in `.dewPopover(arrowEdge: .bottom)`).
   private func toggleOverflow() {
+    guard let anchor = ownViews[.overflow] else { return }
+    toggleOverflow(from: anchor)
+  }
+
+  /// Opens or closes this pill's overflow list anchored to `anchor` (used both by the pill's own "…" and by `TopBar`'s
+  /// side-band slot in extreme-narrow split windows so actions still target this pane's page).
+  func toggleOverflow(from anchor: NSView) {
     if let popover = overflowPopover, popover.isShown {
       popover.close()
       return
     }
-    guard let anchor = ownViews[.overflow] else { return }
     let list = ButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
+    list.extraRows = extraOverflowRows
     list.project = laidProject == .folded && listsProject ? tab : nil
-    // The side page's: its commands run on its page.
     if showsPageCommands { list.page = tab?.id }
     list.openProject = { [weak self, weak anchor] in if let self, let anchor { self.openProjectCard(from: anchor) } }
     overflowList = list
@@ -556,6 +605,8 @@ final class TitlePill: NSView {
     needsLayout = true
   }
 
+  var isOverflowOpen: Bool { overflowPopover?.isShown == true }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -564,8 +615,16 @@ final class TitlePill: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     if rowFade.leaving { return nil }
     // Cut off by its row: nothing there takes the pointer.
-    if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
+    let local = superview.map { convert(point, from: $0) } ?? point
+    if let clip = rowClip, !clip.contains(local) { return nil }
     let hit = super.hitTest(point)
+    // In the unified top bar, surplus band space outside controls and the tight title area passes through to
+    // `TopBarChromeNSView` underneath so empty-bar window dragging and double-click zoom keep working cleanly.
+    if usesUnifiedBar {
+      if hit === self { return zones.center.contains(local) ? self : nil }
+      if let hit, hit.isDescendant(of: titleGroup), !hit.isDescendant(of: breadcrumb) { return self }
+      return hit
+    }
     // A mini-window's title (its favicon and words) takes its press as the pill: the pill's first click and its drag
     // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb takes no press
     // of its own (`Breadcrumb.hitTest`): the title's click area lies over it.
@@ -732,10 +791,6 @@ final class TitlePill: NSView {
       if s.applying.contains(.focusMode) { s.focusModeOn = app.focus.focusMode }
       s.editing = app.buttonEditing.isEditing
       if let drag = app.buttonEditing.drag, drag.source == .titleBar { s.dragged = drag.item }
-      if let extensions = app.extensions, let ws = app.currentWorkspace {
-        s.extensionWorkspace = ws.id
-        s.extensionPlaces = extensions.pillLayout(in: ws.id).places
-      }
     } else if showsPageCommands {
       // The side page's pill: the person's own that act on one page (`PageCommands`), run on its page; they fold into
       // its "…" as the main pill's do.
@@ -747,6 +802,10 @@ final class TitlePill: NSView {
         s.looks[.command(id)] = ButtonCluster.Look(icon: BarButtons.icon(id, row: env?.row(id)), enabled: !BarButtons.onSidePage(id, env: env).disabled)
       }
       s.foldable = ids.map(ButtonLayout.Item.command)
+    }
+    if hostsExtensions, !miniWindow, let extensions = app.extensions, let ws = app.currentWorkspace {
+      s.extensionWorkspace = ws.id
+      s.extensionPlaces = extensions.pillLayout(in: ws.id).places
     }
     return s
   }
@@ -809,20 +868,40 @@ final class TitlePill: NSView {
     app.localProjects.state(for: tab.url).flatMap { LocalProjectChipLabel.make($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
-  /// A button's room: the project's from its label (`TitlePill.situationalWidth`), the extensions' a place each and
-  /// a little after (`ExtensionPillCluster.width(places:)`, wider than buttons), the others' their own.
-  private func width(of button: PillButton, _ s: Shown, project: ProjectFold = .whole) -> CGFloat {
+  /// A button's room: the project's from its label, the extensions cluster's (`ExtensionPillCluster.width(places:)`),
+  /// or 28 pt plates in the unified top bar (24 pt in compact mini-windows).
+  private func width(of button: PillButton, _ s: Shown, project: ProjectFold = .whole, extensionPlaces: Int? = nil) -> CGFloat {
     if button == .project, let label = s.project {
       return LocalProjectButtonMetrics.width(project == .icon ? label.iconOnly : label, errors: s.projectErrors)
     }
-    if button == .extensions { return ExtensionPillCluster.width(places: s.extensionPlaces) }
+    if button == .extensions { return ExtensionPillCluster.width(places: extensionPlaces ?? s.extensionPlaces) }
+    if usesUnifiedBar { return button.isSpace ? 16 : Metrics.topBarButtonMaxWidth }
     return button.width
+  }
+
+  private func totalWidth(of buttons: [PillButton], _ s: Shown, project: ProjectFold = .whole, extensionPlaces: Int? = nil) -> CGFloat {
+    guard !buttons.isEmpty else { return 0 }
+    let gap: CGFloat = usesUnifiedBar ? Metrics.topBarPlateGap : 0
+    var sum: CGFloat = 0
+    for (idx, btn) in buttons.enumerated() {
+      if idx > 0 {
+        sum += (usesUnifiedBar && btn == .extensions) ? TopBar.groupGap : gap
+      }
+      sum += width(of: btn, s, project: project, extensionPlaces: extensionPlaces)
+    }
+    return sum
   }
 
   /// The icons the workspace's pinned extensions take in the main row's pill (`TitlePill.extensionPlaceCount`).
   static func extensionPlaceCount(_ app: AppState) -> Int {
     guard let extensions = app.extensions, let ws = app.currentWorkspace else { return 0 }
     return extensions.pillLayout(in: ws.id).places
+  }
+
+  /// Whether the workspace's extension puzzle shows (installed list non-empty).
+  static func hasExtensionPuzzle(_ app: AppState) -> Bool {
+    guard let extensions = app.extensions, app.currentWorkspace != nil else { return false }
+    return !extensions.model.installed.isEmpty
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order (`TitlePill.foldable`): copy link, the
@@ -842,11 +921,16 @@ final class TitlePill: NSView {
   }
 
   /// The pill's least width before the right-hand buttons beside it fold (`TitlePill.minimumWidth(tab:side:app:)`,
-  /// the top bar's `MainRowMinimum`): its controls, the title at its least, the buttons that never fold, and the "…" its
-  /// own fold into. From what it shows, never measured.
+  /// the top bar's `MainRowMinimum`): steady nav slots, identity tags, title minimum, situational buttons, overflow,
+  /// and ONLY the 28 pt extension puzzle (not inline pins) so pins fold into the puzzle before `rightCluster` folds.
   static func rowMinimum(tab: BrowserTab, app: AppState) -> CGFloat {
-    let navigation = !app.preferences.buttonLayout.contains(.backForward) ? 0
-      : CGFloat((app.runtime.canGoBack(tab) ? 1 : 0) + (tab.liveState.canGoForward ? 1 : 0)) * Metrics.topBarButtonMaxWidth
+    let layout = app.preferences.buttonLayout
+    let plate = Metrics.topBarButtonMaxWidth
+    let gap = Metrics.topBarPlateGap
+    let hasBackForward = layout.contains(.backForward)
+    let reloadLeading = isReloadLeading(layout.titleBar)
+    let navCount = (hasBackForward ? 2 : 0) + (reloadLeading ? 1 : 0)
+    let navWidth = navCount > 0 ? CGFloat(navCount) * plate + CGFloat(navCount - 1) * gap + unifiedNavGap : 0
     let live = tab.liveState
     var focus = false
     if let ws = tab.workspace, ws.liveState.focusedOn != .app, ws.liveState.focusedOn != .secondary {
@@ -854,42 +938,53 @@ final class TitlePill: NSView {
     }
     let isPrivate = app.runtime.isPrivate(tab)
     let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
-    let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
-      + (isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(PageProfileTag.shown(tab, app: app)) + navigation
+    let left = navWidth
+      + (summary ? plate + gap : 0)
+      + (isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
+      + (PageProfileTag.shown(tab, app: app) != nil ? PageProfileTag.room(PageProfileTag.shown(tab, app: app)) + gap : 0)
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
-    // The project button at its least: in the "…" (`ProjectFold`).
     let project = projectLabel(tab: tab, app: app) != nil
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty && !project ? 0 : 1)) * iconWidth
-      + ExtensionPillCluster.width(places: extensionPlaceCount(app))
-    return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
+    let relocatedReload = !reloadLeading && layout.titleBar.contains(.builtIn(.reload)) ? 1 : 0
+    let hasOverflow = (!foldable(app).isEmpty || project) ? 1 : 0
+    let puzzleCount = hasExtensionPuzzle(app) ? 1 : 0
+    let rightCount = situational + relocatedReload + hasOverflow + puzzleCount
+    let right = rightCount > 0 ? CGFloat(rightCount) * plate + CGFloat(rightCount - 1) * gap + 8 : 0
+    let focusRoom: CGFloat = focus ? (iconWidth + 4) : 0
+    return left + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + focusRoom + right
   }
 
-  /// The right-hand buttons with `fold`'s out (`TitlePill.rightButtons`): the title bar's in the person's order,
-  /// reload only while the pointer is on the pill (never while customizing), the width fit, Picture in Picture, passwords
-  /// and translate while they apply just before copy link (or last without it); the person's own and the moved built-ins
-  /// on the main row's pill only (the side page's pill: the person's own that act on one page, `sidePillCommands`), and so the workspace's pinned extensions, right before copy link (after the ones that
-  /// come and go, so those never move them), or last without it; spaces only between two buttons; the "…" last when some
-  /// folded.
-  private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool, project: ProjectFold) -> [PillButton] {
+  /// The right-hand buttons with `fold`'s out (`TitlePill.rightButtons`). In the unified top bar (`!miniWindow`),
+  /// leading Reload stays on the left, relocated Reload shows without hover, and extensions always sit at the very
+  /// trailing edge after any `"…"` overflow so `"…"` appearing never shifts the puzzle.
+  private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool, project: ProjectFold,
+                            suppressExtensions: Bool = false, forceOverflow: Bool = false,
+                            suppressOverflow: Bool = false, suppressSituational: Bool = false,
+                            suppressTrailingReload: Bool = false) -> [PillButton] {
     var situational: [PillButton] = []
-    // A page served from this Mac: its project, first, next to the title (folded: in the "…").
-    if s.project != nil, project != .folded { situational.append(.project) }
-    if s.pageWidthFitFactor != nil { situational.append(.widthFit) }
-    if s.hasVideo { situational.append(.pip) }
-    if s.showsPasswords { situational.append(.passwords) }
-    if s.showsTranslator { situational.append(.translator) }
+    if !suppressSituational {
+      if s.project != nil, project != .folded { situational.append(.project) }
+      if s.pageWidthFitFactor != nil { situational.append(.widthFit) }
+      if s.hasVideo { situational.append(.pip) }
+      if s.showsPasswords { situational.append(.passwords) }
+      if s.showsTranslator { situational.append(.translator) }
+    }
+    let reloadLeading = usesUnifiedBar && Self.isReloadLeading(s.titleBarItems)
     let shownSet = fold.map { Set($0.shown) }
     var b: [PillButton] = []
-    // The side pill folds only its page commands: its copy link stays, as before they could show there.
     for item in s.titleBarItems where shownSet?.contains(item) != false || item == .builtIn(.reload) || (!showsOwnButtons && item == .builtIn(.copyLink)) {
       switch item {
-      case .builtIn(.reload): if hovering, !s.editing { b.append(.reload) }
+      case .builtIn(.reload):
+        if usesUnifiedBar {
+          if !reloadLeading, !s.editing, !suppressTrailingReload { b.append(.reload) }
+        } else if hovering, !s.editing {
+          b.append(.reload)
+        }
       case .builtIn(.copyLink):
         b += situational
         situational = []
-        if s.extensionPlaces > 0 { b.append(.extensions) }
+        if !usesUnifiedBar, s.extensionPlaces > 0, !suppressExtensions { b.append(.extensions) }
         b.append(.copyLink)
       case .builtIn(.backForward): break
       case .builtIn(let other): if showsOwnButtons, s.applying.contains(other) { b.append(.other(other)) }
@@ -898,41 +993,71 @@ final class TitlePill: NSView {
       case .unknown: break
       }
     }
-    let extensions: [PillButton] = s.extensionPlaces > 0 && !b.contains(.extensions) ? [.extensions] : []
     var out: [PillButton] = []
-    for button in b + situational + extensions {
+    for button in b + situational {
       if button.isSpace, out.last?.isSpace ?? true { continue }
       out.append(button)
     }
     while out.last?.isSpace == true { out.removeLast() }
-    // A pill that doesn't fold its own buttons has a "…" for its project alone when it decides that itself (`projectFold`
-    // nil: not the side card's row, whose "…" it is in then).
-    let more = fold.map { !$0.folded.isEmpty || (project == .folded && s.project != nil && listsProject) }
-      ?? (project == .folded && s.project != nil && projectFold == nil)
-    return out + (more ? [.overflow] : [])
+    let more = !suppressOverflow && (forceOverflow || (fold.map { !$0.folded.isEmpty || (project == .folded && s.project != nil && listsProject) }
+      ?? (project == .folded && s.project != nil && projectFold == nil)))
+    if more { out.append(.overflow) }
+    if usesUnifiedBar {
+      if s.extensionPlaces > 0, !suppressExtensions { out.append(.extensions) }
+    } else if s.extensionPlaces > 0, !suppressExtensions, !out.contains(.extensions) {
+      if more { out.insert(.extensions, at: out.count - 1) } else { out.append(.extensions) }
+    }
+    return out
   }
 
-  /// The left-hand controls' width (`leftControlsWidth`): the title keeps clear of them.
-  private func leftControlsWidth(_ s: Shown) -> CGFloat {
-    CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
+  /// The left-hand controls' width (`leftControlsWidth`). Drops the phantom 24 pt reserve on unified bars.
+  private func leftControlsWidth(_ s: Shown, showBack: Bool = true, showForward: Bool = true, showLeadingReload: Bool? = nil) -> CGFloat {
+    if usesUnifiedBar {
+      let plate = Metrics.topBarButtonMaxWidth
+      let gap = Metrics.topBarPlateGap
+      let reloadLeading = showLeadingReload ?? Self.isReloadLeading(s.titleBarItems)
+      let navCount = (s.hasBackForward && showBack ? 1 : 0) + (s.hasBackForward && showForward ? 1 : 0) + (reloadLeading ? 1 : 0)
+      let nav = navCount > 0 ? CGFloat(navCount) * plate + CGFloat(navCount - 1) * gap + Self.unifiedNavGap : 0
+      return nav
+        + (s.showsSummary ? plate + gap : 0)
+        + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
+        + (s.ownProfile != nil ? PageProfileTag.room(s.ownProfile) + gap : 0)
+    }
+    return CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
-      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.legacyNavigationWidth : 0)
   }
 
-  /// The first way that fits the pill's width, the most first (`ViewThatFits` over `ButtonFold.variants`, a local page's
-  /// project button going to its icon and into the "…" before any of them, `ProjectFold.pillSteps`): one fits when its
-  /// buttons leave the title its least (`ButtonFit.titleMinimum`, and the breadcrumb's). A pill that doesn't fold its
-  /// own shows the project as `projectFold` says.
-  private func chosenStep(_ s: Shown, width: CGFloat) -> (fold: ButtonFold?, project: ProjectFold) {
-    // The side page's pill with page commands of the person's folds them as the main one does (its project as the side
-    // card's row decides, when it does).
+  /// Whether this pill can fit its full `LocalProjectChip` label (`.whole`) at `width`, allowing inline pins to fold
+  /// into the puzzle first so split screen can keep both panes in the same chip form.
+  func fitsWholeProject(in width: CGFloat) -> Bool {
+    guard shown.project != nil else { return true }
+    return chosenStep(shown, width: width, maxInlinePins: 0, suppressExtensions: externalHostsPuzzle,
+                      suppressOverflow: externalHostsOverflow, ignoreProjectCap: true).project == .whole
+  }
+
+  /// The first way that fits the pill's width, the most first (`ViewThatFits` over `ButtonFold.variants`).
+  private func chosenStep(_ s: Shown, width: CGFloat, maxInlinePins: Int = ExtensionPillLayout.maxPlaces,
+                          showBack: Bool = true, showForward: Bool = true, showLeadingReload: Bool? = nil,
+                          suppressExtensions: Bool = false, forceOverflow: Bool = false,
+                          suppressOverflow: Bool = false, suppressSituational: Bool = false,
+                          suppressTrailingReload: Bool = false, ignoreProjectCap: Bool = false) -> (fold: ButtonFold?, project: ProjectFold) {
+    let extPlaces: Int? = usesUnifiedBar && s.extensionWorkspace != nil
+      ? app.extensions?.pillLayout(in: s.extensionWorkspace!, maxInline: maxInlinePins).places : nil
+    let focusRoom: CGFloat = (usesUnifiedBar && s.focusSymbol != nil) ? 24 : 0
+    let titlePad: CGFloat = usesUnifiedBar ? 8 : 10
+    let cap: ProjectFold = (ignoreProjectCap || miniWindow) ? .whole : maxProjectFold
     guard showsOwnButtons || !s.foldable.isEmpty else {
-      // The side page's pill deciding its own project button (the side card's row doesn't): to its icon, then into a "…"
-      // of its own, before its title has less than its least (`TitlePill`'s side branch).
       guard projectFold == nil, s.project != nil, !miniWindow else { return (nil, projectFold ?? .whole) }
-      let fixed = leftControlsWidth(s) + 10 + projectTitleRoom + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
-      for project in [ProjectFold.whole, .icon] {
-        let buttons = rightButtons(nil, s, hovering: false, project: project).reduce(0) { $0 + self.width(of: $1, s, project: project) }
+      let fixed = leftControlsWidth(s, showBack: showBack, showForward: showForward, showLeadingReload: showLeadingReload)
+        + titlePad + projectTitleRoom + focusRoom + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
+      let candidates: [ProjectFold] = cap == .icon ? [.icon] : [.whole, .icon]
+      for project in candidates {
+        let buttons = totalWidth(of: rightButtons(nil, s, hovering: false, project: project,
+                                                  suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                                                  suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
+                                                  suppressTrailingReload: suppressTrailingReload),
+                                 s, project: project, extensionPlaces: extPlaces)
         if fixed + buttons <= width { return (nil, project) }
       }
       return (nil, .folded)
@@ -940,13 +1065,20 @@ final class TitlePill: NSView {
     let variants = ButtonFold.variants(s.foldable)
     var steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
     if !showsOwnButtons, let decided = projectFold { steps = (0..<max(1, variants.count)).map { (variant: $0, project: decided) } }
-    let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
+    if cap == .icon {
+      steps = steps.map { (variant: $0.variant, project: $0.project == .whole ? .icon : $0.project) }
+    }
+    let fixed = leftControlsWidth(s, showBack: showBack, showForward: showForward, showLeadingReload: showLeadingReload)
+      + titlePad + ButtonFit.titleMinimum + focusRoom + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
     func fold(_ i: Int) -> ButtonFold? { variants.indices.contains(i) ? variants[i] : nil }
-    // While the project button is out, the title's own least (`projectTitleRoom`) in place of `titleMinimum`.
     let titleRoom = s.project == nil ? ButtonFit.titleMinimum : projectTitleRoom
     for step in steps {
       let project = step.project ?? .whole
-      let buttons = rightButtons(fold(step.variant), s, hovering: false, project: project).reduce(0) { $0 + self.width(of: $1, s, project: project) }
+      let buttons = totalWidth(of: rightButtons(fold(step.variant), s, hovering: false, project: project,
+                                                suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                                                suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
+                                                suppressTrailingReload: suppressTrailingReload),
+                               s, project: project, extensionPlaces: extPlaces)
       let title = project == .folded ? 0 : titleRoom - ButtonFit.titleMinimum
       if fixed + title + buttons <= width { return (fold(step.variant), project) }
     }
@@ -968,9 +1100,9 @@ final class TitlePill: NSView {
         extensionCluster = cluster
       }
     } else if let cluster = extensionCluster {
-      // No page: the row is gone, and with it its icons' frames, the puzzle's and a waiting "New extension!" (which
-      // held the top bar). Made again with the next page.
+      // No page or handed off to the other pane in split screen: untag icons/puzzle immediately before removing.
       extensionCluster = nil
+      cluster.leave()
       cluster.removeFromSuperview()
     }
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
@@ -1109,10 +1241,18 @@ final class TitlePill: NSView {
   /// texts count as nothing here: how narrow a truncated title gets (its ellipsis) only a picture can tell.
   var minimumWidth: CGFloat {
     let s = shown
+    if usesUnifiedBar {
+      let controls = leftControlsWidth(s)
+      let least = showsOwnButtons || !s.foldable.isEmpty ? ButtonFold.variants(s.foldable).last : nil
+      let leastProject: ProjectFold = showsOwnButtons ? .folded : projectFold ?? .folded
+      let extPlaces = s.extensionPlaces > 0 ? 1 : 0  // reserve only puzzle (28 pt), not inline pins
+      let right = totalWidth(of: rightButtons(least, s, hovering: false, project: leastProject), s, project: leastProject, extensionPlaces: extPlaces)
+      let crumb = s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
+      return controls + crumb + 15 + 4 + 8 + right
+    }
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.legacyNavigationWidth : 0)
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
-    // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
     let least = showsOwnButtons || !s.foldable.isEmpty ? ButtonFold.variants(s.foldable).last : nil
     let leastProject: ProjectFold = showsOwnButtons ? .folded : projectFold ?? (miniWindow ? .whole : .folded)
     let right = rightButtons(least, s, hovering: hoveringPill, project: leastProject).reduce(0) { $0 + self.width(of: $1, s, project: leastProject) }
@@ -1165,109 +1305,267 @@ final class TitlePill: NSView {
     let height = bounds.height
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    var left: CGFloat = 0
-    // Back / forward, each 35 pt: the glyph's frame (at most 35, at least 28) takes its most beside the title's
-    // flexible zone, as the minimum width counts it (at 28 the glyphs and all after them sat 7 pt left).
-    for (button, shownNow) in [(back, s.hasBackForward && s.canBack), (forward, s.hasBackForward && s.canForward)] {
-      button.ink = ink
-      if shownNow {
-        let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: Self.navigationWidth, height: Metrics.topBarButtonHeight)
-        if !button.isShown {
-          // `.transition(.scale.combined(with: .opacity))`: in at its place, not from where it last was.
-          LayerMotion.set(button, frame: frame, animation: nil)
-          button.appear(animation: layoutMotion)
-        } else {
-          put(button, frame)
+    let unified = usesUnifiedBar
+
+    // MARK: Progressive fit for unified top bar (F6 step 1-4)
+    let plate = Metrics.topBarButtonMaxWidth
+    let gap = Metrics.topBarPlateGap
+    let hasReloadInBar = s.titleBarItems.contains(.builtIn(.reload))
+    let reloadDefaultLeading = unified && Self.isReloadLeading(s.titleBarItems)
+    var maxInlinePins = ExtensionPillLayout.maxPlaces
+    var showBack = s.hasBackForward && (unified || s.canBack)
+    var showForward = s.hasBackForward && (unified || s.canForward)
+    var showLeadingReload = reloadDefaultLeading && !s.editing
+    var suppressTrailingReload = false
+    var hideAddress = false
+    var suppressSituational = false
+    var suppressExtensions = externalHostsPuzzle
+    var suppressOverflow = externalHostsOverflow
+    var forceOverflow = false
+    var foldedNavExtras: [ButtonOverflowList.ExtraRow] = []
+
+    if unified {
+      let hasExt = s.extensionPlaces > 0 && !externalHostsPuzzle
+      let wsID = s.extensionWorkspace
+      func extPlaces(pins: Int) -> Int {
+        guard hasExt, let wsID, let ext = app.extensions else { return 0 }
+        return ext.pillLayout(in: wsID, maxInline: pins).places
+      }
+      func fitCheck(pins: Int, back: Bool, fwd: Bool, leadReload: Bool, trailReloadOff: Bool,
+                    forceMore: Bool, hideAddr: Bool, hideSit: Bool, minTitle: CGFloat,
+                    noExt: Bool = suppressExtensions, noMore: Bool = suppressOverflow) -> (fits: Bool, step: (fold: ButtonFold?, project: ProjectFold)) {
+        let step = chosenStep(s, width: bounds.width, maxInlinePins: pins, showBack: back, showForward: fwd,
+                              showLeadingReload: leadReload, suppressExtensions: noExt, forceOverflow: forceMore,
+                              suppressOverflow: noMore, suppressSituational: hideSit, suppressTrailingReload: trailReloadOff)
+        let rightBtns = rightButtons(step.fold, s, hovering: false, project: step.project,
+                                     suppressExtensions: noExt, forceOverflow: forceMore,
+                                     suppressOverflow: noMore, suppressSituational: hideSit,
+                                     suppressTrailingReload: trailReloadOff)
+        let rW = totalWidth(of: rightBtns, s, project: step.project, extensionPlaces: noExt ? 0 : extPlaces(pins: pins))
+        let lW = hideAddr ? (
+          {
+            let navC = (s.hasBackForward && back ? 1 : 0) + (s.hasBackForward && fwd ? 1 : 0) + (leadReload ? 1 : 0)
+            return navC > 0 ? CGFloat(navC) * plate + CGFloat(navC - 1) * gap : 0
+          }()
+        ) : leftControlsWidth(s, showBack: back, showForward: fwd, showLeadingReload: leadReload)
+        let focusW: CGFloat = (!hideAddr && s.focusSymbol != nil) ? 24 : 0
+        let addrW: CGFloat = hideAddr ? 0 : (minTitle + focusW + (rW > 0 ? 8 : 0))
+        let sep: CGFloat = (hideAddr && lW > 0 && rW > 0) ? gap : 0
+        return (lW + addrW + sep + rW <= bounds.width + 0.5, step)
+      }
+
+      let actualTitleW: CGFloat = (s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0)
+        + (s.titleInThreadHeader ? 0 : 19 + titleWordsWidth)
+      let pinTitleFloor = min(ButtonFit.titleMinimum, max(64, actualTitleW))
+      // Keep complete < > ↻ intact on normal split panes: let long titles truncate to 64 pt (or natural width if shorter)
+      // before ever folding Forward or Reload into "…".
+      let navFoldFloor = max(32, min(64, actualTitleW))
+
+      // Step 2: fold pinned extensions newest-first (3 -> 2 -> 1 -> 0) before shrinking title below pinTitleFloor.
+      while maxInlinePins > 0 && !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                                           trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
+                                           minTitle: pinTitleFloor).fits {
+        maxInlinePins -= 1
+      }
+
+      // Step 4: extreme-narrow progressive fold (Forward -> Reload/Stop -> title to 32 -> Back -> hide address -> situational).
+      if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                   trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
+                   minTitle: navFoldFloor).fits {
+        if showForward {
+          showForward = false
+          forceOverflow = true
+          let tabRef = tab
+          foldedNavExtras.append(.init(id: "forward", icon: .symbol("chevron.right"), title: "Go Forward", disabled: !s.canForward) { [weak app, weak tabRef] in
+            if let app, let tabRef { app.runtime.goForward(tabRef) }
+          })
         }
-        left += Self.navigationWidth
-      } else if button.isShown {
-        // Out the same way, where it was.
-        button.disappear(animation: layoutMotion)
+        if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                     trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
+                     minTitle: navFoldFloor).fits, (showLeadingReload || (!reloadDefaultLeading && hasReloadInBar)) {
+          showLeadingReload = false
+          suppressTrailingReload = true
+          forceOverflow = true
+          let loading = shownLoading
+          let tabRef = tab
+          foldedNavExtras.append(.init(id: "reload", icon: .symbol(loading ? "xmark" : "arrow.clockwise"),
+                                       title: loading ? "Stop Loading" : "Reload Page", disabled: false) { [weak app, weak tabRef] in
+            if let app, let tabRef { loading ? app.runtime.stop(tabRef) : app.runtime.reload(tabRef) }
+          })
+        }
+        // Now allow title down to 32 pt before folding Back.
+        if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                     trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
+                     minTitle: 32).fits {
+          if showBack {
+            showBack = false
+            forceOverflow = true
+            let tabRef = tab
+            foldedNavExtras.insert(.init(id: "back", icon: .symbol("chevron.left"), title: "Go Back", disabled: !s.canBack) { [weak app, weak tabRef] in
+              if let app, let tabRef { app.runtime.goBack(tabRef) }
+            }, at: 0)
+          }
+          if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                       trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
+                       minTitle: 32).fits {
+            hideAddress = true
+          }
+          if hideAddress, !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                                    trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
+                                    minTitle: 0).fits {
+            suppressSituational = true
+          }
+        }
       }
+
+      // Compute side-band reservation hints for split extreme-narrow widths (`62 pt` / `42 pt` cards).
+      let puzzleFits = bounds.width + 0.5 >= plate
+      let overflowAndPuzzleFit = bounds.width + 0.5 >= (hasExt ? 2 * plate + gap : plate)
+      needsSideBandPuzzle = s.extensionPlaces > 0 && !puzzleFits
+      needsSideBandOverflow = (forceOverflow || !s.foldable.isEmpty || s.project != nil) && !overflowAndPuzzleFit
+      if needsSideBandPuzzle { suppressExtensions = true }
+      if needsSideBandOverflow { suppressOverflow = true }
+    } else {
+      needsSideBandPuzzle = false
+      needsSideBandOverflow = false
     }
-    // The left zone: 5 pt after back / forward.
-    zones.left = CGRect(x: left, y: 0, width: 5, height: height)
-    left += 5
-    // The focus indicator: 15 pt semibold, the accent (the band's ink where the accent doesn't read).
-    if let symbol = s.focusSymbol {
-      let color = Ink.accent(s.accent, on: ink, appearance: appearance)
-      // Each set only when it changed: the pill lays out on every title write and focus flip, and a set of the same
-      // contents or frame still dirtied the layer for the next commit.
-      if let image = SymbolImages.image(symbol, pointSize: 15, weight: .semibold, color: color, appearance: appearance, scale: scale) {
-        if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
-        if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
-        // Its bitmap 1:1 on whole pixels (`PixelSnap`).
-        let frame = PixelSnap.snap(CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
-                                              width: image.size.width, height: image.size.height), in: self)
-        if focusIndicator.frame != frame { focusIndicator.frame = frame }
-        let host = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
-        if focusHost.frame != host { focusHost.frame = host }
+    extraOverflowRows = foldedNavExtras
+
+    var left: CGFloat = 0
+    if unified {
+      let navY = (height - Metrics.topBarButtonHeight) / 2
+      var anyNav = false
+      for (button, shownNow, enabled) in [(back, showBack, s.canBack), (forward, showForward, s.canForward)] {
+        button.ink = ink
+        button.isEnabled = enabled
+        if shownNow {
+          if anyNav { left += gap }
+          let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
+          if !button.isShown {
+            LayerMotion.set(button, frame: frame, animation: nil)
+            button.appear(animation: nil)
+          } else {
+            put(button, frame)
+          }
+          left += plate
+          anyNav = true
+        } else if button.isShown {
+          button.disappear(animation: nil)
+        }
       }
-      if focusIndicator.isHidden { focusIndicator.isHidden = false }
-      left += Self.iconWidth
-    } else if !focusIndicator.isHidden {
-      focusIndicator.isHidden = true
+      if showLeadingReload {
+        if anyNav { left += gap }
+        reload.ink = ink
+        reload.accent = s.accent
+        let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
+        let arriving = !reload.isShown || reload.frame.isEmpty
+        reload.show(true, animation: nil)
+        if arriving { LayerMotion.set(reload, frame: frame, animation: nil) } else { put(reload, frame) }
+        if showsOwnButtons {
+          decor(.builtIn(.reload), host: reload).update(editing: s.editing, dragged: s.dragged == .builtIn(.reload),
+                                                        visible: true, frame: frame, in: self, motion: layoutMotion)
+        }
+        left += plate
+        anyNav = true
+      } else if reloadDefaultLeading {
+        reload.show(false, animation: nil)
+        decors[.builtIn(.reload)]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: layoutMotion)
+      }
+      zones.left = .zero
+      if anyNav { left += Self.unifiedNavGap }
+    } else {
+      for (button, shownNow) in [(back, s.hasBackForward && s.canBack), (forward, s.hasBackForward && s.canForward)] {
+        button.ink = ink
+        button.isEnabled = true
+        if shownNow {
+          let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: Self.legacyNavigationWidth, height: Metrics.topBarButtonHeight)
+          if !button.isShown {
+            LayerMotion.set(button, frame: frame, animation: nil)
+            button.appear(animation: layoutMotion)
+          } else {
+            put(button, frame)
+          }
+          left += Self.legacyNavigationWidth
+        } else if button.isShown {
+          button.disappear(animation: layoutMotion)
+        }
+      }
+      zones.left = CGRect(x: left, y: 0, width: 5, height: height)
+      left += 5
     }
-    // Only on a change: each host's tooltip hears every set of `isHidden` (KVO).
-    Self.setHidden(focusHost, s.focusSymbol == nil)
-    if let summary { Self.setHidden(summary, !s.showsSummary) }
-    if s.showsSummary, let summary {
+    if !unified {
+      if let symbol = s.focusSymbol {
+        let color = Ink.accent(s.accent, on: ink, appearance: appearance)
+        if let image = SymbolImages.image(symbol, pointSize: 15, weight: .semibold, color: color, appearance: appearance, scale: scale) {
+          if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
+          if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
+          let frame = PixelSnap.snap(CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
+                                                width: image.size.width, height: image.size.height), in: self)
+          if focusIndicator.frame != frame { focusIndicator.frame = frame }
+          let host = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
+          if focusHost.frame != host { focusHost.frame = host }
+        }
+        if focusIndicator.isHidden { focusIndicator.isHidden = false }
+        left += Self.iconWidth
+      } else if !focusIndicator.isHidden {
+        focusIndicator.isHidden = true
+      }
+      Self.setHidden(focusHost, s.focusSymbol == nil)
+    }
+    if let summary { Self.setHidden(summary, !s.showsSummary || hideAddress) }
+    if s.showsSummary, !hideAddress, let summary {
       summary.ink = ink
-      put(summary, CGRect(x: left, y: (height - 30) / 2, width: Self.iconWidth, height: 30))
-      left += Self.iconWidth
+      let sw = unified ? plate : Self.iconWidth
+      put(summary, CGRect(x: left, y: (height - 30) / 2, width: sw, height: 30))
+      left += sw + (unified ? gap : 0)
     }
-    // `IncognitoTag`: 2 pt after the controls before it, 21 pt tall.
-    Self.setHidden(incognitoTag, !s.isPrivate)
-    if s.isPrivate {
-      // On whole pixels (centred in the 30 pt row, its 4.5 pt inset rounds).
+    Self.setHidden(incognitoTag, !s.isPrivate || hideAddress)
+    if s.isPrivate, !hideAddress {
       put(incognitoTag, PixelSnap.snap(CGRect(x: left + IncognitoTag.leading, y: (height - 21) / 2, width: IncognitoTag.width,
                                                    height: 21), in: self))
-      left += IncognitoTag.leading + IncognitoTag.width
+      left += IncognitoTag.leading + IncognitoTag.width + (unified ? gap : 0)
     }
-    // `PageProfileTag`: where the Incognito tag sits (a page has one or the other), 2 pt after the controls, 21 pt tall.
-    Self.setHidden(profileTag, s.ownProfile == nil)
-    if let own = s.ownProfile {
+    Self.setHidden(profileTag, s.ownProfile == nil || hideAddress)
+    if let own = s.ownProfile, !hideAddress {
       profileTag.show(own)
       put(profileTag, PixelSnap.snap(CGRect(x: left + PageProfileTag.leading, y: (height - 21) / 2, width: PageProfileTag.width(own),
                                             height: 21), in: self))
-      left += PageProfileTag.room(own)
+      left += PageProfileTag.room(own) + (unified ? gap : 0)
     }
-    // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
-    var right = bounds.width - 5
-    zones.right = CGRect(x: right, y: 0, width: 5, height: height)
-    // From the right: copy link, the translator, the key, Picture in Picture, the width fit, reload (`rightButtons`' order,
-    // reversed).
-    // Each comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one); one coming in is at
-    // its place at once, the others move over for it.
-    // The buttons in the layout's order ("Your buttons", `rightButtons`), the main row's pill folding what has no room
-    // into a "…". Each built-in comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one);
-    // one coming in is at its place at once, the others move over for it.
-    let step = chosenStep(s, width: bounds.width)
+    var right = unified ? bounds.width : bounds.width - 5
+    zones.right = unified ? .zero : CGRect(x: right, y: 0, width: 5, height: height)
+    if let cluster = extensionCluster {
+      cluster.ink = ink
+      if unified { cluster.maxInlinePins = maxInlinePins }
+    }
+    let step = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, showBack: showBack, showForward: showForward,
+                          showLeadingReload: showLeadingReload, suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                          suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
+                          suppressTrailingReload: suppressTrailingReload)
     let fold = step.fold
-    let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project)
+    let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project,
+                               suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                               suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
+                               suppressTrailingReload: suppressTrailingReload)
     laidFold = fold
     laidProject = step.project
     if !showsOwnButtons {
-      // Its "…" for the project and its page commands that folded (`chosenStep`): what its list shows
-      // (`layoutYourButtons` is the main row's).
+      overflowList?.extraRows = extraOverflowRows
       overflowList?.items = fold?.folded ?? []
       overflowList?.project = laidProject == .folded && listsProject ? tab : nil
-      if fold?.folded.isEmpty != false, laidProject != .folded || projectFold != nil { overflowPopover?.close() }
+      if fold?.folded.isEmpty != false, laidProject != .folded || projectFold != nil, extraOverflowRows.isEmpty { overflowPopover?.close() }
     }
     let fixed: [PillButton: PillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
-    // The project's button: out on `.transition(.opacity)` where it was, under the layout's curve.
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
-    // The extensions: gone with their last icon (each icon fades in the cluster itself).
     if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
+      if key == .reload && showLeadingReload { continue }
       button.ink = ink
       button.accent = s.accent
       if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion) }
     }
-    // One of the person's own (or a built-in moved here) that went: out on `.transition(.opacity)` where it was, its −
-    // with it, under the layout's curve (at once without one).
     for (key, view) in ownViews where !wanted.contains(key) {
       if let button = view as? PillIconButton {
         button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion)
@@ -1278,11 +1576,20 @@ final class TitlePill: NSView {
         decors[item]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: layoutMotion)
       }
     }
+    let trailingExtPlaces = unified && s.extensionWorkspace != nil
+      ? app.extensions?.pillLayout(in: s.extensionWorkspace!, maxInline: maxInlinePins).places : nil
     var projectWidth: CGFloat = 0
-    for button in buttons.reversed() {
-      let buttonWidth = self.width(of: button, s, project: step.project)
+    let reversedButtons = Array(buttons.reversed())
+    for (idx, button) in reversedButtons.enumerated() {
+      if unified, idx > 0 {
+        let prev = reversedButtons[idx - 1]
+        right -= (prev == .extensions) ? TopBar.groupGap : gap
+      }
+      let buttonWidth = self.width(of: button, s, project: step.project, extensionPlaces: trailingExtPlaces)
       right -= buttonWidth
-      let frame = CGRect(x: right, y: 0, width: buttonWidth, height: height)
+      let btnH = unified && button != .project && button != .extensions ? Metrics.topBarButtonHeight : height
+      let btnY = (height - btnH) / 2
+      let frame = CGRect(x: right, y: btnY, width: buttonWidth, height: btnH)
       let view: NSView
       if button == .project {
         project.ink = ink
@@ -1296,8 +1603,6 @@ final class TitlePill: NSView {
         project.needsLayout = true
         continue
       } else if button == .extensions {
-        // Its icons come and go in it, each fading on its own; the cluster itself is in place at once and moves with the
-        // others (`.fixedSize()` in the row's `HStack`).
         guard let cluster = extensionCluster else { continue }
         let arriving = cluster.isHidden || cluster.frame.isEmpty
         cluster.isHidden = false
@@ -1315,14 +1620,16 @@ final class TitlePill: NSView {
           pillButton.ink = ink
           pillButton.accent = s.accent
           if case .other(let b) = button { pillButton.highlighted = b == .focusMode && s.focusModeOn }
-          if case .overflow = button { pillButton.highlighted = overflowPopover?.isShown == true }
+          if case .overflow = button {
+            pillButton.isOpen = overflowPopover?.isShown == true
+            if !unified { pillButton.highlighted = overflowPopover?.isShown == true }
+          }
           if let item = button.item, let look = s.looks[item] {
             pillButton.icon = look.icon
             pillButton.isEnabled = look.enabled
           }
         }
         if let pillButton = made as? PillIconButton {
-          // In on `.transition(.opacity)` at its place, as the fixed ones; turned back while leaving, from where it shows.
           let arriving = !pillButton.isShown || made.frame.isEmpty
           pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : layoutMotion)
           if arriving { LayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
@@ -1333,7 +1640,6 @@ final class TitlePill: NSView {
         }
         view = made
       }
-      // In the layout: editable while customizing (the main row's pill).
       if showsOwnButtons, let item = button.item {
         decor(item, host: view).update(editing: s.editing, dragged: s.dragged == item, visible: true, frame: frame, in: self,
                                        motion: layoutMotion)
@@ -1341,15 +1647,15 @@ final class TitlePill: NSView {
     }
     laidButtons = true
     layoutYourButtons(s, fold: fold, height: height)
-    // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
-    let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
-    zones.center = center
-    if titleArea.frame != center { titleArea.frame = center }
-    // Its pointing hand as a cursor rect (`PillTitleArea.handRect`): where the title takes the click, inside the row's
-    // cut (the region's test), in the area's points (it isn't flipped; the pill is).
-    let cut = rowFade.leaving ? CGRect.null : center.intersection(rowClip ?? center)
-    titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
-      : CGRect(x: cut.minX - center.minX, y: center.maxY - cut.maxY, width: cut.width, height: cut.height)
+    if !unified {
+      // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
+      let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
+      zones.center = center
+      if titleArea.frame != center { titleArea.frame = center }
+      let cut = rowFade.leaving ? CGRect.null : center.intersection(rowClip ?? center)
+      titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
+        : CGRect(x: cut.minX - center.minX, y: center.maxY - cut.maxY, width: cut.width, height: cut.height)
+    }
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
     let lit = hoverZone != nil
     let opacity = ink?.textOpacity(0.8) ?? 0.8
@@ -1481,29 +1787,95 @@ final class TitlePill: NSView {
       }
     }
     let natural = crumbWidth + 15 + 4 + textWidth
-    // The left minimum counts an icon's width more than the controls drawn (5 pt zone and all): `left + 5` let a short
-    // title start 14 pt sooner and keep more of its words ("Github –…" against the reference capture's "Github…", kit
-    // overflow at 760 pt).
-    let leftMin = leftControlsWidth(s), rightMin = bounds.width - right + 5 - 5
+    let leftMin = leftControlsWidth(s, showBack: showBack, showForward: showForward, showLeadingReload: showLeadingReload)
+    let rightMin = bounds.width - right
     if laidMins?.left != leftMin || laidMins?.right != rightMin || laidProjectWidth != projectWidth {
       laidMins = (leftMin, rightMin)
       laidProjectWidth = projectWidth
-      // A right sidebar's row fold is worked out from these (`wordsRoom`): the bar lays the row out again.
       onMinimumWidthChange?()
     }
-    let room = max(0, bounds.width - leftMin - rightMin - 10)
+    let focusRoom: CGFloat = (unified && s.focusSymbol != nil && !hideAddress) ? 24 : 0
+    let trailingPad: CGFloat = (unified && right < bounds.width) ? 8 : 0
+    let room: CGFloat
+    if hideAddress {
+      room = 0
+    } else if unified {
+      room = max(0, right - left - focusRoom - trailingPad)
+    } else {
+      room = max(0, bounds.width - leftMin - rightMin - 10)
+    }
     let groupWidth = min(natural, room)
-    // Short of room, the title first: the breadcrumb gets what the title's whole
-    // words leave, its name down to "…" (its icon, the ellipsis, the slash and the 5 pt before the favicon), before the
-    // title gives up any.
     let crumbLeast = s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + Self.ellipsisWidth + 5 } ?? 0
     let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max(crumbLeast, groupWidth - (15 + 4 + textWidth)))
-    // Centred in the pill when both sides' minimums allow, else pushed off the larger one.
-    var x = (bounds.width - groupWidth) / 2
-    x = max(x, leftMin + 5)
-    x = min(x, bounds.width - rightMin - 5 - groupWidth)
-    // On whole pixels, the centred group's origin rounded: at x.5 its words were drawn half a pixel left.
-    put(titleGroup, PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self))
+    var x: CGFloat
+    if unified {
+      // Optical centre of the owning page card, clamped cleanly between leading nav and trailing controls.
+      let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
+      let targetCenter = cardCenterX ?? (bounds.width / 2)
+      x = min(maxX, max(left, targetCenter - groupWidth / 2))
+    } else {
+      x = (bounds.width - groupWidth) / 2
+      x = max(x, leftMin + 5)
+      x = min(x, bounds.width - rightMin - 5 - groupWidth)
+    }
+    Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
+    let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
+    put(titleGroup, snappedGroup)
+    var addressTrailingEnd = snappedGroup.maxX
+    if unified {
+      let focusBox: CGFloat = 20
+      if let symbol = s.focusSymbol, !hideAddress, right - (addressTrailingEnd + 4) >= focusBox {
+        let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
+        if let image = SymbolImages.image(symbol, pointSize: 14, weight: .regular, color: color, appearance: appearance, scale: scale) {
+          if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
+          if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
+          let fx = addressTrailingEnd + 4
+          let frame = PixelSnap.snap(CGRect(x: fx + (focusBox - image.size.width) / 2, y: (height - image.size.height) / 2,
+                                                width: image.size.width, height: image.size.height), in: self)
+          if focusIndicator.frame != frame { focusIndicator.frame = frame }
+          let host = CGRect(x: fx, y: 0, width: focusBox, height: height)
+          if focusHost.frame != host { focusHost.frame = host }
+          addressTrailingEnd = fx + focusBox
+        }
+        if focusIndicator.isHidden { focusIndicator.isHidden = false }
+        Self.setHidden(focusHost, false)
+      } else {
+        if !focusIndicator.isHidden { focusIndicator.isHidden = true }
+        Self.setHidden(focusHost, true)
+      }
+      // Scope clickable title zone & subtle hover plate tightly to `titleGroup` (+ 8 pt horizontal padding, 28 pt tall)
+      // so surplus band space stays draggable (`TopBarChromeNSView`).
+      if hideAddress || groupWidth <= 0 {
+        zones.center = .zero
+        titleArea.frame = .zero
+        titleArea.handRect = .zero
+      } else {
+        let pillMinX = max(0, snappedGroup.minX - 8)
+        let pillMaxX = min(right, snappedGroup.maxX + 8)
+        let tight = CGRect(x: pillMinX, y: (height - Metrics.topBarButtonHeight) / 2, width: max(0, pillMaxX - pillMinX), height: Metrics.topBarButtonHeight)
+        zones.center = tight
+        if titleArea.frame != tight { titleArea.frame = tight }
+        let cut = rowFade.leaving ? CGRect.null : tight.intersection(rowClip ?? tight)
+        titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
+          : CGRect(x: cut.minX - tight.minX, y: tight.maxY - cut.maxY, width: cut.width, height: cut.height)
+      }
+      // Open stretch beside the centred address for `AgentEdgeLabel` / `ExtensionMarkerRoom`: pick the wider clear span.
+      let leadStart = left
+      let leadEnd = snappedGroup.minX - 8
+      let trailStart = addressTrailingEnd + 8
+      let trailEnd = right - 8
+      let leadSpan = leadEnd - leadStart
+      let trailSpan = trailEnd - trailStart
+      if leadSpan >= trailSpan, leadSpan > 0 {
+        trailingGapRange = leadStart...leadEnd
+      } else if trailSpan > 0 {
+        trailingGapRange = trailStart...trailEnd
+      } else {
+        trailingGapRange = nil
+      }
+    } else {
+      trailingGapRange = nil
+    }
     publishTitleGap(titleX: x, s)
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
     // On whole pixels (`PixelSnap`): centred in the 30 pt row, a 7.5 pt inset rounds.
@@ -1592,17 +1964,21 @@ final class TitlePill: NSView {
       strike.update(strikethrough, over: title, color: NSColor.labelColor.opacity(0.7), appearance: appearance)
       layoutFaviconSaturation(struck: strikethrough)
     }
-    // `MiniWindowPillHover`: on the title's zone.
-    if hoverFill.isHidden != !miniWindow { hoverFill.isHidden = !miniWindow }
-    if miniWindow {
-      hoverFill.frame = bounds
-      hoverFill.path = Shapes.continuous(bounds, radius: Metrics.tabActionCornerRadius)
-      let fill: CGFloat = hoverZone == .center ? (pressingTitle ? 0.1 : 0.06) : 0
-      // Eases only when the hover or press changed it; a theme switch changes it at once.
+    // Title hover plate: tight `zones.center` r6 plate (bare at rest, whisper-calm 6% hover / 10% pressed so wide URLs
+    // stay bare and never read like an input box) on the unified bar, or full-pill fill in compact mini-windows.
+    let showsHoverPlate = miniWindow || (unified && !hideAddress && !zones.center.isEmpty)
+    if hoverFill.isHidden != !showsHoverPlate { hoverFill.isHidden = !showsHoverPlate }
+    if showsHoverPlate {
+      let plateRect = miniWindow ? bounds : zones.center
+      hoverFill.frame = plateRect
+      hoverFill.path = Shapes.continuous(CGRect(origin: .zero, size: plateRect.size), radius: Metrics.topBarButtonCornerRadius)
+      let hoverOpacity: CGFloat = miniWindow ? 0.06 : (ink?.strong == true ? 0.09 : 0.06)
+      let pressOpacity: CGFloat = miniWindow ? 0.1 : (ink?.strong == true ? 0.14 : 0.10)
+      let fill: CGFloat = hoverZone == .center ? (pressingTitle ? pressOpacity : hoverOpacity) : 0
       let eases = shownHoverFill.map { $0 != fill } ?? false
       shownHoverFill = fill
       LayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
-                              animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
+                              animation: eases ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
     }
   }
 
@@ -1739,13 +2115,17 @@ final class TitlePill: NSView {
     DispatchQueue.main.async { MainActor.assumeIsolated { PageMarkerSpace.shared.setTitleGap(gap, for: tabID) } }
   }
 
-  /// The gap for a title at `titleX` in the pill, laid out from `s`; nil in a mini-window or out of a window.
+  /// The open horizontal stretch for `AgentEdgeLabel` and `ExtensionMarkerRoom` in window x; publishes the trailing
+  /// free stretch after the left-aligned title on the unified bar so overlays never collide with nav or title.
   private func titleGap(titleX: CGFloat, _ s: Shown) -> (UUID, ClosedRange<CGFloat>?)? {
     guard !miniWindow, window != nil, let tabID = s.tabID else { return nil }
     let pillMinX = convert(CGPoint.zero, to: nil).x
-    // `leftControlsWidth`: one icon's width, the focus indicator's, the summary's, the incognito tag's, and back / forward.
+    if usesUnifiedBar {
+      guard let range = trailingGapRange else { return (tabID, nil) }
+      return (tabID, (pillMinX + range.lowerBound)...(pillMinX + range.upperBound))
+    }
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth
+      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.legacyNavigationWidth
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
     let leading = pillMinX + controls + 5, titleMinX = pillMinX + titleX
     return (tabID, titleMinX > leading ? leading...titleMinX : nil)
@@ -2103,7 +2483,7 @@ final class TitlePill: NSView {
       return (out, out.size().width)
     }
     var parts: [NSAttributedString] = []
-    if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
+    if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(usesUnifiedBar ? 0.45 : 0.6)])) }
     parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
     if !comps.path.isEmpty && comps.path != "/" { parts.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
     if let q = comps.query { parts.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
@@ -2221,8 +2601,8 @@ final class PillTitleArea: NSView {
 /// is then swallowed), dragged out it no longer looks held.
 @MainActor
 final class NavButton: NSView {
-  /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
-  override func isAccessibilityEnabled() -> Bool { true }
+  /// Enabled to an assistive app only when history navigation is available (unavailable arrows report disabled).
+  override func isAccessibilityEnabled() -> Bool { isEnabled }
   /// Moved without a new size, its glyph snaps to the pixels again (`PixelSnap` depends on where it is).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     let moved = newOrigin != frame.origin
@@ -2234,24 +2614,38 @@ final class NavButton: NSView {
   /// Held 0.5 s: the history menu, from the surface (`HistoryMenu.show`).
   var longPress: ((NSView, NSEvent) -> Void)?
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
+  var isEnabled = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      surface.isEnabled = isEnabled
+      if !isEnabled {
+        hovering = false
+        hoverIntent.reset()
+        pressing = false
+      }
+      Pointer.refresh(self)
+      needsLayout = true
+    }
+  }
+  /// Main-toolbar unified 28×28 r6 neutral plate (no 1.2× hover zoom); false preserves compact mini-window style.
+  var usesPlateStyle = false {
+    didSet {
+      guard usesPlateStyle != oldValue else { return }
+      plate.isHidden = !usesPlateStyle
+      needsLayout = true
+    }
+  }
   private let forward: Bool
+  private let plate = StillLayer()
   private let glyph = StillLayer()
-  /// The glyph's scaled holder, as big as the button: the hover and held scales (1.2, 0.9) and the scale transition are
-  /// about the button's frame's centre, not the pixel-snapped glyph's (scaled about its own centre, the hovered chevron
-  /// sat up to 0.1 px off: the back/forward hover and held captures, 33-57 px).
   private let scaleLayer = StillLayer()
-  /// The glyph's holder, as big as the button: "Your buttons"' scale while customizing (`EditableButton`'s
-  /// `.scaleEffect(ButtonEditing.glyphScale)` on back and forward together), about their pair's centre.
   private let editLayer = StillLayer()
-  /// That scale and its sideways shift (toward the pair's centre).
   private var edit = (scale: CGFloat(1), shift: CGFloat(0))
   private let surface = TopBarHistoryButtonNSView()
   private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var hovering = false
   private var pressing = false
-  /// Fading out (`.transition(.scale.combined(with: .opacity))` on removal): no clicks, out of the accessibility tree.
   private var leaving = false
-  /// Each appear / disappear: a departure hides it only if nothing came after it.
   private var generation = 0
 
   /// Shown, or on its way in (not gone, not leaving).
@@ -2262,7 +2656,12 @@ final class NavButton: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     isHidden = true
+    plate.cornerRadius = Metrics.topBarButtonCornerRadius
+    plate.cornerCurve = .continuous
+    plate.isHidden = true
+    plate.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(plate)
     scaleLayer.addSublayer(glyph)
     editLayer.addSublayer(scaleLayer)
     layer?.addSublayer(editLayer)
@@ -2271,21 +2670,32 @@ final class NavButton: NSView {
     hoverIntent.onChange = { [weak self] _ in self?.applyScale(pressChanged: false) }
     surface.onHover = { [weak self] inside in
       guard let self else { return }
-      self.hovering = inside
-      self.hoverIntent.setHovering(inside)
+      let active = inside && self.isEnabled
+      self.hovering = active
+      if self.usesPlateStyle {
+        self.hoverIntent.reset()
+        self.applyScale(pressChanged: false)
+      } else {
+        self.hoverIntent.setHovering(active)
+      }
     }
     surface.onPress = { [weak self] pressed in
       guard let self else { return }
-      self.pressing = pressed
+      self.pressing = pressed && self.isEnabled
       self.applyScale(pressChanged: true)
     }
-    surface.onClick = { [weak self] in self?.action?() }
-    surface.onLongPress = { [weak self] view, event in self?.longPress?(view, event) }
-    // The glyph speaks as its symbol, `chevron.left` (turned for forward).
+    surface.onClick = { [weak self] in
+      guard let self, self.isEnabled else { return }
+      self.action?()
+    }
+    surface.onLongPress = { [weak self] view, event in
+      guard let self, self.isEnabled else { return }
+      self.longPress?(view, event)
+    }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(SymbolImages.spokenName("chevron.left").name ?? (forward ? "Forward" : "Back"))
-    Pointer.button(self)
+    Pointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
   @available(*, unavailable)
@@ -2296,6 +2706,7 @@ final class NavButton: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
 
   override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
     action?()
     return true
   }
@@ -2358,16 +2769,25 @@ final class NavButton: NSView {
     surface.frame = bounds
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    plate.isHidden = !usesPlateStyle
+    plate.frame = bounds
+    plate.cornerRadius = Metrics.topBarButtonCornerRadius
     editLayer.bounds = CGRect(origin: .zero, size: bounds.size)
     editLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     scaleLayer.bounds = CGRect(origin: .zero, size: bounds.size)
     scaleLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     CATransaction.commit()
-    let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
+    updatePlate(animated: false)
+    let color: NSColor
+    if isEnabled {
+      color = ink?.strong == true ? .labelColor : .secondaryLabelColor
+    } else {
+      // Primary ink at band-verified disabled opacity (starts 0.50, steps up on strong bands to hold C10 >= 3:1).
+      color = NSColor.labelColor.opacity(ink?.disabledIconOpacity() ?? 0.50)
+    }
     guard let image = SymbolImages.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
-    // Its bitmap 1:1 on whole pixels (`PixelSnap`).
     PixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height), in: self)
     if forward { glyph.setAffineTransform(CGAffineTransform(rotationAngle: .pi)) }
@@ -2377,6 +2797,7 @@ final class NavButton: NSView {
     super.viewDidHide()
     hovering = false
     hoverIntent.reset()
+    updatePlate(animated: false)
   }
 
   override func viewDidMoveToWindow() {
@@ -2384,13 +2805,38 @@ final class NavButton: NSView {
     if window == nil {
       hovering = false
       hoverIntent.reset()
+      updatePlate(animated: false)
     }
+  }
+
+  private func updatePlate(animated: Bool) {
+    guard usesPlateStyle else { return }
+    let opacity: Double
+    if !isEnabled {
+      opacity = 0
+    } else if pressing {
+      opacity = ink?.pressPlateOpacity ?? 0.14
+    } else if hovering {
+      opacity = ink?.hoverPlateOpacity ?? 0.08
+    } else {
+      opacity = 0
+    }
+    let fill = NSColor.labelColor.opacity(opacity).cgColor(in: effectiveAppearance)
+    LayerMotion.replace(plate, "backgroundColor", to: fill,
+                        animation: animated ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
   }
 
   /// `TopBarGlyph`'s two `.animation(value:)`s: a hover change on `interactiveSpring()`; a press on it too, the let-go on
   /// response 0.2, damping 0.3 (hovered or not).
   private func applyScale(pressChanged: Bool) {
     guard !leaving else { return }
+    if usesPlateStyle {
+      updatePlate(animated: true)
+      let scale: CGFloat = pressing ? 0.97 : 1
+      let animation: Animation = pressChanged && !pressing ? .spring(response: 0.2, dampingFraction: 0.5) : .easeOut(duration: 0.1)
+      LayerMotion.set(scaleLayer, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
+      return
+    }
     if !pressing, hoverIntent.isActive, hovering {
       guard let window, !isHiddenOrHasHiddenAncestor,
             !ModalHoverGate.covers(self, at: AgentHoverPointer.pointer(in: window)) else {
@@ -2482,8 +2928,18 @@ final class PillIconButton: NSView {
   var symbol: String { didSet { if symbol != oldValue { symbolChanged() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
-  /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
+  /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator, PiP, width-fit, active focus).
   var highlighted = false { didSet { if highlighted != oldValue { needsLayout = true } } }
+  /// Main-toolbar unified 28×28 r6 neutral plate (16 pt regular glyph, no accent hover tint); false keeps compact mini-window look.
+  var usesPlateStyle = false {
+    didSet {
+      guard usesPlateStyle != oldValue else { return }
+      plate.isHidden = !usesPlateStyle
+      needsLayout = true
+    }
+  }
+  /// Popover-open chip on a plate-styled pill button (e.g. overflow "…").
+  var isOpen = false { didSet { if isOpen != oldValue { needsLayout = true } } }
   /// Any icon instead of `symbol` (`TitleBarIconButton.glyph`: one of the person's own commands, or a top-bar built-in
   /// moved here): `IconGlyph(icon:font: .body.bold(), size: isIconLike ? nil : 16, imageCornerRadius: 3)`.
   var icon: IconSpec? { didSet { if icon != oldValue { needsLayout = true } } }
@@ -2505,11 +2961,15 @@ final class PillIconButton: NSView {
 
   // Pointer action: button-right-click
   override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+  private let plate = StillLayer()
   private let glyph = StillLayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
-  /// `PressShrinkButtonStyle()`: held, the glyph shrinks to 85 % and springs back.
+  private var pressed = false
+  private var shownPlateOpacity: Double?
+  /// `PressShrinkButtonStyle()`: held, the glyph shrinks and springs back (0.97 on plate style, 0.85 legacy).
   private let press = PressBounce(scale: 0.85)
+  private let platePress = PressBounce(scale: 0.97)
   /// `.transition(.opacity)`: it fades in and out with its pill's layout.
   private let fade = OpacityTransition()
 
@@ -2530,7 +2990,12 @@ final class PillIconButton: NSView {
     self.symbol = symbol
     super.init(frame: .zero)
     wantsLayer = true
+    plate.cornerRadius = Metrics.topBarButtonCornerRadius
+    plate.cornerCurve = .continuous
+    plate.isHidden = true
+    plate.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(plate)
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -2575,20 +3040,38 @@ final class PillIconButton: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let color = hovering || highlighted ? Ink.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
-      : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+    if usesPlateStyle {
+      plate.isHidden = false
+      plate.frame = bounds
+      plate.cornerRadius = Metrics.topBarButtonCornerRadius
+      let plateOpacity: Double = !isEnabled ? 0
+        : pressed ? (ink?.pressPlateOpacity ?? 0.14)
+        : isOpen ? (ink?.openPlateOpacity ?? 0.10)
+        : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
+      let changed = shownPlateOpacity.map { $0 != plateOpacity } ?? false
+      shownPlateOpacity = plateOpacity
+      LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(plateOpacity).cgColor(in: appearance),
+                          animation: changed ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
+    } else {
+      plate.isHidden = true
+    }
+    let color: NSColor
+    if usesPlateStyle {
+      // Unified top bar: neutral plate on hover, Ink.accent for active (`highlighted`) states only.
+      color = highlighted ? Ink.accent(accent, on: ink, appearance: appearance)
+        : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+    } else {
+      color = hovering || highlighted ? Ink.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
+        : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+    }
+    let glyphPointSize: CGFloat = usesPlateStyle ? Metrics.topBarSymbolSize : 13
+    let glyphWeight: NSFont.Weight = usesPlateStyle ? .regular : .semibold
     let chosenSpec: IconSpec? = { if case .symbol? = chosen.icon { return nil }; return chosen.spec(for: symbol) }()
     // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
     if let icon = icon ?? chosenSpec {
       let scale = window?.backingScaleFactor ?? 2
-      // Bold body, drawn at 13 pt semibold (measured, 19 Nov: bold's ink is 11 % heavier than the reference
-      // capture's; semibold's matches to 0.5 %).
-      // In the button's ink, as a built-in's symbol below (the accent under the pointer): the person's own buttons look
-      // like Dew's beside them (since 2026-12-01; they drew in the primary from 2026-11-19).
-      // A glyph at its own size, in no box (so it lands on whole pixels here, centred and snapped below; in a 20 pt box
-      // it was drawn half a pixel off inside its own picture); an image in a 16 pt one.
       let box: CGFloat = icon.isIconLike ? 0 : 16
-      guard let drawn = IconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .semibold, size: box,
+      guard let drawn = IconGlyph.draw(icon, .init(color: color, fontSize: glyphPointSize, weight: glyphWeight, size: box,
                                                        height: box, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
       drawn.apply(to: glyph)
@@ -2596,17 +3079,15 @@ final class PillIconButton: NSView {
       let size = drawn.frame.size
       PixelSnap.place(glyph, CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
                                         width: size.width, height: size.height), in: self)
-      restScale()
+      if !usesPlateStyle { restScale() }
       return
     }
-    // `.body.bold()` is 13 pt semibold for a symbol (above).
     let scale = window?.backingScaleFactor ?? 2
-    guard let image = SymbolImages.image(chosen.symbolName(for: symbol) ?? symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
+    guard let image = SymbolImages.image(chosen.symbolName(for: symbol) ?? symbol, pointSize: glyphPointSize, weight: glyphWeight, color: color, appearance: appearance,
                                         scale: scale) else { return }
     image.apply(to: glyph)
-    // Centred, on a pixel, its bitmap 1:1 on whole pixels (`PixelSnap`).
     PixelSnap.place(glyph, CGRect(origin: image.origin(centredIn: bounds, scale: scale), size: image.size), in: self)
-    restScale()
+    if !usesPlateStyle { restScale() }
   }
 
   /// A press-shrinking button's rest: its label at `.scaleEffect(0.9999)`, a transform on the glyph's own layer about
@@ -2635,13 +3116,24 @@ final class PillIconButton: NSView {
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
   // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    pressed = true
+    if usesPlateStyle { platePress.down(self); needsLayout = true } else { press.down(self) }
+  }
   // Pointer action: none — a button
-  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  override func mouseDragged(with event: NSEvent) {
+    guard isEnabled else { return }
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    if pressed != inside { pressed = inside; if usesPlateStyle { needsLayout = true } }
+    if usesPlateStyle { platePress.dragged(event, in: self) } else { press.dragged(event, in: self) }
+  }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
-    press.up(self)
-    if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    let was = pressed
+    pressed = false
+    if usesPlateStyle { platePress.up(self); needsLayout = true } else { press.up(self) }
+    if was, isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
 

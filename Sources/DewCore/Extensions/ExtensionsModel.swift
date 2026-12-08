@@ -28,35 +28,35 @@ public struct ExtensionTitleRowLayout: Equatable, Sendable {
   }
 }
 
-/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link. Three places at most,
-/// so pinning one more never moves the others: up to three pinned, each its icon; four or more, the first two pinned
-/// keep theirs and the leftmost place is a puzzle whose menu holds the rest. No views, so the app can lay its pill out
-/// the same way.
+/// The workspace's extensions at the trailing edge of the main page's controls (`ExtensionPillCluster`):
+/// `[ghost] [pinned (up to 3, newest leftmost, oldest nearest puzzle)] [puzzle]`. The persistent puzzle sits at the
+/// trailing end whenever extensions are installed and does not consume one of the 3 pinned slots; unpinned and folded
+/// popups anchor to the puzzle so opening them never shifts the bar.
 public struct ExtensionPillLayout: Equatable, Sendable {
-  /// Shown as icons, right to left from Copy link: the first pinned is nearest it.
+  /// Shown as icons, right to left from the trailing puzzle: the first pinned sits nearest the puzzle so pinning or
+  /// folding newest-first at the outer left edge never shifts surviving pins.
   public var inline: [String]
-  /// In the puzzle's dropdown (empty: no puzzle).
+  /// Pinned ids folded past `inline` into the puzzle's popover (in pin order).
   public var hidden: [String]
-  /// The open popup's extension when it isn't pinned (opened from Workspace Settings or the launcher): its icon shows
-  /// left of the others while it's open, so they don't move. One in the puzzle hangs from the puzzle instead.
+  /// Whether the trailing puzzle piece shows (true whenever any extension is installed).
+  public var showPuzzle: Bool
+  /// Legacy open-unpinned slot (nil while the persistent puzzle anchors unpinned popups).
   public var temporary: String?
   /// A just-installed extension's greyed icon, which the "New extension!" popover points at: leftmost, so it moves nothing.
   public var ghost: String?
 
   public static let maxPlaces = 3
 
-  /// Icons the pill makes room for: the pinned ones' places (the puzzle one of them), the open one, the ghost.
-  public var places: Int { inline.count + (hidden.isEmpty ? 0 : 1) + (temporary == nil ? 0 : 1) + (ghost == nil ? 0 : 1) }
+  /// Slots the cluster makes room for: inline pinned icons, the trailing puzzle (when shown), temporary (if any), and ghost.
+  public var places: Int { inline.count + (showPuzzle ? 1 : 0) + (temporary == nil ? 0 : 1) + (ghost == nil ? 0 : 1) }
 
-  public init(pinned: [String], open: String?, newlyInstalled: String?) {
-    if pinned.count > Self.maxPlaces {
-      inline = Array(pinned.prefix(Self.maxPlaces - 1))
-      hidden = Array(pinned.dropFirst(Self.maxPlaces - 1))
-    } else {
-      inline = pinned
-      hidden = []
-    }
-    temporary = open.flatMap { pinned.contains($0) ? nil : $0 }
+  public init(pinned: [String], open: String?, newlyInstalled: String?, maxInline: Int = Self.maxPlaces, hasInstalled: Bool? = nil) {
+    let show = hasInstalled ?? (!pinned.isEmpty || open != nil || newlyInstalled != nil)
+    showPuzzle = show
+    let limit = max(0, min(maxInline, Self.maxPlaces))
+    inline = Array(pinned.prefix(limit))
+    hidden = Array(pinned.dropFirst(limit))
+    temporary = show ? nil : open.flatMap { pinned.contains($0) ? nil : $0 }
     ghost = newlyInstalled.flatMap { pinned.contains($0) || $0 == open ? nil : $0 }
   }
 }

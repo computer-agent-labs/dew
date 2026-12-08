@@ -95,7 +95,8 @@ extension UISuites {
         ctx.expect(dewAgent.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
                    "Ask Dew ends at \(dewAgent.maxX)")
         let words = width > TopBar.wholeRowWidth
-        ctx.expect(words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= Metrics.topBarButtonMaxWidth,
+        let compactKeyMax = Metrics.dewAgentKeyGlyphSize + 2 * Metrics.dewAgentKeyGlyphInset + 2
+        ctx.expect(words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= compactKeyMax,
                    "\(Int(width)) pt: Ask Dew whole (\(words ? "its words" : "its glyph") on its key)", "\(dewAgent)")
       }
     }
