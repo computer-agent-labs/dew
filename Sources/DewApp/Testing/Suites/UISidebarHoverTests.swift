@@ -129,6 +129,34 @@ extension UISuites {
       }
       await ctx.sleep(0.6)
       ctx.capture(w, "website-settings-for-site")
+      modals.dismiss()
+
+      // The workspace's menu (its title in the sidebar): Settings for it opens its settings, with no More Settings beside it.
+      let ws = try ctx.unwrap(page.workspace, "b's workspace")
+      let titleFrame = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the workspace's title")
+      let titlePoint = NSPoint(x: titleFrame.midX, y: titleFrame.midY)
+      let settingsTitle = "Settings for \(ws.titleWithIcon())"
+      // The real pointer to the title first: the menu opens under it, not under the row clicked before.
+      await E2EInput.hover(to: titlePoint, in: w)
+      let wsTitles = try ctx.unwrap(await DewAccountSuites.rightClickMenu(ctx, at: titlePoint, in: w, capture: "workspace-menu-open"),
+                                    "the workspace's menu")
+      ctx.log("workspace menu: \(wsTitles)")
+      ctx.expect(wsTitles.first == settingsTitle, "the workspace's menu starts with “\(settingsTitle)”", "\(wsTitles)")
+      ctx.expect(!wsTitles.contains("More Settings"), "no More Settings beside it", "\(wsTitles)")
+      let wsMenu = try ctx.unwrap(UISuites.contextMenu(at: titlePoint, in: w), "the workspace's menu, to pick from")
+      let wsSettings = try ctx.unwrap(wsMenu.items.firstIndex { $0.title == settingsTitle }, settingsTitle)
+      ctx.expect(wsMenu.items[wsSettings].isEnabled, "Settings for the workspace can be picked")
+      ctx.onCleanup { ws.liveState.editingAttribute = nil }
+      wsMenu.performActionForItem(at: wsSettings)
+      // Its settings open in a popover beside the title: a window of its own, so the shot is of the screen.
+      @MainActor func settingsPopover() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("workspaceSettings.name", in: $0) != nil }
+      }
+      try await ctx.waitUntil("Settings for the workspace opens its settings", timeout: 3) {
+        ws.liveState.editingAttribute == .settings && settingsPopover() != nil
+      }
+      await ctx.sleep(0.5)
+      if let screen = w.screen { ctx.captureScreen(screen, "workspace-settings-open") }
     }
 
     // Found: on the shown page's row, hovering ✓ struck the title through while "double-click to rename" had moved

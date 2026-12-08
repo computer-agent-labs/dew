@@ -328,10 +328,10 @@ enum TabRowMenu {
   }
 }
 
-/// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): its name greyed as a
-/// heading, Rename, Change Icon, More Settings…, then Clean up, then Archive and Delete (Delete alone for an incognito
-/// workspace that closes once empty), then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…,
-/// Clear, Show All Workspaces.
+/// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): Settings for it (its
+/// settings), Rename, Change Icon, then Clean up, then Archive and Delete (Delete alone for an incognito workspace that
+/// closes once empty), then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…, Clear, Show All
+/// Workspaces.
 @MainActor
 enum WorkspaceMenu {
   static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
@@ -358,11 +358,10 @@ enum WorkspaceMenu {
       ]
     }
     var items: [DewMenuItem] = [
-      .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
+      .button("Settings for \(workspace.titleWithIcon())") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
       .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
       .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
-      .button("More Settings") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
       // Something Clean up would close: not a pinned or Pinned-section page, nor an open one (`PinnedSection.closedByClear`).
       .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },
