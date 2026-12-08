@@ -19,7 +19,7 @@ extension UISuites {
       // Freeing a page isn't a page crash (the count kept for the next launch's crash summary).
       var pageCrashes = 0
       let countCrash = app.runtime.onPageCrash
-      app.runtime.onPageCrash = { pageCrashes += 1; countCrash?() }
+      app.runtime.onPageCrash = { reason in pageCrashes += 1; countCrash?(reason) }
       defer { app.runtime.onPageCrash = countCrash }
       let ids = try await ctx.workspace(d, "Freed", tree: [("t", []), ("o", [])],
                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])

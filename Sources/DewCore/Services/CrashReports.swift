@@ -18,6 +18,9 @@ public enum CrashReports {
     /// Pages whose renderer crashed during the run, and the last time.
     public var pageCrashes = 0
     public var lastPageCrash: Date?
+    /// Those crashes by the engine's reason ("crashed", "oom", "killed"…). Optional: a record from before it was kept
+    /// still decodes.
+    public var pageCrashReasons: [String: Int]?
     public init(pid: Int32, launchedAt: Date, bootSession: String?) {
       self.pid = pid; self.launchedAt = launchedAt; self.bootSession = bootSession
     }
@@ -50,7 +53,25 @@ public enum CrashReports {
     /// Pages whose renderer crashed, and the last time.
     public var pageCrashes: Int
     public var lastPageCrash: Date?
+    /// Those crashes by the engine's reason (nil: a run from before reasons were kept).
+    public var pageCrashReasons: [String: Int]?
     public var appCrashed: Bool { appCrashedAt != nil }
+
+    /// The page crashes for the log: "2 (last 2026-03-14 09:41:05 +00:00; killed 1, oom 1)". Times and reasons only.
+    public func pageCrashesDescription(timeZone: TimeZone = .current) -> String {
+      var details: [String] = []
+      if let lastPageCrash {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss xxx"
+        details.append("last \(formatter.string(from: lastPageCrash))")
+      }
+      if let reasons = pageCrashReasons, !reasons.isEmpty {
+        details.append(reasons.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+      }
+      return details.isEmpty ? "\(pageCrashes)" : "\(pageCrashes) (\(details.joined(separator: "; ")))"
+    }
   }
 
   /// How much a scan may look at (it runs at every launch).
@@ -99,7 +120,7 @@ public enum CrashReports {
     let appCrash = crashes.filter { isRun($0, run) }.min { $0.time < $1.time }
     guard appCrash != nil || run.pageCrashes > 0 else { return nil }
     return Summary(launchedAt: run.launchedAt, appCrashedAt: appCrash?.time, reportPath: appCrash?.file?.path,
-                   pageCrashes: run.pageCrashes, lastPageCrash: run.lastPageCrash)
+                   pageCrashes: run.pageCrashes, lastPageCrash: run.lastPageCrash, pageCrashReasons: run.pageCrashReasons)
   }
 
   /// `run`'s summary, its report looked for in `directories` within `limits`.
@@ -182,11 +203,12 @@ public enum CrashReports {
     defaults.data(forKey: lastRunKey).flatMap { try? JSONDecoder().decode(Run.self, from: $0) }
   }
 
-  /// A page's renderer crashed in `run` (its own crash callback, as it happens).
-  public static func notePageCrash(in run: Run, at date: Date = Date(), defaults: UserDefaults) {
+  /// A page's renderer crashed in `run` (its own crash callback, as it happens), for `reason` (the engine's).
+  public static func notePageCrash(in run: Run, reason: String, at date: Date = Date(), defaults: UserDefaults) {
     guard var record = lastRun(in: defaults), record.isSameProcess(as: run) else { return }
     record.pageCrashes += 1
     record.lastPageCrash = date
+    record.pageCrashReasons = (record.pageCrashReasons ?? [:]).merging([reason: 1], uniquingKeysWith: +)
     store(record, in: defaults)
   }
 

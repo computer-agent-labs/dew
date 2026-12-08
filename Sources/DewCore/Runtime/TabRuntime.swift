@@ -4331,8 +4331,8 @@ public final class TabRuntime {
   public var crashRetryWindow: Duration = .seconds(30)
   /// The clock the window is measured on (tests move it).
   var crashClock: () -> ContinuousClock.Instant = { ContinuousClock.now }
-  /// A page's renderer crashed (counted for the crash summary, `CrashReports`).
-  public var onPageCrash: (@MainActor () -> Void)?
+  /// A page's renderer crashed, for the engine's reason (counted for the crash summary, `CrashReports`).
+  public var onPageCrash: (@MainActor (String) -> Void)?
   /// Which page's renderer stopped, at what address, and why (the engine's reason: "crashed", "oom", "killed"…). Page
   /// tweaks that ran there may pause (`PageTweakRuntime`).
   public var onTabCrashed: (@MainActor (UUID, URL?, String) -> Void)?
@@ -4401,7 +4401,7 @@ public final class TabRuntime {
       }
       return
     }
-    onPageCrash?()
+    onPageCrash?(reason)
     onTabCrashed?(tab.id, tab.url, reason)
     let again = crashReloads[tab.id].map { crashClock() - $0.at < crashRetryWindow } ?? false
     FlightJournal.shared.note(again ? .pageCrashedAgain : .pageCrashed, site: journalSite(tab), note: reason)

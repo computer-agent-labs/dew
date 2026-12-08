@@ -2154,7 +2154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     CrashReports.storePreviousRunSummary(summary, in: app.machineDefaults)
     app.crashNote = CrashNote.previousRunLooked(at: summary, in: app.machineDefaults)
     if let summary {
-      crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashes, privacy: .public)")
+      crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashesDescription(), privacy: .public)")
     }
   }
   static let crashLog = Logger(subsystem: "com.dewbrowser.macos", category: "crashes")
@@ -2164,7 +2164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func noteRunCrashes(app: AppState, defaults: UserDefaults) {
     app.crashNote = CrashNote.pending(in: defaults)
     guard let launch = Self.launchRun else { return }
-    app.runtime.onPageCrash = { CrashReports.notePageCrash(in: launch.run, defaults: defaults) }
+    app.runtime.onPageCrash = { reason in CrashReports.notePageCrash(in: launch.run, reason: reason, defaults: defaults) }
   }
 
   /// The settings of a `--user-data-dir` profile (the app's standard defaults without one): the suite

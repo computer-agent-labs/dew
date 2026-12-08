@@ -141,7 +141,7 @@ extension UISuites {
       ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
       var pageCrashes = 0
       let countCrash = app.runtime.onPageCrash
-      app.runtime.onPageCrash = { pageCrashes += 1; countCrash?() }
+      app.runtime.onPageCrash = { reason in pageCrashes += 1; countCrash?(reason) }
       defer { app.runtime.onPageCrash = countCrash }
       let tab = try ctx.unwrap(UUID(uuidString: tree["stuck"]).flatMap(app.findTab), "page")
       try await ctx.clickRow(d, w, tree["stuck"])
@@ -257,7 +257,7 @@ extension UISuites {
       ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
       var pageCrashes = 0
       let countCrash = app.runtime.onPageCrash
-      app.runtime.onPageCrash = { pageCrashes += 1; countCrash?() }
+      app.runtime.onPageCrash = { reason in pageCrashes += 1; countCrash?(reason) }
       defer { app.runtime.onPageCrash = countCrash }
       let tab = try ctx.unwrap(UUID(uuidString: tree["stuck"]).flatMap(app.findTab), "page")
       let workspace = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap(app.library.workspace(withID:)), "workspace")
@@ -469,7 +469,7 @@ extension UISuites {
       // browser closes. Never a crash, never the card.
       var pageCrashes = 0
       let countCrash = app.runtime.onPageCrash
-      app.runtime.onPageCrash = { pageCrashes += 1; countCrash?() }
+      app.runtime.onPageCrash = { reason in pageCrashes += 1; countCrash?(reason) }
       defer { app.runtime.onPageCrash = countCrash }
       let freed = try ctx.unwrap(UUID(uuidString: tree["freed"]).flatMap(app.findTab), "freed page")
       try await ctx.clickRow(d, w, tree["freed"])

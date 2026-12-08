@@ -84,21 +84,42 @@ final class CrashReportsTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: "crash-reports-\(UUID())"))
     XCTAssertNil(CrashReports.recordLaunch(Self.run, in: defaults), "a profile's first launch")
     let at = Date()
-    CrashReports.notePageCrash(in: Self.run, at: at, defaults: defaults)
-    CrashReports.notePageCrash(in: Self.run, at: at, defaults: defaults)
+    CrashReports.notePageCrash(in: Self.run, reason: "oom", at: at.addingTimeInterval(-60), defaults: defaults)
+    CrashReports.notePageCrash(in: Self.run, reason: "killed", at: at, defaults: defaults)
+    CrashReports.notePageCrash(in: Self.run, reason: "oom", at: at, defaults: defaults)
     var other = Self.run
     other.pid = 6000
-    CrashReports.notePageCrash(in: other, defaults: defaults)
+    CrashReports.notePageCrash(in: other, reason: "crashed", defaults: defaults)
     let recorded = try XCTUnwrap(CrashReports.lastRun(in: defaults))
-    XCTAssertEqual(recorded.pageCrashes, 2, "only for the run on record")
+    XCTAssertEqual(recorded.pageCrashes, 3, "only for the run on record")
     XCTAssertEqual(recorded.lastPageCrash, at)
+    XCTAssertEqual(recorded.pageCrashReasons, ["oom": 2, "killed": 1], "counted by the engine's reason")
     // The next launch gets it back as the previous run, and its summary has them, without any report.
     let next = CrashReports.Run(pid: 6000, launchedAt: Self.run.launchedAt.addingTimeInterval(3600), bootSession: Self.boot)
     let previous = try XCTUnwrap(CrashReports.recordLaunch(next, in: defaults))
     let summary = try XCTUnwrap(CrashReports.summary(of: [], in: previous))
-    XCTAssertEqual(summary.pageCrashes, 2)
+    XCTAssertEqual(summary.pageCrashes, 3)
+    XCTAssertEqual(summary.pageCrashReasons, ["oom": 2, "killed": 1])
     XCTAssertFalse(summary.appCrashed)
     XCTAssertNil(CrashReports.summary(of: [], in: next), "nothing crashed: no summary")
+    var logged = summary
+    logged.lastPageCrash = CrashReports.date("2026-10-29 01:20:11.00 -0700")
+    XCTAssertEqual(logged.pageCrashesDescription(timeZone: TimeZone(identifier: "America/Los_Angeles")!),
+                   "3 (last 2026-10-29 01:20:11 -07:00; killed 1, oom 2)", "the previous run's log line: when and why")
+  }
+
+  func testARunRecordedBeforeReasonsWereKeptStillComesBack() throws {
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "crash-reports-\(UUID())"))
+    // A record as an earlier version stored it: no reasons.
+    var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.run)) as? [String: Any])
+    old["pageCrashes"] = 1
+    old.removeValue(forKey: "pageCrashReasons")
+    defaults.set(try JSONSerialization.data(withJSONObject: old), forKey: CrashReports.lastRunKey)
+    CrashReports.notePageCrash(in: Self.run, reason: "crashed", defaults: defaults)
+    let recorded = try XCTUnwrap(CrashReports.lastRun(in: defaults), "still decodes")
+    XCTAssertEqual(recorded.pageCrashes, 2)
+    XCTAssertEqual(recorded.pageCrashReasons, ["crashed": 1], "reasons from here on")
+    XCTAssertEqual(CrashReports.Summary(launchedAt: Self.run.launchedAt, pageCrashes: 1).pageCrashesDescription(), "1")
   }
 
   func testThePreviousRunsSummaryIsKeptUntilTheNextLook() throws {

@@ -1656,7 +1656,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func testEveryPageCrashIsCountedOnScreenOrHidden() {
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
     runtime.setVisibleTabs([shown])
     mock(shown).simulateCrash()
@@ -3048,7 +3048,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func testTheStuckCardsReloadEndsTheRendererAndReloadsInPlaceNotAsACrash() {
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     let tab = openTab("https://a.com")
     mock(tab).load(URL(string: "https://a.com/two")!)
     runtime.setVisibleTabs([tab])
@@ -3069,7 +3069,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func testEndingAStuckRendererIsNoCrashForAnyPageThatSharedIt() {
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     // Pages of one site can share a renderer: two on screen (split screen), one hidden.
     let stuck = openTab("https://a.com/one"), shown = openTab("https://a.com/two"), hidden = openTab("https://a.com/three")
     runtime.setVisibleTabs([stuck, shown])
@@ -3152,7 +3152,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func testAfterBothWaitsReloadByHandStillEndsTheStuckRendererKeepingBack() {
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     let tab = openTab("https://a.com")
     mock(tab).load(URL(string: "https://a.com/two")!)
     runtime.setVisibleTabs([tab])
@@ -3217,7 +3217,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func testReloadingAStuckPageByHandEndsItsRendererLikeItsCardsReload() {
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     let tab = openTab("https://a.com")
     mock(tab).load(URL(string: "https://a.com/two")!)
     runtime.setVisibleTabs([tab])
@@ -3270,7 +3270,7 @@ final class TabRuntimeTests: XCTestCase {
   func testAFreedPageIsNeverCountedAsCrashed() {
     engine.canDiscardPages = true
     var crashes = 0
-    runtime.onPageCrash = { crashes += 1 }
+    runtime.onPageCrash = { _ in crashes += 1 }
     let shown = openTab("https://a.com")
     let page = openTab("https://freed.test/one")
     mock(page).load(URL(string: "https://freed.test/two")!)
