@@ -2594,7 +2594,7 @@ public final class TabRuntime {
     }
     // Idle engine memory first: what it gives back counts against what's to free, so pages the person looked at reload
     // only when that wasn't enough.
-    let idle = await reclaimIdleEngineMemory(census: census)
+    let idle = await reclaimIdleEngineMemory(census: census, level: level)
     result.idleReclaimed = idle.count
     result.idleBytes = idle.bytes
     if idle.count > 0 { lastPressureFreeAt = Date() }
@@ -2636,7 +2636,7 @@ public final class TabRuntime {
   /// loaded again when shown). How many went, and what the census says their renderers held: a renderer counts once the
   /// last browser using it has gone (two idle browsers sharing one count it when the second closes; one a kept page
   /// still uses never counts).
-  func reclaimIdleEngineMemory(census: ProcessCensus) async -> (count: Int, bytes: UInt64) {
+  func reclaimIdleEngineMemory(census: ProcessCensus, level: PressureRelief.Level) async -> (count: Int, bytes: UInt64) {
     let spareHandle = spareBrowser?.handle
     let ahead = loadedAhead.subtracting(visibleTabIDs)
     guard spareHandle != nil || !ahead.isEmpty else { return (0, 0) }
@@ -2666,7 +2666,7 @@ public final class TabRuntime {
     for id in ahead.sorted(by: { $0.uuidString < $1.uuidString }) {
       guard loadedAhead.contains(id), !visibleTabIDs.contains(id), let tab = findTab(id), browsers[id] != nil,
             !tab.isFavorite, !tab.liveState.pendingDeletion,
-            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { continue }
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab), level: level) == nil else { continue }
       let set = pids.removeValue(forKey: id) ?? []
       guard dropLoadedAhead(tab) else { continue }
       closed(set)
