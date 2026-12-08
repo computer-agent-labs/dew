@@ -368,6 +368,10 @@ public enum TabDropResolver {
   /// and a divider becomes a pinned folder.
   @discardableResult
   public static func dropOnPinnedSection(session: TabDragSession, actions: BrowserActions) -> Outcome {
+    guard let workspace = session.workspace else { return .cancelled }
+    // Resolve a fresh slot at the end of Pinned (outside any folder): `enterInPlacePin()` keeps the previous visual
+    // slot during hover so rows never jump, which could otherwise still point inside a pinned folder.
+    session.enterPinnedSection(in: workspace)
     if session.draggedPosition != nil {
       guard !session.movesGroup else { return dropOnList(session, actions: actions) }
       return undoableDrop(session, actions) {
@@ -377,7 +381,6 @@ public enum TabDropResolver {
         return outcome
       }
     }
-    guard let workspace = session.workspace else { return .cancelled }
     if let divider = session.draggedDivider {
       actions.makeFolder(of: divider, pinned: true)
       return .reordered
@@ -457,7 +460,11 @@ public enum TabDropResolver {
       guard !tab.isFavorite else { return .cancelled }
       actions.move([tab], into: folder, divider: nil)
       return .unfavorited
-    case .createPage?, .pinnedSection?, nil: break
+    case .createPage?, nil: break
+    case .pinnedSection?:
+      // Resolve a fresh slot at the end of Pinned (outside any folder), never committing a stale slot preserved by
+      // `enterInPlacePin()`.
+      session.enterPinnedSection(in: workspace)
     }
     let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }
     // A New Page button or the hairline with no page to place a slot by: that section, and the hairline's side.
@@ -480,12 +487,14 @@ public enum TabDropResolver {
         tab.setMembership(nil)
         actions.applyDroppedPin(lock, to: tab)
         FolderLayout.normalize(workspace)
+        if lock { actions.putLastAboveHairline(tab) }
       }
     } else if let slot {
       drop(tab, slot: slot, sub: session.draggedIsSubTab ?? false, actions: actions)
       if tab.parent == nil { tab.setMembership(slot.membership) }
       settlePin(of: tab, at: slot, actions: actions)
       FolderLayout.normalize(workspace)
+      if session.hoveredTarget == .pinnedSection { actions.putLastAboveHairline(tab) }
     }
     return .unfavorited
   }

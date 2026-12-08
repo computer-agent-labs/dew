@@ -107,6 +107,17 @@ enum TabListRowMetrics {
     return ceil(h) + 24 + 2 * emptyDropAreaVerticalInset
   }
 
+  /// Height of the quiet "Top of Main" / "Main here" strip beneath the in-place Pin box during a drag.
+  static func mainDragStripHeight(atTop: Bool) -> CGFloat { DewType.height(atTop ? 20 : 24) }
+
+  /// Height of the in-place "Drop here to pin" box during a drag so `pin + strip == actions + createPage` (0 pt shift),
+  /// or `actionsRowHeight` alone when New Page is hidden.
+  static func inPlacePinDropHeight(atTop: Bool, hasCreatePage: Bool) -> CGFloat {
+    let actions = actionsRowHeight(atTop: atTop)
+    guard hasCreatePage else { return actions }
+    return max(DewType.height(34), actions + RowSize.pitch - mainDragStripHeight(atTop: atTop))
+  }
+
   /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one. Main's and
   /// Side's are one size, the taller text's: an empty Side section's area is the size of Main's (`SideSectionPlacement`),
   /// and at some widths one of the two lines wraps once more than the other. Quick's and the tour's texts size their own.

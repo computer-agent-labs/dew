@@ -1577,7 +1577,7 @@ final class TabRow: NSView {
         // The slot isn't drawn while a row is held, as `RowInputs.Drag`.
         let session = dragged ? app.sidebar.tabDrag : nil
         dragLit = session?.showsSlot ?? false
-        dragHeld = session.map { $0.draggedPosition != nil && $0.holdsRow } ?? false
+        dragHeld = session.map { ($0.draggedPosition != nil && $0.holdsRow) || $0.hoveredTarget == .pinnedSection } ?? false
         slotSubTab = dragLit || dragHeld ? app.sidebar.tabDrag?.draggedIsSubTab : nil
       }
       // The page's title, address, favicon and load as the list's feed took them (`TabRow.feed`; observed there, not

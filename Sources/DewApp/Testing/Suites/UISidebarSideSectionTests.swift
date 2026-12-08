@@ -175,10 +175,9 @@ extension UISuites {
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
       // under Main, which would put a Main page under the pointer and the slot back, at each move.
       let pitch = Metrics.tabRowPitch
-      // Main's rows while dragging: its label, "Drop here to lock", the hairline's, the New Page button, the pages; the
-      // empty Side section is its label and its drop area.
-      let aboveMainsPages = TabListDividerView.height(atTop: true) + PinDropAreaView.height(width: 0)
-        + WorkspaceActionsRow.rowHeight(atTop: false) + pitch
+      // Main's rows while dragging: its label, the in-place Pin target (same height as the hairline), the New Page row,
+      // and the pages; the empty Side section is its label and its drop area.
+      let aboveMainsPages = TabListDividerView.height(atTop: true) + WorkspaceActionsRow.rowHeight(atTop: false) + pitch
       let fitting = Int(((container.bounds.height - aboveMainsPages - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })
       makeSidePages([threshold["t0"]])
@@ -287,23 +286,25 @@ extension UISuites {
         sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 4 * Metrics.tabRowPitch)) < 0.5
       }
 
-      // No side pages under the long Main: while a page is dragged the empty Side section's drop area grows over Main's
-      // pages (only when Main's list fills the whole visible area), on the bottom edge by the split screen's icon only,
-      // not up to the mark.
+      // No side pages under the long Main: to keep zero layout shift and avoid covering Main's bottom rows on pickup,
+      // the empty Side drop area appends to the end of Main's scroll document (`sideTop == nil`), reachable by scrolling
+      // Main to the bottom (while the right split-screen panel also opens in hover mode).
       makeSidePages(order(long.ws, .side))
       try await ctx.waitUntil("no Side section", timeout: 3) { order(long.ws, .side).isEmpty && container.sideTop == nil }
       await ctx.sleep(0.35)
       let toSide = try ctx.unwrap(order(long.ws, .main).dropFirst().first, "a main page")
-      g = try await pickUp(toSide, over: dropAreaMiddle)
-      let longDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
-      ctx.log("long, no side pages: drop area \(longDrop.minY)–\(longDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
-      ctx.expect(sideFitsItsPages(), "the Side section on the bottom edge while dragging")
-      // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
-      // bar under the list, so the edge is higher than the workspace column's).
-      ctx.expect((sideTopInWindow() ?? 0) > mark + Metrics.tabRowPitch, "well under the mark")
-      ctx.expectEqual(longDrop.height, emptyDrop.height + SideSectionPlacement.dropAreaIconRoom, "its text and the icon")
-      ctx.expect(abs(longDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
-      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
+      g = try await pickUp(toSide) {
+        let clip = container.main.scroll.contentView
+        let docH = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, docH - container.main.scroll.frame.height)))
+        container.main.scroll.reflectScrolledClipView(clip)
+        let last = table.numberOfRows - 1
+        guard last >= 0, list.row(last, in: table)?.debugID == "empty.side" else { return nil }
+        let r = table.rect(ofRow: last)
+        return table.convert(NSPoint(x: r.midX, y: r.midY), to: nil)
+      }
+      ctx.expect(container.sideTop == nil, "empty Side stays in Main's scroll document on a full list (never covers bottom rows)")
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area at the bottom of Main is the target")
       ctx.capture(w, "side-long-empty-drag")
       await g.release()
       try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, toSide)?.area == .side }

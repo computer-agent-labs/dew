@@ -218,6 +218,11 @@ final class CreatePageRow: NSView, HoversUnderModal {
   private let app: AppState
   /// nil: the empty workspace's button.
   private(set) var section: TabListSection?
+  /// True while dragging: hides "+ New Page" and keeps clean quiet air (lighting up only if hovered with no page slot).
+  private(set) var hidesForDrag = false
+  private var lastHidesForDrag: Bool?
+  private var lastRestHeight: CGFloat = RowSize.pitch
+  private let contentHost = CreatePageContentView()
   private let plus = StillLayer()
   private let label = Label(labelWithString: "")
   private let chip = StillLayer()
@@ -245,13 +250,21 @@ final class CreatePageRow: NSView, HoversUnderModal {
     super.init(frame: .zero)
     ToolTipLane.mark(self)  // `CreatePageButtonView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
+    clipsToBounds = false
+    layer?.masksToBounds = false
     chip.cornerRadius = 10
     chip.cornerCurve = .continuous
-    for l in [chip, plus] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+    chip.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(chip)
+    contentHost.wantsLayer = true
+    contentHost.layer?.actions = ["opacity": NSNull(), "transform": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    addSubview(contentHost)
+    plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    contentHost.layer?.addSublayer(plus)
     DewType.track(label, 13)
     label.lineBreakMode = .byTruncatingTail
     label.maximumNumberOfLines = 1
-    addSubview(label)
+    contentHost.addSubview(label)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     Pointer.button(self)
@@ -327,13 +340,14 @@ final class CreatePageRow: NSView, HoversUnderModal {
     return true
   }
 
-  func show(_ section: TabListSection?) {
+  func show(_ section: TabListSection?, hidesForDrag: Bool = false) {
     // Another section: what it watches is that section's (its fresh New Page).
     if section != self.section {
       self.section = section
       observeState()
       tagForTips()
     }
+    self.hidesForDrag = hidesForDrag
     readState()
     needsLayout = true
   }
@@ -383,21 +397,19 @@ final class CreatePageRow: NSView, HoversUnderModal {
     defer { LaunchTally.end("createPage.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let hidden = isHiddenForFreshPage
-    for view in [label] { view.isHidden = hidden }
-    plus.isHidden = hidden
-    chip.isHidden = hidden
-    let title = self.title
-    setAccessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
-    setAccessibilityLabel(title)
-    // Hidden (`EmptyView()`): no button to accessibility either.
-    setAccessibilityElement(!hidden)
-    guard !hidden else { return }
+    let transitioned = lastHidesForDrag != nil && lastHidesForDrag != hidesForDrag
+    lastHidesForDrag = hidesForDrag
+    if !hidesForDrag, bounds.height >= RowSize.pill { lastRestHeight = bounds.height }
+    // Keep `contentHost` at full resting height while sliding out so the outgoing "+ New Page" isn't clipped on frame 0
+    // when the row shrinks to `mainDragStripHeight`.
+    contentHost.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hidesForDrag ? max(bounds.height, lastRestHeight) : bounds.height)
+
+    // Keep "+ New Page" laid out at its resting row geometry inside `contentHost` so it can glide cleanly down & out on
+    // drag start and back up & in on drag end with zero frame-0 jump.
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: RowSize.pill)
-    let on = hovering || shown.lit
+    let on = !hidesForDrag && (hovering || shown.lit)
     let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .secondaryLabelColor
-    chip.frame = pill
-    chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
+    let title = self.title
     let scale = window?.backingScaleFactor ?? 2
     if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,
                                      scale: scale) {
@@ -410,9 +422,79 @@ final class CreatePageRow: NSView, HoversUnderModal {
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset + RowSize.favicon + 10 - 2
     label.frame = CGRect(x: x, y: pill.midY - s.height / 2, width: min(s.width, max(0, bounds.width - x)), height: s.height)
+
+    if hidesForDrag {
+      let targetTransform = CATransform3DMakeTranslation(0, 14, 0)
+      let litOn = shown.lit
+      chip.isHidden = !litOn
+      if litOn {
+        let accent = inSide ? shown.accentAlt : shown.accent
+        chip.cornerRadius = bounds.height >= 36 ? 10 : 6
+        let chipInset: CGFloat = bounds.height >= 36 ? 2 : 1
+        chip.frame = CGRect(x: 0, y: chipInset, width: bounds.width, height: max(0, bounds.height - 2 * chipInset))
+        chip.backgroundColor = accent.opacity(0.14).cgColor(in: appearance)
+        chip.opacity = 1
+      }
+      if transitioned, !isHiddenForFreshPage, window != nil, AnimationPolicy.app.enabled, let cl = contentHost.layer {
+        // Compensate for any instant row-top downward shift (when Pin expanded above) so the glide starts from the exact
+        // resting screen pixel of "+ New Page" and smoothly animates down & out.
+        let delta = max(0, lastRestHeight - bounds.height)
+        let fromT = CATransform3DMakeTranslation(0, -delta, 0)
+        let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+        let move = CABasicAnimation(keyPath: "transform")
+        move.fromValue = NSValue(caTransform3D: fromT)
+        move.toValue = NSValue(caTransform3D: targetTransform)
+        move.duration = Motion.duration(0.20)
+        move.timingFunction = timing
+        cl.add(move, forKey: "dew.newPageSlide")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = cl.presentation()?.opacity ?? 1
+        fade.toValue = Float(0)
+        fade.duration = Motion.duration(0.18)
+        fade.timingFunction = timing
+        cl.add(fade, forKey: "dew.newPageFade")
+      }
+      contentHost.isHidden = isHiddenForFreshPage
+      contentHost.layer?.transform = targetTransform
+      contentHost.layer?.opacity = 0
+      layer?.opacity = 1
+      setAccessibilityIdentifier("sidebar.mainDragStrip")
+      setAccessibilityLabel(inSide ? "Top of Side" : "Top of Main")
+      setAccessibilityElement(false)
+      return
+    }
+    chip.cornerRadius = 10
+    let hidden = isHiddenForFreshPage
+    contentHost.isHidden = hidden
+    chip.isHidden = hidden
+    setAccessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
+    setAccessibilityLabel(title)
+    // Hidden (`EmptyView()`): no button to accessibility either.
+    setAccessibilityElement(!hidden)
+    guard !hidden else { return }
+    chip.frame = pill
+    chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
+    let targetOpacity: Float = shown.classicSidebar && shown.dragging ? 0 : 1
+    if transitioned, window != nil, AnimationPolicy.app.enabled, let cl = contentHost.layer {
+      let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+      let move = CABasicAnimation(keyPath: "transform")
+      move.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(0, 10, 0))
+      move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+      move.duration = Motion.duration(0.20)
+      move.timingFunction = timing
+      cl.add(move, forKey: "dew.newPageSlide")
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = cl.presentation()?.opacity ?? 0
+      fade.toValue = targetOpacity
+      fade.duration = Motion.duration(0.18)
+      fade.timingFunction = timing
+      cl.add(fade, forKey: "dew.newPageFade")
+    }
+    contentHost.layer?.transform = CATransform3DIdentity
+    contentHost.layer?.opacity = targetOpacity
     // Quiet until hovered (or lit); with Classic sidebar on, gone during a drag.
-    layer?.opacity = shown.classicSidebar && shown.dragging ? 0 : 1
-    chip.opacity = 1
+    layer?.opacity = 1
+    chip.opacity = targetOpacity
     // The label's own alpha (its layer may not be made yet: "New Side Page" stayed at full ink).
     plus.opacity = on ? 1 : 0.8
     label.alphaValue = on ? 1 : 0.8
@@ -451,4 +533,11 @@ final class CreatePageRow: NSView, HoversUnderModal {
     guard !isHiddenForFreshPage, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.newPage(inSide: inSide)
   }
+}
+
+/// Flipped pass-through host for `+ New Page` content so it can glide down/out and up/in independently of the row frame.
+@MainActor
+private final class CreatePageContentView: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

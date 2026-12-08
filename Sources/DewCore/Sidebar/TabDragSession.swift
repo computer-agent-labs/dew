@@ -96,8 +96,11 @@ public final class TabDragSession {
   /// A row is held lit, a page's or a folder's: only that row shows where the pages go. The slot keeps its place in the
   /// list, so nothing moves under the pointer, but isn't drawn (`showsSlot`).
   public var holdsRow: Bool { attachTarget != nil || folderTarget != nil }
-  /// The slot is drawn, lit: the list has one and no row is held (a held row is the only place shown).
-  public var showsSlot: Bool { draggedPosition != nil && !holdsRow }
+  /// Hides the row's dashed slot outline while either a row is held for grouping or the in-place Pin box is lit
+  /// (so only the active drop target glows while the dragged row keeps its place in the list without jumping).
+  public var hidesSlotOutline: Bool { holdsRow || hoveredTarget == .pinnedSection }
+  /// The slot is drawn, lit: the list has one and no row or in-place Pin target overrides it.
+  public var showsSlot: Bool { draggedPosition != nil && !hidesSlotOutline }
   /// The pointer is in a folder's left indent (`DragController.pastFolderIndent`), told by the caller before a hold and by
   /// `updateFolderExit`: no hold starts there, so a page held left stays out of the folder, even
   /// over a page's or a folder's middle; right of the indent rows hold again.
@@ -458,6 +461,56 @@ public final class TabDragSession {
     hoveredTarget = .pinnedSection
   }
 
+  /// Entering the in-place Pin drop area: lights the Pin box without clearing `draggedPosition`, so the dragged row
+  /// stays where it is instead of jumping back to its home index below the first page while crossing Pin.
+  @discardableResult
+  public func enterInPlacePin() -> Bool {
+    guard hoveredTarget != .pinnedSection else { return false }
+    hoveredTarget = .pinnedSection
+    clearAttach()
+    return true
+  }
+
+  /// Places the drag slot at the end of the Pinned section without targeting `.pinnedSection` (used when a pinned page
+  /// crosses the upper half of the hairline between Pinned and Main so its placeholder never teleports back up).
+  @discardableResult
+  public func placeAtPinnedEnd(in workspace: Workspace) -> Bool {
+    let last = FolderLayout.entries(of: workspace, excluding: { self.isSelected($0) })
+      .last { PinnedSection.holds($0) && !$0.families.isEmpty }?.families.last?.tabs.last
+    if hoveredTarget != nil { hoveredTarget = nil }
+    clearAttach()
+    guard let last else {
+      if draggedPosition != nil { draggedPosition = nil }
+      return false
+    }
+    let slot = DropSlot(tab: Self.shownRow(last), above: false, membership: nil, pinned: true)
+    let changed = draggedPosition != slot
+    draggedPosition = slot
+    if draggedIsSubTab != false { draggedIsSubTab = false }
+    return changed
+  }
+
+  /// Places the drag slot at the end of Main, outside any folder (`keptEmpty == .side` over the empty Side section's
+  /// label, so hovering the label never drops into a trailing open folder). When Main has no unpinned page to anchor
+  /// the slot (e.g. dragging the only pinned page or a side page into an empty unpinned Main), falls back to
+  /// `enterCreatePage(section: .main, in:)` so releasing still moves/unpins it into Main.
+  @discardableResult
+  public func placeAtMainEnd(in workspace: Workspace) -> Bool {
+    let prevTarget = hoveredTarget
+    let prevSlot = draggedPosition
+    clearAttach()
+    let last = FolderLayout.entries(of: workspace, excluding: { self.isSelected($0) })
+      .last { !PinnedSection.holds($0) && !$0.families.isEmpty }?.families.last?.tabs.last
+    if let last {
+      if hoveredTarget != nil { hoveredTarget = nil }
+      draggedPosition = DropSlot(tab: Self.shownRow(last), above: false, membership: nil, pinned: false)
+      if draggedIsSubTab != false { draggedIsSubTab = false }
+    } else {
+      enterCreatePage(section: .main, in: workspace)
+    }
+    return prevTarget != hoveredTarget || prevSlot != draggedPosition
+  }
+
   /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, favorites, a section's
   /// empty area). One target at a time, and a release drops the page on the target shown: the list shows no slot
   /// meanwhile, the page in its place. Returns true when a haptic
@@ -484,7 +537,9 @@ public final class TabDragSession {
   /// pages are all in already: its middle keeps them in it until it lights.
   @discardableResult
   public func updateOverFolderRow(_ folder: PageFolder, fractionY: Double, isOpen: Bool? = nil) -> Bool {
-    if Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder), !allIn(folder) { return false }
+    let wasPin = hoveredTarget == .pinnedSection
+    if wasPin { hoveredTarget = nil }
+    if !wasPin, Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder), !allIn(folder) { return false }
     return updateOverFolder(folder, fractionY: fractionY, isOpen: isOpen)
   }
 
@@ -545,6 +600,7 @@ public final class TabDragSession {
   /// never goes in one: right above it, or right after it.
   @discardableResult
   public func updateOverDivider(_ divider: PageDivider, fractionY: Double, openFolderID: UUID? = nil) -> Bool {
+    if hoveredTarget == .pinnedSection { hoveredTarget = nil }
     // The dragged divider's own row (its place in the list): the slot stays.
     guard let folder = divider.folder, divider !== draggedDivider else { return false }
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }

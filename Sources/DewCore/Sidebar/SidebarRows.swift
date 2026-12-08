@@ -251,22 +251,24 @@ public enum SidebarRowsBuilder {
     // button is back above it.
     if !dragging, let page = base.workspace.flatMap(Self.loneFreshNewPage(in:)) { return [.init(kind: .tab(page, section: .main))] }
     var rows: [SidebarRow] = []
-    if (base.hasSecondaryTabs && hasMain) || dragging {
+    if base.hasSecondaryTabs && hasMain {
       rows.append(.init(kind: .header(.main)))
     }
     rows += main.pinned
+    let swapsActionsForPin = drag.map {
+      !startsAboveHairline($0) && base.workspace?.isQuick != true && !(base.workspace?.isSpecial ?? false)
+    } ?? false
     if !isEmpty {
-      // "Drop here to lock" for a page that isn't above the hairline already (the model's: it doesn't come and go
-      // with the slot), and only while nothing is pinned (2026-12-06): with pinned rows the section takes the page
-      // itself, its slot among them or a folder on one, and no row comes in to move the list under the hand.
-      // (Not in Quick: nothing is pinned there.)
-      if let drag, main.pinned.isEmpty, !startsAboveHairline(drag), base.workspace?.isQuick != true {
-        rows.append(.init(kind: .pinDropArea(taken: slotIsInPinnedSection(drag))))
-      // Nothing pinned yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
-      } else if drag == nil, revealPinDropArea, main.pinned.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+      if swapsActionsForPin {
+        // Replaces the hairline (and shares the resting band with New Page) in-place so dragging never shifts pages.
         rows.append(.init(kind: .pinDropArea(taken: false)))
+      } else {
+        // Nothing pinned yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
+        if drag == nil, revealPinDropArea, main.pinned.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+          rows.append(.init(kind: .pinDropArea(taken: false)))
+        }
+        rows.append(.init(kind: .actions))
       }
-      rows.append(.init(kind: .actions))
     }
     rows.append(.init(kind: .createPage(.main)))
     // Quick with nothing in it says what it's for, under its New Page button, and takes a page dropped there.
@@ -354,7 +356,7 @@ public enum SidebarRowsBuilder {
       rows.append(.init(kind: .createPage(nil)))
     }
     let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
-    if (base.hasSecondaryTabs && hasMain) || dragging {
+    if base.hasSecondaryTabs && hasMain {
       rows.append(.init(kind: .header(.main)))
     }
     if mainRows.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.main))) }
@@ -648,8 +650,16 @@ public enum StickyCreatePageRow {
   public static func anchors(in rows: [SidebarRow]) -> [Anchor] {
     rows.enumerated().compactMap { i, row in
       guard case .createPage(let section?) = row.kind else { return nil }
-      let line = section == .main && rows[safe: i - 1]?.kind == .actions
-      return line ? Anchor(section: section, row: i - 1, count: 2) : Anchor(section: section, row: i)
+      let paired: Bool
+      if section == .main, let prev = rows[safe: i - 1]?.kind {
+        switch prev {
+        case .actions, .pinDropArea: paired = true
+        default: paired = false
+        }
+      } else {
+        paired = false
+      }
+      return paired ? Anchor(section: section, row: i - 1, count: 2) : Anchor(section: section, row: i)
     }
   }
 

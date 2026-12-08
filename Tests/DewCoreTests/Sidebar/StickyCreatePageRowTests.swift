@@ -80,12 +80,12 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[4...])), [.init(section: .side, row: 1)])
   }
 
-  func testWhileDraggingTheLabelsShowAndAnEmptySideSectionIsItsDropArea() {
+  func testWhileDraggingInPlacePinReplacesHairlineWithZeroShiftAndEmptySideIsItsDropArea() {
     let a = tab("a"); tab("b")
     let rows = rows(drag: TabDragSession(draggingTab: a))
-    XCTAssertEqual(kinds(rows), ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "empty.side"])
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 2, count: 2)])
-    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 6)
+    XCTAssertEqual(kinds(rows), ["lockDrop", "create.main", "tab", "tab", "header.side", "empty.side"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 0, count: 2)])
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 4)
   }
 
   /// "Drop here to lock" shows for a page that isn't above the hairline, not for one that is.
@@ -95,27 +95,26 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertFalse(kinds(rows()).contains("lockDrop"), "nor without a drag once a page is locked")
   }
 
-  /// With a pinned page there's no "Drop here to lock" in a drag (2026-12-06): a page shown in the Pinned section stands
-  /// among the pinned rows, and no area or room comes and goes to move the hairline. With nothing pinned the area shows,
-  /// and with no pinned page to place a slot by it's where the page lands.
-  func testWithAPinnedPageAPageShownInThePinnedSectionStandsAmongThemAndNoAreaShows() {
+  /// With a pinned page, dragging an unpinned page swaps the hairline in-place for the compact Pin badge (zero shift),
+  /// while projecting into Pinned still places the page among the pinned rows.
+  func testWithAPinnedPageAPageShownInThePinnedSectionStandsAmongThemWithInPlacePinTarget() {
     let l = tab("l", pinned: true); let a = tab("a"); tab("b")
     let drag = TabDragSession(draggingTab: a)
     drag.enterPinnedSection(in: ws)
     var shown = rows(drag: drag)
-    XCTAssertEqual(kinds(shown), ["header.main", "tab", "tab", "actions", "create.main", "tab", "header.side", "empty.side"])
-    XCTAssertEqual(shown[2].tab, a, "the page at the Pinned section's end")
+    XCTAssertEqual(kinds(shown), ["tab", "tab", "lockDrop", "create.main", "tab", "header.side", "empty.side"])
+    XCTAssertEqual(shown[1].tab, a, "the page at the Pinned section's end")
     XCTAssertEqual(drag.hoveredTarget, .pinnedSection)
 
     // Among the pinned pages, the same.
     XCTAssertTrue(drag.updateVertical(over: l, fractionY: 0.2))
     shown = rows(drag: drag)
-    XCTAssertEqual(kinds(shown).prefix(4), ["header.main", "tab", "tab", "actions"])
-    XCTAssertEqual(shown[1].tab, a)
+    XCTAssertEqual(kinds(shown).prefix(3), ["tab", "tab", "lockDrop"])
+    XCTAssertEqual(shown[0].tab, a)
 
-    // Under the hairline again: still no area.
+    // Under the hairline again: in-place Pin badge stays in the hairline slot.
     drag.enterCreatePage(section: .main, in: ws)
-    XCTAssertEqual(kinds(rows(drag: drag)).prefix(4), ["header.main", "tab", "actions", "create.main"])
+    XCTAssertEqual(kinds(rows(drag: drag)).prefix(3), ["tab", "lockDrop", "create.main"])
 
     l.pinned = false
     let alone = TabDragSession(draggingTab: a)

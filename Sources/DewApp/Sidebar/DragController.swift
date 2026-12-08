@@ -55,7 +55,6 @@ final class DragController {
     // A thread's chat stays first in its folder, in Agents: it isn't picked up.
     if tab.dewPage == .agentThread, tab.workspace?.isAgents == true { return }
     isStripOriginDrag = fromStrip
-    notePickUp(inList: tabList?.rowIndex(ofTab: tab.id) != nil)
     let session = attachTabDrag(tab, existingSession: existingSession, startedAt: startedAt)
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end), and for a side page picked out
@@ -95,8 +94,6 @@ final class DragController {
       app.sidebar.addressDragTabID = nil
       return false
     }
-    pickUpBand = nil
-    pinArmsAbove = nil
     if let title, let window, let content = window.contentView {
       let inWindow = NSRect(x: title.minX, y: content.bounds.height - title.maxY, width: title.width, height: title.height)
       panel?.liftOff(from: window.convertToScreen(inWindow))
@@ -134,9 +131,7 @@ final class DragController {
   private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject,
                               startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true) {
     guard let window else { return }
-    notePickUp(inList: tabList?.rowIndex(ofDragged: session) != nil)
     tabDragStart = startedAt ?? clock()
-    splitDropAreaRetrackScheduled = false
     session.draggingTab?.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     app.layout.isDraggingSidebarItem = true
@@ -255,9 +250,11 @@ final class DragController {
   /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
   private func track(at point: CGPoint, outside: Bool) {
     // The workspace row: a page held on the title opens it; a page or tile near its ends scrolls it.
+    // Don't trigger the workspace-row title dwell while hovering the Favorites folder-tab / expanded drop box.
     let row = app.workspaceRow.handlesWorkspaceTiles ? app.workspaceRow! : nil
     if let row {
-      row.dragMoved(to: point)
+      let overFavorites = app.sidebar.tabDrag != nil && !row.occludes(point) && app.sidebar.dropFrames.favorites?.contains(point) == true
+      row.dragMoved(to: overFavorites ? CGPoint(x: -1, y: -1) : point)
       if row.isInteractive { row.view?.autoscroll(atWindowTopLeft: point) }
     }
     if let session = app.sidebar.favoriteDrag {
@@ -334,22 +331,6 @@ final class DragController {
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
     if session.keptEmpty != keptEmpty { session.keptEmpty = keptEmpty }
-    if let rise = pinArmsAbove, point.y < rise || edgeScroll.isScrolling { pinArmsAbove = nil }
-    // Still where it was picked up (`pickUpBand`): its own place, with the indent the pointer says.
-    if let band = pickUpBand {
-      if band.contains(point.y), pickUpHolds(), !edgeScroll.isScrolling, listTakesIt, let tabList, tabList.isInRowsColumn(point),
-         let i = tabList.rowIndex(ofDragged: session), let row = tabList.row(at: i), let frame = tabList.rowRectInWindow(i) {
-        if session.hoveredTarget != nil { session.hoveredTarget = nil }
-        session.clearAttach()
-        let indent = row.isInFolder ? FolderMetrics.indent : 0
-        var moved = session.updateHorizontal(fractionX: max(0, Double((point.x - frame.minX - indent) / max(1, frame.width - indent))))
-        moved = session.updateFolderExit(left: Self.pastFolderIndent(point.x - frame.minX, inFolder: row.isInFolder, own: true, session)) || moved
-        if moved { performHaptic() }
-        highlightTile(nil)
-        return
-      }
-      pickUpBand = nil
-    }
     // A folder or divider only moves in Main.
     let groupDrag = session.movesGroup
     if listTakesIt, app.currentWorkspace?.isAgents == true, let hit = tabListHit(point) {
@@ -363,6 +344,9 @@ final class DragController {
       } else {
         session.leaveTargets()
       }
+    } else if listTakesIt, session.keptEmpty == .side, let ws = app.currentWorkspace {
+      // On the empty Side section's label (Main's end): place directly at Main's end outside any trailing folder.
+      haptic = session.placeAtMainEnd(in: ws)
     } else if listTakesIt, let hit = tabListHit(point) {
       // Held only over a page's row (`attachHolds`) or a folder's (`folderHolds`).
       switch hit.row.kind {
@@ -384,9 +368,9 @@ final class DragController {
         // A side page over the middle of a main page's row: that row lit, the list as it was.
         break
       case .tab(let tab, _):
-        // The page's own row, shown in its target's slot (the Pinned section's end, which took "Drop here to lock"'s
-        // place, or under a New Page button): still that target, lit.
-        let inTargetsSlot = tab === session.draggingTab && session.draggedPosition != nil
+        // The page's own row, shown in its target's slot (under a New Page button): still that target, lit.
+        // Leaving `.pinDropArea` onto any row (including the dragged row itself) always clears `.pinnedSection`.
+        let inTargetsSlot = tab === session.draggingTab && session.draggedPosition != nil && session.hoveredTarget != .pinnedSection
         if session.hoveredTarget != nil, !inTargetsSlot { session.hoveredTarget = nil }
         let left = Self.pastFolderIndent(hit.localX, inFolder: hit.row.isInFolder, own: tab === session.draggingTab, session)
         // Held in the left indent of the folder it came out of: it stays out (`TabDragSession.keepsOutside`).
@@ -414,6 +398,7 @@ final class DragController {
               moved = session.updateOverFolderRow(folder, fractionY: hit.fractionY)
               if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
             }
+            if session.hoveredTarget == .pinnedSection { session.hoveredTarget = nil }
             return session.updateFolderExit(left: left) || moved
           } || haptic
         }
@@ -424,6 +409,7 @@ final class DragController {
           haptic = session.updateOverDivider(divider, fractionY: hit.fractionY)
           if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
         }
+        if session.hoveredTarget == .pinnedSection { session.hoveredTarget = nil }
         haptic = session.updateFolderExit(left: left) || haptic
       case .folderDropArea(let folder):
         haptic = session.enter(.folder(folder.id))
@@ -437,21 +423,33 @@ final class DragController {
           haptic = true
         }
       case .actions, .pinDropArea:
-        // "Drop here to lock" and the hairline's row under it: the Pinned section's end.
-        if SidebarRowsBuilder.startsAboveHairline(session) || pinArmsAbove != nil {
-          // (What's above the hairline already: its row shows no hint, and takes nothing. Nor a page picked up under
-          // it that hasn't gone up yet, `pinArmsAbove`.)
-          session.leaveTargets()
-        } else if session.hoveredTarget != .pinnedSection, let ws = app.currentWorkspace {
-          session.enterPinnedSection(in: ws)
-          haptic = true
+        let canPinHere = app.currentWorkspace.map { !$0.isQuick && !$0.isSpecial } ?? false
+        if !canPinHere {
+          // Junk drawer / special workspaces have no Pinned section: brushing the hairline keeps the page at Top of Main
+          // instead of snapping its placeholder back to its home index.
+          if let ws = app.currentWorkspace, session.hoveredTarget != .createPage(.main) {
+            session.enterCreatePage(section: .main, in: ws)
+            haptic = true
+          }
+        } else if SidebarRowsBuilder.startsAboveHairline(session) {
+          // A pinned page crossing the hairline between Pinned and Main: never clear `draggedPosition` (which would
+          // teleport the placeholder back up above other pinned pages). Upper half keeps it at the end of Pinned;
+          // lower half smoothly hands off to Top of Main.
+          if let ws = app.currentWorkspace {
+            if hit.fractionY < 0.5 {
+              haptic = session.placeAtPinnedEnd(in: ws)
+            } else if session.hoveredTarget != .createPage(.main) {
+              session.enterCreatePage(section: .main, in: ws)
+              haptic = true
+            }
+          }
+        } else {
+          // In-place Pin box: keep the dragged row in its current slot (never snapping back below the first page)
+          // while hiding its duplicate outline and lighting the Pin box.
+          haptic = session.enterInPlacePin()
         }
       case .emptyDropArea(let section):
-        if section == .side, splitDropAreaWaits() {
-          session.leaveTargets()
-        } else {
-          haptic = session.enter(.emptyArea(section))
-        }
+        haptic = session.enter(.emptyArea(section))
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
@@ -482,6 +480,8 @@ final class DragController {
       session.clearAttach()
       return false
     }
+    // Capture before `updateAttach`, whose `dwell` clears `hoveredTarget` from `.pinnedSection` to `nil`.
+    let wasPin = session.hoveredTarget == .pinnedSection
     let actions = app.actions
     // A folder with that page: a Main page of a workspace that has folders, and pages that can go in.
     let held = session.updateAttach(over: tab, fractionY: fractionY, y: Double(y)) { _, target in
@@ -490,8 +490,8 @@ final class DragController {
     }
     if held.changed { haptic = true }
     if held.holding, !held.attaching { retrack(session, after: held.waitLeft) }
-    // No slot yet (it came from another target): the row's halves give it one first, then it's held there.
-    if held.holding, !held.attaching, session.draggedPosition == nil { return false }
+    // No slot yet (or leaving the in-place Pin box): the row's halves give it one first, then it's held there.
+    if held.holding, !held.attaching, (session.draggedPosition == nil || wasPin) { return false }
     return held.holding
   }
 
@@ -588,58 +588,18 @@ final class DragController {
     let session = existingSession ?? TabDragSession(draggingTab: tab)
     if existingSession != nil { session.leaveTargets() }
     tabDragStart = startedAt ?? clock()
-    splitDropAreaRetrackScheduled = false
     tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     return session
   }
 
-  // MARK: The place a page is picked up from
+  // MARK: Shared drag timing thresholds (used by StripDrag / StripDropDown; column drags shift 0 pt on pickup)
 
-  /// Where the pointer picked the page up (window top-left y, a row's height around it), for the drag's first moment
-  /// (`pickUpHold`), until the pointer leaves it or the list scrolls under it. The drag's own rows come in above the
-  /// page as it starts (Main's label, "Drop here to lock"), moving every row down under a pointer
-  /// that hasn't moved: meanwhile the page keeps its own place (only its indent follows the pointer), so a page picked
-  /// up and let go at once stays where it was. Then it's tracked again where the pointer is, as the list shows (the
-  /// rows jump; intentionally accepted), and the split screen's drop area that came under a page picked up low
-  /// takes it after its wait (a band with no end kept it from ever lighting).
-  private var pickUpBand: ClosedRange<CGFloat>?
   static let pickUpHold: CFTimeInterval = 0.3
-  private var pickUpRetrackScheduled = false
-  /// The hairline's row and "Drop here to lock" take a page picked up under them only once the pointer has gone up
-  /// from the pick-up (`pinRise`), or the list has scrolled under it: the hairline's row comes under a page picked
-  /// up right under the New Page button, and moving down a little, or holding still, would lock it. nil: they take
-  /// it (a page that wasn't picked up from this list's rows).
-  private var pinArmsAbove: CGFloat?
   static let pinRise: CGFloat = 8
-
-  /// `inList`: what's dragged has a row in this list (a page, or a folder or divider dragged by its row).
-  private func notePickUp(inList: Bool) {
-    let y = NSApp.currentEvent.flatMap(topLeftPoint)?.y
-    pickUpRetrackScheduled = false
-    pickUpBand = y.map { ($0 - RowSize.pitch / 2)...($0 + RowSize.pitch / 2) }
-    pinArmsAbove = inList ? y.map { $0 - Self.pinRise } : nil
-  }
-
-  /// Whether the pick-up band still holds the page in its place; the page is tracked again once the hold is over.
-  private func pickUpHolds() -> Bool {
-    let left = Self.pickUpHold - (clock() - tabDragStart)
-    guard left > 0 else { return false }
-    if !pickUpRetrackScheduled, let session = app.sidebar.tabDrag {
-      pickUpRetrackScheduled = true
-      DispatchQueue.main.asyncAfter(deadline: .now() + left + 0.005) { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self, self.app.sidebar.tabDrag === session, let last = self.lastDragPoint else { return }
-          self.track(at: last.point, outside: last.outside)
-        }
-      }
-    }
-    return true
-  }
-
+  static let splitDropAreaDelay: CFTimeInterval = 0.25
+  private var tabDragStart: CFTimeInterval = 0
   private func detachTabDrag() {
-    pickUpBand = nil
-    pinArmsAbove = nil
     app.sidebar.tabDrag?.draggingTab?.liveState.isDraggedInSidebar = false
     if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
   }
@@ -651,32 +611,6 @@ final class DragController {
     highlightTile(nil)
   }
 
-  // MARK: The split screen's drop area waits
-
-  /// The split screen's drop area in the list (an empty Side section's) takes a page only this long after the page is
-  /// picked up. It comes in under the pointer as the drag starts (on the last rows, or the list lifted above it,
-  /// `DragStartShift`), so without the wait a page picked up and let go at once would go to the split screen.
-  /// Meanwhile it's no target: a release there leaves the page where it was.
-  static let splitDropAreaDelay: CFTimeInterval = 0.25
-  private var tabDragStart: CFTimeInterval = 0
-  private var splitDropAreaRetrackScheduled = false
-
-  /// Whether the split screen's drop area still waits. It's tracked again once it stops waiting, so a page held still
-  /// over it lights it then, and what it shows stays what a release does.
-  private func splitDropAreaWaits() -> Bool {
-    let left = Self.splitDropAreaDelay - (clock() - tabDragStart)
-    guard left > 0 else { return false }
-    if !splitDropAreaRetrackScheduled, let session = app.sidebar.tabDrag {
-      splitDropAreaRetrackScheduled = true
-      DispatchQueue.main.asyncAfter(deadline: .now() + left + 0.005) { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self, self.app.sidebar.tabDrag === session, let last = self.lastDragPoint else { return }
-          self.track(at: last.point, outside: last.outside)
-        }
-      }
-    }
-    return true
-  }
 
   // MARK: The list moving under a still pointer
 
@@ -844,9 +778,9 @@ final class DragController {
     // Check Main's stuck "Drop here to lock" / hairline BEFORE edge-scroll clamping and shifted scroll-view bounds,
     // because `container.main.scroll` shifts down while the stuck drop box is expanded.
     let rawWindowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
-    if let mainTable = tabList.table, shown(mainTable), let stuckRow = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
+    if let mainTable = tabList.table, shown(mainTable), let stuck = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
       let localX = mainTable.convert(rawWindowPoint, from: nil).x - mainTable.bounds.minX
-      return ListHit(row: stuckRow, fractionY: 0.5, localX: localX, width: mainTable.bounds.width)
+      return ListHit(row: stuck.row, fractionY: stuck.fractionY, localX: localX, width: mainTable.bounds.width)
     }
     // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - tabList.dragHitY(point.y, zone: edgeScroll.currentZone))
@@ -860,8 +794,8 @@ final class DragController {
       // (The title stuck alone over pinned pages too: the slot shows right above the pinned page under it, and a release
       // there locks the page. Taken as the title in its place, New Page far down the list, the list jumped to it.)
       if let labelBottom = tabList.stuckLabelBottom(in: table), local.y < labelBottom {
-        if let stuckRow = tabList.stuckLabelHit(at: windowPoint, in: table) {
-          return ListHit(row: stuckRow, fractionY: 0.5, localX: local.x - table.bounds.minX, width: table.bounds.width)
+        if let stuck = tabList.stuckLabelHit(at: windowPoint, in: table) {
+          return ListHit(row: stuck.row, fractionY: stuck.fractionY, localX: local.x - table.bounds.minX, width: table.bounds.width)
         }
         let cut = table.row(at: NSPoint(x: local.x, y: labelBottom + 0.5))
         let whole = cut >= 0 && table.rect(ofRow: cut).minY < labelBottom - 0.5 && cut + 1 < table.numberOfRows ? cut + 1 : cut
@@ -913,7 +847,8 @@ final class DragController {
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
     // where it can't be seen. Never from a private workspace, which shows the shared set only to open.
-    if let f = frames.favorites, f.contains(point), let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canMakeFavorite(tab),
+    if let f = frames.favorites, f.contains(point), !app.workspaceRow.occludes(point),
+       let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canMakeFavorite(tab),
        let scope = app.currentWorkspace?.editableFavoriteScope, tab.workspace?.editableFavoriteScope == scope {
       return .favorites
     }

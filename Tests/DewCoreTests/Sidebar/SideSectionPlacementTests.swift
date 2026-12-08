@@ -203,6 +203,6 @@ final class SideSectionPlacementTests: XCTestCase {
   func testWhileDraggingASideSectionWithPagesHasNoDropAreaAsMain() {
     let a = tab("a"); tab("b"); tab("s1", side: true); tab("s2", side: true)
     XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
-                   ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
+                   ["header.main", "lockDrop", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
   }
 }

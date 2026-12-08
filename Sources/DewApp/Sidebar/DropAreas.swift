@@ -25,6 +25,130 @@ final class DropOutline {
   }
 }
 
+/// A thin centered dashed squircle flanked by mirror-symmetric dashed horizontal lines, smoothly morphing into a
+/// full-width rounded dashed drop box when expanded (`expanded == true`). Used for 0 Favorites and for Pinned when
+/// pages are already pinned (0 pt layout shift on drag pickup).
+@MainActor
+final class DropPillWithLines {
+  let root = StillLayer()
+  private let wings = StillShapeLayer()
+  private let pill = StillShapeLayer()
+  private var lastExpanded: Bool?
+
+  init() {
+    root.actions = ["bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
+    wings.fillColor = nil
+    wings.lineWidth = 1.5
+    wings.lineCap = .round
+    wings.lineDashPattern = [3.5, 4.5]
+    wings.actions = [
+      "path": NSNull(), "strokeColor": NSNull(), "opacity": NSNull(),
+      "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()
+    ]
+    root.addSublayer(wings)
+    pill.lineCap = .round
+    pill.actions = [
+      "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
+      "lineWidth": NSNull(), "bounds": NSNull(), "position": NSNull()
+    ]
+    root.addSublayer(pill)
+  }
+
+  /// Lays out the centered dashed squircle (or expanded full-width box) and dashed wing lines inside `bounds`.
+  /// Returns the active squircle/box rect for placing icon + label.
+  @discardableResult
+  func update(in bounds: CGRect, centerY: CGFloat, pillWidth: CGFloat, pillHeight: CGFloat,
+              expanded: Bool, expandedRect: CGRect, expandedRadius: CGFloat = Metrics.tabRowCornerRadius,
+              inset: CGFloat = Metrics.tabContentInset, color: NSColor, appearance: NSAppearance,
+              animate: Bool = false) -> CGRect {
+    root.frame = bounds
+    wings.frame = bounds
+    pill.frame = bounds
+
+    let clampedW = min(max(44, pillWidth), max(44, bounds.width - 2 * inset - 16))
+    let collapsedRect = CGRect(
+      x: ((bounds.width - clampedW) / 2).rounded(),
+      y: (centerY - pillHeight / 2).rounded(),
+      width: clampedW,
+      height: pillHeight
+    )
+    let targetRect = expanded ? expandedRect : collapsedRect
+    let strokeInset: CGFloat = expanded ? 1.0 : 0.75
+    let drawRect = targetRect.insetBy(dx: strokeInset, dy: strokeInset)
+    let safeRect = CGRect(x: drawRect.minX, y: drawRect.minY, width: max(1, drawRect.width), height: max(1, drawRect.height))
+    // True Apple continuous squircle on both collapsed badge and expanded drop box (identical path topology for morphing).
+    let radius: CGFloat = expanded ? max(1, expandedRadius - strokeInset) : 5.5
+    let newPath = Shapes.continuous(safeRect, radius: radius)
+    let newLineWidth: CGFloat = expanded ? 2.0 : 1.5
+    let newStroke = color.opacity(expanded ? 1.0 : 0.68).cgColor(in: appearance)
+    let newFill = color.opacity(expanded ? 0.14 : 0.08).cgColor(in: appearance)
+
+    // Mirror-symmetric dashed lines radiating outward from both sides of the squircle; fade out smoothly on expand.
+    let wingGap: CGFloat = 7
+    let wingY = centerY.rounded()
+    let wingPath = CGMutablePath()
+    let leftStart = collapsedRect.minX - wingGap
+    if leftStart > inset {
+      wingPath.move(to: CGPoint(x: leftStart, y: wingY))
+      wingPath.addLine(to: CGPoint(x: inset, y: wingY))
+    }
+    let rightStart = collapsedRect.maxX + wingGap
+    let rightEnd = bounds.width - inset
+    if rightStart < rightEnd {
+      wingPath.move(to: CGPoint(x: rightStart, y: wingY))
+      wingPath.addLine(to: CGPoint(x: rightEnd, y: wingY))
+    }
+    wings.path = wingPath
+    wings.strokeColor = color.opacity(0.42).cgColor(in: appearance)
+    let targetWingOpacity: Float = expanded ? 0 : 1
+
+    let shouldAnimate = animate && lastExpanded != nil && lastExpanded != expanded && AnimationPolicy.app.enabled
+    if shouldAnimate {
+      let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+      if let oldPath = pill.presentation()?.path ?? pill.path {
+        let a = CABasicAnimation(keyPath: "path")
+        a.fromValue = oldPath
+        a.toValue = newPath
+        a.duration = Motion.duration(0.20)
+        a.timingFunction = timing
+        pill.add(a, forKey: "dew.pillPath")
+      }
+      if let oldFill = pill.presentation()?.fillColor ?? pill.fillColor {
+        let a = CABasicAnimation(keyPath: "fillColor")
+        a.fromValue = oldFill
+        a.toValue = newFill
+        a.duration = Motion.duration(0.20)
+        a.timingFunction = timing
+        pill.add(a, forKey: "dew.pillFill")
+      }
+      if let oldStroke = pill.presentation()?.strokeColor ?? pill.strokeColor {
+        let a = CABasicAnimation(keyPath: "strokeColor")
+        a.fromValue = oldStroke
+        a.toValue = newStroke
+        a.duration = Motion.duration(0.20)
+        a.timingFunction = timing
+        pill.add(a, forKey: "dew.pillStroke")
+      }
+      let oldOp = wings.presentation()?.opacity ?? wings.opacity
+      let a = CABasicAnimation(keyPath: "opacity")
+      a.fromValue = oldOp
+      a.toValue = targetWingOpacity
+      a.duration = Motion.duration(0.15)
+      a.timingFunction = timing
+      wings.add(a, forKey: "dew.wingOpacity")
+    }
+    lastExpanded = expanded
+    pill.path = newPath
+    pill.lineWidth = newLineWidth
+    pill.lineDashPattern = expanded ? [4, 6] : [3.5, 4.5]
+    pill.strokeColor = newStroke
+    pill.fillColor = newFill
+    wings.opacity = targetWingOpacity
+
+    return targetRect
+  }
+}
+
 /// "Drop a page here …" (Rows/TabListRowsViews.swift's `EmptyTabsDropAreaView`): 13 pt medium, centred, in the
 /// section's colour a mild step lighter, 18 pt in, in a dashed outline lit while a page is over it, 5 pt above and below
 /// it in its row. Side's grows to show the split screen's icon (22 pt) 10 pt above the text once it fits. A tick of

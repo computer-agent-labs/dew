@@ -502,29 +502,41 @@ extension UISuites {
         ctx.expect(!ctx.order(d, tree.ws).contains(id), "\(name) left its workspace's list")
       }
 
-      // No favorite (the private copy's set is emptied): nothing shows at rest; the drop area comes in with the drag.
+      // No favorite (the private copy's set is emptied): nothing shows at rest; drag shows the zero-shift Favorites
+      // pill, and hovering it expands the full drop box without shifting pages on pickup.
       if app.library.favorites(for: app.currentWorkspace).isEmpty {
-        ctx.expect(E2EViewFrames.frame("applets.add", in: w) == nil && E2EViewFrames.frame("applets", in: w) == nil,
-                   "no favorites box at rest with none")
-        // Picked up, then let go back over the list: the drop area goes again, and nothing became a favorite.
+        ctx.expect(E2EViewFrames.frame("applets.dropTab", in: w) == nil && E2EViewFrames.frame("applets.add", in: w) == nil
+                     && E2EViewFrames.frame("applets", in: w) == nil,
+                   "no favorites pill or box at rest with none")
+        // Picked up, hovered onto the pill to expand, then let go back over the list: both collapse and nothing pinned.
         let b = try ctx.unwrap(tree.byName["b"], "b")
         let row = try ctx.unwrap(await ctx.rowFrame(d, b), "row b")
         let start = NSPoint(x: row.minX + row.width * 0.3, y: row.midY)
         let gesture = await E2EDragGesture.begin(at: start, in: w)
         ctx.onCleanup { await gesture.release(); app.dragController.finish() }
         await gesture.move(to: NSPoint(x: start.x + 12, y: start.y + 14), duration: 0.06)
-        try await ctx.waitUntil("the drop area comes in with the drag", timeout: 2) { E2EViewFrames.frame("applets.add", in: w) != nil }
+        try await ctx.waitUntil("the zero-shift Favorites pill shows with the drag", timeout: 2) {
+          E2EViewFrames.frame("applets.dropTab", in: w) != nil
+        }
+        let tabFrame = try ctx.unwrap(E2EViewFrames.frame("applets.dropTab", in: w), "Favorites pill")
+        await gesture.move(to: NSPoint(x: tabFrame.midX, y: tabFrame.midY), duration: 0.25)
+        try await ctx.waitUntil("hovering the pill expands the drop box", timeout: 2) {
+          E2EViewFrames.frame("applets.add", in: w) != nil
+        }
         let list = try ctx.unwrap(await ctx.rowFrame(d, b), "row b while dragged")
         await gesture.move(to: NSPoint(x: list.midX, y: list.midY), duration: 0.3)
         await gesture.hover(0.1)
         await gesture.release()
-        try await ctx.waitUntil("let go over the list: the drop area goes", timeout: 3) {
-          E2EViewFrames.frame("applets.add", in: w) == nil && d.e2eDragProjection() == nil
+        try await ctx.waitUntil("let go over the list: pill and drop area go", timeout: 3) {
+          E2EViewFrames.frame("applets.dropTab", in: w) == nil && E2EViewFrames.frame("applets.add", in: w) == nil
+            && d.e2eDragProjection() == nil
         }
         ctx.expect(app.library.favorites(for: app.currentWorkspace).isEmpty, "no favorite made")
       }
       if app.library.favorites(for: app.currentWorkspace).isEmpty {
-        try await drop("a", onto: { E2EViewFrames.frame("applets.add", in: w) }, "the empty set's drop area")
+        try await drop("a", onto: {
+          E2EViewFrames.frame("applets.dropTab", in: w) ?? E2EViewFrames.frame("applets.add", in: w)
+        }, "the empty set's Favorites pill")
       } else {
         ctx.log("the set isn't empty (not a private copy): a is pinned from the menu instead of onto the empty box")
         let a = try ctx.unwrap(tree.byName["a"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page a")

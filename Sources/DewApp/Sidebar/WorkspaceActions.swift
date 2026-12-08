@@ -42,6 +42,11 @@ final class WorkspaceActions: NSView {
   /// (`PinDropHint`).
   private let pinMark: PinLineMark
   private let dropHint = PinDropHint()
+  /// In-place idle hover hint on the left of the hairline when nothing is pinned yet (0 pt shift).
+  private let idlePinGlyph = StillLayer()
+  private let idlePinLabel = Label(labelWithString: "Drop above to pin")
+  private let idlePinOutline = DropOutline()
+  private var idlePinTip: ToolTip?
 
   init(app: AppState) {
     self.app = app
@@ -56,6 +61,23 @@ final class WorkspaceActions: NSView {
     addSubview(clear)
     addSubview(pinMark)
     addSubview(dropHint)
+    layer?.addSublayer(idlePinOutline.layer)
+    idlePinOutline.layer.isHidden = true
+    idlePinGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    idlePinGlyph.isHidden = true
+    layer?.addSublayer(idlePinGlyph)
+    DewType.track(idlePinLabel, 11.5, weight: .medium)
+    idlePinLabel.lineBreakMode = .byTruncatingTail
+    idlePinLabel.isHidden = true
+    idlePinLabel.setAccessibilityElement(false)
+    addSubview(idlePinLabel)
+    let pinTip = ToolTip(on: self, app: app, side: .trailing) { [weak self] in
+      guard let self, self.showsIdlePinTooltip else { return [] }
+      return [DewToolTip(PinDropArea.tip)]
+    }
+    pinTip.showOnAppear = true
+    pinTip.externalHover = { [weak self] in self?.showsIdlePinTooltip }
+    idlePinTip = pinTip
     cleanUpHoverIntent.onChange = { [weak self] on in
       guard let self else { return }
       if on {
@@ -246,6 +268,10 @@ final class WorkspaceActions: NSView {
     /// A page dragged from under the line: "Drop above to lock" in its place, lit while it's the target.
     var dropHint = false
     var dropHintTargeted = false
+    /// In-place idle hover over the hairline when nothing is pinned yet (0 pt layout shift).
+    var idlePinHint = false
+    /// During any drag, hide Tidy/Clear/custom action buttons so only the clean hairline stays.
+    var hidesButtonsForDrag = false
     var clearEnabled = false
     var showsBroom = false
     var tidying = false
@@ -299,7 +325,18 @@ final class WorkspaceActions: NSView {
     shown.organizes = tidy.organizes
     shown.canTidy = tidy.canTidy
     shown.pagesAbove = shown.pinnedSection && PinnedSection.isShown(in: ws)
+    shown.hidesButtonsForDrag = app.sidebar.tabDrag != nil
+    let hoveringPinDrop = app.sidebar.hoveringPinDropArea
+    shown.idlePinHint = SidebarDragFixes.inPlaceIdlePinHover && shown.pinnedSection && !ws.isQuick && !ws.isSpecial
+      && !shown.pagesAbove && app.sidebar.tabDrag == nil && hoveringPinDrop
     return shown
+  }
+
+  private var showsIdlePinTooltip: Bool {
+    let hoveringTip = app.sidebar.hoveringPinDropTooltip
+    let dragging = app.sidebar.tabDrag != nil
+    let covered = app.workspaceRow.coversActionsRow
+    return SidebarDragFixes.inPlaceIdlePinHover && !dragging && hoveringTip && !covered
   }
 
   /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Pinned section).
@@ -364,6 +401,9 @@ final class WorkspaceActions: NSView {
       waveWorkspaceID = nil
       broom.sweeping = false
       hairline.isHidden = true
+      idlePinOutline.layer.isHidden = true
+      idlePinGlyph.isHidden = true
+      idlePinLabel.isHidden = true
       return
     }
     dropHint.isHidden = true
@@ -375,7 +415,7 @@ final class WorkspaceActions: NSView {
     let lineLeast = leading + 7 + (shown.pagesAbove ? RowSize.favicon + 6 : 0) + 24 + 8
     var x = trailing
     var placed = Set<ObjectIdentifier>()
-    var full = false
+    var full = shown.hidesButtonsForDrag
     for item in shown.order.reversed() {
       let view: ChipButton?
       switch item {
@@ -401,7 +441,7 @@ final class WorkspaceActions: NSView {
     // Tidy and Clear's width (`onGeometryChange` on their `HStack`): the list keeps them out of the hover that reveals
     // "Drop here to lock" (`TabListController.pinDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
     let buttonsWidth = trailing - buttonsStart
-    if abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
+    if !shown.hidesButtonsForDrag, abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
     // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
     let above = shown.pagesAbove
     pinMark.isHidden = !above
@@ -410,9 +450,44 @@ final class WorkspaceActions: NSView {
       pinMark.frame = CGRect(x: leading + 7, y: 0, width: RowSize.favicon, height: height)
       lineStart = pinMark.frame.maxX + 6
     }
-    let lineEnd = buttonsStart - 8
+    let lineEnd = shown.hidesButtonsForDrag ? (bounds.width - Metrics.tabContentInset) : (buttonsStart - 8)
     let lineFrame = CGRect(x: lineStart, y: 0, width: max(0, lineEnd - lineStart), height: height)
     let tooNarrow = lineEnd - lineStart < 24
+    // In-place idle hover hint when nothing is pinned yet (0 pt shift; Tidy & Clear stay put).
+    if shown.idlePinHint, !tooNarrow {
+      let appearance = effectiveAppearance
+      let ink = shown.accent.highlighted(.mild)
+      let pill = CGRect(x: lineStart, y: 1, width: max(0, lineEnd - lineStart), height: max(0, height - 2))
+      idlePinOutline.layer.isHidden = false
+      idlePinOutline.update(pill, in: bounds, color: shown.accent, lit: false, cornerRadius: 6, appearance: appearance)
+      let copy = pill.width < 118 ? "Pin here" : "Drop above to pin"
+      if idlePinLabel.stringValue != copy { idlePinLabel.stringValue = copy }
+      idlePinLabel.textColor = ink
+      let ts = idlePinLabel.intrinsicContentSize
+      var gw: CGFloat = 0
+      let img = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: ink, appearance: appearance,
+                                   scale: window?.backingScaleFactor ?? 2)
+      if let img { gw = img.size.width + 4 }
+      let tw = min(ceil(ts.width) - 4, max(0, pill.width - gw - 12))
+      let gx = (pill.midX - (gw + tw) / 2).rounded()
+      if let img {
+        img.apply(to: idlePinGlyph)
+        idlePinGlyph.bounds = CGRect(origin: .zero, size: img.size)
+        idlePinGlyph.position = CGPoint(x: gx + img.size.width / 2, y: pill.midY)
+        idlePinGlyph.isHidden = false
+      } else {
+        idlePinGlyph.isHidden = true
+      }
+      idlePinLabel.frame = CGRect(x: gx + gw - 2, y: pill.minY + ((pill.height - ts.height) / 2).rounded(),
+                                  width: tw + 4, height: ts.height)
+      idlePinLabel.isHidden = false
+      hairline.isHidden = true
+      wave.layer.isHidden = true
+      return
+    }
+    idlePinOutline.layer.isHidden = true
+    idlePinGlyph.isHidden = true
+    idlePinLabel.isHidden = true
     // The hairline, or Tidy's trace in its place.
     let busy = shown.tidying
     hairline.isHidden = true

@@ -148,25 +148,42 @@ final class Favorites: NSView {
     return workspace.editableFavoriteScope.map { tab.workspace?.editableFavoriteScope == $0 } == true && app.actions.canMakeFavorite(tab)
   }
 
+  /// True when the workspace has 0 favorites at rest and an eligible single page is being dragged: the compact
+  /// folder-tab above the workspace title acts as the zero-shift trigger, expanding into the full Favorites drop box
+  /// once the dragged page reaches it.
+  static func showsEmptyDropTab(_ app: AppState, in workspace: Workspace?) -> Bool {
+    guard let workspace, app.actions.showsFavorites(in: workspace),
+          app.library.favorites(for: workspace).isEmpty else { return false }
+    return takesDraggedPage(app, into: workspace, onePageOnly: true)
+  }
+
   /// The drag controller's target (`dropFrames.favorites`): the section's frame in the window's top-left coordinates,
-  /// while it's shown in a window; nil once it's gone. Its column calls it as it moves (a slide or a scroll lays
-  /// nothing out). Written on the next main-queue turn, after the root's layout pass that moves the sidebar (a write
-  /// there reads the drop frames too, as `SplitDropTarget.appear` says); only when the frame changed, and only the
-  /// newest of several in one turn.
+  /// while it's shown in a window; nil once it's gone. When expanded from the 0-favorites folder-tab, includes the
+  /// trigger tab band above so hovering the tab and gliding into the box never flickers.
   func reportDropFrame() {
     var frame: CGRect?
     if let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor {
       let r = convert(bounds, to: nil)
-      frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      var topLeft = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      if favorites.isEmpty, app.sidebar.tabDrag != nil {
+        // Hysteresis union: covers both the collapsed folder-tab above (18 pt) and a small 6 pt grace band below.
+        // Live workspace-row overlap is blocked in `DragController.track` / `registryHit` via `row.occludes(point)`.
+        topLeft.origin.y -= 18
+        topLeft.size.height += 24
+      }
+      frame = topLeft
     }
     guard frame != reportedDropFrame else { return }
     reportedDropFrame = frame
     // The app strongly: a section taken away still clears its frame after it's gone.
     let app = self.app
+    let ws = self.workspace
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         // A newer frame is on its way.
         if let self, self.reportedDropFrame != frame { return }
+        // While the 0-favorites folder-tab owns `dropFrames.favorites`, don't clear it with nil.
+        if frame == nil, Self.showsEmptyDropTab(app, in: ws) { return }
         if app.sidebar.dropFrames.favorites != frame { app.sidebar.dropFrames.favorites = frame }
       }
     }
@@ -648,5 +665,109 @@ final class Favorites: NSView {
       super.viewDidChangeBackingProperties()
       needsLayout = true
     }
+  }
+}
+
+/// Thin centered dashed capsule pill flanked by fading horizontal hairlines, sitting cleanly between Ask Dew and the
+/// workspace title during a drag when 0 favorites exist (0 pt shift on pickup; reaching it expands the full Favorites
+/// drop box smoothly).
+@MainActor
+final class FavoritesPill: NSView {
+  static let height: CGFloat = 20
+  private let app: AppState
+  private let pillMorph = DropPillWithLines()
+  private let glyph = StillLayer()
+  private let label = Label(labelWithString: "Favorites")
+  private var observation: StateObservation?
+  private var ownsDropFrame = false
+
+  private struct Shown: Equatable {
+    var accent = NSColor.clear
+    init() {}
+    @MainActor init(_ app: AppState) { accent = app.palette.accent }
+  }
+  private var shown = Shown()
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(pillMorph.root)
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    DewType.track(label, 11, weight: .medium)
+    label.lineBreakMode = .byClipping
+    addSubview(label)
+    setAccessibilityLabel("Drop for favorites")
+    setAccessibilityElement(false)
+    ViewAnchors.tag(self, "applets.dropTab")
+    shown = Shown(app)
+    observation = StateObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = Shown(self.app)
+      self.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// Publishes or clears `dropFrames.favorites` synchronously so dragging into this area immediately expands Favorites.
+  func syncDropFrame(visible: Bool) {
+    if visible, let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
+      let r = convert(bounds, to: nil)
+      // Trigger covers the pill + generous vertical proximity margin so Favorites blooms smoothly as you approach.
+      // Live workspace-row overlap is blocked in `DragController.track` / `registryHit` via `row.occludes(point)`.
+      let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY - 8, width: r.width, height: r.height + 14)
+      ownsDropFrame = true
+      if app.sidebar.dropFrames.favorites != frame { app.sidebar.dropFrames.favorites = frame }
+    } else if ownsDropFrame {
+      ownsDropFrame = false
+      // Only clear if the expanded Favorites view hasn't already taken ownership.
+      if app.sidebar.tabDrag?.hoveredTarget != .favorites, app.sidebar.dropFrames.favorites != nil {
+        app.sidebar.dropFrames.favorites = nil
+      }
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { syncDropFrame(visible: false) }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let color = shown.accent
+    let ink = color.highlighted(.mild)
+    if label.stringValue != "Favorites" { label.stringValue = "Favorites" }
+    label.textColor = ink
+    let ts = label.intrinsicContentSize
+    let image = SymbolImages.image("star.fill", pointSize: RowSize.symbol(10), weight: .semibold, color: ink,
+                                   appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    let glyphW = image.map { $0.size.width + 5 } ?? 0
+    let textW = ceil(ts.width) - 4
+    let pillRect = pillMorph.update(
+      in: bounds, centerY: bounds.midY, pillWidth: glyphW + textW + 22, pillHeight: 18,
+      expanded: false, expandedRect: bounds, inset: Metrics.tabContentInset - 4,
+      color: color, appearance: appearance, animate: false
+    )
+    let clampedTextW = min(textW, max(0, pillRect.width - glyphW - 10))
+    let start = (pillRect.midX - (glyphW + clampedTextW) / 2).rounded()
+    if let image {
+      image.apply(to: glyph)
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      glyph.position = CGPoint(x: start + image.size.width / 2, y: pillRect.midY)
+    }
+    label.frame = CGRect(x: start + glyphW - 2, y: pillRect.minY + ((pillRect.height - ts.height) / 2).rounded(),
+                         width: clampedTextW + 4, height: ts.height)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 }

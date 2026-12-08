@@ -877,6 +877,8 @@ extension UISuites {
       @MainActor func tipWindow() -> ToolTipWindow? {
         w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
+      let prevIdleMode = SidebarDragFixes.inPlaceIdlePinHover
+      ctx.onCleanup { SidebarDragFixes.inPlaceIdlePinHover = prevIdleMode }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("no lockDrop row at rest", timeout: 2) {
         !app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
@@ -892,8 +894,20 @@ extension UISuites {
       ctx.expect(!app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" },
                  "hovering Clear does not trigger the lock drop reveal")
 
-      // Hovering the hairline space between the workspace title and divider reveals "Drop here to lock" + trailing tooltip.
-      // Verify mid-flight Core Animation state: solid box (constant height, opacity 1.0) gliding DOWN from above (< 0).
+      // Default mode (`inPlaceIdlePinHover == true`): hovering the hairline shows the in-place hint + trailing tooltip
+      // with zero row insertion and zero layout shift.
+      await E2EInput.hover(to: NSPoint(x: actions.minX + 36, y: actions.midY), in: w)
+      try await ctx.waitUntil("in-place hover activates pin hint", timeout: 2) { app.sidebar.hoveringPinDropArea }
+      ctx.expectEqual(list.rows.first?.debugID, "actions", "in-place hover inserts no lockDrop row (0 pt shift)")
+      try await ctx.waitUntil("in-place trailing tooltip shows", timeout: 3) { tipWindow() != nil }
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("leaving clears in-place pin hint and tooltip", timeout: 2) {
+        !app.sidebar.hoveringPinDropArea && tipWindow() == nil
+      }
+
+      // Legacy slide-down mode (`inPlaceIdlePinHover == false`): hovering the hairline space reveals "Drop here to lock"
+      // + trailing tooltip via Core Animation slide (solid box, constant height, opacity 1.0, gliding DOWN from above).
+      SidebarDragFixes.inPlaceIdlePinHover = false
       await E2EInput.hover(to: NSPoint(x: actions.minX + 36, y: actions.midY), in: w)
       try await ctx.waitUntil("hovering the space reveals Drop here to lock", timeout: 2) {
         app.sidebar.hoveringPinDropArea && list.rows.first?.debugID == "lockDrop"
@@ -1001,8 +1015,9 @@ extension UISuites {
         !app.sidebar.hoveringPinDropArea && abs((container.main.label?.height ?? 0) - baseStuckHeight) < 1
       }
 
-      // Dragging a page while scrolled on the same workspace reveals "Drop here to lock" inside the stuck header,
-      // lights it up as the pinnedSection target, and locks the page on release.
+      // Back to default in-place mode: dragging a page while scrolled morphs the stuck header in-place (zero shift),
+      // exposes "sidebar.lockDropArea", lights it up as the pinnedSection target, and locks the page on release.
+      SidebarDragFixes.inPlaceIdlePinHover = prevIdleMode
       let dragTabID = try ctx.unwrap(long.order.first { id in
         guard let f = d.e2eSidebarRowFrame(tabID: id) else { return false }
         return f.maxY < stuckRect.minY - 8
@@ -1011,13 +1026,12 @@ extension UISuites {
       let dragStart = NSPoint(x: dragRowFrame.midX, y: dragRowFrame.midY)
       let g = await E2EDragGesture.begin(at: dragStart, in: w)
       await g.move(to: NSPoint(x: dragStart.x, y: dragStart.y + 14), duration: 0.12)
-      try await ctx.waitUntil("drag shows Drop here to lock inside stuck header", timeout: 3) {
-        app.sidebar.tabDrag != nil && (container.main.label?.height ?? 0) > baseStuckHeight + 30
+      try await ctx.waitUntil("drag shows in-place Pin target inside stuck header with zero shift", timeout: 3) {
+        app.sidebar.tabDrag != nil && abs((container.main.label?.height ?? 0) - baseStuckHeight) < 1
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
       let dragPinArea = try ctx.unwrap(E2EViewFrames.frame("sidebar.lockDropArea", in: w), "stuck drag lock drop area")
-      // Target the upper half of the stuck lock box (above the shifted scroll view's top edge) to verify raw hit-testing.
-      await g.move(to: NSPoint(x: dragPinArea.midX, y: dragPinArea.maxY - 10), duration: 0.25)
+      await g.move(to: NSPoint(x: dragPinArea.midX, y: dragPinArea.midY), duration: 0.25)
       try await ctx.waitUntil("dragging onto upper stuck Drop here to lock targets lockedSection", timeout: 3) {
         app.sidebar.tabDrag?.hoveredTarget == .pinnedSection
       }

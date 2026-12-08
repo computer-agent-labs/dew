@@ -232,8 +232,10 @@ final class PinDropArea: NSView {
   }
   private var pinTip: ToolTip?
   private let outline = DropOutline()
+  private let pillMorph = DropPillWithLines()
   private let glyph = StillLayer()
   private let label = Label(labelWithString: "Drop here to pin")
+  private let pillLabel = Label(labelWithString: "Pin")
   /// The outline's rect, where its e2e frame is.
   private let frameHost = PassThroughView()
   private var observation: StateObservation?
@@ -250,17 +252,24 @@ final class PinDropArea: NSView {
     // The tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarPinned, when: !preview)`).
     if !preview { HintAnchors.tag(frameHost, .sidebarPinned) }
     layer?.addSublayer(outline.layer)
+    layer?.addSublayer(pillMorph.root)
+    pillMorph.root.isHidden = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
     DewType.track(label, 13, weight: .medium)
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
+    DewType.track(pillLabel, 11.5, weight: .medium)
+    pillLabel.lineBreakMode = .byTruncatingTail
+    pillLabel.isHidden = true
+    addSubview(pillLabel)
     setAccessibilityElement(false)
-    shown = Shown(app, preview: preview)
-    observation = StateObservation(value: { [weak self] in self.map { Shown($0.app, preview: $0.preview) } ?? Shown() },
-                                  changed: { [weak self] _ in
+    shown = Shown(app, workspace: nil, preview: preview)
+    observation = StateObservation(value: { [weak self] in
+      self.map { Shown($0.app, workspace: $0.workspace, preview: $0.preview) } ?? Shown()
+    }, changed: { [weak self] _ in
       guard let self else { return }
-      self.shown = Shown(self.app, preview: self.preview)
+      self.shown = Shown(self.app, workspace: self.workspace, preview: self.preview)
       self.needsLayout = true
     })
     // A preview's never shows (`showsTooltip` false: no rows, no external hover).
@@ -298,14 +307,17 @@ final class PinDropArea: NSView {
     if window != nil { pinTip?.appeared() }
   }
 
-  /// Whether a page is over it and the accent, kept from their observation: `layout()` reads only these. A preview's is
-  /// never lit (`PinDropAreaView(isTargeted: false)`).
+  /// Whether a page is over it, whether it rests as a compact folder-tab (when pages are already pinned), and the accent.
   private struct Shown: Equatable {
     var lit = false
+    var compactTab = false
     var color = NSColor.clear
     init() {}
-    @MainActor init(_ app: AppState, preview: Bool) {
-      lit = !preview && app.sidebar.tabDrag?.hoveredTarget == .pinnedSection
+    @MainActor init(_ app: AppState, workspace: Workspace?, preview: Bool) {
+      let drag = app.sidebar.tabDrag
+      lit = !preview && drag?.hoveredTarget == .pinnedSection
+      let ws = workspace ?? app.currentWorkspace
+      compactTab = !preview && drag != nil && ws.map { PinnedSection.isShown(in: $0) } == true
       color = app.palette.accent
     }
   }
@@ -326,11 +338,59 @@ final class PinDropArea: NSView {
     let appearance = effectiveAppearance
     let color = shown.color
     let lit = shown.lit
-    let inset = TabListRowMetrics.emptyDropAreaVerticalInset
-    let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
-    frameHost.frame = area
-    outline.update(area, in: bounds, color: color, lit: lit, appearance: appearance)
     let ink = color.highlighted(.mild)
+    let inset: CGFloat = bounds.height < 38 ? 2 : (bounds.height <= 48.5 ? 4 : TabListRowMetrics.emptyDropAreaVerticalInset)
+    let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
+    let cornerRadius: CGFloat = bounds.height < 38 ? 8 : Metrics.tabRowCornerRadius
+
+    // When pages are already pinned, start as a thin dashed capsule pill centered between fading hairlines,
+    // smoothly morphing into the full lit drop box once hovered (0 pt shift on every row below).
+    if shown.compactTab {
+      outline.layer.isHidden = true
+      pillMorph.root.isHidden = false
+      let expanded = lit || bounds.height < 36
+      if pillLabel.stringValue != "Pin" { pillLabel.stringValue = "Pin" }
+      pillLabel.textColor = ink
+      let pillTextSize = pillLabel.intrinsicContentSize
+      let pillImg = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: ink, appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2)
+      let pillGlyphW = pillImg.map { $0.size.width + 5 } ?? 0
+      let pillTextW = ceil(pillTextSize.width) - 4
+      let activeRect = pillMorph.update(
+        in: bounds, centerY: bounds.midY, pillWidth: pillGlyphW + pillTextW + 22, pillHeight: 20,
+        expanded: expanded, expandedRect: area, expandedRadius: cornerRadius,
+        color: color, appearance: appearance, animate: window != nil
+      )
+      frameHost.frame = expanded
+        ? area
+        : CGRect(x: 0, y: max(0, activeRect.minY - 8), width: bounds.width, height: min(bounds.height, activeRect.height + 16))
+      if !expanded {
+        label.isHidden = true
+        pillLabel.isHidden = false
+        let clampedTextW = min(pillTextW, max(0, activeRect.width - pillGlyphW - 10))
+        let groupStart = (activeRect.midX - (pillGlyphW + clampedTextW) / 2).rounded()
+        if let pillImg {
+          pillImg.apply(to: glyph)
+          glyph.bounds = CGRect(origin: .zero, size: pillImg.size)
+          glyph.position = CGPoint(x: groupStart + pillImg.size.width / 2, y: activeRect.midY)
+        }
+        pillLabel.frame = CGRect(x: groupStart + pillGlyphW - 2,
+                                 y: activeRect.minY + ((activeRect.height - pillTextSize.height) / 2).rounded(),
+                                 width: clampedTextW + 4, height: pillTextSize.height)
+        return
+      }
+      pillLabel.isHidden = true
+      label.isHidden = false
+    } else {
+      pillMorph.root.isHidden = true
+      outline.layer.isHidden = false
+      pillLabel.isHidden = true
+      label.isHidden = false
+      frameHost.frame = area
+      outline.update(area, in: bounds, color: color, lit: lit, cornerRadius: cornerRadius, appearance: appearance)
+    }
+    let copy = area.width < 115 ? "Pin" : "Drop here to pin"
+    if label.stringValue != copy { label.stringValue = copy }
     label.textColor = ink
     let size = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0

@@ -204,7 +204,8 @@ final class RowInputs {
     let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenShowsSideTab)
     let session = app.sidebar.tabDrag
     let drag = session.map {
-      Drag(lit: $0.showsSlot, held: $0.draggedPosition != nil && $0.holdsRow, subTab: $0.draggedIsSubTab)
+      Drag(lit: $0.showsSlot, held: ($0.draggedPosition != nil && $0.holdsRow) || $0.hoveredTarget == .pinnedSection,
+           subTab: $0.draggedIsSubTab)
     }
     return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
   }

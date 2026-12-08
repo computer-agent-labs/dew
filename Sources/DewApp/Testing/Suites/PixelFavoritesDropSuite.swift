@@ -113,11 +113,15 @@ final class PixelFavoritesDropSuites: E2ESuiteProvider {
           ctx.onCleanup { await g.release(); app.dragController.finish() }
           await glide(g, to: NSPoint(x: start.x + 14, y: start.y + 10), duration: 0.12, steps: 4)
           try await ctx.waitUntil("a sidebar drag started", timeout: 2) { d.e2eDragProjection() != nil }
-          try await ctx.waitUntil("the drop area shows", timeout: 2) { E2EViewFrames.frame("applets.add", in: w) != nil }
+          try await ctx.waitUntil("the zero-shift Favorites pill shows", timeout: 2) { E2EViewFrames.frame("applets.dropTab", in: w) != nil }
           for _ in 0..<12 { frame(); await ctx.sleep(0.03) }
           if look == nil { await ctx.sleep(0.5); await stills("2-dragging") }
-          let box = try ctx.unwrap(E2EViewFrames.frame("applets.add", in: w), "the drop area")
-          await glide(g, to: NSPoint(x: box.midX, y: box.midY), duration: 0.5, steps: 15)
+          let pill = try ctx.unwrap(E2EViewFrames.frame("applets.dropTab", in: w), "the Favorites pill")
+          await glide(g, to: NSPoint(x: pill.midX, y: pill.midY), duration: 0.35, steps: 10)
+          try await ctx.waitUntil("hovering the pill expands the drop box", timeout: 2) { E2EViewFrames.frame("applets.add", in: w) != nil }
+          if let box = E2EViewFrames.frame("applets.add", in: w) {
+            await glide(g, to: NSPoint(x: box.midX, y: box.midY), duration: 0.15, steps: 5)
+          }
           await g.hover(0.1)
           for _ in 0..<12 { frame(); await ctx.sleep(0.03) }
           if look == nil { await ctx.sleep(0.4); await stills("3-over-drop-area") }
@@ -147,8 +151,9 @@ final class PixelFavoritesDropSuites: E2ESuiteProvider {
         try await drag("Docs", clip: "dark")
         app.colorScheme = .light
         await reset()
-        // Back to none: no drop area.
-        ctx.expect(E2EViewFrames.frame("applets.add", in: w) == nil, "no drop area once the drags are over")
+        // Back to none: no Favorites pill or drop area.
+        ctx.expect(E2EViewFrames.frame("applets.dropTab", in: w) == nil && E2EViewFrames.frame("applets.add", in: w) == nil,
+                   "no drop pill or area once the drags are over")
       }
     }]
   }

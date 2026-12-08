@@ -41,19 +41,20 @@ final class PinnedSectionTests: XCTestCase {
   /// The list as it shows: "[F]" a folder, "🔒[F]" a pinned one, "-D(b c)" a divider with its pages, "a" a page,
   /// "🔒a" a pinned one, "──" the hairline, "+" a New Page button, "+side" the Side section's.
   /// "#main" / "#side" the sections' labels.
-  /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.
-  /// Without one, "Drop here to lock" only with `pinArea`: it shows while nothing is pinned.)
+  /// (In a drag, without the section labels and the empty Side section's drop area; the in-place Pin target replaces
+  /// the hairline row without shifting pages, so it maps to "──" in drag projections. Without a drag, "Drop here to
+  /// lock" only shows with `pinArea` while nothing is pinned.)
   private func shown(drag: TabDragSession? = nil, pinArea: Bool = false) -> [String] {
     SidebarRowsBuilder.rows(for: ws, drag: drag, revealPinDropArea: pinArea).filter { row in
       guard drag != nil else { return true }
       switch row.kind {
-      case .header, .pinDropArea, .emptyDropArea(.side): return false
+      case .header, .emptyDropArea(.side): return false
       default: return true
       }
     }.map { row in
       switch row.kind {
       case .actions: return "──"
-      case .pinDropArea: return "drop.lock"
+      case .pinDropArea: return drag != nil ? "──" : "drop.lock"
       case .createPage(let s): return s == .side ? "+side" : "+"
       case .tab(let t, _): return (t.pinned ? "🔒" : "") + (t.title ?? "")
       case .folder(let f): return (f.isPinned ? "🔒" : "") + "[\(f.name)]"
@@ -95,19 +96,122 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertFalse(shown(pinArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
   }
 
-  /// "Drop here to lock" comes with a drag only while nothing is pinned (2026-12-06): with pinned rows the section takes
-  /// the page itself (its slot among them, or a folder on one), and no row comes in to move the list.
-  func testDropHereToLockShowsInADragOnlyWhileNothingIsPinned() {
-    let a = tab("a"); tab("b")
-    func offersArea(_ page: BrowserTab) -> Bool {
-      SidebarRowsBuilder.rows(for: ws, drag: TabDragSession(draggingTab: page)).contains {
-        if case .pinDropArea = $0.kind { return true }
-        return false
-      }
+  /// In a drag of an unpinned page, `.pinDropArea` replaces `.actions` in-place (zero shift) whether or not pages are
+  /// already pinned; dragging a pinned page keeps `.actions` and shows no `.pinDropArea`.
+  func testPinDropAreaReplacesActionsInPlaceForUnpinnedDragOnly() {
+    let a = tab("a"); let b = tab("b")
+    func rowKinds(_ page: BrowserTab) -> [SidebarRow.Kind] {
+      SidebarRowsBuilder.rows(for: ws, drag: TabDragSession(draggingTab: page)).map(\.kind)
     }
-    XCTAssertTrue(offersArea(a), "nothing pinned: the area shows")
-    actions.togglePin(named("b"))
-    XCTAssertFalse(offersArea(a), "a page pinned: no area, the section takes it")
+    var kinds = rowKinds(a)
+    XCTAssertTrue(kinds.contains(.pinDropArea(taken: false)), "nothing pinned: in-place Pin target replaces hairline")
+    XCTAssertFalse(kinds.contains(.actions), "replaces actions in-place so nothing shifts")
+    actions.togglePin(b)
+    kinds = rowKinds(a)
+    XCTAssertTrue(kinds.contains(.pinDropArea(taken: false)), "with pinned pages: compact in-place Pin badge replaces hairline")
+    XCTAssertFalse(kinds.contains(.actions), "still replaces actions in-place with zero shift")
+    let pinnedKinds = rowKinds(b)
+    XCTAssertFalse(pinnedKinds.contains(.pinDropArea(taken: false)), "dragging a pinned page shows no Pin target")
+    XCTAssertTrue(pinnedKinds.contains(.actions), "dragging a pinned page keeps the hairline")
+  }
+
+  /// Entering the in-place Pin target keeps the dragged row's slot steady (no snap back) while hiding its outline, and
+  /// dropping there still pins the page even though the preserved slot is unpinned. Crossing the upper half of the
+  /// hairline with a pinned page (`placeAtPinnedEnd`) parks the slot at the end of Pinned without teleporting back up.
+  func testInPlacePinKeepsSlotSteadyAndPlaceAtPinnedEndKeepsPinnedDragAtEnd() {
+    let l1 = tab("l1", pinned: true); let l2 = tab("l2", pinned: true); let a = tab("a"); let b = tab("b")
+    let s = TabDragSession(draggingTab: b)
+    XCTAssertTrue(s.updateVertical(over: a, fractionY: 0.2))
+    let slotBeforePin = s.draggedPosition
+    XCTAssertEqual(slotBeforePin, DropSlot(tab: a, above: true, membership: nil, pinned: false))
+    XCTAssertTrue(s.enterInPlacePin())
+    XCTAssertEqual(s.hoveredTarget, .pinnedSection)
+    XCTAssertEqual(s.draggedPosition, slotBeforePin, "slot stays put instead of snapping back below a")
+    XCTAssertTrue(s.hidesSlotOutline)
+    XCTAssertFalse(s.showsSlot, "duplicate list slot outline hides while Pin is lit")
+    XCTAssertFalse(s.enterInPlacePin(), "re-entering Pin is a no-op")
+    TabDropResolver.dropOnPinnedSection(session: s, actions: actions)
+    XCTAssertTrue(b.pinned, "dropping on Pin still pins even though preserved slot was unpinned")
+    XCTAssertEqual(order, ["l1", "l2", "b", "a"])
+
+    let pinDrag = TabDragSession(draggingTab: l1)
+    XCTAssertTrue(pinDrag.placeAtPinnedEnd(in: ws))
+    XCTAssertNil(pinDrag.hoveredTarget)
+    XCTAssertEqual(pinDrag.draggedPosition, DropSlot(tab: b, above: false, membership: nil, pinned: true))
+    XCTAssertFalse(pinDrag.placeAtPinnedEnd(in: ws), "calling again at pinned end reports unchanged")
+    _ = l2
+  }
+
+  /// Dropping on Pin after hovering a pinned folder resolves a fresh end-of-Pinned slot outside that folder (never
+  /// committing the hidden folder slot for a page, and never merging a dragged folder into the other pinned folder).
+  func testDropOnInPlacePinAfterHoveringPinnedFolderPinsOutsideThatFolder() throws {
+    let pf = folder("PinnedF", pinned: true)
+    let p1 = tab("p1", pinned: true); put(p1, in: pf)
+    let u = tab("u")
+    let uf = folder("UnpinnedF")
+    let u2 = tab("u2"); put(u2, in: uf)
+    FolderLayout.normalize(ws)
+
+    let pageDrag = TabDragSession(draggingTab: u)
+    XCTAssertTrue(pageDrag.updateVertical(over: p1, fractionY: 0.8))
+    XCTAssertEqual(pageDrag.draggedPosition?.membership?.folderID, pf.id)
+    XCTAssertTrue(pageDrag.enterInPlacePin())
+    XCTAssertEqual(pageDrag.draggedPosition?.membership?.folderID, pf.id, "hover keeps visual slot steady")
+    TabDropResolver.dropOnPinnedSection(session: pageDrag, actions: actions)
+    XCTAssertTrue(u.pinned)
+    XCTAssertNil(FolderLayout.folder(of: u), "dropped on Pin: outside the pinned folder")
+
+    let folderDrag = try XCTUnwrap(TabDragSession(draggingFolder: uf))
+    XCTAssertTrue(folderDrag.updateVertical(over: p1, fractionY: 0.8))
+    XCTAssertEqual(folderDrag.draggedPosition?.membership?.folderID, pf.id)
+    XCTAssertTrue(folderDrag.enterInPlacePin())
+    TabDropResolver.dropOnPinnedSection(session: folderDrag, actions: actions)
+    XCTAssertTrue(uf.isPinned, "dragged folder pinned on its own")
+    XCTAssertTrue(ws.folders.contains { $0 === uf }, "not merged into the other pinned folder")
+    XCTAssertEqual(FolderLayout.folder(of: u2)?.id, uf.id, "kept its own pages")
+
+    // Dropping a Favorite on Pin after hovering an unpinned row resolves a fresh pinned slot outside any folder.
+    let fav = try XCTUnwrap(actions.addFavorite(url: URL(string: "https://fav.com")!, title: "fav", open: false))
+    let favDrag = TabDragSession(draggingTab: fav)
+    XCTAssertTrue(favDrag.updateVertical(over: u2, fractionY: 0.8))
+    XCTAssertTrue(favDrag.enterInPlacePin())
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(favDrag, in: ws, actions: actions), .unfavorited)
+    XCTAssertFalse(fav.isFavorite)
+    XCTAssertTrue(fav.pinned, "favorite dropped on Pin lands pinned")
+    XCTAssertNil(FolderLayout.folder(of: fav), "favorite dropped on Pin lands outside any folder")
+
+    // `placeAtMainEnd` places a dragged page at Main's end outside a trailing open folder (even after hovering inside it).
+    let loose = tab("loose")
+    let trailing = folder("TrailingF")
+    let t1 = tab("t1"); put(t1, in: trailing)
+    FolderLayout.normalize(ws)
+    let endDrag = TabDragSession(draggingTab: loose)
+    XCTAssertTrue(endDrag.updateVertical(over: t1, fractionY: 0.8))
+    XCTAssertEqual(endDrag.draggedPosition?.membership?.folderID, trailing.id)
+    XCTAssertTrue(endDrag.placeAtMainEnd(in: ws))
+    XCTAssertEqual(endDrag.draggedPosition, DropSlot(tab: t1, above: false, membership: nil, pinned: false))
+    TabDropResolver.dropOnList(endDrag, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: loose), "main-end drop lands outside the trailing folder")
+    XCTAssertFalse(loose.pinned)
+
+    // Moving from Pin onto another folder's center clears `.pinnedSection` and resolves a fresh slot immediately.
+    let leavePin = TabDragSession(draggingTab: loose)
+    XCTAssertTrue(leavePin.enterInPlacePin())
+    XCTAssertEqual(leavePin.hoveredTarget, .pinnedSection)
+    _ = leavePin.updateOverFolderRow(trailing, fractionY: 0.5)
+    XCTAssertNil(leavePin.hoveredTarget, "entering a folder's center clears Pin immediately")
+    XCTAssertEqual(leavePin.draggedPosition?.membership?.folderID, trailing.id)
+
+    // `placeAtMainEnd` when Main has no unpinned pages targets `.createPage(.main)` so releasing unpins a pinned page.
+    let wsPinnedOnly = Fixture.workspace("PinnedOnly", in: library)
+    let onlyPinned = Fixture.tab("https://only.com", title: "only", in: wsPinnedOnly)
+    onlyPinned.pinned = true
+    onlyPinned.pinnedURL = onlyPinned.url
+    let pinnedEnd = TabDragSession(draggingTab: onlyPinned)
+    XCTAssertTrue(pinnedEnd.placeAtMainEnd(in: wsPinnedOnly))
+    XCTAssertEqual(pinnedEnd.hoveredTarget, .createPage(.main))
+    TabDropResolver.dropOnCreatePage(.main, session: pinnedEnd, actions: actions)
+    XCTAssertFalse(onlyPinned.pinned, "releasing the only pinned page on the empty Side label unpins it into Main")
   }
 
   /// The Side section has no line and nothing pinned (`PinnedSection.canPin`): Pin on a side page is

@@ -112,8 +112,8 @@ extension UISuites {
       ctx.expect(order(e.ws, .main).isEmpty, "Main is empty")
       before = d.e2eWorkspaces()
       g = try await pickUp(e["z"])
-      ctx.expectEqual(Array(list.rows.prefix(5).map(\.debugID)), ["header.main", "lockDrop", "actions", "create.main", "empty.main"],
-                      "Main's label, the lock drop area, the hairline, the button and Main's drop area while dragging")
+      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["lockDrop", "create.main", "empty.main"],
+                      "the in-place Pin target (replacing the hairline), New Page and Main's drop area while dragging")
       over = try await hover(g, over: { row("create.main") }, "the empty Main's New Page button")
       ctx.expectEqual(over.target, "createPage", "the button is the target")
       ctx.expect(over.slot == nil, "no slot in the Side section besides it", String(describing: over.slot))
@@ -175,8 +175,8 @@ extension UISuites {
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the lock drop area")
 
-      // With a pinned page there's no "Drop here to lock" (2026-12-06): no row comes in to move the list. The pinned page's
-      // own row takes the page: by its lower edge the slot shows right under it, and let go there, r is pinned there.
+      // With a pinned page, the in-place Pin badge replaces the hairline (no extra row inserted, 0 pt shift). The pinned
+      // page's own row still takes the page: by its lower edge the slot shows right under it, and let go there, r is pinned there.
       let m = try await ctx.workspace(d, "One target lock slot", tree: [("p", []), ("q", []), ("r", [])])
       if let p = adapter.tab(m["p"]), !p.pinned { app.actions.togglePin(p, notify: false) }
       try await ctx.waitUntil("p locked, first in the list", timeout: 3) {
@@ -186,7 +186,8 @@ extension UISuites {
       await E2EInput.settle(0.3)
       before = d.e2eWorkspaces()
       g = try await pickUp(m["r"])
-      ctx.expect(row("lockDrop") == nil && row("lockRoom") == nil, "no lock drop area with a page pinned",
+      ctx.expect(!list.rows.contains { $0.debugID == "actions" } && list.rows.dropFirst().first?.debugID == "lockDrop" && row("lockRoom") == nil,
+                 "in-place Pin target replaces the hairline with zero shift",
                  list.rows.map(\.debugID).joined(separator: " "))
       @MainActor func pLowerEdge() -> NSPoint? {
         rowIndex(m["p"]).flatMap { list.rowRectInWindow($0) }.map { NSPoint(x: $0.midX, y: $0.minY + $0.height * 0.15) }

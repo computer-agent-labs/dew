@@ -11,13 +11,13 @@ struct RowContent {
     case page(BrowserTab, TabListSection, isSubTab: Bool, card: SidebarRow.CardEdges?)
     case folder(PageFolder, card: SidebarRow.CardEdges?)
     case sectionLabel(TabListSection, atTop: Bool)
-    case createPage(TabListSection?)
+    case createPage(TabListSection?, hidesForDrag: Bool = false)
     case divider(PageDivider, PageFolder, card: SidebarRow.CardEdges?)
     /// `workspace`: the list's (`EmptyDropArea.workspace`: whether it's Quick's own line).
     case emptyDropArea(TabListSection, workspace: Workspace?)
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
-    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?)
+    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, pinDrag: Bool = false, dragging: Bool = false, workspace: Workspace?)
     /// The Pinned section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
     case actions(Workspace, atTop: Bool)
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
@@ -94,12 +94,14 @@ struct RowContent {
         return label
       }
       return SectionLabel(app: app, section: section, atTop: atTop)
-    case .createPage(let section):
+    case let .createPage(section, hidesForDrag):
       if let row = current as? CreatePageRow {
-        row.show(section)
+        row.show(section, hidesForDrag: hidesForDrag)
         return row
       }
-      return CreatePageRow(app: app, section: section)
+      let row = CreatePageRow(app: app, section: section)
+      if hidesForDrag { row.show(section, hidesForDrag: true) }
+      return row
     case let .divider(divider, folder, card):
       if let row = current as? DividerRow, row.drawOnly == drawOnly {
         row.show(divider, folder: folder, card: card)
@@ -117,9 +119,9 @@ struct RowContent {
         return area
       }
       return FolderDropArea(app: app, folder: folder, card: card)
-    case let .anchored(section, titleAtTop, unit, line, lineAtTop, workspace):
+    case let .anchored(section, titleAtTop, unit, line, lineAtTop, pinDrag, dragging, workspace):
       let copy = (current as? AnchoredCopy) ?? AnchoredCopy(app: app)
-      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, workspace: workspace)
+      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, pinDrag: pinDrag, dragging: dragging, workspace: workspace)
       return copy
     case let .actions(workspace, atTop):
       if let row = current as? ActionsListRow {
@@ -174,6 +176,20 @@ final class RowHost: NSView, PixelRoot {
     view.autoresizingMask = [.width, .height]
     addSubview(view)
     content = view
+  }
+
+  /// Updates the existing view in place when compatible (e.g. stuck header entering/leaving drag mode so `+ New Page`
+  /// plays its slide-out transition instead of snapping on a freshly constructed view).
+  func update(_ row: RowContent) {
+    hidesFromAccessibility = row.accessibilityHidden
+    let view = row.view(reusing: content)
+    if view !== content {
+      content?.removeFromSuperview()
+      view.frame = bounds
+      view.autoresizingMask = [.width, .height]
+      addSubview(view)
+      content = view
+    }
   }
 
   /// Empties the host when a stuck copy or drop box is hidden.
@@ -286,8 +302,10 @@ extension TabListController {
     RowContent(app: app, kind: .createPage(section))
   }
 
-  func makeAnchoredCopy(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool) -> RowContent {
-    RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, workspace: workspace))
+  func makeAnchoredCopy(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool,
+                        pinDrag: Bool = false, dragging: Bool = false) -> RowContent {
+    RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop,
+                                         pinDrag: pinDrag, dragging: dragging, workspace: workspace))
   }
 
   /// The copy of `section`'s label stuck on a part's top edge (Main's title over the revealed "Drop here to lock" too):
@@ -332,7 +350,8 @@ extension TabListController {
       guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
     case .pinDropArea(let taken): return RowContent(app: app, kind: .pinDropArea(taken: taken, workspace: workspace))
-    case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
+    case .createPage(let section):
+      return RowContent(app: app, kind: .createPage(section, hidesForDrag: app.sidebar.tabDrag != nil))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section, workspace: workspace))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
@@ -357,6 +376,8 @@ final class AnchoredCopy: NSView {
   private var unit = true
   private var line = false
   private var lineAtTop = false
+  private var pinDrag = false
+  private var dragging = false
   private var section: TabListSection = .main
 
   init(app: AppState) {
@@ -375,12 +396,15 @@ final class AnchoredCopy: NSView {
   /// (`.accessibilityHidden(true)`: VoiceOver reads the rows themselves, not their copy.)
   override func accessibilityChildren() -> [Any]? { [] }
 
-  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?) {
+  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, pinDrag: Bool = false,
+            dragging: Bool = false, workspace: Workspace?) {
     self.section = section
     self.titleAtTop = titleAtTop
     self.unit = unit
     self.line = line
     self.lineAtTop = lineAtTop
+    self.pinDrag = pinDrag
+    self.dragging = dragging
     if let titleAtTop {
       if let title { title.show(section, atTop: titleAtTop) } else {
         let view = SectionLabel(app: app, section: section, atTop: titleAtTop)
@@ -391,9 +415,21 @@ final class AnchoredCopy: NSView {
       title?.removeFromSuperview()
       title = nil
     }
-    // (Main's line only with the list's workspace.)
+    // (Main's line only with the list's workspace; during an eligible drag it morphs in-place into PinDropArea.)
     if unit, line, section == .main, let workspace {
-      if let row = lineView as? ActionsListRow { row.show(workspace: workspace, atTop: lineAtTop) } else {
+      if pinDrag {
+        if let area = lineView as? PinDropArea {
+          area.workspace = workspace
+        } else {
+          lineView?.removeFromSuperview()
+          let area = PinDropArea(app: app)
+          area.workspace = workspace
+          addSubview(area)
+          lineView = area
+        }
+      } else if let row = lineView as? ActionsListRow {
+        row.show(workspace: workspace, atTop: lineAtTop)
+      } else {
         lineView?.removeFromSuperview()
         let row = ActionsListRow(app: app, workspace: workspace, atTop: lineAtTop)
         addSubview(row)
@@ -404,8 +440,9 @@ final class AnchoredCopy: NSView {
       lineView = nil
     }
     if unit {
-      if let create { create.show(section) } else {
+      if let create { create.show(section, hidesForDrag: dragging) } else {
         let view = CreatePageRow(app: app, section: section)
+        if dragging { view.show(section, hidesForDrag: true) }
         addSubview(view)
         create = view
       }
@@ -427,11 +464,14 @@ final class AnchoredCopy: NSView {
       y += h
     }
     if let lineView {
-      let h = TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
+      let h = pinDrag
+        ? TabListRowMetrics.inPlacePinDropHeight(atTop: lineAtTop, hasCreatePage: create != nil)
+        : TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
       lineView.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }
-    create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: RowSize.pitch)
+    let createH = pinDrag ? TabListRowMetrics.mainDragStripHeight(atTop: lineAtTop) : RowSize.pitch
+    create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: createH)
   }
 }
 

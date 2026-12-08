@@ -37,6 +37,7 @@ final class Sidebar: NSView {
   private let hintParts = HintAnchorSpot()
   private var pinnedObservation: StateObservation?
   private let favorites: Favorites
+  private let favoritesTab: FavoritesPill
   private var observation: StateObservation?
   private var cardObservation: StateObservation?
   private var workspaceID: UUID?
@@ -234,6 +235,7 @@ final class Sidebar: NSView {
     workspaceColumn = WorkspaceColumn(app: app)
     actionsRow = WorkspaceActions(app: app)
     favorites = Favorites(app: app)
+    favoritesTab = FavoritesPill(app: app)
     panelBackground = FloatingPanel(app: app)
     panelHeader = PanelHeader(app: app)
     controller.table = table
@@ -254,6 +256,8 @@ final class Sidebar: NSView {
     addSubview(panelBackground)
     addSubview(workspaceColumn)
     addSubview(favorites)
+    addSubview(favoritesTab)
+    favoritesTab.isHidden = true
     addSubview(hintParts)
     HintAnchors.tag(hintParts, .sidebarParts)
     addSubview(workspaceTitle)
@@ -280,11 +284,26 @@ final class Sidebar: NSView {
       if was.showsFavorites != self.shown.showsFavorites, was.workspace == self.shown.workspace, self.window != nil {
         if self.shown.showsFavorites, AnimationPolicy.app.enabled {
           self.favorites.alphaValue = 0
-          NSAnimationContext.runAnimationGroup { $0.duration = Motion.duration(0.16); self.favorites.animator().alphaValue = 1 }
+          NSAnimationContext.runAnimationGroup { $0.duration = Motion.duration(0.18); self.favorites.animator().alphaValue = 1 }
         } else {
           self.favorites.alphaValue = 1
         }
         self.relayout(AnimationPolicy.app(.fastSnap))
+        // Bloom out from the centered Favorites pill into the full Favorites drop box.
+        if self.shown.showsFavorites, self.shown.favoriteCount == 0, AnimationPolicy.app.enabled,
+           let layer = self.favorites.layer, self.favorites.bounds.width > 0 {
+          let midX = self.favorites.bounds.midX, midY = self.favorites.bounds.midY
+          var fromT = CATransform3DIdentity
+          fromT = CATransform3DTranslate(fromT, midX, midY, 0)
+          fromT = CATransform3DScale(fromT, 0.48, 0.48, 1)
+          fromT = CATransform3DTranslate(fromT, -midX, -midY, 0)
+          let anim = CABasicAnimation(keyPath: "transform")
+          anim.fromValue = NSValue(caTransform3D: fromT)
+          anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+          anim.duration = Motion.duration(0.20)
+          anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+          layer.add(anim, forKey: "dew.favPillExpand")
+        }
       } else {
         self.needsLayout = true
       }
@@ -404,6 +423,8 @@ final class Sidebar: NSView {
     var workspace: UUID?
     /// The favorites show, and how many there are (their grid's height).
     var showsFavorites = false
+    /// Compact folder-tab above the workspace title when 0 favorites exist at rest during an eligible drag.
+    var showsFavoritesTab = false
     var favoriteCount = 0
     /// The Pinned section (Classic sidebar off), and then the room under the title to the list.
     var pinnedSection = false
@@ -425,9 +446,13 @@ final class Sidebar: NSView {
     shown.workspace = workspace?.id
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
-      // With none, nothing shows there until a page the set can take is dragged: then its drop area comes in, as the
-      // Pinned section's does (a page's menu still adds one).
-      shown.showsFavorites = shown.favoriteCount > 0 || Favorites.takesDraggedPage(app, into: workspace)
+      if shown.favoriteCount > 0 {
+        shown.showsFavorites = true
+      } else if Favorites.showsEmptyDropTab(app, in: workspace) {
+        let expanded = app.sidebar.tabDrag?.hoveredTarget == .favorites
+        shown.showsFavorites = expanded
+        shown.showsFavoritesTab = !expanded
+      }
     }
     // (What `titleToList` reads matters only with the Pinned section, so it's read only then.)
     if pinned { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
@@ -496,7 +521,7 @@ final class Sidebar: NSView {
     let on = app.workspaceRow.isOn
     guard on != (swipeView != nil) else { return }
     let row: WorkspaceRowController = app.workspaceRow
-    let column: [NSView] = [favorites, actionsRow, list] + (updateCard.map { [$0] } ?? [])
+    let column: [NSView] = [favorites, favoritesTab, actionsRow, list] + (updateCard.map { [$0] } ?? [])
     if on {
       // The column's title leaves below: its settings popover closes first, quietly, or AppKit's close for the move would
       // cancel a new workspace still being named; the row's title shows them again (`anchorWillLeave`).
@@ -688,6 +713,7 @@ final class Sidebar: NSView {
   /// A slide lays nothing out inside: the favorites' and the pinned "+"'s drop frames follow the sidebar here.
   private func reportDropFrames() {
     favorites.reportDropFrame()
+    favoritesTab.syncDropFrame(visible: shown.showsFavoritesTab && hasWorkspace)
     pinnedPlus?.reportDropFrameSoon()
   }
 
@@ -1256,6 +1282,8 @@ final class Sidebar: NSView {
     if shown.showsFavorites {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
       favorites.isHidden = false
+      favoritesTab.isHidden = true
+      favoritesTab.syncDropFrame(visible: false)
       y += row ? 0 : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
       let h = Favorites.height(width: columnWidth, count: shown.favoriteCount)
       LayerMotion.set(favorites, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
@@ -1263,6 +1291,15 @@ final class Sidebar: NSView {
     } else {
       favorites.isHidden = true
       if !row { y += (Metrics.workspaceTileSize - RowSize.title) / 2 }
+      let showTab = shown.showsFavoritesTab && hasWorkspace
+      favoritesTab.isHidden = !showTab
+      if showTab {
+        // Centered cleanly in the breathing room between Ask Dew (y=38) and workspace title glyphs (y=60), 0 pt shift.
+        let tabH = FavoritesPill.height
+        favoritesTab.frame = CGRect(x: left - o.x, y: y - o.y - 11, width: columnWidth, height: tabH)
+        favoritesTab.needsLayout = true
+      }
+      favoritesTab.syncDropFrame(visible: showTab)
     }
     LayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: RowSize.title),
                         animation: layoutMotion)

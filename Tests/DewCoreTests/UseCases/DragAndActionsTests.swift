@@ -136,18 +136,16 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(rows(own).suffix(2), ["create.side", "tab.\(side.id).side"], "over nothing: back in Side")
   }
 
-  /// Main's label, the lock drop area, the hairline and the New Page button are the list's first rows whatever is
-  /// dragged where: the empty workspace's own button never comes above every section when the page's slot leaves Main
-  /// empty, which would move every row under the pointer and flip the targets of the rows below. Main's
-  /// drop area stands for an empty Main.
+  /// Main's label (when both sections have pages), the in-place Pin target (replacing the hairline with zero shift)
+  /// and the New Page row stay at the top of the list whatever is dragged where: Main's drop area stands for an empty Main.
   func testTheHairlineAndTheNewPageRowStayDuringADrag() {
     let a = tab("a"); let side = tab("s"); side.displayInSideView = true
     let s = TabDragSession(draggingTab: a)
     let before = SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID)
-    XCTAssertEqual(Array(before.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
+    XCTAssertEqual(Array(before.prefix(3)), ["header.main", "lockDrop", "create.main"])
     s.updateVertical(over: side, fractionY: 0.2)
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID)
-    XCTAssertEqual(Array(rows.prefix(5)), ["header.main", "lockDrop", "actions", "create.main", "empty.main"],
+    XCTAssertEqual(Array(rows.prefix(4)), ["header.main", "lockDrop", "create.main", "empty.main"],
                    "the same rows, and Main's drop area stands for the empty Main")
     a.displayInSideView = true
     XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(2).map(\.debugID),
@@ -172,8 +170,8 @@ final class TabDragRulesTests: XCTestCase {
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s)
     let tabRows = rows.compactMap(\.tab).map(\.title)
     XCTAssertEqual(tabRows, ["b", "a", "c"], "children hidden; dragged row at the projected slot")
-    XCTAssertEqual(rows.prefix(4).map(\.debugID), ["header.main", "lockDrop", "actions", "create.main"],
-                   "the labels and the lock drop area come with the drag, above the hairline and the button")
+    XCTAssertEqual(rows.prefix(2).map(\.debugID), ["lockDrop", "create.main"],
+                   "without Side pages, no Main header is inserted and the in-place Pin target replaces the hairline")
     XCTAssertEqual(rows.suffix(2).map(\.debugID), ["header.side", "empty.side"], "the Side section's label and drop area appear")
     _ = c
   }
