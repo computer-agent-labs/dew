@@ -604,7 +604,7 @@ final class ExtensionsManager: NSView {
     /// and the rest active everywhere.
     private func defaults() -> (passwords: ExtensionInfo?, blocker: ExtensionInfo?, global: [ExtensionInfo]) {
       let model = system.model
-      let pmID = ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager)
+      let pmID = model.settings.defaultPasswordManager
       let blockerID = model.settings.defaultAdBlocker
       let active = model.globallyActive()
       return (active.first { $0.id == pmID }, active.first { $0.id == blockerID && $0.id != pmID },

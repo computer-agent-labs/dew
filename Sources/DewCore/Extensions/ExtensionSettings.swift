@@ -226,18 +226,6 @@ public enum ExtensionDefaults {
     KnownExtension(id: recommendedAdBlockerID, name: "uBlock Origin Lite", assetName: "ublock-origin", site: "ublockorigin.com"),
   ]
 
-  /// Raw values from before extension ids (`"onePassword"`…) → extension ids.
-  public static func normalizedPasswordManager(_ raw: String) -> String {
-    switch raw {
-    case "onePassword": return passwordManagers[0].id
-    case "dashlane": return passwordManagers[1].id
-    case "lastPass": return passwordManagers[2].id
-    case "keeper": return passwordManagers[3].id
-    case "bitwarden": return passwordManagers[4].id
-    default: return raw
-    }
-  }
-
   /// The built-in choice as earlier builds stored it, read as the current one.
   /// What earlier builds stored for the built-in one (`EarlierNames.builtInExtensionChoice`, by digest) reads as it now.
   public static func normalizedBuiltIn(_ raw: String) -> String {

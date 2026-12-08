@@ -53,7 +53,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   /// A choice's subtitle when its Mac app is installed here.
   static let onThisMac = "On this Mac"
 
-  var currentPasswordManager: String { ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager) }
+  var currentPasswordManager: String { model.settings.defaultPasswordManager }
   var currentAdBlocker: String { model.settings.defaultAdBlocker }
 
   func shownDefault(_ kind: ExtensionDefaultKind) -> String {

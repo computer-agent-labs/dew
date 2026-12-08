@@ -258,12 +258,12 @@ public final class ExtensionsModel {
       func neverInstalled(_ id: String, _ kind: ExtensionDefaultKind) -> Bool {
         id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off && !ids.contains(id) && pendingDefaults[kind] != id
       }
-      if neverInstalled(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager), .passwordManager) {
+      if neverInstalled(settings.defaultPasswordManager, .passwordManager) {
         settings.defaultPasswordManager = ExtensionDefaults.builtIn
       }
       if neverInstalled(settings.defaultAdBlocker, .adBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
     }
-    if gone.contains(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
+    if gone.contains(settings.defaultPasswordManager) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
     if gone.contains(settings.defaultAdBlocker) {
       // Dew's own (uBlock Origin Lite) removed: ads show, as after Dew's Uninstall (Dew's own would install it again).
       settings.defaultAdBlocker = settings.defaultAdBlocker == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
@@ -445,7 +445,7 @@ public final class ExtensionsModel {
   public func syncedDefault(_ kind: ExtensionDefaultKind) -> String? {
     let pick: String
     switch kind {
-    case .passwordManager: pick = ExtensionDefaults.normalizedPasswordManager(pendingDefaults[kind] ?? settings.defaultPasswordManager)
+    case .passwordManager: pick = pendingDefaults[kind] ?? settings.defaultPasswordManager
     case .adBlocker: pick = pendingDefaults[kind] ?? settings.defaultAdBlocker
     }
     if kind == .adBlocker, pick == ExtensionDefaults.recommendedAdBlockerID { return ExtensionDefaults.builtIn }
@@ -456,7 +456,6 @@ public final class ExtensionsModel {
   /// Another Mac's default: picked here as Settings picks it (`onSyncedDefault`). A value that isn't "dew", "off" or a
   /// Web Store id isn't taken.
   public func takeSyncedDefault(_ value: String, kind: ExtensionDefaultKind) {
-    let value = kind == .passwordManager ? ExtensionDefaults.normalizedPasswordManager(value) : value
     guard value != syncedDefault(kind) else { return }
     guard value == ExtensionDefaults.builtIn || value == ExtensionDefaults.off || ExtensionDefaults.isWebStoreID(value) else { return }
     if let onSyncedDefault { onSyncedDefault(value, kind) } else { pickDefault(value, kind: kind) }
@@ -543,7 +542,7 @@ public final class ExtensionsModel {
   /// (Dew Keychain fills meanwhile, as for a pick), and Dew's own ad blocker (uBlock Origin Lite) is Dew's own again, so
   /// it installs again; neither is sent to the other Macs as a change.
   private func keepDefaultsOfLostProfile(gone: Set<String>) {
-    let manager = ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)
+    let manager = settings.defaultPasswordManager
     if gone.contains(manager), pendingDefaults[.passwordManager] == nil {
       pendingDefaults[.passwordManager] = manager
       settings.defaultPasswordManager = ExtensionDefaults.builtIn
@@ -659,7 +658,7 @@ public final class ExtensionsModel {
   }
 
   public func isDefault(_ id: String) -> Bool {
-    ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id || settings.defaultAdBlocker == id
+    settings.defaultPasswordManager == id || settings.defaultAdBlocker == id
   }
 
   // MARK: Mutations
@@ -715,7 +714,7 @@ public final class ExtensionsModel {
   @discardableResult
   public func activateDefaultsEverywhere() -> [String] {
     var moved: [String] = []
-    for id in [ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager), settings.defaultAdBlocker]
+    for id in [settings.defaultPasswordManager, settings.defaultAdBlocker]
     where !moved.contains(id) && info(id) != nil && !settings.globalActiveIDs.contains(id) {
       let from = settings.workspaceActiveIDs.first { $0.value.contains(id) }.flatMap { UUID(uuidString: $0.key) }
       move(id, to: .global, from: from)
@@ -751,7 +750,7 @@ public final class ExtensionsModel {
     apply(.disabled, to: id)
     settings.knownIDs.removeAll { $0 == id }
     Analytics.capture(.extensionRemoved)
-    if ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
+    if settings.defaultPasswordManager == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
     // Dew's own blocker (uBlock Origin Lite) removed: ads show (Dew's own again would install it again); another
     // blocker: Dew's own takes over.
     if settings.defaultAdBlocker == id {

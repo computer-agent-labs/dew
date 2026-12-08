@@ -77,7 +77,7 @@ final class ExtensionsModelTests: XCTestCase {
 
   func testInstallsReachEveryWorkspaceProfileAndUninstallsLeaveThem() async throws {
     // Installed outside a scoped prompt (e.g. from a private page or another profile): active everywhere, so every
-    // separate-profile workspace's sync installs it — including one whose Separate Profiles was just turned on.
+    // separate-profile workspace's sync installs it — including one just given a profile of its own.
     let id = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/NewExt"))
     model.reloadInstalled()
     for workspace in [work, home, UUID()] {
@@ -614,7 +614,7 @@ final class ExtensionsModelTests: XCTestCase {
   func testDefaultPasswordManagerAndAdBlockerAreActiveEverywhere() async {
     // The default password manager scoped to one workspace (installed as the default through "Only add to
     // <workspace>") stays on in Chrome in every other workspace too.
-    model.setDefaultPasswordManager("onePassword")   // legacy raw value
+    model.setDefaultPasswordManager(onePassword)
     model.setDefaultAdBlocker(ubol)
     model.setPinned(onePassword, in: nil, pinned: true)
     model.move(onePassword, to: .workspace(home), from: home)
@@ -655,7 +655,6 @@ final class ExtensionsModelTests: XCTestCase {
     let earlier = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"defaultPasswordManager":"\#(old)","defaultAdBlocker":"\#(old)"}"#.utf8))
     XCTAssertEqual(earlier.defaultPasswordManager, ExtensionDefaults.builtIn)
     XCTAssertEqual(earlier.defaultAdBlocker, ExtensionDefaults.builtIn)
-    XCTAssertEqual(ExtensionDefaults.normalizedPasswordManager("bitwarden"), "nngceckbapebfimnlniiiahkandclblb")
   }
 
   /// Pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
