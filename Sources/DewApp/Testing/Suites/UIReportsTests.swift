@@ -255,6 +255,93 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar hidden again", timeout: 3) { !app.layout.guideHoldsSidebar && !app.layout.sidebarVisible }
     }
 
+    s.test("reports: a thread whose Dew team reply arrives after it opens grows its card to hold it; a click in the answer field takes the keyboard and keeps the thread",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "answer@example.com", name: "Answer")
+      // The reply read already: no "The Dew team has a question" toast over the window, and opening the thread changes
+      // nothing in the list.
+      let notice = backend.reports.onNotice
+      backend.reports.onNotice = nil
+      ctx.onCleanup {
+        backend.reports.onNotice = notice
+        env.modals.dismiss()
+        _ = try? await E2EDew.mock(ctx, "POST", "/__mock/hold-report-thread", body: ["ms": 0])
+      }
+
+      let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
+                                                                    app: ReportDetails.current().app, mac: ReportDetails.current().mac))
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: ["code": sent.code, "status": "needs_info"])
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
+        "code": sent.code,
+        "text": "Thanks for this. Which site was open when it went blank, and did it come back after a reload? A screenshot of the blank page helps too. "
+          + "Does it happen with every page, or only with pages that were open for a while before the Mac went to sleep? "
+          + "And does it still happen after you quit Dew and open it again?",
+      ])
+      await backend.reports.refresh()
+      _ = try await backend.reports.thread(sent.code)
+      ctx.expectEqual(backend.reports.unread, 0, "the reply read")
+      // The server's round trip: the thread opens with the list's copy of the report and lays out, and its replies
+      // arrive after. A long reply then needs a taller card: the one the thread opened in left the answer box, with its
+      // paperclip and Send, under its edge, where a click reached the backdrop and closed the card.
+      try await E2EDew.mock(ctx, "POST", "/__mock/hold-report-thread", body: ["ms": 800])
+
+      // As the person goes: Your reports, then the report's row.
+      env.modals.present(.reports(code: nil))
+      try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(sent.code)", in: w) != nil }
+      await ctx.sleep(0.4)
+      let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.\(sent.code)", in: w), "the row")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      @MainActor func labels(in view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { labels(in: $0) }
+      }
+      @MainActor func answerField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == "report.thread.reply" { return field }
+        return view.subviews.lazy.compactMap { answerField(in: $0) }.first
+      }
+      try await ctx.waitUntil("the thread, before its replies", timeout: 5) { answerField(in: w.contentView!) != nil }
+      ctx.expect(!labels(in: w.contentView!).contains { $0.hasPrefix("Thanks for this.") }, "the thread opened before its replies arrived")
+      try await ctx.waitUntil("the Dew team's reply in the thread", timeout: 5) {
+        labels(in: w.contentView!).contains { $0.hasPrefix("Thanks for this.") }
+      }
+      let field = try ctx.unwrap(answerField(in: w.contentView!), "the answer field")
+      // Where a click in the field goes, read again as the card lays out (the field moves down as it grows).
+      @MainActor func fieldPoint() -> NSPoint {
+        let at = field.convert(field.bounds, to: nil)
+        return NSPoint(x: at.minX + 20, y: at.midY)
+      }
+      @MainActor func hitsField() -> Bool {
+        w.contentView?.hitTest(fieldPoint()).map { $0 === field || $0.isDescendant(of: field) } ?? false
+      }
+      // The card holds the field: the window's hit test reaches it there, not the backdrop behind the card. Polled, not
+      // waited on: without it the expectations below say what's wrong and the click still shows what it does.
+      _ = await ctx.poll(timeout: 3) { hitsField() }
+      ctx.capture(w, "reports-thread-answer-field")
+      let at = field.convert(field.bounds, to: nil)
+      let point = fieldPoint()
+      let hit = w.contentView?.hitTest(point)
+      ctx.expect(hit.map { $0 === field || $0.isDescendant(of: field) } ?? false, "the answer field is where a click lands",
+                 "hit \(hit.map { String(describing: type(of: $0)) } ?? "nil") at \(point), field \(at)")
+      // ‹ Your reports above the title, the card's ✕ on its line, and Send at the answer box's end are on the card too.
+      for (id, name) in [("report.thread.back", "‹ Your reports"), ("report.thread.close", "the card's ✕"), ("report.thread.send", "Send")] {
+        let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), name)
+        let hit = w.contentView?.hitTest(NSPoint(x: frame.midX, y: frame.midY))
+        ctx.expect(!(hit is ModalLayer.Backdrop), "\(name) is on the card, not the backdrop", "hit \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+      }
+
+      await E2EInput.click(at: point, in: w)
+      await ctx.sleep(0.5)
+      var open = false
+      if case .reports? = env.modals.modal { open = field.window === w }
+      ctx.expect(open, "the thread stays open after a click in the answer field", "modal: \(String(describing: env.modals.modal))")
+      ctx.expect(field.currentEditor() != nil, "the answer field takes the keyboard")
+      ctx.capture(w, "reports-thread-answer-field-clicked")
+    }
+
     s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed what you reported",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

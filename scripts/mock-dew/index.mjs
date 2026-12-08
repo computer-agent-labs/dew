@@ -164,5 +164,5 @@ export function createDewMock(helpers) {
 
 function newState() {
   return {users: new Map(), magicLinks: new Map(),
-          counters: {}, google: newGoogleState(), reports: [], reportUploads: new Map(), reportFiles: new Map(), holdMeMs: 0};
+          counters: {}, google: newGoogleState(), reports: [], reportUploads: new Map(), reportFiles: new Map(), holdMeMs: 0, holdReportThreadMs: 0};
 }

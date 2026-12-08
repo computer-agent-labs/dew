@@ -8,6 +8,8 @@
 //   POST /__mock/report-reply {code, text, internal?, show?, unchecked?}        the Dew team's message, with Show me buttons
 //                                                                                checked as the server does (`unchecked`: sent as
 //                                                                                a newer server would, an id this app may not know)
+//   POST /__mock/hold-report-thread {ms}                                        GET /v1/tickets/<code> (a report's thread) answers `ms`
+//                                                                                later, as the real server's round trip (0: at once)
 //   GET  /__mock/reports                                                        every report, its files included
 //                                                                                (`attachments`; `crash` is the crash report's;
 //                                                                                a picture's or recording's `sha256`, `contentType`
@@ -171,6 +173,11 @@ export function createReportsRoutes(ctx) {
       return sendJSON(res, 200, view(t));
     }
 
+    if (path === '/__mock/hold-report-thread' && m === 'POST') {
+      state.holdReportThreadMs = Number((r.json() || {}).ms) || 0;
+      return sendJSON(res, 200, {ms: state.holdReportThreadMs});
+    }
+
     if (path.startsWith('/__mock/upload/') && m === 'POST') {
       const u = state.reportUploads.get(path.slice('/__mock/upload/'.length));
       if (!u || u.expiresAt <= Date.now()) return sendError(res, 404, 'not_found', 'mock: no such upload URL');
@@ -257,7 +264,10 @@ export function createReportsRoutes(ctx) {
     const t = match && (/^\d+$/.test(match[1]) ? state.reports.find((x) => codeNumber(x.code) === Number(match[1])) : byCode(match[1]));
     if (!t || t.email !== user.email) return sendError(res, 404, 'not_found', 'No such report.');
     const rest = match[2] || '';
-    if (m === 'GET' && !rest) return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});
+    if (m === 'GET' && !rest) {
+      if (state.holdReportThreadMs > 0) await new Promise((resolve) => setTimeout(resolve, state.holdReportThreadMs));
+      return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});
+    }
     if (m === 'POST' && rest === '/messages') {
       const b = r.json() || {};
       const text = String(b.text || '').trim();
