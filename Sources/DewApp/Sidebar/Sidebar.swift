@@ -1355,6 +1355,11 @@ final class Sidebar: NSView {
       LayerMotion.set(card, frame: place.offsetBy(dx: -o.x, dy: -o.y), animation: layoutMotion)
       bottom = place.minY - 8
     }
+    // With the workspace column and no card or bottom row beneath the list, keep the pinned New Page row's pill
+    // (`RowSize.pillInset` above `list.maxY`) level with the workspace column's last tile (`slotBottom(c) - cardBottomInset`).
+    if nowPlaying == nil, updateCard == nil, !shown.rowOn, !showsBottomRow {
+      bottom = slotBottom(c) - Self.cardBottomInset + RowSize.pillInset
+    }
     LayerMotion.set(list, frame: CGRect(x: left - bleed - o.x, y: y - o.y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),
                         animation: layoutMotion)
     registerList()

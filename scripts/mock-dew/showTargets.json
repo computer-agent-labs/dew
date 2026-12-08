@@ -110,6 +110,12 @@
       "place" : "Settings › Appearance › Look"
     },
     {
+      "description" : "Sidebar spacing, in Settings › Appearance.",
+      "id" : "settings.sidebar-spacing",
+      "name" : "Sidebar spacing",
+      "place" : "Settings › Appearance › Look"
+    },
+    {
       "description" : "Text size, in Settings › Appearance.",
       "id" : "settings.text-size",
       "name" : "Text size",
