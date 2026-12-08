@@ -1222,47 +1222,35 @@ extension UISuites {
         }
       }
 
-      // Its hover still fades: reload comes into the pill on the pill's hover animation, with frames between. Slowed down
-      // (`Motion.factor` 4: the fade's 10–90 % takes about 40–300 ms instead of 8–56), read from the window server
-      // without saving each frame. A hover the run's pointer didn't deliver (reload never came) is tried again.
-      let factor = Motion.factor
-      Motion.factor = 4
-      ctx.onCleanup { Motion.factor = factor }
+      // Reload stays steady at rest beside Back/Forward, and hovering the title lights the title's hover plate without
+      // moving Reload.
       let away = try ctx.unwrap(page.superview.map { $0.convert(NSPoint(x: page.frame.midX, y: page.frame.midY), to: nil) }, "the page")
-      var fade: (before: Double, after: Double, fractions: [Double])?
-      for attempt in 1...3 where fade == nil {
+      let pill = try ctx.unwrap(E2EViewFrames.tagged("topbar.titleBar", in: w)?.view.superview as? TitlePill, "main title pill")
+      var hoveredCheck: (titleBefore: Double, titleAfter: Double, reloadBefore: CGRect, reloadAfter: CGRect)?
+      for attempt in 1...3 where hoveredCheck == nil {
         await E2EInput.hover(to: away, in: w)
-        await ctx.sleep(1)
+        await ctx.sleep(0.5)
         let title = try ctx.unwrap(UIAnchors.frame("topbar.title.\(tabID.uuidString)", in: w), "the title")
-        // The window as it is, then every 30 ms from the hover on, read once reload is in at its own place: buttons can
-        // sit between it and Copy link (pinned extensions, a page's situational ones, the person's own).
+        let reloadBefore = try ctx.unwrap(E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w), "steady reload at rest")
         let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before"), "a capture")
         await E2EInput.hover(to: NSPoint(x: title.midX, y: title.midY), in: w)
-        var frames: [CGImage] = []
-        for _ in 0..<12 {
-          await ctx.sleep(0.03)
-          if let image = E2ECapture.windowImage(w) { frames.append(image) }
-        }
-        await ctx.sleep(1.2)
-        guard let reload = E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) else {
-          ctx.log("hover \(attempt): reload didn't come (the pointer's hover didn't reach the pill)")
+        await ctx.sleep(0.5)
+        guard pill.isTitleHovered else {
+          ctx.log("hover \(attempt): title hover did not settle")
           continue
         }
+        let reloadAfter = try ctx.unwrap(E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w), "steady reload while hovered")
         let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after"), "a capture")
-        let (from, to) = (WindowLayoutScan.luma(before, reload, in: w), WindowLayoutScan.luma(after, reload, in: w))
-        fade = (from, to, frames.map { abs(to - from) < 0.01 ? 0 : (WindowLayoutScan.luma($0, reload, in: w) - from) / (to - from) })
+        hoveredCheck = (WindowLayoutScan.luma(before, title, in: w), WindowLayoutScan.luma(after, title, in: w), reloadBefore, reloadAfter)
       }
-      let hover = try ctx.unwrap(fade, "reload in the pill once the title is hovered")
-      ctx.log(String(format: "hover: reload's place luma %.2f → %.2f, every 30 ms: ", hover.before, hover.after)
-              + hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
-      ctx.expect(abs(hover.after - hover.before) > 1, "hovered, reload shows in the pill", String(format: "%.2f → %.2f", hover.before, hover.after))
-      // The fade's frames are read only with Dew in front. In background runs the window's captures update only now and
-      // then: the AppKit app's fade passed and failed there run to run on the same code (0.03 ×9 → 0.94 in some runs,
-      // 0.50 0.62 0.72 ×5 → 0.95 in others), and faded with frames between in front.
-      if !E2EBackground.enabled {
-        ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
-                   hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
-      }
+      let hover = try ctx.unwrap(hoveredCheck, "title hover plate settled with steady reload")
+      ctx.log(String(format: "hover: title luma %.2f → %.2f, reload before %@ after %@",
+                     hover.titleBefore, hover.titleAfter, NSStringFromRect(hover.reloadBefore), NSStringFromRect(hover.reloadAfter)))
+      ctx.expect(abs(hover.reloadAfter.minX - hover.reloadBefore.minX) <= 0.5 && abs(hover.reloadAfter.width - hover.reloadBefore.width) <= 0.5,
+                 "reload stays steady at rest and on title hover",
+                 "\(NSStringFromRect(hover.reloadBefore)) → \(NSStringFromRect(hover.reloadAfter))")
+      ctx.expect(abs(hover.titleAfter - hover.titleBefore) > 0.5, "hovering the title lights its hover plate",
+                 String(format: "%.2f → %.2f", hover.titleBefore, hover.titleAfter))
     }
 
     // At no width may what folds flip back and forth (a risk over an 8 pt band, with a download's group).

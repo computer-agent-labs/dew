@@ -495,14 +495,6 @@ final class ButtonCluster: NSView {
   var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
   /// Narrower than `TopBar.wholeRowWidth`, the sidebar's row hides what has no room, with no "…".
   var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
-  /// The top bar's buttons as one group, evenly 35 pt apart, with no 8 pt between the top bar's groups (the strip's row,
-  /// where they sit beside the sidebar's buttons and ☰ in one even run).
-  var oneGroup = false { didSet { if oneGroup != oldValue { needsLayout = true } } }
-
-  /// The top bar's groups (`BarButtons.groups`), or all of them as one (`oneGroup`).
-  private func barGroups(_ items: [ButtonLayout.Item]) -> [[ButtonLayout.Item]] {
-    oneGroup ? (items.isEmpty ? [] : [items]) : BarButtons.groups(items)
-  }
 
   /// Items of its place it doesn't show here (the strip's row leaves out Lazy Search: its + opens a new page in it);
   /// all of them while customizing, so a drop lands where the layout says. Empty by default.
@@ -804,19 +796,14 @@ final class ButtonCluster: NSView {
   }
 
   /// The variant's width with each button `width(item)` wide: uniform plate gaps (`TopBar.topBarButtonGap` on the top
-  /// bar, or packed into one group in the strip with downloads' 1 pt hairline) or `Metrics.topBarPlateGap` in the
-  /// sidebar's row, plus the "…" after them. `more`: whether the "…" counts (nil: as it shows, `hasMore`).
+  /// bar and Top/Bottom strips, or `Metrics.topBarPlateGap` in the sidebar's row), plus the "…" after them.
+  /// `more`: whether the "…" counts (nil: as it shows, `hasMore`).
   private func width(_ fold: ButtonFold, _ width: (ButtonLayout.Item) -> CGFloat, overflowWidth: CGFloat, more: Bool? = nil) -> CGFloat {
     let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : Metrics.topBarPlateGap
     var parts: [CGFloat] = []
     if place == .topBar {
-      for group in barGroups(fold.shown) {
-        var w: CGFloat = 0
-        for (i, item) in group.enumerated() {
-          w += width(item)
-          if item == .builtIn(.downloads), i < group.count - 1 { w += 1 }
-        }
-        parts.append(w)
+      for group in BarButtons.groups(fold.shown) {
+        parts.append(group.reduce(0) { $0 + width($1) })
       }
     } else {
       parts = fold.shown.map(width)
@@ -845,18 +832,15 @@ final class ButtonCluster: NSView {
     return sizes
   }
 
-  /// `fold`'s widths in `proposal`, shared out by `stack`: uniform plate gaps between top-bar buttons (or packed in one
-  /// group in the strip with downloads' 1 pt hairline) and before the "…". Each shown item's width, the "…"'s, and the whole.
+  /// `fold`'s widths in `proposal`, shared out by `stack`: uniform plate gaps between top-bar buttons and before the
+  /// "…". Each shown item's width, the "…"'s, and the whole.
   private func widths(_ fold: ButtonFold, proposal: CGFloat, more: Bool? = nil) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
     let gap: CGFloat = place == .topBar ? TopBar.topBarButtonGap : Metrics.topBarPlateGap
-    let groups: [[ButtonLayout.Item]] = place == .topBar ? barGroups(fold.shown) : fold.shown.map { [$0] }
+    let groups: [[ButtonLayout.Item]] = place == .topBar ? BarButtons.groups(fold.shown) : fold.shown.map { [$0] }
     let groupParts: [[(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)]] = groups.map { group in
-      var parts: [(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)] = []
-      for (i, item) in group.enumerated() {
-        parts.append((item, idealWidth(item, compact: fold.compactDewAgent), fullWidth(item, compact: fold.compactDewAgent)))
-        if item == .builtIn(.downloads), i < group.count - 1 { parts.append((nil, 1, 1)) }
+      group.map { item in
+        (item, idealWidth(item, compact: fold.compactDewAgent), fullWidth(item, compact: fold.compactDewAgent))
       }
-      return parts
     }
     var outer: [(least: CGFloat, most: CGFloat)] = groupParts.map {
       (least: $0.reduce(0) { $0 + $1.least }, most: $0.reduce(0) { $0 + $1.most })
@@ -1020,26 +1004,18 @@ final class ButtonCluster: NSView {
       x += size.width
     }
     if self.place == .topBar {
-      let groups = barGroups(fold.shown)
+      let groups = BarButtons.groups(fold.shown)
       let scale = window?.backingScaleFactor ?? 2
       for (g, group) in groups.enumerated() {
         if g > 0 { x += gap }
-        for (i, item) in group.enumerated() {
+        for item in group {
           lay(item)
-          if item == .builtIn(.downloads) {
-            if i < group.count - 1 {
-              // Packed strip (`oneGroup`): 1 pt hairline between adjacent buttons, as before.
-              downloadsDivider.isHidden = false
-              downloadsDivider.frame = CGRect(x: x, y: 5, width: 1, height: height - 10)
-              downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
-              x += 1
-            } else if g < groups.count - 1 {
-              // Top bar: 1 pt hairline centred in the button gap without changing button pitch.
-              downloadsDivider.isHidden = false
-              let dividerX = Pixel.round(x + (gap - 1) / 2, scale: scale)
-              downloadsDivider.frame = CGRect(x: dividerX, y: 5, width: 1, height: height - 10)
-              downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
-            }
+          if item == .builtIn(.downloads), g < groups.count - 1 {
+            // 1 pt hairline centred in the button gap without changing button pitch.
+            downloadsDivider.isHidden = false
+            let dividerX = Pixel.round(x + (gap - 1) / 2, scale: scale)
+            downloadsDivider.frame = CGRect(x: dividerX, y: 5, width: 1, height: height - 10)
+            downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
           }
         }
       }

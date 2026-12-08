@@ -495,8 +495,6 @@ final class StripRow: NSView {
                                                                   .splitScreen: splitScreen])
     barButtons.editable = false
     barButtons.isHidden = true
-    // One even run with Ask Dew and ☰ (the top bar's group spacing made focus mode stand off).
-    barButtons.oneGroup = true
     for button in [focusMode, splitScreen, downloads, newPage, allPages] { button.usesPlateStyle = true }
     super.init(frame: .zero)
     wantsLayer = true

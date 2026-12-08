@@ -110,6 +110,8 @@ final class ExtensionIcon: NSView {
     var amount: CGFloat
     var pixels: CGSize
   }
+  /// Optional continuous corner radius applied to picture icons (opt-in for top-bar buttons and dropdown tiles).
+  var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// `ExtensionIconImage`: greyed while it needs the person's OK, the puzzle piece at 85 %; off: `ExtensionPopupIcon` (the
   /// piece at the full size, never greyed).
   var showsApproval = true
@@ -172,9 +174,9 @@ final class ExtensionIcon: NSView {
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
-      icon.cornerRadius = 3
+      icon.cornerRadius = cornerRadius
       icon.cornerCurve = .continuous
-      icon.masksToBounds = true
+      icon.masksToBounds = cornerRadius > 0
       // Centred on whole pixels of the WINDOW: rounded in this view's own space, an icon in a
       // view on a half point (the manager's tiles) sat half a pixel right, both its sides blended (read as ~2 px bigger
       // and softer), and a pixel low.

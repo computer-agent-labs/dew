@@ -110,12 +110,11 @@ final class TitlePill: NSView {
   var maxProjectFold: ProjectFold = .whole { didSet { if maxProjectFold != oldValue { needsLayout = true } } }
   /// Whether this pill currently has a local project chip.
   var hasProject: Bool { shown.project != nil }
-  /// Extreme-narrow split flags read by `TopBar` (main-band `< 76 pt` for overflow, `< 44 pt` for puzzle).
-  private(set) var needsSideBandOverflow = false
-  private(set) var needsSideBandPuzzle = false
   /// In split screen, `TopBar` may host main overflow / puzzle on the side band when main card width cannot fit them.
   var externalHostsOverflow = false { didSet { if externalHostsOverflow != oldValue { needsLayout = true } } }
   var externalHostsPuzzle = false { didSet { if externalHostsPuzzle != oldValue { needsLayout = true } } }
+  /// Called when the overflow popover opens or closes so an externally hosted overflow button tracks `isOpen`.
+  var onOverflowOpenChange: ((Bool) -> Void)?
   private var extraOverflowRows: [ButtonOverflowList.ExtraRow] = []
   private var trailingGapRange: ClosedRange<CGFloat>?
   private let hoverFill = StillShapeLayer()
@@ -600,8 +599,10 @@ final class TitlePill: NSView {
     overflowList = list
     overflowPopover = list.present(from: anchor) { [weak self] in
       self?.overflowList = nil
+      self?.onOverflowOpenChange?(false)
       self?.needsLayout = true
     }
+    onOverflowOpenChange?(true)
     needsLayout = true
   }
 
@@ -1368,16 +1369,17 @@ final class TitlePill: NSView {
         maxInlinePins -= 1
       }
 
-      // Step 4: extreme-narrow progressive fold (Forward -> Reload/Stop -> title to 32 -> Back -> hide address -> situational).
+      // Step 4: extreme-narrow progressive fold (Forward -> Reload/Stop -> hide address -> Back -> situational).
+      // Hiding the address before Back keeps Back directly clickable on narrow Side/Main bands.
+      let tabKey = s.tabID?.uuidString ?? ""
       if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                    trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
                    minTitle: navFoldFloor).fits {
         if showForward {
           showForward = false
           forceOverflow = true
-          let tabRef = tab
-          foldedNavExtras.append(.init(id: "forward", icon: .symbol("chevron.right"), title: "Go Forward", disabled: !s.canForward) { [weak app, weak tabRef] in
-            if let app, let tabRef { app.runtime.goForward(tabRef) }
+          foldedNavExtras.append(.init(id: "\(tabKey):forward", icon: .symbol("chevron.right"), title: "Go Forward", disabled: !s.canForward) { [weak self] in
+            self?.forward.action?()
           })
         }
         if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
@@ -1387,47 +1389,34 @@ final class TitlePill: NSView {
           suppressTrailingReload = true
           forceOverflow = true
           let loading = shownLoading
-          let tabRef = tab
-          foldedNavExtras.append(.init(id: "reload", icon: .symbol(loading ? "xmark" : "arrow.clockwise"),
-                                       title: loading ? "Stop Loading" : "Reload Page", disabled: false) { [weak app, weak tabRef] in
-            if let app, let tabRef { loading ? app.runtime.stop(tabRef) : app.runtime.reload(tabRef) }
+          foldedNavExtras.append(.init(id: "\(tabKey):reload", icon: .symbol(loading ? "xmark" : "arrow.clockwise"),
+                                       title: loading ? "Stop Loading" : "Reload Page", disabled: false) { [weak self] in
+            self?.reload.action?()
           })
         }
-        // Now allow title down to 32 pt before folding Back.
+        // Allow title down to 32 pt, then hide address so Back remains clickable before folding Back into overflow.
         if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                      trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
                      minTitle: 32).fits {
-          if showBack {
-            showBack = false
-            forceOverflow = true
-            let tabRef = tab
-            foldedNavExtras.insert(.init(id: "back", icon: .symbol("chevron.left"), title: "Go Back", disabled: !s.canBack) { [weak app, weak tabRef] in
-              if let app, let tabRef { app.runtime.goBack(tabRef) }
-            }, at: 0)
-          }
+          hideAddress = true
           if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                       trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
-                       minTitle: 32).fits {
-            hideAddress = true
-          }
-          if hideAddress, !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                                    trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
-                                    minTitle: 0).fits {
-            suppressSituational = true
+                       trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
+                       minTitle: 0).fits {
+            if showBack {
+              showBack = false
+              forceOverflow = true
+              foldedNavExtras.insert(.init(id: "\(tabKey):back", icon: .symbol("chevron.left"), title: "Go Back", disabled: !s.canBack) { [weak self] in
+                self?.back.action?()
+              }, at: 0)
+            }
+            if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                         trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
+                         minTitle: 0).fits {
+              suppressSituational = true
+            }
           }
         }
       }
-
-      // Compute side-band reservation hints for split extreme-narrow widths (`62 pt` / `42 pt` cards).
-      let puzzleFits = bounds.width + 0.5 >= plate
-      let overflowAndPuzzleFit = bounds.width + 0.5 >= (hasExt ? 2 * plate + gap : plate)
-      needsSideBandPuzzle = s.extensionPlaces > 0 && !puzzleFits
-      needsSideBandOverflow = (forceOverflow || !s.foldable.isEmpty || s.project != nil) && !overflowAndPuzzleFit
-      if needsSideBandPuzzle { suppressExtensions = true }
-      if needsSideBandOverflow { suppressOverflow = true }
-    } else {
-      needsSideBandPuzzle = false
-      needsSideBandOverflow = false
     }
     extraOverflowRows = foldedNavExtras
 

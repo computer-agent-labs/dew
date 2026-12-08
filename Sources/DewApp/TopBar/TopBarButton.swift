@@ -44,6 +44,12 @@ final class TopBarButton: NSView {
   /// Full Keyboard Access stop (e.g. the extensions puzzle button).
   var keyboardFocusable = false
   override var acceptsFirstResponder: Bool { keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder && AccessibilityFixes.isDrawn(self) }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() {
+    let r = usesPlateStyle ? Metrics.topBarButtonCornerRadius : Self.legacyCornerRadius
+    NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+  }
   override func keyDown(with event: NSEvent) {
     guard keyboardFocusable, isEnabled, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
           event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 else {

@@ -30,11 +30,13 @@ final class ExtensionPillCluster: NSView {
     }
   }
   /// Maximum inline pinned icons allowed by current toolbar width (`0...3`), folding newest-first into the puzzle.
-  var maxInlinePins: Int = ExtensionPillLayout.maxPlaces {
-    didSet {
-      let clamped = max(0, min(maxInlinePins, ExtensionPillLayout.maxPlaces))
-      if clamped != maxInlinePins { maxInlinePins = clamped; return }
-      guard clamped != oldValue else { return }
+  private var _maxInlinePins: Int = ExtensionPillLayout.maxPlaces
+  var maxInlinePins: Int {
+    get { _maxInlinePins }
+    set {
+      let clamped = max(0, min(newValue, ExtensionPillLayout.maxPlaces))
+      guard clamped != _maxInlinePins else { return }
+      _maxInlinePins = clamped
       sync()
     }
   }
@@ -141,7 +143,6 @@ final class ExtensionPillCluster: NSView {
       }()
       view.ink = ink
       view.inlineIDs = Set(layout.inline)
-      view.heldIDs = layout.hidden
       shown.append(view)
     } else if let old = puzzle {
       puzzle = nil
@@ -260,6 +261,7 @@ final class ExtensionIconButton: NSView {
     self.workspaceID = workspaceID
     self.interactive = interactive
     icon = ExtensionIcon(system: system, id: "", size: 16)
+    icon.cornerRadius = 3
     super.init(frame: .zero)
     wantsLayer = true
     hover.cornerRadius = Metrics.topBarButtonCornerRadius
@@ -694,15 +696,6 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
       takeState()
     }
   }
-  /// Pinned ids folded past the inline slots, in pin order.
-  var heldIDs: [String] = [] {
-    didSet {
-      guard heldIDs != oldValue else { return }
-      list?.syncPins()
-      observation?.resync()
-      takeState()
-    }
-  }
   var ink: ToolbarInk? {
     didSet {
       guard ink != oldValue else { return }
@@ -969,11 +962,6 @@ final class ExtensionPillOverflowList: NSView {
     needsLayout = true
   }
 
-  /// Called when pin state changes externally; tiles observe pin state themselves without reordering while open.
-  func syncPins() {
-    needsLayout = true
-  }
-
   /// The first tile, when it takes the keyboard (Full Keyboard Access on).
   var firstKeyView: NSView? { ordered.first.flatMap { $0.acceptsFirstResponder ? $0 : nil } }
 
@@ -1009,7 +997,7 @@ final class ExtensionPillOverflowList: NSView {
     var views: [NSView] = infos.map { info in
       keep.insert(info.id)
       let tile = tiles[info.id] ?? {
-        let tile = ExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID)
+        let tile = ExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID, iconCornerRadius: 3)
         tile.onOpen = { [weak self] in self?.close() }
         grid.addSubview(tile)
         tiles[info.id] = tile
@@ -1598,11 +1586,12 @@ final class ExtensionSettingsTile: NSView {
     var colors = PaletteColors()
   }
 
-  init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
+  init(app: AppState, system: ExtensionsSystem, workspaceID: UUID, iconCornerRadius: CGFloat = 0) {
     self.app = app
     self.system = system
     self.workspaceID = workspaceID
     icon = ExtensionIcon(system: system, id: "", size: 18)
+    icon.cornerRadius = iconCornerRadius
     super.init(frame: .zero)
     wantsLayer = true
     plate.cornerRadius = 8

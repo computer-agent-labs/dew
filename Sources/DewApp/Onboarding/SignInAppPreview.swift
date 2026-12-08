@@ -833,8 +833,9 @@ final class PreviewWindow: NSView {
       x = well.maxX + 12
     }
 
-    // From the end: ☰, the title row's focus mode and side page, then Ask Dew's key, each button 35 wide.
-    let button = Metrics.topBarButtonMaxWidth
+    // From the end: ☰, the title row's focus mode and side page, then Ask Dew's key, each button 35 wide (frozen intro
+    // picture, design rule P4).
+    let button: CGFloat = 35
     func glyph(_ key: String, _ symbol: String, at buttonX: CGFloat) {
       d.ink(key, d.symbol(symbol, size: 16, color: t.icon), in: g, center: CGPoint(x: buttonX + button / 2, y: height / 2))
     }

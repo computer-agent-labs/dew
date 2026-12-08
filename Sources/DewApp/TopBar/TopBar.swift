@@ -522,6 +522,8 @@ final class TopBar: NSView {
     /// Ask Dew is in the sidebar's row (its default place), not the top bar's buttons.
     var dewAgentInSidebar = true
     var hasWorkspace = false
+    var workspaceID: UUID?
+    var hasInstalledExtensions = false
     var splitShowsSide = false
     var mainPaneTab = PageRef(nil)
     var focusedTab = PageRef(nil)
@@ -608,6 +610,8 @@ final class TopBar: NSView {
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
     s.hasWorkspace = app.currentWorkspace != nil
+    s.workspaceID = app.currentWorkspace?.id
+    s.hasInstalledExtensions = TitlePill.hasExtensionPuzzle(app)
     s.splitShowsSide = app.splitScreenShowsSideTab
     s.mainPaneTab = PageRef(app.mainPaneTab)
     s.focusedTab = PageRef(app.focusedTab)
@@ -918,9 +922,11 @@ final class TopBar: NSView {
 
   /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
   nonisolated static let sidePillReserve: CGFloat = 120
-  /// Minimum clickable width reserved for the Side title (at least Back) while a revealed floating right sidebar leaves
-  /// part of the Side card uncovered (2026-12-07).
-  static let floatingSidePillReserve: CGFloat = TitlePill.navigationWidth
+  /// Minimum clickable width reserved for the Side title (Back + overflow) while a revealed floating right sidebar
+  /// leaves part of the Side card uncovered (2026-12-07).
+  static let floatingSidePillReserve: CGFloat = TitlePill.navigationWidth + Metrics.topBarPlateGap + Metrics.topBarButtonMaxWidth
+  /// Minimum readable width reserved for an extension side panel's title beside a revealed floating right sidebar.
+  static let floatingSideTitleReserve: CGFloat = TitlePill.navigationWidth
 
   /// The row's top in the bar: under the card's top (the margin, or a strip's 4 pt gap), centred in the rest of the
   /// bar's height, the column's row then lifted (`Metrics.topBarRowLift`): 3 pt under the window's margin and 5 pt above
@@ -1196,7 +1202,7 @@ final class TopBar: NSView {
     let cardLeft = geometry.mainCard.minX - geometry.topBar.minX
     let plate = Metrics.topBarButtonMaxWidth
     let plateGap = Metrics.topBarPlateGap
-    let hasInstalledExt = TitlePill.hasExtensionPuzzle(app)
+    let hasInstalledExt = s.hasInstalledExtensions
     let splitSideTab = split ? sidePill?.tab : nil
     let splitMainStart = lightsOnly
       ? max(showsLeft ? leftWidth : 0, cardLeft + Self.stripRowLeading)
@@ -1206,34 +1212,45 @@ final class TopBar: NSView {
     let splitSideStart = sideMinX + Self.cardInset
     let splitSideBandWidth = max(0, end - mainMaxX)
     let moveMainOverflowToSide = showsMain && split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
-    let splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && (splitSideTab == nil || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
-    let emptyWorkspacePuzzle = showsMain && !split && mainPill.tab == nil && hasInstalledExt && app.currentWorkspace != nil
-    let sideReservedSlots = (splitSideStandalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
-    let sideReservedWidth: CGFloat = sideReservedSlots > 0
-      ? CGFloat(sideReservedSlots) * plate + CGFloat(sideReservedSlots - 1) * plateGap + Self.groupGap : 0
-
-    let room: CGFloat
-    if split && !floatingCoversSide {
-      if floatingOnSide {
-        // Uncovered band of the Side card to the left of the floating panel: reserve the trailing group gap only when
-        // the Side row displays a page or extension title, plus Back's width for a Side page, plus any reserved side slots.
-        let sideShowsTitle = s.splitShowsSide || extensionTitle != nil
-        let titleReserve: CGFloat = (sideShowsTitle ? Self.groupGap : 0) + (s.splitShowsSide ? Self.floatingSidePillReserve : 0)
-        room = max(0, end - sideMinX - Self.cardInset - sideReservedWidth - titleReserve)
-      } else {
-        room = splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - sideReservedWidth - (s.splitShowsSide ? Self.sidePillReserve : 0)
+    var splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && (splitSideTab == nil || floatingCoversSide || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
+    let emptyWorkspacePuzzle = showsMain && !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
+    func reservedWidth(standalonePuzzle: Bool) -> CGFloat {
+      let slots = (standalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
+      return slots > 0 ? CGFloat(slots) * plate + CGFloat(slots - 1) * plateGap + Self.groupGap : 0
+    }
+    func clusterRoom(reserved: CGFloat) -> CGFloat {
+      if split && !floatingCoversSide {
+        if floatingOnSide {
+          // Uncovered band of the Side card to the left of the floating panel: reserve space only when the Side row
+          // displays a page pill (Back + overflow, plus puzzle if hosted inside the pill) or an extension title.
+          let sideShowsTitle = s.splitShowsSide || extensionTitle != nil
+          let sidePillMin: CGFloat = s.splitShowsSide
+            ? Self.floatingSidePillReserve + (hasInstalledExt && !splitSideStandalonePuzzle ? plate + Self.groupGap : 0)
+            : (extensionTitle != nil ? Self.floatingSideTitleReserve : 0)
+          let titleReserve: CGFloat = (sideShowsTitle ? Self.groupGap : 0) + sidePillMin
+          return max(0, end - sideMinX - Self.cardInset - reserved - titleReserve)
+        }
+        return splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - reserved - (s.splitShowsSide ? Self.sidePillReserve : 0)
       }
-    } else {
       let start = showsLeft ? leftWidth : 0
       let emptyPuzzleW: CGFloat = emptyWorkspacePuzzle ? (plate + Self.groupGap) : 0
-      let minimum = mainPill.tab == nil ? emptyPuzzleW : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum
-      room = end - start - minimum
+      let minimum = mainPill.tab == nil ? emptyPuzzleW : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum + (split ? reserved : 0)
+      return end - start - minimum
     }
     // A docked strip on screen has them (`stripHoldsTopBarButtons`): the page's title pill takes the slim row.
     let inStrip = stripHoldsButtons
     rightCluster.editable = !inStrip
     rightCluster.layoutMotion = layoutMotion
-    let clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, room))
+    var clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: splitSideStandalonePuzzle))))
+    // If a revealed floating right sidebar narrows the uncovered Side band so Side's pill cannot even fit a 28 pt puzzle,
+    // promote the puzzle to a reserved standalone slot before `rightCluster` and refit the cluster so neither vanishes nor overlaps.
+    if showsMain && split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
+      let sideAfterCluster = end - clusterWidth - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
+      if sideAfterCluster - Self.groupGap - splitSideStart + 0.5 < plate {
+        splitSideStandalonePuzzle = true
+        clusterWidth = rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: true))))
+      }
+    }
     rightCluster.isHidden = !showsMain || inStrip
     var right = end - clusterWidth
     if showsMain, !inStrip {
@@ -1260,7 +1277,7 @@ final class TopBar: NSView {
     // Host standalone puzzle (empty workspace, non-tab side view in split, or extreme-narrow side band) and side-band main overflow.
     var sideEndBeforeCluster = right
     let needsStandalonePuzzle = emptyWorkspacePuzzle || splitSideStandalonePuzzle
-    if needsStandalonePuzzle, let wsID = app.currentWorkspace?.id, let extensions = app.extensions {
+    if needsStandalonePuzzle, let wsID = s.workspaceID, let extensions = app.extensions {
       if standalonePuzzle == nil || standalonePuzzleWS != wsID {
         standalonePuzzle?.leave()
         standalonePuzzle?.removeFromSuperview()
@@ -1289,6 +1306,7 @@ final class TopBar: NSView {
         b.usesPlateStyle = true
         b.setAccessibilityLabel("More main page buttons")
         b.action = { [weak self, weak b] in if let self, let b { self.mainPill.toggleOverflow(from: b) } }
+        mainPill.onOverflowOpenChange = { [weak self] open in self?.sideBandMainOverflow?.isOpen = open }
         mainSegment.addSubview(b)
         sideBandMainOverflow = b
         return b
@@ -1345,7 +1363,7 @@ final class TopBar: NSView {
     let mainEnd: CGFloat = {
       if split {
         return min(mainMaxX - Self.cardInset,
-                   floatingRightPanelMinX != nil && !inStrip ? right - Self.groupGap : .infinity)
+                   floatingRightPanelMinX != nil && !inStrip ? sideEndBeforeCluster - Self.groupGap : .infinity)
       }
       if lightsOnly && stripHoldsButtons {
         return mainMaxX - Self.stripRowTrailing
@@ -1355,11 +1373,13 @@ final class TopBar: NSView {
     let sideTrailingGap: CGFloat = (inStrip && sideEndBeforeCluster == right) ? 0 : Self.groupGap
     let sideFrameWidth = max(0, sideEndBeforeCluster - sideTrailingGap - splitSideStart)
 
+    mainPill.externalHostsPuzzle = false
+    mainPill.externalHostsOverflow = moveMainOverflowToSide
+    sidePill?.externalHostsPuzzle = splitSideStandalonePuzzle
+    sidePill?.externalHostsOverflow = false
+
     // Keep split panes in the same LocalProjectChip form: both full hash/branch if both fit, else both icon-only.
     if showsMain && split, let sidePill, sideTab != nil, mainPill.hasProject && sidePill.hasProject {
-      sidePill.externalHostsPuzzle = splitSideStandalonePuzzle
-      mainPill.externalHostsPuzzle = false
-      mainPill.externalHostsOverflow = moveMainOverflowToSide
       let bothFitWhole = mainPill.fitsWholeProject(in: max(0, mainEnd - mainStart)) && sidePill.fitsWholeProject(in: sideFrameWidth)
       let cap: ProjectFold = bothFitWhole ? .whole : .icon
       mainPill.maxProjectFold = cap
@@ -1403,7 +1423,7 @@ final class TopBar: NSView {
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
       let rowStart = showsLeft ? leftWidth : cardLeft
-      let rowEnd = split ? min(mainMaxX, floatingRightPanelMinX != nil ? right : .infinity)
+      let rowEnd = split ? min(mainMaxX, floatingRightPanelMinX != nil ? sideEndBeforeCluster : .infinity)
         : (lightsOnly && stripHoldsButtons ? mainMaxX : right)
       let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
       mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
