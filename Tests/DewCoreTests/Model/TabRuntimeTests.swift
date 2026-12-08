@@ -3520,12 +3520,23 @@ final class TabRuntimeTests: XCTestCase {
     runtime.setVisibleTabs([shown])
     runtime.pressureMinimumHidden = 0
     runtime.closedWindowReleaseSpacing = .milliseconds(100)
+    // The pass holds in its spacing after the first page it frees (on a clock only the test moves), so the test acts
+    // there without a wall-clock wait.
+    let (paused, pausing) = AsyncStream.makeStream(of: Void.self)
+    let time = VirtualTime()
+    runtime.pressureReleaseSleep = { duration in
+      pausing.yield()
+      await time.sleep(duration)
+    }
     let pass = Task { await self.runtime.relieveMemoryPressure(.warning, census: self.census([2, 3, 4])) }
-    try? await Task.sleep(for: .milliseconds(30))
+    // A pass that never frees a page ends the wait: the checks below fail rather than hang.
+    Task { _ = await pass.value; pausing.finish() }
+    for await _ in paused { break }
     // While the first page closes, the second is shown, then hidden again moments later.
     runtime.setVisibleTabs([second])
     runtime.pressureMinimumHidden = 60
     runtime.setVisibleTabs([shown])
+    time.finish()  // the pass goes on, and any later spacing runs out by itself
     let result = await pass.value
     XCTAssertEqual(result.freed, [first.id])
     XCTAssertNotNil(runtime.browser(for: second), "hidden moments ago when its turn came")

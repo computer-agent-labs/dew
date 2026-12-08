@@ -2512,6 +2512,8 @@ public final class TabRuntime {
   private var pendingPressureLevel: PressureRelief.Level?
   /// The census that pass takes when it starts (tests give their own).
   var pressureCensus: @Sendable () -> ProcessCensus = { ProcessCensus.current() }
+  /// What a pressure pass sleeps on between two pages freed: macOS's clock, or a test's (`VirtualTime`).
+  var pressureReleaseSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   /// Pressure passes that ran to the end (tests wait on it).
   private(set) var pressurePassesFinished = 0
   /// The last pass that freed pages, or found it needed to (counts and sizes only).
@@ -2619,7 +2621,7 @@ public final class TabRuntime {
       result.freed.append(id)
       result.estimatedBytes += byID[id]?.reclaimableBytes ?? 0
       result.renderers += byID[id]?.ownRenderers ?? 0
-      try? await Task.sleep(for: closedWindowReleaseSpacing)
+      try? await pressureReleaseSleep(closedWindowReleaseSpacing)
     }
     lastPressureRelief = result
     if !result.freed.isEmpty { lastPressureFreeAt = Date() }
