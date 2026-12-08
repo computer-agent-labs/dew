@@ -5,10 +5,10 @@ extension Commands {
     [
       CommandDefinition(.pinMainPage, row: { env in
         let tab = env.context.primaryTab
-        // Nothing is pinned in Quick.
+        // Nothing is pinned in Quick; a page that can't be pinned (a New Page, `PinnedSection.canPin`) greys it out.
         let inQuick = env.context.currentWorkspace?.isQuick == true
         return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
-                          disabled: tab == nil || tab?.isPinned == true || inQuick,
+                          disabled: tab == nil || tab?.isPinned == true || tab?.canPin == false || inQuick,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in

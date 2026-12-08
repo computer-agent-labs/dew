@@ -52,8 +52,17 @@ public enum PinnedSection {
   /// the Side section has no pinned part, a page that goes to Side lets go of its pin
   /// (`BrowserActions.unpinGoingToSide`), and a pair is pinned through its main page. With Classic sidebar on too. Not
   /// in Agents, whose pages shown beside a thread stay in its rows (`BrowserActions.setBesideInHub`).
+  /// A New Page can't either: it has nothing to keep. Pin is greyed out or not offered on it, and a drop that would pin
+  /// it puts it at the top of Main. One made in a pinned folder takes the folder's pin with its first address
+  /// (`BrowserTab.url`).
   public static func canPin(_ tab: BrowserTab) -> Bool {
-    !tab.displayInSideView || tab.workspace?.isAgents == true
+    !tab.isNewPage && (!tab.displayInSideView || tab.workspace?.isAgents == true)
+  }
+
+  /// Whether a drag's pages can go to the Pinned section: a New Page goes to the top of Main instead, as in Quick. (A
+  /// side page can: the drop takes it out of the Side section first.)
+  public static func canPin(_ drag: TabDragSession) -> Bool {
+    drag.draggedFolder != nil || !drag.roots.contains(where: \.isNewPage)
   }
 
   /// Whether the workspace shows a Pinned section: its list starts with a pinned page outside folders, or a pinned

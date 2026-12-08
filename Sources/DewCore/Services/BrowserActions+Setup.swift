@@ -106,7 +106,8 @@ extension BrowserActions {
       }
       for page in target.pinned {
         page.setMembership(nil)
-        if !page.pinned {
+        // (Not a New Page: it can't be pinned, `PinnedSection.canPin`.)
+        if !page.pinned, !page.isNewPage {
           page.pinned = true
           page.pinnedURL = page.url
         }

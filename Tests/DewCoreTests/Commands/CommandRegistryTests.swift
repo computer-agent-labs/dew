@@ -107,6 +107,21 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, true)
   }
 
+  /// On a page that can't be pinned (a New Page, `PinnedSection.canPin`), Pin page is greyed out, with nothing said, and
+  /// Pin or unpin page's key does nothing.
+  func testPinPageIsGreyedOutAndItsKeyDoesNothingOnAPageThatCantBePinned() {
+    func row(_ id: CommandID) -> CommandRow? { env.paletteCommands().first { $0.id == id }?.row }
+    context.primaryTabID = context.tabs[0].id
+    context.tabs[0].isPinned = false
+    XCTAssertEqual(row(.pinMainPage)?.disabled, false)
+    let subtitle = row(.pinMainPage)?.subtitle
+    context.tabs[0].canPin = false
+    XCTAssertEqual(row(.pinMainPage)?.disabled, true)
+    XCTAssertEqual(row(.pinMainPage)?.subtitle, subtitle, "nothing said")
+    env.run(.togglePinPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isPinned)
+  }
+
   /// Unlock side page needs a pinned side page: it isn't available with no split screen open.
   func testUnpinSidePageNeedsAPinnedSidePage() {
     func disabled(_ id: CommandID) -> Bool? { env.paletteCommands().first { $0.id == id }?.row.disabled }

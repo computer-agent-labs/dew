@@ -362,6 +362,14 @@ final class DragController {
         session.leaveTargets()
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
+      case .tab(let tab, _) where !PinnedSection.canPin(session) && tab !== session.draggingTab
+                                  && FolderLayout.folder(of: tab) == nil && PinnedSection.contains(tab):
+        // A New Page over the Pinned section's pages: it can't be pinned, so its slot is the top of Main, as the
+        // hairline's lower half gives it.
+        if let ws = app.currentWorkspace, session.hoveredTarget != .createPage(.main) {
+          session.enterCreatePage(section: .main, in: ws)
+          haptic = true
+        }
       case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, y: point.y, haptic: &haptic,
                                                inIndent: Self.pastFolderIndent(hit.localX, inFolder: hit.row.isInFolder,
                                                                                own: tab === session.draggingTab, session) == true):
@@ -423,10 +431,10 @@ final class DragController {
           haptic = true
         }
       case .actions, .pinDropArea:
-        let canPinHere = app.currentWorkspace.map { !$0.isQuick && !$0.isSpecial } ?? false
+        let canPinHere = (app.currentWorkspace.map { !$0.isQuick && !$0.isSpecial } ?? false) && PinnedSection.canPin(session)
         if !canPinHere {
-          // Junk drawer / special workspaces have no Pinned section: brushing the hairline keeps the page at Top of Main
-          // instead of snapping its placeholder back to its home index.
+          // Junk drawer / special workspaces have no Pinned section, and a New Page can't be pinned: brushing the
+          // hairline keeps the page at Top of Main instead of snapping its placeholder back to its home index.
           if let ws = app.currentWorkspace, session.hoveredTarget != .createPage(.main) {
             session.enterCreatePage(section: .main, in: ws)
             haptic = true

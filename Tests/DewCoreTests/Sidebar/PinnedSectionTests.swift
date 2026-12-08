@@ -113,6 +113,11 @@ final class PinnedSectionTests: XCTestCase {
     let pinnedKinds = rowKinds(b)
     XCTAssertFalse(pinnedKinds.contains(.pinDropArea(taken: false)), "dragging a pinned page shows no Pin target")
     XCTAssertTrue(pinnedKinds.contains(.actions), "dragging a pinned page keeps the hairline")
+    let page = BrowserTab(url: BrowserTab.newPageURL)
+    ws.addToTabs(page)
+    let newPageKinds = rowKinds(page)
+    XCTAssertFalse(newPageKinds.contains(.pinDropArea(taken: false)), "dragging a New Page shows no Pin target")
+    XCTAssertTrue(newPageKinds.contains(.actions), "dragging a New Page keeps the hairline")
   }
 
   /// Entering the in-place Pin target keeps the dragged row's slot steady (no snap back) while hiding its outline, and
@@ -460,16 +465,25 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertTrue(b.pinned && d.pinned)
   }
 
-  func testANewPagePinnedTakesItsFirstAddress() {
+  /// A New Page can't be pinned, however Pin reaches it, and nothing is said: Pin is greyed out or not offered on it.
+  func testANewPageIsntPinned() {
+    let a = tab("a")
     let page = BrowserTab(url: BrowserTab.newPageURL)
     ws.addToTabs(page)
+    XCTAssertFalse(PinnedSection.canPin(page))
     actions.applyPin(true, to: page)
-    XCTAssertTrue(page.pinned)
-    XCTAssertNil(page.pinnedURL)
+    actions.applyDroppedPin(true, to: page)
+    actions.togglePin(page)
+    actions.pinTabs([page], pinned: true)
+    XCTAssertFalse(page.pinned)
+    XCTAssertTrue(effects.toasts.isEmpty, "nothing said")
+    // With another page: that one is pinned, the New Page left as it is.
+    actions.pinTabs([page, a], pinned: true)
+    XCTAssertTrue(a.pinned)
+    XCTAssertFalse(page.pinned)
+    // With an address it's a page like any other.
     page.url = URL(string: "https://first.com")!
-    XCTAssertEqual(page.pinnedURL, URL(string: "https://first.com")!)
-    page.url = URL(string: "https://second.com")!
-    XCTAssertEqual(page.pinnedURL, URL(string: "https://first.com")!, "only the first")
+    XCTAssertTrue(PinnedSection.canPin(page))
   }
 
   // MARK: Folders
@@ -519,14 +533,25 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["🔒[New Folder]", "🔒l", "🔒a", "──", "+", "b"])
   }
 
-  func testANewPageInAPinnedFolderIsPinned() throws {
+  /// Not pinned while it's a New Page: it takes the folder's pin with its first address, its pinned address.
+  func testANewPageInAPinnedFolderTakesItsPinWithItsFirstAddress() throws {
     let l = tab("l", pinned: true)
     let f = folder("F", pinned: true); put(l, in: f)
+    let used = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
+    XCTAssertFalse(used.pinned)
+    XCTAssertEqual(FolderLayout.folder(of: used)?.id, f.id, "in the folder")
+    used.url = URL(string: "https://first.com")!
+    XCTAssertTrue(used.pinned)
+    XCTAssertEqual(used.pinnedURL, URL(string: "https://first.com")!)
+    used.url = URL(string: "https://second.com")!
+    XCTAssertEqual(used.pinnedURL, URL(string: "https://first.com")!, "only the first")
+    XCTAssertEqual(FolderLayout.folder(of: used)?.id, f.id, "still in the folder")
+
     let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
-    XCTAssertTrue(page.pinned)
+    XCTAssertFalse(page.pinned)
     XCTAssertEqual(FolderLayout.folder(of: page)?.id, f.id)
     XCTAssertFalse(PinnedSection.repair(ws, migrating: true), "a fresh New Page in a locked folder is as it should be")
-    // Left as it is, it goes like any fresh New Page, pinned or not.
+    // Left as it is, it goes like any fresh New Page.
     let a = tab("a")
     actions.setPrimary(page, in: ws)
     actions.setPrimary(a, in: ws)
@@ -534,31 +559,35 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
-  /// Esc on its command bar (`discardNewPage`): it goes though it's pinned, back to the page that was shown.
+  /// Esc on its command bar (`discardNewPage`): it goes, back to the page that was shown.
   func testANewPageInAPinnedFolderIsGivenUpWithoutAWarning() throws {
     let l = tab("l", pinned: true)
     let f = folder("F", pinned: true); put(l, in: f)
     tab("a"); let b = tab("b")
     actions.goToTab(b)
     let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
-    XCTAssertTrue(page.pinned)
+    XCTAssertFalse(page.pinned)
     actions.discardNewPage(page)
     XCTAssertNil(page.workspace)
     XCTAssertTrue(ws.primaryTab === b)
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
-  /// A New Page the person pinned themselves stays, also without the warning; a page with an address isn't touched.
-  func testGivingUpANewPageLeavesAPinnedOneAndRealPages() throws {
+  /// Pin on a New Page does nothing, so giving it up or leaving it still takes it; a page with an address isn't touched.
+  func testGivingUpOrLeavingANewPageTakesItAfterPinAndLeavesRealPages() throws {
     let a = tab("a")
     actions.goToTab(a)
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
     actions.togglePin(page)
     actions.discardNewPage(page)
-    XCTAssertTrue(page.workspace === ws)
+    XCTAssertNil(page.workspace)
     XCTAssertTrue(effects.confirmations.isEmpty)
     actions.discardNewPage(a)
     XCTAssertTrue(a.workspace === ws)
+    let left = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    actions.togglePin(left, notify: false)
+    actions.setPrimary(a, in: ws)
+    XCTAssertNil(left.workspace)
   }
 
   func testUnpinningAPageLetsGoOfItsPinnedSubpages() {
@@ -593,15 +622,6 @@ final class PinnedSectionTests: XCTestCase {
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "", "[F]", "drop[F]"], "the New Page (no title yet) right under the button")
     _ = (f, page)
-  }
-
-  /// A New Page the person pinned themselves stays when they leave it (as before); only one made in a pinned folder goes.
-  func testABlankPagePinnedByHandIsKept() throws {
-    let a = tab("a")
-    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
-    actions.togglePin(page, notify: false)
-    actions.setPrimary(a, in: ws)
-    XCTAssertTrue(page.workspace === ws)
   }
 
   func testAFreshNewPageFurtherDownComesUnderTheButton() throws {
@@ -649,7 +669,7 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), [""])
 
     actions.togglePin(try XCTUnwrap(ws.tabs.first), notify: false)
-    XCTAssertEqual(shown(), ["🔒", "──", "+"], "a New Page locked by hand: above the hairline, the button under it")
+    XCTAssertEqual(shown(), [""], "Pin on the New Page: nothing, it can't be pinned")
   }
 
   func testANewSidePageOpensFirstInTheSideList() throws {
@@ -756,6 +776,18 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertFalse(l.pinned)
     XCTAssertNil(l.pinnedURL)
     XCTAssertEqual(order, ["b", "a", "l"])
+  }
+
+  /// A New Page dropped among pinned pages isn't pinned: it goes under the hairline, at the top of Main.
+  func testANewPageDroppedAmongPinnedPagesGoesUnderTheHairline() {
+    let l1 = tab("l1", pinned: true); tab("l2", pinned: true); tab("a")
+    let page = BrowserTab(url: BrowserTab.newPageURL)
+    ws.addToTabs(page)
+    let drag = TabDragSession(draggingTab: page)
+    drag.updateVertical(over: l1, fractionY: 0.8)
+    TabDropResolver.dropOnList(drag, actions: actions)
+    XCTAssertFalse(page.pinned)
+    XCTAssertEqual(shown(), ["🔒l1", "🔒l2", "──", "+", "", "a"])
   }
 
   func testThePickedUpPageNeverStartsAcrossTheHairline() {

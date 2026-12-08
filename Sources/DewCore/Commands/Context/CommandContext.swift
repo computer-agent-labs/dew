@@ -106,7 +106,7 @@ public protocol CommandContext: AnyObject {
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
-  /// Undo or "It's pinned!" (one made in a pinned folder is pinned from the start), back to what was shown before it.
+  /// Undo, back to what was shown before it.
   func discardNewPage(_ tabID: UUID)
   /// A page picked into Side from a Main New Page's command bar: that New Page goes as Esc's would, Main back on the page
   /// it showed before (`BrowserActions.dropNewPageAfterSidePick`); `sideBefore` is what the split screen showed as the bar

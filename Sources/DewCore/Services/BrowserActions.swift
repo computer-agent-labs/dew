@@ -152,11 +152,9 @@ public final class BrowserActions {
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
-  /// A fresh New Page left behind goes, without a word and without an Undo. One made in a pinned folder too, though
-  /// it's pinned from the start (`newPage(in:)`): it never had an address to keep. A New Page the person pinned
-  /// themselves stays, as before.
+  /// A fresh New Page left behind goes, without a word and without an Undo, one in a pinned folder too: a New Page
+  /// isn't pinned (`PinnedSection.canPin`), and it never had an address to keep.
   private func pruneFreshNewPage(_ tab: BrowserTab) {
-    if tab.pinned, FolderLayout.folder(of: tab)?.isPinned != true { return }
     removingTab(tab, userInitiated: false, canUndo: false)
   }
 

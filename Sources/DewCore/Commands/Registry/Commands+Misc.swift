@@ -595,7 +595,7 @@ extension Commands {
             inv.context.setTabPinned(ids, pinned: !allPinned)
           case .tab(let id):
             guard let tab = inv.context.tab(id) else { return }
-            if !tab.isPinned && inv.context.currentWorkspace?.isQuick == true { return }
+            if !tab.isPinned && (inv.context.currentWorkspace?.isQuick == true || !tab.canPin) { return }
             inv.context.setTabPinned([id], pinned: !tab.isPinned)
           }
         }

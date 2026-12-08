@@ -94,6 +94,8 @@ extension BrowserActions {
 
   public func togglePin(_ tab: BrowserTab, notify: Bool = true) {
     if !tab.pinned, tab.workspace?.isQuick == true { return refusePinInQuick() }
+    // A New Page: nothing, and nothing said (Pin is greyed out or not offered on it, `PinnedSection.canPin`).
+    if !tab.pinned, tab.isNewPage { return }
     if !tab.pinned, !PinnedSection.canPin(tab) { return refusePinInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
     let undoable = setPinned(!tab.pinned, [tab])
     guard notify else { return }
@@ -106,9 +108,13 @@ extension BrowserActions {
 
   public func pinTabs(_ tabs: [BrowserTab], pinned: Bool) {
     if pinned, tabs.contains(where: { $0.workspace?.isQuick == true }) { return refusePinInQuick() }
-    // Side pages in the selection stay as they are: pinned are the others.
+    // Side pages and New Pages in the selection stay as they are: pinned are the others.
     let pinnable = pinned ? tabs.filter(PinnedSection.canPin) : tabs
-    if pinnable.isEmpty, !tabs.isEmpty { return refusePinInSide(paired: false) }
+    if pinnable.isEmpty, !tabs.isEmpty {
+      // Only New Pages: nothing said, as on one.
+      if !tabs.allSatisfy(\.isNewPage) { refusePinInSide(paired: false) }
+      return
+    }
     let targets = TabPinningUseCase.selectionToPin(from: pinnable)
     let undoable = setPinned(pinned, targets)
     fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(pinned ? "pinned" : "unpinned")",

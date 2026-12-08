@@ -16,9 +16,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     didSet {
       if let url, Self.storedURL(url) != url { self.url = Self.storedURL(url) }
       if oldValue != url { touch() }
-      // A page pinned while it was a New Page (one made in a pinned folder, `BrowserActions.applyPin`) had no address to
-      // keep: its first one is its pinned address.
-      if pinned, pinnedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString) {
+      // A New Page isn't pinned (`PinnedSection.canPin`): one in a pinned folder takes the folder's pin with its first
+      // address, which is its pinned address. (One pinned while it was a New Page, on an earlier build, takes it too.)
+      if pinnedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString),
+         pinned || (PinnedSection.isEnabled && parent == nil && FolderLayout.folder(of: self)?.isPinned == true
+                    && PinnedSection.canPin(self)) {
+        pinned = true
         pinnedURL = url
       }
       dropVisitNameIfLeft()

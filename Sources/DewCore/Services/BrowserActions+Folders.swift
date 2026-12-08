@@ -130,7 +130,8 @@ extension BrowserActions {
   public func newPage(in folder: PageFolder, divider: PageDivider? = nil, url: URL? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = folder.workspace,
           let tab = createTab(in: workspace, url: url ?? BrowserTab.newPageURL, switchToTab: false, placement: .end) else { return nil }
-    // (In a pinned folder it's pinned with it: a New Page takes its first address as its pinned one, `applyPin`.)
+    // (In a pinned folder it isn't pinned while it's a New Page: it takes the folder's pin with its first address,
+    // `BrowserTab.url`.)
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }

@@ -255,8 +255,10 @@ public enum SidebarRowsBuilder {
       rows.append(.init(kind: .header(.main)))
     }
     rows += main.pinned
+    // (Not for a New Page, which can't be pinned: `PinnedSection.canPin`.)
     let swapsActionsForPin = drag.map {
       !startsAboveHairline($0) && base.workspace?.isQuick != true && !(base.workspace?.isSpecial ?? false)
+        && PinnedSection.canPin($0)
     } ?? false
     if !isEmpty {
       if swapsActionsForPin {
@@ -329,9 +331,9 @@ public enum SidebarRowsBuilder {
     PinnedSection.isEnabled && loneFreshNewPage(in: workspace) != nil
   }
 
-  /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not pinned (a
-  /// New Page the person pinned stays above the hairline, with the button under it). Read from the workspace, without its
-  /// rows: the column asks on every redraw, whatever the workspace holds.
+  /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not pinned
+  /// (one pinned on an earlier build stays above the hairline, with the button under it). Read from the workspace,
+  /// without its rows: the column asks on every redraw, whatever the workspace holds.
   static func loneFreshNewPage(in workspace: Workspace) -> BrowserTab? {
     guard workspace.folders.isEmpty, workspace.tabs.count == 1, let page = workspace.tabs.first,
           !page.displayInSideView, page.isFreshNewPage, !PinnedSection.contains(page) else { return nil }
