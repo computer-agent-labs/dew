@@ -302,6 +302,20 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertTrue(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
     controller.update(in: window, suppress: false)
     XCTAssertEqual(titlebarBackdrops(), liveBefore, "AppKit's titlebar backdrop back as it was once no owner wants it off")
+    XCTAssertFalse(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
+
+    // The other order: the mini-window's owner lets go first while the picture still lies under the window.
+    content.addSubview(picture)
+    XCTAssertTrue(window.isOpaque, "on the picture again")
+    controller.update(in: window, suppress: true)
+    XCTAssertEqual(titlebarBackdrops(), 0)
+    controller.update(in: window, suppress: false)
+    XCTAssertEqual(titlebarBackdrops(), 0, "still off: the picture wants it off")
+    XCTAssertTrue(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
+    picture.removeFromSuperview()
+    XCTAssertFalse(window.isOpaque, "see-through again")
+    XCTAssertEqual(titlebarBackdrops(), liveBefore, "back once both owners let go")
+    XCTAssertFalse(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
   }
 
   /// A mini-window counts our other glass in it (a question's, a toast's) and stays live while any shows.
