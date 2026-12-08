@@ -77,14 +77,20 @@ public enum MiniWindowVideoGlass {
 
   /// Whether the mini-window `mini` should lie on the picture: not in full screen, no other glass of ours showing in it
   /// (`holdsLive`: a question, a toast, the find bar keep their own live glass, so the window stays as it is), and
-  /// another window with a video playing in view lies behind it and overlaps it on its display. A video window in front
-  /// of it is nothing under its glass.
-  public static func wantsPicture(mini: Surface, fullScreen: Bool, holdsLive: Bool = false, videos: [Surface]) -> Bool {
+  /// another window with a video playing in view lies behind it and overlaps it on its display, with no intervening
+  /// opaque Dew window (`opaques`) wholly covering that overlap. A video window in front of it is nothing under its glass.
+  public static func wantsPicture(mini: Surface, fullScreen: Bool, holdsLive: Bool = false, videos: [Surface],
+                                  opaques: [Surface] = []) -> Bool {
     guard !fullScreen, !holdsLive else { return false }
     return videos.contains { video in
       guard video.number != mini.number, video.screen == mini.screen, video.order > mini.order else { return false }
       let overlap = video.frame.intersection(mini.frame)
-      return !overlap.isNull && overlap.width > 0 && overlap.height > 0
+      guard !overlap.isNull && overlap.width > 0 && overlap.height > 0 else { return false }
+      let covered = opaques.contains { blocker in
+        blocker.number != mini.number && blocker.number != video.number && blocker.screen == mini.screen
+          && blocker.order > mini.order && blocker.order < video.order && blocker.frame.contains(overlap)
+      }
+      return !covered
     }
   }
 

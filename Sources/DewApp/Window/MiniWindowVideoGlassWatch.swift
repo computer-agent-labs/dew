@@ -112,6 +112,10 @@ final class MiniWindowVideoGlassWatch {
     guard !sources.isEmpty || holds.contains(where: { $0.1.isOn || $0.1.isLeaving }) else { return }
     let order = sources.isEmpty ? [:] : Self.frontToBack()
     let videos = sources.map { Self.surface($0, order: order, missing: -1) }   // unlisted: never behind
+    let opaques: [MiniWindowVideoGlass.Surface] = sources.isEmpty ? [] : NSApp.windows.compactMap { w in
+      guard w.isOpaque, MiniWindowVideoGlass.isVideoSource(Self.shown(w), keepsOwnDesktop: TestLaunch.keepsOwnDesktop) else { return nil }
+      return Self.surface(w, order: order, missing: -1)
+    }
     for (background, hold) in holds {
       guard let window = background.window as? MiniWindow,
             MiniWindowVideoGlass.isSeen(Self.shown(window), keepsOwnDesktop: TestLaunch.keepsOwnDesktop) else {
@@ -123,7 +127,7 @@ final class MiniWindowVideoGlassWatch {
       // Our other glass in it that stays live on the picture (a question, a toast, the find bar): the window stays live.
       let holdsLive = Self.otherLiveGlass(in: window, outside: background) > 0
       let wanted = enabled && MiniWindowVideoGlass.wantsPicture(mini: Self.surface(window, order: order, missing: .max), fullScreen: fullScreen,
-                                                                holdsLive: holdsLive, videos: videos)
+                                                                holdsLive: holdsLive, videos: videos, opaques: opaques)
       hold.update(wanted: wanted, immediately: !enabled || fullScreen || holdsLive)
     }
   }

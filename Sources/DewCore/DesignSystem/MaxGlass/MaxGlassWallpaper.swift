@@ -31,6 +31,9 @@ import simd
 /// wait.
 @MainActor
 public enum MaxGlassWallpaper {
+  /// Posted (object: the window) when a window turns opaque over the desktop picture or see-through with live glass:
+  /// every `MaxGlassView` in it updates `windowServerAware` to match (`MaxGlassView.matchWindowOpacity`).
+  public static let backingDidChange = Notification.Name("MaxGlassBackingDidChange")
   /// Pixels per point of the rendered picture: it's blurred by ~14 pt, so a half-resolution picture loses nothing.
   nonisolated static let resolution: CGFloat = 0.5
 

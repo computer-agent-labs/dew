@@ -247,7 +247,7 @@ public final class MaxGlassView: NSView {
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if let window {
-      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
+      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications + [MaxGlassWallpaper.backingDidChange] {
         NotificationCenter.default.removeObserver(self, name: name, object: window)
       }
     }
@@ -261,9 +261,12 @@ public final class MaxGlassView: NSView {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
       }
+      NotificationCenter.default.addObserver(self, selector: #selector(windowBackingChanged), name: MaxGlassWallpaper.backingDidChange, object: window)
     }
     keyStateChanged()
   }
+
+  @objc private func windowBackingChanged() { matchWindowOpacity() }
 
   // Hidden or shown, itself or an ancestor: what a mini-window counts of the glass in it (`MaxGlassPresence`).
   public override func viewDidHide() {

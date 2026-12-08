@@ -34,6 +34,16 @@ final class MiniWindowVideoGlassTests: XCTestCase {
       XCTAssertEqual(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: fullScreen, holdsLive: holdsLive, videos: videos),
                      expected, name)
     }
+    let cover = MiniWindowVideoGlass.Surface(frame: CGRect(x: 50, y: 50, width: 700, height: 700), screen: 1, number: 5, order: 2)
+    let partial = MiniWindowVideoGlass.Surface(frame: CGRect(x: 100, y: 100, width: 300, height: 600), screen: 1, number: 5, order: 2)
+    let deepVideo = video(whole, order: 3)
+    XCTAssertFalse(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: false, videos: [deepVideo], opaques: [cover]),
+                   "an intervening opaque window covering the whole overlap keeps it live")
+    XCTAssertTrue(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: false, videos: [deepVideo], opaques: [partial]),
+                  "a partial intervening opaque window still leaves video under the mini-window")
+    XCTAssertTrue(MiniWindowVideoGlass.wantsPicture(mini: mini, fullScreen: false, videos: [deepVideo],
+                                                    opaques: [.init(frame: cover.frame, screen: 1, number: 5, order: 4)]),
+                  "an opaque window behind the video doesn't cover it")
   }
 
   /// The order comes from one window-server snapshot: a browser window raised over the mini-window without becoming key
@@ -293,9 +303,23 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertTrue(MaxGlassWallpaperView.liesOpaque(window))
     XCTAssertEqual(titlebarBackdrops(), 0, "no backdrop live on the picture")
 
+    // A direct MaxGlassView (e.g. a corner card) added while the window is opaque starts with windowServerAware=false
+    // and flips back to true when backingDidChange arrives after the picture leaves.
+    let card = MaxGlassView(frame: NSRect(x: 10, y: 10, width: 100, height: 50))
+    func firstBackdrop(_ layer: CALayer) -> CALayer? {
+      if layer.responds(to: NSSelectorFromString("setWindowServerAware:")) { return layer }
+      return (layer.sublayers ?? []).lazy.compactMap(firstBackdrop).first
+    }
+    let cardAware = { card.layer.flatMap(firstBackdrop)?.value(forKey: "windowServerAware") as? Bool }
+    content.addSubview(card)
+    XCTAssertEqual(cardAware(), false, "direct MaxGlassView added while opaque samples only inside the window")
+
     controller.update(in: window, suppress: true)
     picture.removeFromSuperview()
+    NotificationCenter.default.post(name: MaxGlassWallpaper.backingDidChange, object: window)
     XCTAssertFalse(window.isOpaque, "see-through again")
+    XCTAssertEqual(cardAware(), true, "direct MaxGlassView updates windowServerAware when the window turns see-through")
+    card.removeFromSuperview()
     XCTAssertEqual(window.backgroundColor, .clear)
     XCTAssertNil(MaxGlassWallpaperView.shown[window.windowNumber], "the window no longer says it lies on a picture")
     XCTAssertEqual(titlebarBackdrops(), 0, "still off: the other owner wants it off")

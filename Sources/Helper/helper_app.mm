@@ -2797,10 +2797,12 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
-      if (el.isConnected) {
+      const inDoc = el.isConnected && el.ownerDocument === document;
+      if (inDoc) {
         wasConnected.add(el);
       } else if (wasConnected.has(el) || !heard.has(el)) {
-        // Taken out of the page. One that was never in it (a player made in script) stays while it's heard on itself.
+        // Taken out of the page (or moved to another document, e.g. Document Picture in Picture). One that was never in
+        // it (a player made in script) stays while it's heard on itself.
         known.delete(el);
         if (current === el) current = null;
         continue;
@@ -2812,14 +2814,17 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
         if (!(el.duration < 5) && (!sounding || el === current)) sounding = el;
       }
       // A video that isn't in the page (a canvas or WebGL texture's source) is nothing to show or to hold captures for.
-      if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing) {
-        playingVideo = true;
+      // Buffering (HAVE_CURRENT_DATA) or seeking doesn't count as playing frames, so the 0.4 s hold can start.
+      if (inDoc && el.tagName === 'VIDEO' && el.readyState > 0 && playing) {
         watchPlaying(el);
-        nowPlaying.add(el);
+        if (!el.seeking && el.readyState > 2) {
+          playingVideo = true;
+          nowPlaying.add(el);
+        }
         if (!el.disablePictureInPicture) video = true;
       }
-      if (el.isConnected && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
-      if (!el.isConnected && el.paused && el !== current) known.delete(el);
+      if (inDoc && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
+      if (!inDoc && el.paused && el !== current) known.delete(el);
     }
     watchRemoval(nowPlaying);
     if (sounding && !(current && audibleNow(current))) { current = sounding; hadElement = true; }
@@ -2965,7 +2970,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   const watchPlaying = el => {
     if (watchedVideos.has(el)) return;
     watchedVideos.add(el);
-    for (const t of ['pause', 'ended', 'emptied', 'leavepictureinpicture']) el.addEventListener(t, onEvent, true);
+    for (const t of ['pause', 'ended', 'emptied', 'leavepictureinpicture', 'waiting', 'seeking', 'seeked']) el.addEventListener(t, onEvent, true);
   };
   // And while a video plays, its document (or shadow root) is watched for it being taken out: one in Picture in
   // Picture plays on out of the page, with no event at all. Only nodes taken out, only while one plays; let go of as
@@ -2980,7 +2985,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     if (!removalWatch) {
       removalWatch = new MutationObserver(records => {
         if (!records.some(r => r.removedNodes.length)) return;
-        for (const v of playingVideos) if (!v.isConnected) { schedule(); return; }
+        for (const v of playingVideos) if (!v.isConnected || v.ownerDocument !== document) { schedule(); return; }
         watchRoots();   // still in the page: moved, maybe into a root not watched yet
       });
     }

@@ -18,7 +18,7 @@ typealias MaterialView = MaxMaterialView
 enum MaxGlassWindows {
   /// Posted (object: the window) when a main window turns opaque over the desktop picture or see-through with live
   /// glass (`MaxGlassWallpaperView.onBacked`): its glass views arrange again.
-  static let backingDidChange = Notification.Name("MaxGlassBackingDidChange")
+  static let backingDidChange = MaxGlassWallpaper.backingDidChange
 
   /// Posted (object: the sidebar) when a sidebar is parked past the window's edge or comes back (`Sidebar.isParked`):
   /// every glass in it turns its backdrop off or on.
