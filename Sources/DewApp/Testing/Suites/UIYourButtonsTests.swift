@@ -1231,6 +1231,11 @@ extension UISuites {
         await E2EInput.hover(to: away, in: w)
         await ctx.sleep(0.5)
         let title = try ctx.unwrap(UIAnchors.frame("topbar.title.\(tabID.uuidString)", in: w), "the title")
+        let titleArea = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w), "the title hover area")
+        // Sample the 8 pt left plate padding inside `titleArea` clear of the favicon and title text so a brightness
+        // shift proves the hover plate itself painted (not just brighter text ink).
+        let plateMargin = NSRect(x: titleArea.minX + 1, y: titleArea.minY + 4,
+                                 width: max(2, title.minX - titleArea.minX - 2), height: max(4, titleArea.height - 8))
         let reloadBefore = try ctx.unwrap(E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w), "steady reload at rest")
         let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before"), "a capture")
         await E2EInput.hover(to: NSPoint(x: title.midX, y: title.midY), in: w)
@@ -1241,7 +1246,7 @@ extension UISuites {
         }
         let reloadAfter = try ctx.unwrap(E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w), "steady reload while hovered")
         let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after"), "a capture")
-        hoveredCheck = (WindowLayoutScan.luma(before, title, in: w), WindowLayoutScan.luma(after, title, in: w), reloadBefore, reloadAfter)
+        hoveredCheck = (WindowLayoutScan.luma(before, plateMargin, in: w), WindowLayoutScan.luma(after, plateMargin, in: w), reloadBefore, reloadAfter)
       }
       let hover = try ctx.unwrap(hoveredCheck, "title hover plate settled with steady reload")
       ctx.log(String(format: "hover: title luma %.2f → %.2f, reload before %@ after %@",

@@ -1147,12 +1147,15 @@ final class StripRow: NSView {
     end -= allSize.width
     put(allPages, CGRect(x: end, y: centred(allSize), width: allSize.width, height: allSize.height))
     // A cluster before `end`: the pills keep at least two even pills' room before it gives it up.
+    // Use the shared 4 pt plate gap (`Metrics.topBarPlateGap`) so every trailing button (Ask Dew, Focus, Downloads,
+    // Side Page, All Pages) shares one uniform 32 pt pitch in both fitting and placement.
+    let buttonGap = Metrics.topBarPlateGap
     func placeCluster(_ cluster: ButtonCluster) -> CGRect {
       cluster.layoutMotion = layoutMotion
       cluster.showsOverflow = true
       let rowHeight = Metrics.topBarRowHeight
-      let width = cluster.fit(room: max(0, end - spacing - x - 2 * 112))
-      end -= spacing + width
+      let width = cluster.fit(room: max(0, end - buttonGap - x - 2 * 112))
+      end -= buttonGap + width
       let frame = CGRect(x: end, y: ((height - rowHeight) / 2).rounded(), width: width, height: rowHeight)
       let resized = abs(cluster.frame.width - frame.width) > 0.5 || abs(cluster.frame.height - frame.height) > 0.5
       put(cluster, frame)

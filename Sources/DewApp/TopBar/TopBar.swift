@@ -1242,8 +1242,9 @@ final class TopBar: NSView {
     rightCluster.editable = !inStrip
     rightCluster.layoutMotion = layoutMotion
     var clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: splitSideStandalonePuzzle))))
-    // If a revealed floating right sidebar narrows the uncovered Side band so Side's pill cannot even fit a 28 pt puzzle,
-    // promote the puzzle to a reserved standalone slot before `rightCluster` and refit the cluster so neither vanishes nor overlaps.
+    // If the uncovered Side band leaves less than a 28 pt plate for Side's pill, promote the puzzle to a standalone
+    // slot before `rightCluster` (refitting `rightCluster` in docked split, while `mainEnd`/`rowEnd` below clamp Main
+    // clear of the standalone slot when a floating right panel narrows Side).
     if showsMain && split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
       let sideAfterCluster = end - clusterWidth - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
       if sideAfterCluster - Self.groupGap - splitSideStart + 0.5 < plate {

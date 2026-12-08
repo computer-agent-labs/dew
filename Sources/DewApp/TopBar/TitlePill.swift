@@ -962,7 +962,7 @@ final class TitlePill: NSView {
   private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool, project: ProjectFold,
                             suppressExtensions: Bool = false, forceOverflow: Bool = false,
                             suppressOverflow: Bool = false, suppressSituational: Bool = false,
-                            suppressTrailingReload: Bool = false) -> [PillButton] {
+                            suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false) -> [PillButton] {
     var situational: [PillButton] = []
     if !suppressSituational {
       if s.project != nil, project != .folded { situational.append(.project) }
@@ -986,7 +986,7 @@ final class TitlePill: NSView {
         b += situational
         situational = []
         if !usesUnifiedBar, s.extensionPlaces > 0, !suppressExtensions { b.append(.extensions) }
-        b.append(.copyLink)
+        if !suppressCopyLink { b.append(.copyLink) }
       case .builtIn(.backForward): break
       case .builtIn(let other): if showsOwnButtons, s.applying.contains(other) { b.append(.other(other)) }
       case .command(let id): if showsOwnButtons || showsPageCommands, s.running.contains(id) { b.append(.command(id)) }
@@ -1042,7 +1042,8 @@ final class TitlePill: NSView {
                           showBack: Bool = true, showForward: Bool = true, showLeadingReload: Bool? = nil,
                           suppressExtensions: Bool = false, forceOverflow: Bool = false,
                           suppressOverflow: Bool = false, suppressSituational: Bool = false,
-                          suppressTrailingReload: Bool = false, ignoreProjectCap: Bool = false) -> (fold: ButtonFold?, project: ProjectFold) {
+                          suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false,
+                          ignoreProjectCap: Bool = false) -> (fold: ButtonFold?, project: ProjectFold) {
     let extPlaces: Int? = usesUnifiedBar && s.extensionWorkspace != nil
       ? app.extensions?.pillLayout(in: s.extensionWorkspace!, maxInline: maxInlinePins).places : nil
     let focusRoom: CGFloat = (usesUnifiedBar && s.focusSymbol != nil) ? 24 : 0
@@ -1057,7 +1058,7 @@ final class TitlePill: NSView {
         let buttons = totalWidth(of: rightButtons(nil, s, hovering: false, project: project,
                                                   suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
                                                   suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
-                                                  suppressTrailingReload: suppressTrailingReload),
+                                                  suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink),
                                  s, project: project, extensionPlaces: extPlaces)
         if fixed + buttons <= width { return (nil, project) }
       }
@@ -1078,7 +1079,7 @@ final class TitlePill: NSView {
       let buttons = totalWidth(of: rightButtons(fold(step.variant), s, hovering: false, project: project,
                                                 suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
                                                 suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
-                                                suppressTrailingReload: suppressTrailingReload),
+                                                suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink),
                                s, project: project, extensionPlaces: extPlaces)
       let title = project == .folded ? 0 : titleRoom - ButtonFit.titleMinimum
       if fixed + title + buttons <= width { return (fold(step.variant), project) }
@@ -1318,10 +1319,12 @@ final class TitlePill: NSView {
     var showForward = s.hasBackForward && (unified || s.canForward)
     var showLeadingReload = reloadDefaultLeading && !s.editing
     var suppressTrailingReload = false
+    var suppressCopyLink = false
     var hideAddress = false
+    var hideIdentity = false
     var suppressSituational = false
-    var suppressExtensions = externalHostsPuzzle
-    var suppressOverflow = externalHostsOverflow
+    let suppressExtensions = externalHostsPuzzle
+    let suppressOverflow = externalHostsOverflow
     var forceOverflow = false
     var foldedNavExtras: [ButtonOverflowList.ExtraRow] = []
 
@@ -1333,25 +1336,32 @@ final class TitlePill: NSView {
         return ext.pillLayout(in: wsID, maxInline: pins).places
       }
       func fitCheck(pins: Int, back: Bool, fwd: Bool, leadReload: Bool, trailReloadOff: Bool,
-                    forceMore: Bool, hideAddr: Bool, hideSit: Bool, minTitle: CGFloat,
+                    copyLinkOff: Bool = false, forceMore: Bool, hideAddr: Bool, hideId: Bool = false,
+                    hideSit: Bool, minTitle: CGFloat,
                     noExt: Bool = suppressExtensions, noMore: Bool = suppressOverflow) -> (fits: Bool, step: (fold: ButtonFold?, project: ProjectFold)) {
         let step = chosenStep(s, width: bounds.width, maxInlinePins: pins, showBack: back, showForward: fwd,
                               showLeadingReload: leadReload, suppressExtensions: noExt, forceOverflow: forceMore,
-                              suppressOverflow: noMore, suppressSituational: hideSit, suppressTrailingReload: trailReloadOff)
+                              suppressOverflow: noMore, suppressSituational: hideSit,
+                              suppressTrailingReload: trailReloadOff, suppressCopyLink: copyLinkOff)
         let rightBtns = rightButtons(step.fold, s, hovering: false, project: step.project,
                                      suppressExtensions: noExt, forceOverflow: forceMore,
                                      suppressOverflow: noMore, suppressSituational: hideSit,
-                                     suppressTrailingReload: trailReloadOff)
+                                     suppressTrailingReload: trailReloadOff, suppressCopyLink: copyLinkOff)
         let rW = totalWidth(of: rightBtns, s, project: step.project, extensionPlaces: noExt ? 0 : extPlaces(pins: pins))
+        let identityW: CGFloat = hideId ? 0 : (
+          (s.isPrivate ? IncognitoTag.leading + IncognitoTag.width + gap : 0)
+          + (s.ownProfile != nil ? PageProfileTag.room(s.ownProfile) + gap : 0)
+        )
         let lW = hideAddr ? (
           {
             let navC = (s.hasBackForward && back ? 1 : 0) + (s.hasBackForward && fwd ? 1 : 0) + (leadReload ? 1 : 0)
-            return navC > 0 ? CGFloat(navC) * plate + CGFloat(navC - 1) * gap : 0
+            let navW: CGFloat = navC > 0 ? CGFloat(navC) * plate + CGFloat(navC - 1) * gap : 0
+            return navW + (navW > 0 && identityW > 0 ? Self.unifiedNavGap : 0) + identityW
           }()
         ) : leftControlsWidth(s, showBack: back, showForward: fwd, showLeadingReload: leadReload)
         let focusW: CGFloat = (!hideAddr && s.focusSymbol != nil) ? 24 : 0
         let addrW: CGFloat = hideAddr ? 0 : (minTitle + focusW + (rW > 0 ? 8 : 0))
-        let sep: CGFloat = (hideAddr && lW > 0 && rW > 0) ? gap : 0
+        let sep: CGFloat = (hideAddr && identityW == 0 && lW > 0 && rW > 0) ? gap : 0
         return (lW + addrW + sep + rW <= bounds.width + 0.5, step)
       }
 
@@ -1369,8 +1379,9 @@ final class TitlePill: NSView {
         maxInlinePins -= 1
       }
 
-      // Step 4: extreme-narrow progressive fold (Forward -> Reload/Stop -> hide address -> Back -> situational).
-      // Hiding the address before Back keeps Back directly clickable on narrow Side/Main bands.
+      // Step 4: extreme-narrow progressive fold (Forward -> Reload/Stop -> Side Copy Link -> hide address -> Back ->
+      // situational -> identity badges). Keeping identity badges through address/Back folding preserves Incognito and
+      // profile context, while folding Side Copy Link + address before Back keeps Back clickable on narrow Side bands.
       let tabKey = s.tabID?.uuidString ?? ""
       if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                    trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
@@ -1394,14 +1405,26 @@ final class TitlePill: NSView {
             self?.reload.action?()
           })
         }
-        // Allow title down to 32 pt, then hide address so Back remains clickable before folding Back into overflow.
+        // On a Side pill, Copy Link isn't part of `s.foldable`: fold it into overflow before hiding address or Back.
+        if !showsOwnButtons, s.titleBarItems.contains(.builtIn(.copyLink)),
+           !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                     trailReloadOff: suppressTrailingReload, copyLinkOff: false, forceMore: forceOverflow,
+                     hideAddr: false, hideSit: false, minTitle: 32).fits {
+          suppressCopyLink = true
+          forceOverflow = true
+          let copyIcon = s.copyLinkIcon.spec(for: "link") ?? .symbol("link")
+          foldedNavExtras.append(.init(id: "\(tabKey):copyLink", icon: copyIcon, title: "Copy Link", disabled: false) { [weak self] in
+            self?.copyLink.action?()
+          })
+        }
+        // Allow title down to 32 pt, then hide address (keeping identity badges) before folding Back into overflow.
         if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                     trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: false, hideSit: false,
-                     minTitle: 32).fits {
+                     trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
+                     hideAddr: false, hideSit: false, minTitle: 32).fits {
           hideAddress = true
           if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                       trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
-                       minTitle: 0).fits {
+                       trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
+                       hideAddr: true, hideId: false, hideSit: false, minTitle: 0).fits {
             if showBack {
               showBack = false
               forceOverflow = true
@@ -1410,9 +1433,14 @@ final class TitlePill: NSView {
               }, at: 0)
             }
             if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                         trailReloadOff: suppressTrailingReload, forceMore: forceOverflow, hideAddr: true, hideSit: false,
-                         minTitle: 0).fits {
+                         trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
+                         hideAddr: true, hideId: false, hideSit: false, minTitle: 0).fits {
               suppressSituational = true
+            }
+            if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                         trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
+                         hideAddr: true, hideId: false, hideSit: suppressSituational, minTitle: 0).fits {
+              hideIdentity = true
             }
           }
         }
@@ -1508,14 +1536,14 @@ final class TitlePill: NSView {
       put(summary, CGRect(x: left, y: (height - 30) / 2, width: sw, height: 30))
       left += sw + (unified ? gap : 0)
     }
-    Self.setHidden(incognitoTag, !s.isPrivate || hideAddress)
-    if s.isPrivate, !hideAddress {
+    Self.setHidden(incognitoTag, !s.isPrivate || hideIdentity)
+    if s.isPrivate, !hideIdentity {
       put(incognitoTag, PixelSnap.snap(CGRect(x: left + IncognitoTag.leading, y: (height - 21) / 2, width: IncognitoTag.width,
                                                    height: 21), in: self))
       left += IncognitoTag.leading + IncognitoTag.width + (unified ? gap : 0)
     }
-    Self.setHidden(profileTag, s.ownProfile == nil || hideAddress)
-    if let own = s.ownProfile, !hideAddress {
+    Self.setHidden(profileTag, s.ownProfile == nil || hideIdentity)
+    if let own = s.ownProfile, !hideIdentity {
       profileTag.show(own)
       put(profileTag, PixelSnap.snap(CGRect(x: left + PageProfileTag.leading, y: (height - 21) / 2, width: PageProfileTag.width(own),
                                             height: 21), in: self))
@@ -1530,12 +1558,12 @@ final class TitlePill: NSView {
     let step = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, showBack: showBack, showForward: showForward,
                           showLeadingReload: showLeadingReload, suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
                           suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
-                          suppressTrailingReload: suppressTrailingReload)
+                          suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink)
     let fold = step.fold
     let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project,
                                suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
                                suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
-                               suppressTrailingReload: suppressTrailingReload)
+                               suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink)
     laidFold = fold
     laidProject = step.project
     if !showsOwnButtons {
