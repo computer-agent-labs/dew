@@ -338,7 +338,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, certdate, certdatedark, certdateclock, certdateclockdark, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, certdate, certdatedark, certdateclock, certdateclockdark, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, downloadsstates, downloadsstatesdark, downloadshover, downloadshoverdark, downloadsempty, downloadsemptydark, flaggeddownload, flaggeddownloaddark, quitdownloads, extensions, extensionsdark, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupsigmaos, setupprofiles, setupblocker,
@@ -730,19 +730,6 @@ enum UIScenarios {
         let none = SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0)
         app.toasts.post(Toast(id: "ui.toast.sigmaospw.none", title: none.title, text: none.text,
                               icon: "key", iconColorRole: .accentAlt, sticky: true))
-        try? await Task.sleep(for: .milliseconds(600))
-      case .sigmaosoffer, .sigmaosofferzero:
-        // "Bring over your SigmaOS data?" (`AppState.offerSigmaOSDataIfNeeded`), the migration offer new users meet once
-        // their account is in. With SigmaOS logins counted on this Mac (`sigmaosoffer`) the message names saved passwords;
-        // with none (`sigmaosofferzero`) it names only the rest, and the password bring-over is skipped. Light.
-        app.preferences.colorScheme = .light
-        app.updatePalette()
-        app.backend?.offersSigmaOSData = true
-        let hasPasswords = self == .sigmaosoffer
-        if let backend = app.backend {
-          app.commandSystem?.env.modals.present(.sensitiveOperation(
-            SigmaOSOffer.offerDialog(backend, hasPasswords: hasPasswords, bringOver: {}, notNow: {})))
-        }
         try? await Task.sleep(for: .milliseconds(600))
       case .sigmaosimporting, .sigmaosimported, .sigmaosbringover, .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
         // The "Bring it over" flow for a new user with SigmaOS installed (`DewBackend.bringOverSigmaOS`), after the
@@ -2864,7 +2851,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosoffer, .sigmaosofferzero, .sigmaosbringover,
+      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosbringover,
            .sigmaosimporting, .sigmaosimported, .sigmaostouchid, .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
         // Clear the summary toasts and dismiss any modal so neither leaks into the next scene's capture.
         app.toasts.clearAll()
@@ -2873,7 +2860,7 @@ enum UIScenarios {
         app.backend?.sigmaOSPasswordCount = nil
         // The light scenarios restore the default dark palette so a later scene isn't captured light.
         switch self {
-        case .sigmaosoffer, .sigmaosofferzero, .sigmaosbringover, .sigmaosimporting, .sigmaosimported, .sigmaostouchid,
+        case .sigmaosbringover, .sigmaosimporting, .sigmaosimported, .sigmaostouchid,
              .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
           app.preferences.colorScheme = .magic
           app.updatePalette()

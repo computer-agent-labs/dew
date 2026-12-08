@@ -59,7 +59,7 @@ struct LaunchOptions: Sendable {
   /// ~/Library/Preferences, so they go with the folder (`--settings-in-profile`, scripts/dev-app.sh).
   var settingsInProfile = false
   /// Offer to bring over SigmaOS data in a dev copy or test run (`--sigmaos-offer`, scripts/dev-app.sh --sigmaos-offer),
-  /// which otherwise never does (`offersSigmaOSData`).
+  /// which otherwise never does (`offersSigmaOSData`): Settings › Account's row.
   var sigmaOSOffer = false
   /// Start a dev copy with "Search from anywhere" on (`--search-from-any-app`, scripts/dev-app.sh --search-from-any-app):
   /// otherwise each start turns it off (`CommandSettingsStore.startSearchFromAnyApp`).
@@ -211,7 +211,7 @@ struct LaunchOptions: Sendable {
   /// and a relaunch of someone's Dew on its default profile with test switches still asks.
   var letsAgentsInUnasked: Bool { TestLaunch.letsAgentsIn(ownProfile: usesOwnProfile) }
 
-  /// "Bring over your SigmaOS data?" (the question and Settings › Account's row) is offered: always in someone's own app;
+  /// "Bring over your SigmaOS data" (Settings › Account's row) is offered: always in someone's own app;
   /// in a dev copy or test run only with `--sigmaos-offer`, since bringing it over copies the Mac's real SigmaOS
   /// workspaces, history and logins into the dev profile.
   var offersSigmaOSData: Bool { !isDevOrTestLaunch || sigmaOSOffer }

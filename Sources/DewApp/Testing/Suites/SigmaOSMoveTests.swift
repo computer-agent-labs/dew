@@ -11,7 +11,7 @@ extension DewAccountSuites {
   func addSigmaOSMoveTests(_ s: E2ESuite) {
     let ui: Set<E2ERequirement> = [.fixtures, .shellDriver]
 
-    s.test("SigmaOS on this Mac: no offer after a setup that listed it; a sign-in that skipped setup is offered its data once; Not now leaves it in Settings",
+    s.test("SigmaOS on this Mac: no \"Bring over your SigmaOS data?\" after setup or after a sign-in that skipped it; Settings › Account keeps it",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
@@ -30,10 +30,7 @@ extension DewAccountSuites {
       backend.sigmaOSDataImported = { false }
       backend.importSigmaOSData = { dataImports += 1 }
       backend.allowReadingSigmaOS = { true }
-      app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
-      app.defaults.removeObject(forKey: SigmaOSOffer.setupListedDefaultsKey)
       defer {
-        app.defaults.removeObject(forKey: SigmaOSOffer.setupListedDefaultsKey)
         backend.offersSigmaOSData = oldOffers
         backend.sigmaOSInstalled = oldInstalled
         backend.sigmaOSDataImported = oldImported
@@ -42,35 +39,17 @@ extension DewAccountSuites {
         env.modals.dismiss()
         backend.account.logOut()
       }
-      // A new account whose setup listed SigmaOS at its import step: they chose there, so no offer follows setup.
-      app.defaults.set(true, forKey: SigmaOSOffer.setupListedDefaultsKey)
-      try await E2EDew.signIn(ctx, email: "offer@example.com", name: "Offer", newAccount: true)
-      await ctx.sleep(0.8)
-      ctx.capture(w, "sigmaos-no-offer-after-setup")
-      ctx.expect(env.modals.modal == nil, "no offer after a setup that listed SigmaOS", "\(String(describing: env.modals.modal))")
-      ctx.expect(app.defaults.object(forKey: SigmaOSOffer.shownDefaultsKey) == nil, "nor marked shown")
-      backend.account.logOut()
-
-      // A returning account whose sign-in skipped setup's import step never had that choice: offered.
-      app.defaults.removeObject(forKey: SigmaOSOffer.setupListedDefaultsKey)
-      try await E2EDew.signIn(ctx, email: "offer@example.com", name: "Offer")
-      try await ctx.waitUntil("the offer shows", timeout: 5) {
-        if case .sensitiveOperation(let op) = env.modals.modal { return op.title == SigmaOSOffer.title }
-        return false
+      // SigmaOS here with all of it left, and nothing asks: not a new account's sign-in, not a returning one's that
+      // skipped setup. Setup's import step is the only place it's offered.
+      for (name, newAccount) in [("a new account", true), ("a returning account", false)] {
+        try await E2EDew.signIn(ctx, email: "offer@example.com", name: "Offer", newAccount: newAccount)
+        let asked = await ctx.poll(timeout: 1.5) { env.modals.modal != nil }
+        ctx.expect(!asked, "no question after \(name)'s sign-in", "\(String(describing: env.modals.modal))")
+        backend.account.logOut()
       }
-      await ctx.sleep(0.4)
-      ctx.capture(w, "sigmaos-offer")
-      guard case .sensitiveOperation(let offer) = env.modals.modal else { _ = ctx.expect(false, "the offer is up"); return }
-      ctx.expectEqual(offer.message, "Your workspaces, pages, history and signed-in sites from SigmaOS on this Mac.", "what comes")
-      ctx.expectEqual(offer.buttons.map(\.title), ["Bring it over", "Not now"], "a clear, skippable prompt")
-      try ctx.unwrap(offer.buttons.first { $0.title == "Not now" }, "Not now").action()
-      ctx.expect(env.modals.modal == nil, "Not now closes it")
-      ctx.expectEqual(dataImports, 0, "and brings nothing")
-
-      // Once per profile: signing in again doesn't ask again.
       try await E2EDew.signIn(ctx, email: "offer@example.com", name: "Offer")
-      await ctx.sleep(0.8)
-      ctx.expect(env.modals.modal == nil, "not offered a second time")
+      ctx.capture(w, "sigmaos-no-offer-after-sign-in")
+      ctx.expectEqual(dataImports, 0, "nothing brought by itself")
 
       // Settings › Account keeps it.
       env.modals.present(.accountPreferences(.account))

@@ -216,9 +216,6 @@ final class OnboardingSystem {
     resumeWhereItWas()
     onFinished = { [weak app, weak self] in
       guard let app else { return }
-      // SigmaOS was on setup's import step: they had the choice there, so "Bring over your SigmaOS data?" for this Mac's
-      // SigmaOS doesn't follow setup, whatever they picked.
-      if self?.listedSigmaOS == true { SigmaOSOffer.markListedInSetup(defaults: app.defaults) }
       // Done another way (a returning account) while Sync's ask was up: it ends with setup.
       app.services.setupAsksSignIn = false
       app.backend?.account.finishedSetup()
@@ -229,9 +226,6 @@ final class OnboardingSystem {
       // showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar jumped
       // to its row, for no less frame time. With one, once the tour is over: under its cards, it was the first page.
       app.services.extensionPagesAfterTour.setupEnded(tourComes: self?.tourComesAfterSetup ?? false)
-      // "Bring over your SigmaOS data?" waits for the window to stand at its frame (in the card's 0.5 s growth it took
-      // frames), then for the tour after setup to be over.
-      app.offerSigmaOSDataAfterTour()
     }
   }
 
@@ -282,13 +276,6 @@ final class OnboardingSystem {
       return summary.bookmarks > 0 && setupCounts.bookmarks > 0
     }
     return keptImportEligible
-  }
-
-  /// Setup's import step was on its path and listed SigmaOS (`ImportSystem.listsSigmaOS`). A returning account's short
-  /// setup, or one it skipped, never showed that step.
-  var listedSigmaOS: Bool {
-    guard !model.isShort, !model.skipped, let importer else { return false }
-    return importer.listsSigmaOS()
   }
 
   private var currentImportBroughtSpaces: Bool? {

@@ -36,13 +36,14 @@ public final class DewBackend {
   /// SigmaOS is on this Mac (its container exists; nothing in it is read). The app turns this off for automated runs,
   /// which never read the installed SigmaOS; tests set it.
   @ObservationIgnored public var sigmaOSInstalled: () -> Bool = { SigmaOSApp.isInstalled() }
-  /// "Bring over your SigmaOS data?" may be offered (the question, Settings › Account's row).
-  /// The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`); tests of the offer turn it on.
+  /// "Bring over your SigmaOS data" may be offered (Settings › Account's row, the SigmaOS account check, the passwords
+  /// sheet's SigmaOS source). The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`);
+  /// tests of the row turn it on.
   @ObservationIgnored public var offersSigmaOSData = true
   /// How many SigmaOS logins this Mac has, as the keychain helper last counted them (`SigmaOSPasswordImporter.count`,
   /// no secrets read): nil until counted, or when the count couldn't be taken (treated as unknown). The import sheet
-  /// offers the SigmaOS source, and the data offer names saved passwords, only when this is above 0. Counted lazily
-  /// just before the sheet or the offer shows, never at startup; a dev copy or test run sets it from a scenario.
+  /// offers the SigmaOS source, and Settings › Account's row names saved passwords, only when this is above 0. Counted lazily
+  /// just before the sheet shows, never at startup; a dev copy or test run sets it from a scenario.
   @ObservationIgnored public var sigmaOSPasswordCount: Int?
   /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS"), from the app.
   @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
@@ -119,8 +120,8 @@ public final class DewBackend {
     presentSignIn?()
   }
 
-  /// "Bring it over" (the offer, or Settings › Account), for SigmaOS on this Mac only: what's left of it, its data into
-  /// this profile and, in Dew's own build, the account's half (`DewCoreExtras.bringOverSigmaOSProfile`), each reporting
+  /// "Bring it over" (Settings › Account), for SigmaOS on this Mac only: what's left of it, its data into this profile
+  /// and, in Dew's own build, the account's half (`DewCoreExtras.bringOverSigmaOSProfile`), each reporting
   /// its own result.
   public func bringOverSigmaOS() async {
     guard sigmaOSInstalled() else { return }

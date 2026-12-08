@@ -411,7 +411,7 @@ final class ImportPasswordsModal: SizedModal {
       addSubview(lead)
       var sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.appIconBox), (.safari, .symbol("apple.logo"), 23)]
       // SigmaOS reads this Mac's keychain, so it only shows in a run that may touch SigmaOS data (not dev copies or test
-      // runs), the same `offersSigmaOSData` gate as the "Bring over your SigmaOS data?" offer, AND only when the helper
+      // runs), the same `offersSigmaOSData` gate as the "Bring over your SigmaOS data" row, AND only when the helper
       // counted at least one SigmaOS login on this Mac (`sigmaOSPasswordCount`, refreshed just before the sheet opens; a
       // scenario sets it in a test run). Its own app icon, in the same 27 pt box as the other sources'.
       if app.backend?.offersSigmaOSData == true, (app.backend?.sigmaOSPasswordCount ?? 0) > 0 {

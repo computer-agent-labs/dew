@@ -196,7 +196,6 @@ extension AppDelegate {
       return await SigmaOSImportFlow.allowReadingForBringOver(app: app)
     }
     backend.importSigmaOSPasswords = { [weak app] in if let app { await SigmaOSPasswordImportFlow.bringOverIfNeeded(app: app) } }
-    backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in
       guard !askedForName, let env, env.modals.modal == nil else { return }
@@ -234,7 +233,6 @@ extension AppDelegate {
       // A plan's link from the landing page that asked for the account goes on.
       if afterSignIn, let app { AppExtras.backendWiring?.signedIn(app) }
       app?.reconcileAccountOnboarding()
-      app?.offerSigmaOSDataIfNeeded()
       if let app, let backend { AppExtras.sigmaOSAccount?.accountRefreshed(backend, app: app) }
       // Classic sidebar's switch: the account's flag, as the server says now.
       if let app, let profile = backend?.account.profile { AppDelegate.showClassicSidebar(profile.has(.classicSidebar), app: app) }

@@ -280,8 +280,6 @@ final class DewAccountTests: XCTestCase {
   func testANameThatCantBeSavedKeepsTheQuestion() async {
     serve(name: "", isNew: true)
     let a = account()
-    var settled = 0
-    a.onSignInSettled = { settled += 1 }
     await a.signIn(email: "ann@x.com")
     await a.submitCode("123456")
     XCTAssertEqual(a.signInStep, .askForName)
@@ -297,13 +295,11 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.signInStep, .askForName)
     XCTAssertFalse(a.isSavingName)
     XCTAssertEqual(a.nameError, "Dew is having trouble right now. Please try again in a few minutes.")
-    XCTAssertEqual(settled, 0)
     transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", name: "Ann")]))
     await a.continueSignIn(name: "Ann")
     XCTAssertEqual(a.signInStep, .idle)
     XCTAssertNil(a.nameError)
     XCTAssertEqual(a.profile?.name, "Ann")
-    XCTAssertEqual(settled, 1)
   }
 
   /// A name save that failed, then a session that ended without Skip: the next account's name step starts clean.

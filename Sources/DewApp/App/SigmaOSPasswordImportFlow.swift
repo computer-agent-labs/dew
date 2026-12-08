@@ -35,9 +35,9 @@ enum SigmaOSPasswordImportFlow {
   }
 
   /// Counts this Mac's SigmaOS logins (off the main actor, no Touch ID — metadata only) and caches it on the backend,
-  /// for the import sheet and the data offer to gate on. Production only: a dev copy or test run (`isDevOrTestLaunch`)
-  /// keeps whatever count its scenario set, and never reads the real keychain. Capped at a few seconds so a stuck
-  /// helper can't hold the sheet or the offer from opening — a timeout leaves the count unknown.
+  /// for the import sheet and Settings › Account's row to gate on. Production only: a dev copy or test run
+  /// (`isDevOrTestLaunch`) keeps whatever count its scenario set, and never reads the real keychain. Capped at a few
+  /// seconds so a stuck helper can't hold the sheet from opening — a timeout leaves the count unknown.
   static func refreshPasswordCount(_ backend: DewBackend?) async {
     guard let backend, backend.offersSigmaOSData,
           (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
@@ -78,18 +78,18 @@ enum SigmaOSPasswordImportFlow {
   private static func run(app: AppState, presentation: Presentation) async {
     guard let passwords = app.passwords else { return }
     // Dev copies and automated runs must never read the Mac's real SigmaOS keychain: the same rule that keeps the
-    // "Bring over your SigmaOS data?" offer out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
+    // "Bring over your SigmaOS data" row out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
     // so even an E2E, engine or mock-backend run of a production-signed build won't read it.
     guard (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
-    // Count fresh here, never a cached value: an earlier offer or sheet may have saved 0 while iCloud Keychain was still
+    // Count fresh here, never a cached value: an earlier sheet may have saved 0 while iCloud Keychain was still
     // syncing on a new Mac, and a later "Bring over" or Settings › Account import in the same session must not silently
     // skip passwords off that stale 0. Still off the main actor, still no Touch ID, still bounded (`countWithinCap`) so a
     // stuck helper can't hold the Touch ID prompt from appearing. nil means unknown — treat it like none, never prompt
     // on a guess.
     let count = await SigmaOSPasswordImport.countWithinCap { await SigmaOSPasswordImporter.count() }
     guard let count, count > 0 else {
-      // None, or unknown: the auto path (the offer's "Bring it over") leaves no trace — no Touch ID, no toast. The
-      // import sheet's own tap only appears when there were some, but should the count have fallen to 0 since it opened,
+      // None, or unknown: the auto path ("Bring it over") leaves no trace — no Touch ID, no toast. The import sheet's
+      // own tap only appears when there were some, but should the count have fallen to 0 since it opened,
       // answer with the calm "nothing here" summary rather than a silent no-op.
       if case .modal = presentation {
         present(SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0), app: app, presentation: presentation)

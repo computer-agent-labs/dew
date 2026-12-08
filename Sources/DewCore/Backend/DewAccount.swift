@@ -163,8 +163,6 @@ public final class DewAccount {
   @ObservationIgnored public var onSignedOut: (() -> Void)?
   /// A check-in found an account without a name ("How should we call you?").
   @ObservationIgnored public var onMissingName: (() -> Void)?
-  /// A new account's "How should we call you?" was answered or skipped: the sign-in's own questions are over.
-  @ObservationIgnored public var onSignInSettled: (() -> Void)?
   /// The account folder this launch has open (`AccountData`). A session for another account never runs on it: the
   /// sign-in, or the check-in that names the account, hands it to a launch on that account's folder. Nil: the Mac's
   /// data isn't divided by account (automated runs, unit tests).
@@ -222,7 +220,6 @@ public final class DewAccount {
     accountData = nil
     onSignedOut = nil
     onUserRefreshed = nil
-    onSignInSettled = nil
   }
 
   /// As at launch, from what's stored now.
@@ -323,7 +320,6 @@ public final class DewAccount {
       // Skipped, signed out or switched meanwhile: that already settled it.
       guard signInStep == .askForName else { return }
       signInStep = .idle
-      onSignInSettled?()
     } catch {
       guard signInStep == .askForName else { return }
       nameError = Self.signInFailureMessage(error)
@@ -336,7 +332,6 @@ public final class DewAccount {
     guard signInStep == .askForName else { return }
     nameError = nil
     signInStep = .idle
-    onSignInSettled?()
     // A typed name already on its way to the server stays the account's.
     guard !isSavingName else { return }
     let name = mascotName

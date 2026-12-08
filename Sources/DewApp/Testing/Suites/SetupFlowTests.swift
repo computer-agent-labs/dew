@@ -1613,7 +1613,7 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: favoritesBefore == 0), "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
-    s.test("setup: SigmaOS here comes right after the default browser; nothing of it is read before Bring it over, then its folder's Authorize panel and Touch ID; its workspaces, pinned pages, Side Pages, tags, passwords and history come over, and no SigmaOS offer follows",
+    s.test("setup: SigmaOS here comes right after the default browser; nothing of it is read before Bring it over, then its folder's Authorize panel and Touch ID; its workspaces, pinned pages, Side Pages, tags, passwords and history come over",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
@@ -1648,8 +1648,6 @@ extension DewAccountSuites {
       var whileRunning: (rows: [String], waitTitle: String, headsUp: String)?
       let canUseTouchID = ImportSystem.canUseTouchID
       let saved = (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords)
-      let offerShown = app.defaults.object(forKey: SigmaOSOffer.shownDefaultsKey)
-      let setupListed = app.defaults.object(forKey: SigmaOSOffer.setupListedDefaultsKey)
       let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)
       ctx.onCleanup {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
@@ -1657,14 +1655,11 @@ extension DewAccountSuites {
         (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords) = saved
         importer.treatsFixtureHomeAsProtected = false
         ImportSystem.canUseTouchID = canUseTouchID
-        app.defaults.set(offerShown, forKey: SigmaOSOffer.shownDefaultsKey)
-        app.defaults.set(setupListed, forKey: SigmaOSOffer.setupListedDefaultsKey)
         importer.defaults.set(folderRead, forKey: SigmaOSFolderAccess.readKey)
         _ = app.library.removeShelfItems(app.library.shelves.filter { $0.title == "Dew E2E tag" }.map(\.id))
         await restore.restore()
         await Self.waitForWindowToSettle(w, ctx)
       }
-      app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
       // Never read here: SigmaOS's folder isn't listed at the pick.
       SigmaOSFolderAccess.noteRefused(in: importer.defaults)
       importer.treatsFixtureHomeAsProtected = true
@@ -1750,7 +1745,6 @@ extension DewAccountSuites {
       ctx.expect(app.library.workspaces.contains { $0.title == "Dew E2E Work" }, "its workspace is in the sidebar's list")
       ctx.expect(app.library.shelves.contains { $0.title == "Dew E2E tag" }, "its tag is a shelf")
       ctx.expectEqual(setup.importRows.map(\.id), rows, "the same rows once in")
-      ctx.expect(setup.listedSigmaOS, "setup listed SigmaOS: no offer of its data after it")
       _ = try await ctx.visibleControl("setup.page.import.what", in: w, "All moved in")
       try await shot("setup-sigmaos-done")
 
