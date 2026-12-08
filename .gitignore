@@ -30,3 +30,7 @@ Sources/DewCore/DesignSystem/Resources/Fonts/*.ttf
 /AGENTS.override.md
 /CLAUDE.local.md
 /.claude/settings.local.json
+
+# A maintainer's checkout: the private half nests at Private/, and its agent files stay local.
+/Private/
+/artifacts/
