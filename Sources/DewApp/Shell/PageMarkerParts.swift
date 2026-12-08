@@ -217,10 +217,23 @@ final class PageMarkerSpace {
   /// The empty part of each page's title row, left of its title (window points, x), published by the title pill
   /// (`TitlePill`) only while the page has a marker to place by it.
   private(set) var titleGaps: [UUID: ClosedRange<CGFloat>] = [:]
-  /// Where an agent's parts on a card's top edge end (window x), by page.
-  private(set) var agentEdgeEnds: [UUID: CGFloat] = [:]
-  /// Where an agent's parts at the page's top left end (x in the page's overlay), by page.
-  private(set) var agentPageEnds: [UUID: CGFloat] = [:]
+  /// Where an agent's parts on a card's top edge end (window x), by page and the window drawing it.
+  private(set) var agentEdgeEnds: [Drawn: CGFloat] = [:]
+  /// Where an agent's parts at the page's top left end (x in the page's overlay), by page and the window drawing it.
+  private(set) var agentPageEnds: [Drawn: CGFloat] = [:]
+
+  /// A page as one window draws it. A page can show in two windows at once (a mini-window's and the main window's
+  /// views of it), each with its own placement: keyed by page alone, the two windows' layouts kept writing over each
+  /// other's end and laid each other out again without end.
+  struct Drawn: Hashable {
+    var tab: UUID
+    var window: ObjectIdentifier
+    init?(_ tab: UUID, in window: NSWindow?) {
+      guard let window else { return nil }
+      self.tab = tab
+      self.window = ObjectIdentifier(window)
+    }
+  }
   /// Where an agent's marker on a Peek or pop-up ends, by its browser (`AgentPopupMarker`): x in the view over the card
   /// that both markers share (they're the same size, over the same card), on the card's edge or at its top left.
   private(set) var popupAgentEnds: [BrowserID: PopupAgentEnd] = [:]
@@ -234,12 +247,27 @@ final class PageMarkerSpace {
     if titleGaps[tabID] != gap { titleGaps[tabID] = gap }
   }
 
-  func setAgentEdgeEnd(_ x: CGFloat?, for tabID: UUID) {
-    if agentEdgeEnds[tabID] != x { agentEdgeEnds[tabID] = x }
+  /// The ends are read before the window is checked, so an observation that calls these before its view has a window
+  /// still watches them, and runs again when the agent's parts place themselves.
+  func agentEdgeEnd(_ tabID: UUID, in window: NSWindow?) -> CGFloat? {
+    let ends = agentEdgeEnds
+    return Drawn(tabID, in: window).flatMap { ends[$0] }
   }
 
-  func setAgentPageEnd(_ x: CGFloat?, for tabID: UUID) {
-    if agentPageEnds[tabID] != x { agentPageEnds[tabID] = x }
+  func agentPageEnd(_ tabID: UUID, in window: NSWindow?) -> CGFloat? {
+    let ends = agentPageEnds
+    return Drawn(tabID, in: window).flatMap { ends[$0] }
+  }
+
+  /// `window`: the one drawing the agent's parts; nil (not in a window) writes nothing.
+  func setAgentEdgeEnd(_ x: CGFloat?, for tabID: UUID, in window: NSWindow?) {
+    guard let key = Drawn(tabID, in: window) else { return }
+    if agentEdgeEnds[key] != x { agentEdgeEnds[key] = x }
+  }
+
+  func setAgentPageEnd(_ x: CGFloat?, for tabID: UUID, in window: NSWindow?) {
+    guard let key = Drawn(tabID, in: window) else { return }
+    if agentPageEnds[key] != x { agentPageEnds[key] = x }
   }
 
   func setPopupAgentEnd(_ end: PopupAgentEnd?, for browser: BrowserID) {

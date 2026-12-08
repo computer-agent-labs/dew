@@ -298,7 +298,16 @@ extension UISuites {
       ctx.onCleanup { page.app.effects.miniWindows.close(tabID: tabID) }
       await driver.e2eOpenMiniWindow(tabID: id)
       try await ctx.waitUntil("the page is in a mini-window", timeout: 5) { view.window != nil && view.window !== w }
-      try await Task.sleep(for: .seconds(1))
+      // The page's marker in the mini-window, and the main window's view of the page without it: each window keeps its own
+      // marker end, so once the mini-window shows it neither window's overlay lays out again. (Keyed by page alone, the
+      // two overlays wrote over each other's end and laid each other out without end, at times past AppKit's limit.)
+      try await ctx.waitUntil("its marker in the mini-window", timeout: 5) {
+        view.window.map { E2EViewFrames.frame("agent.marker.\(id)", in: $0) != nil } == true
+      }
+      let laidOut = AgentPageOverlay.e2eLayouts
+      try await Task.sleep(for: .milliseconds(500))
+      ctx.expectEqual(AgentPageOverlay.e2eLayouts - laidOut, 0, "neither window's overlay lays out again over 0.5 s")
+      try await Task.sleep(for: .milliseconds(500))
       ctx.expect(presence.isPaused(tabID), "a mini-window doesn't end the person's pause")
       let closing = Task { let r = await dew(["click", "#second", "--tab", id], [:]); return (status: r.status, stderr: r.stderr) }
       try await waits("the click")

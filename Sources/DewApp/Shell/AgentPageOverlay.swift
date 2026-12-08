@@ -105,8 +105,14 @@ final class AgentPageOverlay: NSView {
   override func removeFromSuperview() {
     observation?.cancel()
     for name in ["marker", "notice", "question"] { clearKeepClear(name) }
-    PageMarkerSpace.shared.setAgentPageEnd(nil, for: tab.id)
+    PageMarkerSpace.shared.setAgentPageEnd(nil, for: tab.id, in: window)
     super.removeFromSuperview()
+  }
+
+  /// Moved to another window: the end it published for the one it leaves goes.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { PageMarkerSpace.shared.setAgentPageEnd(nil, for: tab.id, in: window) }
+    super.viewWillMove(toWindow: newWindow)
   }
 
   private func read() -> Shown {
@@ -258,8 +264,16 @@ final class AgentPageOverlay: NSView {
     CATransaction.commit()
   }
 
+  #if DEBUG || DEW_E2E
+  /// Layouts of every page's overlay, for tests that check the windows settle (`UIAgentCursorTests`).
+  static var e2eLayouts = 0
+  #endif
+
   override func layout() {
     super.layout()
+    #if DEBUG || DEW_E2E
+    Self.e2eLayouts += 1
+    #endif
     // The marker and notice: 10 pt in from the left, 10 below the band, 8 apart.
     var x: CGFloat = 10
     let y = topInset + 10
@@ -276,7 +290,7 @@ final class AgentPageOverlay: NSView {
       x = notice.frame.maxX + 8
     }
     // Where they end, for an extension's marker after them (`ExtensionPageMarkers`).
-    PageMarkerSpace.shared.setAgentPageEnd(marker != nil || notice != nil ? x - 8 : nil, for: tab.id)
+    PageMarkerSpace.shared.setAgentPageEnd(marker != nil || notice != nil ? x - 8 : nil, for: tab.id, in: window)
     layoutBanner()
   }
 
@@ -450,9 +464,9 @@ final class AgentEdgeLabels: NSView {
     isHidden = subviews.isEmpty
     // Where they end, for an extension's marker after them (`ExtensionEdgeMarkers`).
     let space = PageMarkerSpace.shared
-    for part in old where !parts.contains(where: { $0.tab == part.tab }) { space.setAgentEdgeEnd(nil, for: part.tab) }
+    for part in old where !parts.contains(where: { $0.tab == part.tab }) { space.setAgentEdgeEnd(nil, for: part.tab, in: window) }
     for part in parts {
-      space.setAgentEdgeEnd([part.marker?.frame.maxX, part.notice?.frame.maxX].compactMap { $0 }.max(), for: part.tab)
+      space.setAgentEdgeEnd([part.marker?.frame.maxX, part.notice?.frame.maxX].compactMap { $0 }.max(), for: part.tab, in: window)
     }
   }
 

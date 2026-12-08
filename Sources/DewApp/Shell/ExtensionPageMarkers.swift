@@ -294,7 +294,7 @@ final class ExtensionEdgeMarkers: NSView {
     let marks = ExtensionDebuggers.shared.marks(on: tab.id)
     guard !marks.isEmpty else { return nil }
     let space = PageMarkerSpace.shared
-    return Page(tab: tab.id, marks: marks, titleGap: space.titleGaps[tab.id], agentEnd: space.agentEdgeEnds[tab.id])
+    return Page(tab: tab.id, marks: marks, titleGap: space.titleGaps[tab.id], agentEnd: space.agentEdgeEnd(tab.id, in: window))
   }
 
   /// The cards (window coordinates) and the toolbar band, under the shell's motion. In the root's layout pass, after the
@@ -303,7 +303,7 @@ final class ExtensionEdgeMarkers: NSView {
     let space = PageMarkerSpace.shared
     var fresh = shown
     for keyPath in [\Shown.main, \Shown.side] {
-      if let tab = fresh[keyPath: keyPath]?.tab { fresh[keyPath: keyPath]?.agentEnd = space.agentEdgeEnds[tab] }
+      if let tab = fresh[keyPath: keyPath]?.tab { fresh[keyPath: keyPath]?.agentEnd = space.agentEdgeEnd(tab, in: window) }
     }
     isHidden = subviews.isEmpty
     guard cards.main != main || cards.side != side || cards.band != band || fresh != shown else { return }
@@ -455,9 +455,9 @@ final class ExtensionPageMarkers: NSView {
       let space = PageMarkerSpace.shared
       if placement == .card {
         s.titleGap = space.titleGaps[tab.id]
-        s.agentEdgeEnd = space.agentEdgeEnds[tab.id]
+        s.agentEdgeEnd = space.agentEdgeEnd(tab.id, in: window)
       }
-      s.agentPageEnd = space.agentPageEnds[tab.id]
+      s.agentPageEnd = space.agentPageEnd(tab.id, in: window)
     }
     if case .browser(let handle) = page { s.popupAgent = PageMarkerSpace.shared.popupAgentEnds[handle.id] }
     s.look = MarkerLook(app.palette)
@@ -475,6 +475,8 @@ final class ExtensionPageMarkers: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    // The agent's end it goes after is its window's (`PageMarkerSpace.Drawn`): read again in the window it's in now.
+    shown = read()
     refresh(motion: nil)
   }
 
