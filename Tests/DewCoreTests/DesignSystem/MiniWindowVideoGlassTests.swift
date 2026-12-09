@@ -345,6 +345,9 @@ final class MiniWindowVideoGlassTests: XCTestCase {
   /// A mini-window counts our other glass in it (a question's, a toast's) and stays live while any shows.
   func testOurGlassInAWindowIsCountedWhileShownOutsideTheFrame() throws {
     try XCTSkipUnless(MaxGlassRecipe.isSupported, "this macOS has no backdrop layer")
+    // Live glass, whatever the Mac's Reduce Transparency (on, our glass draws flat with its backdrop off: CI's runners).
+    MaxGlass.showDisplayOptionsForTests(increaseContrast: false, reduceTransparency: false)
+    defer { MaxGlass.showMacDisplayOptionsForTests() }
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered,
                           defer: false)
     window.isReleasedWhenClosed = false
