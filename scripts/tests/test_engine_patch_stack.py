@@ -25,6 +25,14 @@ OTHER = "chrome/browser/other.cc"
 CAFE = "chrome/browser/café.cc"
 NAIVE = "chrome/browser/naïve.sh"   # only CEF changes it: its mode
 INACTIVE = "chrome/browser/inactive.cc"   # only an inactive conditional CEF entry would change it
+# CEF's gn_args.py as far as build-codec-cef.sh uses it: on this (arm64) Mac, an x64 config only when asked.
+GN_ARGS = """import os
+def GetAllPlatformConfigs(build_args, quiet=False):
+    cpus = ["arm64"] + (["x64"] if os.environ.get("CEF_ENABLE_AMD64") == "1" else [])
+    return {"Release_GN_" + c: [("target_cpu", c), ("defines", os.environ.get("GN_DEFINES", ""))] for c in cpus}
+def GetConfigFileContents(args):
+    return "\\n".join(k + '="' + v + '"' for k, v in args)
+"""
 FAKE_TOOLS = {"tools/update_pgo_profiles.py": "import sys\nsys.exit(42)\n", "cef/tools/gn_args.py": ""}
 
 
@@ -396,27 +404,31 @@ class PatchStackTest(unittest.TestCase):
         self.assertEqual(self.source_state("--patches-only", "--official").returncode, 1)
         self.assertEqual(self.source_state("--applied-count").returncode, 1)
 
-    def build(self, official=False, *args):
+    def build(self, official=False, *args, arch="arm64", with_stock=True):
         """Runs build-codec-cef.sh in a fake checkout, up to the build: a fake autoninja (dev) or the PGO download
-        (--official) exits 42. ARGS go to the script (--pending NAME)."""
+        (--official) exits 42. ARGS go to the script (--pending NAME). ARCH: --arch, and the stock dist made for it
+        (none without WITH_STOCK). The fake autoninja and gn write what they were asked to self.tmp / "tools.log"."""
         root = self.tmp / "root"
         shutil.rmtree(root, ignore_errors=True)
         (root / "scripts").mkdir(parents=True)
         for name in ("build-codec-cef.sh", "engine-source-state.py"):
             shutil.copy2(SCRIPTS / name, root / "scripts" / name)
         shutil.copytree(self.patch_dir, root / "docs/engine-cef-patches")
-        stock = root / "ThirdParty/cef/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64"
-        for name in ("include/cef_app.h", "build/libcef_dll_wrapper/libcef_dll_wrapper.a"):
+        platform = {"arm64": "macosarm64", "x64": "macosx64"}.get(arch, arch)
+        stock = root / f"ThirdParty/cef/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_{platform}"
+        for name in ("include/cef_app.h", "build/libcef_dll_wrapper/libcef_dll_wrapper.a") if with_stock else ():
             (stock / name).parent.mkdir(parents=True, exist_ok=True)
             (stock / name).write_text("")
         work = self.tmp / "work"
         (work / "automate-git.py").write_text("")
         (self.src / "out/Release_GN_arm64").mkdir(parents=True, exist_ok=True)
         (work / "src/depot_tools").mkdir(parents=True, exist_ok=True)
-        (work / "src/depot_tools/autoninja").write_text("#!/bin/sh\nexit 42\n")
-        (work / "src/depot_tools/autoninja").chmod(0o755)
+        log = self.tmp / "tools.log"
+        for tool, code in (("autoninja", 42), ("gn", 0)):
+            (work / "src/depot_tools" / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\nexit {code}\n')
+            (work / "src/depot_tools" / tool).chmod(0o755)
         return subprocess.run(["zsh", str(root / "scripts/build-codec-cef.sh"), *(["--official"] if official else []),
-                               *args],
+                               *(["--arch", arch] if arch != "arm64" else []), *args],
                               capture_output=True, text=True, env={**os.environ, "CEF_SOURCE_BUILD_DIR": str(work)})
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
@@ -488,6 +500,50 @@ class PatchStackTest(unittest.TestCase):
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
         self.assertIn("pending/0002-other.patch has the number of top-level 0002-b.patch under another name",
                       run.stderr)
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_an_x64_build_has_its_own_out_dir_and_stock_and_fetches_both_arches_pgo_profiles(self):
+        log = self.tmp / "tools.log"
+        loop = lines("loop", 20)
+        self.base({LOOP: "".join(loop), ".gitignore": "/out/\n/chrome/build/pgo_profiles/\n",   # as Chromium's
+                   # The fake tools, in the base commit so the official build's source check counts them as HEAD.
+                   "tools/update_pgo_profiles.py": f"import sys\nopen({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\n",
+                   "v8/tools/builtins-pgo/download_profiles.py": "",
+                   "cef/tools/gn_args.py": GN_ARGS})
+        self.patches = [self.make_patch("0001-a", {LOOP: "".join(loop[:10] + ["a: new\n"] + loop[10:])})]
+        self.reset_to_base()
+        self.tree(*self.patches)
+        (self.src / "out/Official_GN_arm64").mkdir(parents=True)
+        (self.src / "out/Official_GN_arm64/args.gn").write_text("the arm64 out dir's own\n")
+        profiles = self.src / "chrome/build/pgo_profiles"
+        profiles.mkdir(parents=True)
+        old_profile = profiles / "chrome-mac-old.profdata"
+        old_profile.write_text("x64's profile, unused for days")
+        for official, out, pgo in ((True, "out/Official_GN_x64", "is_official_build=true"),
+                                   (False, "out/Release_GN_x64", "chrome_pgo_phase=0")):
+            log.unlink(missing_ok=True)
+            os.utime(old_profile, (1_000_000_000, 1_000_000_000))
+            run = self.build(official, arch="x64")
+            self.assertEqual(run.returncode, 42, run.stdout + run.stderr)
+            args = (self.src / out / "args.gn").read_text()
+            self.assertIn('target_cpu="x64"', args)
+            self.assertIn(pgo, args)
+            done = log.read_text()
+            self.assertIn(f"gn gen {out}", done)
+            self.assertIn(f"autoninja -C {out} cefsimple", done)
+            self.assertEqual("--target=mac-arm\n--target=mac\n" in done, official,
+                             "an official build fetches both arches' Chrome profiles; a dev build neither")
+            self.assertEqual((self.src / "out/Official_GN_arm64/args.gn").read_text(), "the arm64 out dir's own\n")
+            stat = old_profile.stat()
+            self.assertEqual((stat.st_atime > 1_000_000_000, stat.st_mtime), (official, 1_000_000_000),
+                             "an official build marks every profile used before any download, and never moves its mtime")
+        log.unlink()
+        self.assertEqual(self.build(False, arch="x64").returncode, 42)
+        self.assertNotIn("gn gen", log.read_text(), "unchanged args leave the out dir's build state alone")
+        run = self.build(False, arch="x64", with_stock=False)
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("an x64 build needs the stock dist", run.stderr)
+        self.assertEqual(self.build(False, arch="arm32").returncode, 2)
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
     def test_build_script_never_puts_a_twin_block_patch_on_twice(self):

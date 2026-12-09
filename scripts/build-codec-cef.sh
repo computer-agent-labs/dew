@@ -15,13 +15,24 @@
 #   script's 8078 mode. The 154 set, --branch 8037, was removed on 2026-11-11.)
 #   The official release engine follows scripts/bootstrap-cef.sh's CEF_VERSION and docs/engine-cef-patches/*.patch.
 #
+# --arch arm64|x64: which Mac the engine runs on (default arm64). x64 (Intel) is cross-compiled from the same tree and
+#   patches, in out dirs of its own (out/Release_GN_x64, out/Official_GN_x64) with their own build state, args.gn and
+#   ThinLTO cache, from the stock cef_binary_<version>_macosx64 dist (its headers, and its libcef_dll_wrapper.a built for
+#   x86_64), into dists named for it (…_macosx64_codecs_patched[_official]). Building one arch never touches the other's
+#   out dir or dist. Only an arm64 dev build repoints ThirdParty/cef/current; an x64 one repoints
+#   ThirdParty/cef/current-x86_64. scripts/universal-cef.py makes a universal dist from the two official ones.
+#
 # --official: the same Chromium, codecs and patches built the way Chrome releases are (is_official_build=true: PGO with
-#   the branch's Chrome profile, ThinLTO, symbol_level=1), in its own out dir (out/Official_GN_arm64) and dist
+#   the branch's Chrome profile, ThinLTO, symbol_level=1), in its own out dir (out/Official_GN_<arm64|x64>) and dist
 #   ThirdParty/cef/<dist>_codecs_patched_official, with the crash symbols (dSYMs) in the dist's symbols/ folder, outside
 #   the framework, so never in the app. It never repoints ThirdParty/cef/current: dev builds and releases keep the dist
-#   above. First downloads the PGO profiles Chrome's official build uses: the Chrome profile named in the tracked
-#   chrome/build/mac-arm.pgo.txt and V8's builtins profiles, into the gitignored chrome/build/pgo_profiles/ and
-#   v8/tools/builtins-pgo/profiles/. +~60 GB disk.
+#   above. First downloads the PGO profiles Chrome's official build uses: the Chrome profiles named in the tracked
+#   chrome/build/mac-arm.pgo.txt (arm64) and mac.pgo.txt (x64) and V8's builtins profiles, into the gitignored
+#   chrome/build/pgo_profiles/ and v8/tools/builtins-pgo/profiles/. Both arches' Chrome profiles, whichever arch builds:
+#   Chromium's updater deletes a profile unused for 2 days whenever it downloads another, and a profile downloaded again
+#   is a new file to every compile that uses it, which would rebuild the other arch's out dir from scratch. So every
+#   profile already there is marked used first (its access time, as the updater marks one; never its mtime). +~60 GB
+#   disk per arch.
 #   It builds from what the dev build set up (the CEF checkout, the stock dist) and stops if either is missing: it never
 #   runs the checkout bootstrap (automate-git also regenerates the dev out dirs) or bootstrap-cef.sh (which repoints
 #   ThirdParty/cef/current).
@@ -44,16 +55,26 @@ ROOT="${0:A:h:h}"
 OFFICIAL=0
 BRANCH=8127
 PENDING=()
-usage() { echo "usage: ${0:t} [--branch 8127] [--official] [--pending NAME]..." >&2; exit 2; }
+ARCH=arm64
+usage() { echo "usage: ${0:t} [--branch 8127] [--arch arm64|x64] [--official] [--pending NAME]..." >&2; exit 2; }
 while (( $# )); do
   case "$1" in
     --official) OFFICIAL=1 ;;
     --branch) (( $# >= 2 )) || usage; BRANCH="$2"; shift ;;
+    --arch) (( $# >= 2 )) || usage; ARCH="$2"; shift ;;
     --pending) (( $# >= 2 )) || usage; PENDING+=("${2%.patch}"); shift ;;
     *) usage ;;
   esac
   shift
 done
+# Per arch: CEF's name for the platform (in its dists' names), the GN cpu (in the out dirs' names), Chrome's PGO target
+# (chrome/build/<target>.pgo.txt), the Mach-O arch every built binary must be, and the ThirdParty/cef link a dev build
+# repoints.
+case "$ARCH" in
+  arm64) CEF_PLATFORM=macosarm64 GN_CPU=arm64 PGO_TARGET=mac-arm MACHO_ARCH=arm64 CURRENT=current CEF_ENABLE=CEF_ENABLE_ARM64 ;;
+  x64) CEF_PLATFORM=macosx64 GN_CPU=x64 PGO_TARGET=mac MACHO_ARCH=x86_64 CURRENT=current-x86_64 CEF_ENABLE=CEF_ENABLE_AMD64 ;;
+  *) echo "unknown --arch $ARCH: arm64 or x64" >&2; exit 2 ;;
+esac
 # Per branch: the CEF version of its stock dist, the CEF commit to check out, the source tree's folder next to the
 # main checkout, and its patches.
 case "$BRANCH" in
@@ -65,19 +86,23 @@ esac
 MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
 WORK="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/$TREE}"
 SRC="$WORK/src/chromium/src"
-STOCK="$ROOT/ThirdParty/cef/cef_binary_${CEF_VERSION}_macosarm64"
+STOCK="$ROOT/ThirdParty/cef/cef_binary_${CEF_VERSION}_${CEF_PLATFORM}"
 DEST="${STOCK}_codecs_patched"
-OUT=out/Release_GN_arm64
-if (( OFFICIAL )); then DEST="${DEST}_official"; OUT=out/Official_GN_arm64; fi
+OUT=out/Release_GN_$GN_CPU
+if (( OFFICIAL )); then DEST="${DEST}_official"; OUT=out/Official_GN_$GN_CPU; fi
 if (( OFFICIAL )); then
   for need in "$SRC/cef/tools/gn_args.py" "$WORK/src/depot_tools/autoninja" "$STOCK/include/cef_app.h" \
               "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a"; do
     [[ -e "$need" ]] || { echo "--official needs $need; run ${0:t} without --official (the dev build) first" >&2; exit 2; }
   done
 else
+  [[ "$ARCH" == arm64 || -f "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a" ]] || {
+    echo "an x64 build needs the stock dist $STOCK with its libcef_dll_wrapper.a built for x86_64" >&2; exit 2; }
   mkdir -p "$WORK"
   [[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/$BRANCH/tools/automate/automate-git.py
-  export GN_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
+  DEV_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
+  export GN_DEFINES="$DEV_DEFINES"
+  # The checkout (once): automate-git makes the tree and its arm64 out dirs. An x64 dev out dir gets its args below.
   if [[ ! -d "$SRC/out/Release_GN_arm64" ]]; then
     (cd "$WORK" && nice -n 15 python3 automate-git.py --download-dir="$WORK/src" --branch=$BRANCH ${CEF_COMMIT:+--checkout=$CEF_COMMIT} \
        --arm64-build --no-debug-build --build-target=cefsimple --no-chromium-history --no-distrib-docs --no-distrib-symbols --no-distrib-archive --build-log-file) || true
@@ -133,6 +158,20 @@ else
     fi
   done
 fi
+# CEF's own args for a Release build of this arch (cef/tools/gn_args.py) with the given GN defines. CEF makes a config
+# for another arch than the Mac's only when asked (CEF_ENABLE_AMD64, CEF_ENABLE_ARM64): x64 is a cross-compile here.
+cef_args() {   # $1: GN defines
+  (cd "$SRC/cef/tools" && env GN_OUT_CONFIGS=Release_GN_$GN_CPU $CEF_ENABLE=1 GN_DEFINES="$1" \
+    python3 -c 'import gn_args, sys; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)[sys.argv[1]]))' \
+    "Release_GN_$GN_CPU")
+}
+write_args() {   # $1: the args; gn gen only when they changed, so an unchanged out dir keeps its build state
+  [[ -n "$1" ]] || { echo "CEF's gn_args.py gave no args for Release_GN_$GN_CPU" >&2; exit 2; }
+  if [[ "$(grep -v '^#' "$SRC/$OUT/args.gn" 2>/dev/null)" != "$1" ]]; then
+    mkdir -p "$SRC/$OUT" && print -r -- "$1" > "$SRC/$OUT/args.gn"
+    (cd "$SRC" && gn gen "$OUT")
+  fi
+}
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
 trap 'rm -rf "$STATE"' EXIT
 source_state() {   # $1: record file
@@ -142,20 +181,24 @@ if (( OFFICIAL )); then
   source_state "$STATE/before.diff" || { echo "not building: the source tree isn't accounted for (above)" >&2; exit 3; }
 fi
 if (( OFFICIAL )); then
-  # The profiles gclient's checkout_pgo_profiles hooks would fetch, for this platform only. A profile missing for the
-  # branch fails here (official builds need it).
-  (cd "$SRC" && python3 tools/update_pgo_profiles.py --target=mac-arm update --gs-url-base=chromium-optimization-profiles/pgo_profiles)
+  # The profiles gclient's checkout_pgo_profiles hooks would fetch, for both Mac arches whichever builds (see the top). A
+  # profile missing for the branch fails here (official builds need it). One already there is only marked used: its
+  # mtime, which siso reads, stays. Each is marked used before any download: one arch's new profile would otherwise delete
+  # the other arch's while it is unused for 2 days, before the loop got to marking it.
+  for profile in "$SRC"/chrome/build/pgo_profiles/*.profdata(N); do touch -a "$profile"; done
+  for target in mac-arm mac; do
+    (cd "$SRC" && python3 tools/update_pgo_profiles.py --target=$target update --gs-url-base=chromium-optimization-profiles/pgo_profiles)
+  done
   (cd "$SRC" && python3 v8/tools/builtins-pgo/download_profiles.py download --depot-tools third_party/depot_tools --check-v8-revision --quiet)
   # CEF's own args for a Release build (cef/tools/gn_args.py; for official builds it adds
   # disable_fieldtrial_testing_config, a no-op for Dew, which passes --disable-field-trial-config) with the dev
   # build's codecs. symbol_level=1: function names and line tables, inlined frames included, enough to symbolicate crashes.
-  ARGS="$(cd "$SRC/cef/tools" && GN_OUT_CONFIGS=Release_GN_arm64 CEF_ENABLE_ARM64=1 \
-    GN_DEFINES="is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false" \
-    python3 -c 'import gn_args; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)["Release_GN_arm64"]))')"
-  if [[ "$(grep -v '^#' "$SRC/$OUT/args.gn" 2>/dev/null)" != "$ARGS" ]]; then
-    mkdir -p "$SRC/$OUT" && print -r -- "$ARGS" > "$SRC/$OUT/args.gn"
-    (cd "$SRC" && gn gen "$OUT")
-  fi
+  # (An assignment first: set -e stops on its failure, never on one inside another command's arguments.)
+  ARGS="$(cef_args "is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false")"
+  write_args "$ARGS"
+elif [[ "$ARCH" != arm64 ]]; then
+  ARGS="$(cef_args "$DEV_DEFINES")"
+  write_args "$ARGS"   # arm64's dev args are automate-git's, as they always were
 fi
 (cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" cefsimple)
 source_state "$STATE/after.diff" || { echo "not packaging: the source tree isn't accounted for (above)" >&2; exit 3; }
@@ -165,7 +208,14 @@ if (( OFFICIAL )); then
     --record "$STATE/inputs.sha256" --official || { echo "not packaging: couldn't record what the build compiled" >&2; exit 3; }
 fi
 (( OFFICIAL )) || [[ -f "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a" ]] ||
-  "$ROOT/scripts/bootstrap-cef.sh" --stock "$CEF_VERSION"   # official: checked above
+  "$ROOT/scripts/bootstrap-cef.sh" --stock "$CEF_VERSION"   # official and x64: checked above
+# Every binary the dist takes from the out dir, and the stock wrapper, is this arch's, and only this arch's.
+for bin in "$SRC/$OUT/Chromium Embedded Framework.framework/Versions/A/Chromium Embedded Framework" \
+           "$SRC/$OUT/Chromium Embedded Framework.framework/Versions/A/Libraries"/*.dylib(N) \
+           "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a"; do
+  [[ "$(lipo -archs "$bin" 2>/dev/null)" == "$MACHO_ARCH" ]] || {
+    echo "${bin:t} is $(lipo -archs "$bin" 2>/dev/null || echo 'not Mach-O'), not $MACHO_ARCH alone ($bin)" >&2; exit 4; }
+done
 rm -rf "$DEST"; mkdir -p "$DEST/Release/Chromium Embedded Framework.framework" "$DEST/build/libcef_dll_wrapper"
 rsync -a --exclude build --exclude Release --exclude Debug --exclude tests/rpspike "$STOCK/" "$DEST/"
 rsync -a "$SRC/$OUT/Chromium Embedded Framework.framework/Versions/A/" "$DEST/Release/Chromium Embedded Framework.framework/"
@@ -200,10 +250,10 @@ if (( OFFICIAL )); then
 fi
 if (( OFFICIAL )); then
   /usr/libexec/PlistBuddy -c "Add :DewEngineBuild string official" "$PLIST"
-  /usr/libexec/PlistBuddy -c "Add :DewPGOProfile string $(<"$SRC/chrome/build/mac-arm.pgo.txt")" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Add :DewPGOProfile string $(<"$SRC/chrome/build/$PGO_TARGET.pgo.txt")" "$PLIST"
   echo "Official codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST, crash symbols in $DEST/symbols"
-  echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
+  echo "ThirdParty/cef/$CURRENT is unchanged; to try it, point a worktree's own ThirdParty/cef/$CURRENT at the dist."
   exit 0
 fi
-ln -sfn "$DEST" "$ROOT/ThirdParty/cef/current"
+ln -sfn "$DEST" "$ROOT/ThirdParty/cef/$CURRENT"
 echo "Codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST"
