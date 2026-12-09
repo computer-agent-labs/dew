@@ -123,8 +123,8 @@ final class ReportBundle {
   /// with neither: no row.
   var healthLabel: String? {
     switch (!samples.isEmpty, freezesFile != nil) {
-    case (true, true): "Dew's health, last 2 hours: memory, CPU, energy, the sites using the most memory, and freezes"
-    case (true, false): "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most memory"
+    case (true, true): "Dew's health, last 2 hours: memory, CPU, energy, the sites using the most resources, and freezes"
+    case (true, false): "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most resources"
     case (false, true): "Dew's health: freezes and how late keys reached Dew"
     case (false, false): nil
     }

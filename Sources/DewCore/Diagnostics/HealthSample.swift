@@ -2,10 +2,10 @@ import Darwin
 import Foundation
 
 // The flight recorder: what Dew and the Mac were doing, recorded
-// before anyone asks, so a report can show the last two hours. A sample every 30 s on the census tick, about 600 bytes;
+// before anyone asks, so a report can show the last two hours. A sample every 30 s on the census tick, about 1 KB;
 // 24 hours kept in the profile's folder. Counts, sizes, rates and sites only: never an address, a title or page text.
 
-/// One sample: Dew's processes by kind, the five largest renderers' sites, the Mac, and Dew's own counts.
+/// One sample: Dew's processes by kind, the five largest renderers and the busiest one, the Mac, and Dew's own counts.
 public struct HealthSample: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable, CaseIterable {
     case browser, renderer, gpu, utility, extensionProcess = "extension", other
@@ -48,12 +48,28 @@ public struct HealthSample: Codable, Sendable, Equatable {
     }
   }
 
-  /// One of the five largest renderers, with the site of a page it draws (`example.com +2` when it draws several).
+  /// A renderer: the site of a page it draws (`example.com +2` when it draws several), its footprint, its CPU since the
+  /// last sample, and whether a page it draws is on screen.
   public struct Renderer: Codable, Sendable, Equatable {
     public var site: String?
     public var footprint: UInt64
-    public init(site: String?, footprint: UInt64) { self.site = site; self.footprint = footprint }
-    enum CodingKeys: String, CodingKey { case site = "s", footprint = "mem" }
+    /// Percent of one core since the last sample (nil in a first sample, which has no rates).
+    public var cpu: Double?
+    /// A page it draws is really on screen: in a window that isn't minimised, covered or on another desktop, with Dew
+    /// not hidden (nil: no page of Dew's is known to use it).
+    public var shown: Bool?
+    public init(site: String?, footprint: UInt64, cpu: Double? = nil, shown: Bool? = nil) {
+      self.site = site; self.footprint = footprint; self.cpu = cpu; self.shown = shown
+    }
+    enum CodingKeys: String, CodingKey { case site = "s", footprint = "mem", cpu, shown = "v" }
+  }
+
+  /// What Dew knows of a renderer's pages, for a sample: the site of the pages it draws (none for private pages and
+  /// pages that aren't web addresses) and whether one of them is really on screen (`TabRuntime.rendererLabels`).
+  public struct RendererLabel: Sendable, Equatable {
+    public var site: String?
+    public var shown: Bool
+    public init(site: String?, shown: Bool) { self.site = site; self.shown = shown }
   }
 
   /// The Mac when the sample was taken.
@@ -93,14 +109,22 @@ public struct HealthSample: Codable, Sendable, Equatable {
   public var interval: Double
   public var groups: [Group]
   public var renderers: [Renderer]
+  /// The page renderer that used the most CPU since the last sample, when it used at least `HealthSampler.busiestFloor`:
+  /// one busy for a while needn't be one of the largest. Extensions' renderers are left out, as from `renderers`: their
+  /// CPU is the extension group's.
+  public var busiest: Renderer?
   public var mac: Mac
   public var dew: Dew
 
-  public init(time: Date, interval: Double, groups: [Group], renderers: [Renderer] = [], mac: Mac = Mac(), dew: Dew = Dew()) {
-    self.time = time; self.interval = interval; self.groups = groups; self.renderers = renderers; self.mac = mac; self.dew = dew
+  public init(time: Date, interval: Double, groups: [Group], renderers: [Renderer] = [], busiest: Renderer? = nil, mac: Mac = Mac(),
+              dew: Dew = Dew()) {
+    self.time = time; self.interval = interval; self.groups = groups; self.renderers = renderers; self.busiest = busiest
+    self.mac = mac; self.dew = dew
   }
 
-  enum CodingKeys: String, CodingKey { case time = "t", interval = "i", groups = "g", renderers = "r", mac = "m", dew = "d" }
+  enum CodingKeys: String, CodingKey {
+    case time = "t", interval = "i", groups = "g", renderers = "r", busiest = "b", mac = "m", dew = "d"
+  }
 
   public var footprint: UInt64 { groups.reduce(0) { $0 + $1.footprint } }
   public var cpu: Double { groups.reduce(0) { $0 + $1.cpu } }
@@ -132,12 +156,16 @@ public struct HealthSampler: Sendable {
 
   init(nanosPerTick: Double) { self.nanosPerTick = nanosPerTick }
 
-  /// The sample for `census` at `time`. `sites` names a page's site for a renderer's pid.
+  /// The least CPU, in percent of one core, that names a sample's busiest renderer: below it, nothing is busy.
+  public static let busiestFloor = 5.0
+
+  /// The sample for `census` at `time`. `labels` says what Dew knows of a renderer's pages, by its pid.
   public mutating func sample(_ census: ProcessCensus, at time: Date, mac: HealthSample.Mac = .init(), dew: HealthSample.Dew = .init(),
-                              sites: [Int32: String] = [:]) -> HealthSample {
+                              labels: [Int32: HealthSample.RendererLabel] = [:]) -> HealthSample {
     let interval = previousTime.map { max(0, time.timeIntervalSince($0)) } ?? 0
     var groups: [HealthSample.Kind: HealthSample.Group] = [:]
     var next: [Int32: Counters] = [:]
+    var cpuByPID: [Int32: Double] = [:]
     for process in census.processes {
       let kind = HealthSample.Kind(process)
       var group = groups[kind] ?? HealthSample.Group(kind: kind)
@@ -150,7 +178,9 @@ public struct HealthSampler: Sendable {
         func delta(_ a: UInt64, _ b: UInt64) -> UInt64 { a >= b ? a - b : a }  // a reused pid starts over
         let cpuNanos: Double = Double(delta(now.cpuTicks, before.cpuTicks)) * nanosPerTick
         let wallNanos: Double = interval * 1e9
-        group.cpu += cpuNanos / wallNanos * 100
+        let cpu = cpuNanos / wallNanos * 100
+        group.cpu += cpu
+        cpuByPID[process.pid] = cpu
         group.energy += delta(now.energy, before.energy)
         group.wakeups += Double(delta(now.wakeups, before.wakeups)) / interval
         group.diskRead += delta(now.read, before.read)
@@ -166,10 +196,16 @@ public struct HealthSampler: Sendable {
       g.wakeups = g.wakeups.rounded()
       return g
     }
-    let renderers = census.processes.filter { HealthSample.Kind($0) == .renderer }
-      .sorted { $0.footprintBytes > $1.footprintBytes }
-      .prefix(5)
-      .map { HealthSample.Renderer(site: sites[$0.pid], footprint: $0.footprintBytes) }
-    return HealthSample(time: time, interval: (interval * 10).rounded() / 10, groups: ordered, renderers: Array(renderers), mac: mac, dew: dew)
+    let all = census.processes.filter { HealthSample.Kind($0) == .renderer }
+    func renderer(_ p: ProcessCensus.Process) -> HealthSample.Renderer {
+      let label = labels[p.pid]
+      return HealthSample.Renderer(site: label?.site, footprint: p.footprintBytes, cpu: cpuByPID[p.pid].map { ($0 * 10).rounded() / 10 },
+                                   shown: label?.shown)
+    }
+    let largest = all.sorted { $0.footprintBytes > $1.footprintBytes }.prefix(5).map(renderer)
+    let busiest = all.max { (cpuByPID[$0.pid] ?? 0) < (cpuByPID[$1.pid] ?? 0) }
+      .flatMap { (cpuByPID[$0.pid] ?? 0) >= Self.busiestFloor ? renderer($0) : nil }
+    return HealthSample(time: time, interval: (interval * 10).rounded() / 10, groups: ordered, renderers: Array(largest), busiest: busiest,
+                        mac: mac, dew: dew)
   }
 }

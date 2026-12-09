@@ -1089,6 +1089,9 @@ struct MediaSessionFrame {
 struct ProcessQuery {
   std::set<int> pids;
   size_t pending = 0;
+  /// The frames asked, and those that answered: one asked that didn't answer in time counts with its last answer.
+  std::vector<std::string> asked;
+  std::set<std::string> answered;
   void (^completion)(NSArray<NSNumber*>*) = nil;
 };
 
@@ -1401,6 +1404,10 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSUInteger _remoteAncestorArmAcks;  // completed remote ancestor arm relays (patch 0056 diagnostics)
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
+  // Each frame's renderer as it last answered a process query, by frame identifier. A frame keeps its identifier only
+  // while it stays in one renderer (a navigation to another renderer makes a new frame), so its last answer stays true
+  // for as long as the frame exists. Pruned to the page's frames at each query.
+  std::map<std::string, int> _framePIDs;
   int _nextLangSampleQuery;
   std::map<int, void (^)(NSString* _Nullable)> _langSampleQueries;
   int _nextFieldScriptQuery;
@@ -4552,16 +4559,23 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   const int query = ++_nextProcessQuery;
   ProcessQuery& q = _processQueries[query];
   q.completion = completion;
+  std::map<std::string, int> kept;
   for (const auto& fid : ids) {
     CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
     if (!f || !f->IsValid()) {
       continue;
     }
+    const std::string frameID = fid.ToString();
+    if (auto known = _framePIDs.find(frameID); known != _framePIDs.end()) {
+      kept.insert(*known);
+    }
     CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PROCESS);
     msg->GetArgumentList()->SetInt(0, query);
     f->SendProcessMessage(PID_RENDERER, msg);
+    q.asked.push_back(frameID);
     ++q.pending;
   }
+  _framePIDs = std::move(kept);
   if (q.pending == 0) {
     [self finishProcessQuery:query];
     return;
@@ -4577,8 +4591,24 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (it == _processQueries.end()) {
     return;
   }
+  // A renderer whose main thread is busy answers nothing in time, and it's the one most worth naming: a frame asked
+  // that didn't answer counts with its last answer (`_framePIDs`), and the main frame's renderer whenever it's known
+  // for the current main frame.
+  std::set<int> found = it->second.pids;
+  for (const auto& frameID : it->second.asked) {
+    if (it->second.answered.count(frameID)) {
+      continue;
+    }
+    if (auto known = _framePIDs.find(frameID); known != _framePIDs.end()) {
+      found.insert(known->second);
+    }
+  }
+  const int mainPID = [self currentMainRendererPID];
+  if (mainPID > 1) {
+    found.insert(mainPID);
+  }
   NSMutableArray<NSNumber*>* pids = [NSMutableArray array];
-  for (int pid : it->second.pids) {
+  for (int pid : found) {
     [pids addObject:@(pid)];
   }
   void (^completion)(NSArray<NSNumber*>*) = it->second.completion;
@@ -6891,11 +6921,19 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 2) {
       return;
     }
+    // Kept even when it comes after its query gave up: the next query that times out on this frame counts it.
+    const std::string frameID = frame ? frame->GetIdentifier().ToString() : std::string();
+    if (frame && args->GetInt(1) > 1) {
+      _framePIDs[frameID] = args->GetInt(1);
+    }
     auto it = _processQueries.find(args->GetInt(0));
     if (it == _processQueries.end()) {
       return;
     }
     it->second.pids.insert(args->GetInt(1));
+    if (frame) {
+      it->second.answered.insert(frameID);
+    }
     if (it->second.pending > 0 && --it->second.pending == 0) {
       [self finishProcessQuery:args->GetInt(0)];
     }

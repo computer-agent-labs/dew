@@ -187,9 +187,10 @@ public final class FlightRecorder {
 
   /// A sample from `census`; written out when the last write is 5 minutes old.
   @discardableResult
-  public func record(_ census: ProcessCensus, mac: HealthSample.Mac, dew: HealthSample.Dew, sites: [Int32: String] = [:]) -> HealthSample {
+  public func record(_ census: ProcessCensus, mac: HealthSample.Mac, dew: HealthSample.Dew,
+                     labels: [Int32: HealthSample.RendererLabel] = [:]) -> HealthSample {
     let now = clock()
-    let sample = sampler.sample(census, at: now, mac: mac, dew: dew, sites: sites)
+    let sample = sampler.sample(census, at: now, mac: mac, dew: dew, labels: labels)
     samples.append(sample)
     let since = now.addingTimeInterval(-Self.kept)
     if let first = samples.firstIndex(where: { $0.time >= since }), first > 0 { samples.removeFirst(first) }

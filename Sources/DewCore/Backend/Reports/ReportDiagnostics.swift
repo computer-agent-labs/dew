@@ -189,7 +189,7 @@ public enum ReportFlightData {
       return s
     }
     let body = (try? encoder.encode(["samples": finite])).map { String(decoding: $0, as: UTF8.self) } ?? #"{"samples":[]}"#
-    let legend = #"{"legend":{"t":"time","i":"seconds the rates cover","g":"process groups","k":"kind","n":"count","mem":"footprint bytes","cpu":"% of one core","e":"billed energy (relative)","wk":"wakeups/s","dr":"disk read bytes","dw":"disk written bytes","r":"5 largest renderers","s":"site","m":"Mac","th":"thermal 0-3","lp":"Low Power Mode","bat":"on battery","pr":"memory pressure 1/2/4","wake":"seconds since wake","d":"Dew","win":"windows","ws":"workspaces","p":"pages","ld":"loaded","md":"media playing","ag":"agents"},"#
+    let legend = #"{"legend":{"t":"time","i":"seconds the rates cover","g":"process groups","k":"kind","n":"count","mem":"footprint bytes","cpu":"% of one core","e":"billed energy (relative)","wk":"wakeups/s","dr":"disk read bytes","dw":"disk written bytes","r":"5 largest renderers","b":"busiest renderer by CPU","s":"site","v":"a page it draws is shown","m":"Mac","th":"thermal 0-3","lp":"Low Power Mode","bat":"on battery","pr":"memory pressure 1/2/4","wake":"seconds since wake","d":"Dew","win":"windows","ws":"workspaces","p":"pages","ld":"loaded","md":"media playing","ag":"agents"},"#
     return DewReportAttachment(kind: .health, name: "health.json", text: legend + body.dropFirst(), contentType: "application/json")
   }
 

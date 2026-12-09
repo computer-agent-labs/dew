@@ -3508,6 +3508,35 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(critical.freed, [left.id])
   }
 
+  /// The flight recorder's renderer labels: which renderers a page uses is remembered between lookups, whether it's
+  /// really on screen is as of each sample, and a freed page's renderer is no longer its. (A frame too busy to answer is
+  /// the engine's: it counts that frame with its last answer.)
+  func testRendererLabelsSayWhetherThePageIsOnScreenNow() async {
+    engine.canDiscardPages = true
+    let shown = openTab("https://shown.test/")
+    let busy = openTab("https://busy.test/")
+    mock(shown).simulatedRendererPIDs = [1]
+    mock(busy).simulatedRendererPIDs = [2]
+    runtime.setVisibleTabs([shown])
+    var labels = await runtime.rendererLabels(refresh: true)
+    XCTAssertEqual(labels[1], .init(site: "shown.test", shown: true))
+    XCTAssertEqual(labels[2], .init(site: "busy.test", shown: false))
+
+    runtime.setVisibleTabs([busy])
+    labels = await runtime.rendererLabels(refresh: false)
+    XCTAssertEqual(labels[2]?.shown, true, "shown as of this sample, without asking again")
+    XCTAssertEqual(labels[1]?.shown, false)
+    runtime.isOnScreen = { _ in false }  // its window minimised, covered or on another desktop, or Dew hidden
+    labels = await runtime.rendererLabels(refresh: false)
+    XCTAssertEqual(labels[2]?.shown, false, "shown in its window isn't on screen")
+    runtime.isOnScreen = { _ in true }
+
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(runtime.discard(busy))
+    labels = await runtime.rendererLabels(refresh: false)
+    XCTAssertNil(labels[2], "a freed page's renderer isn't its any more")
+  }
+
   /// "Keep loaded" holds through macOS's warning while an ordinary hidden page goes; its critical frees it too (the mark
   /// stays for when it's next shown), but not a kept page that's typed into.
   func testMemoryPressureFreesAKeptLoadedPageOnlyWhenCritical() async {

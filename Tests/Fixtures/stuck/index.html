@@ -51,6 +51,11 @@ window.busy = function (ms) {
 };
 // Started on the next turn, so the script that asks for it gets its answer first.
 window.stickFor = function (ms) { setTimeout(function () { window.busy(ms); }, 50); return true; };
+// In a frame: the page around it makes it stick (`postMessage({stickFor: ms})`), and it says when it's loaded.
+window.addEventListener('message', function (e) {
+  if (e.data && typeof e.data.stickFor === 'number') window.stickFor(e.data.stickFor);
+});
+if (window.parent !== window) window.parent.postMessage({stuckFrameReady: true}, '*');
 // A click whose own handler sticks (the input that starts it is what goes unanswered): for `freezeFor` ms, or for ever.
 window.freezeFor = 0;
 document.getElementById('freeze').addEventListener('click', function () { window.busy(window.freezeFor); });

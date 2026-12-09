@@ -2561,19 +2561,36 @@ public final class TabRuntime {
   /// Pages with a running browser (the flight recorder's "loaded").
   public var loadedPageCount: Int { browsers.count }
 
-  /// The site a renderer draws, for the flight recorder's largest renderers: a page's host (`example.com`, or
-  /// `example.com +2` for a renderer several sites share). Private pages and pages that aren't web addresses are left out.
-  public func rendererSites() async -> [Int32: String] {
+  /// What the flight recorder says of each renderer (`HealthSample.RendererLabel`): the site of the pages it draws (a
+  /// page's host, `example.com`, or `example.com +2` for a renderer several sites share; private pages and pages that
+  /// aren't web addresses left out) and whether one of them is really on screen now: shown in a window that isn't
+  /// minimised, covered or on another desktop, with Dew not hidden (`isOnScreen`), not merely shown in its window.
+  ///
+  /// Which renderers a page uses is asked of the engine only with `refresh` (asking costs each page a round trip to its
+  /// renderers) and remembered between; the engine counts a frame too busy to answer in time with its last answer.
+  public func rendererLabels(refresh: Bool) async -> [Int32: HealthSample.RendererLabel] {
+    if refresh { rememberedRenderers = await rendererProcessIDsByPage() }
     var sites: [Int32: Set<String>] = [:]
-    for (id, pids) in await rendererProcessIDsByPage() {
-      guard let tab = findTab(id), !isPrivate(tab), let site = FlightJournal.site(of: tab.url) else { continue }
-      for pid in pids { sites[pid, default: []].insert(site) }
+    var shown: [Int32: Bool] = [:]
+    for (id, pids) in rememberedRenderers {
+      // Closed or freed since it answered: its renderers aren't this page's any more.
+      guard let tab = findTab(id), !tab.liveState.isDiscarded, browsers[id] != nil else { continue }
+      let site = isPrivate(tab) ? nil : FlightJournal.site(of: tab.url)
+      let onScreen = visibleTabIDs.contains(id) && isOnScreen(tab)
+      for pid in pids {
+        if let site { sites[pid, default: []].insert(site) }
+        shown[pid] = (shown[pid] ?? false) || onScreen
+      }
     }
-    return sites.mapValues { set in
-      let sorted = set.sorted()
-      return sorted.count == 1 ? sorted[0] : "\(sorted[0]) +\(sorted.count - 1)"
+    return shown.reduce(into: [:]) { labels, item in
+      let sorted = (sites[item.key] ?? []).sorted()
+      let site = sorted.isEmpty ? nil : sorted.count == 1 ? sorted[0] : "\(sorted[0]) +\(sorted.count - 1)"
+      labels[item.key] = HealthSample.RendererLabel(site: site, shown: item.value)
     }
   }
+
+  /// Each page's renderers as it last answered (`rendererLabels`).
+  private var rememberedRenderers: [UUID: Set<Int32>] = [:]
 
   /// The journal's site for a page: none for a private one.
   func journalSite(_ tab: BrowserTab) -> String? { isPrivate(tab) ? nil : FlightJournal.site(of: tab.url) }

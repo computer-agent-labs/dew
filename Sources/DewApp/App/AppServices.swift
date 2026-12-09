@@ -596,9 +596,8 @@ final class AppServices {
   private(set) static var launchDatabaseOpenedHere: Bool?
   /// What Help's send sheet attaches (`CommandEnvironment.diagnostics`).
   @ObservationIgnored private(set) lazy var reportDiagnostics = ReportDiagnosticsProvider(services: self)
-  /// Renderers' sites, looked up every fifth sample (asking every page for its renderers costs more than the rest).
-  @ObservationIgnored private var rendererSites: [Int32: String] = [:]
-  /// Look up renderer sites on the fifth sample (avoid a `DEW_MSG_PROCESS` IPC burst across all renderers at t = 30 s).
+  /// Look up which renderers each page uses (`TabRuntime.rendererLabels`) on the fifth sample (avoid a `DEW_MSG_PROCESS`
+  /// IPC burst across all renderers at t = 30 s).
   @ObservationIgnored private var samplesSinceSites = 0
   private static var notedLaunch = false
   @ObservationIgnored private var healthObservers: [any NSObjectProtocol] = []
@@ -751,13 +750,12 @@ final class AppServices {
     guard FlightRecorder.isEnabled else { return census }
     let censusDone = ContinuousClock.now
     samplesSinceSites += 1
-    var sitesTime: Duration = .zero
-    if refreshSites || samplesSinceSites >= 5 {
-      let sitesStart = ContinuousClock.now
-      rendererSites = await runtime.rendererSites()
-      sitesTime = ContinuousClock.now - sitesStart
-      samplesSinceSites = 0
-    }
+    let sitesStart = ContinuousClock.now
+    let refresh = refreshSites || samplesSinceSites >= 5
+    if refresh { samplesSinceSites = 0 }
+    // Every sample: whether a page is on screen changes more often than which renderers it uses (asked every 5th).
+    let rendererLabels = await runtime.rendererLabels(refresh: refresh)
+    let sitesTime = ContinuousClock.now - sitesStart
     let mainStart = ContinuousClock.now
     defer {
       FlightRecorder.time("sample", main: ContinuousClock.now - mainStart, total: ContinuousClock.now - started,
@@ -767,7 +765,7 @@ final class AppServices {
     let dew = HealthSample.Dew(windows: windows.open.count, workspaces: library.workspaces.count, pages: tabs.count,
                                loaded: runtime.loadedPageCount, media: tabs.filter { $0.liveState.isPlayingAudio }.count,
                                agents: AppExtras.core?.runningAgents ?? 0)
-    flightRecorder.record(census, mac: MacHealth.current(), dew: dew, sites: rendererSites)
+    flightRecorder.record(census, mac: MacHealth.current(), dew: dew, labels: rendererLabels)
     return census
   }
 

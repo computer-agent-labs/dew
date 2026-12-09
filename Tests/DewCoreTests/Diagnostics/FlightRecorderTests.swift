@@ -44,21 +44,65 @@ final class FlightRecorderTests: XCTestCase {
   func testTheLargestRenderersCarryTheirSiteOnly() {
     var sampler = HealthSampler(nanosPerTick: 1)
     let renderers = (10..<17).map { process(Int32($0), "renderer", mb: UInt64($0) * 10) }
-    let sample = sampler.sample(ProcessCensus(processes: renderers), at: Date(), sites: [16: "example.com", 15: "a.com +2"])
+    let sample = sampler.sample(ProcessCensus(processes: renderers), at: Date(),
+                                labels: [16: .init(site: "example.com", shown: true), 15: .init(site: "a.com +2", shown: false)])
     XCTAssertEqual(sample.renderers.count, 5)
     XCTAssertEqual(sample.renderers.map(\.footprint), [160, 150, 140, 130, 120].map { UInt64($0) << 20 })
     XCTAssertEqual(sample.renderers.map(\.site), ["example.com", "a.com +2", nil, nil, nil])
+    XCTAssertEqual(sample.renderers.map(\.shown), [true, false, nil, nil, nil])
+    XCTAssertNil(sample.busiest, "a first sample has no rates")
   }
 
+  /// A renderer busy for a while needn't be one of the largest: the sample names the busiest by CPU too, with what Dew
+  /// knows of its page; nothing when no renderer is busy.
+  func testTheBusiestRendererIsNamedByCPU() {
+    var sampler = HealthSampler(nanosPerTick: 1)
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    let large = (10..<16).map { process(Int32($0), "renderer", mb: 500) }
+    let labels: [Int32: HealthSample.RendererLabel] = [20: .init(site: "busy.example", shown: false)]
+    _ = sampler.sample(ProcessCensus(processes: large + [process(20, "renderer", mb: 90)]), at: t0, labels: labels)
+    // 30 s on: the small renderer used 30 s of CPU (a whole core), a large one 0.6 s (2 %); an extension more than both.
+    let busy = sampler.sample(ProcessCensus(processes: large.map { p in var p = p; if p.pid == 10 { p.cpuTicks = 600_000_000 }; return p } + [
+      process(20, "renderer", mb: 120, ticks: 30_000_000_000),
+      process(30, "renderer", mb: 40, ticks: 60_000_000_000, extension: true),
+    ]), at: t0.addingTimeInterval(30), labels: labels)
+    XCTAssertFalse(busy.renderers.contains { $0.footprint == 120 << 20 }, "not among the largest")
+    XCTAssertEqual(busy.busiest, .init(site: "busy.example", footprint: 120 << 20, cpu: 100, shown: false))
+    XCTAssertEqual(busy.renderers.first { $0.cpu == 2 }?.footprint, 500 << 20, "the largest carry their CPU too")
+
+    let idle = sampler.sample(ProcessCensus(processes: large + [process(20, "renderer", mb: 120, ticks: 30_600_000_000)]),
+                              at: t0.addingTimeInterval(60), labels: labels)
+    XCTAssertNil(idle.busiest, "2 % of a core isn't busy")
+  }
+
+  /// A heavy sample, every field filled: all six kinds, renderers of several GB with CPU and long sites, a busiest renderer
+  /// that isn't among the largest, a Mac on battery, every count.
   func testASampleIsSmall() throws {
     var sampler = HealthSampler(nanosPerTick: 1)
-    let census = ProcessCensus(processes: [process(1, "", mb: 300)] + (2..<40).map { process(Int32($0), "renderer", mb: 90) })
-    _ = sampler.sample(census, at: Date())
-    let sample = sampler.sample(census, at: Date().addingTimeInterval(30), mac: .init(thermal: 1, onBattery: true, sinceWake: 3600),
-                                dew: .init(windows: 2, workspaces: 5, pages: 120, loaded: 40, media: 1, agents: 1),
-                                sites: Dictionary(uniqueKeysWithValues: (2..<40).map { (Int32($0), "site\($0).example.com") }))
+    func census(_ step: UInt64) -> ProcessCensus {
+      var processes = [process(1, "", mb: 900, ticks: step * 3_456_789_123, energy: step * 987_654_321, wakeups: step * 4_321)]
+      processes += (2..<40).map { process(Int32($0), "renderer", mb: 3_800 - UInt64($0) * 90, ticks: step * UInt64($0) * 123_456_789,
+                                          energy: step * 12_345_678, wakeups: step * 987) }
+      processes += [process(40, "renderer", mb: 120, ticks: step * 29_876_543_210, wakeups: step * 2_345)]
+      processes += [process(41, "gpu-process", mb: 700, ticks: step * 2_345_678_901, energy: step * 98_765_432, wakeups: step * 3_456),
+                    process(42, "utility", mb: 100, ticks: step * 123_456_789, wakeups: step * 99),
+                    process(43, "renderer", mb: 800, ticks: step * 345_678_901, wakeups: step * 77, extension: true),
+                    process(44, "crashpad-handler", mb: 5, ticks: step * 1_234_567)]
+      return ProcessCensus(processes: processes.map { p in
+        var p = p; p.diskReadBytes = step * 5_713_920; p.diskWrittenBytes = step * 3_936_256; return p
+      })
+    }
+    let labels = Dictionary(uniqueKeysWithValues: (2..<41).map {
+      (Int32($0), HealthSample.RendererLabel(site: "a-long-site-name-\($0).example.com +2", shown: $0 == 2))
+    })
+    _ = sampler.sample(census(1), at: Date(timeIntervalSince1970: 1_796_758_950.9))
+    let sample = sampler.sample(census(2), at: Date(timeIntervalSince1970: 1_796_758_981.3),
+                                mac: .init(thermal: 1, lowPower: true, onBattery: true, pressure: 2, sinceWake: 7_658.865_762_948_99),
+                                dew: .init(windows: 3, workspaces: 7, pages: 206, loaded: 47, media: 1, agents: 1), labels: labels)
+    XCTAssertNotNil(sample.busiest)
+    XCTAssertEqual(sample.groups.count, 6)
     let bytes = try FlightRecorder.encoder().encode(sample).count
-    XCTAssertLessThan(bytes, 1_000, "about 600 bytes a sample (\(bytes))")
+    XCTAssertLessThan(bytes, 1_500, "about 1.2 KB a sample at most (\(bytes))")
   }
 
   // MARK: Journal

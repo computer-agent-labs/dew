@@ -2253,6 +2253,42 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect((ended.double ?? 0) > 0, "the page ran on", ended.brief())
       }
 
+      // A renderer whose main thread is busy doesn't answer the page's renderer lookup in time; it's still listed (the
+      // flight recorder names the busiest renderer from these).
+      s.test("hang: a page whose main frame or cross-site frame is stuck still lists that frame's renderer",
+             timeout: 90, requires: web) { ctx in
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+        // Another site, not only another origin: the fixtures' other port on 127.0.0.1 would share the page's renderer.
+        var other = try ctx.unwrap(fixtures.altOrigin.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }, "other origin")
+        other.host = "localhost"
+        other.path = "/stuck/index.html"
+        let frameURL = try ctx.unwrap(other.url, "the frame's address")
+        let br = try await ctx.openBrowser(try ctx.fixture("/stuck/index.html"))
+        _ = try await ctx.js(br.handle, """
+          (addEventListener('message', e => { if (e.data && e.data.stuckFrameReady) window.__frameReady = true; }),
+           document.body.appendChild(Object.assign(document.createElement('iframe'), {id: 'other', src: \(ctx.jsString(frameURL.absoluteString))})),
+           true)
+          """)
+        try await ctx.waitForJS(br.handle, "window.__frameReady === true", timeout: 15)
+        let both = Set(await br.handle.rendererProcessIDs())
+        ctx.log("renderers: \(both.sorted())")
+        if both.count < 2 { try ctx.envBlocked("the frame shares the page's renderer (no site isolation)") }
+
+        _ = try await ctx.js(br.handle, "(document.getElementById('other').contentWindow.postMessage({stickFor: 3000}, '*'), true)")
+        await ctx.sleep(0.4)
+        let frameStuck = Set(await br.handle.rendererProcessIDs())
+        ctx.expectEqual(frameStuck.sorted(), both.sorted(), "the stuck frame's renderer is still listed")
+        await ctx.sleep(3.5)
+
+        _ = try await ctx.js(br.handle, "stickFor(3000)")
+        await ctx.sleep(0.4)
+        let mainStuck = Set(await br.handle.rendererProcessIDs())
+        ctx.expectEqual(mainStuck.sorted(), both.sorted(), "the stuck page's own renderer is still listed")
+        await ctx.sleep(3.5)
+        let after = Set(await br.handle.rendererProcessIDs())
+        ctx.expectEqual(after.sorted(), both.sorted(), "both answer again")
+      }
+
       s.test("lifecycle: close(force:true) → browserDidClose", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
         br.handle.close(force: true)
