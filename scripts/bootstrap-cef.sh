@@ -1,6 +1,11 @@
 #!/bin/zsh
 # Fetch (or adopt) a CEF binary distribution and build libcef_dll_wrapper.a.
 # Usage: scripts/bootstrap-cef.sh                   # the engine to use (below), linked as ThirdParty/cef/current
+#        scripts/bootstrap-cef.sh --arch x86_64     # the same for Intel Macs, linked as ThirdParty/cef/current-x86_64;
+#                                                   # --arch universal links both arches' engines, made into one by
+#                                                   # scripts/universal-cef.py, as current-universal. --arch arm64 (the
+#                                                   # default) is today's current. DEW_ARCH=... does the same. Each arch
+#                                                   # has its own link, so bootstrapping one never changes another's.
 #        scripts/bootstrap-cef.sh --engine stock    # CEF's stock build from CEF's CDN, without Dew's Chromium patches
 #                                                   # (DEW_ENGINE=stock does the same)
 #        scripts/bootstrap-cef.sh --engine published  # the engine Config/public-engine pins, and fail if it pins none
@@ -16,8 +21,15 @@
 set -euo pipefail
 ROOT="${0:A:h:h}"
 CEF_VERSION="158.0.7+g8900448+chromium-158.0.8127.108"
-CEF_DIST_NAME="cef_binary_${CEF_VERSION}_macosarm64"
 CEF_DIR="$ROOT/ThirdParty/cef"
+# Per arch: CEF's platform name in its dist names, the link the app builds against
+# (project.yml's DEW_CEF_LINK_<arch>) and the suffix of Config/public-engine's keys for it.
+typeset -A CEF_PLATFORM=(arm64 macosarm64 x86_64 macosx64)
+typeset -A CEF_LINK=(arm64 current x86_64 current-x86_64 universal current-universal)
+typeset -A PIN_SUFFIX=(arm64 "" x86_64 _x86_64)
+dist_name() { print -r -- "cef_binary_${CEF_VERSION}_${CEF_PLATFORM[$1]}" }
+ENGINE_BIN="Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+WRAPPER="build/libcef_dll_wrapper/libcef_dll_wrapper.a"
 mkdir -p "$CEF_DIR" "$ROOT/ThirdParty/downloads"
 
 # Downloads and unpacks the stock dist $1 (a dist name) into $CEF_DIR unless it's there.
@@ -46,37 +58,46 @@ download_stock() {
   [[ -d "$CEF_DIR/$name" ]] || mv "$CEF_DIR/${name}_beta" "$CEF_DIR/$name"
 }
 
-# Builds the dist $1's libcef_dll_wrapper.a unless it's there (FORCE_WRAPPER=1 rebuilds it).
+# Whether the Mach-O $1 has the slice $2.
+has_slice() { [[ " $(lipo -archs "$1" 2>/dev/null) " == *" $2 "* ]] }
+
+# Builds the dist $1's libcef_dll_wrapper.a for arch $2 (arm64 or x86_64) unless it has that slice already (a universal
+# dist's wrapper has both, and links into either arch's build; FORCE_WRAPPER=1 builds it again). Refuses a dist whose
+# engine lacks the arch: building its wrapper for another arch would leave that dist broken for its own.
 build_wrapper() {
-  local dist="$1"
+  local dist="$1" arch="${2:-arm64}"
   local wrapper="$dist/build/libcef_dll_wrapper/libcef_dll_wrapper.a"
-  if [[ ! -f "$wrapper" || "${FORCE_WRAPPER:-0}" == "1" ]]; then
+  has_slice "$dist/$ENGINE_BIN" "$arch" || { echo "${dist:t}'s engine has no $arch slice: it isn't an engine for $arch" >&2; exit 1; }
+  if [[ ! -f "$wrapper" || "${FORCE_WRAPPER:-0}" == "1" ]] || ! has_slice "$wrapper" "$arch"; then
     command -v cmake >/dev/null || brew install cmake ninja
+    [[ -f "$wrapper" ]] && rm -rf "$dist/build"
     mkdir -p "$dist/build"
-    (cd "$dist/build" && cmake -G Ninja -DPROJECT_ARCH=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 .. >/dev/null && ninja libcef_dll_wrapper)
+    (cd "$dist/build" && cmake -G Ninja -DPROJECT_ARCH="$arch" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 .. >/dev/null && ninja libcef_dll_wrapper)
   fi
   ls -la "$wrapper"
 }
 
-# The pinned engine (Config/public-engine), unpacked once into ThirdParty/cef/published/<uuid>/<dist>: prints that dist's
-# path, or nothing when the pin names no engine for this CEF_VERSION (why on stderr). A download whose SHA-256 isn't the
+# The pinned engine for arch $1 (Config/public-engine: url, sha256, dist and uuid for arm64, url_x86_64 and so on for
+# x86_64; cef_version for both), unpacked once into ThirdParty/cef/published/<uuid>/<dist>: prints that dist's path, or
+# nothing when the pin names no engine for this arch and CEF_VERSION (why on stderr). A download whose SHA-256 isn't the
 # pinned one is deleted and refused.
 pin() { sed -n "s/^$1=//p" "$ROOT/Config/public-engine" 2>/dev/null | head -1; }
 published_engine() {
-  local url="$(pin url)" sha="$(pin sha256)" dist="$(pin dist)" uuid="$(pin uuid)" version="$(pin cef_version)"
+  local arch="$1" k="${PIN_SUFFIX[$1]}"
+  local url="$(pin url$k)" sha="$(pin sha256$k)" dist="$(pin dist$k)" uuid="$(pin uuid$k)" version="$(pin cef_version)"
   if [[ -z "$url" ]]; then
-    echo "Config/public-engine pins no engine yet" >&2; return 0
+    echo "Config/public-engine pins no $arch engine yet" >&2; return 0
   fi
   if [[ -z "$sha" || -z "$dist" || -z "$uuid" ]]; then
-    echo "Config/public-engine is incomplete (url, sha256, dist and uuid are all needed)" >&2; exit 1
+    echo "Config/public-engine is incomplete for $arch (url$k, sha256$k, dist$k and uuid$k are all needed)" >&2; exit 1
   fi
   # They name paths under ThirdParty: only their own forms, so nothing in the pin can reach outside it.
   if [[ ! "$uuid" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] ||
-     [[ "$dist" != cef_binary_* || "$dist" == */* || "$dist" == *..* ]] ||
+     [[ "$dist" != cef_binary_*_${CEF_PLATFORM[$arch]}* || "$dist" == */* || "$dist" == *..* ]] ||
      [[ ! "$sha" =~ '^[0-9a-f]{64}$' ]] ||
      [[ ! "${url:t}" =~ '^[A-Za-z0-9][A-Za-z0-9._+-]*$' || "${url:t}" == *..* ]]; then
-    echo "Config/public-engine is malformed: uuid must be a UUID, dist a cef_binary_* folder name, sha256 64 hex" \
-      "digits and the url end in a plain file name" >&2
+    echo "Config/public-engine is malformed for $arch: uuid must be a UUID, dist a cef_binary_*_${CEF_PLATFORM[$arch]}*" \
+      "folder name, sha256 64 hex digits and the url end in a plain file name" >&2
     exit 1
   fi
   if [[ "$version" != "$CEF_VERSION" ]]; then
@@ -110,46 +131,100 @@ published_engine() {
 }
 
 ENGINE="${DEW_ENGINE:-auto}"
+ARCH="${DEW_ARCH:-arm64}"
 DIST=""
+STOCK_VERSION=""
 while (( $# )); do
   case "$1" in
-    --stock)
-      STOCK_NAME="cef_binary_${2:?CEF version}_macosarm64"
-      download_stock "$STOCK_NAME"
-      build_wrapper "$CEF_DIR/$STOCK_NAME"
-      exit 0 ;;
+    --stock) STOCK_VERSION="${2:?CEF version}"; shift ;;
     --dist)
       # An absolute path: ThirdParty/cef/current links to it, and a relative one would resolve from ThirdParty/cef.
       DIST="${${2:?dist dir}:A}"
       [[ -d "$DIST" ]] || { echo "no CEF distribution at $DIST" >&2; exit 1; }
       shift ;;
     --engine) ENGINE="${2:?auto, published or stock}"; shift ;;
-    *) echo "usage: ${0:t} [--engine auto|published|stock] [--dist DIR] | --stock VERSION" >&2; exit 2 ;;
+    --arch) ARCH="${2:?arm64, x86_64 or universal}"; shift ;;
+    *) echo "usage: ${0:t} [--arch arm64|x86_64|universal] [--engine auto|published|stock] [--dist DIR] | --stock VERSION [--arch A]" >&2; exit 2 ;;
   esac
   shift
 done
 [[ "$ENGINE" == (auto|published|stock) ]] || { echo "DEW_ENGINE / --engine is auto, published or stock, not $ENGINE" >&2; exit 2; }
+[[ "$ARCH" == (arm64|x86_64|universal) ]] || { echo "DEW_ARCH / --arch is arm64, x86_64 or universal, not $ARCH" >&2; exit 2; }
 
-# A source-built dist (scripts/build-codec-cef.sh): the patched proprietary-codec build, else the older unpatched codec
-# build. Only with no option: --engine published and --engine stock mean that engine.
-CODEC_DIST="$CEF_DIR/${CEF_DIST_NAME}_codecs"
-PATCHED_DIST="${CODEC_DIST}_patched"
-if [[ -z "$DIST" && "$ENGINE" == auto && -d "$PATCHED_DIST" ]]; then DIST="$PATCHED_DIST"; fi
-if [[ -z "$DIST" && "$ENGINE" == auto && -d "$CODEC_DIST" ]]; then DIST="$CODEC_DIST"; fi
-if [[ -z "$DIST" && "$ENGINE" != stock ]]; then
-  DIST="$(published_engine)" || exit 1   # a refused or failed download stops here, never falls back to stock
-  if [[ -z "$DIST" && "$ENGINE" == published ]]; then
-    echo "--engine published: there is no pinned engine to use" >&2; exit 1
+if [[ -n "$STOCK_VERSION" ]]; then
+  [[ "$ARCH" != universal ]] || { echo "--stock: one arch at a time (arm64 or x86_64)" >&2; exit 2; }
+  STOCK_NAME="cef_binary_${STOCK_VERSION}_${CEF_PLATFORM[$ARCH]}"
+  download_stock "$STOCK_NAME"
+  build_wrapper "$CEF_DIR/$STOCK_NAME" "$ARCH"
+  exit 0
+fi
+
+# The dist for arch $1 (arm64 or x86_64), with no --dist: a source-built dist (scripts/build-codec-cef.sh: the patched
+# proprietary-codec build, else the older unpatched codec build; only with no --engine), else the pinned engine, else
+# CEF's stock build. Says which on stderr and prints its path.
+choose_dist() {
+  local arch="$1" name="$(dist_name "$1")" dist=""
+  local codec="$CEF_DIR/${name}_codecs"
+  if [[ "$ENGINE" == auto && -d "${codec}_patched" ]]; then dist="${codec}_patched"
+  elif [[ "$ENGINE" == auto && -d "$codec" ]]; then dist="$codec"; fi
+  if [[ -z "$dist" && "$ENGINE" != stock ]]; then
+    dist="$(published_engine "$arch")" || exit 1   # a refused or failed download stops here, never falls back to stock
+    if [[ -z "$dist" && "$ENGINE" == published ]]; then
+      echo "--engine published: there is no pinned $arch engine to use" >&2; exit 1
+    fi
+    [[ -n "$dist" ]] && echo "Engine ($arch): Dew's release engine $(pin uuid${PIN_SUFFIX[$arch]}), with its Chromium patches" >&2
   fi
-  [[ -n "$DIST" ]] && echo "Engine: Dew's release engine $(pin uuid), with its Chromium patches"
-fi
-if [[ -z "$DIST" ]]; then
-  DIST="$CEF_DIR/$CEF_DIST_NAME"
-  download_stock "$CEF_DIST_NAME"
-  echo "Engine: CEF's stock build, without Dew's Chromium patches (HACKING.md, \"Dew's Chromium patches\")"
+  if [[ -z "$dist" ]]; then
+    dist="$CEF_DIR/$name"
+    download_stock "$name" >&2
+    echo "Engine ($arch): CEF's stock build, without Dew's Chromium patches (HACKING.md, \"Dew's Chromium patches\")" >&2
+  fi
+  print -r -- "$dist"
+}
+
+LINK="$CEF_DIR/${CEF_LINK[$ARCH]}"
+if [[ "$ARCH" == universal && -z "$DIST" ]]; then
+  # Both arches' engines, of the same kind (both stock, both the same source-built kind, or both pinned): a universal
+  # app with Dew's patches on one chip and not the other would behave differently on the two.
+  arm="$(choose_dist arm64)"; x64="$(choose_dist x86_64)"
+  build_wrapper "$arm" arm64; build_wrapper "$x64" x86_64
+  kind_arm="${${arm:t}/_macosarm64/}"; kind_x64="${${x64:t}/_macosx64/}"
+  [[ "$kind_arm" == "$kind_x64" ]] || {
+    echo "--arch universal: the arm64 engine is ${arm:t} but the x86_64 one is ${x64:t}; a universal app needs the same" \
+      "engine for both (DEW_ENGINE=stock takes CEF's stock build for both)" >&2
+    exit 1
+  }
+  DIST="${arm:h}/${${arm:t}/_macosarm64/_macosuniversal}"
+  [[ "${arm:h}" == "${x64:h}" ]] || DIST="$CEF_DIR/universal/${${arm:h}:t}+${${x64:h}:t}/${${arm:t}/_macosarm64/_macosuniversal}"
+  # Made again only when either arch's engine or wrapper, or the merge script, changed (a merge is a minute's lipo of
+  # two engines), and only kept while it really has both slices in its engine and wrapper.
+  stamp="${arm:A}|${x64:A}|$(stat -f %m "$arm/$ENGINE_BIN" "$x64/$ENGINE_BIN" "$arm/$WRAPPER" "$x64/$WRAPPER" | tr '\n' ' ')|$(shasum -a 256 "$ROOT/scripts/universal-cef.py" | cut -d' ' -f1)"
+  if [[ "$(cat "$DIST/.dew-universal-sources" 2>/dev/null)" == "$stamp" ]] &&
+     has_slice "$DIST/$ENGINE_BIN" arm64 && has_slice "$DIST/$ENGINE_BIN" x86_64 &&
+     has_slice "$DIST/$WRAPPER" arm64 && has_slice "$DIST/$WRAPPER" x86_64; then
+    echo "Engine (universal): ${DIST:t} is up to date"
+  else
+    python3 "$ROOT/scripts/universal-cef.py" "$arm" "$x64" "$DIST"
+    print -r -- "$stamp" > "$DIST/.dew-universal-sources"
+  fi
+elif [[ -z "$DIST" ]]; then
+  DIST="$(choose_dist "$ARCH")"
 fi
 
-ln -sfn "$DIST" "$CEF_DIR/current"
-echo "CEF: $(readlink "$CEF_DIR/current")"
+# Never link an engine for another arch (a --dist, say): an arch's link always holds an engine with its slices.
+for a in ${=${${ARCH:#universal}:-arm64 x86_64}}; do
+  has_slice "$DIST/$ENGINE_BIN" $a || { echo "${DIST:t}'s engine has no $a slice: not linked as ${LINK:t}" >&2; exit 1; }
+done
+ln -sfn "$DIST" "$LINK"
+echo "CEF ($ARCH): ${LINK:t} -> $(readlink "$LINK")"
 
-build_wrapper "$CEF_DIR/current"
+if [[ "$ARCH" == universal ]]; then
+  for a in arm64 x86_64; do
+    has_slice "$LINK/$ENGINE_BIN" $a || { echo "--arch universal: ${LINK:A}'s engine has no $a slice" >&2; exit 1; }
+  done
+  has_slice "$LINK/$WRAPPER" arm64 && has_slice "$LINK/$WRAPPER" x86_64 ||
+    { echo "--arch universal: ${LINK:A} has no universal libcef_dll_wrapper.a (scripts/universal-cef.py makes one)" >&2; exit 1; }
+  ls -la "$LINK/$WRAPPER"
+else
+  build_wrapper "$LINK" "$ARCH"
+fi

@@ -23,14 +23,25 @@ PUBLIC ?=
 ifneq ($(filter-out 1,$(PUBLIC)),)
 $(error PUBLIC=$(PUBLIC): only PUBLIC=1 (the build the public repository makes))
 endif
-DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)$(if $(E2E),-shipped)$(if $(PUBLIC),-public)
+# `ARCH=x86_64` (Intel Macs) or `ARCH=universal` (both, as releases ship): the app for those Macs, against that arch's
+# engine (`make bootstrap ARCH=…` fetches it as ThirdParty/cef/current-<arch>), in a DerivedData of its own so it never
+# replaces the arm64 build. arm64, the default, is today's build. Only from the command line: an ARCH in the
+# environment (some shells and tools set one) never changes what `make` builds.
+ARCH := $(if $(filter command line,$(origin ARCH)),$(ARCH),arm64)
+ifneq ($(filter-out arm64 x86_64 universal,$(ARCH)),)
+$(error ARCH=$(ARCH): arm64 (the default), x86_64 or universal)
+endif
+ARCH_NON_DEFAULT := $(filter-out arm64,$(ARCH))
+CEF_LINK := ThirdParty/cef/current$(if $(ARCH_NON_DEFAULT),-$(ARCH))
+DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)$(if $(E2E),-shipped)$(if $(PUBLIC),-public)$(if $(ARCH_NON_DEFAULT),-$(ARCH))
 # A public build from this checkout names no server and no usage stats project (only one in the build's environment), as
 # the public repository's doesn't (Config/Backend.xcconfig would read Private/Config/Server.xcconfig here).
 GLASS_FLAGS := $(if $(GLASS_LAB),DEW_GLASS_CONDITION=DEW_MAX_GLASS_LAB) \
   $(if $(PUBLIC),DEW_SERVER_URL= DEW_APPLE_SERVICES_ID= DEW_APPLE_REDIRECT_URL= DEW_APPLE_BROWSER_RETURN_URL= DEW_PRIVATE_EXPECTED= \
     DEW_POSTHOG_KEY=$(DEW_POSTHOG_KEY)) \
   $(if $(E2E),DEW_E2E_CONDITION_$(CONFIG)= 'DEW_HARNESS_EXCLUDES_$(CONFIG)=$$(DEW_HARNESS_EXCLUDES_Release)' \
-    'DEW_HARNESS_SOURCES_$(CONFIG)=*')
+    'DEW_HARNESS_SOURCES_$(CONFIG)=*') \
+  $(if $(ARCH_NON_DEFAULT),DEW_ARCH=$(ARCH) 'ARCHS=$(if $(filter universal,$(ARCH)),arm64 x86_64,$(ARCH))' ONLY_ACTIVE_ARCH=NO)
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=
@@ -46,7 +57,7 @@ deps:
 	@command -v node >/dev/null || echo "note: Node.js runs the mock backend (scripts/dev-app.sh, make try) and the E2E fixture server (brew install node)"
 
 bootstrap:
-	scripts/bootstrap-cef.sh
+	scripts/bootstrap-cef.sh --arch $(ARCH)
 
 gen:
 ifeq ($(PUBLIC),1)
@@ -59,6 +70,7 @@ endif
 # Dew's UI is AppKit only: after the build, scripts/check-no-swiftui.sh fails it when any Mach-O in the app links or
 # imports SwiftUI, SwiftUICore or AttributeGraph (the source side is `make lint`'s no-SwiftUI rule).
 build: gen
+	@test -e "$(CEF_LINK)/include/cef_app.h" || { echo "No engine for ARCH=$(ARCH) at $(CEF_LINK): run make bootstrap$(if $(ARCH_NON_DEFAULT), ARCH=$(ARCH)) first." >&2; exit 2; }
 	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build
 	scripts/check-no-swiftui.sh "$(APP)"
 
@@ -75,7 +87,7 @@ try:
 	@echo "make try: CONFIG=$(CONFIG) isn't one it runs: Debug, or Release (what ships)"; exit 2
 else
 try: build
-	scripts/dev-app.sh --this-desktop $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
+	scripts/dev-app.sh --this-desktop $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab) $(if $(ARCH_NON_DEFAULT),--app "$(APP)")
 endif
 
 # `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; HACKING.md, "Unit
@@ -102,6 +114,9 @@ lint:
 	python3 scripts/lint.py
 
 test: lint gen
+ifneq ($(ARCH_NON_DEFAULT),)
+	@echo "make test runs the unit tests for this Mac's chip (arm64): leave ARCH out" >&2; exit 2
+endif
 ifneq ($(strip $(UNIT_FULL)),)
 	@echo "unit tests: full run (UNIT_ALL=$(UNIT_FULL))"
 	$(CHECK_CONFIGS)

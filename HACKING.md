@@ -31,6 +31,12 @@ make try      # opens it as this checkout's own instance (below)
 
 `make CONFIG=Release build` builds the Release configuration, the one that ships; it leaves out the E2E test runner.
 
+`ARCH=x86_64` builds Dew for Intel Macs, and `ARCH=universal` for both kinds of Mac, as releases ship it. Bootstrap
+first: `make bootstrap ARCH=x86_64` links that arch's engine as `ThirdParty/cef/current-x86_64`. For universal it takes
+the arm64 and x86_64 engines and makes one engine with both (`scripts/universal-cef.py`), linked as
+`current-universal`. Then `make build ARCH=x86_64` builds into `build/DerivedData-x86_64`. Each arch has its own engine
+link and its own DerivedData, so building one never replaces another. Plain `make` stays arm64.
+
 ### Dew's Chromium patches
 
 Dew carries a set of Chromium patches (one-tab browser windows, popups in the page, extension UI without Chrome's

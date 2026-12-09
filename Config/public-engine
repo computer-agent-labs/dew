@@ -2,6 +2,9 @@
 # a Dew release shipped, with Dew's Chromium patches, published as a release asset of this repository. Dew's release
 # process writes this file when it publishes an engine; bootstrap downloads that engine and checks its SHA-256 before
 # using it (HACKING.md, "Dew's Chromium patches"). An empty url pins nothing, and bootstrap then takes CEF's own build.
+# The keys below are the arm64 engine's. An Intel (x86_64) engine adds url_x86_64, sha256_x86_64, dist_x86_64 and
+# uuid_x86_64 (cef_version is shared): `make bootstrap ARCH=x86_64` uses it, and ARCH=universal needs both engines pinned
+# (or neither), never a pinned one with a stock one.
 url=
 sha256=
 dist=

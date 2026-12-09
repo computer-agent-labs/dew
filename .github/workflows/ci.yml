@@ -1,4 +1,6 @@
-# Dew's public CI: `make lint`, a Debug build against the pinned stock CEF, and the unit tests, ad hoc signed.
+# Dew's public CI: `make lint`, a Debug build against the pinned stock CEF, and the unit tests, ad hoc signed; and a
+# Debug build for Intel Macs (x86_64) against CEF's stock Intel build, so code that compiles only on Apple silicon
+# fails in the PR.
 #
 # Fork code runs here, so the rules are strict:
 # - `pull_request` and pushes to main only, never `pull_request_target`; a read-only token and no secrets.
@@ -280,11 +282,130 @@ jobs:
           path: build/DerivedData
           key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
 
+  # Dew for Intel Macs: a Debug build for x86_64 (`make build ARCH=x86_64`) against CEF's stock Intel build, on the
+  # same Apple silicon image (it cross-compiles; nothing runs). Build only: the unit tests run in the job above.
+  macos-x86_64:
+    name: Intel build
+    needs: changes
+    if: github.repository == 'computer-agent-labs/dew' && needs.changes.outputs.app == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      XCODE_VERSION: "27.2"
+      XCODEGEN_VERSION: 2.46.0
+      XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+      XCODEBUILD_FLAGS: COMPILER_INDEX_STORE_ENABLE=NO
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The DerivedData cache's file times read the commits since the cache's (Reset file times).
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - name: Select Xcode
+        run: |
+          sudo rm /Applications/Xcode.app
+          sudo mv "/Applications/Xcode_${XCODE_VERSION}.app" /Applications/Xcode.app
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Pinned CEF version
+        id: cef
+        run: |
+          version="$(sed -n 's/^CEF_VERSION="\(.*\)"$/\1/p' scripts/bootstrap-cef.sh)"
+          [ -n "$version" ] || { echo "no CEF_VERSION line in scripts/bootstrap-cef.sh" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist=cef_binary_${version}_macosx64" >> "$GITHUB_OUTPUT"
+      # The stock Intel CEF and its x86_64 libcef_dll_wrapper.a, cached apart from the arm64 job's. Only pushes to main
+      # save it.
+      - name: Restore CEF
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ThirdParty/cef
+          key: cef-x86_64-${{ runner.os }}-${{ runner.arch }}-xcode${{ env.XCODE_VERSION }}-${{ steps.cef.outputs.version }}-${{ hashFiles('scripts/bootstrap-cef.sh') }}
+      - name: Bootstrap CEF
+        env:
+          DEW_ENGINE: stock
+          CEF_DIST: ${{ steps.cef.outputs.dist }}
+        run: |
+          make bootstrap ARCH=x86_64
+          rm -rf "ThirdParty/cef/$CEF_DIST/Debug" ThirdParty/downloads
+      - name: Save CEF
+        if: github.event_name == 'push' && steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ThirdParty/cef
+          key: ${{ steps.cef-cache.outputs.cache-primary-key }}
+      - name: DerivedData key
+        id: dd
+        env:
+          CEF_VERSION: ${{ steps.cef.outputs.version }}
+          PROJECT_HASH: ${{ hashFiles('project.yml', 'scripts/bootstrap-cef.sh') }}
+        run: echo "prefix=deriveddata-x86_64-${RUNNER_OS}-${RUNNER_ARCH}-xcode${XCODE_VERSION}-${CEF_VERSION}-${PROJECT_HASH}-" >> "$GITHUB_OUTPUT"
+      - name: Restore DerivedData
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/DerivedData-x86_64
+          key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.dd.outputs.prefix }}
+      # Xcode rebuilds a file whose time changed since its last build, and a checkout dates every file now. So every
+      # tracked file and the CEF (a fresh download when its cache missed) get one time, the commit time of the cache's
+      # commit (build/DerivedData-x86_64/dew-ci-commit), else of this one: the same on main and on the PRs that use its cache,
+      # and recent, as tests that date their fixtures expect. On a PR, what differs from the cache's commit gets now. A
+      # cache whose commit this checkout doesn't have is dropped.
+      - name: Reset file times
+        env:
+          TZ: UTC
+        run: |
+          stamp=build/DerivedData-x86_64/dew-ci-commit
+          cached=""
+          if [ -f "$stamp" ]; then
+            cached="$(cat "$stamp")"
+            if ! [[ "$cached" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$cached^{commit}" 2>/dev/null; then
+              echo "the cache's commit isn't in this checkout: building from scratch"
+              rm -rf build/DerivedData-x86_64
+              cached=""
+            fi
+          fi
+          time="$(git show -s --date=format-local:%Y%m%d%H%M.%S --format=%cd "${cached:-HEAD}")"
+          git ls-files -z | xargs -0 touch -h -t "$time"
+          find ThirdParty/cef -exec touch -h -t "$time" {} +
+          [ -n "$cached" ] || exit 0
+          n=0
+          while IFS= read -r -d '' path; do
+            if [ -e "$path" ]; then touch -h "$path"; n=$((n + 1)); fi
+          done < <(git diff --name-only -z --no-renames "$cached" HEAD)
+          echo "DerivedData from $cached: $n file(s) differ from it"
+      - name: Build
+        id: build
+        run: make build ARCH=x86_64
+      # Main's x86_64 DerivedData for the next PRs, once the build passed, stamped with its commit (as the arm64 job's).
+      - name: Trim DerivedData
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.build.outcome == 'success' }}
+        run: |
+          rm -rf build/DerivedData-x86_64/Logs
+          git rev-parse HEAD > build/DerivedData-x86_64/dew-ci-commit
+          du -sh build/DerivedData-x86_64
+      - name: Save DerivedData
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/DerivedData-x86_64
+          key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
+
   # The rest summed up in one status. It fails when any job it needs failed or was canceled, and passes when they
   # passed or a path filter skipped them.
   required:
     name: Required checks
-    needs: [changes, lint, workflows, macos]
+    needs: [changes, lint, workflows, macos, macos-x86_64]
     if: always() && github.repository == 'computer-agent-labs/dew'
     runs-on: ubuntu-latest
     timeout-minutes: 5

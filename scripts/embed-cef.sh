@@ -5,11 +5,21 @@
 # grants (camera, microphone, screen recording, local network) and Keychain access across rebuilds; ad hoc builds
 # are a new app to macOS after every rebuild.
 # Called from the "Dew Package" aggregate target (env from Xcode) or manually: embed-cef.sh <app> <products-dir>
+# The engine comes from CEF_ROOT (project.yml: the dist for the build's DEW_ARCH), else ThirdParty/cef/current; the
+# build's ARCHS (else arm64) are the slices every embedded binary keeps.
 set -euo pipefail
 APP="${1:-$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app}"
 PRODUCTS="${2:-$BUILT_PRODUCTS_DIR}"
 ROOT="${0:A:h:h}"
-CEF_SRC="$ROOT/ThirdParty/cef/current/Release/Chromium Embedded Framework.framework"
+CEF_DIST="${CEF_ROOT:-$ROOT/ThirdParty/cef/current}"
+CEF_SRC="$CEF_DIST/Release/Chromium Embedded Framework.framework"
+WANT_ARCHS=(${=${ARCHS:-arm64}})
+[[ -d "$CEF_SRC" ]] || { echo "error: no CEF framework at $CEF_SRC (scripts/bootstrap-cef.sh --arch ${DEW_ARCH:-arm64})" >&2; exit 1; }
+# An engine without one of the build's slices would make an app that can't open on those Macs: stop here instead.
+cef_archs=" $(lipo -archs "$CEF_SRC/Chromium Embedded Framework") "
+for a in $WANT_ARCHS; do
+  [[ "$cef_archs" == *" $a "* ]] || { echo "error: the engine at ${CEF_DIST:A} has no $a slice (it has:$cef_archs)" >&2; exit 1; }
+done
 FW_DIR="$APP/Contents/Frameworks"
 DEST="$FW_DIR/Chromium Embedded Framework.framework"
 mkdir -p "$FW_DIR"
@@ -24,7 +34,7 @@ STAMP="$PRODUCTS/.cef-embedded-stamp"
 # Dist path + binary mtime + patch list: a dist rebuilt in place (new Chromium patch) must be re-embedded too.
 # A stock dist has no patch list: that's an empty list, not an error (pipefail would end the script here, silently).
 # DewChromiumPatches.
-SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$(stat -f %m "$CEF_SRC/Chromium Embedded Framework")|$(/usr/libexec/PlistBuddy -c 'Print :DewChromiumPatches' "$CEF_SRC/Resources/Info.plist" 2>/dev/null | tr -d ' \n' || true)|$IDENTITY"
+SRC_ID="${CEF_DIST:A}|$(stat -f %m "$CEF_SRC/Chromium Embedded Framework")|$(/usr/libexec/PlistBuddy -c 'Print :DewChromiumPatches' "$CEF_SRC/Resources/Info.plist" 2>/dev/null | tr -d ' \n' || true)|$IDENTITY"
 if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   rm -rf "$DEST"
   mkdir -p "$DEST/Versions/A"
@@ -93,24 +103,37 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :DewPrivateExpected' "$APP/Contents/I
   codesign --verify --strict "$APP/Contents/Library/PasswordsExport.app" >/dev/null
 fi
 rmdir "$APP/Contents/Library" 2>/dev/null || true
-# Dew ships arm64 only (`project.yml: ARCHS = arm64`); strip unused x86_64 slices from FAT embedded frameworks.
-thin_arm64_binary() {
+# Embedded universal frameworks keep only the build's slices (ARCHS): an arm64 build drops their x86_64 slices, an
+# x86_64 build their arm64 ones, a universal build keeps both. Returns 0 when it changed the binary (it needs signing
+# again), 1 when there was nothing to drop. A binary missing one of the build's slices fails the build.
+thin_to_build_archs() {
   local bin="$1"
   [[ -e "$bin" ]] || return 1
   local resolved="${bin:A}"
-  local archs
-  archs="$(lipo -archs "$resolved" 2>/dev/null || true)"
-  [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]] || return 1
+  local -a have keep
+  have=(${=$(lipo -archs "$resolved" 2>/dev/null || true)})
+  (( ${#have} )) || return 1
+  local a
+  for a in $WANT_ARCHS; do
+    (( ${have[(Ie)$a]} )) || { echo "error: ${bin#$APP/} has no $a slice (it has: $have)" >&2; exit 1; }
+  done
+  for a in $have; do (( ${WANT_ARCHS[(Ie)$a]} )) || { keep=($WANT_ARCHS); break; }; done
+  (( ${#keep} )) || return 1
   local tmp
-  tmp="$(mktemp "${TMPDIR:-/tmp}/dew-arm64.XXXXXX")"
-  lipo -thin arm64 "$resolved" -output "$tmp" || { rm -f "$tmp"; return 1; }
+  tmp="$(mktemp "${TMPDIR:-/tmp}/dew-thin.XXXXXX")"
+  if (( ${#keep} == 1 )); then
+    lipo -thin "$keep[1]" "$resolved" -output "$tmp" || { rm -f "$tmp"; return 1; }
+  else
+    local -a extract=(); for a in $keep; do extract+=(-extract "$a"); done
+    lipo "$resolved" "${extract[@]}" -output "$tmp" || { rm -f "$tmp"; return 1; }
+  fi
   chmod 755 "$tmp"
   mv -f "$tmp" "$resolved"
 }
 SQLCIPHER_FW="$FW_DIR/SQLCipher.framework"
 if [[ -e "$SQLCIPHER_FW/SQLCipher" ]]; then
   chmod -R u+w "$SQLCIPHER_FW"
-  if thin_arm64_binary "$SQLCIPHER_FW/SQLCipher"; then
+  if thin_to_build_archs "$SQLCIPHER_FW/SQLCipher"; then
     if [[ "$IDENTITY" == "-" ]]; then
       codesign --force --sign "$IDENTITY" --timestamp=none "$SQLCIPHER_FW" >/dev/null
     fi
@@ -119,7 +142,7 @@ fi
 SPARKLE_FW="$FW_DIR/Sparkle.framework"
 if [[ -d "$SPARKLE_FW/Versions/B" ]]; then
   chmod -R u+w "$SPARKLE_FW"
-  # Dew is not sandboxed (release packaging's `sign_sparkle`); drop unused XPCServices and x86_64 slices.
+  # Dew is not sandboxed (release packaging's `sign_sparkle`); drop unused XPCServices and slices.
   sparkle_changed=0
   if [[ -d "$SPARKLE_FW/Versions/B/XPCServices" ]]; then
     rm -rf "$SPARKLE_FW/Versions/B/XPCServices"
@@ -135,7 +158,7 @@ if [[ -d "$SPARKLE_FW/Versions/B" ]]; then
       fi
     fi
     for sp_bin in "$SPARKLE_FW/Versions/B/Sparkle" "$SPARKLE_FW/Versions/B/Autoupdate" "$SPARKLE_FW/Versions/B/Updater.app/Contents/MacOS/Updater"; do
-      if thin_arm64_binary "$sp_bin"; then
+      if thin_to_build_archs "$sp_bin"; then
         sparkle_changed=1
       fi
     done

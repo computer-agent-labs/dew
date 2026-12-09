@@ -49,8 +49,22 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MACOSX_DEPLOYMENT_TARGET: "15.0"
-    ARCHS: arm64
-    ONLY_ACTIVE_ARCH: YES
+    # Which Macs the build runs on: DEW_ARCH is arm64 (the default: Apple silicon, as fast to build as ever), x86_64
+    # (Intel) or universal (both, what releases ship). It picks the slices and the engine: ThirdParty/cef/current is
+    # the arm64 engine, current-x86_64 and current-universal the others (scripts/bootstrap-cef.sh --arch). `make build
+    # ARCH=x86_64` passes it, into a DerivedData of its own.
+    DEW_ARCH: arm64
+    DEW_ARCHS_arm64: arm64
+    DEW_ARCHS_x86_64: x86_64
+    DEW_ARCHS_universal: arm64 x86_64
+    DEW_CEF_LINK_arm64: current
+    DEW_CEF_LINK_x86_64: current-x86_64
+    DEW_CEF_LINK_universal: current-universal
+    DEW_ONLY_ACTIVE_ARCH_arm64: YES
+    DEW_ONLY_ACTIVE_ARCH_x86_64: NO
+    DEW_ONLY_ACTIVE_ARCH_universal: NO
+    ARCHS: $(DEW_ARCHS_$(DEW_ARCH))
+    ONLY_ACTIVE_ARCH: $(DEW_ONLY_ACTIVE_ARCH_$(DEW_ARCH))
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
@@ -58,7 +72,7 @@ settings:
     DEAD_CODE_STRIPPING: YES
     CLANG_CXX_LANGUAGE_STANDARD: c++20
     CLANG_CXX_LIBRARY: libc++
-    CEF_ROOT: $(SRCROOT)/ThirdParty/cef/current
+    CEF_ROOT: $(SRCROOT)/ThirdParty/cef/$(DEW_CEF_LINK_$(DEW_ARCH))
     # Dew's glass is our own in every build (MaxGlass.swift). The developer-only lab (`make build GLASS=lab`) sets this to
     # DEW_MAX_GLASS_LAB (its switches and Apple's-glass arm for benchmarks); empty for the product.
     DEW_GLASS_CONDITION: ""
@@ -497,7 +511,7 @@ aggregateTargets:
       - name: Acknowledgements
         basedOnDependencyAnalysis: false
         script: |
-          python3 "$SRCROOT/scripts/generate-acknowledgements.py" \
+          python3 "$SRCROOT/scripts/generate-acknowledgements.py" --cef "$CEF_ROOT" \
             --packages "${DEW_SOURCE_PACKAGES:-${BUILD_DIR%/Build/Products}/SourcePackages}" \
             --out "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app/Contents/Resources/Acknowledgements.deflate"
       - name: Embed CEF framework and helpers
