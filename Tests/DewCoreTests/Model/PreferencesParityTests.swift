@@ -64,6 +64,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
     XCTAssertTrue(prefs.automaticPageWidthFit)
+    XCTAssertTrue(prefs.automaticPictureInPicture, "Automatic Picture in Picture: on")
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
@@ -125,7 +126,7 @@ final class PreferencesParityTests: XCTestCase {
       .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
-      .automaticPageWidthFit: K.automaticPageWidthFit,
+      .automaticPageWidthFit: K.automaticPageWidthFit, .automaticPictureInPicture: K.automaticPictureInPicture,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews, .missionControlOverlay: K.missionControlOverlay,
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar,

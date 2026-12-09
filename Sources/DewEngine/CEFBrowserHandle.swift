@@ -537,6 +537,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
   func exitPictureInPicture() { core.exitPictureInPicture() }
+  func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) {
+    core.enterPictureInPictureAutomatically { entered in MainActor.assumeIsolated { completion(entered) } }
+  }
   func stopScreenShare() { core.stopScreenShare() }
   func shareInstead(_ page: BrowserID) { core.shareInsteadBrowser(page.rawValue) }
   func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }

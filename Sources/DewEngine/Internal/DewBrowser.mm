@@ -9405,6 +9405,44 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
                 }];
 }
 
+- (void)enterPictureInPictureAutomaticallyWithCompletion:(void (^)(BOOL entered))completion {
+  // Automatic Picture in Picture, the page left playing: only the video heard now in the page's own document (playing,
+  // not muted, volume above 0), drawn at least 100 x 100, the largest of them; never one the page marked
+  // disablePictureInPicture (Chromium refuses those in requestPictureInPicture), never in the page's full screen, never
+  // over Picture in Picture the page has already. It only opens one. Transient user activation, as for the toggle.
+  static NSString* const kScript =
+      @"(async () => {"
+       "  if (document.pictureInPictureElement || document.fullscreenElement) return 'none';"
+       "  try { if (window.documentPictureInPicture && documentPictureInPicture.window) return 'none'; } catch (e) {}"
+       "  const all = [];"
+       "  const collect = (root) => { root.querySelectorAll('video').forEach(v => all.push(v));"
+       "    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };"
+       "  collect(document);"
+       "  const area = v => { const r = v.getBoundingClientRect(); return r.width >= 100 && r.height >= 100 ? r.width * r.height : 0; };"
+       "  const vids = all.filter(v => v.readyState > 0 && !v.paused && !v.ended && !v.muted && v.volume > 0"
+       "    && !v.disablePictureInPicture && area(v) > 0);"
+       "  if (!vids.length) return 'none';"
+       "  vids.sort((a, b) => area(b) - area(a));"
+       "  await vids[0].requestPictureInPicture(); return 'entered';"
+       "})()";
+  if (!_cefBrowser || _discarded) {
+    completion(NO);
+    return;
+  }
+  const bool offTheRecord = IsOffTheRecord(self, _cefBrowser);
+  [self evaluateJavaScript:kScript
+               userGesture:YES
+                completion:^(NSString* json, NSString* error) {
+                  if (offTheRecord) {
+                    Log("enterPictureInPictureAutomatically -> (private)");
+                  } else {
+                    Log("enterPictureInPictureAutomatically -> %s %s", json.UTF8String ?: "", error.UTF8String ?: "");
+                  }
+                  BOOL entered = [json isEqualToString:@"\"entered\""];
+                  dispatch_async(dispatch_get_main_queue(), ^{ completion(entered); });
+                }];
+}
+
 - (void)exitPictureInPicture {
   // Leaving needs no user activation: sent to every frame (a video in another site's frame has its own document's
   // PiP), the Document Picture-in-Picture window closed from the main frame, which alone can open one.

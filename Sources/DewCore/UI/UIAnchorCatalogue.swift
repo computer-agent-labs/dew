@@ -134,6 +134,7 @@ extension UIAnchors {
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
+    "auto-picture-in-picture": SettingPlace("Automatic Picture in Picture", .pagesAndLinks),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),

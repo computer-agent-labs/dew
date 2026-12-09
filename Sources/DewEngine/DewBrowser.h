@@ -417,6 +417,9 @@ NS_SWIFT_UI_ACTOR
 - (void)printPage;
 - (void)viewSource;
 - (void)togglePictureInPicture;
+/// Automatic Picture in Picture: floats the video heard now in the page's own document, drawn at least 100 x 100, and
+/// never closes one. `entered`: it floats.
+- (void)enterPictureInPictureAutomaticallyWithCompletion:(void (^)(BOOL entered))completion;
 /// Closes the page's own Picture in Picture: a video's in any frame, and the main frame's Document Picture-in-Picture
 /// window. Never opens one.
 - (void)exitPictureInPicture;

@@ -81,6 +81,34 @@ enum WebKitPageScripts {
   try { vids[0].webkitSetPresentationMode('picture-in-picture'); return 'entered'; } catch (e) { return 'failed'; }
   """
 
+  /// Automatic Picture in Picture, the page left playing (`WebKitBrowserHandle.enterPictureInPictureAutomatically`): only
+  /// the main frame's video heard now (playing, not muted, volume above 0; shadow roots too), drawn at least 100 × 100,
+  /// the largest of them; never in the page's fullscreen, never over a video already in Picture in Picture. It only opens
+  /// one. Says 'entered' (only once the video floats) or 'none'. A video the page marked `disablePictureInPicture` goes
+  /// too, as with Dew's toggle.
+  static let enterPictureInPictureAutomatically = """
+  const all = [];
+  const collect = root => { root.querySelectorAll('video').forEach(v => all.push(v));
+    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };
+  collect(document);
+  if (document.pictureInPictureElement || document.fullscreenElement || document.webkitFullscreenElement
+      || all.some(v => v.webkitPresentationMode === 'picture-in-picture')) return 'none';
+  const area = v => { const r = v.getBoundingClientRect(); return r.width >= 100 && r.height >= 100 ? r.width * r.height : 0; };
+  const can = v => !v.webkitSupportsPresentationMode || v.webkitSupportsPresentationMode('picture-in-picture');
+  const vids = all.filter(v => v.readyState > 0 && !v.paused && !v.ended && !v.muted && v.volume > 0 && can(v) && area(v) > 0);
+  if (!vids.length) return 'none';
+  vids.sort((a, b) => area(b) - area(a));
+  const v = vids[0];
+  try { await v.requestPictureInPicture(); return 'entered'; } catch (e) {}
+  // WebKit's own call says nothing back: 'entered' only once the video is in Picture in Picture (its change, or 1.5 s).
+  try {
+    const changed = new Promise(r => { v.addEventListener('webkitpresentationmodechanged', r, { once: true }); setTimeout(r, 1500); });
+    v.webkitSetPresentationMode('picture-in-picture');
+    await changed;
+  } catch (e) {}
+  return v.webkitPresentationMode === 'picture-in-picture' ? 'entered' : 'none';
+  """
+
   /// The main frame's video out of Picture in Picture, never in (`WebKitBrowserHandle.exitPictureInPicture` while the
   /// page is in fullscreen).
   static let leavePictureInPicture = """

@@ -1352,6 +1352,11 @@ enum GeneralPreferences {
                          control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
                                           get: { ctx.boolPreference(.automaticPageWidthFit) },
                                           set: { ctx.setBoolPreference(.automaticPageWidthFit, $0) })),
+        // A video playing with sound floats when its page is left (`AutoPictureInPictureController`).
+        Settings.Row(title: "Automatic Picture in Picture", subtitle: SettingsSearch.autoPictureInPictureLine,
+                         control: .toggle(id: "Automatic Picture in Picture", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.automaticPictureInPicture) },
+                                          set: { ctx.setBoolPreference(.automaticPictureInPicture, $0) })),
       ]
       return [
         Settings.Group(title: "Links from other apps", footer: linksFooter, rows: links),

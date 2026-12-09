@@ -346,6 +346,18 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.callAsyncJavaScript(WebKitPageScripts.togglePictureInPicture, arguments: [:], in: nil, in: WebKitPageScripts.world, completionHandler: nil)
   }
 
+  /// Automatic Picture in Picture, the page left playing: the main frame's heard video floats
+  /// (`WebKitPageScripts.enterPictureInPictureAutomatically`). WebKit gives Dew's scripts a user gesture.
+  func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) {
+    guard !closed, !state.isInPictureInPicture else { return completion(false) }
+    Task { @MainActor [weak self] in
+      guard let self, !self.closed else { return completion(false) }
+      let answer = try? await self.webView.callAsyncJavaScript(WebKitPageScripts.enterPictureInPictureAutomatically, arguments: [:],
+                                                                in: nil, contentWorld: WebKitPageScripts.world)
+      completion(answer as? String == "entered")
+    }
+  }
+
   /// Closes the page's Picture in Picture, in any frame, and never opens one (the player card's ✕). Not while the page is
   /// in fullscreen: WebKit's call would end that too. `closeAllMediaPresentations` never gets a completion here: macOS
   /// 15's WebKit calls it off the main thread, and a closure written in this main-actor class traps there.

@@ -70,6 +70,8 @@ final class AppServices {
   @ObservationIgnored var updater: AppUpdater?
   /// "This page's project" for pages served from this Mac (`LocalProjects`).
   @ObservationIgnored private(set) var localProjects: LocalProjects!
+  /// Automatic Picture in Picture: a video playing with sound floats when its page is left (`AutoPictureInPicture`).
+  @ObservationIgnored private(set) var autoPictureInPicture: AutoPictureInPictureController!
   /// Developer mode's tools (`DeveloperTools`): started by its switch.
   @ObservationIgnored private(set) var developer: DeveloperTools!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
@@ -314,6 +316,8 @@ final class AppServices {
     pageTweaks = PageTweakRuntime(services: self)
     localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
     developer = DeveloperTools(services: self)
+    autoPictureInPicture = AutoPictureInPictureController(services: self)
+    autoPictureInPicture.start()
     suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"),
                               preloadedMemory: LaunchPrefetch.takeSuggestionMemory(for: userDataDirectory))
     suggestions.isOn = { [preferences] in preferences.suggestions }

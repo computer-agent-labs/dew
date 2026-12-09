@@ -395,6 +395,8 @@ public struct ToastRequest: Sendable, Hashable {
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.
 public enum AppPreference: String, Sendable, CaseIterable {
   case allowThirdPartyCookies, showLinksOnHover, automaticPageWidthFit, enableAutomaticPageSuspension
+  /// Settings › Pages & Links "Automatic Picture in Picture" (`AutoPictureInPicture`).
+  case automaticPictureInPicture
   /// Websites › "Sign-in prompts" (FedCM's own prompts, One Tap).
   case allowSignInPrompts
   /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in

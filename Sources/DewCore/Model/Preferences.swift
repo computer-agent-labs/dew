@@ -59,6 +59,11 @@ public final class Preferences {
     }
   }
   @ObservationIgnored public var onAutomaticPageWidthFitChange: (() -> Void)?
+  /// Settings › Pages & Links › "Automatic Picture in Picture" (default on): a video playing with sound floats when the
+  /// person leaves its page, and comes back with it (`AutoPictureInPicture`).
+  public var automaticPictureInPicture: Bool {
+    didSet { defaults.set(automaticPictureInPicture, forKey: Keys.automaticPictureInPicture) }
+  }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -389,6 +394,7 @@ public final class Preferences {
     missionControlOverlay = defaults.object(forKey: Keys.missionControlOverlay) as? Bool ?? false
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
+    automaticPictureInPicture = defaults.object(forKey: Keys.automaticPictureInPicture) as? Bool ?? true
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
@@ -444,6 +450,7 @@ public final class Preferences {
     case .allowSignInPrompts: return allowSignInPrompts
     case .showLinksOnHover: return showLinksOnHover
     case .automaticPageWidthFit: return automaticPageWidthFit
+    case .automaticPictureInPicture: return automaticPictureInPicture
     case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
@@ -480,6 +487,7 @@ public final class Preferences {
     case .allowSignInPrompts: allowSignInPrompts = value
     case .showLinksOnHover: showLinksOnHover = value
     case .automaticPageWidthFit: automaticPageWidthFit = value
+    case .automaticPictureInPicture: automaticPictureInPicture = value
     case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
@@ -553,6 +561,7 @@ public final class Preferences {
     public static let missionControlOverlay = "missionControlOverlay"
     public static let showLinksOnHover = "showLinksOnHover"
     public static let automaticPageWidthFit = "automaticPageWidthFit"
+    public static let automaticPictureInPicture = "automaticPictureInPicture"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"

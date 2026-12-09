@@ -50,6 +50,7 @@ public enum LazySearchSettings {
     "high-refresh-rate": "refresh rate 120hz promotion smooth plugged battery",
     "app-icon": "dock icon logo",
     "hardware-video-on-youtube": "hardware video youtube",
+    "auto-picture-in-picture": "automatic picture in picture pip float video",
   ]
 
   /// Words that say what to do, not which setting: they pick the value of a switch ("turn off" → off).

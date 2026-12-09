@@ -700,6 +700,20 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isInPictureInPicture.toggle()
     notify(.media)
   }
+  /// The page's video goes to Picture in Picture or leaves it, by the page's own doing.
+  public func simulatePictureInPicture(_ on: Bool) {
+    state.isInPictureInPicture = on
+    notify(.media)
+  }
+  /// Pages asked to float their video by themselves (`enterPictureInPictureAutomatically`), in order.
+  public private(set) var automaticPictureInPictureAsks = 0
+  public func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) {
+    automaticPictureInPictureAsks += 1
+    guard state.hasVideo, !state.isInPictureInPicture else { return completion(false) }
+    state.isInPictureInPicture = true
+    notify(.media)
+    completion(true)
+  }
   /// A screen share the page runs (`BrowserState.screenShare`), as the engine reports it, or none.
   public func simulateScreenShare(_ share: ScreenShareState?) {
     state.screenShare = share

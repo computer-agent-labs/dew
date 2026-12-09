@@ -158,6 +158,22 @@ final class TabRuntimeMediaSessionTests: XCTestCase {
     XCTAssertTrue(runtime.mediaSessionPages.tabIDs.isEmpty)
   }
 
+  /// A page in Picture in Picture whose browser closes by itself (its process, the page's own close): nothing stays listed
+  /// as floating, which would stop automatic Picture in Picture until a relaunch.
+  func testAClosedPageLeavesNoPictureInPictureListed() {
+    let tab = openTab()
+    mock(tab).simulatePictureInPicture(true)
+    XCTAssertEqual(runtime.pictureInPictureTabIDs, [tab.id])
+    mock(tab).close(force: true)
+    XCTAssertTrue(runtime.pictureInPictureTabIDs.isEmpty)
+    XCTAssertFalse(tab.liveState.isInPictureInPicture)
+
+    let freed = openTab("https://video.test/")
+    mock(freed).simulatePictureInPicture(true)
+    runtime.unload(freed)
+    XCTAssertTrue(runtime.pictureInPictureTabIDs.isEmpty, "unloaded too")
+  }
+
   func testAPausedPageStaysLoadedForAWhile() {
     let now = Date()
     let old = now.addingTimeInterval(-13 * 3600)

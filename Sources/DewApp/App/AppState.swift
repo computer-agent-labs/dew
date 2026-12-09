@@ -1282,7 +1282,7 @@ final class AppState {
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
-         .agentsFullAccess, .askBeforeKeepingLoaded:
+         .agentsFullAccess, .askBeforeKeepingLoaded, .automaticPictureInPicture:
       break
     case .perPageProfiles:
       // Every flip reaches the library through `Preferences.onPerPageProfilesChange` (`AppServices`), another Mac's too.

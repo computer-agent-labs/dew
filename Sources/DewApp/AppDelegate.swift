@@ -2227,6 +2227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    // The pages hidden as the windows close don't float.
+    services?.autoPictureInPicture.stop()
     // Before the windows leave the screen: the deactivation that brings must not register the hot key again, nor a
     // layout change read the layout.
     quickSearchHotKey?.stop()

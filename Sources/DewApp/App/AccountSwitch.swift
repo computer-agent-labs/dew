@@ -40,6 +40,8 @@ extension AppDelegate {
     cancelDeferredExternalLinkGate()
     afterShow?.runNow(.accountSwitch)
     isSwitchingAccountData = true
+    // The pages hidden as the data closes don't float.
+    services?.autoPictureInPicture.stop()
     Task { @MainActor in
       let clock = ContinuousClock()
       let started = clock.now

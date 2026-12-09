@@ -523,6 +523,192 @@ extension UISuites {
       await ctx.sleep(0.4)
       _ = ctx.capture(p.w, "now-playing-floating-panel")
     }
+
+    // Automatic Picture in Picture (`AutoPictureInPictureController`). Its window shows on every desktop: only with the
+    // app in front.
+    s.test("auto picture in picture: a video playing with sound floats when its page is left and comes back with it; a quick hop, the person's own, the setting off, a muted page and one already floating float nothing more",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      try await p.leave()
+      try await ctx.waitUntil("the video floats by itself", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      ctx.expectEqual(await p.result("paused"), .bool(false), "and plays on")
+      await ctx.sleep(1)
+      if let screen = p.w.screen { _ = ctx.captureScreen(screen, "auto-pip-chromium") }
+      try await p.back()
+      try await ctx.waitUntil("coming back closes it", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+      await ctx.sleep(0.5)
+      ctx.expectEqual(await p.result("paused"), .bool(false), "the video plays on in the page")
+
+      // Away and back before the delay: nothing floats.
+      await p.d.e2eSelectTab(id: p.other)
+      await ctx.sleep(0.1)
+      try await p.back()
+      await pips.expectNone(p.tab, "a quick hop floats nothing")
+
+      // The person's own stays when they come back: only Dew's closes.
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("the person's own Picture in Picture", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await p.leave()
+      await ctx.sleep(1)
+      try await p.back()
+      await ctx.sleep(1)
+      ctx.expect(p.tab.liveState.isInPictureInPicture, "the person's own is still open after coming back")
+      p.browser.exitPictureInPicture()
+      try await ctx.waitUntil("closed", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+
+      // The setting off.
+      p.app.setBoolPreference(.automaticPictureInPicture, false)
+      try await p.leave()
+      await pips.expectNone(p.tab, "with the setting off nothing floats")
+      try await p.back()
+      p.app.setBoolPreference(.automaticPictureInPicture, true)
+
+      // Muted in Dew.
+      p.browser.setAudioMuted(true)
+      try await ctx.waitUntil("the page is muted", timeout: 5) { p.tab.liveState.isMuted }
+      try await p.leave()
+      await pips.expectNone(p.tab, "a muted page floats nothing")
+      try await p.back()
+      p.browser.setAudioMuted(false)
+      try await ctx.waitUntil("heard again", timeout: 5) { !p.tab.liveState.isMuted }
+
+      // One already floating stays: a second video left playing floats nothing and doesn't take its place.
+      let q = try await NowPlayingScene(ctx, query: ["mode": "video"], workspace: p.tree.ws, other: p.other)
+      ctx.onCleanup { if q.tab.liveState.isInPictureInPicture { q.browser.exitPictureInPicture() } }
+      try await p.leave()
+      try await ctx.waitUntil("the first floats", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      await q.d.e2eSelectTab(id: q.id)
+      try await q.play()
+      try await ctx.waitUntil("the second's session is a video's", timeout: 5) { q.tab.liveState.mediaSession?.hasVideo == true }
+      try await q.leave()
+      await pips.expectNone(q.tab, "the second floats nothing")
+      ctx.expect(p.tab.liveState.isInPictureInPicture, "the first still floats")
+    }
+
+    s.test("auto picture in picture: going to another workspace, or minimising the window or the page's mini-window, floats it on screen; Dew hidden or the page closed floats nothing",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+
+      // Another workspace, and back to this one.
+      let elsewhere = try await ctx.workspace(p.d, "Elsewhere", tree: [("x", [])], urls: [try ctx.fixture("/tab", ["n": "x"])])
+      ctx.onCleanup { await p.d.e2eDeleteWorkspace(id: elsewhere.ws) }
+      await p.d.e2eSelectWorkspace(id: elsewhere.ws)
+      try await ctx.waitUntil("the video floats from another workspace", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      await p.d.e2eSelectWorkspace(id: p.tree.ws)
+      try await p.back()
+      try await ctx.waitUntil("back in its workspace it closes", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+
+      // Minimised, and out of the Dock.
+      p.w.miniaturize(nil)
+      ctx.onCleanup { if p.w.isMiniaturized { p.w.deminiaturize(nil) } }
+      try await ctx.waitUntil("the video floats from the minimised window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      p.w.deminiaturize(nil)
+      try await ctx.waitUntil("the window back, it closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
+      p.w.makeKeyAndOrderFront(nil)
+
+      // Dew hidden (⌘H): Chromium's floating window is Dew's own and would hide with it. Nothing floats, and nothing
+      // shows for a moment when Dew comes back.
+      NSApp.hide(nil)
+      ctx.onCleanup { if NSApp.isHidden { NSApp.unhide(nil) } }
+      await pips.expectNone(p.tab, "Dew hidden floats nothing")
+      NSApp.unhide(nil)
+      p.w.makeKeyAndOrderFront(nil)
+      for _ in 0..<10 {
+        await ctx.sleep(0.1)
+        if p.tab.liveState.isInPictureInPicture || !pips.onScreen().isEmpty { break }
+      }
+      ctx.expect(!p.tab.liveState.isInPictureInPicture && pips.onScreen().isEmpty, "and nothing flashes as Dew comes back")
+
+      // In a mini-window: minimised, it floats; out of the Dock, it closes.
+      p.app.effects.openInMiniWindow(p.tab)
+      ctx.onCleanup { if p.app.effects.miniWindows.window(for: p.tab.id) != nil { p.app.effects.closeMiniWindow(p.tab) } }
+      try await ctx.waitUntil("the page's mini-window", timeout: 6) { p.app.effects.miniWindows.window(for: p.tab.id) != nil }
+      let mini = try ctx.unwrap(p.app.effects.miniWindows.window(for: p.tab.id), "the mini-window")
+      await pips.expectNone(p.tab, "moving into a mini-window floats nothing: it's still shown")
+      mini.miniaturize(nil)
+      try await ctx.waitUntil("the video floats from the minimised mini-window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      mini.deminiaturize(nil)
+      try await ctx.waitUntil("the mini-window back, it closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
+      p.app.effects.closeMiniWindow(p.tab)
+      try await ctx.waitUntil("the page back in the main window", timeout: 6) { p.app.effects.miniWindows.window(for: p.tab.id) == nil }
+
+      // Closed while playing: nothing floats.
+      await p.d.e2eCloseTab(id: p.id)
+      await ctx.sleep(1.5)
+      ctx.expect(pips.windows().isEmpty, "closing the page floats nothing")
+    }
+
+    s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.expect(app.preferences.automaticPictureInPicture, "on")
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      ctx.onCleanup { env.modals.dismiss() }
+      _ = try await ctx.visibleControl("preferences.toggle.Automatic Picture in Picture", in: w, "Automatic Picture in Picture",
+                                       scrollingIn: "preferences.pagesAndLinks.list")
+      // Its row whole, above the page's end.
+      if let list = E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) {
+        E2EInput.scroll(dy: -list.height, at: NSPoint(x: list.midX, y: list.midY), in: w)
+      }
+      await ctx.sleep(0.6)
+      _ = ctx.capture(w, "auto-pip-setting")
+    }
+  }
+}
+
+/// Automatic Picture in Picture armed for one test (E2E runs have it off: `AutoPictureInPictureController.isArmed`), with
+/// its setting on; both put back after.
+@MainActor
+struct AutoPictureInPictureScene {
+  let ctx: E2EContext
+
+  init(_ ctx: E2EContext, _ app: AppState) {
+    self.ctx = ctx
+    let controller = app.services.autoPictureInPicture!
+    let (armed, on) = (controller.isArmed, app.preferences.automaticPictureInPicture)
+    controller.isArmed = true
+    app.setBoolPreference(.automaticPictureInPicture, true)
+    ctx.onCleanup {
+      controller.isArmed = armed
+      app.setBoolPreference(.automaticPictureInPicture, on)
+    }
+  }
+
+  /// Chromium's floating video windows on screen.
+  func windows() -> [NSWindow] {
+    NSApp.windows.filter { $0.isVisible && $0.level == .floating && NSStringFromClass(type(of: $0)).contains("NativeWidgetMac") }
+  }
+
+  /// Chromium's floating video windows the window server has on screen now (not just ordered in: a window of a hidden
+  /// app is listed by AppKit but not shown).
+  func onScreen() -> [[String: Any]] {
+    let me = ProcessInfo.processInfo.processIdentifier
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+    return list.filter { info in
+      guard (info[kCGWindowOwnerPID as String] as? Int32) == me,
+            (info[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.floatingWindow)),
+            let bounds = info[kCGWindowBounds as String] as? [String: Any],
+            let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+      return rect.width >= 100 && rect.height >= 60
+    }
+  }
+
+  /// Nothing floats for `tab` well past the delay.
+  func expectNone(_ tab: BrowserTab, _ what: String) async {
+    await ctx.sleep(AutoPictureInPicture.delay + 1.2)
+    ctx.expect(!tab.liveState.isInPictureInPicture, what)
   }
 }
 
@@ -585,6 +771,12 @@ private struct NowPlayingScene {
   func leave() async throws {
     await d.e2eSelectTab(id: other)
     try await ctx.waitUntil("on the other page", timeout: 5) { d.e2eActiveTabID() == other }
+  }
+
+  /// Back to the media page.
+  func back() async throws {
+    await d.e2eSelectTab(id: id)
+    try await ctx.waitUntil("on the media page", timeout: 5) { d.e2eActiveTabID() == id }
   }
 
   @discardableResult

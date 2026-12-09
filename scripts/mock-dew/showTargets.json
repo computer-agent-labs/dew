@@ -446,6 +446,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "Automatic Picture in Picture, in Settings › Pages & Links.",
+      "id" : "settings.auto-picture-in-picture",
+      "name" : "Automatic Picture in Picture",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Peek links from favorites, in Settings › Pages & Links.",
       "id" : "settings.peek-favorite-links",
       "name" : "Peek links from favorites",

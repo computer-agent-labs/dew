@@ -1283,6 +1283,49 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
       }
 
+      // Automatic Picture in Picture on a WebKit page: its window shows on every desktop, only with the app in front.
+      s.test("auto picture in picture on a WebKit page: a video playing with sound floats when its page is left, marked disablePictureInPicture too, and comes back with it",
+             timeout: 90, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        _ = AutoPictureInPictureScene(ctx, app)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let tree = try await ctx.workspace(d, "WebKit auto PiP", tree: [("page", []), ("other", [])],
+                                           urls: [f.url("/media/session.html", ["mode": "video", "src": "mp4"]), f.url("/tab", ["n": "other"])])
+        let id = tree["page"], other = tree["other"]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
+        // Marked as Netflix's player is: auto Picture in Picture takes it all the same, as Dew's own toggle does here.
+        _ = try await Self.js(b, "(document.getElementById('a').disablePictureInPicture = true, document.getElementById('play').click(), true)")
+        try await ctx.waitUntil("the page plays its video, with a media session", timeout: 10) {
+          tab.liveState.mediaSession?.isPlaying == true && tab.liveState.hasVideo
+        }
+        await d.e2eSelectTab(id: other)
+        try await ctx.waitUntil("the video floats by itself", timeout: 8) { tab.liveState.isInPictureInPicture }
+        await ctx.sleep(1)
+        // WebKit's floating window is the system's (another process's): it is on screen, and only a capture of the whole
+        // screen by the system shows it (`captureScreen` leaves other processes' windows out).
+        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        ctx.expect(windows.contains { ($0[kCGWindowName as String] as? String) == "Picture in Picture" },
+                   "the system's Picture in Picture window is on screen")
+        if E2ECapture.screenCaptureAllowed, !E2EBackground.enabled {
+          let file = FileManager.default.temporaryDirectory.appending(path: "auto-pip-webkit-\(UUID().uuidString).png")
+          let shot = Process()
+          shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+          shot.arguments = ["-x", "-m", file.path]
+          try? shot.run()
+          shot.waitUntilExit()
+          if let png = try? Data(contentsOf: file) { _ = ctx.attach(png, name: "auto-pip-webkit.png") }
+          try? FileManager.default.removeItem(at: file)
+        }
+        await d.e2eSelectTab(id: id)
+        try await ctx.waitUntil("coming back closes it", timeout: 8) { !tab.liveState.isInPictureInPicture }
+        await ctx.sleep(0.5)
+        ctx.expectEqual(try await Self.js(b, "document.getElementById('a').paused") as? Bool, false, "the video plays on in the page")
+      }
+
       // FairPlay video (Netflix's kind in WebKit) in Picture in Picture, marked disablePictureInPicture as Netflix's is.
       // Picture in Picture shows a window on every desktop: only with the app in front.
       s.test("FairPlay: Dew's Picture in Picture takes a protected video the page marked disablePictureInPicture, and back (physical Mac)",

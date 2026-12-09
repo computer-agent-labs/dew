@@ -360,6 +360,16 @@ public final class TabRuntime {
   /// would redo every video frame over (`MiniWindowVideoGlass`).
   public var shownPlayingVideoViews: [NSView] { shownVideoTabIDs.compactMap { browsers[$0]?.view } }
 
+  /// The pages whose video, or Document Picture-in-Picture window, floats now (`TabLiveState.isInPictureInPicture`):
+  /// automatic Picture in Picture opens none while one does (`AutoPictureInPicture`).
+  public private(set) var pictureInPictureTabIDs: Set<UUID> = []
+
+  private func setInPictureInPicture(_ on: Bool, of tab: BrowserTab) {
+    if tab.liveState.isInPictureInPicture != on { tab.liveState.isInPictureInPicture = on }
+    guard pictureInPictureTabIDs.contains(tab.id) != on else { return }
+    if on { pictureInPictureTabIDs.insert(tab.id) } else { pictureInPictureTabIDs.remove(tab.id) }
+  }
+
   private func setPlayingVideo(_ playing: Bool, of tab: BrowserTab) {
     if tab.liveState.isPlayingVideo != playing { tab.liveState.isPlayingVideo = playing }
     let changed = playing ? playingVideoTabIDs.insert(tab.id).inserted : playingVideoTabIDs.remove(tab.id) != nil
@@ -1295,7 +1305,7 @@ public final class TabRuntime {
     live.canGoForward = false
     live.isAudible = false
     live.hasVideo = false
-    live.isInPictureInPicture = false
+    setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)  // its shares end with its browser
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
@@ -1419,7 +1429,7 @@ public final class TabRuntime {
     live.navigationPendingSince = nil
     live.isAudible = false
     live.hasVideo = false
-    live.isInPictureInPicture = false
+    setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
@@ -3567,7 +3577,7 @@ public final class TabRuntime {
     }
     if changed.contains(.media) {
       if live.hasVideo != state.hasVideo { live.hasVideo = state.hasVideo }
-      if live.isInPictureInPicture != state.isInPictureInPicture { live.isInPictureInPicture = state.isInPictureInPicture }
+      setInPictureInPicture(state.isInPictureInPicture, of: tab)
       setPlayingVideo(state.isPlayingVideo, of: tab)
     }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
@@ -4305,6 +4315,8 @@ public final class TabRuntime {
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
       if let tab = findTab(id) { setPlayingVideo(false, of: tab) } else if playingVideoTabIDs.remove(id) != nil { noteShownVideo() }
+      // Its Picture in Picture went with it: one left listed would stop automatic Picture in Picture for good.
+      if let tab = findTab(id) { setInPictureInPicture(false, of: tab) } else { pictureInPictureTabIDs.remove(id) }
       cookieNudge.forget(page: id)
       typedTabs.remove(id)
       extensionWindowPages.remove(id)
