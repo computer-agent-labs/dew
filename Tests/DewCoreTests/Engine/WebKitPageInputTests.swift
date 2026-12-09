@@ -178,4 +178,48 @@ final class WebKitPageInputTests: XCTestCase {
     try await js("document.getElementById('frame').remove(); 0")
     try await until("the frame's document went (pagehide)") { !self.recorder.focused }
   }
+  /// WebKit's "Search With Google" on a selection: Dew's item in its place once the selection reads; gone when Dew offers
+  /// none (an address that isn't a web page's, as in Chromium), not left to search in another browser; kept only when
+  /// the selection can't be read. The selection is read only when WebKit's item is there.
+  func testWebKitsSearchWithIsDewsItemOrNoneOnceTheSelectionReads() {
+    func menu() -> NSMenu {
+      let menu = NSMenu()
+      for (id, title) in [("LookUp", "Look Up"), ("SearchWeb", "Search with Google"), ("Copy", "Copy")] {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.identifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifier" + id)
+        menu.addItem(item)
+      }
+      return menu
+    }
+    func items(_ selection: String) -> [ContextMenuAction] {
+      TabRuntime.selectionItem(ContextMenuContext(selectionText: selection), engine: .duckDuckGo).map { [$0.action] } ?? []
+    }
+    let rows: [(selection: String?, titles: [String])] = [
+      ("red flowers", ["Look Up", "Search DuckDuckGo for “red flowers”", "Copy"]),
+      ("example.com", ["Look Up", "Go to example.com", "Copy"]),
+      ("mailto:a@example.com", ["Look Up", "Copy"]),
+      (nil, ["Look Up", "Search with Google", "Copy"]),
+      ("", ["Look Up", "Search with Google", "Copy"]),
+    ]
+    for row in rows {
+      let m = menu()
+      WebKitSearchWebItem.replace(in: m, selection: { row.selection }, items: items,
+                                  make: { action, _ in NSMenuItem(title: action.title, action: nil, keyEquivalent: "") })
+      XCTAssertEqual(m.items.map(\.title), row.titles, row.selection ?? "not read")
+    }
+    // Gone from between two lines: one line left.
+    let lined = menu()
+    lined.insertItem(.separator(), at: 1)
+    lined.insertItem(.separator(), at: 3)
+    WebKitSearchWebItem.replace(in: lined, selection: { "mailto:a@example.com" }, items: items,
+                                make: { action, _ in NSMenuItem(title: action.title, action: nil, keyEquivalent: "") })
+    XCTAssertEqual(lined.items.map { $0.isSeparatorItem ? "-" : $0.title }, ["Look Up", "-", "Copy"])
+    let withoutIt = NSMenu()
+    withoutIt.addItem(NSMenuItem(title: "Copy", action: nil, keyEquivalent: ""))
+    var read = false
+    XCTAssertFalse(WebKitSearchWebItem.replace(in: withoutIt, selection: { read = true; return "x" }, items: items,
+                                               make: { action, _ in NSMenuItem(title: action.title, action: nil, keyEquivalent: "") }))
+    XCTAssertFalse(read, "no selection read without WebKit's item")
+  }
 }
+

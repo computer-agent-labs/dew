@@ -1216,15 +1216,14 @@ final class DewWebView: WKWebView {
     }
   }
 
-  /// WebKit's "Search With <engine>" on a selection: Dew's selection items in its place, when the selection reads.
+  /// WebKit's "Search With <engine>" on a selection: Dew's selection items in its place once the selection reads, none
+  /// when Dew offers none (`WebKitSearchWebItem`).
   private func replaceSearchWeb(in menu: NSMenu, page: WebKitBrowserHandle, delegate: any BrowserHandleDelegate, at point: CGPoint) {
-    guard let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierSearchWeb" }),
-          let selection = selectedText(), !selection.isEmpty else { return }
-    let context = ContextMenuContext(selectionText: selection, pageURL: url, point: point)
-    let actions = delegate.browser(page, contextMenuActionsFor: context).filter { $0.placement == .selection && !$0.isSeparator }
-    guard !actions.isEmpty else { return }
-    menu.removeItem(at: index)
-    for (offset, action) in actions.enumerated() { menu.insertItem(item(for: action, context: context), at: index + offset) }
+    let pageURL = url
+    func context(_ selection: String) -> ContextMenuContext { ContextMenuContext(selectionText: selection, pageURL: pageURL, point: point) }
+    WebKitSearchWebItem.replace(in: menu, selection: { selectedText() },
+                                items: { delegate.browser(page, contextMenuActionsFor: context($0)) },
+                                make: { item(for: $0, context: context($1)) })
   }
 
   /// The page's selected words, as WebKit hands them to a Service (`NSServicesMenuRequestor`'s
