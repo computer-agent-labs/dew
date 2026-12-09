@@ -2525,9 +2525,12 @@ final class TitlePill: NSView {
     var parts: [NSAttributedString] = []
     if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(usesUnifiedBar ? 0.45 : 0.6)])) }
     parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
-    if !comps.path.isEmpty && comps.path != "/" { parts.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
-    if let q = comps.query { parts.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
-    if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    // Decoded, each on one line (`AddressHost.oneLine`): `%0A` in a query drawn as a line break stacked the address in lines.
+    if !comps.path.isEmpty && comps.path != "/" {
+      parts.append(NSAttributedString(string: AddressHost.oneLine(comps.path), attributes: [.font: regular, .foregroundColor: ink(0.6)]))
+    }
+    if let q = comps.query { parts.append(NSAttributedString(string: "?\(AddressHost.oneLine(q))", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(AddressHost.oneLine(f))", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
     parts = parts.filter { $0.length > 0 }
     // Each part's words' width rounded up to the pixel (the reference capture's frames are whole: 223 pt here).
     let widths = parts.map { ($0.size().width * scale).rounded(.up) / scale }

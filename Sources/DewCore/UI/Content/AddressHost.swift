@@ -13,6 +13,22 @@ public enum AddressHost {
     return "\(host):\(port)"
   }
 
+  /// An address's path, query or fragment as shown, decoded (`URLComponents.path`, `.query`, `.fragment`), on one line:
+  /// a line break in it (`%0A`, `%0D`, a vertical tab, a form feed, a line or paragraph separator) stays percent-encoded,
+  /// as other browsers show it, instead of breaking the address over lines above and below its row.
+  public static func oneLine(_ decoded: String) -> String {
+    guard decoded.contains(where: \.isNewline) else { return decoded }
+    var out = ""
+    for character in decoded {
+      guard character.isNewline else {
+        out.append(character)
+        continue
+      }
+      for byte in String(character).utf8 { out += String(format: "%%%02X", byte) }
+    }
+    return out
+  }
+
   private static func defaultPort(_ scheme: String?) -> Int? {
     switch scheme?.lowercased() {
     case "http", "ws": 80

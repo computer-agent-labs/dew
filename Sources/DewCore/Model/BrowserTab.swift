@@ -310,8 +310,24 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return pinnedComponents != components
   }
 
-  /// `userFacingTitle`: New Page → override → search terms → page title.
+  /// `userFacingTitle`: New Page → override → search terms → page title, on one line (`oneLine`).
   public var userFacingTitle: String? {
+    guard let title = unflattenedTitle else { return nil }
+    let line = Self.oneLine(title)
+    return line.isEmpty ? nil : line
+  }
+  /// A title on one line: each line break (`\n`, `\r`, a vertical tab, a form feed, a line or paragraph separator) and
+  /// the spaces around it become one space, with none left at the ends. A page's title, a name given to it or a thread's
+  /// can carry them; drawn as they are, they stack the words in lines above and below a one-line row. (The address,
+  /// when it's shown instead, keeps them percent-encoded: `AddressHost.oneLine`.)
+  public nonisolated static func oneLine(_ text: String) -> String {
+    guard text.contains(where: \.isNewline) else { return text }
+    return text.split(whereSeparator: \.isNewline)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+      .joined(separator: " ")
+  }
+  private var unflattenedTitle: String? {
     if isNewPage { return "New Page" }
     // An agent thread's tab is named after its thread (`AgentThread.title`), given as the tab's title.
     if dewPage == .agentThread {

@@ -511,7 +511,7 @@ struct PageHoverCardInfo {
   @MainActor
   static func names(of tab: BrowserTab) -> (title: String, site: String?) {
     let title: String
-    if let own = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+    if let own = tab.title.map(BrowserTab.oneLine)?.trimmingCharacters(in: .whitespaces), !own.isEmpty {
       title = own
     } else {
       title = tab.urlString.isEmpty ? tab.titleForTabRow : tab.urlString

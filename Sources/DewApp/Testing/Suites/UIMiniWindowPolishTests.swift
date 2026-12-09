@@ -119,6 +119,55 @@ extension UISuites {
       ctx.capture(mini, "mini-window-popped-out-header")
     }
 
+    // An address with `%0A` in its query, the website address shown ("Show website address"): drawn decoded, the line
+    // break kept as `%0A`, on one line in the mini-window's title bar and the main window's, not as lines spilling out of
+    // the bar. The page has no <title>: the engine names it by its address, and that name is on one line too.
+    s.test("mini-window: an address with line breaks in it shows on one line in the title bar, there and in the main window",
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let showsURL = app.preferences.showURLInTitleBar
+      ctx.onCleanup { app.preferences.showURLInTitleBar = showsURL }
+      app.preferences.showURLInTitleBar = true
+      let base = try ctx.fixture("/titles/untitled.html")
+      let url = try ctx.unwrap(URL(string: base.absoluteString + "?q=first%20line%0Asecond%20line%0Athird%20line&n=2"), "address")
+      let ids = try await ctx.workspace(d, "Lines", tree: [("t", [])], urls: [url])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      let tab = try ctx.unwrap(page(tabID), "page")
+      try await ctx.clickRow(d, w, tabID)
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      try await ctx.waitUntil("the engine names the page by its address", timeout: 10) { tab.title?.contains("first") == true }
+      ctx.log("the page's own title has \(tab.title?.filter(\.isNewline).count ?? 0) line breaks")
+      @MainActor func oneLine(_ name: String, _ text: String?) {
+        ctx.expect(text?.contains(where: \.isNewline) == false, "\(name) on one line", text.map { $0.debugDescription } ?? "none")
+      }
+      oneLine("the title bar's title", tab.drawnTitle)
+      oneLine("the sidebar row's title", tab.titleForTabRow)
+      oneLine("the window's title", tab.titleForWindow)
+      @MainActor func wordsFit(_ id: String, in window: NSWindow, row: String) {
+        guard let words = E2EViewFrames.frame(id, in: window), let pill = E2EViewFrames.frame(row, in: window) else {
+          ctx.expect(false, "\(id) and \(row) show")
+          return
+        }
+        ctx.expect(words.minY >= pill.minY - 0.5 && words.maxY <= pill.maxY + 0.5, "\(id): the words sit inside their row",
+                   "words \(NSStringFromRect(words)), row \(NSStringFromRect(pill))")
+      }
+      await ctx.sleep(0.3)
+      wordsFit("topbar.titleWords.\(tabID)", in: w, row: "topbar.titleBar")
+      ctx.capture(w, "title-line-breaks-main-window")
+
+      await d.e2eOpenMiniWindow(tabID: tabID)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: tabID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tabID), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.onCleanup { returnPage(tabID) }
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the mini-window's title", timeout: 3) { E2EViewFrames.frame("miniWindow.titleWords.\(tabID)", in: mini) != nil }
+      await ctx.sleep(0.3)
+      wordsFit("miniWindow.titleWords.\(tabID)", in: mini, row: "miniWindow.titleBar.\(tabID)")
+      ctx.capture(mini, "title-line-breaks-mini-window")
+    }
+
     // A tester couldn't find a mini-window behind another window: AppKit leaves an untitled window out of
     // the Window menu, the Dock icon's window list and Mission Control's names.
     s.test("mini-window: named after its page in the Window menu, following the page's title; gone from it once returned",
