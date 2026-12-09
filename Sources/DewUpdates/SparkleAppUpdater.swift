@@ -487,6 +487,13 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
 extension SparkleAppUpdater: SPUUpdaterDelegate {
   func feedURLString(for updater: SPUUpdater) -> String? { NightlyUpdates.feedURL() }
 
+  /// An Intel copy under Rosetta counts as older than the Apple silicon build of its own release, so it moves to it
+  /// (`UpdateFeeds.translatedOrder`). Sparkle's installer still refuses only a lower build.
+  func versionComparator(for updater: SPUUpdater) -> (any SUVersionComparison)? {
+    guard UpdateFeeds.isTranslated, let host = Bundle.main.infoDictionary?["CFBundleVersion"] as? String else { return nil }
+    return TranslatedVersionComparator(host: host)
+  }
+
   func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
     FlightJournal.shared.note(.updateDownloaded, note: item.displayVersionString)
@@ -611,4 +618,16 @@ extension SparkleAppUpdater: SPUUserDriver {
   }
 
   func dismissUpdateInstallation() {}
+}
+
+/// Sparkle's standard order, with the running build before a release of the same build (`UpdateFeeds.translatedOrder`).
+private final class TranslatedVersionComparator: NSObject, SUVersionComparison {
+  let host: String
+
+  init(host: String) { self.host = host }
+
+  func compareVersion(_ versionA: String, toVersion versionB: String) -> ComparisonResult {
+    UpdateFeeds.translatedOrder(versionA, versionB, host: host,
+                                standard: SUStandardVersionComparator().compareVersion(versionA, toVersion: versionB))
+  }
 }

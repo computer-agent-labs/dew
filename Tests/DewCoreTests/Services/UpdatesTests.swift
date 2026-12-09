@@ -315,8 +315,10 @@ final class UpdatesTests: XCTestCase {
   func testSkipsWhatSparkleWouldTurnDown() {
     let items = [item(build: 12), item(build: 13, extra: "<sparkle:informationalUpdate/>")].joined(separator: "\n")
     XCTAssertEqual(newest(feed(items))?.build, 12)
-    // The publisher's items need arm64.
+    // The publisher's items need arm64; an Intel feed's have no hardware requirement.
     XCTAssertNil(newest(feed(items), appleSilicon: false))
+    XCTAssertEqual(newest(feed(item(build: 12).replacingOccurrences(of: "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", with: "")),
+                          appleSilicon: false)?.build, 12)
   }
 
   // MARK: A release's floor (updating through an in-between release)
@@ -524,6 +526,48 @@ final class UpdatesTests: XCTestCase {
     XCTAssertEqual(NightlyUpdates.feedURL(info: both, defaults: defaults), "https://updates.example/beta/appcast.xml")
     NightlyUpdates.set(false, defaults: defaults)
     XCTAssertNil(NightlyUpdates.feedURL(info: both, defaults: defaults))
+  }
+
+  /// Each chip reads its own feeds: an Intel Mac Intel's (when the build has them), an Apple silicon Mac (an Intel copy
+  /// under Rosetta too) `SUFeedURL` and `DewBetaFeedURL`.
+  func testTheFeedFollowsTheChip() {
+    let nightly = freshDefaults(), stable = freshDefaults()
+    nightly.set(true, forKey: NightlyUpdates.key)
+    stable.set(false, forKey: NightlyUpdates.key)
+    let arm = (stable: "https://updates.example/stable/appcast.xml", beta: "https://updates.example/beta/appcast.xml")
+    let intel = (stable: "https://updates.example/x86_64/stable/appcast.xml", beta: "https://updates.example/x86_64/beta/appcast.xml")
+    let all: [String: Any] = ["SUFeedURL": arm.stable, "DewBetaFeedURL": arm.beta,
+                              UpdateFeeds.intelKey: intel.stable, UpdateFeeds.intelBetaKey: intel.beta]
+    let intelStableOnly: [String: Any] = ["SUFeedURL": arm.stable, "DewBetaFeedURL": arm.beta, UpdateFeeds.intelKey: intel.stable,
+                                          UpdateFeeds.intelBetaKey: "$(DEW_UPDATE_BETA_FEED_URL_X86_64)"]
+    let noIntel: [String: Any] = ["SUFeedURL": arm.stable, "DewBetaFeedURL": arm.beta, UpdateFeeds.intelKey: ""]
+    // (build, Apple silicon, nightly on) → the feed Sparkle reads (nil: SUFeedURL), and whether the switch shows.
+    let rows: [(String, [String: Any], Bool, UserDefaults, String?, Bool)] = [
+      ("Apple silicon, stable", all, true, stable, nil, true),
+      ("Apple silicon, nightly", all, true, nightly, arm.beta, true),
+      ("Intel, stable", all, false, stable, intel.stable, true),
+      ("Intel, nightly", all, false, nightly, intel.beta, true),
+      ("Intel, no Intel nightly: stable, no switch", intelStableOnly, false, nightly, intel.stable, false),
+      ("Intel, a build without Intel feeds: as before", noIntel, false, nightly, arm.beta, true),
+    ]
+    for (name, info, appleSilicon, defaults, feed, available) in rows {
+      XCTAssertEqual(NightlyUpdates.feedURL(info: info, defaults: defaults, appleSilicon: appleSilicon), feed, name)
+      XCTAssertEqual(NightlyUpdates.isAvailable(info: info, appleSilicon: appleSilicon), available, name)
+    }
+  }
+
+  /// A copy under Rosetta: a release of its own build is newer (Sparkle asks with the running build on the left); a
+  /// floor of its own build still takes it; other orders are Sparkle's.
+  func testATranslatedCopyMovesToItsOwnBuild() {
+    func order(_ a: String, _ b: String) -> ComparisonResult {
+      let standard: ComparisonResult = Int(a)! == Int(b)! ? .orderedSame : Int(a)! < Int(b)! ? .orderedAscending : .orderedDescending
+      return UpdateFeeds.translatedOrder(a, b, host: "245", standard: standard)
+    }
+    XCTAssertEqual(order("245", "245"), .orderedAscending, "the same release is newer")
+    XCTAssertEqual(order("245", "246"), .orderedAscending)
+    XCTAssertEqual(order("245", "244"), .orderedDescending, "an older one is still older")
+    XCTAssertNotEqual(order("245", "245"), .orderedDescending, "a floor of 245 takes it (floor ≤ build)")
+    XCTAssertEqual(order("246", "246"), .orderedSame)
   }
 
   @MainActor

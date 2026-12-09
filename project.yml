@@ -32,6 +32,8 @@ settings:
     # Local builds: "Development", no update feed. Published builds set MARKETING_VERSION=X.Y.Z,
     # CURRENT_PROJECT_VERSION=<build counter>, DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY, DEW_BUILD_COMMIT,
     # DEW_UPDATE_BETA_FEED_URL (the nightly feed behind Settings › General "Nightly updates"; empty: no switch),
+    # DEW_UPDATE_FEED_URL_X86_64 and DEW_UPDATE_BETA_FEED_URL_X86_64 (Intel's stable and nightly feeds, which an Intel Mac
+    # reads instead of those two; empty: every Mac reads those two),
     # DEW_RELEASE_LABEL (the build's version and attempt, "0.0.158.3", which About shows; empty: the version alone) and
     # DEW_CLASSIC_SIDEBAR_TITLE, the Classic sidebar switch's title (empty: "Classic sidebar").
     MARKETING_VERSION: "0.0.0"
@@ -39,6 +41,8 @@ settings:
     DEW_UPDATE_FEED_URL: ""
     DEW_UPDATE_PUBLIC_KEY: ""
     DEW_UPDATE_BETA_FEED_URL: ""
+    DEW_UPDATE_FEED_URL_X86_64: ""
+    DEW_UPDATE_BETA_FEED_URL_X86_64: ""
     DEW_BUILD_COMMIT: ""
     DEW_RELEASE_LABEL: ""
     DEW_CLASSIC_SIDEBAR_TITLE: ""

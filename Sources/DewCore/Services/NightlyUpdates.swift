@@ -17,14 +17,16 @@ public enum NightlyUpdates {
   /// Posted when the switch changes (`AppUpdater` checks the other feed).
   public static let didChange = Notification.Name("DewNightlyUpdatesDidChange")
 
-  /// The beta feed this build carries, if any.
-  public static func betaFeedURL(info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
-    AppVersion.value("DewBetaFeedURL", in: info)
+  /// The beta feed this build carries for this Mac's chip, if any (`UpdateFeeds`).
+  public static func betaFeedURL(info: [String: Any]? = Bundle.main.infoDictionary,
+                                 appleSilicon: Bool = AppcastFeed.isAppleSilicon) -> String? {
+    UpdateFeeds.beta(info: info, appleSilicon: appleSilicon)
   }
 
-  /// The build offers the switch.
-  public static func isAvailable(info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
-    betaFeedURL(info: info) != nil
+  /// The build offers the switch on this Mac.
+  public static func isAvailable(info: [String: Any]? = Bundle.main.infoDictionary,
+                                 appleSilicon: Bool = AppcastFeed.isAppleSilicon) -> Bool {
+    betaFeedURL(info: info, appleSilicon: appleSilicon) != nil
   }
 
   /// The switch: off when nothing is stored (stored then, so it reads the same for the rest of the launch).
@@ -66,9 +68,11 @@ public enum NightlyUpdates {
     return true
   }
 
-  /// The feed Sparkle should read instead of `SUFeedURL`: the beta one when the switch is on, else nil.
-  public static func feedURL(info: [String: Any]? = Bundle.main.infoDictionary, defaults: UserDefaults = .standard) -> String? {
-    guard let beta = betaFeedURL(info: info), isOn(defaults: defaults) else { return nil }
-    return beta
+  /// The feed Sparkle should read instead of `SUFeedURL`: the beta one when the switch is on, else the stable one when
+  /// it isn't `SUFeedURL` (Intel's, on an Intel Mac), else nil.
+  public static func feedURL(info: [String: Any]? = Bundle.main.infoDictionary, defaults: UserDefaults = .standard,
+                             appleSilicon: Bool = AppcastFeed.isAppleSilicon) -> String? {
+    if let beta = betaFeedURL(info: info, appleSilicon: appleSilicon), isOn(defaults: defaults) { return beta }
+    return UpdateFeeds.stable(info: info, appleSilicon: appleSilicon)
   }
 }
