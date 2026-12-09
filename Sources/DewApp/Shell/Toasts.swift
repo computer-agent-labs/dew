@@ -39,6 +39,10 @@ final class Toasts: NSView {
   private var shownStack = false
   /// Cards that went down with the stack (`update`), until its motion ends: gone at once if it comes back up first.
   private var leavingWithStack: [Card] = []
+  /// The stack going down after its last card (`update`): its clip's frame stays where it rested while its layer slides
+  /// (`LayerMotion.slide`, `keys`), and goes to `to` when the slide ends (`work`). The stack coming back first hands the
+  /// slide back as the frame motion it was (`LayerMotion.handBack`), and comes up from where it's drawn.
+  private var slidingOut: (to: CGRect, keys: [String], work: DispatchWorkItem)?
   private var lastHovered = false
   private var lastCount = 0
   private var tracking: NSTrackingArea?
@@ -389,6 +393,13 @@ final class Toasts: NSView {
         }
         for card in leavingWithStack { card.removeFromSuperview() }
         leavingWithStack = []
+        // Mid-way down: the slide goes on as the frame's motion to its end, and the way up adds on top, so the stack
+        // turns from where it's drawn.
+        if let sliding = slidingOut {
+          slidingOut = nil
+          sliding.work.cancel()
+          LayerMotion.handBack(clip, slide: sliding.keys, to: sliding.to)
+        }
         clip.frame = below
         LayerMotion.set(clip, frame: clipFrame, animation: animated ? enter : nil)
         // E2E (`motion-length/toast*`): its slide-in per frame, only while a spec listens.
@@ -396,7 +407,16 @@ final class Toasts: NSView {
         if animated, enter != nil { ToastSlideProbe.follow(clip, from: below.minY, to: clipFrame.minY, for: stackMotionEnds + 0.2) }
 #endif
       } else {
-        LayerMotion.set(clip, frame: below, animation: animated ? enter : nil)
+        // Its frame stays in the window while it slides out of it: moved there at once, the cards' words were no longer
+        // drawn on the way down, only their icons and key caps (`LayerMotion.slide`).
+        endSlideOut()
+        if let keys = LayerMotion.slide(clip, toward: below, animation: animated ? enter : nil) {
+          let work = DispatchWorkItem { [weak self] in self?.endSlideOut() }
+          slidingOut = (below, keys, work)
+          DispatchQueue.main.asyncAfter(deadline: .now() + stackMotionEnds, execute: work)
+        } else {
+          LayerMotion.set(clip, frame: below, animation: nil)
+        }
       }
     } else if stackShown {
       LayerMotion.set(clip, frame: clipFrame, animation: motion)
@@ -452,8 +472,12 @@ final class Toasts: NSView {
       if ridesStack {
         leavingWithStack.append(card)
       } else {
+        // Down out of the clip with its frame left in it, so its words stay drawn as it goes (`LayerMotion.slide`); it is
+        // removed when the motion ends.
         let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
-        LayerMotion.set(card, frame: gone, animation: motion)
+        if LayerMotion.slide(card, toward: gone, animation: motion) == nil {
+          LayerMotion.set(card, frame: gone, animation: nil)
+        }
         LayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + (ridesStack ? stackMotionEnds : motion?.duration ?? 0)) { [weak self] in
@@ -465,6 +489,21 @@ final class Toasts: NSView {
     holdShadows(for: moves)
     // A card gone (it takes no clicks as it leaves) or the stack hidden under a still pointer.
     checkHand()
+  }
+
+  /// The stack's slide-out (`slidingOut`) ends: the cards that rode it go, then its clip's frame goes where the slide
+  /// took it and its motions stop (never a card left in a clip moved out of the stack's bounds).
+  private func endSlideOut() {
+    guard let (to, _, work) = slidingOut else { return }
+    slidingOut = nil
+    work.cancel()
+    for card in leavingWithStack { card.removeFromSuperview() }
+    leavingWithStack = []
+    LayerMotion.set(clip, frame: to, animation: nil)
+    if let layer = clip.layer {
+      LayerMotion.stop(layer, "position")
+      LayerMotion.stop(layer, "bounds.size")
+    }
   }
 
   /// The hand stays only while the pointer is on a button of the stack as drawn now, with the stack owning the hit there.

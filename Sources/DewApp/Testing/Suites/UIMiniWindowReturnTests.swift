@@ -12,6 +12,131 @@ import DewCore
 /// clicked through `E2EViewFrames` (real events delivered to the mini-window).
 extension UISuites {
   func addMiniWindowReturnTests(_ s: E2ESuite) {
+    // A toast slides away when it goes: in a mini-window the stack only goes down to its page card's bottom, on the
+    // 0.55-damped spring. Its clip's frame went there at once while its layer slid, so AppKit drew none of its cards'
+    // words on the way (out of every ancestor's bounds, their visible rect was empty), and the card slid down showing
+    // only its icon and Undo's key caps. Here: Done on a link's page with another link's mini-window open, which takes
+    // the keyboard and shows the toast; its words stay drawn until the card is gone; and a toast coming mid-slide turns
+    // the stack from where it's drawn and comes up whole, also after a resize or a close mid-slide. (The main window's
+    // slide away: `toastLife`'s check, every `ui/toast life*`.)
+    s.test("mini-window: the Mark as done toast keeps its words while it slides away, and comes back whole mid-slide",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      var serial = 0
+      @MainActor func openLink(_ name: String) async throws -> (tab: BrowserTab, window: NSWindow) {
+        serial += 1
+        let url = try ctx.fixture("/popup/links.html", ["via": "toast-words-\(name)-\(serial)-\(UUID().uuidString.prefix(6))"])
+        if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut { try ctx.skip("this profile opens links from other apps in the main window") }
+        delegate.open(url)
+        try await ctx.waitUntil("\(name): the link's mini-window", timeout: 5) { app.effects.miniWindowTabs.contains { $0.url == url } }
+        let tab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == url }, "\(name): the link's page")
+        let window = try ctx.unwrap(NSApp.windows.first { ($0.windowController as? MiniWindowController)?.tab === tab }, "\(name): its window")
+        ctx.env.registerOwnWindow(window)
+        ctx.onCleanup { if !tab.liveState.pendingDeletion { app.actions.removeTab(tab, userInitiated: false, canUndo: false) } }
+        return (tab, window)
+      }
+      @MainActor func clearToasts() async throws {
+        app.toasts.clearAll()
+        await ctx.sleep(1.2)   // a slide-out under way ends
+      }
+      /// Done on a fresh link's page: its mini-window closes, `shows` takes the keyboard and shows the toast. Seconds
+      /// since, from then on.
+      @MainActor func markDone(_ name: String, shows: NSWindow) async throws -> () -> Double {
+        let closing = try await openLink(name)
+        closing.window.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("\(name): its mini-window is key", timeout: 3) { closing.window.isKeyWindow }
+        await ctx.sleep(0.6)
+        let t0 = e2eNowNs()
+        env.markDone(.tab(closing.tab.id), source: .keyboardShortcut)
+        try ctx.require(app.toasts.toasts.contains { $0.title == BrowserActions.markedAsDoneTitle }, "\(name): the Marked as done toast is up")
+        shows.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("\(name): the window showing it is key", timeout: 3) { shows.isKeyWindow }
+        return { Double(e2eNowNs() - t0) / 1e9 }
+      }
+      @MainActor func toastGone() -> Bool { !app.toasts.toasts.contains { $0.title == BrowserActions.markedAsDoneTitle } }
+
+      let held = try await openLink("held")
+      let content = try ctx.unwrap(held.window.contentView, "the held mini-window's content")
+
+      // Sliding away (1.5 s after it came), its card keeps its words until it's gone.
+      try await clearToasts()
+      let since = try await markDone("slides away", shows: held.window)
+      var sliding = 0, lost = 0
+      while since() < 6 {
+        if toastGone() {
+          guard let drawn = Self.toastWordsDrawn(in: content) else { break }
+          sliding += 1
+          if !drawn { lost += 1 }
+        }
+        await ctx.sleep(0.01)
+      }
+      ctx.expect(sliding > 0 && lost == 0, "the card keeps its words as it slides away", "\(lost) of \(sliding) reads without them")
+
+      let speedWas = Motion.developerFactor
+      ctx.onCleanup { Motion.developerFactor = speedWas }
+      /// A toast posted mid-way through the slide-out (the card going down) comes up whole: its card at rest over the
+      /// window's page, its words drawn. `turns`: in slow motion (`Motion.developerFactor` 8), early in the slide, the
+      /// stack turns from where it's drawn as the toast comes, never jumping down to come up from below the window.
+      @MainActor func comesBack(_ label: String, turns: Bool = false, midSlide: (() -> Void)? = nil) async throws {
+        Motion.developerFactor = turns ? 8 : speedWas
+        defer { Motion.developerFactor = speedWas }
+        let pace = turns ? 8.0 : 1.0
+        try await clearToasts()
+        _ = try await markDone(label, shows: held.window)
+        try await ctx.waitUntil("\(label): the toast goes", timeout: 4) { toastGone() }
+        // Early in the slide, where it's still well above its end (0.15 s in, the spring has taken it ~95 % of the way).
+        await ctx.sleep(turns ? 0.02 * pace : 0.15)
+        midSlide?()
+        if midSlide != nil { await ctx.sleep(1.2) }   // the slide-out ends after the change
+        let before = Self.toastClipDrawnTop(in: content)
+        let id = "e2e.toastWords.\(serial)"
+        _ = app.toasts.post(Toast(id: id, title: "Back", text: "Up again", sticky: true))
+        ctx.onCleanup { app.toasts.dismiss(id: id) }
+        if turns {
+          try await ctx.waitUntil("\(label): its card is made", timeout: 2) { E2EViewFrames.frame("toast.\(id)", in: held.window) != nil }
+          let after = Self.toastClipDrawnTop(in: content)
+          let jump = before.flatMap { b in after.map { abs($0 - b) } }
+          ctx.expect(jump.map { $0 <= 15 } == true, "\(label): the stack turns from where it's drawn",
+                     "drawn at \(before.map { String(format: "%.1f", $0) } ?? "-") pt, then \(after.map { String(format: "%.1f", $0) } ?? "-") pt as the toast came")
+        }
+        await ctx.sleep(1.2 * pace)   // its slide-in settles
+        let card = try ctx.unwrap(E2EViewFrames.frame("toast.\(id)", in: held.window), "\(label): the new toast's card")
+        ctx.expect(content.bounds.contains(card), "\(label): its card rests inside the window", "\(NSStringFromRect(card)) in \(NSStringFromRect(content.bounds))")
+        ctx.expect(Self.toastWordsDrawn(in: content) == true, "\(label): its words are drawn")
+        ctx.expect(Self.toastCardShownOffset(in: content).map { $0 < 0.5 } == true, "\(label): its card is drawn where it rests",
+                   "\(Self.toastCardShownOffset(in: content) ?? -1) pt off")
+        app.toasts.dismiss(id: id)
+      }
+      try await comesBack("after a resize mid-slide") {
+        var frame = held.window.frame
+        frame.size.height -= 80
+        frame.origin.y += 80
+        held.window.setFrame(frame, display: true)
+      }
+      try await comesBack("back mid-slide, slow motion", turns: true)
+
+      // Closed mid-slide: the window goes, and the next toast shows in the main window, whole.
+      try await clearToasts()
+      await ctx.sleep(3)   // the slow pass's motions end
+      _ = try await markDone("closed mid-slide", shows: held.window)
+      try await ctx.waitUntil("closed mid-slide: the toast goes", timeout: 4) { toastGone() }
+      await ctx.sleep(0.15)
+      app.actions.removeTab(held.tab, userInitiated: false, canUndo: false)
+      try await ctx.waitUntil("closed mid-slide: its mini-window closes", timeout: 3) { !held.window.isVisible }
+      w.makeKeyAndOrderFront(nil)
+      await ctx.sleep(1.2)
+      _ = app.toasts.post(Toast(id: "e2e.toastWords.after", title: "After", sticky: true))
+      ctx.onCleanup { app.toasts.dismiss(id: "e2e.toastWords.after") }
+      try await ctx.waitUntil("closed mid-slide: the next toast shows in the main window", timeout: 3) {
+        E2EViewFrames.frame("toast.e2e.toastWords.after", in: w) != nil
+      }
+      await ctx.sleep(0.8)
+      ctx.expect(w.contentView.flatMap { Self.toastWordsDrawn(in: $0.superview ?? $0) } == true, "closed mid-slide: the main window's toast has its words")
+    }
+
     s.test("mini-window: a link from another app shows \"Keep in <workspace>\"; clicking it shows the page there in the main window",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -415,5 +540,19 @@ extension UISuites {
       let size = emoji.size()
       emoji.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded()))
     }
+  }
+}
+
+extension UISuites {
+  /// Where the stack's clip (the first toast card's) is drawn now, top-down in its superview: its frame's top moved by
+  /// its position motions under way (presentation against model). Nil with no card.
+  @MainActor
+  static func toastClipDrawnTop(in view: NSView) -> CGFloat? {
+    func card(_ view: NSView) -> Toasts.Card? { (view as? Toasts.Card) ?? view.subviews.lazy.compactMap(card).first }
+    guard let clip = card(view)?.superview else { return nil }
+    guard let layer = clip.layer else { return clip.frame.minY }
+    var shown = (layer.presentation() ?? layer).position.y - layer.position.y
+    if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { shown = -shown }
+    return clip.frame.minY + shown
   }
 }

@@ -267,6 +267,9 @@ extension UISuites {
     var gone: Double
     var card: Double
     var hovers: [String]
+    /// Reads of its card sliding away, and those in which its words weren't drawn (`toastWordsDrawn`).
+    var sliding = 0
+    var wordsLost = 0
   }
 
   /// No toast and no card on screen (the workspace's own setup marks its seed page as done, with its toast).
@@ -298,6 +301,7 @@ extension UISuites {
     var hovered = app.toasts.isHovered
     var hovers: [String] = hovered ? ["hover 0.00"] : []
     var pending = moves
+    var sliding = 0, wordsLost = 0
     while since() < 12 {
       let now = since()
       if let move = pending.first, now >= move.at, gone == nil {
@@ -310,11 +314,17 @@ extension UISuites {
         hovers.append(String(format: "%@ %.2f", hovered ? "hover" : "unhover", now))
       }
       if gone == nil, !app.toasts.toasts.contains(where: { $0.id == id }) { gone = now }
+      // Sliding away, its words stay drawn.
+      if gone != nil, let content = w.contentView, let host = ToastHostingView.find(in: content.superview ?? content),
+         let drawn = toastWordsDrawn(in: host.stack) {
+        sliding += 1
+        if !drawn { wordsLost += 1 }
+      }
       // A beat after it went: the layer starts its slide-out on its next update.
       if let gone, now > gone + 0.1, !toastCardDrawn(in: w, app: app) { card = now; break }
       await ctx.sleep(0.01)
     }
-    let life = ToastLife(gone: gone ?? .infinity, card: card ?? .infinity, hovers: hovers)
+    let life = ToastLife(gone: gone ?? .infinity, card: card ?? .infinity, hovers: hovers, sliding: sliding, wordsLost: wordsLost)
     ctx.log(String(format: "toast life: gone %.2f s, card gone %.2f s after removeTab; hover: %@", life.gone, life.card,
                    hovers.isEmpty ? "none" : hovers.joined(separator: ", ")))
     return life
@@ -326,6 +336,11 @@ extension UISuites {
                         life.hovers.isEmpty ? "none" : life.hovers.joined(separator: ", "))
     ctx.expect(abs(life.gone - goes) <= 0.3, "\(label): the toast goes \(goes) s after it came", detail)
     ctx.expect(life.card >= life.gone && life.card - life.gone <= 1.5, "\(label): its card slides away right after", detail)
+    // (The root's stack, `DEW_TOASTS_IN_ROOT=1`, has no toast layer to read.)
+    if !AppState.toastsInRoot {
+      ctx.expect(life.sliding > 0 && life.wordsLost == 0, "\(label): its card keeps its words as it slides away",
+                 "\(life.wordsLost) of \(life.sliding) reads without them")
+    }
   }
 
   /// How long the card moves over `travel` points, from its first move to still (±0.5 pt), in seconds: its slide-in
@@ -455,6 +470,29 @@ extension UISuites {
     }
     func hasCard(_ view: NSView) -> Bool { view is Toasts.Card || view.subviews.contains(where: hasCard) }
     return hasCard(host.stack)
+  }
+
+  /// Every word the toast cards under `view` show is drawn: each shown text has its visible rect over it. A card whose
+  /// frame had left its stack's bounds while its layer still slid on screen had none (AppKit draws no text view out of
+  /// every ancestor's bounds), and slid down showing only its icon and key caps. Nil with no card.
+  @MainActor
+  static func toastWordsDrawn(in view: NSView) -> Bool? {
+    func cards(_ view: NSView) -> [Toasts.Card] { (view as? Toasts.Card).map { [$0] } ?? view.subviews.flatMap(cards) }
+    func texts(_ view: NSView) -> [NSTextField] { view.subviews.flatMap { (($0 as? NSTextField).map { [$0] } ?? []) + texts($0) } }
+    let found = cards(view)
+    guard !found.isEmpty else { return nil }
+    return found.allSatisfy { card in
+      texts(card).filter { !$0.isHiddenOrHasHiddenAncestor && !$0.stringValue.isEmpty }.allSatisfy { $0.visibleRect.intersects($0.bounds) }
+    }
+  }
+
+  /// How far the first toast card under `view` is drawn from where it rests, in points (its stack's clip: its layer's
+  /// presentation against its model); nil with no card.
+  @MainActor
+  static func toastCardShownOffset(in view: NSView) -> CGFloat? {
+    func card(_ view: NSView) -> Toasts.Card? { (view as? Toasts.Card) ?? view.subviews.lazy.compactMap(card).first }
+    guard let clip = card(view)?.superview?.layer else { return nil }
+    return abs((clip.presentation() ?? clip).position.y - clip.position.y)
   }
 
   /// How far the card `toast.<id>` is drawn from where it rests, in points: the stack's clip sliding up (its layer's

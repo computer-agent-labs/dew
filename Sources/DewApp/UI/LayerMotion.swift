@@ -102,6 +102,80 @@ enum LayerMotion {
     animate(view, from: old, animation: animation)
   }
 
+  /// A view sliding away toward `frame` (in its superview's coordinates) on `animation`, its frame left where it is:
+  /// only its layer moves (and resizes), as `set(_:frame:)` would move it, held at the end once there. `stop` of its
+  /// `position` and `bounds.size` ends it, as does a `set(_:frame:)` with no animation outside `leavesMotionsRunning`;
+  /// an animated `set` adds on top of it; `handBack` turns it into the frame motion `set` would have made. For what
+  /// leaves to where it isn't drawn (out of its superview's bounds): moved there at once, as `set(_:frame:)` does,
+  /// AppKit stopped drawing its text views (out of every ancestor's bounds, their visible rect was empty) while the layer
+  /// still showed them on the way, so only what its layers draw themselves went on sliding (a toast's icon and key caps,
+  /// without its words). Its motions' keys, or nil (nothing added) with no animation to run: the caller moves the frame
+  /// itself.
+  @discardableResult
+  static func slide(_ view: NSView, toward frame: CGRect, animation: Animation?, gated: Bool = true) -> [String]? {
+    let old = view.frame
+    guard old != frame, let layer = view.layer, let animation = runs(animation, gated: gated) else { return nil }
+    var keys: [String] = []
+    func hold(_ keyPath: String, to value: NSValue, zero: NSValue) {
+      guard let basic = animation.caAnimation(keyPath: keyPath, in: layer) as? CABasicAnimation else { return }
+      basic.fromValue = zero
+      basic.toValue = value
+      basic.isAdditive = true
+      basic.fillMode = .both
+      basic.isRemovedOnCompletion = false
+      serial &+= 1
+      let key = "dew.\(keyPath).\(serial)"
+      layer.add(basic, forKey: key)
+      keys.append(key)
+      ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
+    }
+    // The reverse of `animate`'s deltas: from nothing to the whole change.
+    if old.size != frame.size {
+      hold("bounds.size", to: NSValue(size: CGSize(width: frame.width - old.width, height: frame.height - old.height)), zero: NSValue(size: .zero))
+    }
+    let dx = (frame.minX + layer.anchorPoint.x * frame.width) - (old.minX + layer.anchorPoint.x * old.width)
+    var dy = (frame.minY + layer.anchorPoint.y * frame.height) - (old.minY + layer.anchorPoint.y * old.height)
+    if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { dy = -dy }
+    if dx != 0 || dy != 0 { hold("position", to: NSValue(point: CGPoint(x: dx, y: dy)), zero: NSValue(point: .zero)) }
+    return keys.isEmpty ? nil : keys
+  }
+
+  /// A slide under way (`slide`, its keys) handed back as the frame motion `set(_:frame:)` would have made for it: the
+  /// frame goes to the slide's end (`frame`) and the rest of the way runs as additive motions from where the layer is
+  /// drawn to there, on the same curve from the same start, so nothing drawn moves. Motions added after, an animated
+  /// `set` of the frame among them, add on top of them as they would have on `set`'s (a toast stack coming back up
+  /// mid-way down turns from where it is, as before `slide`). A motion gone or done is simply dropped.
+  static func handBack(_ view: NSView, slide keys: [String], to frame: CGRect) {
+    var backs: [CABasicAnimation] = []
+    if let layer = view.layer {
+      for key in keys {
+        // The same curve and begin time, from the whole change back to none: at every moment the slide's offset less
+        // its whole.
+        if let running = layer.animation(forKey: key) as? CABasicAnimation, let back = running.copy() as? CABasicAnimation {
+          if let end = (running.toValue as? NSValue)?.pointValue, running.keyPath == "position" {
+            back.fromValue = NSValue(point: CGPoint(x: -end.x, y: -end.y))
+            back.toValue = NSValue(point: .zero)
+          } else if let end = (running.toValue as? NSValue)?.sizeValue, running.keyPath == "bounds.size" {
+            back.fromValue = NSValue(size: CGSize(width: -end.width, height: -end.height))
+            back.toValue = NSValue(size: .zero)
+          } else {
+            layer.removeAnimation(forKey: key)
+            continue
+          }
+          back.isRemovedOnCompletion = true
+          backs.append(back)
+        }
+        layer.removeAnimation(forKey: key)
+      }
+    }
+    view.frame = frame
+    guard let layer = view.layer else { return }
+    for back in backs {
+      serial &+= 1
+      layer.add(back, forKey: "dew.\(back.keyPath ?? "position").\(serial)")
+    }
+  }
+
   /// The additive motion of a view's layer from `old` to its current frame.
   private static func animate(_ view: NSView, from old: CGRect, animation: Animation) {
     let frame = view.frame
