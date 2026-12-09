@@ -131,6 +131,27 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(b), seeded, "B keeps its own")
   }
 
+  /// A page restored at launch set a cookie of its own on one more site before the check (signed out there): that set
+  /// goes up beside the wipe and is refused with it, and the server's set comes back over the newer cookie, though it's
+  /// one this Mac sent itself.
+  func testAWipesOtherRefusedSetComesBackOverACookieSetSince() async throws {
+    try await seed()
+    a.cookieStore.set("zsid", "t-zeta", domain: ".zeta.example")
+    await a.live.checkCookies()
+    try await a.round()
+    a.clock += 60
+    a.sync.setAutoSync([], showNotification: false)
+    a.cookieStore.cookies = [:]
+    a.cookieStore.set("zsid", "signed-out", domain: ".zeta.example")
+    try await a.relaunch()
+    for _ in 0..<400 where pendingSets(a) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    try await a.settle()
+    XCTAssertEqual(pendingSets(a), 6)
+    try await a.round()
+    XCTAssertEqual(a.cookieStore.value("zsid"), "t-zeta", "the server's set comes back")
+    XCTAssertEqual(a.cookieStore.value("sid"), "t-sid")
+  }
+
   /// A person signing out of a site (its cookies all gone), which is never marked: the empty set goes in and the
   /// site's cookies go on the other Mac, and never come back here. So does clearing up to 4 sites at once.
   func testSigningOutOfOneSiteOrClearingUpToFourStillSyncs() async throws {

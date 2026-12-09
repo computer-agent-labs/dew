@@ -488,6 +488,63 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(a.cookieStore.value("pref"), "dark")
   }
 
+  /// A sign-in cookie the site replaces every few minutes: this Mac's own set coming back from the server is older than
+  /// what the engine has once the site replaced it again, and putting it back would hand the site a cookie it already
+  /// replaced, which signs the person out. Here a push is taken in but its answer is lost; the retry is refused as
+  /// stale, and the server's set is the one that push carried. Meanwhile one site replaces its cookie and another signs
+  /// out (deletes its own): both stay as the engine has them, and go up with the next check.
+  func testThisMacsOwnSetNeverGoesBackOverCookiesTheSiteChangedSince() async throws {
+    try await a.start()
+    func sent(_ site: String, _ name: String) -> String? {
+      let set = server.row(LiveSyncRecords.cookies, "personal/" + site)?.fields[LiveCookies.field] as? [[String: Any]]
+      return set?.first { $0["name"] as? String == name }?["value"] as? String
+    }
+    a.cookieStore.set("ts", "v1", domain: ".mail.example")
+    a.cookieStore.set("sess", "n1", domain: ".news.example")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(sent("mail.example", "ts"), "v1")
+
+    a.clock += 300
+    a.cookieStore.set("ts", "v2", domain: ".mail.example")
+    a.cookieStore.set("sess", "n2", domain: ".news.example")
+    await a.live.checkCookies()
+    server.losesNextPushAnswer = true
+    try await a.round()
+    XCTAssertEqual(sent("mail.example", "ts"), "v2", "the server took it; the answer never came")
+    XCTAssertEqual(sent("news.example", "sess"), "n2")
+
+    // Before the push is retried, one site replaces its cookie and the other signs out.
+    a.cookieStore.set("ts", "v3", domain: ".mail.example")
+    a.cookieStore.cookies[.shared]?[CookieRecord(domain: ".news.example", name: "sess", path: "/", value: "").key] = nil
+    a.clock += 60
+    try await a.round()
+    XCTAssertEqual(a.cookieStore.value("ts"), "v3", "the engine's newer cookie stays")
+    XCTAssertNil(a.cookieStore.value("sess"), "and the signed-out site stays signed out")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(sent("mail.example", "ts"), "v3", "this Mac's sets go up with the next check")
+    XCTAssertNil(sent("news.example", "sess"))
+    XCTAssertEqual(a.cookieStore.value("ts"), "v3")
+  }
+
+  /// Signed in again on the same Mac after Remove from this Mac: new data, with no sync state and no cookies, under the
+  /// same device id (it's the Mac's). The account's sets the first sync brings are marked this Mac's, and they're
+  /// written all the same: the sign-ins come back.
+  func testAFreshJoinOnTheSameMacGetsTheAccountsCookiesBack() async throws {
+    try await a.start()
+    a.cookieStore.set("ts", "t1", domain: ".mail.example")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(server.row(LiveSyncRecords.cookies, "personal/mail.example")?.device, "mac-a")
+
+    let again = await LiveMac("mac-a", server: server, clock: a.clock + 60)
+    try await again.start()
+    await again.live.checkCookies()
+    try await again.round()
+    XCTAssertEqual(again.cookieStore.value("ts"), "t1", "the account's cookies come back")
+  }
+
   func testCookieSyncStaysPausedWhileWorkspacesSyncAcrossARelaunch() async throws {
     let ws = Fixture.workspace("Reading", in: a.library)
     try await a.start()

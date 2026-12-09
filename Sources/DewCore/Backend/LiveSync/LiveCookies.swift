@@ -23,6 +23,8 @@ public final class LiveCookies {
   /// A site's set is capped below the server's limit (`live.ts`: 64 KB a `cookies` record); a bigger one isn't synced.
   public nonisolated static let maxBytes = 60 * 1024
   public nonisolated static let field = LiveCookieValue.field
+  /// How many empty sets in one push the server refuses as a wipe of the cookies (`live.ts` `WIPE_SITES`).
+  public nonisolated static let wipeSites = 5
 
   public init(store: any LiveCookieStore) { self.store = store }
 
@@ -70,8 +72,14 @@ public final class LiveCookies {
   /// Returns the sets it couldn't apply (a profile this Mac doesn't have yet), and the sets the engine stored otherwise
   /// than sent (a cookie it refused or changed): those are what this Mac has, so they aren't sent back as its change.
   /// Nothing more reaches the engine once `proceed` says no (checked before each write and read-back).
+  ///
+  /// `ownSets`: the sets this Mac sent itself, coming back (a push whose answer was lost, refused when it's sent again;
+  /// a download of everything). They aren't written: the engine had that set when this Mac read it, and the site may
+  /// have replaced cookies of it since, which a site that ends the session when a replaced one comes back (Google)
+  /// answers by signing the person out. Whatever this Mac has goes up at the next cookie check if it differs. The caller
+  /// leaves out the ones to write all the same (a refused wipe's, a fresh join's).
   @discardableResult
-  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile],
+  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile], ownSets: Set<LiveRecordKey> = [],
                     while proceed: () -> Bool = { true }) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields]) {
     let byKey = Dictionary(profiles.map { (Self.profileKey($0), $0) }, uniquingKeysWith: { a, _ in a })
     var sites: [String: [String: [CookieRecord]]] = [:]
@@ -90,7 +98,13 @@ public final class LiveCookies {
       guard proceed() else { break }
       let local = await store.allCookies(profile: kind)
       var writes: [CookieRecord] = []
+      var moved = Set<String>()
       for (site, set) in bySite {
+        let key = Self.key(profileKey: profileKey, site: site)
+        if ownSets.contains(key) {
+          moved.insert(site)
+          continue
+        }
         let kept = Set(set.map(\.key))
         for c in local where c.partitionKey == nil && !kept.contains(c.key) && WebsiteDataCatalog.site(ofCookieDomain: c.domain) == site {
           var gone = c
@@ -107,7 +121,7 @@ public final class LiveCookies {
       await store.flushCookies(profile: kind)
       guard proceed() else { break }
       let read = Self.records(await store.allCookies(profile: kind), profileKey: profileKey)
-      for site in bySite.keys {
+      for site in bySite.keys where !moved.contains(site) {
         let key = Self.key(profileKey: profileKey, site: site)
         let sent = plan.upserts[key].flatMap { Self.normalized($0) }
         let have = read[key] ?? Self.emptySet

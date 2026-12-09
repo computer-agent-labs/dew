@@ -156,6 +156,12 @@ public final class LiveSyncService: LiveSyncTap {
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
   @ObservationIgnored private var clearedHere: [String: Int] = [:]
   @ObservationIgnored private var clears = 0
+  /// Cookie sets of this Mac's that are written all the same (record keys, until written): the ones the server refused as
+  /// part of a wipe (`live.ts` `cookieWipe`), which come back whole over whatever the sites set here since (a page
+  /// restored at launch, signed out); and the account's sets a fresh join brings to data with no sync state (signed in
+  /// again after Remove from this Mac: the device id is the Mac's, so they're marked this Mac's, but its engine has none
+  /// of them).
+  @ObservationIgnored private var cookieRestores = Set<String>()
   @ObservationIgnored private var cookiePreferenceVersion = 0
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
@@ -347,6 +353,7 @@ public final class LiveSyncService: LiveSyncTap {
     pollTask = nil
     cookieTask = nil
     clearedHere = [:]
+    cookieRestores = []
     doorbell?.stop()
     doorbell = nil
     isDoorbellConnected = false
@@ -1541,6 +1548,14 @@ public final class LiveSyncService: LiveSyncTap {
       guard let collection = r.collection, let id = r.id else { return nil }
       return LiveRecordKey(collection, Self.canonicalID(id)).string
     })
+    // A wipe the server refused (`live.ts` `cookieWipe`: `LiveCookies.wipeSites` or more empty sets this Mac didn't
+    // mark as the person's): every cookie set it refused comes back as the server has it.
+    let emptiedRefused = stale.filter { k in
+      k.hasPrefix(LiveSyncRecords.cookies + "/") && sent[k].map { LiveSyncEngine.isEmptyCookieSet($0) && $0.cleared != true } == true
+    }
+    if emptiedRefused.count >= LiveCookies.wipeSites {
+      cookieRestores.formUnion(stale.filter { $0.hasPrefix(LiveSyncRecords.cookies + "/") })
+    }
     // Readable changes refused because another Mac sealed the account while they were on their way: kept, held
     // (`holdsSealed`) until this Mac has the key, then sent sealed. Not ones this Mac sealed.
     let sealedMeanwhile = !sealsRecords && (accountKeyID != nil || ledger.state.historyKeys.serverSealed)
@@ -1663,6 +1678,7 @@ public final class LiveSyncService: LiveSyncTap {
       if !theirs.isEmpty { dropUntouchedHome(theirs) }
     }
     askWhileEmpty = false
+    let fresh = ledger.state.joinedFresh
     ledger.mutate { state -> Set<String> in
       state.joining = false
       state.joinedFresh = false
@@ -1675,6 +1691,7 @@ public final class LiveSyncService: LiveSyncTap {
     // out again, and go up). No suspension until the account's are in: a window never shows the library between.
     let current = library.currentWorkspace
     let removed = choice == .useAccount ? removeOwnSession() : LiveSyncApplySummary()
+    if fresh { cookieRestores.formUnion(ledger.state.unapplied.filter { $0.hasPrefix(LiveSyncRecords.cookies + "/") }) }
     await applyUnapplied(after: removed)
     // The workspace shown went: the account's first (not a private one, which the removal may have fallen back to).
     if choice == .useAccount, current.map({ !library.workspaces.contains($0) }) ?? true {
@@ -2005,9 +2022,20 @@ public final class LiveSyncService: LiveSyncTap {
         self?.isStopped == false && self?.isActive == true && self?.ledger === ledger && self?.syncsCookies == true
           && self?.cookiePreferenceVersion == version
       }
-      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, while: proceed)
+      // This Mac's own sets coming back aren't written (`LiveCookies.apply`), except a refused wipe's and a fresh join's
+      // (`cookieRestores`).
+      let ownSets = Set(cookiePlan.upserts.keys.filter {
+        !cookieRestores.contains($0.string) && ledger.state.base[$0.string]?.device == config.deviceID
+      })
+      if !ownSets.isEmpty {
+        Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
+          .notice("cookies: \(ownSets.count, privacy: .public) of this Mac's own sets came back, not written")
+      }
+      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, ownSets: ownSets, while: proceed)
       guard isActive, self.ledger === ledger else { return }
       if proceed() {
+        // A set written all the same is done with once written; one that wasn't stays so when it's tried again.
+        cookieRestores.subtract(cookiePlan.upserts.keys.filter { !failed.contains($0) }.map(\.string))
         result.failed = failed
         // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
         for key in stored.keys { result.declined[key] = [LiveCookies.field] }
