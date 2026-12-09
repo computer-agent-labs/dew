@@ -206,12 +206,14 @@ public final class DewConnectModel {
   // MARK: What the rows say
 
   /// How the place is connected (the switch says whether), or what to do: short, no paths (the terminal plan has them).
+  /// A skill's place while its switch is off says what turning it on does.
   public func subtitle(for row: Row) -> String {
     if let problem = row.problem { return problem }
     if let note = notes[row.id] { return note }
     switch row.kind {
     case .mcp: return "MCP server"
     case .skill:
+      if !row.connected { return "Turn on to add Dew's skill" }
       if mcpEverywhere { return "Skill and MCP server" }
       return row.agents.count > 1 ? "Skill, in one shared folder" : "Skill"
     }

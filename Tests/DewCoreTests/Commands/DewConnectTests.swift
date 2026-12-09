@@ -543,8 +543,9 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(model.rows.map(\.connected), [false, false, false])
     XCTAssertTrue(model.canInstallCommand)
     XCTAssertTrue(model.commandStatus.hasPrefix("Not installed"), model.commandStatus)
-    XCTAssertEqual(model.subtitle(for: model.rows[1]), "Skill, in one shared folder")
-    XCTAssertEqual(model.subtitle(for: model.rows[0]), "Skill")
+    // Off, a skill's place says what turning it on does; Claude Desktop's adds an MCP server, not the skill.
+    XCTAssertEqual(model.subtitle(for: model.rows[1]), "Turn on to add Dew's skill")
+    XCTAssertEqual(model.subtitle(for: model.rows[0]), "Turn on to add Dew's skill")
     XCTAssertEqual(model.subtitle(for: model.rows[2]), "MCP server")
     XCTAssertEqual(model.commandStatus, "Not installed")
     XCTAssertEqual(model.mcpNote, "Adds 30 tools to every chat. The skill is lighter.")

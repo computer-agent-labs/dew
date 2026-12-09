@@ -105,7 +105,8 @@ enum AgentsSettings {
         rows.append(Settings.Row(title: "dew command", subtitle: connect.commandStatus, control: control,
                                  frameID: "preferences.agents.command"))
         if connect.rows.isEmpty {
-          rows.append(Settings.Row(title: "No AI agents found", subtitle: "Dew looks for Claude Code, Codex, Cursor and others."))
+          rows.append(Settings.Row(title: "No AI agents found",
+                                   subtitle: "Install an agent, then come back here. Or run dew skill install."))
         }
         for row in connect.rows {
           rows.append(Settings.Row(title: row.title, subtitle: connect.subtitle(for: row),
@@ -129,7 +130,9 @@ enum AgentsSettings {
       return groups
     }
     var sheet = SettingsSheet(id: AISettingsSheets.connectedAgents, kind: .panel(title: "Connected agents", content: content, footer: nil))
-    sheet.subtitle = "Agents can open, read and control pages. Each asks first."
+    // What to do here: turn an agent on. Where Dew can't look for agents, the sheet is Full access alone.
+    sheet.subtitle = connect.isAvailable ? "Turn on an agent to give it Dew's skill. Each asks before it uses a page."
+      : "Agents can open, read and control pages. Each asks first."
     return sheet.sized(to: content)
   }
 }
