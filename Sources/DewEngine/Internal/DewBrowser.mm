@@ -10344,6 +10344,13 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
     d[@"hostScreenFrame"] = NSStringFromRect(r);
   }
   d[@"wcvFrame"] = NSStringFromRect(_webContentsView.frame);
+  // Chromium finds a page's Views widget, and the window for native sheets such as the system passkey sheet, only
+  // through a NativeWidgetMacNSWindow. A reparented view lives in the app's own window (patch 0006 handles that).
+  NSWindow* wcvWindow = _webContentsView.window;
+  Class widgetWindowClass = NSClassFromString(@"NativeWidgetMacNSWindow");
+  d[@"wcvWindowClass"] = wcvWindow ? NSStringFromClass(object_getClass(wcvWindow)) : @"";
+  d[@"wcvWindowIsHost"] = @(wcvWindow != nil && wcvWindow == _hostView.window);
+  d[@"wcvWindowIsViewsWidget"] = @(wcvWindow != nil && widgetWindowClass && [wcvWindow isKindOfClass:widgetWindowClass]);
   if (NSView* rwhv = _webContentsView ? FindSubviewOfClass(_webContentsView, @"RenderWidgetHostViewCocoa", 0) : nil) {
     d[@"rwhvFrame"] = NSStringFromRect(rwhv.frame);
     d[@"rwhvSuperIsWcv"] = @(rwhv.superview == _webContentsView);

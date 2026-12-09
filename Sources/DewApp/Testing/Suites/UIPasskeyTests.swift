@@ -4,9 +4,11 @@
 import AppKit
 import DewCore
 import DewEngine
+import Security
 
 /// Chromium patch 0029: a site's passkey request with a phone or a security key shows as Dew's own
-/// card over its page, step by step, instead of Chromium's dialog.
+/// card over its page, step by step, instead of Chromium's dialog. Patch 0006: macOS's passkey sheet gets the
+/// page's own window, for this Mac's passkeys once the app is signed with Apple's browser passkey capability.
 extension UISuites {
   func addPasskeyTests(_ s: E2ESuite) {
     // Every step's card over a page, for the design's screenshots, from a stand-in request (no phone or key needed).
@@ -128,6 +130,24 @@ extension UISuites {
       ctx.expectEqual(request.actions, [.cancel], "it cancelled the request")
     }
 
+    // Why patch 0006: Chromium finds the window for macOS's passkey sheet only through a Chromium widget window, and a
+    // page's view lives in Dew's own window, which isn't one. Without the patch Chromium skips this Mac's passkeys.
+    s.test("prompts: a page's view is in Dew's own window, not a Chromium widget window (patch 0006 gives it the passkey sheet)",
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let tree = try await ctx.workspace(d, "Passkey window", tree: [("p", [])], urls: [try ctx.fixture("/dialogs/passkeys.html")])
+      try await ctx.clickRow(d, w, tree["p"])
+      let b = try await ctx.readyBrowser(d, w, tree["p"])
+      let info = DewEngineBootstrap.diagnostics(b)
+      ctx.log("page view window: \(info["wcvWindowClass"] ?? "?"), host=\(info["wcvWindowIsHost"] ?? "?"), widget=\(info["wcvWindowIsViewsWidget"] ?? "?")")
+      ctx.expect(info["reparented"] as? Bool == true, "the page's view is in Dew's host view")
+      ctx.expect(info["wcvWindowIsHost"] as? Bool == true, "its window is Dew's window", "\(info["wcvWindowClass"] ?? "nil")")
+      ctx.expect(info["wcvWindowIsViewsWidget"] as? Bool == false, "Dew's window isn't a Chromium widget window",
+                 "\(info["wcvWindowClass"] ?? "nil")")
+      let patches = DewEngineBootstrap.diagnostics(ctx.engine)["chromiumPatches"] as? [String] ?? []
+      ctx.log("patch 0006 in this engine: \(patches.contains { $0.hasPrefix("0006-") })")
+    }
+
     // The real thing: Chromium's request, Dew's card. A security key request on a test Mac (no key): Dew's "insert
     // your security key" card, no Chromium window, and Cancel fails the page's call.
     s.test("prompts: a site's security key request shows Dew's card, not Chromium's dialog; Cancel fails it (patch 0029)",
@@ -166,8 +186,156 @@ extension UISuites {
       ctx.expect(r["ok"].bool == false && r["error"].string == "NotAllowedError", "cancelled: the site's call fails", r.brief())
       try await ctx.waitUntil("nothing is left over the page", timeout: 3) { app.cards.top == nil }
     }
+
+    // With Apple's browser passkey capability in the app's signature (a Developer ID build with its profile): Dew's
+    // card offers this Mac's passkeys, and choosing them brings up macOS's sheet over the page. Chromium makes the
+    // iCloud Keychain way only for a request that has a window for the sheet, which in Dew's windows only patch 0006
+    // gives it. A Mac with no iCloud account stops at the sheet; the test says how far it got.
+    s.test("prompts: with Apple's passkey capability, Dew's card offers this Mac's passkeys and macOS's sheet shows over the page (patch 0006)",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      guard passkeyCapabilitySigned() else {
+        try ctx.envBlocked("this build isn't signed with Apple's browser passkey capability (a Developer ID build with its profile)")
+      }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      var page = URLComponents(url: try ctx.fixture("/dialogs/passkeys.html"), resolvingAgainstBaseURL: false)!
+      page.host = "localhost"
+      let tree = try await ctx.workspace(d, "Passkeys on this Mac", tree: [("p", [])], urls: [try ctx.unwrap(page.url, "localhost URL")])
+      try await ctx.clickRow(d, w, tree["p"])
+      let b = try await ctx.readyBrowser(d, w, tree["p"])
+      ctx.onCleanup { while app.cards.top != nil { app.cards.topList.dismiss() } }
+      // Reported, not checked: Dew's own passkeys answer it too, and it needs Touch ID or iCloud Keychain on the Mac.
+      let uvpaa = try await ctx.js(b, "PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()")
+      ctx.log("isUserVerifyingPlatformAuthenticatorAvailable: \(uvpaa.bool.map(String.init) ?? "?")")
+      @MainActor func shown() -> (any PasskeyRequest)? {
+        if case .passkey(let r)? = app.cards.top { return r } else { return nil }
+      }
+      let probe = PasskeySheetProbe(w)
+      let over = Self.screenRect(w.frame)
+      // A sign-in: the card lists this Mac's passkeys as a way, and choosing it asks macOS. A Mac with no passkeys for
+      // the site (a test Mac has no iCloud account) is answered "no matching credentials" by macOS at once, no sheet.
+      try await Self.startPasskeyRequest(ctx, b, "get", "navigator.credentials.get({signal: window.__abort.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000, userVerification: 'preferred'}})")
+      try await ctx.waitUntil("Dew's card shows", timeout: 10) { shown() != nil }
+      let signIn = try ctx.unwrap(shown(), "the sign-in")
+      ctx.log("sign-in card: step \(signIn.state.step) (Chromium step \(signIn.state.stepNumber)), ways \(signIn.state.mechanisms.map(\.kind.rawValue))")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "passkey-capability-card")
+      let icloud = try ctx.unwrap(signIn.state.mechanisms.firstIndex { $0.kind == .icloud },
+                                  "Dew's card offers this Mac's passkeys (Passwords): patch 0006 gave the request a window")
+      signIn.perform(.mechanism(icloud))
+      var sheet: [PasskeySheetProbe.Window] = []
+      _ = await ctx.poll(timeout: 4, interval: 0.1) { sheet = probe.newWindows(); return !sheet.isEmpty }
+      ctx.log("sign-in with Passwords: new windows \(sheet.map(\.description)), card \(shown().map { "\($0.state.step)" } ?? "gone"), page \((try? await ctx.js(b, "window.__get").string) ?? "?")")
+      _ = try? await ctx.js(b, "(window.__abort.abort(), true)")
+      try await ctx.waitUntil("the sign-in ends", timeout: 10) { shown() == nil && probe.newWindows().isEmpty }
+
+      // A create needs no passkey on the Mac: choosing Passwords brings up macOS's sheet to save one.
+      try await Self.startPasskeyRequest(ctx, b, "create", "navigator.credentials.create({signal: window.__abort.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000, rp: {name: 'Dew fixture'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'e2e@example.com', displayName: 'E2E'}, pubKeyCredParams: [{type: 'public-key', alg: -7}], authenticatorSelection: {residentKey: 'required', userVerification: 'preferred'}}})")
+      _ = await ctx.poll(timeout: 10, interval: 0.1) { sheet = probe.newWindows(); return !sheet.isEmpty || shown() != nil }
+      if sheet.isEmpty, let create = shown() {
+        ctx.log("create card: step \(create.state.step) (Chromium step \(create.state.stepNumber)), ways \(create.state.mechanisms.map(\.kind.rawValue))")
+        ctx.capture(w, "passkey-capability-create-card")
+        if create.state.mechanisms.firstIndex(where: { $0.kind == .icloud }) == nil, create.state.step != .mechanismSelection {
+          create.perform(.startOver)  // Other Ways: the list of ways
+          _ = await ctx.poll(timeout: 3, interval: 0.1) { create.state.step == .mechanismSelection }
+          ctx.log("create, other ways: step \(create.state.step), ways \(create.state.mechanisms.map(\.kind.rawValue))")
+        }
+        let way = try ctx.unwrap(create.state.mechanisms.firstIndex { $0.kind == .icloud },
+                                 "a create offers Passwords too (ways: \(create.state.mechanisms.map(\.kind.rawValue)))")
+        create.perform(.mechanism(way))
+        _ = await ctx.poll(timeout: 10, interval: 0.1) { sheet = probe.newWindows(); return !sheet.isEmpty }
+      }
+      ctx.log("create with Passwords: new windows \(sheet.map(\.description))")
+      let pending = (try? await ctx.js(b, "window.__create").string) ?? "?"
+      try ctx.require(!sheet.isEmpty, "macOS's passkey sheet shows", "the page's create: \(pending)")
+      ctx.expect(sheet.allSatisfy { over.intersects($0.bounds) }, "it shows over the page's window",
+                 "window \(over), new \(sheet.map(\.description))")
+      // AppKit puts an empty sheet on the page's window first; macOS's panel comes in a moment later.
+      _ = await ctx.poll(timeout: 5, interval: 0.1) { probe.newWindows().contains { $0.bounds.width > 100 } }
+      await ctx.sleep(0.8)
+      let settled = probe.newWindows()
+      ctx.log("the sheet, settled: \(settled.map(\.description))")
+      ctx.expect(settled.contains { $0.bounds.width > 100 && over.contains($0.bounds) }, "macOS's panel shows within the page's window",
+                 "window \(over), new \(settled.map(\.description))")
+      // Dew's own windows need no Screen Recording grant: the sheet when AppKit hosts it on the page's window.
+      for (i, number) in settled.map(\.number).enumerated() {
+        if let own = NSApp.windows.first(where: { $0.windowNumber == number }) {
+          ctx.log("sheet window \(own.className) frame \(NSStringFromRect(own.frame)), parent is the page's window: \(own.sheetParent === w)")
+          ctx.capture(own, "passkey-capability-sheet-\(i)")
+        }
+      }
+      let ids = settled.map { CGWindowID($0.number) } + [CGWindowID(w.windowNumber)]
+      if let image = WindowServerCapture.windowsImage(ids) ?? E2ECapture.screenImage(in: w.frame), let png = E2ECapture.pngData(image) {
+        _ = ctx.attach(png, name: "passkey-capability-sheet-over-page.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+      _ = try? await ctx.js(b, "(window.__abort.abort(), true)")
+      let ended = await ctx.poll(timeout: 10, interval: 0.2) { probe.newWindows().isEmpty }
+      ctx.expect(ended, "the sheet goes when the page aborts its request", "\(probe.newWindows().map(\.description))")
+      let result = (try? await ctx.js(b, "window.__create").string) ?? "?"
+      ctx.expectEqual(result, "rejected:AbortError", "the page's call ends with AbortError")
+    }
+  }
+
+  /// Starts `call` on the page with a user gesture, its result in `window.__<name>`, aborted by `window.__abort`.
+  @MainActor
+  private static func startPasskeyRequest(_ ctx: E2EContext, _ b: any BrowserHandle, _ name: String, _ call: String) async throws {
+    _ = try await ctx.js(b, "(window.__abort = new AbortController(), window.__\(name) = 'pending', \(call).then(c => window.__\(name) = 'resolved:' + (c && c.type), e => window.__\(name) = 'rejected:' + e.name), true)",
+                         userGesture: true)
+    ctx.onCleanup { _ = try? await ctx.js(b, "(window.__abort && window.__abort.abort(), true)") }
+  }
+
+  /// AppKit's rect (bottom-left origin) in the window server's (top-left origin of the primary screen).
+  static func screenRect(_ r: NSRect) -> CGRect {
+    let top = NSScreen.screens.first?.frame.maxY ?? r.maxY
+    return CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height)
   }
 }
+
+/// The app's own signature carries Apple's browser passkey capability, which Chromium needs for this Mac's passkeys.
+private func passkeyCapabilitySigned() -> Bool {
+  guard let task = SecTaskCreateFromSelf(nil) else { return false }
+  let key = "com.apple.developer.web-browser.public-key-credential" as CFString
+  return SecTaskCopyValueForEntitlement(task, key, nil) as? Bool == true
+}
+
+/// On-screen windows that weren't there when it was made: macOS's passkey sheet, Dew's own window (a sheet AppKit
+/// hosts for AuthenticationServices) or another process's.
+@MainActor
+struct PasskeySheetProbe {
+  struct Window: CustomStringConvertible {
+    let number: Int
+    let owner: String
+    let ownWindow: String?
+    let layer: Int
+    let bounds: CGRect
+    var description: String {
+      "\(owner)\(ownWindow.map { " (\($0))" } ?? "") layer \(layer) \(Int(bounds.minX)),\(Int(bounds.minY)) \(Int(bounds.width))x\(Int(bounds.height))"
+    }
+  }
+
+  let known: Set<Int>
+  init(_ window: NSWindow) {
+    known = Set(Self.onScreen().map(\.number))
+  }
+
+  func newWindows() -> [Window] {
+    Self.onScreen().filter { !known.contains($0.number) && $0.owner != "Window Server" }
+  }
+
+  private static func onScreen() -> [Window] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let me = ProcessInfo.processInfo.processIdentifier
+    return list.compactMap { w in
+      guard let n = w[kCGWindowNumber as String] as? Int, let b = w[kCGWindowBounds as String] as? [String: Any],
+            let rect = CGRect(dictionaryRepresentation: b as CFDictionary) else { return nil }
+      let mine = (w[kCGWindowOwnerPID as String] as? Int32) == me
+      let own = mine ? NSApp.windows.first { $0.windowNumber == n }.map { "\($0.className), sheet \($0.isSheet)" } ?? "not AppKit's" : nil
+      return Window(number: n, owner: w[kCGWindowOwnerName as String] as? String ?? "?", ownWindow: own,
+                    layer: w[kCGWindowLayer as String] as? Int ?? 0, bounds: rect)
+    }
+  }
+}
+
 
 /// A passkey request's stand-in: its state is set by the test, its answers recorded.
 @MainActor
