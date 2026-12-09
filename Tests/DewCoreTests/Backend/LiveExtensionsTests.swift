@@ -769,7 +769,7 @@ private final class GatedUninstallController: ExtensionsController {
     gate = nil
   }
   func setEnabled(_ id: String, enabled: Bool) async throws { try await mock.setEnabled(id, enabled: enabled) }
-  func acceptNewPermissions(_ id: String) async throws { try await mock.acceptNewPermissions(id) }
+  func acceptNewPermissions(_ id: String, version: String?) async throws { try await mock.acceptNewPermissions(id, version: version) }
   func uninstall(_ id: String) async throws {
     await withCheckedContinuation { gate = $0 }
     try await mock.uninstall(id)

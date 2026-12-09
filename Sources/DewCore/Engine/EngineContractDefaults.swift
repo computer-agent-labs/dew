@@ -101,6 +101,8 @@ public extension ExtensionPromptRequest {
 }
 
 public extension ExtensionsController {
+  /// Whatever version it is now (self-tests and scenarios, where no prompt showed a version).
+  func acceptNewPermissions(_ id: String) async throws { try await acceptNewPermissions(id, version: nil) }
   var isInstalledListCurrent: Bool { true }
   var passwordSavingControllers: Set<String> { [] }
   var onPasswordSavingControllersChange: (@MainActor () -> Void)? {

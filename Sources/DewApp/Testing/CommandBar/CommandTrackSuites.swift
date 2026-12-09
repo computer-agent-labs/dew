@@ -392,8 +392,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // Patch 0058: native Document::open() reset callback rebinds Dew's listeners synchronously without manual JS
       // rebind(), so an armed login page rewritten via document.open()/write()/close() still reports focus and submits.
+      // The focus assertion needs the page's window to be active.
       s.test("passwords (0058 document.open reset): rewriting an armed login document rebinds natively without manual rebind",
-             timeout: 60, requires: web) { ctx in
+             timeout: 60, requires: web.union([.foreground])) { ctx in
         let diag = DewEngineBootstrap.diagnostics(ctx.engine)
         guard (diag["nativeFormReset"] as? Bool) == true else {
           try ctx.envBlocked("needs an engine with patch 0058 (dew_set_form_reset_callback_v1)")
@@ -421,7 +422,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let newToken = try ctx.unwrap(
           page.messages.last { $0.type == "fields" && $0.mainFrame && !$0.token.isEmpty && $0.token != oldToken }?.token,
           "post-reset main-frame token")
-        _ = try await ctx.js(page.browser, "document.getElementById('rp').focus(); true")
+        _ = try await ctx.js(page.browser, "(document.getElementById('rp').focus(), true)")
         try await ctx.waitUntil("focus listener fires on new token after native reset", timeout: 5) {
           page.saw("focus", mainFrame: true, token: newToken)
         }

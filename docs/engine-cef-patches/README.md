@@ -1,6 +1,6 @@
 # Dew's Chromium patches (CEF 158)
 
-The release engine is CEF 158.0.3 (commit `8c29be2`, branch 8127), Chromium 158.0.8127.18. `scripts/build-codec-cef.sh`
+The release engine is CEF 158.0.7 (commit `8900448`, branch 8127), Chromium 158.0.8127.108. `scripts/build-codec-cef.sh`
 applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-158` next to the main checkout. Dew's
 releases are built only with an official engine that holds exactly this list.
 
@@ -617,5 +617,34 @@ store's code or profile storage, and no export changes.
   drops the copyright and is rewrapped.
 - `0029-webauthn-dialog-in-embedder.patch` and `0059-fedcm-bubble-in-narrow-pages.patch` (updated from `4C4C44BD`:
   comments only). Their new files drop the copyright and keep CEF's notice, rewrapped.
+
+CEF 158.0.7 (Chromium 158.0.8127.108, security refit; see `REFIT.md`) with 0058's update and 0083–0086 joined the 158
+release engine together (2026-12-09): engine `4C4C4421-5555-3144-A109-2F636EABD356`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), built `--official` with all
+73 patches applied in name order. None changes os_crypt, the cookie store's code or profile storage.
+
+- `0039-slim-hidden-chrome-windows.patch` and `0056-zero-js-subframe-bootstrap.patch` (refitted for Chromium `.108`).
+  0039 refreshes include context in `omnibox_controller.cc`; 0056 follows upstream's `MediaKeys::createSession`
+  `ExecutionContext` signature.
+- `0058-form-dirty-cap-and-click-fastpath.patch` (updated from `4C4C4473`). Checks `params.name == html_names::kIdAttr`
+  before `IsInShadowTree()` on the shadow-id attribute hot path and outlines overflow shadow-target recording into a
+  helper so large form/DOM mutations avoid redundant work.
+- `0083-bound-subframe-renderer-thread-cache.patch` (bounded PartitionAlloc thread cache for subframe-only renderers,
+  `docs/low-ram-engine.md`). Under Chromium's `LowerPAMemoryLimitForNonMainRenderers` feature, renderers start with the
+  default thread-cache size and switch dynamically when main frames come or go (`OnMainFramePresenceChanged`). Export
+  `dew_subframe_pa_cache_v1`; Dew enables the low-RAM switches automatically on Macs with up to 8 GiB of RAM when the
+  export is present.
+- `0084-media-query-flip-diff-invalidation.patch` (narrow media-query invalidation). When a media query flips, Blink
+  diffs the changed rulesets and invalidates only elements that flipped rules can match instead of restyling the whole
+  document, falling back to full invalidation when a flipped block contains non-style rules (such as nested `@layer`,
+  `@scope`, `@container`, `@keyframes` or `@font-face`). Export `dew_mq_flip_diff_v1`.
+- `0085-value-aware-attribute-invalidation.patch` (value-aware attribute invalidation). Tracks exact and value-scoped
+  attribute invalidation sets so an attribute change restyles only selectors whose match state the old or new value can
+  flip. Export `dew_value_attr_inval_v1`.
+- `0086-native-extension-manager.patch` (native extension manager without a hidden `chrome://extensions` page,
+  `docs/native-extension-manager.md`). Exposes profile-keyed C exports (`dew_native_extension_manager_v2`,
+  `dew_extension_manager_{list,watch,unwatch,operate,cancel}_v2`) in `cef/libcef/browser/chrome/extensions/` so Dew lists,
+  watches, enables/disables, grants permissions and uninstalls extensions natively without keeping a
+  hidden WebUI renderer open. App falls back cleanly to the WebUI path when the exports are absent.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

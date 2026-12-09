@@ -1,6 +1,9 @@
 // Extension management for the shared profile (M-E3).
 //
-// There is no CEF C++ API to list/enable/disable/uninstall extensions (the Alloy CefExtension API is gone).
+// With Chromium patch 0086 (`dew_native_extension_manager_v2`, DewNativeExtensionManagerExports.mm) the list, its
+// changes and enable / disable / uninstall / incognito are the engine's own calls: no hidden page. Without it (older
+// engines, or DEW_ENGINE_NO_NATIVE_EXT_MANAGER=1), as before:
+// there is no CEF C++ API to list/enable/disable/uninstall extensions (the Alloy CefExtension API is gone).
 // We use Chrome's own management WebUI: an internal, never-shown Chrome-style browser on chrome://extensions,
 // driven through page-level DevTools (CefBrowserHost::ExecuteDevToolsMethod — no debugging port):
 //   chrome.developerPrivate.getExtensionsInfo / onItemStateChanged (→ Runtime.addBinding → change events),
@@ -14,6 +17,7 @@
 #include <dlfcn.h>
 
 #include "DewExtensionPromptMatch.h"
+#include "DewNativeExtensionManager.h"
 
 using namespace dew;
 
@@ -44,6 +48,23 @@ static BOOL DewExtensionSeesPrivatePage(NSString* identifier, NSString* privateP
                               : g_incognito[identifier].intValue == 1;
 }
 static BOOL g_incognitoUpdating = NO;
+// The native manager's watch of the shared profile (patch 0086), and that profile's folder.
+static uint64_t g_nativeWatch = 0;
+static NSString* g_nativeWatchPath = nil;
+// Holds on the hidden page the native manager still opens on demand (tests, the developer report).
+static extmanager::TemporaryPageHolds g_temporaryHolds;
+// The open account's generation (bumped by every account switch) and the serial of the shared lists applied for it.
+static uint64_t g_accountGeneration = 1;
+static uint64_t g_listSerial = 0;
+
+namespace dew {
+uint64_t ExtensionAccountGeneration() {
+  return g_accountGeneration;
+}
+uint64_t SharedExtensionListSerial() {
+  return g_listSerial;
+}
+}  // namespace dew
 
 // Chromium patch 0014's exports: extension side panels shown by the app (all null without the patch). UI thread only.
 struct SidePanelExports {
@@ -361,10 +382,11 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
   if (self.isShutDown || ![self accountFilesPath]) {
     return;
   }
-  if (!g_manager && !ProfileMayHaveExtensions(self)) {
+  if (!UseNativeExtensionManager() && !g_manager && !ProfileMayHaveExtensions(self)) {
     Log("extensions: no installed extensions found on disk; deferring chrome://extensions management page");
     g_extensions = @[];
     g_listValid = YES;
+    g_listSerial++;
     [self.delegate engineExtensionsDidChange:self];
     return;
   }
@@ -380,7 +402,7 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
     return;
   }
   NoteProfileMayHaveExtensions(self);
-  if (g_manager && !g_manager.isClosed) {
+  if (UseNativeExtensionManager() ? g_nativeWatch != 0 : (g_manager && !g_manager.isClosed)) {
     return;
   }
   __weak DewEngineCore* weakSelf = self;
@@ -405,6 +427,12 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
 }
 
 - (void)forgetExtensionsOfProfiles {
+  // Replies asked for this account's profiles are dropped from now on (ListReplyIsCurrent).
+  g_accountGeneration++;
+  g_temporaryHolds.Reset();
+  NativeExtensionUnwatch(g_nativeWatch);
+  g_nativeWatch = 0;
+  g_nativeWatchPath = nil;
   DewBrowser* manager = g_manager;
   g_manager = nil;
   g_managerReady = NO;
@@ -489,11 +517,173 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] ?: data;
 }
 
-- (void)refreshExtensionsWithCompletion:(void (^)(void))completion {
+// MARK: Native manager (patch 0086)
+
+/// The shared profile's folder once it's loaded (nil when it can't be: quitting, no profile within 30 s).
+- (void)withSharedProfileFolder:(void (^)(NSString* _Nullable path))block {
+  if (self.isQuitting || self.isShutDown) {
+    block(nil);
+    return;
+  }
+  [self profileFolderForKind:DewProfileKindShared profileID:nil completion:block];
+}
+
+/// Watches the shared profile at `path` (once per profile): Chromium's changes refresh the list and reach the delegate,
+/// coalesced as the hidden page's change events were.
+- (void)ensureNativeExtensionWatch:(NSString*)path {
+  if (g_nativeWatch && [g_nativeWatchPath isEqualToString:path]) {
+    return;
+  }
+  NativeExtensionUnwatch(g_nativeWatch);
+  g_nativeWatch = 0;
+  g_nativeWatchPath = nil;
   __weak DewEngineCore* weakSelf = self;
+  __block uint64_t watch = 0;
+  static BOOL scheduled = NO;
+  watch = NativeExtensionWatch(path, ^(int event) {
+    if (event == extmanager::kWatchEnded) {
+      if (g_nativeWatch == watch) {  // the profile went
+        g_nativeWatch = 0;
+        g_nativeWatchPath = nil;
+      }
+      return;
+    }
+    // Ready carries no change (the list asked with the watch waited for it too); every change after it refreshes.
+    if (!extmanager::WatchEventRefreshes(event) || scheduled) {
+      return;
+    }
+    scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      scheduled = NO;
+      [weakSelf refreshExtensionsWithCompletion:^{
+        DewEngineCore* s = weakSelf;
+        [s.delegate engineExtensionsDidChange:s];
+      }];
+    });
+  });
+  if (watch) {
+    g_nativeWatch = watch;
+    g_nativeWatchPath = [path copy];
+  } else {
+    Log("extensions: native manager couldn't watch the shared profile");
+  }
+}
+
+- (void)refreshExtensionsNativelyWithResult:(void (^)(BOOL applied))completion {
+  __weak DewEngineCore* weakSelf = self;
+  // The account this list is asked for: a reply after a switch is dropped, never applied to the next account.
+  const uint64_t generation = g_accountGeneration;
+  [self withSharedProfileFolder:^(NSString* path) {
+    DewEngineCore* s = weakSelf;
+    if (!s || !path || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s sharedProfilePath])) {
+      completion(NO);
+      return;
+    }
+    [s ensureNativeExtensionWatch:path];
+    NativeExtensionList(path, ^(NSArray<NSDictionary*>* items, NSString* error) {
+      DewEngineCore* s2 = weakSelf;
+      if (!s2 || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s2 sharedProfilePath])) {
+        Log("extensions: dropped a list of %s's profile (the account changed)", path.lastPathComponent.UTF8String);
+        completion(NO);
+        return;
+      }
+      if (!items) {
+        Log("extensions: list failed: %s", error.UTF8String ?: "");
+        completion(NO);
+        return;
+      }
+      g_listValid = YES;
+      g_listSerial++;
+      [s2 applyExtensionItems:items];
+      // A workspace removal waiting in the engine for an extension that's in the shared profile again is cancelled.
+      NSMutableSet<NSString*>* ids = [NSMutableSet set];
+      for (DewExtensionInfo* e in s2.installedExtensions) {
+        [ids addObject:e.identifier];
+      }
+      CancelWorkspaceRemovalsBackIn(ids);
+      completion(YES);
+    });
+  }];
+}
+
+/// A patch 0086 operation on the shared profile's `identifier`, then the list refreshed and the delegate told, as the
+/// hidden page's calls did. `completion` gets the status and the error (nil on success).
+- (void)runNativeOperation:(int)operation
+                 extension:(NSString*)identifier
+                   version:(nullable NSString*)version
+                completion:(void (^)(int status, NSString* _Nullable error))completion {
+  __weak DewEngineCore* weakSelf = self;
+  void (^done)(int, NSString*) = [completion copy];
+  const uint64_t generation = g_accountGeneration;
+  [self withSharedProfileFolder:^(NSString* path) {
+    DewEngineCore* s0 = weakSelf;
+    if (!s0 || !path || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s0 sharedProfilePath])) {
+      done(extmanager::kOperationCancelled, extmanager::OperationError(extmanager::kOperationCancelled, nil));
+      return;
+    }
+    NativeExtensionOperate(path, identifier, operation, version, ^(int status, NSString* error) {
+      DewEngineCore* s1 = weakSelf;
+      if (!s1 || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s1 sharedProfilePath])) {
+        done(extmanager::kOperationCancelled, extmanager::OperationError(extmanager::kOperationCancelled, nil));
+        return;
+      }
+      [s1 refreshExtensionsWithCompletion:^{
+        DewEngineCore* s2 = weakSelf;
+        if (!s2 || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s2 sharedProfilePath])) {
+          done(extmanager::kOperationCancelled, extmanager::OperationError(extmanager::kOperationCancelled, nil));
+          return;
+        }
+        [s2.delegate engineExtensionsDidChange:s2];
+        done(status, extmanager::OperationError(status, error));
+      }];
+    });
+  }];
+}
+
+/// With the native manager, the hidden page is opened only for what it doesn't cover (packed test installs, update
+/// checks, the developer report, an enable that needs a supervised approval): each use holds it, and every exit releases
+/// it, error paths too. Once nothing holds it, the page that was open then closes 30 s later, unless taken again.
+/// The hold's token, for its one release (a late one, after an account switch, releases nothing).
+- (uint64_t)holdTemporaryManagementPage {
+  return g_temporaryHolds.Hold();
+}
+
+- (void)releaseTemporaryManagementPage:(uint64_t)token {
+  const uint64_t epoch = g_temporaryHolds.Release(token);
+  if (!epoch || !UseNativeExtensionManager()) {
+    return;
+  }
+  DewBrowser* page = g_manager;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (!g_temporaryHolds.CloseMayRun(epoch) || !page || g_manager != page) {
+      return;
+    }
+    g_manager = nil;
+    g_managerReady = NO;
+    [page close:YES];
+    Log("extensions: closed the hidden chrome://extensions page (native manager in use)");
+  });
+}
+
+- (void)refreshExtensionsWithCompletion:(void (^)(void))completion {
+  [self refreshExtensionsWithResult:^(BOOL) {
+    if (completion) {
+      completion();
+    }
+  }];
+}
+
+- (void)refreshExtensionsWithResult:(void (^)(BOOL applied))completion {
+  if (UseNativeExtensionManager()) {
+    [self refreshExtensionsNativelyWithResult:completion];
+    return;
+  }
+  __weak DewEngineCore* weakSelf = self;
+  const uint64_t generation = g_accountGeneration;
+  NSString* askedPath = [self sharedProfilePath];
   [self withManagementPage:^(DewBrowser* page) {
     if (!page) {
-      completion();
+      completion(NO);
       return;
     }
     // developerPrivate has no disable reason for new permissions; chrome.management does ("permissions_increase").
@@ -518,19 +708,23 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                  userGesture:NO
                   completion:^(NSString* json, NSString* error) {
                     DewEngineCore* s = weakSelf;
-                    if (!s || !json) {
+                    if (!s || !json ||
+                        !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, askedPath, [s sharedProfilePath])) {
                       if (error) {
                         Log("extensions: list failed: %s", error.UTF8String);
                       }
-                      completion();
+                      completion(NO);
                       return;
                     }
                     NSArray* items = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
                                                                      options:0
                                                                        error:nil];
                     g_listValid = [items isKindOfClass:NSArray.class];
+                    if (g_listValid) {
+                      g_listSerial++;
+                    }
                     [s applyExtensionItems:g_listValid ? items : @[]];
-                    completion();
+                    completion(g_listValid);
                   }];
   }];
 }
@@ -557,6 +751,22 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     return;
   }
   g_incognitoUpdating = YES;
+  if (UseNativeExtensionManager()) {
+    // Chrome reloads the extension to apply it; the engine waits for it to be back (≤ 5 s), as the script below does.
+    double t0 = NowMs();
+    [self runNativeOperation:extmanager::kIncognitoOn
+                   extension:identifier
+                     version:nil
+                  completion:^(int status, NSString* error) {
+                    g_incognitoUpdating = NO;
+                    const BOOL changed = status == extmanager::kOperationDone || status == extmanager::kOperationNotBack;
+                    Log("extensions: %s allowed in incognito (opened on a private page): %s in %.0f ms%s%s", identifier.UTF8String,
+                        changed ? "reloaded" : "unchanged", NowMs() - t0,
+                        status == extmanager::kOperationNotBack ? ", not back" : "", error ? error.UTF8String : "");
+                    completion(changed);
+                  }];
+    return;
+  }
   NSString* idJS = DewJSONStringLiteral(identifier);
   NSString* script = [NSString
       stringWithFormat:@"(async () => { const id = %@; await chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, "
@@ -749,29 +959,125 @@ static NSString* JSString(NSString* s) {
     completion(@"it needs the user's approval of new permissions");
     return;
   }
-  [self runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => true)", JSString(identifier),
-                                                 enabled ? @"true" : @"false"]
-           completion:completion];
+  NSString* script = [NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => true)", JSString(identifier),
+                                                enabled ? @"true" : @"false"];
+  if (UseNativeExtensionManager()) {
+    void (^done)(NSString*) = [completion copy];
+    __weak DewEngineCore* weakSelf = self;
+    [self runNativeOperation:enabled ? extmanager::kEnable : extmanager::kDisable
+                   extension:identifier
+                     version:nil
+                  completion:^(int status, NSString* error) {
+                    DewEngineCore* s = weakSelf;
+                    if (status != extmanager::kOperationNeedsPage || !s) {
+                      done(error);
+                      return;
+                    }
+                    // A supervised profile's approval flow: chrome://extensions' own call.
+                    const uint64_t hold = [s holdTemporaryManagementPage];
+                    [s runManagement:script
+                          completion:^(NSString* pageError) {
+                            [weakSelf releaseTemporaryManagementPage:hold];
+                            done(pageError);
+                          }];
+                  }];
+    return;
+  }
+  [self runManagement:script completion:completion];
 }
 
-- (void)acceptNewPermissionsOfExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
-  // chrome.management.setEnabled on an extension that escalated its permissions shows Chrome's re-enable prompt
-  // (ExtensionInstallPrompt RE_ENABLE_PROMPT, "Re-enable") parented to the management page; enabling it grants them. The
-  // user accepted in Dew: the page's ghost is ordered in (invisible) for Chrome to show it, and the engine presses it.
+/// The hidden page's accept: chrome.management.setEnabled on an extension that escalated its permissions shows Chrome's
+/// re-enable prompt (ExtensionInstallPrompt RE_ENABLE_PROMPT, "Re-enable") parented to the management page; enabling it
+/// grants them. The user accepted in Dew: the page's ghost is ordered in (invisible) for Chrome to show it, and the
+/// engine presses it. chrome.management.setEnabled takes no version and Chrome grants what the extension asks for when
+/// it runs, so this route can't lock the version atomically: the listed version is read fresh and checked against
+/// `version` (the prompt's) immediately before the call. Patch 0086's own accept checks it inside Chrome, right before
+/// the grant; this route is for engines without it and for a supervised profile's approval.
+- (void)acceptNewPermissionsOnPage:(NSString*)identifier version:(nullable NSString*)version completion:(void (^)(NSString*))completion {
   NSString* idJS = JSString(identifier);
   double t0 = NowMs();
   void (^done)(NSString*) = [completion copy];
   __weak DewEngineCore* weakSelf = self;
-  [self runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, true).then(() => true)", idJS]
-      acceptingPrompt:@"reenable"
-            extension:identifier
-           completion:^(NSString* error) {
-             DewExtensionInfo* info = [weakSelf extensionWithIdentifier:identifier];
-             NSString* result = error ?: (info.enabled ? nil : @"still disabled");
-             Log("extensions: new permissions of %s accepted: %s (%.0f ms)", identifier.UTF8String,
-                 result ? result.UTF8String : "enabled", NowMs() - t0);
-             done(result);
-           }];
+  const uint64_t generation = g_accountGeneration;
+  NSString* profileAtStart = [self sharedProfilePath];
+  // Start/attach the hidden chrome://extensions page BEFORE reading the version so the supervised fallback never
+  // leaves a page-startup window between the version check and chrome.management.setEnabled.
+  [self withManagementPage:^(DewBrowser* page) {
+    DewEngineCore* s0 = weakSelf;
+    if (!s0 || !page || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, profileAtStart, [s0 sharedProfilePath])) {
+      done(@"extension list unavailable");
+      return;
+    }
+    [s0 refreshExtensionsWithResult:^(BOOL applied) {
+      DewEngineCore* s = weakSelf;
+      if (!s || !extmanager::PageAcceptListIsFresh(applied, generation, g_accountGeneration, profileAtStart,
+                                                   [s sharedProfilePath])) {
+        Log("extensions: new permissions of %s not accepted: extension list refresh failed or account changed",
+            identifier.UTF8String);
+        done(@"extension list unavailable");
+        return;
+      }
+      DewExtensionInfo* listed = [s extensionWithIdentifier:identifier];
+      if (!version.length || ![listed.version isEqualToString:version]) {
+        Log("extensions: new permissions of %s not accepted: the prompt showed %s, it's %s now", identifier.UTF8String,
+            version.UTF8String ?: "?", listed.version.UTF8String ?: "gone");
+        done(@"version changed");
+        return;
+      }
+      [s runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, true).then(() => true)", idJS]
+          acceptingPrompt:@"reenable"
+                extension:identifier
+               completion:^(NSString* error) {
+                 DewExtensionInfo* info = [weakSelf extensionWithIdentifier:identifier];
+                 NSString* result = error ?: (info.enabled ? nil : @"still disabled");
+                 Log("extensions: new permissions of %s accepted: %s (%.0f ms)", identifier.UTF8String,
+                     result ? result.UTF8String : "enabled", NowMs() - t0);
+                 done(result);
+               }];
+    }];
+  }];
+}
+
+- (void)acceptNewPermissionsOfExtension:(NSString*)identifier
+                                version:(NSString*)version
+                             completion:(void (^)(NSString*))completion {
+  void (^done)(NSString*) = [completion copy];
+  // Bound to the version whose permissions the user saw (the prompt's; else the listed one): neither route proceeds
+  // without a bound version.
+  NSString* shown = version.length ? version : [self extensionWithIdentifier:identifier].version;
+  if (!shown.length) {
+    Log("extensions: new permissions of %s not accepted: no bound version", identifier.UTF8String);
+    done(@"version changed");
+    return;
+  }
+  if (!UseNativeExtensionManager()) {
+    [self acceptNewPermissionsOnPage:identifier version:shown completion:done];
+    return;
+  }
+  double t0 = NowMs();
+  __weak DewEngineCore* weakSelf = self;
+  [self runNativeOperation:extmanager::kAcceptPermissions
+                 extension:identifier
+                   version:shown
+                completion:^(int status, NSString* error) {
+                  DewEngineCore* s = weakSelf;
+                  if (status == extmanager::kOperationNeedsPage && s) {
+                    // A supervised profile's approval flow: the page's route, version-checked.
+                    const uint64_t hold = [s holdTemporaryManagementPage];
+                    [s acceptNewPermissionsOnPage:identifier
+                                          version:shown
+                                       completion:^(NSString* pageError) {
+                                         [weakSelf releaseTemporaryManagementPage:hold];
+                                         done(pageError);
+                                       }];
+                    return;
+                  }
+                  DewExtensionInfo* info = [s extensionWithIdentifier:identifier];
+                  NSString* result = error ?: (info.enabled ? nil : @"still disabled");
+                  Log("extensions: new permissions of %s (version %s) accepted: %s (%.0f ms, native)", identifier.UTF8String,
+                      shown.UTF8String ?: "?", result ? result.UTF8String : "enabled", NowMs() - t0);
+                  done(result);
+                }];
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
@@ -781,6 +1087,18 @@ static NSString* JSString(NSString* s) {
   NSString* idJS = JSString(identifier);
   double t0 = NowMs();
   void (^done)(NSString*) = [completion copy];
+  if (UseNativeExtensionManager()) {
+    // Dew already asked the user: the engine uninstalls after Chrome's policy checks, with no dialog.
+    [self runNativeOperation:extmanager::kUninstall
+                   extension:identifier
+                     version:nil
+                  completion:^(int, NSString* error) {
+                    Log("extensions: uninstall %s from the shared profile: %s (%.0f ms, native)", identifier.UTF8String,
+                        error ? error.UTF8String : "ok", NowMs() - t0);
+                    done(error);
+                  }];
+    return;
+  }
   [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)", idJS]
       acceptingPrompt:@"uninstall"
             extension:identifier
@@ -839,7 +1157,13 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
 // Chrome's install confirmation is accepted. `identifier`: the extension listed after it and not before.
 - (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion {
   __weak DewEngineCore* weakSelf = self;
-  void (^done)(NSString*, NSString*) = [completion copy];
+  void (^finish)(NSString*, NSString*) = [completion copy];
+  // Every exit releases the page: done is the only way out.
+  const uint64_t hold = [self holdTemporaryManagementPage];
+  void (^done)(NSString*, NSString*) = ^(NSString* identifier, NSString* error) {
+    [weakSelf releaseTemporaryManagementPage:hold];
+    finish(identifier, error);
+  };
   [self withManagementPage:^(DewBrowser* page) {
     if (!page) {
       done(nil, @"extension management unavailable");
@@ -887,17 +1211,33 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
 
 // Chrome's "Update" button in developer mode: every extension's update URL is checked now, updates install at once.
 - (void)evaluateInExtensionManagement:(NSString*)script completion:(void (^)(NSString*, NSString*))completion {
+  __weak DewEngineCore* weakSelf = self;
+  void (^finish)(NSString*, NSString*) = [completion copy];
+  const uint64_t hold = [self holdTemporaryManagementPage];
   [self withManagementPage:^(DewBrowser* page) {
     if (!page) {
-      completion(nil, @"extension management unavailable");
+      [weakSelf releaseTemporaryManagementPage:hold];
+      finish(nil, @"extension management unavailable");
       return;
     }
-    [page evaluateJavaScript:script userGesture:YES completion:completion];
+    [page evaluateJavaScript:script
+                 userGesture:YES
+                  completion:^(NSString* json, NSString* error) {
+                    [weakSelf releaseTemporaryManagementPage:hold];
+                    finish(json, error);
+                  }];
   }];
 }
 
 - (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion {
-  [self runManagement:@"chrome.developerPrivate.autoUpdate().then(() => true)" completion:completion];
+  __weak DewEngineCore* weakSelf = self;
+  void (^done)(NSString*) = [completion copy];
+  const uint64_t hold = [self holdTemporaryManagementPage];
+  [self runManagement:@"chrome.developerPrivate.autoUpdate().then(() => true)"
+           completion:^(NSString* error) {
+             [weakSelf releaseTemporaryManagementPage:hold];
+             done(error);
+           }];
 }
 
 // MARK: Side panels (patch 0014)

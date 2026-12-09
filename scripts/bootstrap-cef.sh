@@ -15,14 +15,14 @@
 # Release tooling reads the CEF_VERSION line below to pick the release engine: keep its form.
 set -euo pipefail
 ROOT="${0:A:h:h}"
-CEF_VERSION="158.0.3+g8c29be2+chromium-158.0.8127.18"
+CEF_VERSION="158.0.7+g8900448+chromium-158.0.8127.108"
 CEF_DIST_NAME="cef_binary_${CEF_VERSION}_macosarm64"
 CEF_DIR="$ROOT/ThirdParty/cef"
 mkdir -p "$CEF_DIR" "$ROOT/ThirdParty/downloads"
 
 # Downloads and unpacks the stock dist $1 (a dist name) into $CEF_DIR unless it's there.
 # A version CEF hasn't marked stable yet is on the CDN only as <name>_beta.tar.bz2, which unpacks to <name>_beta/
-# (158.0.3 on 2026-11-17; 156.0.15 is stable). The stable name is tried first and the beta one only when the CDN has
+# (158.0.3 on 2026-11-17; 158.0.7 is stable). The stable name is tried first and the beta one only when the CDN has
 # no stable file (404). The folder always gets the plain name, which build-codec-cef.sh and the publisher's release
 # engine (<name>_codecs_patched_official) build on.
 download_stock() {

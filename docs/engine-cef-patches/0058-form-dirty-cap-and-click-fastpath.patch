@@ -104,9 +104,9 @@ diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/
 +    }
 +  }
 +  extern bool g_dew_has_shadow_labels;
-+  if (g_dew_has_shadow_labels && IsInShadowTree() && isConnected() &&
++  if (g_dew_has_shadow_labels && params.name == html_names::kIdAttr &&
++      IsInShadowTree() && isConnected() &&
 +      params.reason != AttributeModificationReason::kByParser &&
-+      params.name == html_names::kIdAttr &&
 +      params.old_value != params.new_value) [[unlikely]] {
 +    extern void DewNotifyShadowIdChanged(Document& doc,
 +                                         const ContainerNode& scope_root,
@@ -305,7 +305,7 @@ diff --git a/third_party/blink/renderer/core/html/forms/html_label_element.cc b/
  // reference target, to avoid exposing shadow root content to JS.
  HTMLElement* HTMLLabelElement::controlForBinding() const {
 diff --git a/third_party/blink/renderer/core/page/chrome_client_impl.cc b/third_party/blink/renderer/core/page/chrome_client_impl.cc
-index 8c316b2..6d8f6de 100644
+index 8c316b2..834eedb 100644
 --- a/third_party/blink/renderer/core/page/chrome_client_impl.cc
 +++ b/third_party/blink/renderer/core/page/chrome_client_impl.cc
 @@ -31,6 +31,11 @@
@@ -798,7 +798,49 @@ index 8c316b2..6d8f6de 100644
  // Form-less controls match ONLY G1 (password) or G3 (explicit autocomplete
  // token), preserving both 0026 v2 loss contracts in CommandTrackSuites.swift.
  bool DewFormlessControlIsCandidate(const HTMLFormControlElement& control) {
-@@ -1674,9 +2027,50 @@ void ChromeClientImpl::DidChangeFormRelatedElementDynamically(
+@@ -1665,6 +2018,41 @@ void ChromeClientImpl::SetPanAction(LocalFrame* frame,
+   widget->SetPanAction(pan_action);
+ }
+ 
++namespace {
++
++void DewRecordOverflowShadowTarget(
++    HTMLElement& element,
++    HTMLFormControlElement* control,
++    std::optional<mojom::blink::FormControlType> control_type) {
++  Document& doc = element.GetDocument();
++  if (!DewDirtyOverflowDocuments().Contains(&doc)) {
++    return;
++  }
++  HTMLFormElement* owner = control ? control->formOwner() : nullptr;
++  if (!element.IsInShadowTree() && (!owner || !owner->IsInShadowTree())) {
++    return;
++  }
++  HTMLElement* target = &element;
++  if (control) {
++    const auto type = *control_type;
++    if (type == mojom::blink::FormControlType::kInputPassword) {
++      return;
++    }
++    if (DewFormControlFieldKind(type) == 0) {
++      if (!IsA<HTMLInputElement>(control)) {
++        return;
++      }
++    } else if (owner && type != mojom::blink::FormControlType::kInputSearch) {
++      target = owner;
++    }
++  } else if (!IsA<HTMLFormElement>(element)) {
++    return;
++  }
++  DewInsertShadowDirtyTarget(doc, target, /*notify_if_post_parse=*/true);
++}
++
++}  // namespace
++
+ void ChromeClientImpl::DidChangeFormRelatedElementDynamically(
+     LocalFrame* frame,
+     HTMLElement* element,
+@@ -1674,9 +2062,22 @@ void ChromeClientImpl::DidChangeFormRelatedElementDynamically(
      return;
    }
    std::optional<mojom::blink::FormControlType> form_control_type;
@@ -812,45 +854,17 @@ index 8c316b2..6d8f6de 100644
 +  // dynamically mutated shadow-tree target (including a light-DOM control
 +  // whose resolved referenceTarget formOwner lives inside a shadow tree) so
 +  // drain checks it without scanning untouched shadow roots.
-+  HTMLFormElement* form_owner =
-+      form_control ? form_control->formOwner() : nullptr;
 +  if (element &&
-+      (element->IsInShadowTree() ||
-+       (form_owner && form_owner->IsInShadowTree())) &&
 +      (form_related_change == WebFormRelatedChangeType::kAdd ||
-+       form_related_change == WebFormRelatedChangeType::kReassociate)) {
-+    Document& doc = element->GetDocument();
-+    if (DewDirtyOverflowDocuments().Contains(&doc)) {
-+      HTMLElement* shadow_target = nullptr;
-+      if (form_control) {
-+        const auto type = *form_control_type;
-+        if (type != mojom::blink::FormControlType::kInputPassword) {
-+          const int field = DewFormControlFieldKind(type);
-+          if (field == 0) {
-+            if (IsA<HTMLInputElement>(form_control)) {
-+              shadow_target = form_control;
-+            }
-+          } else {
-+            shadow_target =
-+                (type == mojom::blink::FormControlType::kInputSearch)
-+                    ? static_cast<HTMLElement*>(form_control)
-+                    : (form_owner ? static_cast<HTMLElement*>(form_owner)
-+                                  : static_cast<HTMLElement*>(form_control));
-+          }
-+        }
-+      } else if (auto* form = DynamicTo<HTMLFormElement>(element)) {
-+        shadow_target = form;
-+      }
-+      if (shadow_target) {
-+        DewInsertShadowDirtyTarget(doc, shadow_target,
-+                                   /*notify_if_post_parse=*/true);
-+      }
-+    }
++       form_related_change == WebFormRelatedChangeType::kReassociate) &&
++      g_dew_narrow_mode_active.load(std::memory_order_relaxed) &&
++      !DewDirtyOverflowDocuments().empty()) [[unlikely]] {
++    DewRecordOverflowShadowTarget(*element, form_control, form_control_type);
 +  }
    // This is called for every form-related element that is inserted into or
    // removed from the document, so the WebElement (a Persistent) is only made
    // if the client asks for it.
-@@ -2000,46 +2394,10 @@ void ChromeClientImpl::OnLargestContentfulPaint(
+@@ -2000,46 +2401,10 @@ void ChromeClientImpl::OnLargestContentfulPaint(
    web_view_->OnLargestContentfulPaint(presentation_time);
  }
  
@@ -900,7 +914,7 @@ index 8c316b2..6d8f6de 100644
  }
  
  extern "C" __attribute__((visibility("default"))) bool
-@@ -2052,91 +2410,2113 @@ dew_blink_current_element_is_form_v1() {
+@@ -2052,91 +2417,2113 @@ dew_blink_current_element_is_form_v1() {
  // deduplicated dirty set so RunDewCandidateCheck inspects each touched form
  // or form-less control once at end-of-turn (after post-insertion attributes
  // settle, without O(N^2) ListedElements() rebuilds or full-document walks).
@@ -3085,7 +3099,7 @@ index 8c316b2..6d8f6de 100644
          return true;
        }
      }
-@@ -2144,6 +4524,244 @@ dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
+@@ -2144,6 +4531,244 @@ dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
    return false;
  }
  
@@ -3330,7 +3344,7 @@ index 8c316b2..6d8f6de 100644
  extern "C" __attribute__((visibility("default"))) bool
  dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
    const auto unguessable =
-@@ -2157,17 +4775,27 @@ dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
+@@ -2157,17 +4782,27 @@ dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
    if (!doc) {
      return false;
    }
@@ -3912,3 +3926,186 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
          }
        }
      } else if (!(bits & kDewWakePending) &&
+diff --git a/third_party/blink/renderer/core/page/chrome_client_impl_test.cc b/third_party/blink/renderer/core/page/chrome_client_impl_test.cc
+index bbbaa29..2c321d6 100644
+--- a/third_party/blink/renderer/core/page/chrome_client_impl_test.cc
++++ b/third_party/blink/renderer/core/page/chrome_client_impl_test.cc
+@@ -51,9 +51,12 @@
+ #include "third_party/blink/public/web/web_testing_support.h"
+ #include "third_party/blink/public/web/web_view.h"
+ #include "third_party/blink/public/web/web_view_client.h"
++#include "third_party/blink/renderer/core/dom/element_traversal.h"
++#include "third_party/blink/renderer/core/dom/shadow_root.h"
+ #include "third_party/blink/renderer/core/exported/web_view_impl.h"
+ #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
+ #include "third_party/blink/renderer/core/html/forms/color_chooser.h"
+ #include "third_party/blink/renderer/core/html/forms/color_chooser_client.h"
+@@ -74,6 +77,7 @@
+ #include "third_party/blink/renderer/core/script/classic_script.h"
+ #include "third_party/blink/renderer/core/testing/page_test_base.h"
+ #include "third_party/blink/renderer/platform/language.h"
++#include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
+ #include "third_party/blink/renderer/platform/testing/task_environment.h"
+ 
+ // To avoid conflicts with the CreateWindow macro from the Windows SDK...
+@@ -571,6 +575,157 @@
+   Persistent<ChromeClientImpl> chrome_client_impl_;
+ };
+ 
++extern "C" void dew_blink_set_narrow_mode_v1(bool active);
++extern "C" void dew_blink_set_shadow_dirty_callback_v1(
++    void (*callback)(uint64_t token_hi, uint64_t token_lo));
++extern "C" int dew_blink_queue_current_form_change_v2();
++extern "C" bool dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
++                                                      uint64_t token_lo);
++
++TEST_F(ChromeClientImplAutofillTest, DewTracksTouchedShadowFormAfterOverflow) {
++  ScopedShadowRootReferenceTargetForTest enable_reference_target(true);
++  // Fill the light-DOM queue with empty forms. The document fallback should
++  // only inspect a shadow form if it receives a form change while overflowed.
++  std::string html = "<div id=outside>";
++  for (int i = 0; i < 128; ++i) {
++    html += "<form></form>";
++  }
++  html += R"HTML(
++    end of the form list
++    </div>
++    <div id=host><template shadowrootmode=open>
++      <form id=shadow-form>
++        <input id=owned-field type=text>
++        <input type=email>
++      </form>
++      <input id=loose-field type=text autocomplete=username>
++      <input id=loose-checkbox type=checkbox>
++    </template></div>
++    <div id=owner-host>
++      <template shadowrootmode=open shadowrootreferencetarget=linked-form>
++        <form id=linked-form><input type=email></form>
++      </template>
++    </div>
++    <input id=linked-field type=text form=owner-host>
++  )HTML";
++  frame_test_helpers::LoadHTMLString(main_frame_, html, WebURL());
++
++  class OverflowAutofillClient final : public WebAutofillClient {
++   public:
++    void DidChangeFormRelatedElementDynamically(
++        WebFormRelatedChangeType,
++        std::optional<mojom::FormControlType>,
++        base::FunctionRef<WebElement()>) override {
++      if (queue_changes) {
++        queue_result = dew_blink_queue_current_form_change_v2();
++      }
++    }
++
++    bool queue_changes = true;
++    int queue_result = 0;
++  } autofill_client;
++
++  auto* web_frame = To<WebLocalFrameImpl>(main_frame_.get());
++  LocalFrame* frame = web_frame->GetFrame();
++  Document* doc = frame->GetDocument();
++  Element* outside = doc->getElementById(AtomicString("outside"));
++  Element* host = doc->getElementById(AtomicString("host"));
++  ASSERT_TRUE(outside);
++  ASSERT_TRUE(host);
++  ShadowRoot* shadow = host->GetShadowRoot();
++  ASSERT_TRUE(shadow);
++  auto* shadow_form = DynamicTo<HTMLFormElement>(
++      shadow->getElementById(AtomicString("shadow-form")));
++  auto* owned_field = DynamicTo<HTMLInputElement>(
++      shadow->getElementById(AtomicString("owned-field")));
++  auto* loose_field = DynamicTo<HTMLInputElement>(
++      shadow->getElementById(AtomicString("loose-field")));
++  auto* loose_checkbox = DynamicTo<HTMLInputElement>(
++      shadow->getElementById(AtomicString("loose-checkbox")));
++  auto* linked_field = DynamicTo<HTMLInputElement>(
++      doc->getElementById(AtomicString("linked-field")));
++  ASSERT_TRUE(shadow_form);
++  ASSERT_TRUE(owned_field);
++  ASSERT_EQ(owned_field->formOwner(), shadow_form);
++  ASSERT_TRUE(loose_field);
++  ASSERT_FALSE(loose_field->formOwner());
++  ASSERT_TRUE(loose_checkbox);
++  ASSERT_FALSE(loose_checkbox->formOwner());
++  ASSERT_TRUE(linked_field);
++  ASSERT_FALSE(linked_field->IsInShadowTree());
++  ASSERT_TRUE(linked_field->formOwner());
++  ASSERT_TRUE(linked_field->formOwner()->IsInShadowTree());
++  ASSERT_TRUE(doc->HasFinishedParsing());
++
++  const LocalFrameToken token = frame->GetLocalFrameToken();
++  auto drain = [&] {
++    return dew_blink_drain_dirty_has_candidate_v1(
++        token.value().GetHighForSerialization(),
++        token.value().GetLowForSerialization());
++  };
++
++  using Change = WebFormRelatedChangeType;
++  const struct {
++    const char* name;
++    HTMLElement* target;
++    Change change;
++    bool narrow;
++    bool expect_dirty;
++    bool expect_candidate;
++  } cases[] = {
++      {"untouched shadow forms", nullptr, Change::kAdd, true, false, false},
++      {"shadow form", shadow_form, Change::kAdd, true, true, true},
++      {"shadow field with a form owner", owned_field, Change::kAdd, true,
++       true, true},
++      {"formless shadow text field", loose_field, Change::kAdd, true, true,
++       true},
++      // Checkbox mutations are recorded, but do not qualify as candidates.
++      {"formless shadow checkbox", loose_checkbox, Change::kAdd, true, true,
++       false},
++      {"light-DOM field with a shadow form owner", linked_field, Change::kAdd,
++       true, true, true},
++      {"reassociated shadow field", owned_field, Change::kReassociate, true,
++       true, true},
++      {"narrow mode off", shadow_form, Change::kAdd, false, false, false},
++  };
++
++  static bool shadow_target_recorded = false;
++  dew_blink_set_shadow_dirty_callback_v1(
++      [](uint64_t, uint64_t) { shadow_target_recorded = true; });
++  web_frame->SetAutofillClient(&autofill_client);
++  for (const auto& row : cases) {
++    SCOPED_TRACE(row.name);
++    dew_blink_set_narrow_mode_v1(true);
++    autofill_client.queue_changes = true;
++    autofill_client.queue_result = 0;
++    for (HTMLFormElement& form :
++         Traversal<HTMLFormElement>::ChildrenOf(*outside)) {
++      chrome_client_impl_->DidChangeFormRelatedElementDynamically(
++          frame, &form, Change::kAdd);
++      if (autofill_client.queue_result == -1) {
++        break;
++      }
++    }
++    EXPECT_EQ(autofill_client.queue_result, -1);
++
++    // The renderer has a drain scheduled for the overflow and skips queuing
++    // individual changes. Toggle the Blink gate here to isolate it from the
++    // renderer's queue reset when narrowing is turned off.
++    autofill_client.queue_changes = false;
++    dew_blink_set_narrow_mode_v1(row.narrow);
++    shadow_target_recorded = false;
++    if (row.target) {
++      chrome_client_impl_->DidChangeFormRelatedElementDynamically(
++          frame, row.target, row.change);
++    }
++    EXPECT_EQ(shadow_target_recorded, row.expect_dirty);
++    EXPECT_EQ(drain(), row.expect_candidate);
++  }
++  dew_blink_set_shadow_dirty_callback_v1(nullptr);
++  dew_blink_set_narrow_mode_v1(false);
++  web_frame->SetAutofillClient(nullptr);
++}
++
+ TEST_F(ChromeClientImplAutofillTest, IsAutofillableElement) {
+   frame_test_helpers::LoadHTMLString(
+       main_frame_, "<body><input id=input></body>", blink::WebURL());

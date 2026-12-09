@@ -955,10 +955,11 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // GPU init/cache/cmd-buffer, HTTP/zstd/network/image-decode/font/Blink/background memory-trim wins).
     // Experimental Canary V8/Oilpan trials (V8Flag_turbolev, V8Flag_homomorphic_ic, V8MaxValidPolymorphicMapCount,
     // V8SideStepTransitions, LazyParseInlineStyleSheets, UseIcu4xNormalizer, MemoryConsumerForNGShapeCache,
-    // LRUCacheMemoryConsumer), SkipPostTaskForCallbacks, and disabling HeapVectorPromptlyFree are intentionally
-    // omitted: each regressed overall benchmark throughput or DOM-burst workloads.
+    // LRUCacheMemoryConsumer) and SkipPostTaskForCallbacks stay out. HeapVectorPromptlyFree keeps Blink's default:
+    // the Speedometer run that disabled it also changed several V8 and Blink flags.
     // Kill switch: DEW_ENGINE_NO_158_PERF=1.
-    if (isChromium158OrNewer && !getenv("DEW_ENGINE_NO_158_PERF")) {
+    const bool no158Perf = getenv("DEW_ENGINE_NO_158_PERF") != nullptr;
+    if (isChromium158OrNewer && !no158Perf) {
       static const char* const k158PerfFeatures[] = {
           // V8 allocation limits & cache maintenance (Chrome 158 Stable defaults)
           "V8Flag_sqrt_allocation_limits:sqrt_allocation_limits_factor/80/sqrt_allocation_limits_slow_factor/80/sqrt_allocation_limits_minimal_factor/20/sqrt_allocation_limits_min_growing_factor/1.1/sqrt_allocation_limits_max_growing_factor/4",
@@ -1005,8 +1006,6 @@ class App : public CefApp, public CefBrowserProcessHandler {
           "AutofillOptimizeIsNormalizedNameVariantOf",
           // Tab-close & background memory reclaim
           "BoostClosingTabs",
-          "ANGLEPurgeableBufferPool",
-          "ANGLETrimMemoryOnIdle",
           "OffscreenCanvasPropagateVisibility",
           "WebGLDiscardBackBuffer",
           "WebGLDeleteBuffersInBackground",
@@ -1024,6 +1023,18 @@ class App : public CefApp, public CefBrowserProcessHandler {
       enabled = dew::Append158PerfFeatures(std::move(enabled), cefEnabled, disabled, cefDisabled, forceTrials,
                                           forceTrialParams, combinedJSFlags, perfFeatures);
     }
+    const auto nonEmptyEnv = [](const char* name) {
+      const char* value = getenv(name);
+      return value && *value;
+    };
+    enabled = dew::AppendChromiumMemoryFeatures(
+        std::move(enabled), cefEnabled, disabled, cefDisabled, chromiumMajor, NSProcessInfo.processInfo.physicalMemory,
+        dew::EngineExport("subframe_pa_cache_v1") != nullptr,
+        {.disableAngle = no158Perf || nonEmptyEnv("DEW_ENGINE_NO_ANGLE_MEMORY_TRIM"),
+         .disableSubframePA = nonEmptyEnv("DEW_ENGINE_NO_SUBFRAME_PA_CACHE"),
+         .disableBackForwardCacheTuning = nonEmptyEnv("DEW_ENGINE_NO_LOW_RAM_BFCACHE"),
+         .disableSpareRendererReclaim = nonEmptyEnv("DEW_ENGINE_NO_LOW_RAM_SPARE_RECLAIM"),
+         .evictHiddenBackForwardCache = nonEmptyEnv("DEW_ENGINE_LOW_RAM_BFCACHE_EVICT_HIDDEN")});
     // Deprecated privacy/ad APIs disabled in Chrome 158 Stable, plus Chromium 158's emergency XML parser rollback
     // (bounded to major 158 so later Chromium versions keep their own default). Kept outside DEW_ENGINE_NO_158_PERF
     // so performance A/B runs never change XML parsing or privacy/ad API exposure.

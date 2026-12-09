@@ -197,6 +197,45 @@ constexpr char kNoDewSitesSwitch[] = "dew-no-dew-sites";
 // Whether `identifier` is allowed in incognito, and active, in the separate profile `profileID`, as its last allow
 // (`allowExtensionInIncognito:inIsolatedProfile:`) found it. False until one ran, and when it couldn't tell.
 bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier);
+// Chromium patch 0086 (`dew_native_extension_manager_v2`, DewNativeExtensionManagerExports.mm): a profile's extensions
+// listed, watched and managed with no hidden chrome://extensions page. UI thread only.
+bool NativeExtensionManagerExported();
+// The engine has patch 0086 and DEW_ENGINE_NO_NATIVE_EXT_MANAGER isn't set: the extension list, its changes and the
+// enable / disable / uninstall / incognito calls are native, for the shared profile and every workspace's. Otherwise the
+// hidden chrome://extensions pages, as before. Read once.
+bool UseNativeExtensionManager();
+// The extensions of the loaded profile at `profilePath` once its extension system is ready, as the hidden page's
+// script listed them (DewNativeExtensionManager.h). Nil items and an error when it couldn't list (within 30 s).
+void NativeExtensionList(NSString* profilePath,
+                         void (^completion)(NSArray<NSDictionary*>* _Nullable items, NSString* _Nullable error));
+// Runs patch 0086's `operation` (dew_extension_manager.h: 1 enable … 6 accept new permissions of `version`; for 3
+// uninstall, `version` is the folder of a profile that must not have the extension, checked with the removal) on
+// `identifier` in the loaded profile at `profilePath`. `status`: extmanager::OperationStatus, once (kOperationNotStarted
+// with no answer within 30 s, the engine's job cancelled then so it can't change the profile later).
+// Returns the engine's job id (0 when it didn't start; `completion` has then been called).
+uint64_t NativeExtensionOperate(NSString* profilePath,
+                                NSString* identifier,
+                                int operation,
+                                NSString* _Nullable version,
+                                void (^completion)(int status, NSString* _Nullable error));
+// Cancels an engine job before it changes anything (its completion comes with kOperationCancelled); nothing once it did.
+void NativeExtensionCancel(uint64_t job);
+// Workspace removals sent and not answered (DewProfileExtensions.mm): all cancelled on an account switch, and those whose
+// extension is in the shared list again when a fresh one comes.
+void CancelPendingWorkspaceRemovals();
+void CancelWorkspaceRemovalsBackIn(NSSet<NSString*>* sharedIDs);
+// Watches the loaded profile at `profilePath`: `changed` with extmanager::kWatchReady once its extension system is
+// ready, then kWatchChanged for coalesced changes; kWatchEnded once when the profile went (the watch is over). Returns 0
+// when it couldn't watch.
+uint64_t NativeExtensionWatch(NSString* profilePath, void (^changed)(int event));
+// Ends a watch: `changed` isn't called after this.
+void NativeExtensionUnwatch(uint64_t watch);
+// The open account's extension generation (DewExtensions.mm): bumped by every account switch
+// (`forgetExtensionsOfProfiles`), so a reply asked for the last account's profiles is told apart and dropped.
+uint64_t ExtensionAccountGeneration();
+// Bumped each time a shared-profile list of the open account is applied: the workspace sync removes copies only after
+// its own refresh advanced it (extmanager::SyncMayRemove).
+uint64_t SharedExtensionListSerial();
 // Chromium patch 0016's exports: extension priority leases instead of ExtensionServiceWorkerVoter (all null without the
 // patch; the engine then keeps that voter). UI thread only.
 struct ExtensionLeaseExports {

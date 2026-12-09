@@ -593,9 +593,13 @@ final class ExtensionPermissionsPrompt: ExtensionIconCard {
     let info = system.model.info(extensionID)
     let name = info?.name ?? "This extension"
     let permissions = info?.newPermissions ?? []
+    // The version these rows are for: Allow grants that version's permissions only.
+    let shownVersion = info?.version
     func buttons(remove: String) -> [PromptCard.Button] {
       [
-        PromptCard.Button(title: "Allow and turn on", role: .mainAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: true) },
+        PromptCard.Button(title: "Allow and turn on", role: .mainAction) { [weak system] in
+          system?.answerNewPermissions(extensionID, allow: true, version: shownVersion)
+        },
         PromptCard.Button(title: remove, role: .secondaryAction) { [weak system] in
           system?.answerNewPermissions(extensionID, allow: false, remove: true)
         },

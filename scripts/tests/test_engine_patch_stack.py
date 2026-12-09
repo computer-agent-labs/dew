@@ -405,7 +405,7 @@ class PatchStackTest(unittest.TestCase):
         for name in ("build-codec-cef.sh", "engine-source-state.py"):
             shutil.copy2(SCRIPTS / name, root / "scripts" / name)
         shutil.copytree(self.patch_dir, root / "docs/engine-cef-patches")
-        stock = root / "ThirdParty/cef/cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64"
+        stock = root / "ThirdParty/cef/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64"
         for name in ("include/cef_app.h", "build/libcef_dll_wrapper/libcef_dll_wrapper.a"):
             (stock / name).parent.mkdir(parents=True, exist_ok=True)
             (stock / name).write_text("")

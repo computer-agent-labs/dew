@@ -436,8 +436,11 @@ NS_SWIFT_UI_ACTOR
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
 /// Turns an extension Chrome disabled for new permissions (`needsPermissionApproval`) back on, granting them: Chrome's
 /// own re-enable path, its confirmation answered by the engine (the user answered Dew's prompt). `setExtension:enabled:`
-/// refuses to enable such an extension.
-- (void)acceptNewPermissionsOfExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
+/// refuses to enable such an extension. `version`: the version whose permissions the user saw; refused ("version changed")
+/// when the extension is another by now, so an update under the prompt is never granted unseen. nil: the listed one.
+- (void)acceptNewPermissionsOfExtension:(NSString*)identifier
+                                version:(nullable NSString*)version
+                             completion:(void (^)(NSString* _Nullable error))completion;
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
 /// The engine reads extensions' live action state and reports its changes (Chromium patch 0013). NO: the action state is

@@ -6,6 +6,8 @@ import DewCore
 import DewEngine
 
 private final class Seen { var windows: Set<String> = []; var watching = true }
+/// The version whose new permissions the test saw (and Dew's prompt showed): what Allow grants.
+private final class ShownVersion { var value: String? }
 
 /// Dew never shows Chromium's UI. An extension whose update asks for more (uBlock Origin Lite asking
 /// to "Read and change all your data on all websites") is turned off by Chrome behind its own bubble, hidden in Dew,
@@ -35,6 +37,7 @@ extension UISuites {
       try server.start()
       let crx = try SelfTestCRX()
       let id = crx.extensionID
+      let shown = ShownVersion()
       ctx.onCleanup {
         env.modals.dismiss()
         if app.rightPanel.sideViewType == .extensions { system.env.context.toggleSideView(.extensions) }
@@ -77,7 +80,8 @@ extension UISuites {
           extensions.model.reloadInstalled()
           return model.info(id)?.needsPermissionApproval == true
         }
-        ctx.log("update check: \(error ?? "ok"), new: \(model.info(id)?.newPermissions ?? [])")
+        shown.value = model.info(id)?.version  // when its new permissions are seen
+        ctx.log("update check: \(error ?? "ok"), new: \(model.info(id)?.newPermissions ?? []) in \(shown.value ?? "?")")
         ctx.expectEqual(model.info(id)?.newPermissions, ["Read and change all your data on all websites"], "what it asks for, in plain words")
         ctx.expect(model.info(id)?.isEnabled == false, "off")
         try await ctx.waitUntil("the toast says it's off", timeout: 5) {
@@ -123,7 +127,8 @@ extension UISuites {
             try? await Task.sleep(for: .milliseconds(50))
           }
         }
-        extensions.answerNewPermissions(id, allow: true)   // what "Allow and turn on" runs
+        // What "Allow and turn on" runs: the version whose permissions were seen.
+        extensions.answerNewPermissions(id, allow: true, version: shown.value)
         try await ctx.waitUntil("on, nothing left to approve", timeout: 20, poll: 0.3) {
           model.info(id)?.isEnabled == true && model.info(id)?.needsPermissionApproval == false
         }

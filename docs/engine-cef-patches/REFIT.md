@@ -23,6 +23,54 @@ one entry; a release build names them apart).
   `README.md`: a field Chromium renamed or added would go out unnoticed, since the self-test only checks
   the switch.
 
+## 158.0.3 to 158.0.7 (Chromium 158.0.8127.18 to .108), 2026-12-08
+
+A security-only bump: CEF `89004482` (158.0.7, `origin/8127`), whose `CHROMIUM_BUILD_COMPATIBILITY.txt` pins
+`refs/tags/158.0.8127.108`, with the same 69 patches and none added. CEF `8c29be2..8900448` is four commits: the Chromium
+roll to .89 and .108, two test fixes, and patch refreshes (line numbers, and a Windows-only occlusion fix in
+`views_widget`). Nothing in `libcef/` or `include/` changed, so Dew's engine code and the stock dist's headers are the
+same.
+
+Checked the way the first refit was (below): a mirror tree of the 121 Chromium files the patches touch, at each tag, plus
+all of CEF at each commit, CEF's own patches applied first. All 69 apply on the .18 tree as they are. On the .108 tree, 66
+applied as they were; 0058 failed only because 0056 had (it applies unchanged once 0056 is refitted). The refitted set
+applies in order on .108, and `scripts/engine-source-state.py --official` passes on the full mirror tree (the replay and
+the file-level account, no warning). 17 of the 121 files changed upstream; each change was read against the patches on
+it. 75 headers the patched files include changed; none removed or changed anything the patches' added lines use, apart
+from `MediaKeys::createSession` and `MediaKeySession` (0056, below).
+
+| Patch | On .108 | Why |
+|---|---|---|
+| 0039 slim-hidden-chrome-windows | **refitted** (context) | `omnibox_controller.cc` gained `base/functional/callback_helpers.h` right after the include 0039 adds its own before. Only the include hunk's context changed. Upstream's new popup-state subscription in the constructor works with no providers (`provider_types = 0`). |
+| 0056 zero-js-subframe-bootstrap | **refitted** | A use-after-free fix (`MediaKeySession::OnSessionKeysChange`) dropped `ScriptState*` from `MediaKeys::createSession` and builds the session from MediaKeys' `ExecutionContext`, failing when that context is destroyed. The hook keeps upstream's construction (`execution_context`) and wraps it as before; Dew's own code reaches its main-world `ScriptState` itself, so it never used the removed argument. |
+| the other 67 | applied clean | 0058 needed 0056 first. Line offsets only elsewhere. |
+
+Upstream changes read against patches that still apply clean: 0018 (`chrome_file_system_access_permission_context.cc`:
+`.git` write block-list widened, case-insensitive block paths; the dialog hook is unchanged), 0019 (`browser_view.cc`:
+omnibox popup reshown after fullscreen, Mac), 0034 (the chooser's event handler is a weak pointer and a request finished
+during `RunBluetoothChooser` returns early; 0034's wait is unchanged), 0039 (`location_bar_view.cc`: an AI Mode chip
+font set only when the page action view exists, which 0039's empty list leaves out), 0055/0059 (FedCM's close button now
+closes in a posted task, and popup close/resize guard against `this` being deleted; 0059's room is still released in
+`CloseWidget`), 0076 (service workers wait for network restrictions before starting; shared workers drop the
+CacheStorage side-data writer for opaque origins; the UA hooks are unchanged), 0016 (`extensions/browser/BUILD.gn` list
+grew elsewhere), 0051/0058 (Blink pickers return null when not shown, an attribute-storage UAF fix, pointer-event
+retargeting).
+
+- 0079: `components/update_client/`, `chrome/browser/extensions/updater/` and `extensions/browser/updater/` are
+  byte-identical between the tags, so no update-check field was added or renamed.
+- Storage and sign-ins (R2): nothing in `components/os_crypt`, `net/cookies`, `net/extras/sqlite`,
+  `components/cookie_config`, `chrome/browser/profiles`, `components/signin`, `components/prefs`, `sql/` or
+  `components/webdata` changed, and the major stays 158, so `Engine.json`'s guard is unaffected. Changed and worth a
+  look on the first engine: IndexedDB blob key ordering within a transaction, DOM storage accepting upper-case namespace
+  ids, one directory database per first-party default file-system bucket, extension installs moved with `rename()` only
+  (no copy fallback), and macOS's network-service sandbox now refusing to create symlinks (feature
+  `MacSandboxAllowNetworkSymlinkCreation` turns it back). `kExtensionDebuggerStrictPolicyRestrictions` is now off by
+  default: it only decides how enterprise-policy blocked hosts stop `chrome.debugger`, and Dew sets no such policy.
+- 0030 is still needed: CEF's `CefBrowserHostBase::Find` is unchanged and still passes five arguments.
+- The stock `cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64` is marked stable on CEF's CDN (no `_beta`
+  file), and its top level holds only `public_engine.KEPT` names plus `Debug`, which `build-codec-cef.sh` leaves out.
+- Built as the 73-patch official engine together with 0058's update and 0083–0086 (see `README.md`).
+
 ## How it was checked
 
 - Sources: CEF `origin/8127` at `8c29be240` (2026-11-12). Its `CHROMIUM_BUILD_COMPATIBILITY.txt` pins

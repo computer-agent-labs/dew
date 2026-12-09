@@ -1465,6 +1465,61 @@ inline std::string Append158PerfFeatures(std::string enabled, std::string_view c
   return enabled;
 }
 
+struct ChromiumMemoryOptions {
+  bool disableAngle = false;
+  bool disableSubframePA = false;
+  bool disableBackForwardCacheTuning = false;
+  bool disableSpareRendererReclaim = false;
+  bool evictHiddenBackForwardCache = false;
+};
+
+inline std::string AppendChromiumMemoryFeatures(std::string enabled, std::string_view cefEnabled,
+                                                std::string_view disabled, std::string_view cefDisabled,
+                                                int chromiumMajor, uint64_t physicalMemoryBytes,
+                                                bool subframePACacheSupported, ChromiumMemoryOptions options) {
+  if (chromiumMajor < 158) {
+    return enabled;
+  }
+  auto isDisabled = [&](std::string_view name) {
+    return DisabledFeatureListContains(disabled, name) || DisabledFeatureListContains(cefDisabled, name);
+  };
+  auto append = [&](std::string_view entry) {
+    const auto name = FeatureListEntryName(entry);
+    if (isDisabled(name) || FeatureListContains(enabled, name) || FeatureListContains(cefEnabled, name)) {
+      return;
+    }
+    if (!enabled.empty()) {
+      enabled += ',';
+    }
+    enabled += entry;
+  };
+  if (!options.disableAngle) {
+    append("ANGLEPurgeableBufferPool");
+    append("ANGLETrimMemoryOnIdle");
+  }
+  // HeapVectorPromptlyFree is already on in Chromium 158. Leave an explicit disable available for A/B.
+  constexpr uint64_t kLowMemoryBytes = 8ULL << 30;
+  if (physicalMemoryBytes == 0 || physicalMemoryBytes > kLowMemoryBytes) {
+    return enabled;
+  }
+  if (subframePACacheSupported && !options.disableSubframePA) {
+    append("LowerPAMemoryLimitForNonMainRenderers");
+  }
+  if (!options.disableBackForwardCacheTuning && !isDisabled("BackForwardCache")) {
+    // Keep one eligible entry per tab under moderate pressure. Hidden-tab eviction is an opt-in experiment.
+    append("BackForwardCacheSize:cache_size/2");
+    append("BackForwardCacheTimeToLiveControl:time_to_live_seconds/120");
+    std::string pressurePolicy = "BFCachePerformanceManagerPolicy:foreground_cache_size_on_moderate_pressure/1/"
+                                 "background_cache_size_on_moderate_pressure/";
+    pressurePolicy += options.evictHiddenBackForwardCache ? '0' : '1';
+    append(pressurePolicy);
+  }
+  if (!options.disableSpareRendererReclaim) {
+    append("KillSpareRenderOnMemoryPressure");
+  }
+  return enabled;
+}
+
 // Pre-158 compatibility guard (Chromium 156, where both HttpCacheZstd* features default OFF): resolve the pair from
 // both final feature lists and version defaults so disabling or starring either zstd feature in --enable-features or
 // --disable-features skips both and never turns compression on while decompression remains off.

@@ -1448,8 +1448,10 @@ public struct ExtensionDebuggerSession: Hashable, Sendable {
   func refresh() async
   func setEnabled(_ id: String, enabled: Bool) async throws
   /// Grants what an extension's update asks for (`ExtensionInfo.newPermissions`) and turns it on in Chrome: the user
-  /// answered Dew's prompt. Throws when it's still off afterwards.
-  func acceptNewPermissions(_ id: String) async throws
+  /// answered Dew's prompt. `version`: the version whose permissions the prompt showed; refused (throws) when the
+  /// extension is another version by then (an update came in under the prompt), so it never gets what the user didn't
+  /// see. nil: whatever version it is. Throws when it's still off afterwards.
+  func acceptNewPermissions(_ id: String, version: String?) async throws
   func uninstall(_ id: String) async throws
   func loadUnpacked(at url: URL) async throws -> String
   /// Current action state of an extension for a tab (nil if the extension has no action).

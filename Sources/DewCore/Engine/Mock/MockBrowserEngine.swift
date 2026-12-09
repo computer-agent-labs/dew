@@ -1380,11 +1380,13 @@ public final class MockExtensionsController: ExtensionsController {
     installed[i].isEnabled = enabled
     onChange?()
   }
-  public enum MockExtensionError: Error { case needsPermissionApproval }
+  public enum MockExtensionError: Error { case needsPermissionApproval, versionChanged }
   /// Ids whose new permissions were accepted (tests).
   public private(set) var acceptedPermissions: [String] = []
-  public func acceptNewPermissions(_ id: String) async throws {
+  /// As the engine: refused when `version` (the prompt's) isn't the installed one any more.
+  public func acceptNewPermissions(_ id: String, version: String?) async throws {
     guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+    if let version, version != installed[i].version { throw MockExtensionError.versionChanged }
     acceptedPermissions.append(id)
     installed[i].newPermissions = nil
     installed[i].isEnabled = true

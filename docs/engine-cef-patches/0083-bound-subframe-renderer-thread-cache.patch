@@ -1,0 +1,158 @@
+diff --git a/base/allocator/partition_alloc_support.cc b/base/allocator/partition_alloc_support.cc
+index dc4dada..a547f96 100644
+--- a/base/allocator/partition_alloc_support.cc
++++ b/base/allocator/partition_alloc_support.cc
+@@ -1460,7 +1460,12 @@ void PartitionAllocSupport::ReconfigureAfterTaskRunnerInit(
+     }
+ #endif  // BUILDFLAG(IS_ANDROID)
+
+-    ::partition_alloc::ThreadCache::SetLargestCachedSize(largest_cached_size_);
++    // Grow the startup cache immediately when the subframe limit is off.
++    // With the limit enabled, a foreground main frame can raise it later.
++    if (!base::FeatureList::IsEnabled(
++            base::features::kLowerPAMemoryLimitForNonMainRenderers)) {
++      SetRendererThreadCacheSize(/*use_large_cache=*/true);
++    }
+   }
+ #endif  // PA_CONFIG(THREAD_CACHE_SUPPORTED) &&
+         // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+@@ -1525,13 +1530,10 @@ void PartitionAllocSupport::OnForegrounded(bool has_main_frame) {
+       return;
+     }
+   }
+-#if PA_CONFIG(THREAD_CACHE_SUPPORTED)
+-  if (!base::FeatureList::IsEnabled(
+-          features::kLowerPAMemoryLimitForNonMainRenderers) ||
+-      has_main_frame) {
+-    ::partition_alloc::ThreadCache::SetLargestCachedSize(largest_cached_size_);
+-  }
+-#endif  // PA_CONFIG(THREAD_CACHE_SUPPORTED)
++  SetRendererThreadCacheSize(
++      has_main_frame ||
++      !base::FeatureList::IsEnabled(
++          features::kLowerPAMemoryLimitForNonMainRenderers));
+   if (base::FeatureList::IsEnabled(
+           features::kPartitionAllocAdjustSizeWhenInForeground)) {
+     int16_t size = static_cast<int16_t>(
+@@ -1546,6 +1548,15 @@ void PartitionAllocSupport::OnForegrounded(bool has_main_frame) {
+ #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+ }
+
++void PartitionAllocSupport::SetRendererThreadCacheSize(bool use_large_cache) {
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC) && \
++    PA_CONFIG(THREAD_CACHE_SUPPORTED)
++  ::partition_alloc::ThreadCache::SetLargestCachedSize(
++      use_large_cache ? largest_cached_size_
++                      : ::partition_alloc::kThreadCacheDefaultSizeThreshold);
++#endif
++}
++
+ void PartitionAllocSupport::OnBackgrounded() {
+ #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+   // Other changes are renderer-only, not this one.
+@@ -1560,8 +1571,7 @@ void PartitionAllocSupport::OnBackgrounded() {
+ #if PA_CONFIG(THREAD_CACHE_SUPPORTED)
+   // Performance matters less for background renderers, don't pay the memory
+   // cost.
+-  ::partition_alloc::ThreadCache::SetLargestCachedSize(
+-      ::partition_alloc::kThreadCacheDefaultSizeThreshold);
++  SetRendererThreadCacheSize(/*use_large_cache=*/false);
+
+   // In renderers, memory reclaim uses the "idle time" task runner to run
+   // periodic reclaim. This does not always run when the renderer is idle, and
+@@ -1774,3 +1784,11 @@ void SetDoubleFreeOrCorruptionDetectedFn(void (*fn)(uintptr_t)) {
+ }
+
+ }  // namespace base::allocator
++
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC) && \
++    PA_CONFIG(THREAD_CACHE_SUPPORTED)
++extern "C" __attribute__((visibility("default"))) int
++dew_subframe_pa_cache_v1(void) {
++  return 1;
++}
++#endif
+diff --git a/base/allocator/partition_alloc_support.h b/base/allocator/partition_alloc_support.h
+index 891250b..ae7698b 100644
+--- a/base/allocator/partition_alloc_support.h
++++ b/base/allocator/partition_alloc_support.h
+@@ -134,6 +134,10 @@ class BASE_EXPORT PartitionAllocSupport {
+   void OnForegrounded(bool has_main_frame = false);
+   void OnBackgrounded();
+
++  // Called on the renderer main thread when its process or main-frame state
++  // changes. |use_large_cache| restores the configured foreground limit.
++  void SetRendererThreadCacheSize(bool use_large_cache);
++
+ #if PA_BUILDFLAG(ENABLE_DANGLING_RAW_PTR_CHECKS)
+   static std::string ExtractDanglingPtrSignatureForTests(
+       std::string_view stacktrace);
+diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
+index 4d74015..76d1be3 100644
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -2127,6 +2127,10 @@ RenderFrameImpl::~RenderFrameImpl() {
+
+   if (initialized_ && is_main_frame_) {
+     MainFrameCounter::DecrementCount();
++    if (auto* thread = RenderThreadImpl::current();
++        thread && !MainFrameCounter::has_main_frame()) {
++      thread->OnMainFramePresenceChanged(/*has_main_frame=*/false);
++    }
+   }
+
+   tracing::TrackNameRecorder::GetInstance()->RemoveProcessLabel(
+@@ -2138,7 +2142,12 @@ void RenderFrameImpl::Initialize(blink::WebFrame* parent) {
+   initialized_ = true;
+   is_main_frame_ = !parent;
+   if (is_main_frame_) {
++    const bool had_main_frame = MainFrameCounter::has_main_frame();
+     MainFrameCounter::IncrementCount();
++    if (auto* thread = RenderThreadImpl::current();
++        thread && !had_main_frame) {
++      thread->OnMainFramePresenceChanged(/*has_main_frame=*/true);
++    }
+   }
+
+   TRACE_EVENT1("navigation,rail", "RenderFrameImpl::Initialize", "frame_token",
+diff --git a/content/renderer/render_thread_impl.cc b/content/renderer/render_thread_impl.cc
+index 67c135e..010f410 100644
+--- a/content/renderer/render_thread_impl.cc
++++ b/content/renderer/render_thread_impl.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+ #include <vector>
+
++#include "base/allocator/partition_alloc_features.h"
+ #include "base/allocator/partition_alloc_support.h"
+ #include "base/at_exit.h"
+ #include "base/command_line.h"
+@@ -1710,6 +1711,15 @@ void RenderThreadImpl::OnRendererBackgrounded() {
+   blink::OnProcessBackgrounded();
+ }
+
++void RenderThreadImpl::OnMainFramePresenceChanged(bool has_main_frame) {
++  if (!IsInBrowserProcess() && !RendererIsBackgrounded() &&
++      base::FeatureList::IsEnabled(
++          base::features::kLowerPAMemoryLimitForNonMainRenderers)) {
++    base::allocator::PartitionAllocSupport::Get()->SetRendererThreadCacheSize(
++        has_main_frame);
++  }
++}
++
+ void RenderThreadImpl::OnRendererForegrounded() {
+   UpdateForegroundCrashKey(/*foreground=*/true);
+   main_thread_scheduler_->SetRendererBackgrounded(false);
+diff --git a/content/renderer/render_thread_impl.h b/content/renderer/render_thread_impl.h
+index 0913387..65ec295 100644
+--- a/content/renderer/render_thread_impl.h
++++ b/content/renderer/render_thread_impl.h
+@@ -122,6 +122,8 @@ class CONTENT_EXPORT RenderThreadImpl
+  public:
+   static RenderThreadImpl* current();
+
++  void OnMainFramePresenceChanged(bool has_main_frame);
++
+   // Returns the task runner for the main thread where the RenderThread lives.
+   static scoped_refptr<base::SingleThreadTaskRunner>
+   DeprecatedGetMainTaskRunner();

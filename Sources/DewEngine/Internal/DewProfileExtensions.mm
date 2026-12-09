@@ -15,9 +15,13 @@
 // separate-cookies workspace.
 // Chrome's confirmations (uninstall, re-enable with new permissions) are one at a time: syncs and mirror installs run as
 // serialized jobs. Installs ask nothing.
+// The list and enable / disable / uninstall / incognito run on a hidden chrome://extensions page of the workspace's
+// profile, or, with Chromium patch 0086 (`UseNativeExtensionManager()`), as the engine's own calls with no page.
 #import "DewInternal.h"
 
 #include <dlfcn.h>
+
+#include "DewNativeExtensionManager.h"
 
 using namespace dew;
 
@@ -104,6 +108,8 @@ static NSMutableDictionary<NSNumber*, void (^)(void)>* g_pendingInstallFailures;
 static NSInteger g_nextPendingInstall;
 
 void DewForgetProfileExtensionStates(void) {
+  // Removals the last account's sync sent and the engine hasn't run: cancelled there, before they change anything.
+  CancelPendingWorkspaceRemovals();
   g_jobGeneration++;
   g_jobs = nil;
   g_jobRunning = NO;
@@ -148,15 +154,21 @@ static void PollReady(DewBrowser* page, NSString* js, int attempt, int maxAttemp
   });
 }
 
-static void RunOps(NSArray<void (^)(void (^)(void))>* ops, NSUInteger index, void (^finish)(void)) {
+static void RunOps(NSArray<void (^)(void (^)(void))>* ops, NSUInteger index, uint64_t generation,
+                   NSMutableArray<NSString*>* report, void (^finish)(void)) {
   if (index >= ops.count) {
+    finish();
+    return;
+  }
+  if (generation != ExtensionAccountGeneration()) {
+    [report addObject:@"the account changed: stopped remaining sync steps"];
     finish();
     return;
   }
   void (^op)(void (^)(void)) = ops[index];
   op(^{
     dispatch_async(dispatch_get_main_queue(), ^{
-      RunOps(ops, index + 1, finish);
+      RunOps(ops, index + 1, generation, report, finish);
     });
   });
 }
@@ -247,7 +259,23 @@ static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
 // the real private page only then: `IsolatedExtensionAllowedInIncognito`).
 static NSMutableDictionary<NSString*, NSNumber*>* g_isolatedIncognito;
 
+// Workspace removals sent to the engine (patch 0086) and not answered yet (extmanager::PendingRemovals).
+static extmanager::PendingRemovals g_pendingRemovals;
+
 namespace dew {
+void CancelPendingWorkspaceRemovals() {
+  for (uint64_t job : g_pendingRemovals.TakeAll()) {
+    NativeExtensionCancel(job);
+  }
+}
+
+void CancelWorkspaceRemovalsBackIn(NSSet<NSString*>* sharedIDs) {
+  for (uint64_t job : g_pendingRemovals.TakeBackIn(sharedIDs)) {
+    Log("extensions: a workspace removal cancelled: its extension is back in the shared profile");
+    NativeExtensionCancel(job);
+  }
+}
+
 bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier) {
   return profileID.length && identifier.length &&
          [g_isolatedIncognito[[NSString stringWithFormat:@"%@/%@", profileID, identifier]] boolValue];
@@ -434,16 +462,92 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
 
 // MARK: Listing
 
+/// A patch 0086 operation in the workspace's profile; `completion` once, with the hidden page's result words: "ok" or
+/// "error:<why>".
+- (void)isolated:(NSString*)profileID
+     nativeOperation:(int)operation
+           extension:(NSString*)identifier
+             version:(nullable NSString*)version
+          completion:(void (^)(int status, NSString* result))completion {
+  void (^done)(int, NSString*) = [completion copy];
+  const uint64_t generation = ExtensionAccountGeneration();
+  __weak DewEngineCore* weakSelf = self;
+  [self profileFolderForKind:DewProfileKindIsolated
+                   profileID:profileID
+                  completion:^(NSString* path) {
+                    DewEngineCore* s0 = weakSelf;
+                    if (!s0 || !path ||
+                        !extmanager::ListReplyIsCurrent(generation, ExtensionAccountGeneration(), path,
+                                                        [s0 currentFolderOfIsolatedProfile:profileID])) {
+                      done(extmanager::kOperationCancelled, path ? @"error:the account changed" : @"error:profile not loaded");
+                      return;
+                    }
+                    // A removal is tracked until it answers: an account switch or the extension back in the shared
+                    // profile cancels it in the engine before it runs (CancelPendingWorkspaceRemovals and
+                    // CancelWorkspaceRemovalsBackIn).
+                    __block uint64_t job = 0;
+                    job = NativeExtensionOperate(path, identifier, operation, version, ^(int status, NSString* error) {
+                      g_pendingRemovals.Remove(job);
+                      DewEngineCore* s1 = weakSelf;
+                      if (!s1 || !extmanager::ListReplyIsCurrent(generation, ExtensionAccountGeneration(), path,
+                                                                 [s1 currentFolderOfIsolatedProfile:profileID])) {
+                        done(extmanager::kOperationCancelled, @"error:the account changed");
+                        return;
+                      }
+                      NSString* failure = extmanager::OperationError(status, error);
+                      done(status, failure ? [@"error:" stringByAppendingString:failure] : @"ok");
+                    });
+                    if (operation == extmanager::kUninstall) {
+                      g_pendingRemovals.Add(job, identifier);
+                    }
+                  }];
+}
+
+/// The workspace profile's folder now (nil when it has none loaded): a list reply is used only while it's the same.
+- (nullable NSString*)currentFolderOfIsolatedProfile:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context = [self requestContextForKind:DewProfileKindIsolated profileID:profileID];
+  NSString* path = context ? ToNS(context->GetCachePath()) : nil;
+  return path.length ? path : nil;
+}
+
+/// The workspace's extensions. A reply that comes after an account switch, or for a folder that isn't the workspace's
+/// any more, is dropped ("the account changed"), as the shared profile's are (extmanager::ListReplyIsCurrent).
 - (void)listIsolated:(NSString*)profileID completion:(void (^)(NSArray<NSDictionary*>* _Nullable items, NSString* _Nullable error))completion {
+  void (^done)(NSArray*, NSString*) = [completion copy];
+  const uint64_t generation = ExtensionAccountGeneration();
+  __weak DewEngineCore* weakSelf = self;
+  if (UseNativeExtensionManager()) {
+    [self profileFolderForKind:DewProfileKindIsolated
+                     profileID:profileID
+                    completion:^(NSString* path) {
+                      if (!path || generation != ExtensionAccountGeneration()) {
+                        done(nil, path ? @"the account changed" : @"profile not loaded");
+                        return;
+                      }
+                      NativeExtensionList(path, ^(NSArray<NSDictionary*>* items, NSString* error) {
+                        if (!extmanager::ListReplyIsCurrent(generation, ExtensionAccountGeneration(), path,
+                                                            [weakSelf currentFolderOfIsolatedProfile:profileID])) {
+                          done(nil, @"the account changed");
+                          return;
+                        }
+                        done(items, error);
+                      });
+                    }];
+    return;
+  }
   [self withIsolatedManager:profileID
                       block:^(DewBrowser* page) {
                         if (!page) {
-                          completion(nil, @"management page not ready");
+                          done(nil, @"management page not ready");
                           return;
                         }
                         Eval(page, kListJS, NO, ^(id value, NSString* error) {
+                          if (generation != ExtensionAccountGeneration()) {
+                            done(nil, @"the account changed");
+                            return;
+                          }
                           NSArray* items = ParseList(value);
-                          completion(items, items ? nil : (error ?: @"list failed"));
+                          done(items, items ? nil : (error ?: @"list failed"));
                         });
                       }];
 }
@@ -566,28 +670,94 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
              name:(NSString*)name
            report:(NSMutableArray<NSString*>*)report
              next:(void (^)(void))next {
-  [self isolated:profileID setEnabled:enabled acceptingNewPermissions:NO extension:identifier name:name report:report next:next];
+  [self isolated:profileID
+                   setEnabled:enabled
+      acceptingNewPermissions:NO
+                      version:nil
+                    extension:identifier
+                         name:name
+                       report:report
+                         next:next];
 }
 
 /// `acceptingNewPermissions`: the copy is disabled for new permissions the user accepted in Dew (for the shared copy, at
-/// the same version): Chrome's re-enable confirmation is answered like the uninstall one.
+/// the same version): Chrome's re-enable confirmation is answered like the uninstall one. `version`: the copy's version
+/// the sync compared with the accepted one; a copy that updated since (the job waited in the queue) is refused.
 - (void)isolated:(NSString*)profileID
                  setEnabled:(BOOL)enabled
     acceptingNewPermissions:(BOOL)accepting
+                    version:(nullable NSString*)version
                   extension:(NSString*)identifier
                        name:(NSString*)name
                      report:(NSMutableArray<NSString*>*)report
                        next:(void (^)(void))next {
   NSString* action = accepting ? @"enable with the accepted permissions" : enabled ? @"enable" : @"disable";
+  if (UseNativeExtensionManager()) {
+    __weak DewEngineCore* weakSelf = self;
+    [self isolated:profileID
+        nativeOperation:accepting ? extmanager::kAcceptPermissions : enabled ? extmanager::kEnable : extmanager::kDisable
+              extension:identifier
+                version:accepting ? version : nil
+             completion:^(int status, NSString* result) {
+               if (status == extmanager::kOperationNeedsPage && weakSelf) {
+                 // A supervised profile's approval flow: the page's call, version-checked first (closed with the
+                 // sync's other internal pages).
+                 [weakSelf isolated:profileID
+                     pageSetEnabled:enabled
+                          accepting:accepting
+                            version:version
+                          extension:identifier
+                               name:name
+                             report:report
+                               next:next];
+                 return;
+               }
+               [report addObject:[NSString stringWithFormat:@"%@ %@ (%@): %@", action, name, identifier, result]];
+               next();
+             }];
+    return;
+  }
+  [self isolated:profileID
+      pageSetEnabled:enabled
+           accepting:accepting
+             version:version
+           extension:identifier
+                name:name
+              report:report
+                next:next];
+}
+
+/// On the workspace profile's hidden page. Accepting: the page is opened first, then the copy's version is checked
+/// immediately before running (Chrome grants what it asks for when it runs), staying on the same account throughout.
+- (void)isolated:(NSString*)profileID
+    pageSetEnabled:(BOOL)enabled
+         accepting:(BOOL)accepting
+           version:(nullable NSString*)version
+         extension:(NSString*)identifier
+              name:(NSString*)name
+            report:(NSMutableArray<NSString*>*)report
+              next:(void (^)(void))next {
+  NSString* action = accepting ? @"enable with the accepted permissions" : enabled ? @"enable" : @"disable";
+  if (accepting && !version.length) {
+    [report addObject:[NSString stringWithFormat:@"keep %@ (%@) off: no bound version", name, identifier]];
+    next();
+    return;
+  }
+  const uint64_t generation = ExtensionAccountGeneration();
+  __weak DewEngineCore* weakSelf = self;
   [self withIsolatedManager:profileID
                       block:^(DewBrowser* page) {
-                        NSString* js = [NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => 'ok', e => 'error:' + e.message)",
-                                                                  DewJSONStringLiteral(identifier), enabled ? @"true" : @"false"];
-                        if (!page) {
-                          [report addObject:[NSString stringWithFormat:@"%@ %@: management page not ready", action, name]];
+                        DewEngineCore* s0 = weakSelf;
+                        if (!s0 || !page || generation != ExtensionAccountGeneration()) {
+                          [report addObject:[NSString stringWithFormat:@"%@ %@: %@", action, name,
+                                                                       generation != ExtensionAccountGeneration()
+                                                                           ? @"the account changed"
+                                                                           : @"management page not ready"]];
                           next();
                           return;
                         }
+                        NSString* js = [NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => 'ok', e => 'error:' + e.message)",
+                                                                  DewJSONStringLiteral(identifier), enabled ? @"true" : @"false"];
                         void (^run)(void) = ^{
                           if (accepting && DewEngineAsksExtensionPrompts()) {
                             // Chrome asks Dew instead of its dialog (patch 0032): yes for exactly this re-enable.
@@ -605,7 +775,31 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                             next();
                           });
                         };
-                        run();
+                        if (!accepting) {
+                          run();
+                          return;
+                        }
+                        [s0 listIsolated:profileID
+                              completion:^(NSArray<NSDictionary*>* items, NSString* error) {
+                                if (!weakSelf || generation != ExtensionAccountGeneration()) {
+                                  [report addObject:[NSString stringWithFormat:@"keep %@ (%@) off: the account changed", name, identifier]];
+                                  next();
+                                  return;
+                                }
+                                NSDictionary* item = nil;
+                                for (NSDictionary* i in items) {
+                                  if ([i[@"id"] isEqual:identifier]) {
+                                    item = i;
+                                  }
+                                }
+                                if (!items || ![item[@"version"] isEqual:version]) {
+                                  [report addObject:[NSString stringWithFormat:@"keep %@ (%@) off: its version changed (%@ accepted, %@ now)", name,
+                                                                               identifier, version, item[@"version"] ?: error ?: @"gone"]];
+                                  next();
+                                  return;
+                                }
+                                run();
+                              }];
                       }];
 }
 
@@ -615,6 +809,33 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
            report:(NSMutableArray<NSString*>*)report
              next:(void (^)(void))next {
   __weak DewEngineCore* weakSelf = self;
+  if (UseNativeExtensionManager()) {
+    // Dew decided (gone from the shared profile): the engine uninstalls after Chrome's policy checks, with no dialog,
+    // and checks the shared profile (its folder passed along) in the same UI-thread task as the removal, so a reinstall
+    // there in the meantime wins.
+    [self isolated:profileID
+        nativeOperation:extmanager::kUninstall
+              extension:identifier
+                version:[self sharedProfilePath]
+             completion:^(int status, NSString* result) {
+               if (status == extmanager::kOperationCancelled) {
+                 [report addObject:[NSString stringWithFormat:@"keep %@ (%@): its removal was cancelled (the account changed, or "
+                                                              "it's back in the shared profile)", name, identifier]];
+                 next();
+                 return;
+               }
+               [weakSelf waitIsolated:profileID
+                            extension:identifier
+                            installed:NO
+                             deadline:NowMs() + 10000
+                           completion:^(BOOL ok, NSDictionary*) {
+                             [report addObject:[NSString stringWithFormat:@"uninstall %@ (%@, gone from the shared profile): %@ (%@)",
+                                                                          name, identifier, ok ? @"removed" : @"STILL INSTALLED", result]];
+                             next();
+                           }];
+             }];
+    return;
+  }
   [self withIsolatedManager:profileID
                       block:^(DewBrowser* page) {
                         if (!page) {
@@ -677,13 +898,25 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
 - (void)runSyncOfIsolatedProfile:(NSString*)profileID active:(NSSet<NSString*>*)active completion:(void (^)(NSArray* report))completion {
   NSMutableArray<NSString*>* report = [NSMutableArray array];
   __weak DewEngineCore* weakSelf = self;
+  // Removals need a shared list read for this account during this sync (extmanager::SyncMayRemove): a reply from
+  // before an account switch, or no fresh list at all, removes nothing.
+  const uint64_t generation = ExtensionAccountGeneration();
+  const uint64_t serial = SharedExtensionListSerial();
   void (^finish)(void) = ^{
-    [weakSelf closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
+    // Forget already closed the previous account's isolated pages; never close the next account's page on a late exit.
+    if (generation == ExtensionAccountGeneration()) {
+      [weakSelf closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
+    }
     completion(report);
   };
   [self refreshExtensionsWithCompletion:^{
     DewEngineCore* s = weakSelf;
     if (!s) {
+      completion(report);
+      return;
+    }
+    if (generation != ExtensionAccountGeneration()) {
+      [report addObject:@"the account changed: nothing changed"];
       completion(report);
       return;
     }
@@ -696,6 +929,9 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
     for (DewExtensionInfo* e in s.installedExtensions) {
       shared[e.identifier] = e;
     }
+    // Read with the snapshot, never later: removals are decided on exactly this list.
+    const BOOL mayRemove = extmanager::SyncMayRemove(generation, ExtensionAccountGeneration(), serial,
+                                                     SharedExtensionListSerial());
     [s listIsolated:profileID
          completion:^(NSArray<NSDictionary*>* items, NSString* error) {
            DewEngineCore* s2 = weakSelf;
@@ -710,6 +946,11 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                mine[i[@"id"]] = i;
              }
            }
+           if (generation != ExtensionAccountGeneration()) {
+             [report addObject:@"the account changed: nothing changed"];
+             finish();
+             return;
+           }
            NSMutableArray<void (^)(void (^)(void))>* ops = [NSMutableArray array];
            // 1. Gone from the shared profile → uninstall (only copies Dew can have made: store / unpacked).
            for (NSString* identifier in [mine.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
@@ -717,7 +958,24 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
              NSString* location = i[@"location"];
              if (!shared[identifier] && ([location isEqualToString:@"FROM_STORE"] || [location isEqualToString:@"UNPACKED"])) {
                NSString* name = i[@"name"] ?: identifier;
+               if (!mayRemove) {
+                 [report addObject:[NSString stringWithFormat:@"keep %@ (%@): no fresh shared list for this account to remove it on",
+                                                              name, identifier]];
+                 continue;
+               }
                [ops addObject:^(void (^next)(void)) {
+                 // Each removal re-checks right before it: an account switch while earlier steps ran stops it, and an
+                 // extension back in the shared profile by now is kept.
+                 DewEngineCore* s3 = weakSelf;
+                 if (!s3 || !extmanager::RemovalStillWanted(generation, ExtensionAccountGeneration(),
+                                                            [s3 extensionWithIdentifier:identifier] != nil)) {
+                   [report addObject:[NSString stringWithFormat:@"keep %@ (%@): %@", name, identifier,
+                                                                generation != ExtensionAccountGeneration()
+                                                                    ? @"the account changed"
+                                                                    : @"back in the shared profile"]];
+                   next();
+                   return;
+                 }
                  [weakSelf isolated:profileID uninstall:identifier name:name report:report next:next];
                }];
              }
@@ -750,8 +1008,14 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                NSString* version = [i[@"version"] isKindOfClass:NSString.class] ? i[@"version"] : @"";
                if (!src.needsPermissionApproval && [src.version isEqualToString:version]) {
                  [ops addObject:^(void (^next)(void)) {
-                   [weakSelf isolated:profileID setEnabled:YES acceptingNewPermissions:YES extension:identifier name:src.name
-                               report:report next:next];
+                   [weakSelf isolated:profileID
+                                   setEnabled:YES
+                      acceptingNewPermissions:YES
+                                      version:version
+                                    extension:identifier
+                                         name:src.name
+                                       report:report
+                                         next:next];
                  }];
                } else {
                  [report addObject:[NSString stringWithFormat:@"keep %@ (%@) off: version %@ asks for new permissions (shared %@%@)",
@@ -778,7 +1042,7 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
              [report addObject:[NSString stringWithFormat:@"in sync (%lu active, %lu installed)", (unsigned long)active.count,
                                                           (unsigned long)mine.count]];
            }
-           RunOps(ops, 0, finish);
+           RunOps(ops, 0, generation, report, finish);
          }];
   }];
 }
@@ -800,6 +1064,38 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
   g_isolatedIncognito[key] = @NO;  // until this allow says otherwise
   if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS")) {
     completion(NO);
+    return;
+  }
+  if (UseNativeExtensionManager()) {
+    // Nothing when not changeable or already allowed; else allowed, and the engine waits for Chrome's reload (≤ 5 s).
+    // Active: allowed and, after a reload, enabled again (the list after it says).
+    __weak DewEngineCore* weakSelf = self;
+    void (^done)(BOOL) = [completion copy];
+    [self isolated:profileID
+        nativeOperation:extmanager::kIncognitoOn
+              extension:identifier
+                version:nil
+             completion:^(int status, NSString* result) {
+               const BOOL changed = status == extmanager::kOperationDone || status == extmanager::kOperationNotBack;
+               [weakSelf listIsolated:profileID
+                           completion:^(NSArray<NSDictionary*>* items, NSString*) {
+                             NSDictionary* item = nil;
+                             for (NSDictionary* i in items) {
+                               if ([i[@"id"] isEqual:identifier]) {
+                                 item = i;
+                               }
+                             }
+                             const BOOL allowed = [item[@"incognito"] isKindOfClass:NSNumber.class] && [item[@"incognito"] intValue] == 1;
+                             const BOOL active = allowed && (!changed || [item[@"state"] isEqual:@"ENABLED"]);
+                             g_isolatedIncognito[key] = @(active);
+                             if (changed || ![result isEqualToString:@"ok"]) {
+                               Log("extensions: %s allowed in incognito in isolated profile %s (opened on a private page): %s%s%s",
+                                   identifier.UTF8String, profileID.UTF8String, changed ? "reloaded" : result.UTF8String,
+                                   status == extmanager::kOperationNotBack ? ", not back" : "", active ? "" : ", not active");
+                             }
+                             done(changed);
+                           }];
+             }];
     return;
   }
   // One script: allowed and active already ('active'), or not changeable ('unchangeable') → nothing; else allow it and

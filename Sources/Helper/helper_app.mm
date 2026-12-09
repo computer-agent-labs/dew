@@ -8906,24 +8906,26 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (ctx && !it->second.context->IsSame(ctx)) {
       return;
     }
-    FieldsHooks h = it->second;
+    const FieldsHooks& hooks = it->second;
     // While any sibling field script is still pending (e.g. partial install failure), prioritize bootstrap_wake so
     // future engine wakes retry installing the missing script rather than waking only FieldDetector.
     const bool has_pending = pending_fields_.find(fkey) != pending_fields_.end();
-    CefRefPtr<CefV8Value> fn =
-        (has_pending && h.bootstrap_wake && h.bootstrap_wake->IsFunction())
-            ? h.bootstrap_wake
-            : (h.fields_wake ? h.fields_wake : h.bootstrap_wake);
-    CefRefPtr<CefV8Value> receiver = (fn == h.fields_wake) ? h.fields_obj : nullptr;
+    const CefRefPtr<CefV8Value> fn =
+        (has_pending && hooks.bootstrap_wake && hooks.bootstrap_wake->IsFunction())
+            ? hooks.bootstrap_wake
+            : (hooks.fields_wake ? hooks.fields_wake : hooks.bootstrap_wake);
     if (!fn || !fn->IsFunction()) {
       return;
     }
-    if (!already_entered && !h.context->Enter()) {
+    // The JavaScript callback may remove this frame's hooks. Retain the handles the wake uses across the call.
+    const CefRefPtr<CefV8Context> context = hooks.context;
+    const CefRefPtr<CefV8Value> receiver = (fn == hooks.fields_wake) ? hooks.fields_obj : nullptr;
+    if (!already_entered && !context->Enter()) {
       return;
     }
     fn->ExecuteFunction(receiver, {});
     if (!already_entered) {
-      h.context->Exit();
+      context->Exit();
     }
   }
 

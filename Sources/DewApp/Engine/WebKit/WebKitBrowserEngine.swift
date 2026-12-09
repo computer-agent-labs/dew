@@ -432,7 +432,7 @@ final class WebKitNoExtensions: ExtensionsController {
   var webStoreURL: URL { URL(string: "https://chromewebstore.google.com/")! }
   func refresh() async {}
   func setEnabled(_ id: String, enabled: Bool) async throws { throw Unsupported() }
-  func acceptNewPermissions(_ id: String) async throws { throw Unsupported() }
+  func acceptNewPermissions(_ id: String, version: String?) async throws { throw Unsupported() }
   func uninstall(_ id: String) async throws { throw Unsupported() }
   func loadUnpacked(at url: URL) async throws -> String { throw Unsupported() }
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { nil }

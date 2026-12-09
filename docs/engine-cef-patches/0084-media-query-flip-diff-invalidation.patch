@@ -1,0 +1,285 @@
+diff --git a/third_party/blink/renderer/core/css/rule_set.h b/third_party/blink/renderer/core/css/rule_set.h
+index 707bb75..1b8de1b 100644
+--- a/third_party/blink/renderer/core/css/rule_set.h
++++ b/third_party/blink/renderer/core/css/rule_set.h
+@@ -571,6 +571,11 @@ class CORE_EXPORT RuleSet final : public GarbageCollected<RuleSet> {
+   }
+ 
+   bool DidMediaQueryResultsChange(const MediaQueryEvaluator& evaluator) const;
++  // Dew (0084): the @media / @import results this RuleSet was built with, so
++  // that a media query flip can invalidate only the rules it moved.
++  const HeapVector<MediaQuerySetResult>& DewMediaQuerySetResults() const {
++    return media_query_set_results_;
++  }
+ 
+   bool DependingOnMixins() const { return depends_on_mixins_; }
+   bool DependingOnOutdatedMixins(
+diff --git a/third_party/blink/renderer/core/css/style_sheet_contents.cc b/third_party/blink/renderer/core/css/style_sheet_contents.cc
+index 4bec3ae..330e7a6 100644
+--- a/third_party/blink/renderer/core/css/style_sheet_contents.cc
++++ b/third_party/blink/renderer/core/css/style_sheet_contents.cc
+@@ -20,10 +20,17 @@
+ 
+ #include "third_party/blink/renderer/core/css/style_sheet_contents.h"
+ 
++#include <atomic>
++#include <cstdlib>
++
++#include "base/containers/span.h"
+ #include "third_party/blink/renderer/core/css/css_property_value_set.h"
+ #include "third_party/blink/renderer/core/css/css_style_sheet.h"
+ #include "third_party/blink/renderer/core/css/parser/css_parser.h"
++#include "third_party/blink/renderer/core/css/media_query_evaluator.h"
+ #include "third_party/blink/renderer/core/css/property_registry.h"
++#include "third_party/blink/renderer/core/css/resolver/media_query_result.h"
++#include "third_party/blink/renderer/core/css/rule_set_diff.h"
+ #include "third_party/blink/renderer/core/css/style_engine.h"
+ #include "third_party/blink/renderer/core/css/style_rule.h"
+ #include "third_party/blink/renderer/core/css/style_rule_counter_style.h"
+@@ -35,11 +42,167 @@
+ #include "third_party/blink/renderer/core/inspector/inspector_trace_events.h"
+ #include "third_party/blink/renderer/core/loader/resource/css_style_sheet_resource.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+ #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+ 
+ namespace blink {
+ 
++namespace {
++
++// Dew (0084): a media query flip invalidates only the rules it moved.
++//
++// When a viewport change flips an @media result, EnsureRuleSet() drops the
++// sheet's RuleSet and builds a new one, and with no RuleSetDiff the style
++// engine invalidates for every selector of both the old and the new RuleSet:
++// one flip in a big sheet restyles nearly the whole document (StyleBench 0.4's
++// "Dynamic media queries": every element of the 5,000, on every flip). Here a
++// flip gets a RuleSetDiff holding only the style rules under the @media
++// blocks whose result changed, the same diff that CSSOM edits (insertRule
++// and friends) already use, so only elements those rules can match restyle.
++// The new RuleSet is built in full as before; only the invalidation narrows.
++//
++// It gives up (the full invalidation, as before) whenever the flip can't be
++// told by style rules alone: a flipped query not found by walking the sheet's
++// own rules through @media and @supports only (an @import's media, a sheet
++// that @import's another, mixins, CSS nesting, @layer, @scope, @container),
++// or anything but a style rule, nested declarations, @media or @supports
++// inside a flipped block (including nested inside a StyleRule: @layer,
++// @scope, @container, @starting-style, @view-transition, @apply, @font-face,
++// @keyframes, @property, ...), and on route changes.
++// DEW_ENGINE_NO_MQ_FLIP_DIFF=1 turns it off.
++std::atomic<uint32_t> g_dew_mq_flip_diffs{0};
++std::atomic<uint32_t> g_dew_mq_flip_full{0};
++
++bool DewMediaQueryFlipDiffEnabled() {
++  static const bool enabled = !std::getenv("DEW_ENGINE_NO_MQ_FLIP_DIFF");
++  return enabled;
++}
++
++using DewMediaQuerySets = HeapHashSet<Member<const MediaQuerySet>>;
++
++// Adds every style rule inside a flipped @media block. A nested @media's own
++// result doesn't matter (the whole block came or went with its parent).
++// Inspects nested StyleRule::ChildRules() as well so nested @layer, @scope,
++// @container, @starting-style, @view-transition, @apply, etc. fall back to
++// full invalidation.
++void DewAddRulesUnderFlippedMedia(
++    base::span<const Member<StyleRuleBase>> rules,
++    const DewMediaQuerySets& flipped,
++    DewMediaQuerySets& found,
++    RuleSetDiff& diff,
++    bool& unrepresentable) {
++  for (StyleRuleBase* rule : rules) {
++    if (auto* style_rule = DynamicTo<StyleRule>(rule)) {
++      if (auto* child_rules = style_rule->ChildRules()) {
++        DewAddRulesUnderFlippedMedia(*child_rules, flipped, found, diff,
++                                     unrepresentable);
++        if (unrepresentable) {
++          return;
++        }
++      }
++      // Also covers the rule's nested child rules (RuleSetDiff::AddRules).
++      diff.AddDiff(style_rule);
++    } else if (rule->IsNestedDeclarationsRule()) {
++      // Nested declarations share their parent StyleRule's selector list and
++      // carry no child rules of their own.
++    } else if (auto* media_rule = DynamicTo<StyleRuleMedia>(rule)) {
++      if (media_rule->MediaQueries() &&
++          flipped.Contains(media_rule->MediaQueries())) {
++        found.insert(media_rule->MediaQueries());
++      }
++      DewAddRulesUnderFlippedMedia(media_rule->ChildRules(), flipped, found,
++                                   diff, unrepresentable);
++      if (unrepresentable) {
++        return;
++      }
++    } else if (auto* supports_rule = DynamicTo<StyleRuleSupports>(rule)) {
++      DewAddRulesUnderFlippedMedia(supports_rule->ChildRules(), flipped, found,
++                                   diff, unrepresentable);
++      if (unrepresentable) {
++        return;
++      }
++    } else {
++      // Not a plain style rule: let the full invalidation handle it.
++      unrepresentable = true;
++      diff.MarkUnrepresentable();
++      return;
++    }
++  }
++}
++
++// Finds the flipped @media blocks among the sheet's rules, looking only
++// through @media and @supports (whose rules a RuleSet adds in place).
++void DewFindFlippedMedia(base::span<const Member<StyleRuleBase>> rules,
++                         const DewMediaQuerySets& flipped,
++                         DewMediaQuerySets& found,
++                         RuleSetDiff& diff,
++                         bool& unrepresentable) {
++  for (StyleRuleBase* rule : rules) {
++    if (auto* media_rule = DynamicTo<StyleRuleMedia>(rule)) {
++      if (media_rule->MediaQueries() &&
++          flipped.Contains(media_rule->MediaQueries())) {
++        found.insert(media_rule->MediaQueries());
++        DewAddRulesUnderFlippedMedia(media_rule->ChildRules(), flipped, found,
++                                     diff, unrepresentable);
++      } else {
++        DewFindFlippedMedia(media_rule->ChildRules(), flipped, found, diff,
++                            unrepresentable);
++      }
++    } else if (auto* supports_rule = DynamicTo<StyleRuleSupports>(rule)) {
++      DewFindFlippedMedia(supports_rule->ChildRules(), flipped, found, diff,
++                          unrepresentable);
++    }
++    if (unrepresentable) {
++      return;
++    }
++  }
++}
++
++// A diff holding only the style rules a media query flip moved, or nullptr
++// when the flip can't be described that way.
++RuleSetDiff* DewDiffForMediaQueryFlip(const StyleSheetContents& contents,
++                                      RuleSet& old_rule_set,
++                                      const MediaQueryEvaluator& medium) {
++  DewMediaQuerySets flipped;
++  for (const MediaQuerySetResult& result :
++       old_rule_set.DewMediaQuerySetResults()) {
++    if (result.Result() != medium.Eval(result.MediaQueries())) {
++      flipped.insert(&result.MediaQueries());
++    }
++  }
++  if (flipped.empty()) {
++    return nullptr;
++  }
++  auto* diff = MakeGarbageCollected<RuleSetDiff>(&old_rule_set);
++  DewMediaQuerySets found;
++  bool unrepresentable = false;
++  DewFindFlippedMedia(contents.ChildRules(), flipped, found, *diff,
++                      unrepresentable);
++  if (unrepresentable || found.size() != flipped.size()) {
++    return nullptr;
++  }
++  return diff;
++}
++
++}  // namespace
++
++// Dew (0084): 1 while the media query flip diff is on (the engine carries
++// 0084 and DEW_ENGINE_NO_MQ_FLIP_DIFF is unset). With |flips_out|, how many
++// RuleSet rebuilds for a media query change in this renderer took the narrow
++// invalidation, and with |full_out| how many fell back to the full one.
++extern "C" __attribute__((visibility("default"))) int dew_mq_flip_diff_v1(
++    uint32_t* flips_out,
++    uint32_t* full_out) {
++  if (flips_out) {
++    *flips_out = g_dew_mq_flip_diffs.load(std::memory_order_relaxed);
++  }
++  if (full_out) {
++    *full_out = g_dew_mq_flip_full.load(std::memory_order_relaxed);
++  }
++  return DewMediaQueryFlipDiffEnabled() ? 1 : 0;
++}
++
+ // static
+ const Document* StyleSheetContents::SingleOwnerDocument(
+     const StyleSheetContents* style_sheet_contents) {
+@@ -914,6 +1077,14 @@ RuleSet& StyleSheetContents::EnsureRuleSet(const MediaQueryEvaluator& medium,
+   }
+   if (rule_set_ && (rule_set_->DidMediaQueryResultsChange(medium) ||
+                     rule_set_->DidRoutesChange(medium.GetDocument()))) {
++    // Dew (0084): see DewDiffForMediaQueryFlip(). Only when no CSSOM diff is
++    // pending for this sheet; that one already pairs with the RuleSet in use.
++    if (!rule_set_diff_ && DewMediaQueryFlipDiffEnabled() &&
++        !rule_set_->DidRoutesChange(medium.GetDocument())) {
++      rule_set_diff_ = DewDiffForMediaQueryFlip(*this, *rule_set_, medium);
++      (rule_set_diff_ ? g_dew_mq_flip_diffs : g_dew_mq_flip_full)
++          .fetch_add(1, std::memory_order_relaxed);
++    }
+     rule_set_ = nullptr;
+   }
+   if (rule_set_diff_) {
+diff --git a/third_party/blink/renderer/core/css/rule_set_diff_test.cc b/third_party/blink/renderer/core/css/rule_set_diff_test.cc
+--- a/third_party/blink/renderer/core/css/rule_set_diff_test.cc
++++ b/third_party/blink/renderer/core/css/rule_set_diff_test.cc
+@@ -6,10 +6,60 @@
+ 
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "third_party/blink/renderer/core/css/css_test_helpers.h"
++#include "third_party/blink/renderer/core/css/css_style_sheet.h"
++#include "third_party/blink/renderer/core/css/media_query_evaluator.h"
+ #include "third_party/blink/renderer/core/css/rule_set.h"
++#include "third_party/blink/renderer/core/css/style_sheet_contents.h"
++#include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/platform/testing/task_environment.h"
+ 
+ namespace blink {
++
++TEST(RuleSetDiffTest, DewMediaQueryFlipOnlyIncludesChangedSelectors) {
++  test::TaskEnvironment task_environment;
++  ScopedNullExecutionContext execution_context;
++  auto* document =
++      Document::CreateForTest(execution_context.GetExecutionContext());
++  auto* contents =
++      css_test_helpers::CreateStyleSheet(*document)->Contents();
++  contents->ParseString(
++      ".stable { color: green } @media print { .flipped { color: blue } }");
++
++  RuleSet& screen = contents->EnsureRuleSet(MediaQueryEvaluator("screen"), {});
++  ASSERT_TRUE(screen.ClassRules(AtomicString("flipped")).empty());
++  RuleSet& print = contents->EnsureRuleSet(MediaQueryEvaluator("print"), {});
++  ASSERT_FALSE(print.ClassRules(AtomicString("flipped")).empty());
++
++  auto* diff = contents->GetRuleSetDiff();
++  ASSERT_TRUE(diff);
++  auto* changed = diff->CreateDiffRuleset();
++  ASSERT_TRUE(changed);
++  EXPECT_TRUE(changed->ClassRules(AtomicString("stable")).empty());
++  EXPECT_EQ(1u, changed->ClassRules(AtomicString("flipped")).size());
++}
++
++TEST(RuleSetDiffTest,
++     DewMediaQueryFlipWithNestedLayerFallsBackToFullInvalidation) {
++  test::TaskEnvironment task_environment;
++  ScopedNullExecutionContext execution_context;
++  auto* document =
++      Document::CreateForTest(execution_context.GetExecutionContext());
++  auto* contents =
++      css_test_helpers::CreateStyleSheet(*document)->Contents();
++  contents->ParseString(
++      "@media print { .host { @layer a { .nested { color: red; } } } }"
++      "@layer b { .outside { color: green; } }"
++      "@layer a { .outside { color: blue; } }");
++
++  contents->EnsureRuleSet(MediaQueryEvaluator("screen"), {});
++  // Off -> on: nested @layer inside flipped @media must fall back to full.
++  contents->EnsureRuleSet(MediaQueryEvaluator("print"), {});
++  EXPECT_EQ(nullptr, contents->GetRuleSetDiff());
++
++  // On -> off: removing nested @layer must also fall back to full.
++  contents->EnsureRuleSet(MediaQueryEvaluator("screen"), {});
++  EXPECT_EQ(nullptr, contents->GetRuleSetDiff());
++}
+ 
+ #if DCHECK_IS_ON()
+ 

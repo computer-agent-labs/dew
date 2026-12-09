@@ -1087,9 +1087,10 @@ public final class ExtensionsModel {
 
   /// The user accepted an extension's new permissions: Chrome grants them and turns it on, then its Dew scope applies
   /// for the current `workspace` (off again there when it isn't active in it). `activate`: it was in the Disabled section
-  /// (a click there turns an extension on in the workspace).
-  public func acceptNewPermissions(_ id: String, in workspace: UUID?, activate: Bool) async throws {
-    try await controller.acceptNewPermissions(id)
+  /// (a click there turns an extension on in the workspace). `version`: the one whose permissions the user saw (refused
+  /// when it's another by now).
+  public func acceptNewPermissions(_ id: String, version: String? = nil, in workspace: UUID?, activate: Bool) async throws {
+    try await controller.acceptNewPermissions(id, version: version)
     reloadInstalled()
     if activate, let workspace, !isActive(id, in: workspace) { enableInWorkspace(id, workspace: workspace) }
     await syncChromeEnabledState(for: workspace)

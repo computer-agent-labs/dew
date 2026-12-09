@@ -1,0 +1,1235 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index cea4b31..aba7766 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -619,6 +619,8 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.h",
+     "libcef/browser/chrome/extensions/dew_side_panel.cc",
+     "libcef/browser/chrome/extensions/dew_side_panel.h",
++    "libcef/browser/chrome/extensions/dew_extension_manager.cc",
++    "libcef/browser/chrome/extensions/dew_extension_manager.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.cc",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_views.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_manager.cc b/cef/libcef/browser/chrome/extensions/dew_extension_manager.cc
+new file mode 100644
+index 0000000..5661643
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_manager.cc
+@@ -0,0 +1,1066 @@
++// Copyright 2026 Dew. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: a profile's extensions listed, watched and managed with no page
++// (patch 0086). See the header.
++//
++// The list has the fields Dew read from chrome://extensions
++// (developerPrivate.getExtensionsInfo with management.getAll), filled as
++// Chromium's ExtensionInfoGenerator and CreateExtensionInfo fill them, for the
++// extensions chrome://extensions shows (ui_util::ShouldDisplayInExtensionSettings)
++// that are extensions (no apps, no themes):
++//   id, name, version, description,
++//   state       "ENABLED" / "DISABLED" / "TERMINATED" / "BLOCKLISTED",
++//   location    "FROM_STORE" / "UNPACKED" / "INSTALLED_BY_DEFAULT" /
++//               "THIRD_PARTY" / "UNKNOWN" (developerPrivate's),
++//   path        the prettified folder of an unpacked one, else "",
++//   options     the options page URL, or "",
++//   home        the home page URL, or "",
++//   perms       developerPrivate's simplePermissions messages (granted),
++//   warnings    management.getPermissionWarningsById's messages,
++//   escalated   disabled because an update asked for more permissions,
++//               as management.getAll's disabledReason says it,
++//   known       management.getAll lists it (not blocklisted, not a
++//               component): only then are escalated, apis and hosts read,
++//   apis        management's permissions (active API names),
++//   hosts       management's hostPermissions (active explicit hosts),
++//   incognito   1 allowed in incognito and active there, 0 allowed but off,
++//               -1 can't be,
++//   disableReasons  the disable reasons as bits (DisableReason values).
++//
++// Every operation runs the checks Chrome runs before it, in
++// management.setEnabled's order (the management policy, required and blocked
++// extensions, escalated permissions, Chrome's own RequirementsChecker for an
++// extension disabled for unsupported requirements, incognito eligibility)
++// and calls the registrar Chrome's own management delegate calls. A job past
++// its deadline, or cancelled, changes nothing. Install prompts, runtime permission
++// prompts and an extension's own uninstall of another stay Chrome's (patch
++// 0032 answers them in Dew); installs are patch 0035's.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_manager.h"
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/json/json_writer.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/one_shot_event.h"
++#include "base/scoped_observation.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/extensions/extension_management.h"
++#include "chrome/browser/extensions/extension_util.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_observer.h"
++#include "components/crx_file/id_util.h"
++#include "content/public/browser/browser_thread.h"
++#include "extensions/browser/disable_reason.h"
++#include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/extension_prefs_observer.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_registry_observer.h"
++#include "extensions/browser/extension_system.h"
++#include "extensions/browser/extension_util.h"
++#include "extensions/browser/management_policy.h"
++#include "extensions/browser/path_util.h"
++#include "extensions/browser/permissions_manager.h"
++#include "extensions/browser/preload_check.h"
++#include "extensions/browser/requirements_checker.h"
++#include "extensions/browser/ui_util.h"
++#include "extensions/browser/uninstall_reason.h"
++#include "extensions/browser/unloaded_extension_reason.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_id.h"
++#include "extensions/common/manifest.h"
++#include "extensions/common/manifest_handlers/description_info.h"
++#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
++#include "extensions/common/manifest_handlers/options_page_info.h"
++#include "extensions/common/permissions/permission_message.h"
++#include "extensions/common/permissions/permission_message_provider.h"
++#include "extensions/common/permissions/permission_set.h"
++#include "extensions/common/permissions/permissions_data.h"
++#include "extensions/common/url_pattern.h"
++#include "extensions/common/url_pattern_set.h"
++
++namespace {
++
++using content::BrowserThread;
++using extensions::Extension;
++using extensions::ExtensionPrefs;
++using extensions::ExtensionRegistry;
++using extensions::PermissionsManager;
++
++// How long an incognito change waits for Chrome's reload of the extension.
++constexpr base::TimeDelta kReloadWait = base::Seconds(5);
++
++bool ShuttingDown() {
++  return !g_browser_process || g_browser_process->IsShuttingDown() ||
++         browser_shutdown::HasShutdownStarted();
++}
++
++// The loaded regular profile at |path|; null for anything else, and while
++// Chrome shuts down.
++Profile* LoadedProfileAt(const char* path) {
++  if (!path || !*path || ShuttingDown()) {
++    return nullptr;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile =
++      manager ? manager->GetProfileByPath(base::FilePath(path)) : nullptr;
++  return profile && profile->IsRegularProfile() && !profile->ShutdownStarted()
++             ? profile
++             : nullptr;
++}
++
++// The profile can still be read and changed: Chrome isn't shutting down and
++// neither is it.
++bool ProfileUsable(Profile* profile) {
++  return profile && !ShuttingDown() && !profile->ShutdownStarted();
++}
++
++base::ListValue Strings(const std::set<std::string>& strings) {
++  base::ListValue list;
++  for (const std::string& s : strings) {
++    list.Append(s);
++  }
++  return list;
++}
++
++base::ListValue Messages(const extensions::PermissionMessages& messages) {
++  base::ListValue list;
++  for (const extensions::PermissionMessage& message : messages) {
++    list.Append(base::UTF16ToUTF8(message.message()));
++  }
++  return list;
++}
++
++// developerPrivate's simplePermissions (ExtensionInfoGenerator's
++// AddPermissionsInfo): the granted permissions' messages, API ones only when
++// the person can change its site access.
++base::ListValue GrantedMessages(Profile* profile, const Extension& extension) {
++  std::unique_ptr<const extensions::PermissionSet> granted =
++      ExtensionPrefs::Get(profile)->GetGrantedPermissions(extension.id());
++  if (!granted) {
++    granted = std::make_unique<extensions::PermissionSet>();
++  }
++  const extensions::PermissionMessageProvider* provider =
++      extensions::PermissionMessageProvider::Get();
++  if (!PermissionsManager::Get(profile)->CanAffectExtension(extension)) {
++    return Messages(provider->GetPermissionMessages(
++        provider->GetAllPermissionIDs(*granted, extension.GetType())));
++  }
++  extensions::PermissionSet non_host(granted->apis().Clone(),
++                                     granted->manifest_permissions().Clone(),
++                                     extensions::URLPatternSet(),
++                                     extensions::URLPatternSet());
++  return Messages(provider->GetPermissionMessages(
++      provider->GetAllPermissionIDs(non_host, extension.GetType())));
++}
++
++// developerPrivate's location (ExtensionInfoGenerator::FillExtensionInfo).
++const char* LocationOf(Profile* profile, const Extension& extension) {
++  const bool from_store =
++      extensions::ExtensionManagementFactory::GetForBrowserContext(profile)
++          ->UpdatesFromWebstore(extension);
++  if (extension.location() == extensions::mojom::ManifestLocation::kInternal &&
++      from_store) {
++    return "FROM_STORE";
++  }
++  if (extensions::Manifest::IsUnpackedLocation(extension.location())) {
++    return "UNPACKED";
++  }
++  if (extension.was_installed_by_default() &&
++      !extension.was_installed_by_oem() && from_store) {
++    return "INSTALLED_BY_DEFAULT";
++  }
++  if (extensions::Manifest::IsExternalLocation(extension.location()) &&
++      from_store) {
++    return "THIRD_PARTY";
++  }
++  return "UNKNOWN";
++}
++
++base::DictValue ItemOf(Profile* profile,
++                       const Extension& extension,
++                       const char* state) {
++  ExtensionPrefs* prefs = ExtensionPrefs::Get(profile);
++  // management.getAll's membership: enabled, disabled and terminated
++  // extensions that aren't components (ShouldExposeViaManagementAPI).
++  const bool in_management =
++      std::string(state) != "BLOCKLISTED" &&
++      !extensions::Manifest::IsComponentLocation(extension.location());
++  const extensions::PermissionSet& active =
++      extension.permissions_data()->active_permissions();
++  std::set<std::string> apis;
++  std::set<std::string> hosts;
++  if (in_management) {
++    apis = active.GetAPIsAsStrings();
++    // Management skips hosted apps' hosts; the list holds extensions only.
++    for (const URLPattern& pattern : active.explicit_hosts()) {
++      hosts.insert(pattern.GetAsString());
++    }
++  }
++  int reasons = 0;
++  for (extensions::disable_reason::DisableReason reason :
++       prefs->GetDisableReasons(extension.id())) {
++    reasons |= static_cast<int>(reason);
++  }
++  const bool enabled = std::string(state) == "ENABLED";
++  int incognito = -1;
++  if (extensions::util::CanBeIncognitoEnabled(&extension)) {
++    incognito =
++        extensions::util::IsIncognitoEnabled(extension.id(), profile) ? 1 : 0;
++  }
++  base::DictValue item;
++  item.Set("id", extension.id());
++  item.Set("name", extension.name());
++  item.Set("version", extension.VersionString());
++  item.Set("description",
++           extensions::DescriptionInfo::GetDescription(extension));
++  item.Set("state", state);
++  item.Set("location", LocationOf(profile, extension));
++  item.Set("path",
++           extensions::Manifest::IsUnpackedLocation(extension.location())
++               ? extensions::path_util::PrettifyPath(extension.path())
++                     .AsUTF8Unsafe()
++               : std::string());
++  item.Set("options",
++           extensions::OptionsPageInfo::HasOptionsPage(&extension)
++               ? extensions::OptionsPageInfo::GetOptionsPage(&extension).spec()
++               : std::string());
++  item.Set("home", extensions::ManifestURL::GetHomepageURL(&extension).spec());
++  item.Set("perms", GrantedMessages(profile, extension));
++  item.Set("warnings",
++           Messages(extension.permissions_data()->GetPermissionMessages()));
++  item.Set("escalated", in_management && !enabled &&
++                            prefs->DidExtensionEscalatePermissions(
++                                extension.id()));
++  item.Set("known", in_management);
++  item.Set("apis", Strings(apis));
++  item.Set("hosts", Strings(hosts));
++  item.Set("incognito", incognito);
++  item.Set("disableReasons", reasons);
++  return item;
++}
++
++std::string ListJSON(Profile* profile) {
++  ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++  base::ListValue list;
++  const std::pair<const extensions::ExtensionSet*, const char*> sets[] = {
++      {&registry->enabled_extensions(), "ENABLED"},
++      {&registry->disabled_extensions(), "DISABLED"},
++      {&registry->terminated_extensions(), "TERMINATED"},
++      {&registry->blocklisted_extensions(), "BLOCKLISTED"},
++  };
++  for (const auto& [set, state] : sets) {
++    for (const auto& extension : *set) {
++      if (extension->GetType() != extensions::Manifest::Type::kExtension ||
++          !extensions::ui_util::ShouldDisplayInExtensionSettings(*extension)) {
++        continue;
++      }
++      list.Append(ItemOf(profile, *extension, state));
++    }
++  }
++  return base::WriteJson(list).value_or("[]");
++}
++
++class ProfileJob;
++
++// The jobs not ended yet, by id (dew_extension_manager_cancel_v2).
++std::map<uint64_t, ProfileJob*>& Jobs() {
++  static base::NoDestructor<std::map<uint64_t, ProfileJob*>> jobs;
++  return *jobs;
++}
++
++// A job on one profile: runs once its extension system is ready, ends at the
++// latest when the profile goes or Chrome shuts down. Cancelled before it runs,
++// it never touches the profile. Deletes itself (soon) when it ends.
++class ProfileJob : public ProfileObserver {
++ public:
++  ProfileJob(const ProfileJob&) = delete;
++  ProfileJob& operator=(const ProfileJob&) = delete;
++  ~ProfileJob() override = default;
++
++  uint64_t id() const { return id_; }
++
++  // Returns the id.
++  uint64_t Start() {
++    const uint64_t id = id_;
++    extensions::ExtensionSystem::Get(profile_)->ready().Post(
++        FROM_HERE,
++        base::BindOnce(&ProfileJob::OnReady, weak_factory_.GetWeakPtr()));
++    return id;
++  }
++
++  // dew_extension_manager_cancel_v2. Before it ran: ended at once. While it
++  // waits on something of Chrome's before changing the profile (the
++  // requirements recheck): it ends there without the change. After a change:
++  // nothing.
++  void Cancel() {
++    if (ended_) {
++      return;
++    }
++    if (ran_) {
++      cancel_requested_ = true;
++      // Waiting on Chrome (the requirements recheck): ended now, its answer
++      // dropped, so the caller's context is released at once.
++      CancelWhileWaiting();
++      return;
++    }
++    profile_ = nullptr;
++    Cancelled();
++    End();
++  }
++
++  // Past its deadline (none when |timeout_ms| was 0 or less): it gives up
++  // instead of changing anything, so a caller that stopped waiting never sees
++  // a change after it.
++  void SetTimeout(int timeout_ms) {
++    if (timeout_ms > 0) {
++      deadline_ = base::TimeTicks::Now() + base::Milliseconds(timeout_ms);
++    }
++  }
++
++ protected:
++  explicit ProfileJob(Profile* profile) : profile_(profile) {
++    static uint64_t next_id = 0;
++    id_ = ++next_id;
++    Jobs()[id_] = this;
++    observation_.Observe(profile);
++  }
++
++  // Null once the profile went or the job ended.
++  Profile* profile() { return profile_; }
++
++  // It may still change the profile: not cancelled, not past its deadline.
++  bool MayProceed() const {
++    return !cancel_requested_ &&
++           (deadline_.is_null() || base::TimeTicks::Now() < deadline_);
++  }
++
++  // The extension system is ready.
++  virtual void Run(Profile* profile) = 0;
++  // The profile is going (ProfileWillBeDestroyed) or Chrome is shutting down;
++  // End() follows.
++  virtual void ProfileGone() = 0;
++  // Cancelled before it ran; End() follows.
++  virtual void Cancelled() = 0;
++  // Cancelled after it ran: a job still waiting on something before its
++  // change ends here, without it. Nothing by default.
++  virtual void CancelWhileWaiting() {}
++
++  void End() {
++    if (ended_) {
++      return;
++    }
++    ended_ = true;
++    Jobs().erase(id_);
++    observation_.Reset();
++    // Nothing reads the profile after this, though deletion is deferred.
++    profile_ = nullptr;
++    weak_factory_.InvalidateWeakPtrs();
++    content::GetUIThreadTaskRunner({})->DeleteSoon(FROM_HERE, this);
++  }
++
++ private:
++  void OnReady() {
++    if (!profile_ || ended_) {
++      return;
++    }
++    ran_ = true;
++    if (!ProfileUsable(profile_)) {
++      profile_ = nullptr;
++      ProfileGone();
++      End();
++      return;
++    }
++    if (!MayProceed()) {
++      // The caller's deadline passed before the extension system was ready.
++      profile_ = nullptr;
++      Cancelled();
++      End();
++      return;
++    }
++    Run(profile_);
++  }
++
++  // ProfileObserver:
++  void OnProfileWillBeDestroyed(Profile* profile) override {
++    profile_ = nullptr;
++    ProfileGone();
++    End();
++  }
++
++  uint64_t id_ = 0;
++  raw_ptr<Profile> profile_;
++  base::TimeTicks deadline_;
++  bool ran_ = false;
++  bool cancel_requested_ = false;
++  bool ended_ = false;
++  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
++  base::WeakPtrFactory<ProfileJob> weak_factory_{this};
++};
++
++class ListJob : public ProfileJob {
++ public:
++  ListJob(Profile* profile, void* context, dew_extension_list_done_v2 done)
++      : ProfileJob(profile), context_(context), done_(done) {}
++
++ private:
++  void Run(Profile* profile) override { Report(ListJSON(profile)); }
++  void ProfileGone() override { Report(std::nullopt); }
++  void Cancelled() override { Report(std::nullopt); }
++
++  // The one answer; End() is the caller's (Run's own, or ProfileJob's).
++  void Report(std::optional<std::string> json) {
++    if (reported_) {
++      return;
++    }
++    reported_ = true;
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE, base::BindOnce(
++                       [](dew_extension_list_done_v2 done, void* context,
++                          std::optional<std::string> json) {
++                         done(context, json ? json->c_str() : nullptr);
++                       },
++                       done_, context_, std::move(json)));
++    End();
++  }
++
++  void* const context_;
++  const dew_extension_list_done_v2 done_;
++  bool reported_ = false;
++};
++
++class OperationJob : public ProfileJob,
++                     public extensions::ExtensionRegistryObserver {
++ public:
++  OperationJob(Profile* profile,
++               std::string extension_id,
++               int operation,
++               std::string version,
++               void* context,
++               dew_extension_operation_done_v2 done)
++      : ProfileJob(profile),
++        extension_id_(std::move(extension_id)),
++        operation_(operation),
++        arg_(std::move(version)),
++        context_(context),
++        done_(done) {}
++
++ private:
++  void Run(Profile* profile) override {
++    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++    const Extension* extension = registry->GetExtensionById(
++        extension_id_, ExtensionRegistry::EVERYTHING);
++    if (!extension ||
++        extension->GetType() != extensions::Manifest::Type::kExtension ||
++        !extensions::ui_util::ShouldDisplayInExtensionSettings(*extension)) {
++      Finish(DEW_EXTENSION_OP_FAILED, "no such extension");
++      return;
++    }
++    switch (operation_) {
++      case DEW_EXTENSION_OP_ENABLE:
++        Enable(profile, *extension, /*accepting=*/false);
++        return;
++      case DEW_EXTENSION_OP_ACCEPT_PERMISSIONS:
++        Enable(profile, *extension, /*accepting=*/true);
++        return;
++      case DEW_EXTENSION_OP_DISABLE:
++        Disable(profile, *extension);
++        return;
++      case DEW_EXTENSION_OP_UNINSTALL:
++        Uninstall(profile, *extension);
++        return;
++      case DEW_EXTENSION_OP_INCOGNITO_ON:
++      case DEW_EXTENSION_OP_INCOGNITO_OFF:
++        SetIncognito(profile, *extension,
++                     operation_ == DEW_EXTENSION_OP_INCOGNITO_ON);
++        return;
++    }
++    Finish(DEW_EXTENSION_OP_FAILED, "unknown operation");
++  }
++
++  void ProfileGone() override {
++    registry_observation_.Reset();
++    Finish(DEW_EXTENSION_OP_PROFILE_GONE, "profile gone");
++  }
++
++  void Cancelled() override {
++    Finish(DEW_EXTENSION_OP_CANCELLED, "cancelled before it ran");
++  }
++
++  void CancelWhileWaiting() override {
++    if (!requirements_checker_ || finished_) {
++      return;
++    }
++    op_weak_factory_.InvalidateWeakPtrs();
++    requirements_checker_.reset();
++    Finish(DEW_EXTENSION_OP_CANCELLED, "cancelled before the change");
++  }
++
++  // As management.setEnabled(id, true) from chrome://extensions does, or (when
++  // |accepting|) as Chrome's re-enable dialog does once accepted. The checks
++  // run in management.setEnabled's order, and all of them again right before
++  // the grant when Chrome's asynchronous requirements recheck ran first.
++  void Enable(Profile* profile, const Extension& extension, bool accepting) {
++    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++    const std::string id = extension.id();
++    if (registry->enabled_extensions().Contains(id) ||
++        registry->terminated_extensions().Contains(id)) {
++      Finish(DEW_EXTENSION_OP_UNCHANGED, "");
++      return;
++    }
++    if (EnableRefused(profile, extension, accepting)) {
++      return;
++    }
++    if (ExtensionPrefs::Get(profile)->HasDisableReason(
++            id, extensions::disable_reason::DISABLE_UNSUPPORTED_REQUIREMENT)) {
++      // Chrome's own recheck (management.setEnabled's), asynchronous; every
++      // check above runs again when it answers, right before the grant.
++      requirements_checker_ = std::make_unique<extensions::RequirementsChecker>(
++          base::WrapRefCounted(&extension));
++      requirements_checker_->Start(
++          base::BindOnce(&OperationJob::OnRequirementsChecked,
++                         op_weak_factory_.GetWeakPtr(), accepting));
++      return;
++    }
++    FinishEnable(profile, extension, accepting);
++  }
++
++  // Finishes the job and returns true when this enable isn't allowed now, in
++  // management.setEnabled's order: blocklisted, the policy's may-modify, a
++  // supervised profile's approval flow (NEEDS_PAGE), the policy's
++  // must-remain-disabled. The requirements recheck comes after these, and the
++  // permissions check (FinishEnable) after it, as there.
++  bool EnableRefused(Profile* profile,
++                     const Extension& extension,
++                     bool accepting) {
++    if (ExtensionRegistry::Get(profile)->blocklisted_extensions().Contains(
++            extension.id())) {
++      Finish(DEW_EXTENSION_OP_FAILED, "blocklisted");
++      return true;
++    }
++    const extensions::ManagementPolicy* policy =
++        extensions::ExtensionSystem::Get(profile)->management_policy();
++    std::u16string error;
++    if (!policy->ExtensionMayModifySettings(nullptr, &extension, &error)) {
++      Finish(DEW_EXTENSION_OP_FAILED,
++             error.empty() ? std::string("not changeable (policy)")
++                           : base::UTF16ToUTF8(error));
++      return true;
++    }
++    if (profile->IsChild()) {
++      Finish(DEW_EXTENSION_OP_NEEDS_PAGE, "");
++      return true;
++    }
++    if (policy->MustRemainDisabled(&extension, nullptr)) {
++      Finish(DEW_EXTENSION_OP_FAILED, "not changeable (policy)");
++      return true;
++    }
++    return false;
++  }
++
++  // The last step, management.setEnabled's permissions-increase check: the
++  // version and its permissions, then the grant and the enable.
++  void FinishEnable(Profile* profile,
++                    const Extension& extension,
++                    bool accepting) {
++    if (const char* refusal = EscalationRefusal(profile, extension, accepting)) {
++      Finish(DEW_EXTENSION_OP_FAILED, refusal);
++      return;
++    }
++    GrantAndEnable(profile, extension, accepting);
++  }
++
++  // Why the version and its permissions don't allow this enable, or null.
++  // Accepting is bound to the version whose permissions the person saw (an
++  // update that came in since is never granted unseen); a routine enable
++  // never grants new permissions.
++  const char* EscalationRefusal(Profile* profile,
++                                const Extension& extension,
++                                bool accepting) {
++    const bool escalated = ExtensionPrefs::Get(profile)
++                               ->DidExtensionEscalatePermissions(extension.id());
++    if (accepting) {
++      if (extension.VersionString() != arg_) {
++        return "version changed";
++      }
++      return escalated ? nullptr : "no new permissions to accept";
++    }
++    return escalated ? "it needs the person's approval of new permissions"
++                     : nullptr;
++  }
++
++  void OnRequirementsChecked(bool accepting,
++                             const extensions::PreloadCheck::Errors& errors) {
++    if (finished_) {
++      return;
++    }
++    Profile* profile = this->profile();
++    if (!ProfileUsable(profile)) {
++      Finish(DEW_EXTENSION_OP_PROFILE_GONE, "profile gone");
++      return;
++    }
++    if (!MayProceed()) {
++      Finish(DEW_EXTENSION_OP_CANCELLED, "cancelled before the change");
++      return;
++    }
++    if (!errors.empty()) {
++      Finish(DEW_EXTENSION_OP_FAILED,
++             base::UTF16ToUTF8(requirements_checker_->GetErrorMessage()));
++      return;
++    }
++    // Looked up again: it may have been blocklisted, updated or removed while
++    // Chrome checked, and its version is checked again right before the
++    // grant. Blocklisted first, as on entry (it leaves the disabled set then).
++    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++    if (registry->blocklisted_extensions().Contains(extension_id_)) {
++      Finish(DEW_EXTENSION_OP_FAILED, "blocklisted");
++      return;
++    }
++    const Extension* extension =
++        registry->disabled_extensions().GetByID(extension_id_);
++    if (!extension) {
++      Finish(DEW_EXTENSION_OP_FAILED, "no longer disabled");
++      return;
++    }
++    // Every check again, in the same order: the policy, a supervised profile
++    // or the version may have changed while Chrome checked, and the grant
++    // persists permissions before the registrar's own enable checks run.
++    if (EnableRefused(profile, *extension, accepting)) {
++      return;
++    }
++    FinishEnable(profile, *extension, accepting);
++  }
++
++  void GrantAndEnable(Profile* profile,
++                      const Extension& extension,
++                      bool accepting) {
++    const std::string id = extension.id();
++    extensions::ExtensionRegistrar* registrar =
++        extensions::ExtensionRegistrar::Get(profile);
++    if (accepting) {
++      registrar->GrantPermissionsAndEnableExtension(extension);
++    } else {
++      registrar->EnableExtension(id);
++    }
++    if (ExtensionRegistry::Get(profile)->enabled_extensions().Contains(id)) {
++      Finish(DEW_EXTENSION_OP_DONE, "");
++    } else {
++      Finish(DEW_EXTENSION_OP_FAILED, "still disabled");
++    }
++  }
++
++  // As management.setEnabled(id, false) from chrome://extensions does.
++  void Disable(Profile* profile, const Extension& extension) {
++    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++    const std::string id = extension.id();
++    if (!registry->enabled_extensions().Contains(id) &&
++        !registry->terminated_extensions().Contains(id)) {
++      Finish(DEW_EXTENSION_OP_UNCHANGED, "");
++      return;
++    }
++    const extensions::ManagementPolicy* policy =
++        extensions::ExtensionSystem::Get(profile)->management_policy();
++    std::u16string error;
++    if (!policy->ExtensionMayModifySettings(nullptr, &extension, &error) ||
++        policy->MustRemainEnabled(&extension, &error)) {
++      Finish(DEW_EXTENSION_OP_FAILED,
++             error.empty() ? std::string("not changeable (policy)")
++                           : base::UTF16ToUTF8(error));
++      return;
++    }
++    extensions::ExtensionRegistrar::Get(profile)->DisableExtension(
++        id, {extensions::disable_reason::DISABLE_USER_ACTION});
++    Finish(DEW_EXTENSION_OP_DONE, "");
++  }
++
++  // As management.uninstall once the person said yes: Dew asked them.
++  void Uninstall(Profile* profile, const Extension& extension) {
++    const extensions::ManagementPolicy* policy =
++        extensions::ExtensionSystem::Get(profile)->management_policy();
++    std::u16string error;
++    if (!policy->UserMayModifySettings(&extension, &error) ||
++        policy->MustRemainInstalled(&extension, &error)) {
++      Finish(DEW_EXTENSION_OP_FAILED,
++             error.empty() ? std::string("not removable (policy)")
++                           : base::UTF16ToUTF8(error));
++      return;
++    }
++    // Cancellation and the deadline, checked right before the removal (the
++    // app cancels a workspace removal when its reason went away).
++    if (!MayProceed()) {
++      Finish(DEW_EXTENSION_OP_CANCELLED, "cancelled before the change");
++      return;
++    }
++    const std::string id = extension.id();
++    // A workspace copy is removed because the shared profile no longer has
++    // the extension: checked here, on the UI thread, in the same task as the
++    // removal, so a reinstall there can't lose to it. That profile gone or
++    // shutting down: nothing is removed either.
++    if (!arg_.empty()) {
++      Profile* reference = LoadedProfileAt(arg_.c_str());
++      if (!reference) {
++        Finish(DEW_EXTENSION_OP_CANCELLED, "the shared profile isn't loaded");
++        return;
++      }
++      if (ExtensionRegistry::Get(reference)->GetExtensionById(
++              id, ExtensionRegistry::EVERYTHING)) {
++        Finish(DEW_EXTENSION_OP_CANCELLED, "it's in the shared profile");
++        return;
++      }
++    }
++    if (!extensions::ExtensionRegistrar::Get(profile)->UninstallExtension(
++            id, extensions::UNINSTALL_REASON_USER_INITIATED, &error)) {
++      Finish(DEW_EXTENSION_OP_FAILED,
++             error.empty() ? std::string("uninstall failed")
++                           : base::UTF16ToUTF8(error));
++      return;
++    }
++    Finish(DEW_EXTENSION_OP_DONE, "");
++  }
++
++  // As developerPrivate.updateExtensionConfiguration({incognitoAccess}):
++  // Chrome reloads an enabled extension to apply it (synchronously for a
++  // packed one), so its load is watched from before the change.
++  void SetIncognito(Profile* profile, const Extension& extension, bool on) {
++    const std::string id = extension.id();
++    if (!extensions::util::CanBeIncognitoEnabled(&extension) ||
++        extensions::util::IsIncognitoEnabled(id, profile) == on) {
++      Finish(DEW_EXTENSION_OP_UNCHANGED, "");
++      return;
++    }
++    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
++    const bool was_enabled = registry->enabled_extensions().Contains(id);
++    if (was_enabled) {
++      registry_observation_.Observe(registry);
++    }
++    // May reload, so |extension| isn't used after it.
++    extensions::util::SetIsIncognitoEnabled(id, profile, on);
++    if (!was_enabled || reloaded_) {
++      registry_observation_.Reset();
++      Finish(DEW_EXTENSION_OP_DONE, "");
++      return;
++    }
++    reload_timer_.Start(FROM_HERE, kReloadWait,
++                        base::BindOnce(&OperationJob::ReloadTimedOut,
++                                       base::Unretained(this)));
++  }
++
++  void ReloadTimedOut() {
++    registry_observation_.Reset();
++    Finish(DEW_EXTENSION_OP_NOT_BACK, "");
++  }
++
++  // extensions::ExtensionRegistryObserver:
++  void OnExtensionLoaded(content::BrowserContext* browser_context,
++                         const Extension* extension) override {
++    if (extension->id() != extension_id_ || reloaded_) {
++      return;
++    }
++    reloaded_ = true;
++    if (reload_timer_.IsRunning()) {
++      reload_timer_.Stop();
++      registry_observation_.Reset();
++      Finish(DEW_EXTENSION_OP_DONE, "");
++    }
++  }
++
++  void OnShutdown(ExtensionRegistry* registry) override {
++    registry_observation_.Reset();
++  }
++
++  void Finish(int status, const std::string& error) {
++    if (finished_) {
++      return;
++    }
++    finished_ = true;
++    reload_timer_.Stop();
++    registry_observation_.Reset();
++    op_weak_factory_.InvalidateWeakPtrs();
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](dew_extension_operation_done_v2 done, void* context, int status,
++               std::string error) { done(context, status, error.c_str()); },
++            done_, context_, status, error));
++    End();
++  }
++
++  const std::string extension_id_;
++  const int operation_;
++  // ACCEPT_PERMISSIONS: the version the person accepted. UNINSTALL: the
++  // folder of a profile that must not have the extension (empty: none).
++  const std::string arg_;
++  void* const context_;
++  const dew_extension_operation_done_v2 done_;
++  bool reloaded_ = false;
++  bool finished_ = false;
++  base::OneShotTimer reload_timer_;
++  std::unique_ptr<extensions::RequirementsChecker> requirements_checker_;
++  base::ScopedObservation<ExtensionRegistry,
++                          extensions::ExtensionRegistryObserver>
++      registry_observation_{this};
++  base::WeakPtrFactory<OperationJob> op_weak_factory_{this};
++};
++
++class Watch;
++
++std::map<uint64_t, std::unique_ptr<Watch>>& Watches() {
++  static base::NoDestructor<std::map<uint64_t, std::unique_ptr<Watch>>>
++      watches;
++  return *watches;
++}
++
++// One watch of a profile's extensions. Owned by Watches().
++class Watch : public ProfileObserver,
++              public extensions::ExtensionRegistryObserver,
++              public extensions::ExtensionPrefsObserver,
++              public PermissionsManager::Observer {
++ public:
++  Watch(uint64_t id,
++        Profile* profile,
++        void* context,
++        dew_extension_changed_v2 changed)
++      : id_(id), profile_(profile), context_(context), changed_(changed) {
++    profile_observation_.Observe(profile);
++    extensions::ExtensionSystem::Get(profile)->ready().Post(
++        FROM_HERE, base::BindOnce(&Watch::OnReady, weak_factory_.GetWeakPtr()));
++  }
++  Watch(const Watch&) = delete;
++  Watch& operator=(const Watch&) = delete;
++  ~Watch() override = default;
++
++ private:
++  void OnReady() {
++    // A profile already shutting down gets no observers; its destruction
++    // ends the watch.
++    if (!ProfileUsable(profile_)) {
++      return;
++    }
++    // Observing first, then READY: nothing after it is missed. READY is its
++    // own call, posted before any change can be, so a change is always a
++    // CHANGED call of its own after it, never folded into READY.
++    registry_observation_.Observe(ExtensionRegistry::Get(profile_));
++    prefs_observation_.Observe(ExtensionPrefs::Get(profile_));
++    permissions_observation_.Observe(PermissionsManager::Get(profile_));
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE, base::BindOnce(&Watch::Notify, weak_factory_.GetWeakPtr(),
++                                  int{DEW_EXTENSION_WATCH_READY}));
++  }
++
++  void Changed() {
++    if (pending_ || !profile_) {
++      return;
++    }
++    pending_ = true;
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE, base::BindOnce(&Watch::Notify, weak_factory_.GetWeakPtr(),
++                                  int{DEW_EXTENSION_WATCH_CHANGED}));
++  }
++
++  void Notify(int event) {
++    if (event == DEW_EXTENSION_WATCH_CHANGED) {
++      pending_ = false;
++    }
++    changed_(context_, id_, ++generation_, event);
++  }
++
++  // The last call (ENDED), then the watch goes. Through a weak pointer: an
++  // unwatch before it runs drops it.
++  static void Ended(base::WeakPtr<Watch> watch) {
++    if (!watch) {
++      return;
++    }
++    const uint64_t id = watch->id_;
++    watch->changed_(watch->context_, id, ++watch->generation_,
++                    DEW_EXTENSION_WATCH_ENDED);
++    Watches().erase(id);
++  }
++
++  // ProfileObserver:
++  void OnProfileWillBeDestroyed(Profile* profile) override {
++    registry_observation_.Reset();
++    prefs_observation_.Reset();
++    permissions_observation_.Reset();
++    profile_observation_.Reset();
++    profile_ = nullptr;
++    weak_factory_.InvalidateWeakPtrs();
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE, base::BindOnce(&Watch::Ended, weak_factory_.GetWeakPtr()));
++  }
++
++  // extensions::ExtensionRegistryObserver:
++  void OnExtensionLoaded(content::BrowserContext*, const Extension*) override {
++    Changed();
++  }
++  void OnExtensionUnloaded(content::BrowserContext*,
++                           const Extension*,
++                           extensions::UnloadedExtensionReason) override {
++    Changed();
++  }
++  void OnExtensionInstalled(content::BrowserContext*,
++                            const Extension*,
++                            bool) override {
++    Changed();
++  }
++  void OnExtensionUninstalled(content::BrowserContext*,
++                              const Extension*,
++                              extensions::UninstallReason) override {
++    Changed();
++  }
++  void OnShutdown(ExtensionRegistry*) override {
++    registry_observation_.Reset();
++  }
++
++  // extensions::ExtensionPrefsObserver:
++  void OnExtensionDisableReasonsChanged(
++      const extensions::ExtensionId&,
++      extensions::DisableReasonSet) override {
++    Changed();
++  }
++  void OnExtensionStateChanged(const extensions::ExtensionId&, bool) override {
++    Changed();
++  }
++  void OnExtensionPrefsUpdated(const extensions::ExtensionId&) override {
++    Changed();
++  }
++  void OnExtensionRuntimePermissionsChanged(
++      const extensions::ExtensionId&) override {
++    Changed();
++  }
++  void OnExtensionPrefsWillBeDestroyed(ExtensionPrefs*) override {
++    prefs_observation_.Reset();
++  }
++
++  // PermissionsManager::Observer:
++  void OnExtensionPermissionsUpdated(
++      const Extension&,
++      const extensions::PermissionSet&,
++      PermissionsManager::UpdateReason) override {
++    Changed();
++  }
++  void OnPermissionsManagerShutdown() override {
++    permissions_observation_.Reset();
++  }
++
++  const uint64_t id_;
++  raw_ptr<Profile> profile_;
++  void* const context_;
++  const dew_extension_changed_v2 changed_;
++  uint64_t generation_ = 0;
++  bool pending_ = false;
++  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
++  base::ScopedObservation<ExtensionRegistry,
++                          extensions::ExtensionRegistryObserver>
++      registry_observation_{this};
++  base::ScopedObservation<ExtensionPrefs, extensions::ExtensionPrefsObserver>
++      prefs_observation_{this};
++  base::ScopedObservation<PermissionsManager, PermissionsManager::Observer>
++      permissions_observation_{this};
++  base::WeakPtrFactory<Watch> weak_factory_{this};
++};
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) int
++dew_native_extension_manager_v2(void) {
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) uint64_t
++dew_extension_manager_list_v2(const char* profile_path,
++                              int timeout_ms,
++                              void* context,
++                              dew_extension_list_done_v2 done) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done) {
++    return 0;
++  }
++  Profile* profile = LoadedProfileAt(profile_path);
++  if (!profile) {
++    return 0;
++  }
++  ListJob* job = new ListJob(profile, context, done);
++  job->SetTimeout(timeout_ms);
++  return job->Start();
++}
++
++extern "C" __attribute__((visibility("default"))) uint64_t
++dew_extension_manager_watch_v2(const char* profile_path,
++                               void* context,
++                               dew_extension_changed_v2 changed) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !changed) {
++    return 0;
++  }
++  Profile* profile = LoadedProfileAt(profile_path);
++  if (!profile) {
++    return 0;
++  }
++  static uint64_t next_id = 0;
++  const uint64_t id = ++next_id;
++  Watches()[id] = std::make_unique<Watch>(id, profile, context, changed);
++  return id;
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_manager_unwatch_v2(uint64_t watch) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return;
++  }
++  Watches().erase(watch);
++}
++
++extern "C" __attribute__((visibility("default"))) uint64_t
++dew_extension_manager_operate_v2(const char* profile_path,
++                                 const char* extension_id,
++                                 int operation,
++                                 const char* version,
++                                 int timeout_ms,
++                                 void* context,
++                                 dew_extension_operation_done_v2 done) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done ||
++      !extension_id || !crx_file::id_util::IdIsValid(extension_id) ||
++      operation < DEW_EXTENSION_OP_ENABLE ||
++      operation > DEW_EXTENSION_OP_ACCEPT_PERMISSIONS) {
++    return 0;
++  }
++  Profile* profile = LoadedProfileAt(profile_path);
++  if (!profile) {
++    return 0;
++  }
++  OperationJob* job =
++      new OperationJob(profile, extension_id, operation,
++                       version ? std::string(version) : std::string(), context,
++                       done);
++  job->SetTimeout(timeout_ms);
++  return job->Start();
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_manager_cancel_v2(uint64_t job) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return;
++  }
++  auto it = Jobs().find(job);
++  if (it != Jobs().end()) {
++    it->second->Cancel();
++  }
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_manager.h b/cef/libcef/browser/chrome/extensions/dew_extension_manager.h
+new file mode 100644
+index 0000000..169581c
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_manager.h
+@@ -0,0 +1,144 @@
++// Copyright 2026 Dew. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: a profile's extensions listed, watched and managed by the app with no
++// page (patch 0086). Without it, Dew keeps a hidden chrome://extensions page
++// (a Chrome window, a WebUI renderer and a DevTools session) per profile that
++// has extensions, only to call developerPrivate and management on it. These
++// exports read the same browser-side state those APIs read (the extension
++// registry, its prefs and the permissions manager) and run the same checks
++// before they change anything (the management policy, escalated permissions,
++// incognito eligibility). The app looks them up with dlsym (UI thread only);
++// without `dew_native_extension_manager_v2` it keeps the hidden page.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_MANAGER_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_MANAGER_H_
++
++#include <stdint.h>
++
++extern "C" {
++
++// The capability marker: 1 while every export below is there. Every name is
++// _v2: an earlier draft's _v1 calls had another signature (no timeout, no job
++// id), so an app looking up v2 never calls one of them.
++__attribute__((visibility("default"))) int dew_native_extension_manager_v2(
++    void);
++
++// |json|: the profile's extensions as a JSON array, the fields
++// chrome://extensions shows (see the .cc), copied; null when the profile went
++// (or Chrome began shutting down) before its extension system was ready, or
++// the job was cancelled first. Called on the UI thread, exactly once, never
++// from inside the call that started it.
++typedef void (*dew_extension_list_done_v2)(void* context, const char* json);
++
++// Lists the extensions of the loaded regular profile at |profile_path| once
++// its extension system is ready. Returns the job's id (for
++// dew_extension_manager_cancel_v2), or 0, and |done| never called, when it
++// can't start: no such loaded regular profile, Chrome shutting down, not on
++// the UI thread.
++// |timeout_ms| (0: none): past it, measured on a monotonic clock from this
++// call, the job gives up instead of listing (as cancelled).
++__attribute__((visibility("default"))) uint64_t dew_extension_manager_list_v2(
++    const char* profile_path,
++    int timeout_ms,
++    void* context,
++    dew_extension_list_done_v2 done);
++
++// A watch's events.
++enum {
++  DEW_EXTENSION_WATCH_ENDED = 0,    // its profile went: no call follows
++  DEW_EXTENSION_WATCH_READY = 1,    // the extension system is ready (first)
++  DEW_EXTENSION_WATCH_CHANGED = 2,  // something the list shows changed
++};
++
++// |event|: one of the above. CHANGED: an install, update, load, unload,
++// uninstall, a disable reason, granted permissions, incognito access, after
++// READY; changes are coalesced, one call per task turn at most, and never
++// folded into READY. |generation| counts every call from 1.
++typedef void (*dew_extension_changed_v2)(void* context,
++                                         uint64_t watch,
++                                         uint64_t generation,
++                                         int event);
++
++// Watches the loaded regular profile at |profile_path|. Returns the watch's
++// id, or 0 when it can't start (as for the list).
++__attribute__((visibility("default"))) uint64_t dew_extension_manager_watch_v2(
++    const char* profile_path,
++    void* context,
++    dew_extension_changed_v2 changed);
++
++// Ends a watch. |changed| is never called for it after this returns. An id
++// that isn't watching is ignored.
++__attribute__((visibility("default"))) void dew_extension_manager_unwatch_v2(
++    uint64_t watch);
++
++// Operations.
++enum {
++  DEW_EXTENSION_OP_ENABLE = 1,
++  DEW_EXTENSION_OP_DISABLE = 2,
++  DEW_EXTENSION_OP_UNINSTALL = 3,  // the app already asked the person
++  DEW_EXTENSION_OP_INCOGNITO_ON = 4,
++  DEW_EXTENSION_OP_INCOGNITO_OFF = 5,
++  // The person accepted the new permissions of |version| in the app: granted
++  // and enabled, as Chrome's re-enable dialog does. Refused for any other
++  // version, or when nothing escalated.
++  DEW_EXTENSION_OP_ACCEPT_PERMISSIONS = 6,
++};
++
++// How an operation ended.
++enum {
++  DEW_EXTENSION_OP_DONE = 1,
++  DEW_EXTENSION_OP_UNCHANGED = 2,  // nothing to do, or not changeable
++  DEW_EXTENSION_OP_FAILED = 3,     // |error| says why
++  DEW_EXTENSION_OP_PROFILE_GONE = 4,
++  // Incognito access changed, but Chrome's reload of the extension hadn't
++  // brought it back within 5 s.
++  DEW_EXTENSION_OP_NOT_BACK = 5,
++  // dew_extension_manager_cancel_v2 came before the job ran: nothing changed.
++  DEW_EXTENSION_OP_CANCELLED = 6,
++  // An enable that needs what only chrome://extensions runs: a supervised
++  // profile's approval flow. Nothing changed.
++  DEW_EXTENSION_OP_NEEDS_PAGE = 7,
++};
++
++typedef void (*dew_extension_operation_done_v2)(void* context,
++                                                int status,
++                                                const char* error);
++
++// Runs |operation| on |extension_id| in the loaded regular profile at
++// |profile_path|, once its extension system is ready. |version|: the version
++// the person accepted (ACCEPT_PERMISSIONS), checked again right before the
++// grant; for UNINSTALL, the folder of another loaded profile that must not
++// have the extension (a workspace copy removed because the shared profile no
++// longer has it): checked in the same UI-thread task as the removal, which is
++// cancelled when that profile has it or isn't loaded; empty or null: none.
++// Ignored by the other operations. |timeout_ms| (0: none): past it, measured on a
++// monotonic clock from this call, the job changes nothing and answers
++// DEW_EXTENSION_OP_CANCELLED; it is checked before any change, also after
++// Chrome's asynchronous requirements recheck. False, and
++// |done| never called, when it can't start (0 returned): an unknown
++// operation, an id that isn't one, no such loaded regular profile, Chrome
++// shutting down, not on the UI thread. Otherwise returns the job's id and
++// |done| is called exactly once, on the UI thread, never from inside this
++// call.
++__attribute__((visibility("default"))) uint64_t dew_extension_manager_operate_v2(
++    const char* profile_path,
++    const char* extension_id,
++    int operation,
++    const char* version,
++    int timeout_ms,
++    void* context,
++    dew_extension_operation_done_v2 done);
++
++// Cancels a list or operation job before it changes anything: one that
++// hasn't run yet (its profile's extension system not ready) or is waiting on
++// Chrome's requirements recheck ends at once; |done| comes
++// (posted) with null / DEW_EXTENSION_OP_CANCELLED. A job that already changed
++// the profile, or an unknown id, is left as it is: its own |done| comes.
++__attribute__((visibility("default"))) void dew_extension_manager_cancel_v2(
++    uint64_t job);
++
++}  // extern "C"
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_MANAGER_H_

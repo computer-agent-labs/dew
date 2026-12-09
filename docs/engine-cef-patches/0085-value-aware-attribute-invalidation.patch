@@ -1,0 +1,1672 @@
+diff --git a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.cc b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.cc
+--- a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.cc
++++ b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.cc
+@@ -4,6 +4,11 @@
+ 
+ #include "third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h"
+ 
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <utility>
++
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/values_equivalent.h"
+ #include "third_party/blink/renderer/core/dom/element.h"
+@@ -32,8 +37,73 @@ bool InvalidationSetMapsEqual(const MapType& a, const MapType& b) {
+   return true;
+ }
+ 
++bool DewExactValueMapsEqual(
++    const HashMap<AtomicString, HashMap<AtomicString,
++                                        scoped_refptr<InvalidationSet>>>& a,
++    const HashMap<AtomicString, HashMap<AtomicString,
++                                        scoped_refptr<InvalidationSet>>>& b) {
++  if (a.size() != b.size()) {
++    return false;
++  }
++  for (const auto& entry : a) {
++    auto it = b.find(entry.key);
++    if (it == b.end() ||
++        !InvalidationSetMapsEqual<AtomicString>(entry.value, it->value)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++// Dew (0085): value-aware attribute invalidation. Chromium keys attribute
++// invalidation by name only, so a change of `a` from "b" to "c" fires the sets
++// of every `[a]` and `[a="v"]` selector in the document. Here `[a="v"]` sets
++// are kept apart by value and fire only when the old or new value is "v", and
++// `[a]` sets only when `a` comes or goes (WebKit does the same). -1: the
++// environment decides (DEW_ENGINE_NO_VALUE_ATTR_INVAL turns it off); 0 or 1: a
++// test forced it.
++std::atomic<int> g_dew_value_attr_inval_forced{-1};
++// Attribute changes collected by value, and with every set of the name.
++std::atomic<uint64_t> g_dew_value_attr_inval_narrow{0};
++std::atomic<uint64_t> g_dew_value_attr_inval_full{0};
++
+ }  // anonymous namespace
+ 
++// Dew (0085): 1 while value-aware attribute invalidation is on (the engine
++// carries 0085 and DEW_ENGINE_NO_VALUE_ATTR_INVAL is unset). With
++// |narrow_out|, how many attribute changes in this renderer were collected by
++// value, and with |full_out| how many took every set of the attribute's name
++// in rule data that keeps sets by value (`class`, `id`, `style`, SVG and other
++// non-HTML elements, callers that don't know the values). Rule data built with
++// the switch off keeps none, so neither count moves then.
++extern "C" __attribute__((visibility("default"))) int dew_value_attr_inval_v1(
++    uint64_t* narrow_out,
++    uint64_t* full_out) {
++  if (narrow_out) {
++    *narrow_out = g_dew_value_attr_inval_narrow.load(std::memory_order_relaxed);
++  }
++  if (full_out) {
++    *full_out = g_dew_value_attr_inval_full.load(std::memory_order_relaxed);
++  }
++  return RuleInvalidationData::DewValueAttrInvalEnabled() ? 1 : 0;
++}
++
++// static
++bool RuleInvalidationData::DewValueAttrInvalEnabled() {
++  int forced = g_dew_value_attr_inval_forced.load(std::memory_order_relaxed);
++  if (forced >= 0) {
++    return forced != 0;
++  }
++  static const bool enabled = !std::getenv("DEW_ENGINE_NO_VALUE_ATTR_INVAL");
++  return enabled;
++}
++
++// static
++void RuleInvalidationData::SetDewValueAttrInvalForTesting(int enabled) {
++  g_dew_value_attr_inval_forced.store(enabled < 0 ? -1 : (enabled ? 1 : 0),
++                                      std::memory_order_relaxed);
++}
++
+ bool RuleInvalidationData::operator==(const RuleInvalidationData& other) const {
+   return InvalidationSetMapsEqual<AtomicString>(
+              class_invalidation_sets, other.class_invalidation_sets) &&
+@@ -43,6 +113,14 @@ bool RuleInvalidationData::operator==(const RuleInvalidationData& other) const {
+                                                 other.id_invalidation_sets) &&
+          InvalidationSetMapsEqual<AtomicString>(
+              attribute_invalidation_sets, other.attribute_invalidation_sets) &&
++         InvalidationSetMapsEqual<AtomicString>(
++             dew_attribute_value_invalidation_sets,
++             other.dew_attribute_value_invalidation_sets) &&
++         DewExactValueMapsEqual(
++             dew_attribute_exact_value_invalidation_sets,
++             other.dew_attribute_exact_value_invalidation_sets) &&
++         dew_attribute_sets_are_presence_only ==
++             other.dew_attribute_sets_are_presence_only &&
+          InvalidationSetMapsEqual<CSSSelector::PseudoType>(
+              pseudo_invalidation_sets, other.pseudo_invalidation_sets) &&
+          base::ValuesEquivalent(universal_sibling_invalidation_set,
+@@ -69,6 +147,9 @@ void RuleInvalidationData::Clear() {
+   class_invalidation_sets.clear();
+   names_with_self_invalidation.reset();
+   attribute_invalidation_sets.clear();
++  dew_attribute_value_invalidation_sets.clear();
++  dew_attribute_exact_value_invalidation_sets.clear();
++  dew_attribute_sets_are_presence_only = true;
+   id_invalidation_sets.clear();
+   pseudo_invalidation_sets.clear();
+   universal_sibling_invalidation_set = nullptr;
+@@ -206,15 +287,216 @@ void RuleInvalidationData::CollectInvalidationSetsForAttribute(
+     InvalidationLists& invalidation_lists,
+     Element& element,
+     const QualifiedName& attribute_name) const {
++  const AtomicString& local_name = attribute_name.LocalName();
++  const wtf_size_t first_descendant = invalidation_lists.descendants.size();
++  RuleInvalidationData::InvalidationSetMap::const_iterator it =
++      attribute_invalidation_sets.find(local_name);
++  if (it != attribute_invalidation_sets.end()) {
++    DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                    attribute_name, it->value.get());
++  }
++
++  // Dew (0085): the sets kept by value too. Data built with the switch off has
++  // none, so it costs no more than Chromium from here.
++  if (dew_attribute_value_invalidation_sets.empty() &&
++      dew_attribute_exact_value_invalidation_sets.empty()) {
++    return;
++  }
++  g_dew_value_attr_inval_full.fetch_add(1, std::memory_order_relaxed);
++  it = dew_attribute_value_invalidation_sets.find(local_name);
++  if (it != dew_attribute_value_invalidation_sets.end()) {
++    DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                    attribute_name, it->value.get());
++  }
++  auto exact_it = dew_attribute_exact_value_invalidation_sets.find(local_name);
++  if (exact_it != dew_attribute_exact_value_invalidation_sets.end()) {
++    for (const auto& entry : exact_it->value) {
++      DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                      attribute_name, entry.value.get());
++    }
++  }
++  DewOrderDescendantSets(invalidation_lists.descendants, first_descendant);
++}
++
++void RuleInvalidationData::CollectInvalidationSetsForAttributeChange(
++    InvalidationLists& invalidation_lists,
++    Element& element,
++    const QualifiedName& attribute_name,
++    const AtomicString& old_value,
++    const AtomicString& new_value) const {
++  if (!DewValueAttrInvalEnabled()) {
++    CollectInvalidationSetsForAttribute(invalidation_lists, element,
++                                        attribute_name);
++    return;
++  }
++  g_dew_value_attr_inval_narrow.fetch_add(1, std::memory_order_relaxed);
++  const AtomicString& local_name = attribute_name.LocalName();
++  const wtf_size_t first_descendant = invalidation_lists.descendants.size();
++
++  // `[a]` flips only when the attribute comes or goes. Data built with the
++  // switch off keeps every `[a...]` set there, which fire on any change.
++  if (old_value.IsNull() != new_value.IsNull() ||
++      !dew_attribute_sets_are_presence_only) {
++    RuleInvalidationData::InvalidationSetMap::const_iterator it =
++        attribute_invalidation_sets.find(local_name);
++    if (it != attribute_invalidation_sets.end()) {
++      DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                      attribute_name, it->value.get());
++    }
++  }
++
++  // `[a~="v"]`, `[a|="v"]`, `[a^="v"]`, `[a$="v"]`, `[a*="v"]`: any change.
++  RuleInvalidationData::InvalidationSetMap::const_iterator it =
++      dew_attribute_value_invalidation_sets.find(local_name);
++  if (it != dew_attribute_value_invalidation_sets.end()) {
++    DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                    attribute_name, it->value.get());
++  }
++
++  // `[a="v"]` flips only when the old or the new value is "v". Both sides are
++  // in ASCII lower case, which every match (case-sensitive or not) agrees with.
++  auto exact_it = dew_attribute_exact_value_invalidation_sets.find(local_name);
++  if (exact_it == dew_attribute_exact_value_invalidation_sets.end()) {
++    DewOrderDescendantSets(invalidation_lists.descendants, first_descendant);
++    return;
++  }
++  const InvalidationSetMap& by_value = exact_it->value;
++  AtomicString old_key =
++      old_value.IsNull() ? g_null_atom : old_value.ToAsciiLower();
++  AtomicString new_key =
++      new_value.IsNull() ? g_null_atom : new_value.ToAsciiLower();
++  if (!old_key.IsNull()) {
++    it = by_value.find(old_key);
++    if (it != by_value.end()) {
++      DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                      attribute_name, it->value.get());
++    }
++  }
++  if (!new_key.IsNull() && new_key != old_key) {
++    it = by_value.find(new_key);
++    if (it != by_value.end()) {
++      DewAddAttributeInvalidationSets(invalidation_lists, element,
++                                      attribute_name, it->value.get());
++    }
++  }
++  DewOrderDescendantSets(invalidation_lists.descendants, first_descendant);
++}
++
++void RuleInvalidationData::CollectSiblingInvalidationSetForAttribute(
++    InvalidationLists& invalidation_lists,
++    Element& element,
++    const QualifiedName& attribute_name,
++    unsigned min_direct_adjacent) const {
++  const AtomicString& local_name = attribute_name.LocalName();
+   RuleInvalidationData::InvalidationSetMap::const_iterator it =
+-      attribute_invalidation_sets.find(attribute_name.LocalName());
+-  if (it == attribute_invalidation_sets.end()) {
++      attribute_invalidation_sets.find(local_name);
++  if (it != attribute_invalidation_sets.end()) {
++    DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                          attribute_name, it->value.get(),
++                                          min_direct_adjacent);
++  }
++
++  // Dew (0085): the sets kept by value too (none in data built with the
++  // switch off).
++  if (dew_attribute_value_invalidation_sets.empty() &&
++      dew_attribute_exact_value_invalidation_sets.empty()) {
+     return;
+   }
++  it = dew_attribute_value_invalidation_sets.find(local_name);
++  if (it != dew_attribute_value_invalidation_sets.end()) {
++    DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                          attribute_name, it->value.get(),
++                                          min_direct_adjacent);
++  }
++  auto exact_it = dew_attribute_exact_value_invalidation_sets.find(local_name);
++  if (exact_it != dew_attribute_exact_value_invalidation_sets.end()) {
++    for (const auto& entry : exact_it->value) {
++      DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                            attribute_name, entry.value.get(),
++                                            min_direct_adjacent);
++    }
++  }
++}
+ 
++void RuleInvalidationData::CollectSiblingInvalidationSetForAttributeValue(
++    InvalidationLists& invalidation_lists,
++    Element& element,
++    const QualifiedName& attribute_name,
++    const AtomicString& value,
++    unsigned min_direct_adjacent) const {
++  if (!DewValueAttrInvalEnabled() || value.IsNull()) {
++    CollectSiblingInvalidationSetForAttribute(invalidation_lists, element,
++                                              attribute_name,
++                                              min_direct_adjacent);
++    return;
++  }
++  const AtomicString& local_name = attribute_name.LocalName();
++  RuleInvalidationData::InvalidationSetMap::const_iterator it =
++      attribute_invalidation_sets.find(local_name);
++  if (it != attribute_invalidation_sets.end()) {
++    DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                          attribute_name, it->value.get(),
++                                          min_direct_adjacent);
++  }
++  it = dew_attribute_value_invalidation_sets.find(local_name);
++  if (it != dew_attribute_value_invalidation_sets.end()) {
++    DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                          attribute_name, it->value.get(),
++                                          min_direct_adjacent);
++  }
++  auto exact_it = dew_attribute_exact_value_invalidation_sets.find(local_name);
++  if (exact_it != dew_attribute_exact_value_invalidation_sets.end()) {
++    it = exact_it->value.find(value.ToAsciiLower());
++    if (it != exact_it->value.end()) {
++      DewAddAttributeSiblingInvalidationSet(invalidation_lists, element,
++                                            attribute_name, it->value.get(),
++                                            min_direct_adjacent);
++    }
++  }
++}
++
++// static
++void RuleInvalidationData::DewOrderDescendantSets(
++    InvalidationSetVector& descendants,
++    wtf_size_t begin) {
++  if (descendants.size() - begin < 2) {
++    return;
++  }
++  // A one-pass three-way partition: [begin, low) don't restyle the whole
++  // subtree, [low, mid) do and invalidate :nth-child(), [high, end) do and
++  // don't. Order within each part doesn't matter to the scheduler, which reads
++  // only the first whole-subtree set's flag.
++  wtf_size_t low = begin;
++  wtf_size_t mid = begin;
++  wtf_size_t high = descendants.size();
++  while (mid < high) {
++    const InvalidationSet& set = *descendants[mid];
++    if (!set.WholeSubtreeInvalid()) {
++      if (low != mid) {
++        std::swap(descendants[low], descendants[mid]);
++      }
++      ++low;
++      ++mid;
++    } else if (set.InvalidatesNth()) {
++      ++mid;
++    } else {
++      --high;
++      if (mid != high) {
++        std::swap(descendants[mid], descendants[high]);
++      }
++    }
++  }
++}
++
++// static
++void RuleInvalidationData::DewAddAttributeInvalidationSets(
++    InvalidationLists& invalidation_lists,
++    Element& element,
++    const QualifiedName& attribute_name,
++    InvalidationSet* invalidation_set) {
+   DescendantInvalidationSet* descendants;
+   SiblingInvalidationSet* siblings;
+-  ExtractInvalidationSets(it->value.get(), descendants, siblings);
++  ExtractInvalidationSets(invalidation_set, descendants, siblings);
+ 
+   if (descendants) {
+     TRACE_SCHEDULE_STYLE_INVALIDATION(element, *descendants, AttributeChange,
+@@ -229,18 +511,14 @@ void RuleInvalidationData::CollectInvalidationSetsForAttribute(
+   }
+ }
+ 
+-void RuleInvalidationData::CollectSiblingInvalidationSetForAttribute(
++// static
++void RuleInvalidationData::DewAddAttributeSiblingInvalidationSet(
+     InvalidationLists& invalidation_lists,
+     Element& element,
+     const QualifiedName& attribute_name,
+-    unsigned min_direct_adjacent) const {
+-  RuleInvalidationData::InvalidationSetMap::const_iterator it =
+-      attribute_invalidation_sets.find(attribute_name.LocalName());
+-  if (it == attribute_invalidation_sets.end()) {
+-    return;
+-  }
+-
+-  auto* sibling_set = DynamicTo<SiblingInvalidationSet>(it->value.get());
++    InvalidationSet* invalidation_set,
++    unsigned min_direct_adjacent) {
++  auto* sibling_set = DynamicTo<SiblingInvalidationSet>(invalidation_set);
+   if (!sibling_set) {
+     return;
+   }
+@@ -446,6 +724,25 @@ String RuleInvalidationData::ToString() const {
+   for (auto& i : attribute_invalidation_sets) {
+     add_invalidation_sets(i.key, i.value.get(), kAttribute, "[", "]");
+   }
++  // Dew (0085): `[a=*]` for the sets of `~=`, `|=`, `^=`, `$=` and `*=`, and
++  // `[a=v]` for the sets of `[a="v"]` (v in ASCII lower case).
++  auto dew_name = [](const AtomicString& name, const AtomicString& value) {
++    StringBuilder name_builder;
++    name_builder.Append(name);
++    name_builder.Append("=");
++    name_builder.Append(value);
++    return name_builder.ReleaseString();
++  };
++  for (auto& i : dew_attribute_value_invalidation_sets) {
++    add_invalidation_sets(dew_name(i.key, AtomicString("*")), i.value.get(),
++                          kAttribute);
++  }
++  for (auto& by_name : dew_attribute_exact_value_invalidation_sets) {
++    for (auto& i : by_name.value) {
++      add_invalidation_sets(dew_name(by_name.key, i.key), i.value.get(),
++                            kAttribute);
++    }
++  }
+   for (auto& i : pseudo_invalidation_sets) {
+     String name = CSSSelector::FormatPseudoTypeForDebugging(
+         static_cast<CSSSelector::PseudoType>(i.key));
+diff --git a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h
+--- a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h
++++ b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h
+@@ -115,10 +115,26 @@ class CORE_EXPORT RuleInvalidationData {
+   void CollectInvalidationSetsForId(InvalidationLists&,
+                                     Element&,
+                                     const AtomicString& id) const;
++  // Every set for `attribute_name`, whatever its values were: for callers that
++  // don't know the old and new values.
+   void CollectInvalidationSetsForAttribute(
+       InvalidationLists&,
+       Element&,
+       const QualifiedName& attribute_name) const;
++  // Dew (0085): only the sets an attribute change from `old_value` to
++  // `new_value` can flip (a null value means the attribute is absent): `[a]`
++  // sets only when the attribute came or went, the `[a="v"]` sets only for the
++  // old and new values, and every other `[a...]` set (`~=`, `|=`, `^=`, `$=`,
++  // `*=`) always. Values are compared without ASCII case, so a
++  // case-insensitive match (`i`, or HTML's legacy attributes like `type`) is
++  // never missed. With the switch off (DewValueAttrInvalEnabled()), the same
++  // as the call above.
++  void CollectInvalidationSetsForAttributeChange(
++      InvalidationLists&,
++      Element&,
++      const QualifiedName& attribute_name,
++      const AtomicString& old_value,
++      const AtomicString& new_value) const;
+   void CollectInvalidationSetsForPseudoClass(InvalidationLists&,
+                                              Element&,
+                                              CSSSelector::PseudoType) const;
+@@ -137,6 +153,26 @@ class CORE_EXPORT RuleInvalidationData {
+       Element&,
+       const QualifiedName& attribute_name,
+       unsigned min_direct_adjacent) const;
++  // Dew (0085): for an element with `attribute_name` set to `value` (not
++  // null) coming or going: the `[a]` sets, the other `[a...]` sets, and the
++  // `[a="v"]` sets for `value` only.
++  void CollectSiblingInvalidationSetForAttributeValue(
++      InvalidationLists&,
++      Element&,
++      const QualifiedName& attribute_name,
++      const AtomicString& value,
++      unsigned min_direct_adjacent) const;
++
++  // Dew (0085): whether attribute invalidation tells values apart. On unless
++  // DEW_ENGINE_NO_VALUE_ATTR_INVAL is set. Off, new data keeps every `[a...]`
++  // set in one set per name (as Chromium does, so the A/B's off side runs
++  // Chromium's own code and data) and every set of the name fires on every
++  // change. Data built under either setting is collected correctly under
++  // either (see dew_attribute_sets_are_presence_only), so a test may switch it
++  // while cached rule sets (the UA sheet's) were built under the other.
++  static bool DewValueAttrInvalEnabled();
++  // Forces the switch for a test (-1 back to the environment's setting).
++  static void SetDewValueAttrInvalForTesting(int enabled);
+ 
+   void CollectUniversalSiblingInvalidationSet(
+       InvalidationLists&,
+@@ -223,6 +259,31 @@ class CORE_EXPORT RuleInvalidationData {
+   static void ExtractInvalidationSets(InvalidationSet* invalidation_set,
+                                       DescendantInvalidationSet*& descendants,
+                                       SiblingInvalidationSet*& siblings);
++  // Dew (0085): orders the descendant sets from `begin` on (in one pass) so
++  // that a set that restyles the whole subtree comes after every other one,
++  // and those that also invalidate :nth-child() come first among them.
++  // PendingInvalidations::ScheduleInvalidationSetsForNode() stops at the first
++  // whole-subtree set and so never reads a later set's InvalidatesNth(); with
++  // one set per attribute name (Chromium) those were merged into one set,
++  // which keeps InvalidatesNth() through a whole-subtree merge. Any other flag
++  // a later set could carry (slotted, parts, tree boundary) is what a
++  // whole-subtree merge drops too.
++  static void DewOrderDescendantSets(InvalidationSetVector& descendants,
++                                     wtf_size_t begin);
++  // Dew (0085): adds `invalidation_set`'s descendant and sibling sets.
++  static void DewAddAttributeInvalidationSets(
++      InvalidationLists&,
++      Element&,
++      const QualifiedName& attribute_name,
++      InvalidationSet* invalidation_set);
++  // Dew (0085): adds `invalidation_set` if it has sibling invalidation that
++  // reaches `min_direct_adjacent`.
++  static void DewAddAttributeSiblingInvalidationSet(
++      InvalidationLists&,
++      Element&,
++      const QualifiedName& attribute_name,
++      InvalidationSet* invalidation_set,
++      unsigned min_direct_adjacent);
+ 
+   // Each map entry is either a DescendantInvalidationSet or
+   // SiblingInvalidationSet.
+@@ -274,7 +335,24 @@ class CORE_EXPORT RuleInvalidationData {
+   // in total.
+   unsigned num_candidates_for_names_bloom_filter = 0;
+ 
++  // `[a]` selectors (and, with DewValueAttrInvalEnabled() off, every `[a...]`
++  // selector), by attribute name.
+   InvalidationSetMap attribute_invalidation_sets;
++  // Dew (0085), only while DewValueAttrInvalEnabled(): `[a~="v"]`, `[a|="v"]`,
++  // `[a^="v"]`, `[a$="v"]` and `[a*="v"]` selectors, by attribute name. They
++  // fire on every change of the attribute, as before.
++  InvalidationSetMap dew_attribute_value_invalidation_sets;
++  // Dew (0085), only while DewValueAttrInvalEnabled(): `[a="v"]` selectors, by
++  // attribute name and then by the value in ASCII lower case. They fire only
++  // when the old or new value is "v" (in any ASCII case).
++  using DewAttributeExactValueMap = HashMap<AtomicString, InvalidationSetMap>;
++  DewAttributeExactValueMap dew_attribute_exact_value_invalidation_sets;
++  // Dew (0085): whether attribute_invalidation_sets holds `[a]` sets only
++  // (data built with DewValueAttrInvalEnabled() on). False once data built
++  // with it off (which keeps every `[a...]` set there) is built or merged in:
++  // those sets then fire on every change of `a`, not only when `a` comes or
++  // goes.
++  bool dew_attribute_sets_are_presence_only = true;
+   InvalidationSetMap
+       id_invalidation_sets;  // See comment on class_invalidation_sets_.
+   PseudoTypeInvalidationSetMap pseudo_invalidation_sets;
+diff --git a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_builder.cc b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_builder.cc
+--- a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_builder.cc
++++ b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_builder.cc
+@@ -27,6 +27,24 @@ void RuleInvalidationDataBuilder::Merge(const RuleInvalidationData& other) {
+     MergeInvalidationSet(rule_invalidation_data_.attribute_invalidation_sets,
+                          entry.key, entry.value);
+   }
++  // Dew (0085): the attribute sets kept by value.
++  rule_invalidation_data_.dew_attribute_sets_are_presence_only &=
++      other.dew_attribute_sets_are_presence_only;
++  for (const auto& entry : other.dew_attribute_value_invalidation_sets) {
++    MergeInvalidationSet(
++        rule_invalidation_data_.dew_attribute_value_invalidation_sets,
++        entry.key, entry.value);
++  }
++  for (const auto& by_name :
++       other.dew_attribute_exact_value_invalidation_sets) {
++    RuleInvalidationData::InvalidationSetMap& by_value =
++        rule_invalidation_data_.dew_attribute_exact_value_invalidation_sets
++            .insert(by_name.key, RuleInvalidationData::InvalidationSetMap())
++            .stored_value->value;
++    for (const auto& entry : by_name.value) {
++      MergeInvalidationSet(by_value, entry.key, entry.value);
++    }
++  }
+   for (const auto& entry : other.id_invalidation_sets) {
+     MergeInvalidationSet(rule_invalidation_data_.id_invalidation_sets,
+                          entry.key, entry.value);
+diff --git a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.cc b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.cc
+--- a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.cc
++++ b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.cc
+@@ -363,6 +363,21 @@ RuleInvalidationDataVisitor<VisitorType>::CollectFeaturesFromSelector(
+   }
+ 
+   UpdateInvalidationSets(selector, style_scope);
++  if constexpr (!is_builder()) {
++    // Dew (0085): data merged from rules built with the switch on and off can
++    // keep a `[a="v"]` selector's set in a value map or in the name map, so
++    // the tracer visits both (InvalidationSetToSelectorMap drops repeats).
++    // Data built with it off only (no value-keyed sets) needs one pass.
++    if (!rule_invalidation_data_.dew_attribute_sets_are_presence_only &&
++        (!rule_invalidation_data_.dew_attribute_value_invalidation_sets
++              .empty() ||
++         !rule_invalidation_data_.dew_attribute_exact_value_invalidation_sets
++              .empty())) {
++      dew_trace_name_map_ = true;
++      UpdateInvalidationSets(selector, style_scope);
++      dew_trace_name_map_ = false;
++    }
++  }
+   return SelectorPreMatch::kMayMatch;
+ }
+ 
+@@ -1634,8 +1649,8 @@ RuleInvalidationDataVisitor<VisitorType>::InvalidationSetForSimpleSelector(
+                                       in_nth_child);
+   }
+   if (selector.IsAttributeSelector()) {
+-    return EnsureAttributeInvalidationSet(selector.Attribute().LocalName(),
+-                                          type, position, in_nth_child);
++    return DewEnsureAttributeSelectorInvalidationSet(selector, type, position,
++                                                     in_nth_child);
+   }
+   if (selector.Match() == CSSSelector::kId) {
+     if (type == InvalidationType::kInvalidateDescendants &&
+@@ -1700,6 +1715,80 @@ RuleInvalidationDataVisitor<VisitorType>::EnsureAttributeInvalidationSet(
+       position, in_nth_child);
+ }
+ 
++template <RuleInvalidationDataVisitorType VisitorType>
++RuleInvalidationDataVisitor<VisitorType>::InvalidationSetType*
++RuleInvalidationDataVisitor<VisitorType>::
++    DewEnsureAttributeSelectorInvalidationSet(const CSSSelector& selector,
++                                              InvalidationType type,
++                                              PositionType position,
++                                              bool in_nth_child) {
++  const AtomicString& attribute_name = selector.Attribute().LocalName();
++  if (selector.Match() == CSSSelector::kAttributeSet) {
++    return EnsureAttributeInvalidationSet(attribute_name, type, position,
++                                          in_nth_child);
++  }
++  CHECK(!attribute_name.empty());
++  const AtomicString& value = selector.Value();
++  // `~=`, `|=`, `^=`, `$=`, `*=` (and an exact match with no value, which the
++  // parser doesn't make) fire on any change of the attribute. `[a="v"]` sets
++  // are kept by the value in ASCII lower case, which every match agrees with: a
++  // case-sensitive one, `i`, `s`, and HTML's legacy case-insensitive
++  // attributes (all compare without ASCII case, never more loosely).
++  const bool exact =
++      selector.Match() == CSSSelector::kAttributeExact && !value.IsNull();
++  if constexpr (is_builder()) {
++    if (!RuleInvalidationData::DewValueAttrInvalEnabled()) {
++      // Switch off: one set per name, as in Chromium. Value-aware collection
++      // then fires these sets on every change (see
++      // RuleInvalidationData::dew_attribute_sets_are_presence_only).
++      rule_invalidation_data_.dew_attribute_sets_are_presence_only = false;
++      return EnsureAttributeInvalidationSet(attribute_name, type, position,
++                                            in_nth_child);
++    }
++    if (!exact) {
++      return EnsureInvalidationSet(
++          rule_invalidation_data_.dew_attribute_value_invalidation_sets,
++          attribute_name, type, position, in_nth_child);
++    }
++    RuleInvalidationData::InvalidationSetMap& by_value =
++        rule_invalidation_data_.dew_attribute_exact_value_invalidation_sets
++            .insert(attribute_name, RuleInvalidationData::InvalidationSetMap())
++            .stored_value->value;
++    return EnsureInvalidationSet(by_value, value.ToAsciiLower(), type,
++                                 position, in_nth_child);
++  } else {
++    // The tracer follows the data, not the live switch: data built with the
++    // switch on keeps the set in a value map, data built with it off in the
++    // name map, and merged data (cached UA rules in a test that switched it)
++    // can hold both, which its second pass visits.
++    if (dew_trace_name_map_) {
++      return EnsureAttributeInvalidationSet(attribute_name, type, position,
++                                            in_nth_child);
++    }
++    InvalidationSetType* invalidation_set = nullptr;
++    if (!exact) {
++      invalidation_set = EnsureInvalidationSet(
++          rule_invalidation_data_.dew_attribute_value_invalidation_sets,
++          attribute_name, type, position, in_nth_child);
++    } else {
++      const RuleInvalidationData::DewAttributeExactValueMap& by_name =
++          rule_invalidation_data_.dew_attribute_exact_value_invalidation_sets;
++      auto it = by_name.find(attribute_name);
++      if (it != by_name.end()) {
++        invalidation_set =
++            EnsureInvalidationSet(it->value, value.ToAsciiLower(), type,
++                                  position, in_nth_child);
++      }
++    }
++    if (invalidation_set ||
++        rule_invalidation_data_.dew_attribute_sets_are_presence_only) {
++      return invalidation_set;
++    }
++    return EnsureAttributeInvalidationSet(attribute_name, type, position,
++                                          in_nth_child);
++  }
++}
++
+ template <RuleInvalidationDataVisitorType VisitorType>
+ RuleInvalidationDataVisitor<VisitorType>::InvalidationSetType*
+ RuleInvalidationDataVisitor<VisitorType>::EnsureIdInvalidationSet(
+diff --git a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.h b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.h
+--- a/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.h
++++ b/third_party/blink/renderer/core/css/invalidation/rule_invalidation_data_visitor.h
+@@ -549,6 +549,14 @@ class RuleInvalidationDataVisitor {
+       InvalidationType,
+       PositionType,
+       bool in_nth_child);
++  // Dew (0085): the set for an attribute selector, kept by value when
++  // RuleInvalidationData::DewValueAttrInvalEnabled() (see
++  // RuleInvalidationData::CollectInvalidationSetsForAttributeChange()).
++  InvalidationSetType* DewEnsureAttributeSelectorInvalidationSet(
++      const CSSSelector& selector,
++      InvalidationType,
++      PositionType,
++      bool in_nth_child);
+   InvalidationSetType* EnsureIdInvalidationSet(const AtomicString& id,
+                                                InvalidationType,
+                                                PositionType,
+@@ -614,6 +622,10 @@ class RuleInvalidationDataVisitor {
+   struct AddFeaturesToInvalidationSetsForLogicalCombinationInHasContext;
+ 
+   RuleInvalidationDataType& rule_invalidation_data_;
++  // Dew (0085), tracer only: the second pass over data that holds sets built
++  // with the switch both on and off (see CollectFeaturesFromSelector()), which
++  // looks an attribute selector's set up in the name map.
++  bool dew_trace_name_map_ = false;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/css/rule_feature_set_test.cc b/third_party/blink/renderer/core/css/rule_feature_set_test.cc
+--- a/third_party/blink/renderer/core/css/rule_feature_set_test.cc
++++ b/third_party/blink/renderer/core/css/rule_feature_set_test.cc
+@@ -128,6 +128,41 @@ class RuleFeatureSetTest : public testing::Test {
+                                              attribute_name);
+   }
+ 
++  // Dew (0085): whether an attribute change from `old_value` to `new_value`
++  // (nullptr: absent) schedules any invalidation set.
++  bool DewAttributeChangeInvalidates(const char* attribute_name,
++                                     const char* old_value,
++                                     const char* new_value) const {
++    Element* element = Traversal<HTMLElement>::FirstChild(
++        *Traversal<HTMLElement>::FirstChild(*document_->body()));
++    InvalidationLists invalidation_lists;
++    rule_feature_set_.GetRuleInvalidationData()
++        .CollectInvalidationSetsForAttributeChange(
++            invalidation_lists, *element,
++            QualifiedName(g_empty_atom, AtomicString(attribute_name),
++                          g_empty_atom),
++            old_value ? AtomicString(old_value) : g_null_atom,
++            new_value ? AtomicString(new_value) : g_null_atom);
++    return !invalidation_lists.descendants.empty() ||
++           !invalidation_lists.siblings.empty();
++  }
++
++  // Dew (0085): whether an element with `attribute_name` set to `value`
++  // coming or going schedules a sibling invalidation set.
++  bool DewSiblingAttributeValueInvalidates(const char* attribute_name,
++                                           const char* value) const {
++    Element* element = Traversal<HTMLElement>::FirstChild(
++        *Traversal<HTMLElement>::FirstChild(*document_->body()));
++    InvalidationLists invalidation_lists;
++    rule_feature_set_.GetRuleInvalidationData()
++        .CollectSiblingInvalidationSetForAttributeValue(
++            invalidation_lists, *element,
++            QualifiedName(g_empty_atom, AtomicString(attribute_name),
++                          g_empty_atom),
++            AtomicString(value), 1);
++    return !invalidation_lists.siblings.empty();
++  }
++
+   void CollectInvalidationSetsForPseudoClass(
+       InvalidationLists& invalidation_lists,
+       CSSSelector::PseudoType pseudo) const {
+@@ -174,6 +209,14 @@ class RuleFeatureSetTest : public testing::Test {
+     rule_feature_set.Merge(rule_feature_set_);
+   }
+ 
++  // Dew (0085).
++  void MergeFrom(const RuleFeatureSet& other) {
++    rule_feature_set_.Merge(other);
++  }
++  const RuleInvalidationData& GetRuleInvalidationDataForTest() const {
++    return rule_feature_set_.GetRuleInvalidationData();
++  }
++
+   using BackingType = InvalidationSet::BackingType;
+ 
+   template <BackingType type>
+@@ -3190,4 +3233,247 @@ TEST_F(RuleFeatureSetTest, PseudoElementInParentPseudoPreMatch) {
+             collect_nested_features(".a, ::before {}"));
+ }
+ 
++// Dew (0085): value-aware attribute invalidation. Each test sets the switch
++// before building its features, since they're built by it.
++class DewValueAttrInvalScope {
++  STACK_ALLOCATED();
++
++ public:
++  explicit DewValueAttrInvalScope(bool enabled) {
++    RuleInvalidationData::SetDewValueAttrInvalForTesting(enabled ? 1 : 0);
++  }
++  ~DewValueAttrInvalScope() {
++    RuleInvalidationData::SetDewValueAttrInvalForTesting(-1);
++  }
++};
++
++TEST_F(RuleFeatureSetTest, DewExactValueFiresOnlyForItsValue) {
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x=\"a\"]");
++  CollectFeatures("[data-x=\"a\"] .d");
++  CollectFeatures("[data-x=\"a\"] + .e");
++
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "a", "b"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "a"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", nullptr, "a"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "a", nullptr));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", nullptr, "b"));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "b", nullptr));
++  // Another attribute's change never fires them.
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-y", "b", "a"));
++
++  // A sibling coming or going fires them only with that value.
++  EXPECT_TRUE(DewSiblingAttributeValueInvalidates("data-x", "a"));
++  EXPECT_FALSE(DewSiblingAttributeValueInvalidates("data-x", "b"));
++
++  // Callers that don't know the values get every set.
++  InvalidationLists invalidation_lists;
++  CollectInvalidationSetsForAttribute(
++      invalidation_lists,
++      QualifiedName(g_empty_atom, AtomicString("data-x"), g_empty_atom));
++  EXPECT_FALSE(invalidation_lists.descendants.empty());
++  EXPECT_FALSE(invalidation_lists.siblings.empty());
++}
++
++TEST_F(RuleFeatureSetTest, DewEmptyExactValue) {
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x=\"\"]");
++
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", nullptr, ""));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "", "b"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", ""));
++}
++
++TEST_F(RuleFeatureSetTest, DewExistenceFiresOnlyWhenPresenceChanges) {
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x]");
++  CollectFeatures("[data-x] .d");
++
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", nullptr, "a"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "a", nullptr));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", nullptr, ""));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "a", "b"));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "", "b"));
++}
++
++TEST_F(RuleFeatureSetTest, DewOtherValueSelectorsFireOnEveryChange) {
++  for (const char* selector :
++       {"[data-x*=\"q\"]", "[data-x^=\"q\"]", "[data-x$=\"q\"]",
++        "[data-x~=\"q\"]", "[data-x|=\"q\"]", "[data-x*=\"q\"] .d",
++        "[data-x~=\"q\"] ~ .e"}) {
++    SCOPED_TRACE(selector);
++    DewValueAttrInvalScope scope(true);
++    ClearFeatures();
++    CollectFeatures(selector);
++    EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "a", "b"));
++    EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", nullptr, "a"));
++    EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "a", nullptr));
++    EXPECT_FALSE(DewAttributeChangeInvalidates("data-y", "a", "b"));
++  }
++}
++
++TEST_F(RuleFeatureSetTest, DewCaseInsensitiveValuesNeverMiss) {
++  DewValueAttrInvalScope scope(true);
++  // `type` and `dir` compare without case in HTML documents (the legacy
++  // list); `i` asks for it anywhere.
++  CollectFeatures("[type=\"text\"]");
++  CollectFeatures("[dir=\"rtl\"]");
++  CollectFeatures("[data-x=\"a\" i]");
++  CollectFeatures("[data-y=\"MiXeD\"]");
++
++  EXPECT_TRUE(DewAttributeChangeInvalidates("type", "TEXT", "password"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("type", "password", "Text"));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("type", "password", "radio"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("dir", "RTL", "ltr"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("dir", "ltr", "Rtl"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "A", "b"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "A"));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++  // A case-sensitive selector with capitals fires for its own value.
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "b", "MiXeD"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "MiXeD", "b"));
++  // A change of case only flips a case-sensitive match.
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "mixed", "MiXeD"));
++}
++
++TEST_F(RuleFeatureSetTest, DewSwitchOffFiresEverySetOfTheName) {
++  DewValueAttrInvalScope scope(false);
++  CollectFeatures("[data-x=\"a\"]");
++  CollectFeatures("[data-y]");
++
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "a", "b"));
++}
++
++TEST_F(RuleFeatureSetTest, DewSwitchOffSiblings) {
++  DewValueAttrInvalScope scope(false);
++  CollectFeatures("[data-x=\"a\"] + .e");
++
++  EXPECT_TRUE(DewSiblingAttributeValueInvalidates("data-x", "b"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++}
++
++TEST_F(RuleFeatureSetTest, DewValueKeptSetsMerge) {
++  DewValueAttrInvalScope scope(true);
++  RuleFeatureSet local;
++  CollectFeatures("[data-x=\"a\"] .d");
++  CollectFeatures("[data-x*=\"q\"] .f");
++  MergeInto(local);
++  ClearFeatures();
++
++  // A second sheet adds to the same keys.
++  CollectFeatures("[data-x=\"a\"] .g");
++  RuleFeatureSet other;
++  MergeInto(other);
++  ClearFeatures();
++
++  RuleFeatureSet global;
++  global.Merge(local);
++  global.Merge(other);
++
++  Element* element = Traversal<HTMLElement>::FirstChild(
++      *Traversal<HTMLElement>::FirstChild(*GetDocument().body()));
++  InvalidationLists lists;
++  global.GetRuleInvalidationData().CollectInvalidationSetsForAttributeChange(
++      lists, *element,
++      QualifiedName(g_empty_atom, AtomicString("data-x"), g_empty_atom),
++      AtomicString("b"), AtomicString("a"));
++  // The `*=` set and the merged `="a"` set.
++  ASSERT_EQ(2u, lists.descendants.size());
++  HashSet<AtomicString> classes;
++  for (const auto& set : lists.descendants) {
++    for (const AtomicString& class_name : ClassSet(*set)) {
++      classes.insert(class_name);
++    }
++  }
++  EXPECT_TRUE(classes.Contains(AtomicString("d")));
++  EXPECT_TRUE(classes.Contains(AtomicString("f")));
++  EXPECT_TRUE(classes.Contains(AtomicString("g")));
++}
++
++TEST_F(RuleFeatureSetTest, DewDataBuiltSwitchedOffCollectsWithSwitchOn) {
++  {
++    DewValueAttrInvalScope scope(false);
++    CollectFeatures("[data-x=\"a\"]");
++  }
++  // Built off, one set per name: it fires on every change with the switch on.
++  DewValueAttrInvalScope scope(true);
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++}
++
++TEST_F(RuleFeatureSetTest, DewDataBuiltSwitchedOnCollectsWithSwitchOff) {
++  {
++    DewValueAttrInvalScope scope(true);
++    CollectFeatures("[data-x=\"a\"]");
++    CollectFeatures("[data-y]");
++  }
++  DewValueAttrInvalScope scope(false);
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "b", "c"));
++}
++
++TEST_F(RuleFeatureSetTest, DewMergedDataBuiltSwitchedOff) {
++  RuleFeatureSet built_off;
++  {
++    DewValueAttrInvalScope scope(false);
++    CollectFeatures("[data-y=\"a\"]");
++    MergeInto(built_off);
++    ClearFeatures();
++  }
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x=\"a\"]");
++  MergeFrom(built_off);
++
++  // The sets built off fire on any change; the ones kept by value still don't.
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-y", "b", "c"));
++  EXPECT_FALSE(DewAttributeChangeInvalidates("data-x", "b", "c"));
++  EXPECT_TRUE(DewAttributeChangeInvalidates("data-x", "b", "a"));
++}
++
++TEST_F(RuleFeatureSetTest, DewNthWholeSubtreeSetComesFirstOfTheWholeOnes) {
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x=\"off\"] *");
++  CollectFeatures("[data-x=\"on\"] *");
++  CollectFeatures(":nth-child(2 of [data-x=\"on\"])");
++
++  Element* element = Traversal<HTMLElement>::FirstChild(
++      *Traversal<HTMLElement>::FirstChild(*GetDocument().body()));
++  InvalidationLists lists;
++  GetRuleInvalidationDataForTest().CollectInvalidationSetsForAttributeChange(
++      lists, *element,
++      QualifiedName(g_empty_atom, AtomicString("data-x"), g_empty_atom),
++      AtomicString("off"), AtomicString("on"));
++  // Both restyle the whole subtree; the scheduler reads the first one's flag.
++  ASSERT_EQ(2u, lists.descendants.size());
++  EXPECT_TRUE(lists.descendants[0]->WholeSubtreeInvalid());
++  EXPECT_TRUE(lists.descendants[0]->InvalidatesNth());
++  EXPECT_TRUE(lists.descendants[1]->WholeSubtreeInvalid());
++  EXPECT_FALSE(lists.descendants[1]->InvalidatesNth());
++}
++
++TEST_F(RuleFeatureSetTest, DewWholeSubtreeSetComesAfterNthSet) {
++  DewValueAttrInvalScope scope(true);
++  CollectFeatures("[data-x=\"off\"] *");
++  CollectFeatures(":nth-child(2 of [data-x=\"on\"])");
++
++  Element* element = Traversal<HTMLElement>::FirstChild(
++      *Traversal<HTMLElement>::FirstChild(*GetDocument().body()));
++  for (bool off_to_on : {true, false}) {
++    SCOPED_TRACE(off_to_on);
++    InvalidationLists lists;
++    GetRuleInvalidationDataForTest()
++        .CollectInvalidationSetsForAttributeChange(
++            lists, *element,
++            QualifiedName(g_empty_atom, AtomicString("data-x"), g_empty_atom),
++            AtomicString(off_to_on ? "off" : "on"),
++            AtomicString(off_to_on ? "on" : "off"));
++    // PendingInvalidations stops at the first whole-subtree set.
++    ASSERT_EQ(2u, lists.descendants.size());
++    EXPECT_FALSE(lists.descendants[0]->WholeSubtreeInvalid());
++    EXPECT_TRUE(lists.descendants[0]->InvalidatesNth());
++    EXPECT_TRUE(lists.descendants[1]->WholeSubtreeInvalid());
++  }
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/blink/renderer/core/css/style_engine.cc
+--- a/third_party/blink/renderer/core/css/style_engine.cc
++++ b/third_party/blink/renderer/core/css/style_engine.cc
+@@ -1962,10 +1962,57 @@ bool HasAttributeDependentStyle(const Element& element) {
+   return element.PseudoElementStylesDependOnAttr();
+ }
+ 
++// Dew (0085): whether invalidation for `attribute_name` on `element` may go
++// by its values. Not for `class`, `id` and `style`, which keep Chromium's own
++// paths, nor for SVG and other non-HTML elements, whose attributes may be
++// synchronized lazily (an SVG property) or matched by name without case.
++bool DewAttributeValuesDecideInvalidation(const QualifiedName& attribute_name,
++                                          const Element& element) {
++  return RuleInvalidationData::DewValueAttrInvalEnabled() &&
++         element.IsHTMLElement() &&
++         attribute_name != html_names::kClassAttr &&
++         attribute_name != html_names::kIdAttr &&
++         attribute_name != html_names::kStyleAttr;
++}
++
++// Dew (0085): whether `old_value` is still the element's value for
++// `attribute_name`. Script that ran inside Element::WillModifyAttribute()
++// before the style engine heard of the change (UpdateName() may run some) can
++// have set it to something else, whose sets would then be missed.
++bool DewOldAttributeValueIsCurrent(const QualifiedName& attribute_name,
++                                   const AtomicString& old_value,
++                                   const Element& element) {
++  const Attribute* attribute =
++      element.AttributesWithoutUpdate().Find(attribute_name);
++  return (attribute ? attribute->Value() : g_null_atom) == old_value;
++}
++
+ }  // namespace
+ 
++// static
++void (*StyleEngine::dew_attribute_probe_hook_for_testing_)(Element&) = nullptr;
++
++void StyleEngine::AttributeChangedForElement(
++    const QualifiedName& attribute_name,
++    Element& element) {
++  DewAttributeChangedForElement(attribute_name, /*values_known=*/false,
++                                g_null_atom, g_null_atom, element);
++}
++
+ void StyleEngine::AttributeChangedForElement(
+     const QualifiedName& attribute_name,
++    const AtomicString& old_value,
++    const AtomicString& new_value,
++    Element& element) {
++  DewAttributeChangedForElement(attribute_name, /*values_known=*/true,
++                                old_value, new_value, element);
++}
++
++void StyleEngine::DewAttributeChangedForElement(
++    const QualifiedName& attribute_name,
++    bool values_known,
++    const AtomicString& old_value,
++    const AtomicString& new_value,
+     Element& element) {
+   if (ShouldSkipInvalidationFor(element)) {
+     return;
+@@ -1991,8 +2038,15 @@ void StyleEngine::AttributeChangedForElement(
+   }
+ 
+   InvalidationLists invalidation_lists;
+-  rule_invalidation_data.CollectInvalidationSetsForAttribute(
+-      invalidation_lists, element, attribute_name);
++  if (values_known &&
++      DewAttributeValuesDecideInvalidation(attribute_name, element) &&
++      DewOldAttributeValueIsCurrent(attribute_name, old_value, element)) {
++    rule_invalidation_data.CollectInvalidationSetsForAttributeChange(
++        invalidation_lists, element, attribute_name, old_value, new_value);
++  } else {
++    rule_invalidation_data.CollectInvalidationSetsForAttribute(
++        invalidation_lists, element, attribute_name);
++  }
+   pending_invalidations_.ScheduleInvalidationSetsForNode(invalidation_lists,
+                                                          element);
+ 
+@@ -2150,6 +2204,14 @@ void StyleEngine::ScheduleSiblingInvalidationsForElement(
+   }
+ 
+   for (const Attribute& attribute : element.Attributes()) {
++    // Dew (0085): an element coming or going with `a="v"` flips `[a]`, the
++    // other `[a...]` selectors and `[a="v"]`, but no other `[a="..."]`.
++    if (DewAttributeValuesDecideInvalidation(attribute.GetName(), element)) {
++      rule_invalidation_data.CollectSiblingInvalidationSetForAttributeValue(
++          invalidation_lists, element, attribute.GetName(), attribute.Value(),
++          min_direct_adjacent);
++      continue;
++    }
+     rule_invalidation_data.CollectSiblingInvalidationSetForAttribute(
+         invalidation_lists, element, attribute.GetName(), min_direct_adjacent);
+   }
+diff --git a/third_party/blink/renderer/core/css/style_engine.h b/third_party/blink/renderer/core/css/style_engine.h
+--- a/third_party/blink/renderer/core/css/style_engine.h
++++ b/third_party/blink/renderer/core/css/style_engine.h
+@@ -537,8 +537,21 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
+   void ClassChangedForElement(const SpaceSplitString& old_classes,
+                               const SpaceSplitString& new_classes,
+                               Element&);
++  // Fires every invalidation set for `attribute_name`: for callers that don't
++  // know the old and new values.
+   void AttributeChangedForElement(const QualifiedName& attribute_name,
+                                   Element&);
++  // Dew (0085): the attribute changed from `old_value` to `new_value` (null
++  // when absent), so only the sets that change can flip fire; see
++  // RuleInvalidationData::CollectInvalidationSetsForAttributeChange().
++  void AttributeChangedForElement(const QualifiedName& attribute_name,
++                                  const AtomicString& old_value,
++                                  const AtomicString& new_value,
++                                  Element&);
++  // Dew (0085): a test's stand-in for script run at probe::WillModifyDOMAttr()
++  // (a DOM breakpoint, then the console while paused), which only DevTools
++  // can reach. Element::WillModifyAttribute() calls it there when set.
++  static void (*dew_attribute_probe_hook_for_testing_)(Element&);
+   void IdChangedForElement(const AtomicString& old_id,
+                            const AtomicString& new_id,
+                            Element&);
+@@ -841,6 +854,12 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
+                                   const Element* element);
+ 
+  private:
++  // Dew (0085): both AttributeChangedForElement()s.
++  void DewAttributeChangedForElement(const QualifiedName& attribute_name,
++                                     bool values_known,
++                                     const AtomicString& old_value,
++                                     const AtomicString& new_value,
++                                     Element&);
+   void UpdateCounters(const Element& element,
+                       CountersAttachmentContext& context);
+   // FontSelectorClient implementation.
+diff --git a/third_party/blink/renderer/core/css/style_engine_test.cc b/third_party/blink/renderer/core/css/style_engine_test.cc
+--- a/third_party/blink/renderer/core/css/style_engine_test.cc
++++ b/third_party/blink/renderer/core/css/style_engine_test.cc
+@@ -27,6 +27,7 @@
+ #include "third_party/blink/renderer/core/css/css_style_rule.h"
+ #include "third_party/blink/renderer/core/css/css_style_sheet.h"
+ #include "third_party/blink/renderer/core/css/css_test_helpers.h"
++#include "third_party/blink/renderer/core/css/invalidation/rule_invalidation_data.h"
+ #include "third_party/blink/renderer/core/css/media_feature_names.h"
+ #include "third_party/blink/renderer/core/css/media_query_list.h"
+ #include "third_party/blink/renderer/core/css/media_query_list_listener.h"
+@@ -58,6 +59,7 @@
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+ #include "third_party/blink/renderer/core/html/html_anchor_element.h"
+ #include "third_party/blink/renderer/core/html/html_collection.h"
++#include "third_party/blink/renderer/core/html/html_div_element.h"
+ #include "third_party/blink/renderer/core/html/html_element.h"
+ #include "third_party/blink/renderer/core/html/html_iframe_element.h"
+ #include "third_party/blink/renderer/core/html/html_span_element.h"
+@@ -8233,4 +8235,506 @@ TEST_F(StyleEngineTest, NoThrowawayMarkerStyleForListStyleNone) {
+   EXPECT_TRUE(none->GetPseudoElement(kPseudoIdMarker)->GetLayoutObject());
+ }
+ 
++// Dew (0085): value-aware attribute invalidation, through Element.
++class DewValueAttrInvalTest : public StyleEngineTest {
++ protected:
++  void SetUp() override {
++    RuleInvalidationData::SetDewValueAttrInvalForTesting(1);
++    StyleEngineTest::SetUp();
++  }
++  void TearDown() override {
++    StyleEngine::dew_attribute_probe_hook_for_testing_ = nullptr;
++    StyleEngineTest::TearDown();
++    RuleInvalidationData::SetDewValueAttrInvalForTesting(-1);
++  }
++
++  template <typename Change>
++  unsigned RestylesAfter(Change change) {
++    UpdateAllLifecyclePhases();
++    unsigned start_count = GetStyleEngine().StyleForElementCount();
++    change();
++    UpdateAllLifecyclePhases();
++    return GetStyleEngine().StyleForElementCount() - start_count;
++  }
++
++  Color ColorOf(const char* id) {
++    UpdateAllLifecyclePhases();
++    return GetElementById(id)->GetComputedStyle()->VisitedDependentColor(
++        GetCSSPropertyColor());
++  }
++
++  void Set(const char* id, const char* name, const char* value) {
++    // UTF-8, for the non-ASCII values.
++    GetElementById(id)->setAttribute(AtomicString(name),
++                                     AtomicString::FromUtf8(value));
++  }
++  void Remove(const char* id, const char* name) {
++    GetElementById(id)->removeAttribute(AtomicString(name));
++  }
++  bool IsGreen(const char* id) {
++    return ColorOf(id) == Color::FromRGB(0, 128, 0);
++  }
++};
++
++TEST_F(DewValueAttrInvalTest, ExactValueSkipsOtherValues) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="a"] { color: green; }</style>
++    <div id=t data-x=b></div>
++  )HTML");
++
++  EXPECT_EQ(0u, RestylesAfter([&] { Set("t", "data-x", "c"); }));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("t"));
++
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("t", "data-x", "a"); }));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("t", "data-x", "b"); }));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("t"));
++
++  EXPECT_EQ(0u, RestylesAfter([&] { Remove("t", "data-x"); }));
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("t", "data-x", "a"); }));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++  EXPECT_EQ(1u, RestylesAfter([&] { Remove("t", "data-x"); }));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, ExistenceSkipsValueChanges) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x] { color: green; }</style>
++    <div id=t></div>
++  )HTML");
++
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("t", "data-x", "a"); }));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++  EXPECT_EQ(0u, RestylesAfter([&] { Set("t", "data-x", "b"); }));
++  EXPECT_EQ(1u, RestylesAfter([&] { Remove("t", "data-x"); }));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, OtherValueSelectorsStillMatch) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [data-c*="q"] { color: green; }
++      [data-b^="q"] { color: green; }
++      [data-e$="q"] { color: green; }
++      [data-l~="q"] { color: green; }
++      [data-h|="q"] { color: green; }
++    </style>
++    <div id=c data-c=a></div>
++    <div id=b data-b=a></div>
++    <div id=e data-e=a></div>
++    <div id=l data-l=a></div>
++    <div id=h data-h=a></div>
++  )HTML");
++  UpdateAllLifecyclePhases();
++
++  Set("c", "data-c", "aqa");
++  Set("b", "data-b", "qa");
++  Set("e", "data-e", "aq");
++  Set("l", "data-l", "a q");
++  Set("h", "data-h", "q-a");
++  for (const char* id : {"c", "b", "e", "l", "h"}) {
++    SCOPED_TRACE(id);
++    EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf(id));
++  }
++}
++
++TEST_F(DewValueAttrInvalTest, CaseInsensitiveValuesNeverMiss) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [type="text"] { color: green; }
++      [data-x="a" i] { color: green; }
++      #d[dir="rtl"] { color: green; }
++    </style>
++    <div id=t type=TEXT></div>
++    <div id=x data-x=A></div>
++    <div id=d dir=RTL></div>
++  )HTML");
++
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("x"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("d"));
++
++  Set("t", "type", "password");
++  Set("x", "data-x", "b");
++  Set("d", "dir", "ltr");
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("t"));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("x"));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("d"));
++
++  Set("t", "type", "Text");
++  Set("x", "data-x", "A");
++  Set("d", "dir", "rTl");
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("x"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("d"));
++}
++
++TEST_F(DewValueAttrInvalTest, ExactValueAcrossCombinators) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [data-x="a"] .in { color: green; }
++      [data-x="a"] + .next { color: green; }
++      [data-x="a"] ~ .later { color: green; }
++    </style>
++    <div id=p data-x=b><span id=in class=in></span></div>
++    <div id=next class=next></div>
++    <div id=later class=later></div>
++  )HTML");
++
++  EXPECT_EQ(0u, RestylesAfter([&] { Set("p", "data-x", "c"); }));
++  Set("p", "data-x", "a");
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("in"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("next"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("later"));
++  Set("p", "data-x", "b");
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("in"));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("next"));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("later"));
++}
++
++TEST_F(DewValueAttrInvalTest, InsertedSiblingWithValue) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="a"] + .next { color: green; }</style>
++    <div id=parent><div id=next class=next></div></div>
++  )HTML");
++  UpdateAllLifecyclePhases();
++
++  Element* parent = GetElementById("parent");
++  auto* other = MakeGarbageCollected<HTMLDivElement>(GetDocument());
++  other->setAttribute(AtomicString("data-x"), AtomicString("b"));
++  parent->InsertBefore(other, GetElementById("next"));
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("next"));
++
++  auto* match = MakeGarbageCollected<HTMLDivElement>(GetDocument());
++  match->setAttribute(AtomicString("data-x"), AtomicString("a"));
++  parent->InsertBefore(match, GetElementById("next"));
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("next"));
++
++  match->remove();
++  EXPECT_EQ(Color::FromRGB(0, 0, 0), ColorOf("next"));
++}
++
++TEST_F(DewValueAttrInvalTest, SwitchOffRestylesOnEveryChange) {
++  RuleInvalidationData::SetDewValueAttrInvalForTesting(0);
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="a"] { color: green; } [data-y] { color: green; }</style>
++    <div id=t data-x=b></div>
++    <div id=u data-y=b></div>
++  )HTML");
++
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("t", "data-x", "c"); }));
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("u", "data-y", "c"); }));
++  Set("t", "data-x", "a");
++  EXPECT_EQ(Color::FromRGB(0, 128, 0), ColorOf("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, NthChildOfAfterWholeSubtreeOldValue) {
++  // The old value's set restyles the whole subtree; the new value's set has
++  // to move an :nth-child(... of) / :nth-last-child(... of) match too.
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [data-x="off"] * { background-color: white; }
++      .s:nth-child(2 of [data-x="on"]) { color: green; }
++      .l:nth-last-child(2 of [data-x="on"]) { color: green; }
++    </style>
++    <div>
++      <div id=a1 class=s data-x=off></div>
++      <div id=a2 class=s data-x=on></div>
++      <div id=a3 class=s data-x=on></div>
++    </div>
++    <div>
++      <div id=b1 class=l data-x=on></div>
++      <div id=b2 class=l data-x=on></div>
++      <div id=b3 class=l data-x=off></div>
++    </div>
++  )HTML");
++
++  EXPECT_FALSE(IsGreen("a2"));
++  EXPECT_TRUE(IsGreen("a3"));
++  EXPECT_TRUE(IsGreen("b1"));
++  EXPECT_FALSE(IsGreen("b2"));
++
++  Set("a1", "data-x", "on");
++  Set("b3", "data-x", "on");
++  EXPECT_TRUE(IsGreen("a2"));
++  EXPECT_FALSE(IsGreen("a3"));
++  EXPECT_FALSE(IsGreen("b1"));
++  EXPECT_TRUE(IsGreen("b2"));
++
++  Set("a1", "data-x", "off");
++  Set("b3", "data-x", "off");
++  EXPECT_FALSE(IsGreen("a2"));
++  EXPECT_TRUE(IsGreen("a3"));
++  EXPECT_TRUE(IsGreen("b1"));
++  EXPECT_FALSE(IsGreen("b2"));
++}
++
++TEST_F(DewValueAttrInvalTest, NthChildOfWhenBothValuesRestyleWholeSubtrees) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [data-x="off"] *, [data-x="on"] * { background-color: white; }
++      .s:nth-child(2 of [data-x="on"]) { color: green; }
++    </style>
++    <div>
++      <div id=a1 class=s data-x=off></div>
++      <div id=a2 class=s data-x=on></div>
++      <div id=a3 class=s data-x=on></div>
++    </div>
++  )HTML");
++
++  EXPECT_FALSE(IsGreen("a2"));
++  EXPECT_TRUE(IsGreen("a3"));
++  Set("a1", "data-x", "on");
++  EXPECT_TRUE(IsGreen("a2"));
++  EXPECT_FALSE(IsGreen("a3"));
++  Set("a1", "data-x", "off");
++  EXPECT_FALSE(IsGreen("a2"));
++  EXPECT_TRUE(IsGreen("a3"));
++}
++
++namespace {
++
++// Script run at the DOM breakpoint probe of an outer change: it sets the
++// attribute to "X" and flushes style before the outer write.
++bool g_dew_in_probe_hook = false;
++void DewProbeHookSetsXAndFlushes(Element& element) {
++  if (g_dew_in_probe_hook || element.GetIdAttribute() != AtomicString("t")) {
++    return;
++  }
++  g_dew_in_probe_hook = true;
++  element.setAttribute(AtomicString("data-x"), AtomicString("X"));
++  element.GetDocument().UpdateStyleAndLayoutTree();
++  g_dew_in_probe_hook = false;
++}
++
++}  // namespace
++
++TEST_F(DewValueAttrInvalTest, ScriptAtTheProbeBeforeTheWrite) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="X"] { color: green; }</style>
++    <div id=t data-x=a></div>
++  )HTML");
++  EXPECT_FALSE(IsGreen("t"));
++
++  // The style engine hears of "a" to "b" after the probe, sees "X" there
++  // instead of "a", and fires every set; heard before the probe, it would
++  // fire none and leave the "X" style in place.
++  StyleEngine::dew_attribute_probe_hook_for_testing_ =
++      &DewProbeHookSetsXAndFlushes;
++  Set("t", "data-x", "b");
++  StyleEngine::dew_attribute_probe_hook_for_testing_ = nullptr;
++  EXPECT_EQ(AtomicString("b"),
++            GetElementById("t")->getAttribute(AtomicString("data-x")));
++  EXPECT_FALSE(IsGreen("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, StaleOldValueFallsBack) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="X"] { color: green; }</style>
++    <div id=t data-x=X></div>
++  )HTML");
++  EXPECT_TRUE(IsGreen("t"));
++
++  // An outer change from "a" to "b": script run during it (UpdateName(), a
++  // DOM breakpoint) had set "X" and flushed style before the style engine
++  // heard of the outer change. Then the outer write, which tells nobody.
++  Element* t = GetElementById("t");
++  const QualifiedName data_x(AtomicString("data-x"));
++  GetStyleEngine().AttributeChangedForElement(data_x, AtomicString("a"),
++                                              AtomicString("b"), *t);
++  t->SetSynchronizedLazyAttribute(data_x, AtomicString("b"));
++  EXPECT_FALSE(IsGreen("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, SwitchFlippedAfterRulesWereBuilt) {
++  RuleInvalidationData::SetDewValueAttrInvalForTesting(0);
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x="a"] { color: green; } [data-y] { color: green; }</style>
++    <div id=t data-x=a></div>
++    <div id=u data-y=b></div>
++  )HTML");
++  EXPECT_TRUE(IsGreen("t"));
++
++  // Rules built off, collected on.
++  RuleInvalidationData::SetDewValueAttrInvalForTesting(1);
++  Set("t", "data-x", "b");
++  EXPECT_FALSE(IsGreen("t"));
++  Set("t", "data-x", "a");
++  EXPECT_TRUE(IsGreen("t"));
++  Remove("u", "data-y");
++  EXPECT_FALSE(IsGreen("u"));
++}
++
++TEST_F(DewValueAttrInvalTest, EmptyValueAndAbsent) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>[data-x=""] { color: green; }</style>
++    <div id=t></div>
++  )HTML");
++
++  EXPECT_FALSE(IsGreen("t"));
++  Set("t", "data-x", "");
++  EXPECT_TRUE(IsGreen("t"));
++  Set("t", "data-x", "b");
++  EXPECT_FALSE(IsGreen("t"));
++  Set("t", "data-x", "");
++  EXPECT_TRUE(IsGreen("t"));
++  Remove("t", "data-x");
++  EXPECT_FALSE(IsGreen("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, CaseSensitiveFlagAndNonAscii) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(String::FromUtf8(R"HTML(
++    <style>
++      [type="V" s] { color: green; }
++      [data-u="É" i] { color: green; }
++      [data-n="Straße"] { color: green; }
++    </style>
++    <div id=s type=v></div>
++    <div id=u data-u=é></div>
++    <div id=n data-n=x></div>
++  )HTML"));
++
++  // `s` keeps even a legacy case-insensitive attribute exact.
++  EXPECT_FALSE(IsGreen("s"));
++  Set("s", "type", "V");
++  EXPECT_TRUE(IsGreen("s"));
++  Set("s", "type", "v");
++  EXPECT_FALSE(IsGreen("s"));
++
++  // `i` folds ASCII case only.
++  EXPECT_FALSE(IsGreen("u"));
++  Set("u", "data-u", "É");
++  EXPECT_TRUE(IsGreen("u"));
++  Set("u", "data-u", "é");
++  EXPECT_FALSE(IsGreen("u"));
++
++  Set("n", "data-n", "Straße");
++  EXPECT_TRUE(IsGreen("n"));
++  Set("n", "data-n", "STRASSE");
++  EXPECT_FALSE(IsGreen("n"));
++}
++
++TEST_F(DewValueAttrInvalTest, NestedSelectors) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      #i:is([data-x="on"]) { color: green; }
++      #n:not([data-x="on"]) { color: green; }
++      #h:has(> [data-x="on"]) { color: green; }
++      :is([data-x="on"]) > #d { color: green; }
++    </style>
++    <div id=i data-x=off></div>
++    <div id=n data-x=off></div>
++    <div id=h><span id=hc data-x=off></span></div>
++    <div id=dp data-x=off><span id=d></span></div>
++  )HTML");
++
++  EXPECT_FALSE(IsGreen("i"));
++  EXPECT_TRUE(IsGreen("n"));
++  EXPECT_FALSE(IsGreen("h"));
++  EXPECT_FALSE(IsGreen("d"));
++
++  Set("i", "data-x", "other");
++  Set("n", "data-x", "other");
++  Set("hc", "data-x", "other");
++  Set("dp", "data-x", "other");
++  EXPECT_FALSE(IsGreen("i"));
++  EXPECT_TRUE(IsGreen("n"));
++  EXPECT_FALSE(IsGreen("h"));
++  EXPECT_FALSE(IsGreen("d"));
++
++  Set("i", "data-x", "on");
++  Set("n", "data-x", "on");
++  Set("hc", "data-x", "on");
++  Set("dp", "data-x", "on");
++  EXPECT_TRUE(IsGreen("i"));
++  EXPECT_FALSE(IsGreen("n"));
++  EXPECT_TRUE(IsGreen("h"));
++  EXPECT_TRUE(IsGreen("d"));
++
++  Set("i", "data-x", "off");
++  Set("n", "data-x", "off");
++  Set("hc", "data-x", "off");
++  Set("dp", "data-x", "off");
++  EXPECT_FALSE(IsGreen("i"));
++  EXPECT_TRUE(IsGreen("n"));
++  EXPECT_FALSE(IsGreen("h"));
++  EXPECT_FALSE(IsGreen("d"));
++}
++
++TEST_F(DewValueAttrInvalTest, ShadowHostAndSlotted) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(
++      "<div id=host data-x=off><span id=child data-x=off></span></div>");
++  ShadowRoot& shadow_root =
++      GetElementById("host")->AttachShadowRootForTesting(
++          ShadowRootMode::kOpen);
++  shadow_root.SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      :host([data-x="on"]) { color: green; }
++      ::slotted([data-x="on"]) { background-color: green; }
++    </style>
++    <slot></slot>
++  )HTML");
++  auto slotted_green = [&] {
++    UpdateAllLifecyclePhases();
++    return GetElementById("child")->GetComputedStyle()->VisitedDependentColor(
++               GetCSSPropertyBackgroundColor()) == Color::FromRGB(0, 128, 0);
++  };
++
++  EXPECT_FALSE(IsGreen("host"));
++  EXPECT_FALSE(slotted_green());
++  Set("host", "data-x", "other");
++  Set("child", "data-x", "other");
++  EXPECT_FALSE(IsGreen("host"));
++  EXPECT_FALSE(slotted_green());
++  Set("host", "data-x", "on");
++  Set("child", "data-x", "on");
++  EXPECT_TRUE(IsGreen("host"));
++  EXPECT_TRUE(slotted_green());
++  Set("host", "data-x", "off");
++  Set("child", "data-x", "off");
++  EXPECT_FALSE(IsGreen("host"));
++  EXPECT_FALSE(slotted_green());
++}
++
++TEST_F(DewValueAttrInvalTest, AttrFunctionInAValue) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      #t { color: attr(data-c type(<color>), black); }
++      [data-c="blue"] { background-color: green; }
++    </style>
++    <div id=t data-c=red></div>
++  )HTML");
++
++  EXPECT_EQ(Color::FromRGB(255, 0, 0), ColorOf("t"));
++  Set("t", "data-c", "green");
++  EXPECT_TRUE(IsGreen("t"));
++}
++
++TEST_F(DewValueAttrInvalTest, NonHtmlAndLazyAttributesFallBack) {
++  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
++    <style>
++      [data-x="a"] { color: green; }
++      [style="width: 10px;"] { color: green; }
++    </style>
++    <svg><g id=g data-x=b></g></svg>
++    <div id=s style="height: 1px;"></div>
++  )HTML");
++
++  // SVG: every set of the name, so even "b" to "c" restyles.
++  EXPECT_EQ(1u, RestylesAfter([&] { Set("g", "data-x", "c"); }));
++  Set("g", "data-x", "a");
++  EXPECT_TRUE(IsGreen("g"));
++  Set("g", "data-x", "c");
++  EXPECT_FALSE(IsGreen("g"));
++
++  // The style attribute, changed through CSSOM (synchronized lazily).
++  EXPECT_FALSE(IsGreen("s"));
++  Element* s = GetElementById("s");
++  s->RemoveInlineStyleProperty(CSSPropertyID::kHeight);
++  s->SetInlineStyleProperty(CSSPropertyID::kWidth, "10px");
++  EXPECT_TRUE(IsGreen("s"));
++  s->SetInlineStyleProperty(CSSPropertyID::kWidth, "11px");
++  EXPECT_FALSE(IsGreen("s"));
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -12413,10 +12413,6 @@ void Element::WillModifyAttribute(const QualifiedName& name,
+                                                    new_value);
+   }
+ 
+-  if (old_value != new_value) {
+-    GetDocument().GetStyleEngine().AttributeChangedForElement(name, *this);
+-  }
+-
+   if (MutationObserverInterestGroup* recipients =
+           MutationObserverInterestGroup::CreateForAttributesMutation(*this,
+                                                                      name)) {
+@@ -12424,6 +12420,19 @@ void Element::WillModifyAttribute(const QualifiedName& name,
+         MutationRecord::CreateAttributes(this, name, old_value));
+   }
+   probe::WillModifyDOMAttr(this, old_value, new_value);
++  if (StyleEngine::dew_attribute_probe_hook_for_testing_) [[unlikely]] {
++    StyleEngine::dew_attribute_probe_hook_for_testing_(*this);
++  }
++
++  // Dew (0085): with the values, so only the sets they can flip fire. After
++  // the probe (a DOM breakpoint can pause there and run script), so no script
++  // runs between this and the write; the style engine falls back to every set
++  // of the name if script already changed the attribute (UpdateName(), the
++  // probe).
++  if (old_value != new_value) {
++    GetDocument().GetStyleEngine().AttributeChangedForElement(
++        name, old_value, new_value, *this);
++  }
+ }
+ 
+ DISABLE_CFI_PERF

@@ -96,6 +96,60 @@ static bool Lists(const std::string& list, const std::string& name) {
   return false;
 }
 
+- (void)testChromiumMemoryFeaturesUseTheInstalledEngineAndPhysicalMemory {
+  constexpr uint64_t eightGiB = 8ULL << 30;
+  const auto features = [&](int major, uint64_t memory, bool hasPatch = true) {
+    return dew::AppendChromiumMemoryFeatures("", "", "", "", major, memory, hasPatch, {});
+  };
+  XCTAssertTrue(features(156, eightGiB).empty());
+  XCTAssertFalse(Lists(features(158, eightGiB, false), "LowerPAMemoryLimitForNonMainRenderers"));
+  const std::string low = features(158, eightGiB);
+  XCTAssertTrue(Lists(low, "LowerPAMemoryLimitForNonMainRenderers"));
+  XCTAssertTrue(Lists(low, "KillSpareRenderOnMemoryPressure"));
+  XCTAssertNotEqual(low.find("BackForwardCacheSize:cache_size/2"), std::string::npos);
+  XCTAssertNotEqual(low.find("BackForwardCacheTimeToLiveControl:time_to_live_seconds/120"), std::string::npos);
+  XCTAssertNotEqual(low.find("BFCachePerformanceManagerPolicy:foreground_cache_size_on_moderate_pressure/1/"
+                             "background_cache_size_on_moderate_pressure/1"), std::string::npos);
+  for (uint64_t bytes : {uint64_t{0}, eightGiB + 1}) {
+    XCTAssertEqual(features(158, bytes), "ANGLEPurgeableBufferPool,ANGLETrimMemoryOnIdle");
+  }
+}
+
+- (void)testChromiumMemoryOptOutsAreIndependent {
+  constexpr uint64_t eightGiB = 8ULL << 30;
+  const auto features = [&](dew::ChromiumMemoryOptions options) {
+    return dew::AppendChromiumMemoryFeatures("", "", "", "", 158, eightGiB, true, options);
+  };
+  const auto noAngle = features({.disableAngle = true});
+  XCTAssertFalse(Lists(noAngle, "ANGLEPurgeableBufferPool"));
+  XCTAssertFalse(Lists(noAngle, "ANGLETrimMemoryOnIdle"));
+  XCTAssertTrue(Lists(noAngle, "LowerPAMemoryLimitForNonMainRenderers"));
+  XCTAssertFalse(Lists(features({.disableSubframePA = true}), "LowerPAMemoryLimitForNonMainRenderers"));
+  const auto noCache = features({.disableBackForwardCacheTuning = true, .evictHiddenBackForwardCache = true});
+  XCTAssertFalse(Lists(noCache, "BackForwardCacheSize"));
+  XCTAssertFalse(Lists(noCache, "BackForwardCacheTimeToLiveControl"));
+  XCTAssertFalse(Lists(noCache, "BFCachePerformanceManagerPolicy"));
+  XCTAssertTrue(Lists(noCache, "KillSpareRenderOnMemoryPressure"));
+  XCTAssertFalse(Lists(features({.disableSpareRendererReclaim = true}), "KillSpareRenderOnMemoryPressure"));
+  const auto evictHidden = features({.evictHiddenBackForwardCache = true});
+  XCTAssertNotEqual(evictHidden.find("BFCachePerformanceManagerPolicy:foreground_cache_size_on_moderate_pressure/1/"
+                                     "background_cache_size_on_moderate_pressure/0"), std::string::npos);
+}
+
+- (void)testChromiumMemoryFeaturesRespectEnableAndDisableOverrides {
+  constexpr uint64_t eightGiB = 8ULL << 30;
+  const auto features = dew::AppendChromiumMemoryFeatures(
+      "BackForwardCacheSize:cache_size/4", "BackForwardCacheTimeToLiveControl:time_to_live_seconds/60",
+      "LowerPAMemoryLimitForNonMainRenderers", "ANGLETrimMemoryOnIdle,*BFCachePerformanceManagerPolicy", 158,
+      eightGiB, true, {});
+  XCTAssertEqual(features, "BackForwardCacheSize:cache_size/4,ANGLEPurgeableBufferPool,KillSpareRenderOnMemoryPressure");
+  const auto noCache =
+      dew::AppendChromiumMemoryFeatures("", "", "BackForwardCache", "", 158, eightGiB, true, {});
+  XCTAssertFalse(Lists(noCache, "BackForwardCacheSize"));
+  XCTAssertFalse(Lists(noCache, "BackForwardCacheTimeToLiveControl"));
+  XCTAssertFalse(Lists(noCache, "BFCachePerformanceManagerPolicy"));
+}
+
 - (void)testFedCmOnlyWithPatch0055AndItsExtrasStayOff {
   XCTAssertTrue(Lists(FedCmDisabledFeatures(false), "FedCm"));
   XCTAssertTrue(Lists(FedCmDisabledBlinkFeatures(false), "FedCm"));

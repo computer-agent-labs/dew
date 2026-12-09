@@ -252,9 +252,11 @@ final class CEFExtensionsController: ExtensionsController {
     onChange?()
   }
 
-  func acceptNewPermissions(_ id: String) async throws {
+  func acceptNewPermissions(_ id: String, version: String?) async throws {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
-    let error: String? = await withCheckedContinuation { c in core.acceptNewPermissions(ofExtension: id) { c.resume(returning: $0) } }
+    let error: String? = await withCheckedContinuation { c in
+      core.acceptNewPermissions(ofExtension: id, version: version) { c.resume(returning: $0) }
+    }
     if let error { throw EngineError.failed(error) }
     await refresh()
     onChange?()

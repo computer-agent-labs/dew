@@ -287,7 +287,15 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "not enabled behind the user's back")
     XCTAssertTrue(controller.acceptedPermissions.isEmpty)
 
-    try await model.acceptNewPermissions(ubol, in: work, activate: false)
+    // The prompt showed another version's permissions (an update came in under it): refused, nothing granted.
+    do {
+      try await model.acceptNewPermissions(ubol, version: "0.0.0-shown-before-the-update", in: work, activate: false)
+      XCTFail("a version the user didn't see is never granted")
+    } catch {}
+    XCTAssertTrue(controller.acceptedPermissions.isEmpty)
+    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled)
+
+    try await model.acceptNewPermissions(ubol, version: model.info(ubol)!.version, in: work, activate: false)
     XCTAssertEqual(controller.acceptedPermissions, [ubol])
     XCTAssertTrue(controller.installed.first { $0.id == ubol }!.isEnabled)
     XCTAssertTrue(model.needingPermissionApproval.isEmpty)
@@ -859,7 +867,7 @@ private final class SlowExtensionsController: ExtensionsController {
     try? await Task.sleep(nanoseconds: calls == 1 ? firstCallDelay : 60_000_000)
     try await mock.setEnabled(id, enabled: enabled)
   }
-  func acceptNewPermissions(_ id: String) async throws { try await mock.acceptNewPermissions(id) }
+  func acceptNewPermissions(_ id: String, version: String?) async throws { try await mock.acceptNewPermissions(id, version: version) }
   func uninstall(_ id: String) async throws { try await mock.uninstall(id) }
   func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }

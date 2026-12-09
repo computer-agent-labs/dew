@@ -879,8 +879,9 @@ final class ExtensionsSystem {
     }
   }
 
-  /// "Allow and turn on" (`allow`) / "Remove" (`remove`) / "Not now" (neither).
-  func answerNewPermissions(_ id: String, allow: Bool, remove: Bool = false) {
+  /// "Allow and turn on" (`allow`) / "Remove" (`remove`) / "Not now" (neither). `version`: the version whose permissions
+  /// the prompt showed; an update since then is refused, never granted unseen.
+  func answerNewPermissions(_ id: String, allow: Bool, remove: Bool = false, version: String? = nil) {
     // An outside agent's Allow accepts nothing, as an install's: the prompt stays up for the person (`OutsideAgentAccess`).
     if allow, let refusal = OutsideAgentAccess.extensionTrustRefusal(.newPermissions, outsideAgent: AgentInput.outsideAgentActive) {
       AgentInput.refused = refusal
@@ -897,7 +898,7 @@ final class ExtensionsSystem {
     let activate = permissionsPromptActivates
     Task {
       do {
-        try await model.acceptNewPermissions(id, in: workspace, activate: activate)
+        try await model.acceptNewPermissions(id, version: version, in: workspace, activate: activate)
         context.showToast(ToastRequest(title: "\(info.name) is on", icon: "checkmark.circle.fill", sentiment: .positive))
       } catch {
         context.showToast(ToastRequest(title: "Couldn't turn on \(info.name)", subtitle: "Try again.",

@@ -6,7 +6,8 @@
 # NOTE: the app must run Chromium with --disable-field-trial-config.
 #
 # --branch B: which CEF branch to build (default 8127):
-#   8127: CEF 158.0.3 (commit 8c29be2), Chromium 158.0.8127.18: the release engine since the move to 158.
+#   8127: CEF 158.0.7 (commit 8900448), Chromium 158.0.8127.108: the release engine since the move to 158 (158.0.3,
+#         Chromium 158.0.8127.18, until the security refit of 2026-12-08).
 #         Tree ../cef-chromium-build-158 next to the main checkout, patches docs/engine-cef-patches/*.patch. The tree
 #         is checked out at exactly that commit, so it matches the stock dist (headers, wrapper) from the CEF CDN
 #         (scripts/bootstrap-cef.sh --stock). A dev build repoints ThirdParty/cef/current at its dist.
@@ -56,7 +57,7 @@ done
 # Per branch: the CEF version of its stock dist, the CEF commit to check out, the source tree's folder next to the
 # main checkout, and its patches.
 case "$BRANCH" in
-  8127) CEF_VERSION=158.0.3+g8c29be2+chromium-158.0.8127.18; CEF_COMMIT=8c29be240971eebee960ac92114d3efccb5780ff
+  8127) CEF_VERSION=158.0.7+g8900448+chromium-158.0.8127.108; CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
         TREE=cef-chromium-build-158; PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
   *) echo "unknown CEF branch $BRANCH: only branch 8127 is supported; the 156 set is no longer in this tree" >&2; exit 2 ;;
 esac

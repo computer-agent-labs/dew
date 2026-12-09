@@ -124,6 +124,8 @@ extension SelfTestRunner {
     }
     metrics["extperm.updateMs"] = Date().timeIntervalSince(t1) * 1000
     let added = updated?.newPermissions ?? []
+    // The version whose new permissions were seen here: what the accept below grants, as Dew's prompt passes it.
+    let seenVersion = updated?.version
     check("update-needs-approval", updated?.version == "2.0" && updated?.isEnabled == false && updated?.needsPermissionApproval == true,
           "version=\(updated?.version ?? "nil") enabled=\(String(describing: updated?.isEnabled)) new=\(added) updateErr=\(updateError ?? "nil") manifestHits=\(server.requests("/ext-update/updates.xml")) crxHits=\(server.requests("/ext-update/probe-2.0.crx"))")
     check("new-permissions-in-plain-words", added == ["Read and change all your data on all websites"], "new=\(added) granted=\(updated?.permissions ?? [])")
@@ -152,7 +154,7 @@ extension SelfTestRunner {
     }
     let t2 = Date()
     var acceptError: String?
-    do { try await ext.acceptNewPermissions(id) } catch { acceptError = "\(error)" }
+    do { try await ext.acceptNewPermissions(id, version: seenVersion) } catch { acceptError = "\(error)" }
     seen.watching = false
     let shown = seen.windows
     metrics["extperm.acceptMs"] = Date().timeIntervalSince(t2) * 1000
