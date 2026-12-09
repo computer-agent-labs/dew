@@ -106,7 +106,7 @@ public enum SettingsSearch {
     "search-from-any-app": Extra(keywords: "global hotkey spotlight"),
     "same-key-for-focus-mode": Extra(keywords: "keyboard"),
     "shortcut-conflicts": Extra(subtitle: "Which wins when a website uses the same keys.", keywords: "keyboard conflict"),
-    "override-modifier": Extra(keywords: "keyboard fn function control"),
+    "override-modifier": Extra(keywords: "keyboard fn function control globe none", revealedBy: "settings.shortcut-mapping"),
     // Advanced
     "unload-unused-pages": Extra(group: "Performance", keywords: "memory ram sleep tabs"),
     "unload-after": Extra(group: "Performance", subtitle: "How long a page you left stays loaded. Shorter saves memory.",

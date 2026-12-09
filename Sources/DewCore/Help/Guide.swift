@@ -91,9 +91,14 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// confuses). A guide can't know ahead which it is (Dew Agent writes it before the person might flip it), so it says this.
   public static let overrideKeyToken = "{overrideKey}"
 
-  /// The override key as a note names it: fn, the Globe key, unless Control is set.
+  /// The override key as a note names it: fn, the Globe key, or Control; "no key" when there's none (None, or Classic
+  /// without single-key shortcuts: `CommandSettings.activeOverrideModifier`).
   public static func overrideKeyName(_ modifier: OverrideModifier) -> String {
-    modifier == .control ? "Control" : "fn (Globe)"
+    switch modifier {
+    case .function: return "fn (Globe)"
+    case .control: return "Control"
+    case .none: return "no key"
+    }
   }
 
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
@@ -125,7 +130,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// and the one override key set there now.
   @MainActor
   public static func shown(_ note: String, env: CommandEnvironment?) -> String {
-    Self.note(note, overrideKey: overrideKeyName(env?.settings.settings.overrideModifier ?? .function)) {
+    Self.note(note, overrideKey: overrideKeyName(env?.settings.settings.activeOverrideModifier ?? .function)) {
       env?.shortcuts.glyphs(for: CommandID($0))
     }
   }

@@ -104,8 +104,17 @@ public enum ShortcutMappingMode: String, Codable, CaseIterable, Sendable {
     .map { ($0.rawValue, $0.name) })
 }
 
-/// The override modifier: held, Dew has the keys (`ShortcutModePreference.mode`).
+/// The override modifier: held, Dew has the keys (`ShortcutModePreference.mode`). `none`: no key does; fn (the Globe key)
+/// and Control stay macOS's and the website's.
 public enum OverrideModifier: String, Codable, CaseIterable, Sendable {
-  case function, control
-  public var flag: ShortcutModifiers { self == .function ? .function : .control }
+  case function, control, none
+
+  /// The flag held; empty for `none` (nothing is ever the override key then).
+  public var flag: ShortcutModifiers {
+    switch self {
+    case .function: return .function
+    case .control: return .control
+    case .none: return []
+    }
+  }
 }

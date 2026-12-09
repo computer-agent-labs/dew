@@ -368,9 +368,9 @@
       "place" : "Settings › Shortcuts"
     },
     {
-      "description" : "Use Control as the override key, in Settings › Shortcuts.",
+      "description" : "Override key, in Settings › Shortcuts (unless Classic shortcuts have single keys off).",
       "id" : "settings.override-modifier",
-      "name" : "Use Control as the override key",
+      "name" : "Override key",
       "place" : "Settings › Shortcuts"
     },
     {

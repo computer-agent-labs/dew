@@ -135,8 +135,7 @@ public final class KeyEventPipeline {
         // What the key matches first (AZERTY's ⌘ + the "&" key is ⌘1, ⌥ + it ⌥1).
         let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
         let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
-        let modifiers = flags.subtracting(env.overrideFlag)
-        let shortcut = Shortcut(key, modifiers)
+        let shortcut = Shortcut(key, recordedModifiers(flags, key: key))
         if env.shortcuts.refusal(shortcut, for: recording.id) != nil {
           keyboard.recordingRefused = shortcut
           return consumed(event)
@@ -182,7 +181,8 @@ public final class KeyEventPipeline {
         capture(nil)
       } else {
         let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
-        capture(Shortcut(ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_"), flags.subtracting(env.overrideFlag)))
+        let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
+        capture(Shortcut(key, recordedModifiers(flags, key: key)))
       }
       return consumed(event)
     }
@@ -725,7 +725,7 @@ public final class KeyEventPipeline {
     if case .other = snapshot.window { return nil }
     guard let match = secondPassMatch(event, snapshot: snapshot), !match.shortcut.isSingleKey,
           !Self.editMenuShortcuts.contains(match.shortcut) else { return nil }
-    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind)
+    let overrideRunsIt = !env.overrideFlag.isEmpty && !(env.isLayerBehind(match.id) || match.shortcut.layerBehind)
     // A Peek or sign-in popup reports as the main page: it's the popup's page that has the key.
     if context.popupModalTabID != nil {
       return KeptShortcut(id: match.id, shortcut: match.shortcut, site: Self.siteName(renamed: nil, url: context.popupModalURL),
@@ -743,7 +743,7 @@ public final class KeyEventPipeline {
   ]
 
   /// The page kept a Dew shortcut Dew would have run after it: "<Site> is using ⌘K", and "Hold fn" when holding the
-  /// override key would make Dew run it (`KeptShortcut.overrideRunsIt`). Once a day at most for the same site and shortcut, like "Shortcuts disabled" (a key used on purpose,
+  /// override key would make Dew run it (never with no override key) (`KeptShortcut.overrideRunsIt`). Once a day at most for the same site and shortcut, like "Shortcuts disabled" (a key used on purpose,
   /// ⌘D for another cursor in a code editor, doesn't keep asking).
   private func showPageKeptShortcutToast(_ kept: KeptShortcut) {
     let site = kept.site
@@ -786,7 +786,8 @@ public final class KeyEventPipeline {
       id: "shortcutsDisabled-\(day)", title: "Shortcuts disabled",
       subtitle: "Currently, \(env.currentShortcutMode == .preferDew ? "Dew" : "website") shortcuts are preferred.",
       icon: "keyboard.fill", importance: .critical, sentiment: .negative, decaying: true,
-      shortcut: Shortcut(fake: "", env.overrideFlag), shortcutText: "Hold"))
+      // "Hold fn" only while there's an override key to hold.
+      shortcut: env.overrideFlag.isEmpty ? nil : Shortcut(fake: "", env.overrideFlag), shortcutText: env.overrideFlag.isEmpty ? nil : "Hold"))
   }
 
   // MARK: - Modifier flags
@@ -798,7 +799,8 @@ public final class KeyEventPipeline {
     longPressTimer.cancel()
     if keyboard.modifiersLongPressed { keyboard.modifiersLongPressed = false }
 
-    env.setOverrideMode(flags.contains(env.overrideFlag))
+    // No override key (None, or Classic without single keys): fn and Control are never it, whatever is held.
+    env.setOverrideMode(!env.overrideFlag.isEmpty && flags.contains(env.overrideFlag))
 
     var doubleTapped = false
     if !flags.isEmpty, let last = keyboard.lastNonEmptyModifiers {
@@ -831,6 +833,15 @@ public final class KeyEventPipeline {
   }
 
   // MARK: - Helpers
+
+  /// The modifiers a pressed key records with: without the override key, and never fn on an arrow, Page Up or Page
+  /// Down (macOS sets it on every one of their presses, whatever the override key: saved, the shortcut wouldn't match a
+  /// press under another override key, style or Mac; `Shortcut.matchingModifiers` adds it back when matching).
+  private func recordedModifiers(_ flags: ShortcutModifiers, key: ShortcutKey) -> ShortcutModifiers {
+    var modifiers = flags.subtracting(env.overrideFlag)
+    if key.isArrow || key == .pageUp || key == .pageDown { modifiers.remove(.function) }
+    return modifiers
+  }
 
   /// ⌘ alone + a number-row key typing something other than its digit (French PC's "-" key, Czech's "+", AZERTY's ( ):
   /// the key event as ⌘ + that digit, for the main menu. Chrome decides the digit before any menu item, so a menu item

@@ -41,7 +41,7 @@ final class OverrideDimView: NSView {
 
   private func readDim() -> Bool {
     guard let env = app.commandSystem?.env else { return false }
-    return OverrideDim.dimmed(area, env: env)
+    return OverrideDim.dimmed(area, env: env, focus: app.focus)
   }
 
   @available(*, unavailable)
