@@ -108,9 +108,10 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: "2.10.0"
+  # Convex Swift republished with a universal (arm64 + x86_64) macOS library: docs/dependencies.md, "Convex Swift".
   ConvexMobile:
-    url: https://github.com/get-convex/convex-swift
-    exactVersion: "0.8.2"
+    url: https://github.com/computer-agent-labs/convex-swift
+    exactVersion: "0.8.2-universal.1"
 
 targetTemplates:
   CEFHelper:

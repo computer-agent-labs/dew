@@ -1,7 +1,11 @@
 {
- "convexSwift": "0.8.2",
+ "convexSwift": "0.8.2-universal.1",
+ "convexSwiftRevision": "1e21c3835136e0a7f7548d180b392ef80fc2011b",
  "convexMobileCommit": "59081a707f3b13a7d3268e028e41c55316c46996",
- "target": "aarch64-apple-darwin",
+ "targets": [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin"
+ ],
  "crates": [
   {
    "name": "aho-corasick",

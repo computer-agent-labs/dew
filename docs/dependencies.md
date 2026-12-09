@@ -12,14 +12,15 @@ made at every build by `scripts/generate-acknowledgements.py`. Most of it needs 
   needs nothing, but the build fails if it has no license file.
 
 Two need a hand when they change:
-- **Convex Swift's Rust crates.** Its prebuilt library (`libconvexmobile-rs.xcframework`) is built from
-  `get-convex/convex-mobile`'s `rust/` crate, and ships no notices for the crates in it. Their list is
+- **Convex Swift's Rust crates.** Its library (`libconvexmobile-rs.xcframework`) is built from
+  `convex/convex-mobile`'s `rust/` crate, and ships no notices for the crates in it. Their list is
   `Licenses/convex-mobile-rs.json`, for one Convex Swift version: the build fails when `project.yml`'s
-  ConvexMobile pin moves without it. To make it again, find the convex-mobile commit the library was built from (the
-  latest convex-swift commit touching `libconvexmobile-rs.xcframework` names it; for 0.8.2 it's 0.8.1's "Update native
-  libconvexmobile with bug fix", convex-mobile `59081a707f3b`), then run
-  `scripts/generate-convex-rust-licenses.py --convex-swift <version> --commit <sha>`. It needs git, cargo and the
-  network, and builds or runs nothing it downloads.
+  ConvexMobile pin moves without it. To make it again, run
+  `scripts/generate-convex-rust-licenses.py --convex-swift <version> --commit <sha>` with the version `project.yml`
+  pins and the convex-mobile commit its library was built from (the release's `FORK.md` names it: "Convex Swift: the
+  universal build" below). It lists the crates of both macOS slices, arm64 and x86_64, and records the commit the
+  version's tag names, which the build checks against what SwiftPM resolved. It needs git, cargo and the network, and
+  builds or runs nothing it downloads.
 - **Code or data from elsewhere** that isn't a package (a port like `HSLuv.swift`, code generated from Chromium's
   autofill patterns, a bundled list like the Public Suffix List): add it to `Licenses/manual.json` with its license
   text and the files it covers.
@@ -30,6 +31,37 @@ Two need a hand when they change:
   CLDR 49, all credited on the page under the Unicode License v3. The script names both versions and each file's
   SHA-256 at its top: to move on, change them and run it (`--check` says whether the committed table is current).
   Emoji 15.1 is what macOS 15.0 draws; Emoji 16.0 needs macOS 15.4. The keywords have been CLDR's since 2026-11-17.
+
+## Convex Swift: the universal build
+
+Dew takes Convex Swift (`ConvexMobile`, the sync doorbell in `DewSync`) from `computer-agent-labs/convex-swift`, which
+republishes each `convex/convex-swift` release with its Rust library's macOS slice universal. Upstream ships that slice
+for arm64 only, so `DewSync` couldn't link for Intel Macs with it.
+
+- **What a release is:** upstream's release tag plus one commit. The macOS library's arm64 part is upstream's file, byte
+  for byte; its x86_64 part is built from the convex-mobile commit upstream's library was built from, with the same
+  Rust release, and its generated Swift bindings must match upstream's. The Swift sources and iOS slices are
+  upstream's. The xcframework is a release download, taken by URL and checksum. That repository's `FORK.md` says how
+  it's built and checked; each release's `FORK.md` names its inputs.
+- **Releases come by a daily workflow there:** it makes `<version>-universal.1` for each new upstream release, and
+  publishes nothing when a check fails or upstream's build process changes. GitHub turns that schedule off after 60 days
+  with no activity in the repository, and Convex's releases can be further apart, so don't assume a release is there:
+  look, and re-enable the workflow or run it by hand for the version.
+- **Its pin:** `project.yml`'s ConvexMobile `exactVersion`, `<version>-universal.<n>`. The package keeps the identity
+  `convex-swift`, so the Acknowledgements page lists it as Convex Swift with that version. Dew moves the pin when it
+  chooses, as with any package:
+  1. Make sure the release exists (above).
+  2. Check its x86_64 slice yourself, away from GitHub: with the Xcode the release's `FORK.md` names, rebuild it with
+     that repository's `scripts/build-universal.sh --version <version> --release <n>` and compare with its
+     `scripts/compare-slices.py --same-xcode` (its `FORK.md`, "Checking a release yourself"). Every object must be the
+     same, the C ones (aws-lc: the crypto and TLS) included. Without `--same-xcode` it checks only the Rust objects,
+     which is fine for a look while working but not before an Intel Dew ships.
+  3. Move the pin, and regenerate the Rust licenses ("Licenses" above) with the convex-mobile commit the release's
+     `FORK.md` names. That also records the commit the tag names: the build refuses to go on if the tag later moves,
+     since Dew commits no `Package.resolved` to pin it.
+  4. Build, and run the sync unit tests.
+- **When upstream ships x86_64** (its xcframework's `Info.plist` lists `macos-arm64_x86_64`): go back to
+  `convex/convex-swift`.
 
 ## GRDB: Zetetic's SQLCipher fork
 
