@@ -40,7 +40,7 @@ enum GradientMetal {
   /// One draw: the bytes both shaders read, the stops, and the strip's vertex order.
   struct Draw {
     var globals = [UInt8](repeating: 0, count: 96)
-    var stops: [Float16] = []
+    var stops: [Half] = []
     /// Triangle strips, drawn in order: RenderBox's one quad (`[1 0 2 3]`), or, for a rect it anti-aliases, its inset
     /// quad and the rim around it (vertices 4...7 are the inset corners).
     var strips: [[UInt16]] = [[1, 0, 2, 3]]
@@ -90,10 +90,10 @@ enum GradientMetal {
       put(geometry.scale, at: 68); put(geometry.offset, at: 72)
       put(Float(bitPattern: 0x2F80_0000), at: 76)  // depth: RenderBox's 1 × 2⁻³²
       put(UInt32(geometry.radial ? 1 : 0), at: 80)
-      put(Float16(Float(n - 1)), at: 84)
+      put(Half(Float(n - 1)), at: 84)
       for stop in fill.stops {
-        stops += [Float16(SwiftUIGradient.renderBoxComponent(stop.r)), Float16(SwiftUIGradient.renderBoxComponent(stop.g)),
-                  Float16(SwiftUIGradient.renderBoxComponent(stop.b)), Float16(Float(stop.a))]
+        stops += [Half(SwiftUIGradient.renderBoxComponent(stop.r)), Half(SwiftUIGradient.renderBoxComponent(stop.g)),
+                  Half(SwiftUIGradient.renderBoxComponent(stop.b)), Half(Float(stop.a))]
       }
       // The lookup reads stop i + 1 also at t = 1 (mixed by 0): repeat the last.
       stops += stops.suffix(4)

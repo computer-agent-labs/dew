@@ -372,6 +372,25 @@ class LintTests(unittest.TestCase):
                                                          "import AppKit // see: import SwiftUI\n"
                                                          "let s = \"public import SwiftUIKit\"\n"), [])
 
+    # 23. No Float16.
+
+    def test_float16_fails_in_sources_and_tests(self):
+        for code in ("var stops: [Float16] = []", "let h = Float16(t)", "x = Float(Float16(bitPattern: 0x3C00))"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"import Metal\n{code}\n"), [(2, code)])
+        self.write("Tests/DewCoreTests/A.swift", "import XCTest\nlet n = Float16(1)\n")
+        new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertIn(("../Tests/DewCoreTests/A.swift", 2), [(rel, line) for rel, line, _, _ in new])
+
+    def test_float16_in_a_comment_a_longer_name_half_swift_or_the_half_test_is_fine(self):
+        self.assertEqual(self.findings("DewCore/A.swift", "/// as `Float16` rounds\nlet h = Half(t) // not Float16\n"
+                                                         "let myFloat16Table = 1\n"), [])
+        self.write("Tests/DewCoreTests/DesignSystem/HalfTests.swift", "import XCTest\nlet n = Float16(1)\n")
+        self.write("Sources/DewCore/DesignSystem/Half.swift", "#if arch(arm64)\npublic typealias Half = Float16\n"
+                   "#else\npublic typealias Half = SoftHalf\n#endif\n")
+        new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual(new, [])
+
     # 14. Labels.
 
     def test_a_label_ending_in_an_ellipsis_fails(self):

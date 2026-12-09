@@ -233,7 +233,7 @@ enum BlurMetal {
           pass.colorAttachments[0].storeAction = .store
           guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
           encoder.setRenderPipelineState(variant.source8 ? fill : fill16)
-          var opacity = Float(Float16(Float(layer.alpha)))
+          var opacity = Float(Half(Float(layer.alpha)))
           encoder.setFragmentBytes(&opacity, length: 4, index: 0)
           encoder.setFragmentTexture(coverage, index: 0)
           encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)

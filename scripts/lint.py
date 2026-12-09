@@ -103,6 +103,10 @@
    form passes (search words that list both), and so do outside names as their owners write them (SPELLING_NAMES: the
    Open Government Licence). A stored key, wire value, outside file name or E2E capture name that must stay says why
    with `// lint: spelling-ok <why>` on its line or in the comment lines right above it.
+23. No `Float16` outside Half.swift and HalfTests (FLOAT16_ALLOWED): Swift doesn't have it on Intel Macs, so another
+   Swift file under Sources/ or Tests/ that names it doesn't build there. Use `Half` (Sources/DewCore/DesignSystem/
+   Half.swift): `Float16` on Apple silicon, behind `#if arch(arm64)`, and the software `SoftHalf` on Intel Macs, bit for
+   bit the same. HalfTests compares the two on Apple silicon only.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -206,6 +210,12 @@ SWIFTUI_IMPORT = re.compile(r"(?:^|;)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:public|p
                             r"import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
                             r"(?:SwiftUI|SwiftUICore|Charts)(?:[.\s;]|$)")
 TESTS_DIR = "Tests"
+# 23. No Float16 (not on Intel Macs): code, not comments.
+FLOAT16 = re.compile(r"\bFloat16\b")
+FLOAT16_ALLOWED = (
+    "DewCore/DesignSystem/Half.swift",  # Half is Float16 on arm64
+    "../Tests/DewCoreTests/DesignSystem/HalfTests.swift",  # SoftHalf against Float16, on arm64 only
+)
 HARNESS_DEPTH = 2
 # 10. Local types in the harness: a type declaration, and a declaration that opens a type's scope (members inside it
 # aren't in a body). `class var`, `class func`, `class override func` and the like are members, not types.
@@ -335,6 +345,15 @@ def swiftui_imports(rel, lines):
     """An import of SwiftUI or Swift Charts: Dew's UI is AppKit."""
     return [(rel, i + 1, line.strip(WHITESPACES), "imports SwiftUI or Swift Charts: Dew's UI is AppKit only (docs/app-ui.md)")
             for i, line in enumerate(lines) if SWIFTUI_IMPORT.search(line.split("//")[0])]
+
+
+def float16(rel, lines):
+    """Swift's `Float16`, which Intel Macs don't have."""
+    if rel in FLOAT16_ALLOWED:
+        return []
+    return [(rel, i + 1, line.strip(WHITESPACES), "names Swift's Float16, which Intel Macs don't have: use `Half` "
+             "(Sources/DewCore/DesignSystem/Half.swift), bit for bit the same")
+            for i, line in enumerate(lines) if FLOAT16.search(code_of(line))]
 
 
 def swift_files(sources):
@@ -1221,6 +1240,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         lengths += n
         strict += found
         findings += swiftui_imports(rel, lines)
+        findings += float16(rel, lines)
         findings += text_size(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
@@ -1239,6 +1259,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
             test_lines = read_lines(os.path.join(tests, rel))
             findings += swiftui_imports("../" + tests_dir + "/" + rel, test_lines)
             findings += british_spelling("../" + tests_dir + "/" + rel, test_lines)
+            findings += float16("../" + tests_dir + "/" + rel, test_lines)
     problems = []
     if own:
         problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]
@@ -1362,7 +1383,7 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion, no brand font outside Private/, American spelling).")
+                                                 "every animation length through Motion, no brand font outside Private/, American spelling, no Float16).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

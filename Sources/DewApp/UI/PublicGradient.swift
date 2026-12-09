@@ -1,4 +1,5 @@
 import CoreGraphics
+import DewCore
 import Dispatch
 import Foundation
 
@@ -56,8 +57,8 @@ enum PublicGradient {
 
   /// The color plus its dither offset, in half, written as 8 bits (the half × 255 is exact in Float).
   @inline(__always)
-  private static func write(_ color: Float16, _ dither: Float16) -> UInt8 {
-    let o = Float(Float16(Float(color) + Float(dither)))
+  private static func write(_ color: Half, _ dither: Half) -> UInt8 {
+    let o = Float(Half(Float(color) + Float(dither)))
     return UInt8(max(0, min(255, (o * 255).rounded(.toNearestOrEven))))
   }
 
@@ -70,7 +71,7 @@ enum PublicGradient {
     /// Radial: t = |g| × scale + offset (RenderBox's fma); axial: t = gx.
     let scale, offset: Float
     /// The color for each half t in 0...1 (index = its bit pattern), the stops mixed as the shader mixes them.
-    let lut: [(r: Float16, g: Float16, b: Float16)]
+    let lut: [(r: Half, g: Half, b: Half)]
 
     init?(_ fill: SwiftUIGradient.Fill, scale deviceScale: CGFloat) {
       // The display list's matrix: drawing space → transform → moved by origin → device pixels (y down from the top).
@@ -103,7 +104,7 @@ enum PublicGradient {
     }
 
     @inline(__always)
-    func color(x: Int, y: Int) -> (r: Float16, g: Float16, b: Float16) {
+    func color(x: Int, y: Int) -> (r: Half, g: Half, b: Half) {
       let px = Double(x) + 0.5, py = Double(y) + 0.5
       let gx = Float(ax * px + bx * py + cx)
       let t: Float
@@ -113,25 +114,26 @@ enum PublicGradient {
       } else {
         t = gx
       }
-      let h = Float16(t)
-      // saturate: NaN and below 0 → 0, above 1 → 1.
-      let index = h > 0 ? (h < 1 ? Int(h.bitPattern) : 0x3C00) : 0
+      let h = Half(t).bitPattern
+      // saturate: NaN and below 0 → 0, above 1 → 1. On the bits: a set sign bit is below 0 (or −NaN), above +∞ is NaN,
+      // and from 0x3C00 (1) up is 1 or more.
+      let index = h & 0x8000 != 0 || h > 0x7C00 ? 0 : Int(min(h, 0x3C00))
       return lut[index]
     }
 
     /// The shader's stop lookup for every half t in 0...1.
-    static func table(_ stops: [SwiftUIGradient.Stop]) -> [(r: Float16, g: Float16, b: Float16)] {
+    static func table(_ stops: [SwiftUIGradient.Stop]) -> [(r: Half, g: Half, b: Half)] {
       let colors = stops.map { stop in
-        (Float16(SwiftUIGradient.renderBoxComponent(stop.r)), Float16(SwiftUIGradient.renderBoxComponent(stop.g)),
-         Float16(SwiftUIGradient.renderBoxComponent(stop.b)))
+        (Half(SwiftUIGradient.renderBoxComponent(stop.r)), Half(SwiftUIGradient.renderBoxComponent(stop.g)),
+         Half(SwiftUIGradient.renderBoxComponent(stop.b)))
       }
-      let last = Float16(Float(colors.count - 1))
-      var lut = [(r: Float16, g: Float16, b: Float16)](repeating: (0, 0, 0), count: 0x3C01)
+      let last = Half(Float(colors.count - 1))
+      var lut = [(r: Half, g: Half, b: Half)](repeating: (Half(bitPattern: 0), Half(bitPattern: 0), Half(bitPattern: 0)), count: 0x3C01)
       for bits in 0...0x3C00 {
-        let t = Float16(bitPattern: UInt16(bits))
-        let u = Float16(Float(t) * Float(last))
+        let t = Half(bitPattern: UInt16(bits))
+        let u = Half(Float(t) * Float(last))
         let i = min(Int(Float(u)), colors.count - 1)
-        let f = u - Float16(Float(i))
+        let f = u - Half(Float(i))
         let a = colors[i], b = colors[min(i + 1, colors.count - 1)]
         lut[bits] = (mixed(a.0, b.0, f), mixed(a.1, b.1, f), mixed(a.2, b.2, f))
       }
@@ -139,8 +141,8 @@ enum PublicGradient {
     }
 
     /// Metal's `mix(a, b, f)` in half as the GPU does it (matched against 4 other orders): fma(b, f, fma(−a, f, a)).
-    static func mixed(_ a: Float16, _ b: Float16, _ f: Float16) -> Float16 {
-      Float16(Double(b) * Double(f) + Double(Float16(Double(a) - Double(a) * Double(f))))
+    static func mixed(_ a: Half, _ b: Half, _ f: Half) -> Half {
+      Half(Double(b) * Double(f) + Double(Half(Double(a) - Double(a) * Double(f))))
     }
   }
 
@@ -148,12 +150,12 @@ enum PublicGradient {
 
   /// Each channel's 32 × 32 dither offsets in half: the noise value n (0...255) → n/255 as a half → `fma(n, 2/255,
   /// −1/255)` with RenderBox's half constants (0x2004, 0x9C04), one rounding.
-  private static let dither: (r: [Float16], g: [Float16], b: [Float16]) = {
-    let scale = Double(Float16(bitPattern: 0x2004)), bias = Double(Float16(bitPattern: 0x9C04))
-    func offsets(_ channel: Int) -> [Float16] {
+  private static let dither: (r: [Half], g: [Half], b: [Half]) = {
+    let scale = Double(Half(bitPattern: 0x2004)), bias = Double(Half(bitPattern: 0x9C04))
+    func offsets(_ channel: Int) -> [Half] {
       (0..<1024).map { i in
-        let n = Double(Float16(Double(noiseTile[i * 3 + channel]) / 255))
-        return Float16(n * scale + bias)
+        let n = Double(Half(Double(noiseTile[i * 3 + channel]) / 255))
+        return Half(n * scale + bias)
       }
     }
     return (offsets(0), offsets(1), offsets(2))
