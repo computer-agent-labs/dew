@@ -1820,8 +1820,7 @@ final class ReportThread: NSView {
     weak var owner: ReportThread?
     private var parts: [NSView] = []
     let field = NSTextField()
-    private var sendButton: BasicButton?
-    private var sendTip: ToolTip?
+    private var sendButton: ComposerSendButton?
     private var clipTip: ToolTip?
     /// "Sending…" under the box while an answer goes (how far its pictures and recordings have got is the strip's bar).
     private let sendingLine = reportLabel("Sending…", size: 12, color: Settings.secondaryText)
@@ -1884,10 +1883,9 @@ final class ReportThread: NSView {
       let media = owner?.media
       let nothing = trimmed.isEmpty && (media?.items.isEmpty ?? true)
       let off = sending || nothing || (media?.preparing ?? 0) > 0 || DewReportLimits.length(trimmed) > DewReportLimits.reply
-      guard let sendButton, let owner else { return }
-      // Dew Agent's send: the accent when there's something to send, the secondary colour (and deaf) when not.
-      sendButton.setColor(off ? .secondaryLabelColor : owner.app.palette.accent)
-      sendButton.isEnabled = !off
+      guard let sendButton else { return }
+      // The Agents hub's Send: on in the accent when there's something to send, at half strength (and deaf) when not.
+      sendButton.update(stops: false, enabled: !off, tip: "Send")
     }
 
     /// How much of the pictures and recordings has gone while they upload: the strip's bar over the answer (design rule
@@ -1896,14 +1894,11 @@ final class ReportThread: NSView {
       owner?.mediaStrip.progress = part < 1 ? part : nil
     }
 
-    /// Send at the box's end (Dew Agent's composer send, `paperplane.fill` at 15 pt): ↩ and ⌘↩ in the field do the same.
-    private func makeSend(app: AppState, owner: ReportThread) -> BasicButton {
-      let send = BasicButton(symbol: "paperplane.fill", pointSize: DewType.icon(15), color: .secondaryLabelColor)
+    /// Send at the box's end (the Agents hub's, `ComposerSendButton`): ↩ and ⌘↩ in the field do the same.
+    private func makeSend(app: AppState, owner: ReportThread) -> ComposerSendButton {
+      let send = ComposerSendButton(app: app)
+      send.sendID = "report.thread.send"
       send.action = { [weak owner] in owner?.sendReply() }
-      AccessibilityFixes.setLabel("Send", on: send)
-      send.setAccessibilityIdentifier("report.thread.send")
-      ViewAnchors.tag(send, "report.thread.send")
-      sendTip = ToolTip(on: send, app: app, text: { "Send" })
       return send
     }
 
@@ -2259,11 +2254,14 @@ final class ReportThread: NSView {
   final class Answer: NSView, DialogContent {
     private let field: NSTextField
     private let box = NSView()
-    var send: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let send { box.addSubview(send) } } }
+    var send: ComposerSendButton? { didSet { oldValue?.removeFromSuperview(); if let send { box.addSubview(send) } } }
     /// The paperclip before Send (pictures and recordings for the answer).
     var clip: BasicButton? { didSet { oldValue?.removeFromSuperview(); if let clip { box.addSubview(clip) } } }
     static let maxLines = 6
     private static let iconSide: CGFloat = 28
+    /// The icons' room from the box's top and bottom on one line, and Send's from its end, as in the Agents hub.
+    private static let iconInset: CGFloat = 11
+    private static let endInset: CGFloat = 14
     /// The field's lines at its font (it follows Text size): one line as the field draws it, its cell's padding with it,
     /// and each line after that.
     static func lines(_ font: NSFont?) -> (first: CGFloat, next: CGFloat) {
@@ -2274,8 +2272,8 @@ final class ReportThread: NSView {
       return (ceil(cell.cellSize(forBounds: CGRect(x: 0, y: 0, width: 10_000, height: 10_000)).height), NSLayoutManager().defaultLineHeight(for: font))
     }
     private var lines: (first: CGFloat, next: CGFloat) { Self.lines(field.font) }
-    /// The room above and below the field in the box: one line is as tall as the icons and 4 pt each side.
-    private var inset: CGFloat { max(6, (Self.iconSide + 8 - lines.first) / 2) }
+    /// The room above and below the field in the box: one line is as tall as the icons and `iconInset` each side.
+    private var inset: CGFloat { max(6, (Self.iconSide + 2 * Self.iconInset - lines.first) / 2) }
     private var iconsWidth: CGFloat { CGFloat([clip, send].compactMap { $0 }.count) * Self.iconSide }
     init(field: NSTextField) {
       self.field = field
@@ -2290,7 +2288,7 @@ final class ReportThread: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    private func fieldWidth(_ width: CGFloat) -> CGFloat { max(0, width - 10 - iconsWidth - 4) }
+    private func fieldWidth(_ width: CGFloat) -> CGFloat { max(0, width - 10 - iconsWidth - Self.endInset) }
     private func fieldHeight(_ width: CGFloat) -> CGFloat {
       let w = fieldWidth(width)
       let lines = self.lines
@@ -2307,7 +2305,7 @@ final class ReportThread: NSView {
       // On the field's last line, at the box's end: Send last, the paperclip before it. The box isn't flipped: its last line
       // is the field's bottom, at its lowest y.
       let y = field.frame.minY + lines.first / 2 - Self.iconSide / 2
-      var x = bounds.width - 4 - Self.iconSide
+      var x = bounds.width - Self.endInset - Self.iconSide
       for icon in [send, clip].compactMap({ $0 }) {
         icon.frame = CGRect(x: x, y: y, width: Self.iconSide, height: Self.iconSide)
         x -= Self.iconSide

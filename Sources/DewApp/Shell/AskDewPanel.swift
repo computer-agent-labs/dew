@@ -23,7 +23,6 @@ final class AskDewPanel: NSView {
   private let list = Column()
   private let composer: ChatFieldBox
   private var bubbles: [DewAgentPersonBubble] = []
-  private var sendTip: ToolTip?
   private var accentObservation: StateObservation?
   private var shownObservation: StateObservation?
 
@@ -58,7 +57,6 @@ final class AskDewPanel: NSView {
     composer.send.action = { [weak self] in self?.submit() }
     // A click elsewhere in the window ends typing, as Esc does; the box's own clicks keep it.
     composer.field.clickRegion = composer
-    sendTip = ToolTip(on: composer.send, app: app, text: { "Send" }, side: .above)
     composer.onHeightChange = { [weak self] in self?.needsLayout = true }
     accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
       self?.refreshField()
@@ -86,10 +84,10 @@ final class AskDewPanel: NSView {
     if window != nil { DispatchQueue.main.async { [weak self] in self?.composer.focusField() } }
   }
 
-  /// Send's look and the placeholder follow what's written: Send in the accent once there's something to send.
+  /// Send's look and the placeholder follow what's written: Send on once there's something to send.
   private func refreshField() {
     composer.placeholder.isHidden = !composer.field.string.isEmpty
-    composer.styleSend(color: composer.trimmed.isEmpty ? .secondaryLabelColor : app.palette.accent)
+    composer.send.update(stops: false, enabled: !composer.trimmed.isEmpty, tip: "Send")
     composer.needsLayout = true
   }
 

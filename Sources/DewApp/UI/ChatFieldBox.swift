@@ -5,7 +5,9 @@ import DewCore
 /// between lines, at most 300 pt high, `DewAgentFieldTextView`) with its placeholder (the longest that fits whole,
 /// never cut), what goes before Send (`controlsBeforeSend`) and Send, 10 pt apart, centred on the field's last line; 15
 /// pt in on the left, 10 elsewhere, on Dew's embossed glass in a sidebar card's corners; 15 pt from the chat's sides
-/// and bottom. What sits over the field (`topRoom`, `placeTop`) and the focus ring (`showsFocusRing`) are its owner's.
+/// and bottom. Send is the Agents hub's (`ComposerSendButton`, 28 pt), 14 pt from the box's end and 11 from its bottom
+/// as in the hub (and 11 from its top on one line: a one-line box is the hub's 50 pt). What sits over the field
+/// (`topRoom`, `placeTop`) and the focus ring (`showsFocusRing`) are its owner's.
 /// Ask Dew's panel uses it as it is; Dew Agent's chat adds its pictures, auto mode chip, Attach and Stop.
 @MainActor
 class ChatFieldBox: NSView {
@@ -18,7 +20,8 @@ class ChatFieldBox: NSView {
   let scroll = NSScrollView()
   let field = DewAgentFieldTextView()
   let placeholder = Label(labelWithString: "")
-  let send = BasicButton(symbol: "paperplane.fill", pointSize: 15)
+  /// Send (and Stop, and dictation's look, for an owner that has them): `dewAgent.chat.send`, `dewAgent.chat.stop`.
+  let send: ComposerSendButton
   /// The field's words' height, as last measured (`measure`).
   var fieldHeight: CGFloat = 17
   /// What the placeholder says, when the owner has one choice (`placeholderOptions`).
@@ -36,6 +39,9 @@ class ChatFieldBox: NSView {
   /// hub's composer does).
   init(app: AppState, addsField: Bool = true) {
     card = EmbossedCard(app: app)
+    send = ComposerSendButton(app: app)
+    send.sendID = "dewAgent.chat.send"
+    send.stopID = "dewAgent.chat.stop"
     super.init(frame: .zero)
     wantsLayer = true
     card.cornerRadius = DewAgentChatMetrics.cornerRadius
@@ -76,14 +82,6 @@ class ChatFieldBox: NSView {
     guard let window else { return }
     if window.firstResponder !== field { window.makeFirstResponder(field) }
     field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
-  }
-
-  /// Send's look: its symbol (the paperplane, or the owner's Stop or mic), named by the symbol's description ("Send"), in
-  /// `color` (secondary while there's nothing to send, else the accent).
-  func styleSend(symbol: String = "paperplane.fill", color: NSColor) {
-    send.setSymbol(symbol)
-    AccessibilityFixes.setLabel(SymbolImages.spokenName(symbol).name ?? symbol, on: send)
-    send.setColor(color)
   }
 
   // MARK: The owner's parts
@@ -153,11 +151,16 @@ class ChatFieldBox: NSView {
   /// field's last line, as in Messages, and stay put as the field grows. Its parts' room above that line and below it.
   var rowExtents: (above: CGFloat, below: CGFloat) {
     let fh = shownFieldHeight, half = Self.lastLineFromBottom
-    let ends = rowEnds.map { $0.fittingSize.height / 2 }
+    // Send counts with the room that puts it `sendInset` from the card's top and bottom past the box's 10 pt padding.
+    let ends = rowEnds.map { $0.fittingSize.height / 2 + ($0 === send ? Self.sendInset - 10 : 0) }
     return (max(fh - half, ends.max() ?? 0), max(half, ends.max() ?? 0))
   }
 
   var rowHeight: CGFloat { rowExtents.above + rowExtents.below }
+
+  /// Send's room from the card's bottom (and top on one line), and from its end, as in the Agents hub's composer.
+  static let sendInset: CGFloat = 11
+  static let sendEndInset: CGFloat = 14
 
   func height(width: CGFloat) -> CGFloat { rowHeight + 20 + 15 + topRoom(width: width - 30 - 25) }
 
@@ -193,7 +196,8 @@ class ChatFieldBox: NSView {
     placeTop(CGRect(x: rect.minX + 15, y: rect.minY + 10, width: max(0, rect.width - 25), height: max(0, room - 8)))
     let line = rect.minY + 10 + room + rowExtents.above
     let ss = send.fittingSize
-    send.frame = CGRect(x: rect.maxX - 10 - ss.width, y: line - ss.height / 2, width: ss.width, height: ss.height)
+    send.frame = CGRect(x: rect.maxX - Self.sendEndInset - ss.width, y: line - ss.height / 2,
+                        width: ss.width, height: ss.height)
     var end = send.frame.minX
     for control in controlsBeforeSend where !control.isHidden {
       let cs = control.fittingSize
