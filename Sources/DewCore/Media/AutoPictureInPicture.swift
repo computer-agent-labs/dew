@@ -1,15 +1,23 @@
+import CoreGraphics
 import Foundation
 
 /// Automatic Picture in Picture (Settings › Pages & Links › Pages), as plain values: when a video with sound plays on a
 /// page the person leaves, its video floats; when they come back to the page, the window Dew opened closes and the video
 /// plays on in the page.
 ///
-/// A page leaves when a window that showed it stops showing it while the window stays open: another page or workspace
-/// in its pane, the window minimised (a mini-window too). Closing the page, its window or Dew, a mini-window ending,
-/// Dew hidden, the account switching, and the page going into a mini-window, Peek, a split pane or full screen (still
-/// shown) never count. The video floats `delay` after the page leaves, if the page is still off screen then and still `qualifies`, and
-/// only while no Picture in Picture is open anywhere: one already floating, Dew's or the person's, stays.
-/// Coming back closes only a window Dew opened (`opened`), never one the person opened.
+/// A page goes out of sight in one of two ways (`Leave`):
+/// - **In Dew** (`.page`): a window that showed it stops showing it while the window stays open: another page or
+///   workspace in its pane, the window minimised (a mini-window too). It floats `delay` later.
+/// - **Out of sight** (`.sight`): still shown, its window can't be seen any more (fully covered, on another desktop,
+///   behind another app's full screen, Dew hidden), or, with another app in front, other apps' windows cover
+///   `coveredShare` of the video. It floats `sightDelay` later, so ⌘-Tab away and straight back floats nothing.
+/// Closing the page, its window or Dew, a mini-window ending, the account switching, and the page going into
+/// a mini-window, Peek, a split pane or full screen (still shown) never count. The video floats if the page is still out
+/// of sight when it's due and still `qualifies`, and only while no Picture in Picture is open anywhere: one already
+/// floating, Dew's or the person's, stays.
+/// Coming back closes only a window Dew opened (`opened`), never one the person opened: one opened in Dew when the page is
+/// in sight again, one opened out of sight when the person is back with it (`back`: Dew in front, the page shown in a
+/// window that can be seen), so another app's window moving off doesn't close it.
 public struct AutoPictureInPicture: Equatable, Sendable {
   /// What a page is doing when its float is due.
   public struct Page: Equatable, Sendable {
@@ -55,30 +63,54 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     case exit(UUID)
   }
 
-  /// A page left: it floats this long after (a quick hop through pages floats nothing). The player card's own delay.
+  /// How a page went out of sight (see the type).
+  public enum Leave: Equatable, Sendable {
+    case page, sight
+  }
+
+  /// A page left in Dew: it floats this long after (a quick hop through pages floats nothing). The player card's own delay.
   public static let delay: TimeInterval = 0.4
+  /// A page out of sight while still shown: it floats once it has been so this long (a glance away floats nothing).
+  public static let sightDelay: TimeInterval = 1.0
+  /// Covered this much by other apps' windows, the video counts as out of sight.
+  public static let coveredShare = 0.8
 
   /// Left, and due to float then.
   private var due: [UUID: Date] = [:]
+  /// How each page waiting (or asked) left.
+  private var leaves: [UUID: Leave] = [:]
   /// Asked to float, no answer yet.
   private var asking: Set<UUID> = []
-  /// Floating because Dew put them there.
-  public private(set) var opened: Set<UUID> = []
-  /// On screen at the last change.
-  private var onScreen: Set<UUID> = []
+  /// Floating because Dew put them there, and how their page left.
+  public private(set) var opened: [UUID: Leave] = [:]
+  /// In sight at the last change.
+  private var seen: Set<UUID> = []
+  /// The person is with them (`back`) at the last change.
+  private var with: Set<UUID> = []
 
   public init() {}
 
-  /// The pages on screen now. `left`: those that went off screen in a way that counts (see the type); any other page that
-  /// went off screen is forgotten. A page back on screen stops waiting, and closes what Dew opened for it.
-  public mutating func update(onScreen now: Set<UUID>, left: Set<UUID>, at date: Date) -> [Action] {
+  /// The pages in sight now, and those the person is with (`back`: Dew in front, the page shown in a window that can be
+  /// seen). `left`: those that went out of sight in a way that counts, and how (see the type); any other page that went
+  /// out of sight is forgotten. A page in sight again stops waiting, and closes what Dew opened for it in Dew; what Dew
+  /// opened for it out of sight closes once the person is back with it.
+  public mutating func update(seen now: Set<UUID>, back: Set<UUID>, left: [UUID: Leave], at date: Date) -> [Action] {
     var actions: [Action] = []
-    for id in now.subtracting(onScreen) {
+    for id in now.subtracting(seen) {
       due[id] = nil
-      if opened.remove(id) != nil { actions.append(.exit(id)) }
+      if asking.contains(id) == false { leaves[id] = nil }
     }
-    for id in onScreen.subtracting(now) where left.contains(id) { due[id] = date.addingTimeInterval(Self.delay) }
-    onScreen = now
+    for (id, leave) in opened where leave == .page ? now.contains(id) : back.contains(id) {
+      opened[id] = nil
+      actions.append(.exit(id))
+    }
+    for id in seen.subtracting(now) {
+      guard let leave = left[id] else { continue }
+      due[id] = date.addingTimeInterval(leave == .page ? Self.delay : Self.sightDelay)
+      leaves[id] = leave
+    }
+    seen = now
+    with = back
     return actions
   }
 
@@ -92,7 +124,7 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     guard !ready.isEmpty else { return [] }
     for id in ready { due[id] = nil }
     guard enabled, !anyPictureInPicture, asking.isEmpty else { return [] }
-    let pick = ready.compactMap(page).filter { $0.qualifies && !onScreen.contains($0.id) }
+    let pick = ready.compactMap(page).filter { $0.qualifies && !seen.contains($0.id) }
       .max { ($0.startedAt ?? .distantPast, $0.id.uuidString) < ($1.startedAt ?? .distantPast, $1.id.uuidString) }
     guard let pick else { return [] }
     asking.insert(pick.id)
@@ -101,17 +133,40 @@ public struct AutoPictureInPicture: Equatable, Sendable {
 
   /// The page's answer to `.enter`: its video floats, or nothing could. Back on screen meanwhile: it closes at once.
   public mutating func answered(_ id: UUID, entered: Bool) -> [Action] {
-    guard asking.remove(id) != nil, entered else { return [] }
-    if onScreen.contains(id) { return [.exit(id)] }
-    opened.insert(id)
+    guard asking.remove(id) != nil else { return [] }
+    let leave = leaves.removeValue(forKey: id) ?? .page
+    guard entered else { return [] }
+    if leave == .page ? seen.contains(id) : with.contains(id) { return [.exit(id)] }
+    opened[id] = leave
     return []
   }
 
   /// The page's Picture in Picture closed by other means (its window's ✕, the player card, the page itself), or the
   /// page went away: what opens next for it is no longer Dew's.
   public mutating func ended(_ id: UUID) {
-    opened.remove(id)
+    opened[id] = nil
     asking.remove(id)
+    leaves[id] = nil
+  }
+
+  /// The share of `rect` that `covers` (other apps' windows in front) cover together, 0 to 1. Overlaps between them
+  /// count once.
+  public static func coveredFraction(of rect: CGRect, by covers: [CGRect]) -> Double {
+    guard rect.width > 0, rect.height > 0 else { return 0 }
+    let parts = covers.map { $0.intersection(rect) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+    guard !parts.isEmpty else { return 0 }
+    // Sweep the strips between every edge: each strip's covered height, added up.
+    let xs = Array(Set(parts.flatMap { [$0.minX, $0.maxX] })).sorted()
+    var area = 0.0
+    for (x0, x1) in zip(xs, xs.dropFirst()) where x1 > x0 {
+      let spans = parts.filter { $0.minX <= x0 && $0.maxX >= x1 }.map { ($0.minY, $0.maxY) }.sorted { $0.0 < $1.0 }
+      var covered = 0.0, end = -Double.infinity
+      for (y0, y1) in spans {
+        if y0 > end { covered += y1 - y0; end = y1 } else if y1 > end { covered += y1 - end; end = y1 }
+      }
+      area += covered * (x1 - x0)
+    }
+    return min(1, area / (rect.width * rect.height))
   }
 
   /// Quitting, switching accounts: nothing more floats.

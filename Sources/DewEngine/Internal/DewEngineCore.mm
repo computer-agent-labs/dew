@@ -335,6 +335,10 @@ void InstallPictureInPictureCorners() {
         // window, a mini-window's): a window that joins all Spaces still stays out of full-screen ones unless it's an
         // auxiliary of them, so Picture in Picture asked there came up on the desktop you'd left.
         window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+        // It stays on screen when Dew is hidden (⌘H), as the system's own Picture in Picture does (WebKit pages'):
+        // a video floats while you're in another app. Quit puts this back before its own hide
+        // (`AppDelegate.leaveScreenForQuit`), so there it goes with Dew as before.
+        window.canHide = NO;
         window.titlebarAppearsTransparent = YES;
         view.wantsLayer = YES;
         view.layer.cornerRadius = g_pipCornerRadius;

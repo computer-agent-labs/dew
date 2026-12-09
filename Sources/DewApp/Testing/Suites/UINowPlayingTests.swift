@@ -660,7 +660,7 @@ extension UISuites {
       ctx.expect(p.tab.liveState.isInPictureInPicture, "the first still floats")
     }
 
-    s.test("auto picture in picture: going to another workspace, or minimising the window or the page's mini-window, floats it on screen; Dew hidden or the page closed floats nothing",
+    s.test("auto picture in picture: going to another workspace, minimising the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -686,18 +686,28 @@ extension UISuites {
       try await ctx.waitUntil("the window back, it closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
       p.w.makeKeyAndOrderFront(nil)
 
-      // Dew hidden (⌘H): Chromium's floating window is Dew's own and would hide with it. Nothing floats, and nothing
-      // shows for a moment when Dew comes back.
+      // Dew hidden (⌘H): the video floats, its window stays on screen while Dew is hidden, and closes when Dew is back.
       NSApp.hide(nil)
       ctx.onCleanup { if NSApp.isHidden { NSApp.unhide(nil) } }
-      await pips.expectNone(p.tab, "Dew hidden floats nothing")
+      try await ctx.waitUntil("the video floats while Dew is hidden", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen while Dew is hidden", timeout: 3) { NSApp.isHidden && !pips.onScreen().isEmpty }
       NSApp.unhide(nil)
+      NSApp.activate(ignoringOtherApps: true)
       p.w.makeKeyAndOrderFront(nil)
-      for _ in 0..<10 {
-        await ctx.sleep(0.1)
-        if p.tab.liveState.isInPictureInPicture || !pips.onScreen().isEmpty { break }
-      }
-      ctx.expect(!p.tab.liveState.isInPictureInPicture && pips.onScreen().isEmpty, "and nothing flashes as Dew comes back")
+      try await ctx.waitUntil("Dew back, it closes", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+
+      // Quit: the floating window goes with Dew's own hide again (`leaveScreenForQuit`'s first step, then its hide).
+      try await p.leave()
+      try await ctx.waitUntil("the video floats from another page", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      AppDelegate.letFloatingWindowsHideWithDew()
+      NSApp.hide(nil)
+      try await ctx.waitUntil("at quit's hide the floating window goes with Dew", timeout: 3) { NSApp.isHidden && pips.onScreen().isEmpty }
+      NSApp.unhide(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      p.w.makeKeyAndOrderFront(nil)
+      try await p.back()
+      try await ctx.waitUntil("back on its page, it closes", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
 
       // In a mini-window: minimised, it floats; out of the Dock, it closes.
       p.app.effects.openInMiniWindow(p.tab)
@@ -717,6 +727,78 @@ extension UISuites {
       await p.d.e2eCloseTab(id: p.id)
       await ctx.sleep(1.5)
       ctx.expect(pips.windows().isEmpty, "closing the page floats nothing")
+    }
+
+    // Out of sight: another app's window over the video or over the whole window, then back to Dew.
+    s.test("auto picture in picture: another app's window over the video or the whole window floats it after a second and coming back to Dew closes it; a window over a corner, a glance away or Mission Control floats nothing",
+           timeout: 150, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      let video = try await pips.videoOnScreen(p.browser, id: "a")
+      @MainActor func backToDew() async throws {
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew in front again", timeout: 5) { NSApp.isActive }
+      }
+
+      // Another app's window over the video for a moment, then moved off (that app still in front): a look at the float's
+      // due time finds the video in sight again, nothing floats.
+      var cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
+      // Off about 0.6 s after Dew went to the back: past the look 0.5 s after that, before the float's due time (1 s).
+      await ctx.sleep(0.4)
+      cover.move(to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY))
+      await pips.expectNone(p.tab, "a window that passed over the video floats nothing", wait: 2.5)
+      cover.close()
+      try await backToDew()
+
+      // A small window over a corner of the video: it's still seen.
+      cover = try await CoverWindow(ctx, NSRect(x: video.maxX - video.width * 0.3, y: video.minY, width: video.width * 0.3 + 40,
+                                                    height: video.height * 0.5))
+      await pips.expectNone(p.tab, "a window over a corner floats nothing", wait: 2.5)
+      cover.close()
+      try await backToDew()
+
+      // Over the video, the window around it still seen: it floats.
+      cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
+      try await ctx.waitUntil("the covered video floats", timeout: 5) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      ctx.expect(p.w.occlusionState.contains(.visible), "the window itself still shows")
+      await ctx.sleep(0.5)
+      pips.systemScreenshot("auto-pip-covered-chromium")
+      // The other app's window moved off the video, that app still in front: it floats on until Dew is in front.
+      cover.move(to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY))
+      await ctx.sleep(1.5)
+      ctx.expect(!NSApp.isActive && p.tab.liveState.isInPictureInPicture, "the other app's window moved off, it floats on")
+      try await backToDew()
+      try await ctx.waitUntil("back in Dew it closes", timeout: 5) { !p.tab.liveState.isInPictureInPicture }
+      cover.close()
+
+      // Over the whole window.
+      cover = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
+      try await ctx.waitUntil("the hidden window's video floats", timeout: 5) { p.tab.liveState.isInPictureInPicture }
+      cover.close()
+      try await backToDew()
+      try await ctx.waitUntil("back in Dew it closes", timeout: 5) { !p.tab.liveState.isInPictureInPicture }
+
+      // A glance: another app over everything and straight back.
+      cover = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
+      try await backToDew()
+      cover.close()
+      await pips.expectNone(p.tab, "a glance away floats nothing", wait: 2)
+
+      // Mission Control shows every window: nothing floats.
+      let missionControl = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+      NSWorkspace.shared.open(missionControl)
+      await ctx.sleep(2.5)
+      ctx.log("Mission Control: active \(NSApp.isActive), window visible \(p.w.occlusionState.contains(.visible))")
+      ctx.expect(!p.tab.liveState.isInPictureInPicture, "Mission Control floats nothing")
+      NSWorkspace.shared.open(missionControl)
+      await ctx.sleep(1.5)
+      try await backToDew()
+      if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
     }
 
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
@@ -776,9 +858,110 @@ struct AutoPictureInPictureScene {
   }
 
   /// Nothing floats for `tab` well past the delay.
-  func expectNone(_ tab: BrowserTab, _ what: String) async {
-    await ctx.sleep(AutoPictureInPicture.delay + 1.2)
+  func expectNone(_ tab: BrowserTab, _ what: String, wait: TimeInterval = AutoPictureInPicture.delay + 1.2) async {
+    await ctx.sleep(wait)
     ctx.expect(!tab.liveState.isInPictureInPicture, what)
+  }
+
+  /// The page's video `id` on screen (AppKit's points, bottom-left origin).
+  func videoOnScreen(_ browser: any BrowserHandle, id: String) async throws -> NSRect {
+    let json = try await ctx.js(browser, """
+      (() => { const r = document.getElementById(\(ctx.jsString(id))).getBoundingClientRect();
+        return [r.left, r.top, r.width, r.height, window.innerWidth]; })()
+      """)
+    guard case .array(let parts) = json, parts.count == 5 else { throw E2EFailure(description: "the video's place: \(json)") }
+    let n: [CGFloat] = parts.map { value -> CGFloat in
+      if case .number(let v) = value { return CGFloat(v) }
+      return 0
+    }
+    let view = browser.view
+    let window = try ctx.unwrap(view.window, "the page's window")
+    let b = view.bounds
+    let scale: CGFloat = b.width / max(1, n[4])
+    let top: CGFloat = n[1] * scale, height: CGFloat = n[3] * scale
+    let y: CGFloat = view.isFlipped ? b.minY + top : b.maxY - top - height
+    let inView = NSRect(x: b.minX + n[0] * scale, y: y, width: n[2] * scale, height: height)
+    return window.convertToScreen(view.convert(inView, to: nil))
+  }
+
+  /// The whole main screen as the system captures it (other apps' windows included, which Dew's own captures leave out:
+  /// WebKit's floating window is the system's, and covering windows are another app's). Only in a run with screen captures.
+  func systemScreenshot(_ name: String) {
+    guard E2ECapture.screenCaptureAllowed, !E2EBackground.enabled else { return }
+    let file = FileManager.default.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString).png")
+    let shot = Process()
+    shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    shot.arguments = ["-x", "-m", file.path]
+    try? shot.run()
+    shot.waitUntilExit()
+    if let png = try? Data(contentsOf: file) { _ = ctx.attach(png, name: "\(name).png") }
+    try? FileManager.default.removeItem(at: file)
+  }
+}
+
+/// A plain window of another app over `rect` (AppKit's screen points), brought in front: `osascript` running a script
+/// that makes one window and puts its app in front, as switching to another app does. Closed with the test.
+@MainActor
+final class CoverWindow {
+  private let process = Process()
+  private let control = FileManager.default.temporaryDirectory.appending(path: "cover-window-\(UUID().uuidString).txt")
+
+  init(_ ctx: E2EContext, _ rect: NSRect) async throws {
+    FileManager.default.createFile(atPath: control.path, contents: Data())
+    let control = self.control
+    let script = """
+      ObjC.import('Cocoa');
+      const app = $.NSApplication.sharedApplication;
+      app.setActivationPolicy(0);
+      const w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+        $.NSMakeRect(\(rect.minX), \(rect.minY), \(rect.width), \(rect.height)), 0, 2, false);
+      w.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.2, 0.45, 0.55, 1);
+      w.makeKeyAndOrderFront(null);
+      // Asks for the front until it has it (2 s at most), then never again, so Dew can take it back; each line of the
+      // control file ("x y") moves the window there.
+      let seen = 0, turns = 0, asked = false;
+      while (true) {
+        if (!asked && turns++ < 40) {
+          if (app.isActive) { asked = true; } else { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
+        }
+        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+        const text = $.NSString.stringWithContentsOfFileEncodingError('\(control.path)', 4, null);
+        if (text.isNil()) continue;
+        const lines = ObjC.unwrap(text).split('\\n').filter(l => l.length);
+        for (; seen < lines.length; seen++) {
+          const [x, y] = lines[seen].split(' ').map(Number);
+          w.setFrameOrigin($.NSMakePoint(x, y));
+        }
+      }
+      """
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = ["-l", "JavaScript", "-e", script]
+    try process.run()
+    let process = self.process
+    ctx.onCleanup { if process.isRunning { process.terminate() } }
+    // macOS hands the front over only when the app in front lets it: Dew lets the script's app have it, and as a last
+    // resort steps back itself.
+    let pid = process.processIdentifier
+    let yielded = await ctx.poll(timeout: 3, interval: 0.2) {
+      if NSApp.isActive, let other = NSRunningApplication(processIdentifier: pid) { NSApp.yieldActivation(to: other) }
+      return !NSApp.isActive
+    }
+    if !yielded { NSApp.deactivate() }
+    try await ctx.waitUntil("the other app in front", timeout: 5) { !NSApp.isActive }
+    await ctx.sleep(0.2)
+  }
+
+  /// Its window's bottom-left corner to `origin` (screen points), its app still in front.
+  func move(to origin: NSPoint) {
+    guard let handle = try? FileHandle(forWritingTo: control) else { return }
+    handle.seekToEndOfFile()
+    handle.write(Data("\(Int(origin.x)) \(Int(origin.y))\n".utf8))
+    try? handle.close()
+  }
+
+  func close() {
+    if process.isRunning { process.terminate() }
+    try? FileManager.default.removeItem(at: control)
   }
 }
 

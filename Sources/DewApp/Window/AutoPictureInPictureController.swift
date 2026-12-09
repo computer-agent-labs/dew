@@ -2,29 +2,68 @@ import AppKit
 import DewCore
 import Observation
 
-/// Automatic Picture in Picture (Settings › Pages & Links), for every window: which pages are on screen, which of them
-/// were left in a way that counts, and the pages' answers, given to `AutoPictureInPicture`, whose actions it carries out.
+/// Automatic Picture in Picture (Settings › Pages & Links), for every window: which pages are in sight, which of them
+/// went out of sight in a way that counts, and the pages' answers, given to `AutoPictureInPicture`, whose actions it
+/// carries out.
 ///
-/// On screen: in a main window's panes or its full-screen windows, or in a mini-window, while that window isn't
-/// minimised. A page leaves when a main window that showed it stops showing it and is still open (another page or
-/// workspace there, the window minimised), or when its mini-window is minimised. Pages that go off screen with their
-/// window closing, a mini-window ending, or behind the sign-in card or setup don't float; nor after quit or an account
-/// switch (`stop`). Dew hidden (⌘H) isn't leaving: Chromium's floating window is Dew's own and would hide with it, shown
-/// only when Dew is, as the page comes back (and closed then).
+/// Shown: in a main window's panes or its full-screen windows, or in a mini-window, while that window isn't minimised.
+/// In sight: shown, its window can be seen (`occlusionState`: not fully covered, on this desktop, not behind another
+/// app's full screen), and with another app in front, other apps' windows cover less than `coveredShare` of its video.
+/// A page leaves in Dew (`.page`) when a main window that showed it stops showing it and is still open (another page or
+/// workspace there, the window minimised), or when its mini-window is minimised; it goes out of sight (`.sight`) when
+/// still shown but no longer in sight. Pages that go off screen with their window closing, a mini-window ending, or
+/// behind the sign-in card or setup don't float; nor after quit or an account switch (`stop`); nor while the screen is
+/// locked, asleep or under the screen saver. Dew hidden (⌘H) is out of sight too: Chromium's floating window stays on
+/// screen through a hide (set where the engine reshapes it), as the system's does for WebKit pages.
+///
+/// Coverage is read only at events: 0.5 s after Dew goes to the back (once the other app's windows have come forward;
+/// at the switch itself they usually aren't yet), and when a window's occlusion changes or the desktop does. Never on a
+/// timer (a read once a second while it could matter cost the main thread more than the noise between runs): a window
+/// moved over the video later floats nothing until the next event.
 @MainActor
 final class AutoPictureInPictureController {
   private unowned let services: AppServices
   private var rule = AutoPictureInPicture()
-  /// Each page on screen, and where: leaving it counts while that main window stays open, or while that mini-window is
+  /// Each page shown, and where: leaving it counts while that main window stays open, or while that mini-window is
   /// minimised (not closed).
   private var shownIn: [UUID: Place] = [:]
-  /// Each page waiting to float, and where it left: closed (or out of the Dock) meanwhile, it doesn't.
-  private var leftFrom: [UUID: Place] = [:]
+  /// Each page waiting to float, where it was and how it left: its window closed meanwhile (or out of the Dock), it
+  /// doesn't.
+  private var leftFrom: [UUID: (place: Place, leave: AutoPictureInPicture.Leave)] = [:]
   /// Pages Dew put in Picture in Picture whose window has been seen open: one closed after that is no longer Dew's.
   private var seenFloating: Set<UUID> = []
+  /// Where each playing page's video is in its view, read from the page the first time another app's window overlaps
+  /// the page, and kept while the page's document, size and scrolling stay as they were (`VideoPlace.Key`); until then,
+  /// the page's own view stands in for it.
+  private var videoPlaces: [UUID: VideoPlace] = [:]
+  /// Pages being asked for their video's place.
+  private var videoPlacesAsked: Set<UUID> = []
+
+  private struct VideoPlace {
+    struct Key: Equatable {
+      var document: Int
+      var size: CGSize
+      var scrolls: Int
+    }
+    var key: Key
+    /// In the page's view; nil: no video heard there when asked.
+    var inView: NSRect?
+  }
+  /// The windows on screen, front to back, as last read (off the main thread: the window server can take tens of
+  /// milliseconds to answer while another app comes forward); nil until a read after Dew went to the back.
+  private var windowList: [WindowEntry]?
+  /// A read under way, and what waits for the next one (asked while one was under way: it needs a list read after).
+  private var readingWindows = false
+  private var afterRead: [@MainActor () -> Void] = []
   private var wake: Task<Void, Never>?
+  private var settle: Task<Void, Never>?
+
+  private var refreshQueued = false
   private var observers: [any NSObjectProtocol] = []
+  private var distributedObservers: [any NSObjectProtocol] = []
   private var stopped = false
+  /// The screen is locked, asleep or under the screen saver: nobody sees anything, nothing floats.
+  private var screenLocked = false, displaysAsleep = false, screenSaver = false
   /// Floats anything at all. Not in E2E runs (`DEW_E2E_AUTO_PIP=1`, or a test that sets it, turns it on): their pages
   /// left playing would float a window over every desktop, the person's included.
   var isArmed = !TestLaunch.isE2E() || ProcessInfo.processInfo.environment["DEW_E2E_AUTO_PIP"] == "1"
@@ -32,9 +71,10 @@ final class AutoPictureInPictureController {
   private var watchSerial = 0
 
   /// A main window or a page's mini-window, held weakly.
-  private struct Place {
+  @MainActor private struct Place {
     weak var app: AppState?
     weak var miniWindow: NSWindow?
+    var window: NSWindow? { app?.window ?? miniWindow }
   }
 
   init(services: AppServices) {
@@ -49,9 +89,31 @@ final class AutoPictureInPictureController {
       self?.refresh()
     }
     let center = NotificationCenter.default
+    let observe = { [weak self] (center: NotificationCenter, name: Notification.Name, body: @escaping @MainActor (AutoPictureInPictureController) -> Void) in
+      self?.observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { if let self { body(self) } }
+      })
+    }
     for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-      observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.refresh() }
+      observe(center, name) { $0.refresh() }
+    }
+    // A window's occlusion changes in bursts (every window of a switch): one look for each burst.
+    observe(center, NSWindow.didChangeOcclusionStateNotification) { $0.lookAgain() }
+    observe(center, NSApplication.didResignActiveNotification) { $0.wentToTheBack() }
+    observe(center, NSApplication.didBecomeActiveNotification) { $0.cameToTheFront() }
+    let workspace = NSWorkspace.shared.notificationCenter
+    observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.lookAgain() }
+    observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.displaysAsleep = true }
+    observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.displaysAsleep = false; $0.queueRefresh() }
+    let distributed = DistributedNotificationCenter.default()
+    for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+      distributedObservers.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.screenLocked = locked; if !locked { self?.queueRefresh() } }
+      })
+    }
+    for (name, on) in [("com.apple.screensaver.didstart", true), ("com.apple.screensaver.didstop", false)] {
+      distributedObservers.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.screenSaver = on; if !on { self?.queueRefresh() } }
       })
     }
   }
@@ -61,48 +123,235 @@ final class AutoPictureInPictureController {
     stopped = true
     wake?.cancel()
     wake = nil
+    settle?.cancel()
+    settle = nil
     rule.reset()
     shownIn = [:]
     leftFrom = [:]
     seenFloating = []
-    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    videoPlaces = [:]
+    videoPlacesAsked = []
+    for observer in observers {
+      NotificationCenter.default.removeObserver(observer)
+      NSWorkspace.shared.notificationCenter.removeObserver(observer)
+    }
+    for observer in distributedObservers { DistributedNotificationCenter.default().removeObserver(observer) }
     observers = []
+    distributedObservers = []
   }
 
   // MARK: Watching
 
+  private func queueRefresh() {
+    guard !refreshQueued, !stopped else { return }
+    refreshQueued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.refreshQueued = false
+      self.refresh()
+    }
+  }
+
+  /// Another app came forward: a look now (a window no longer seen at all), and one with the windows on screen once that
+  /// app's are up.
+  private func wentToTheBack() {
+    refresh()
+    settle?.cancel()
+    settle = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(0.5))
+      guard !Task.isCancelled else { return }
+      self?.readWindows { [weak self] in self?.refresh() }
+    }
+  }
+
+  private func cameToTheFront() {
+    settle?.cancel()
+    settle = nil
+    windowList = nil
+    refresh()
+  }
+
+  /// A window's occlusion or the desktop changed: a look now, and with another app in front and a video playing, once more
+  /// with a fresh window list.
+  private func lookAgain() {
+    queueRefresh()
+    if needsWindows { readWindows { [weak self] in self?.refresh() } }
+  }
+
+  /// Coverage matters now: another app is in front and a shown page plays.
+  private var needsWindows: Bool {
+    guard !NSApp.isActive, !NSApp.isHidden else { return false }
+    return shownIn.keys.contains { services.runtime.anyTab(withID: $0)?.liveState.mediaSession?.isPlaying == true }
+  }
+
+  /// Reads the windows on screen off the main thread, then runs `then` with them (one read at a time; asked meanwhile,
+  /// `then` waits for the next read, which starts when this one ends, so it never runs on a list older than its ask).
+  private func readWindows(then: @escaping @MainActor () -> Void) {
+    afterRead.append(then)
+    if !readingWindows { startRead() }
+  }
+
+  private func startRead() {
+    readingWindows = true
+    let waiting = afterRead
+    afterRead = []
+    Task { @MainActor [weak self] in
+      let list = await Task.detached(priority: .userInitiated) { Self.windowsOnScreen() }.value
+      guard let self, !self.stopped else { return }
+      self.readingWindows = false
+      self.windowList = NSApp.isActive ? nil : list
+      for body in waiting { body() }
+      if !self.readingWindows, !self.afterRead.isEmpty { self.startRead() }
+    }
+  }
+
   private func refresh() {
     guard !stopped else { return }
     let gated = services.requiresSignIn || services.onboarding != nil
-    var onScreen: Set<UUID> = []
+    let active = NSApp.isActive
     var places: [UUID: Place] = [:]
     if !gated {
       for app in services.windows.open where !app.isClosed {
         guard let window = app.window, !window.isMiniaturized else { continue }
-        for tab in app.windowVisibleTabs {
-          onScreen.insert(tab.id)
-          places[tab.id] = Place(app: app)
-        }
+        for tab in app.windowVisibleTabs { places[tab.id] = Place(app: app) }
       }
       let minis = services.miniWindows
       for tab in minis.tabs {
         guard let window = minis.window(for: tab.id), !window.isMiniaturized else { continue }
-        onScreen.insert(tab.id)
         if places[tab.id] == nil { places[tab.id] = Place(miniWindow: window) }
       }
     }
-    var left: Set<UUID> = []
+    var seen: Set<UUID> = [], back: Set<UUID> = []
+    for (id, place) in places {
+      // Dew hidden: none of its windows can be seen.
+      guard !NSApp.isHidden, let window = place.window, window.occlusionState.contains(.visible) else { continue }
+      if active {
+        seen.insert(id)
+        back.insert(id)
+      } else if !isCovered(id, in: window) {
+        seen.insert(id)
+      }
+    }
+    // The rule keeps only leaves of pages that were in sight.
+    var left: [UUID: AutoPictureInPicture.Leave] = [:]
     if !gated {
-      for (id, from) in shownIn where !onScreen.contains(id) && stillLeft(id, from: from) {
-        left.insert(id)
-        leftFrom[id] = from
+      for (id, from) in shownIn where !seen.contains(id) {
+        if places[id] == nil {
+          guard stillLeft(id, from: from, .page) else { continue }
+          left[id] = .page
+          leftFrom[id] = (from, .page)
+        } else if let place = places[id] {
+          left[id] = .sight
+          leftFrom[id] = (place, .sight)
+        }
       }
     }
     shownIn = places
-    for id in onScreen { leftFrom[id] = nil }
-    carryOut(rule.update(onScreen: onScreen, left: left, at: Date()))
+    for id in seen { leftFrom[id] = nil }
+    carryOut(rule.update(seen: seen, back: back, left: left, at: Date()))
     schedule()
   }
+
+  /// Other apps' windows in front of `window` cover `coveredShare` of the page's video (or of its view, until the page
+  /// said where its video is), by the last window list read. Only for a page whose media plays: nothing else could
+  /// float. No list yet, or the window not in it: not covered.
+  private func isCovered(_ id: UUID, in window: NSWindow) -> Bool {
+    guard let list = windowList, let tab = services.runtime.anyTab(withID: id), tab.liveState.mediaSession?.isPlaying == true,
+          let view = screenRect(of: tab),
+          let index = list.firstIndex(where: { $0.number == window.windowNumber }) else { return false }
+    let me = ProcessInfo.processInfo.processIdentifier
+    let covers = list[..<index].filter { $0.pid != me && $0.isOrdinary && $0.rect.intersects(view) }.map(\.rect)
+    // Nothing of another app over the page: no need to ask where its video is.
+    guard !covers.isEmpty else { return false }
+    let area: CGRect
+    if let key = placeKey(of: tab), let place = videoPlaces[id], place.key == key {
+      guard let inView = place.inView, let rect = screenRect(of: tab, inView: inView) else { return false }
+      area = rect
+    } else {
+      askWhereTheVideoIs(tab)
+      area = view
+    }
+    return AutoPictureInPicture.coveredFraction(of: area, by: covers) >= AutoPictureInPicture.coveredShare
+  }
+
+  /// What a video's place in the page is kept for: the page's document, its view's size and its scrolling (a WebKit page
+  /// doesn't report its scrolling, so there only the first two).
+  private func placeKey(of tab: BrowserTab) -> VideoPlace.Key? {
+    guard let browser = services.runtime.browser(for: tab) else { return nil }
+    return VideoPlace.Key(document: tab.liveState.documentGeneration, size: browser.view.bounds.size,
+                          scrolls: browser.scrollSettlesNow)
+  }
+
+  /// A window on screen, in window-server coordinates.
+  private struct WindowEntry: Sendable {
+    var number: Int
+    var pid: Int32
+    var rect: CGRect
+    /// At the normal level, not see-through, at least 50 x 50: the menu bar, the Dock, banners and Control Center
+    /// never count (not at the normal level).
+    var isOrdinary: Bool
+  }
+
+  /// The windows on screen, front to back (`CGWindowListCopyWindowInfo`). Off the main thread.
+  nonisolated private static func windowsOnScreen() -> [WindowEntry] {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    return list.compactMap { info in
+      guard let number = info[kCGWindowNumber as String] as? Int, let pid = info[kCGWindowOwnerPID as String] as? Int32,
+            let bounds = info[kCGWindowBounds as String] as? [String: Any],
+            let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+      let ordinary = (info[kCGWindowLayer as String] as? Int) == 0 && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05
+        && rect.width >= 50 && rect.height >= 50
+      return WindowEntry(number: number, pid: pid, rect: rect, isOrdinary: ordinary)
+    }
+  }
+
+  /// The page's view on screen, in window-server coordinates.
+  private func screenRect(of tab: BrowserTab, inView rect: NSRect? = nil) -> CGRect? {
+    guard let view = services.runtime.browser(for: tab)?.view, let window = view.window,
+          let primary = NSScreen.screens.first else { return nil }
+    let onScreen = window.convertToScreen(view.convert(rect ?? view.bounds, to: nil))
+    return CGRect(x: onScreen.minX, y: primary.frame.maxY - onScreen.maxY, width: onScreen.width, height: onScreen.height)
+  }
+
+  /// Asks the page where its heard video is (one script call), keeps the answer, and looks again with it.
+  private func askWhereTheVideoIs(_ tab: BrowserTab) {
+    let runtime = services.runtime
+    guard !videoPlacesAsked.contains(tab.id), let browser = runtime.browser(for: tab), let key = placeKey(of: tab) else { return }
+    videoPlacesAsked.insert(tab.id)
+    let id = tab.id
+    Task { @MainActor [weak self, weak tab] in
+      let json = try? await browser.evaluateJavaScript(Self.videoRectScript)
+      guard let self, !self.stopped else { return }
+      self.videoPlacesAsked.remove(id)
+      guard let tab, let view = runtime.browser(for: tab)?.view else { return }
+      var inView: NSRect?
+      if let data = json?.data(using: .utf8), let r = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+         let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"], let vw = r["vw"], vw > 0 {
+        let b = view.bounds, scale = b.width / vw
+        let top = y * scale, height = h * scale
+        inView = NSRect(x: b.minX + x * scale, y: view.isFlipped ? b.minY + top : b.maxY - top - height, width: w * scale,
+                        height: height)
+      }
+      self.videoPlaces[id] = VideoPlace(key: key, inView: inView)
+      self.refresh()
+    }
+  }
+
+  /// The heard video's place in the page's viewport (CSS pixels), and the viewport's width; null when none plays heard.
+  private static let videoRectScript = """
+    (() => {
+      const all = [];
+      const collect = root => { root.querySelectorAll('video').forEach(v => all.push(v));
+        root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };
+      collect(document);
+      const vids = all.filter(v => !v.paused && !v.ended && !v.muted && v.volume > 0)
+        .map(v => v.getBoundingClientRect()).filter(r => r.width >= 100 && r.height >= 100)
+        .sort((a, b) => b.width * b.height - a.width * a.height);
+      if (!vids.length) return null;
+      const r = vids[0];
+      return { x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth };
+    })()
+    """
 
   private func schedule() {
     wake?.cancel()
@@ -118,9 +367,22 @@ final class AutoPictureInPictureController {
 
   private func fire() {
     guard !stopped else { return }
+    // A fresh look first: coverage is read only at events, and another app's window that passed over the video may have
+    // moved off since (the page then counts as in sight again, and its float isn't due).
+    guard !needsWindows else {
+      readWindows { [weak self] in self?.decide() }
+      return
+    }
+    decide()
+  }
+
+  private func decide() {
+    guard !stopped else { return }
+    refresh()
     let runtime = services.runtime
-    // Behind the sign-in card or setup, those due are dropped.
-    let gated = services.requiresSignIn || services.onboarding != nil
+    // Behind the sign-in card or setup, or with nobody seeing the screen, those due are dropped.
+    let gated = services.requiresSignIn || services.onboarding != nil || screenLocked || displaysAsleep || screenSaver
+      || Self.sessionIsLocked()
     let actions = rule.takeDue(at: Date(), enabled: isArmed && !gated && services.preferences.automaticPictureInPicture,
                                anyPictureInPicture: !runtime.pictureInPictureTabIDs.isEmpty) { [self] id in page(id) }
     for case .enter(let id) in actions { leftFrom[id] = nil }
@@ -128,12 +390,18 @@ final class AutoPictureInPictureController {
     schedule()
   }
 
-  /// The page went off screen from `from` in a way that counts: its main window is still open, or its mini-window is
-  /// still its own and minimised (a mini-window closed, by Done or otherwise, doesn't count).
-  private func stillLeft(_ id: UUID, from: Place) -> Bool {
+  /// The login window's lock, read when a float is due (the lock's notice can come after the windows go out of sight).
+  private static func sessionIsLocked() -> Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    return session["CGSSessionScreenIsLocked"] as? Bool == true
+  }
+
+  /// The page went out of sight from `from` in a way that counts: its main window is still open; or its mini-window is
+  /// still its own, and minimised when it left in Dew (a mini-window closed, by Done or otherwise, doesn't count).
+  private func stillLeft(_ id: UUID, from: Place, _ leave: AutoPictureInPicture.Leave) -> Bool {
     if let app = from.app { return !app.isClosed && services.windows.open.contains { $0 === app } }
     guard let window = from.miniWindow else { return false }
-    return services.miniWindows.window(for: id) === window && window.isMiniaturized
+    return services.miniWindows.window(for: id) === window && (leave == .sight || window.isMiniaturized)
   }
 
   /// What the page does now, as the rule reads it; nil when it can't float at all (gone, freed, its window closed).
@@ -142,16 +410,15 @@ final class AutoPictureInPictureController {
     guard let tab = runtime.anyTab(withID: id), let browser = runtime.browser(for: tab) else { return nil }
     let live = tab.liveState
     guard live.hasBrowser, !live.isDiscarded, !live.isCrashed, !live.pendingDeletion else { return nil }
-    if let from = leftFrom[id], !stillLeft(id, from: from) { return nil }
+    if let from = leftFrom[id], !stillLeft(id, from: from.place, from.leave) { return nil }
     if let workspace = tab.workspace {
       guard workspace.archivedTimestamp == nil, services.library.workspaces.contains(workspace) else { return nil }
     }
     let session = live.mediaSession
-    let state = browser.state
     return AutoPictureInPicture.Page(
       id: id, isPlaying: session?.isPlaying == true, hasVideo: session?.hasVideo == true || live.hasVideo, isMuted: live.isMuted,
       isExcluded: tab.isPrivatePage || runtime.isPrivate(tab) || tab.workspace?.isAgents == true,
-      usesCameraOrMicrophone: state.isCapturingCamera || state.isCapturingMicrophone,
+      usesCameraOrMicrophone: browser.usesCameraOrMicrophoneNow,
       isFullscreen: live.isFullscreen || live.inFullscreenWindow, isInPictureInPicture: live.isInPictureInPicture,
       startedAt: live.mediaStartedAt)
   }
@@ -183,7 +450,7 @@ final class AutoPictureInPictureController {
     watchSerial &+= 1
     let serial = watchSerial
     let runtime = services.runtime
-    let tabs = rule.opened.map { id in (id, runtime.anyTab(withID: id)) }
+    let tabs = rule.opened.keys.map { id in (id, runtime.anyTab(withID: id)) }
     for (id, tab) in tabs {
       guard let tab, tab.liveState.hasBrowser else {
         rule.ended(id)

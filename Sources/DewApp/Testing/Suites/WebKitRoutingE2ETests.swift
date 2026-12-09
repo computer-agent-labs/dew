@@ -1287,7 +1287,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       s.test("auto picture in picture on a WebKit page: a video playing with sound floats when its page is left, marked disablePictureInPicture too, and comes back with it",
              timeout: 90, requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
-        _ = AutoPictureInPictureScene(ctx, app)
+        let pips = AutoPictureInPictureScene(ctx, app)
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         let tree = try await ctx.workspace(d, "WebKit auto PiP", tree: [("page", []), ("other", [])],
                                            urls: [f.url("/media/session.html", ["mode": "video", "src": "mp4"]), f.url("/tab", ["n": "other"])])
@@ -1310,20 +1310,21 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         ctx.expect(windows.contains { ($0[kCGWindowName as String] as? String) == "Picture in Picture" },
                    "the system's Picture in Picture window is on screen")
-        if E2ECapture.screenCaptureAllowed, !E2EBackground.enabled {
-          let file = FileManager.default.temporaryDirectory.appending(path: "auto-pip-webkit-\(UUID().uuidString).png")
-          let shot = Process()
-          shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-          shot.arguments = ["-x", "-m", file.path]
-          try? shot.run()
-          shot.waitUntilExit()
-          if let png = try? Data(contentsOf: file) { _ = ctx.attach(png, name: "auto-pip-webkit.png") }
-          try? FileManager.default.removeItem(at: file)
-        }
+        pips.systemScreenshot("auto-pip-webkit")
         await d.e2eSelectTab(id: id)
         try await ctx.waitUntil("coming back closes it", timeout: 8) { !tab.liveState.isInPictureInPicture }
         await ctx.sleep(0.5)
         ctx.expectEqual(try await Self.js(b, "document.getElementById('a').paused") as? Bool, false, "the video plays on in the page")
+
+        // Out of sight: another app's window over the whole window, then back to Dew.
+        let cover = try await CoverWindow(ctx, w.frame.insetBy(dx: -20, dy: -20))
+        try await ctx.waitUntil("the hidden window's video floats", timeout: 6) { tab.liveState.isInPictureInPicture }
+        await ctx.sleep(0.5)
+        pips.systemScreenshot("auto-pip-covered-webkit")
+        cover.close()
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("back in Dew it closes", timeout: 6) { !tab.liveState.isInPictureInPicture }
       }
 
       // FairPlay video (Netflix's kind in WebKit) in Picture in Picture, marked disablePictureInPicture as Netflix's is.

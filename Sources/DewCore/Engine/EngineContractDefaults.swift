@@ -184,6 +184,8 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 public extension BrowserHandle {
   func exitPictureInPicture() {}
   func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) { completion(false) }
+  var scrollSettlesNow: Int { state.scrollSettles }
+  var usesCameraOrMicrophoneNow: Bool { state.isCapturingCamera || state.isCapturingMicrophone }
   /// An engine whose FedCM chooser never asks for room has nothing to withdraw.
   func withdrawFedCmRoom(forGood: Bool) {}
   /// An engine with no Console panel of its own opens its inspector as it is.

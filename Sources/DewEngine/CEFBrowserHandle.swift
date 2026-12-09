@@ -537,6 +537,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
   func exitPictureInPicture() { core.exitPictureInPicture() }
+  var scrollSettlesNow: Int { Int(core.scrollSettles) }
+  var usesCameraOrMicrophoneNow: Bool { core.isCapturingCamera || core.isCapturingMicrophone }
   func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) {
     core.enterPictureInPictureAutomatically { entered in MainActor.assumeIsolated { completion(entered) } }
   }

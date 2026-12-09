@@ -2327,7 +2327,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       && !NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac") {
       window.orderOut(nil)
     }
+    letFloatingWindowsHideWithDew()
     NSApp.hide(nil)
+  }
+
+  /// Chromium's Picture in Picture windows stay on screen through ⌘H (`canHide = NO`, set as they're made): at quit they
+  /// go with Dew's hide again, as Chromium's other windows do, until the engine closes them.
+  static func letFloatingWindowsHideWithDew() {
+    for window in NSApp.windows where !window.canHide && NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac") {
+      window.canHide = true
+    }
   }
 
   /// E2E runs: rewrites `quit-hidden.json` once the quit's hide has taken effect.

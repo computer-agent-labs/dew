@@ -29,9 +29,9 @@ final class AutoPictureInPictureTests: XCTestCase {
     XCTAssertEqual(auto.takeDue(at: at(delay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [.enter(id)])
     XCTAssertNil(auto.nextDue)
     XCTAssertEqual(auto.answered(id, entered: true), [])
-    XCTAssertEqual(auto.opened, [id])
+    XCTAssertEqual(auto.opened, [id: .page])
     XCTAssertEqual(auto.update(onScreen: [id], left: [other], at: at(5)), [.exit(id)], "back on screen: Dew's window closes")
-    XCTAssertEqual(auto.opened, [])
+    XCTAssertEqual(auto.opened, [:])
   }
 
   func testAQuickHopFloatsNothing() {
@@ -130,6 +130,74 @@ final class AutoPictureInPictureTests: XCTestCase {
     _ = auto.takeDue(at: at(delay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }
     XCTAssertEqual(auto.update(onScreen: [id], left: [other], at: at(0.5)), [])
     XCTAssertEqual(auto.answered(id, entered: true), [.exit(id)])
-    XCTAssertEqual(auto.opened, [])
+    XCTAssertEqual(auto.opened, [:])
+  }
+
+  // MARK: Out of sight (another app in front, the window covered or on another desktop)
+
+  /// A page shown in a window that can be seen, with Dew in front.
+  private func shown(_ id: UUID) -> AutoPictureInPicture {
+    var auto = AutoPictureInPicture()
+    XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(-10)), [])
+    return auto
+  }
+
+  func testAVideoOutOfSightFloatsAfterASecondAndOnlyComingBackToDewClosesIt() {
+    let id = UUID()
+    var auto = shown(id)
+    // Another app in front, covering the video.
+    XCTAssertEqual(auto.update(seen: [], back: [], left: [id: .sight], at: t0), [])
+    XCTAssertEqual(auto.nextDue, at(AutoPictureInPicture.sightDelay))
+    XCTAssertEqual(auto.takeDue(at: at(0.5), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [])
+    XCTAssertEqual(auto.takeDue(at: at(AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) },
+                   [.enter(id)])
+    XCTAssertEqual(auto.answered(id, entered: true), [])
+    XCTAssertEqual(auto.opened, [id: .sight])
+    // The other app's window moves off: in sight again, but the person is still in the other app.
+    XCTAssertEqual(auto.update(seen: [id], back: [], left: [:], at: at(3)), [], "it floats on")
+    XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(5)), [.exit(id)], "back in Dew: it closes")
+  }
+
+  func testAGlanceAwayFloatsNothing() {
+    let id = UUID()
+    var auto = shown(id)
+    _ = auto.update(seen: [], back: [], left: [id: .sight], at: t0)
+    XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(0.6)), [], "⌘-Tab and straight back")
+    XCTAssertNil(auto.nextDue)
+  }
+
+  /// Back with Dew before the page answered: what opens closes at once.
+  func testBackWithDewBeforeTheAnswerClosesAtOnce() {
+    let id = UUID()
+    var auto = shown(id)
+    _ = auto.update(seen: [], back: [], left: [id: .sight], at: t0)
+    _ = auto.takeDue(at: at(AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }
+    _ = auto.update(seen: [id], back: [id], left: [:], at: at(1.2))
+    XCTAssertEqual(auto.answered(id, entered: true), [.exit(id)])
+    XCTAssertEqual(auto.opened, [:])
+  }
+
+  func testCoveredFraction() {
+    let video = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let cases: [(String, [CGRect], Double)] = [
+      ("nothing over it", [], 0),
+      ("a window clear of it", [CGRect(x: 200, y: 0, width: 50, height: 50)], 0),
+      ("a small window over a corner", [CGRect(x: 80, y: 80, width: 100, height: 100)], 0.04),
+      ("a large window over all of it", [CGRect(x: -50, y: -50, width: 400, height: 400)], 1),
+      ("two windows side by side", [CGRect(x: 0, y: 0, width: 50, height: 100), CGRect(x: 50, y: 0, width: 50, height: 100)], 1),
+      ("two overlapping windows count their overlap once",
+       [CGRect(x: 0, y: 0, width: 60, height: 100), CGRect(x: 40, y: 0, width: 60, height: 100)], 1),
+      ("a band across it (a launcher's bar)", [CGRect(x: -100, y: 40, width: 400, height: 20)], 0.2),
+    ]
+    for (name, covers, share) in cases {
+      XCTAssertEqual(AutoPictureInPicture.coveredFraction(of: video, by: covers), share, accuracy: 0.0001, name)
+    }
+  }
+}
+
+/// v1's tests: every page on screen is in sight and the person is with it; every leave is in Dew.
+private extension AutoPictureInPicture {
+  mutating func update(onScreen: Set<UUID>, left: Set<UUID>, at date: Date) -> [Action] {
+    update(seen: onScreen, back: onScreen, left: Dictionary(uniqueKeysWithValues: left.map { ($0, Leave.page) }), at: date)
   }
 }

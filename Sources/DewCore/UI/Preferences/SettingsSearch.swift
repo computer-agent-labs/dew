@@ -61,7 +61,7 @@ public enum SettingsSearch {
   /// Pages & Links' Open new pages at row's line.
   public static let newPagePositionLine = "Where new pages appear in the list."
   /// Pages & Links' Automatic Picture in Picture row's line.
-  public static let autoPictureInPictureLine = "A video playing with sound floats in a small window when you leave its page."
+  public static let autoPictureInPictureLine = "A video playing with sound floats in a small window when you leave its page or Dew."
   /// AI › Dew Agent's Auto-collapse Ask Dew row's line.
   public static let autoCollapseAskDewLine = "Closes the panel when you switch pages, open a new one or change workspace."
   public static let appsWithoutAskingGroup = "Opening other apps"

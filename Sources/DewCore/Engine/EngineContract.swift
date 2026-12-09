@@ -999,6 +999,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Automatic Picture in Picture (`AutoPictureInPicture`), the page left playing: floats the video heard now in the
   /// page's own document, playing and drawn at least 100 × 100, and never closes one. `completion(true)`: it floats.
   func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void)
+  /// `state.scrollSettles`, and whether the page uses the camera or microphone, read on their own: for a caller that
+  /// looks often (automatic Picture in Picture's coverage check), without building the whole state.
+  var scrollSettlesNow: Int { get }
+  var usesCameraOrMicrophoneNow: Bool { get }
   /// Patch 0054's login pop-up rule for this page, a sign-in a click on `openerURL`'s page opened as a page (Dew's sign-in
   /// pop-up): a click or key in it while it shows another site gives that site storage access on the opener's site, as
   /// for a pop-up window, which the engine arms by itself. No-op on an engine without the rule.
