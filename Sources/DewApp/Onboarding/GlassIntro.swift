@@ -45,7 +45,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// Only with animations on (the app's preference and the system's Reduce Motion) and a GPU.
   static var canPlay: Bool {
     AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      && MTLCreateSystemDefaultDevice() != nil
+      && MetalDevice.preferred != nil
   }
 
   private let overlay: IntroWindow
@@ -90,7 +90,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// show the window at once instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
   init?(over window: NSWindow, look: Look = .firstLaunch, level: NSWindow.Level = .screenSaver, reveal: @escaping () -> Void,
         done: @escaping () -> Void) {
-    guard let screen = window.screen ?? NSScreen.main, let device = MTLCreateSystemDefaultDevice(),
+    guard let screen = window.screen ?? NSScreen.main, let device = MetalDevice.preferred,
           let queue = device.makeCommandQueue() else { return nil }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
     let leavesDescriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -210,7 +210,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// launch that may play it): on a first launch macOS has no compiled copy of a new app's shader yet, and building
   /// it took ~0.45 s that the intro waited for, with the screen still untouched.
   static func compileEarly(_ look: Look) {
-    guard early == nil, let device = MTLCreateSystemDefaultDevice() else { return }
+    guard early == nil, let device = MetalDevice.preferred else { return }
     let source = look.source
     early = (source, device, Task.detached(priority: .userInitiated) { try await makePipelines(device, source) })
   }

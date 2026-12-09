@@ -1,4 +1,5 @@
 import CoreGraphics
+import DewCore
 import Foundation
 import Metal
 
@@ -105,7 +106,7 @@ enum BlurMetal {
     nonisolated(unsafe) static let shared: Renderer? = Renderer()
 
     init?() {
-      guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+      guard let device = MetalDevice.preferred, let queue = device.makeCommandQueue(),
             let library = try? device.makeLibrary(source: Self.source, options: nil),
             let vertex = library.makeFunction(name: "dew_blur_vertex"), let blurFn = library.makeFunction(name: "dew_blur_fragment"),
             let compositeFn = library.makeFunction(name: "dew_composite_fragment"), let convertFn = library.makeFunction(name: "dew_convert_fragment"),

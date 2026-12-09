@@ -953,7 +953,7 @@ final class SignInIntro: NSObject {
         || AppUpdater.runsTestSuite(arguments: arguments),
       animationsAllowed: AnimationPolicy.app.enabled,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || arguments.contains("--intro-reduce-motion"),
-      canDrawRipple: MTLCreateSystemDefaultDevice() != nil)
+      canDrawRipple: MetalDevice.preferred != nil)
     log.notice("first-launch intro: \(String(describing: mode), privacy: .public)")
     switch mode {
     case .none:

@@ -10,12 +10,12 @@ import Metal
 /// and let go once idle (`SharedContexts`).
 public enum KeyColorExtraction {
   /// `averageColor`'s context (no color management) and `keyColors`' context (Display P3 working/output space, on the
-  /// system Metal device when there is one), shared between calls.
+  /// GPU Dew draws on, `MetalDevice.preferred`, when there is one), shared between calls.
   static let shared = SharedContexts(releaseAfter: SharedContexts.keepAlways ? nil : SharedContexts.idleRelease) {
     let average = CIContext(options: [.workingColorSpace: NSNull()])
     guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return (average, nil) }
     let options: [CIContextOption: Any] = [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace]
-    return (average, MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options))
+    return (average, MetalDevice.preferred.map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options))
   }
 
   /// The two shared contexts, made on first use and let go `releaseAfter` seconds after the last call ended (a call

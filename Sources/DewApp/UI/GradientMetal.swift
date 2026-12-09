@@ -1,4 +1,5 @@
 import CoreGraphics
+import DewCore
 import Foundation
 import IOSurface
 import Metal
@@ -173,7 +174,7 @@ enum GradientMetal {
     let lock = NSLock()
 
     private init?() {
-      guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+      guard let device = MetalDevice.preferred, let queue = device.makeCommandQueue() else { return nil }
       let options = MTLCompileOptions()
       options.mathMode = .fast
       guard let library = try? device.makeLibrary(source: shaderSource, options: options),
