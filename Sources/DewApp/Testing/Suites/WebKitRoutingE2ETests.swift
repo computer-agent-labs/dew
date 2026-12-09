@@ -563,6 +563,31 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                         "a listed Chromium page's menu: the three exits together")
       }
 
+      s.test("a selection in a WebKit page: its menu has Dew's Search item for the person's engine in place of WebKit's Search With",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let settings = try ctx.unwrap(app.commandSystem?.env.settings, "command settings")
+        let engine = settings.settings.preferredSearchEngine
+        settings.settings.preferredSearchEngine = .duckDuckGo
+        ctx.onCleanup { settings.settings.preferredSearchEngine = engine }
+        let (tab, k) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "selection-menu"])
+        ctx.expectEqual(k.pageEngine, .webkit, "a listed page: WebKit")
+        try await ctx.waitUntil("the WebKit page loaded and shows", timeout: 15) {
+          !k.state.isLoading && k.state.url != nil && !k.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === k.view
+        }
+        await ctx.sleep(0.5)
+        _ = try await ctx.js(k, "getSelection().selectAllChildren(document.querySelector('h1')), true")
+        let point = try await ctx.windowPoint(for: "h1", handle: k)
+        // The selection as the menu reads it (as a Service would), once WebKit's app side has heard of it.
+        @MainActor func webView(in view: NSView) -> DewWebView? { view as? DewWebView ?? view.subviews.lazy.compactMap(webView).first }
+        let web = try ctx.unwrap(webView(in: k.view), "the WebKit page's web view")
+        try await ctx.waitUntil("the menu reads the selection", timeout: 5) { web.selectedText() == "A page on the DRM list (E2E)" }
+        let shot = await Self.captureContextMenu(ctx, w, "webkit-selection-search") { await E2EInput.click(at: point, in: w, button: .right) }
+        ctx.log("a selection's menu in a WebKit page: \(shot.titles) (picture \(shot.saved ? "kept" : "not taken"))")
+        ctx.expect(shot.titles.contains("Search DuckDuckGo for “A page on the DRM list (E2E)”"), "Dew's search item, for the selection", "\(shot.titles)")
+        ctx.expect(!shot.titles.contains { $0.hasPrefix("Search With") }, "not WebKit's own", "\(shot.titles)")
+      }
+
       s.test("a WebKit page that fails to load: its error card offers Open in Chromium, as a button and on a right-click; the button loads the failed address in Chromium",
              timeout: 120, requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)

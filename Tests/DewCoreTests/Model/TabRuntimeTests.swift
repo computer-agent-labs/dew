@@ -752,6 +752,70 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === ws.tabs[1], "switched to, as a ⌘-click's")
   }
 
+  // MARK: A selection's context menu ("Search <engine> for “…”")
+
+  /// The person's engine names the item (Google until one is set); it goes with the selection's own items (after Dew's
+  /// group, no separator), in a field too, and never for a selection of only spaces.
+  func testASelectionsMenuSearchesThePersonsEngine() {
+    let source = openTab("https://a.com")
+    runtime.contextMenuProviders["dewAgent.chat"] = PageContextMenuProvider(items: { _, _ in [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew")] },
+                                                                         perform: { _, _, _ in })
+    let selection = ContextMenuContext(selectionText: "red  flowers")
+    let items = runtime.contextMenuActions(for: source, context: selection)
+    XCTAssertEqual(items.map(\.title), ["Ask Dew", "Search Google for “red flowers”"])
+    XCTAssertEqual(items.map(\.placement), [.top, .selection])
+    runtime.searchEngine = { .duckDuckGo }
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: ContextMenuContext(selectionText: "x", isEditable: true)).last?.title,
+                   "Search DuckDuckGo for “x”", "in a field too")
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: ContextMenuContext(selectionText: " \n ")).map(\.title), ["Ask Dew"])
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: ContextMenuContext()).map(\.title), ["Ask Dew"])
+  }
+
+  /// A selection the address bar would open is "Go to <it>" instead of a search, as in Chrome: only a web address, and
+  /// not the right-clicked link's own.
+  func testASelectionThatIsAnAddressIsGoToInsteadOfSearch() {
+    runtime.searchEngine = { .duckDuckGo }
+    let source = openTab("https://a.com")
+    let rows: [(selection: String, link: String?, title: String?)] = [
+      ("example.com", nil, "Go to example.com"),
+      (" https://example.com/a?b=1\n", nil, "Go to https://example.com/a?b=1"),
+      ("localhost:8080/app", nil, "Go to localhost:8080/app"),
+      ("red flowers", nil, "Search DuckDuckGo for “red flowers”"),
+      ("example.com", "http://example.com/", nil),
+      ("example.com", "https://other.com/", "Go to example.com"),
+      ("mailto:a@example.com", nil, nil),
+      ("javascript:alert(1)", nil, nil),
+      ("data:text/plain,hi", nil, nil),
+    ]
+    for row in rows {
+      let context = ContextMenuContext(linkURL: row.link.flatMap(URL.init(string:)), selectionText: row.selection)
+      let items = runtime.contextMenuActions(for: source, context: context, keys: [TabRuntime.selectionContextMenuKey])
+      XCTAssertEqual(items.map(\.title), row.title.map { [$0] } ?? [], "\(row.selection) on \(row.link ?? "no link")")
+    }
+    runtime.performContextMenuAction(TabRuntime.selectionGoToID, tab: source, context: ContextMenuContext(selectionText: "example.com"))
+    XCTAssertEqual(ws.tabs.last?.url?.absoluteString, "http://example.com", "opened as the address bar would")
+    XCTAssertTrue(ws.tabs.last?.parent === source, "a subpage of the page")
+    XCTAssertTrue(ws.primaryTab === ws.tabs.last, "switched to")
+  }
+
+  /// Picking it opens the engine's results for the whole selection as a subpage of the page, switched to (Chrome opens
+  /// it in a tab in front); from a mini-window, "Open subpage?" first, as a link's subpage.
+  func testSearchingASelectionOpensASwitchedToSubpage() {
+    runtime.searchEngine = { .duckDuckGo }
+    let source = openTab("https://a.com")
+    let selection = ContextMenuContext(selectionText: "red\nflowers")
+    runtime.performContextMenuAction(TabRuntime.selectionSearchID, tab: source, context: selection)
+    XCTAssertEqual(ws.tabs.count, 2)
+    XCTAssertTrue(ws.tabs[1].parent === source, "a subpage of the page")
+    XCTAssertEqual(ws.tabs[1].url?.absoluteString, "https://duckduckgo.com/?q=red%20flowers")
+    XCTAssertTrue(ws.primaryTab === ws.tabs[1], "switched to")
+
+    source.liveState.miniWindowID = UUID()
+    runtime.performContextMenuAction(TabRuntime.selectionSearchID, tab: source, context: selection)
+    XCTAssertEqual(host.subpageAsks.count, 1, "\"Open subpage?\" in the mini-window")
+    XCTAssertEqual(ws.tabs.count, 2, "nothing opens before the answer")
+  }
+
   // MARK: An image's context menu (the link's three open items, "Set as Workspace icon / Profile Photo")
 
   private func image(_ url: String, link: String? = nil) -> ContextMenuContext {
@@ -1167,6 +1231,11 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(items.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page"])
     peek.delegate?.browser(peek, didSelectContextMenuAction: "link.separatePage", context: link)
     XCTAssertTrue(ws.tabs.contains { $0.url?.absoluteString == "https://figma.test/other" }, "opened as a page")
+    // A selection in the Peek: its search, from the page under it.
+    let selection = ContextMenuContext(selectionText: "flowers")
+    XCTAssertEqual((peek.delegate?.browser(peek, contextMenuActionsFor: selection) ?? []).map(\.title), ["Search Google for “flowers”"])
+    peek.delegate?.browser(peek, didSelectContextMenuAction: TabRuntime.selectionSearchID, context: selection)
+    XCTAssertTrue(ws.tabs.contains { $0.url?.host() == "www.google.com" }, "the results opened as a page")
   }
 
   /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.

@@ -1144,7 +1144,8 @@ final class WebKitPageContainer: NSView {
 }
 
 /// The page's web view: its context menu gets the app's items for the page (`BrowserHandleDelegate.contextMenuActionsFor`,
-/// as a Chromium page's), after WebKit's own.
+/// as a Chromium page's), after WebKit's own; on a selection, Dew's "Search <engine> for" in place of WebKit's "Search
+/// With <engine>" (which hands the words to macOS's Services: Safari's engine, in the default browser).
 @MainActor
 final class DewWebView: WKWebView {
   weak var page: WebKitBrowserHandle?
@@ -1194,24 +1195,63 @@ final class DewWebView: WKWebView {
     super.willOpenMenu(menu, with: event)
     Self.shownMenu = menu
     guard let page, let delegate = page.delegate else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    let at = CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y)
     // Dew's page items are for a right-click in the page itself (as on a Chromium page).
     let prefix = "WKMenuItemIdentifier"
     if menu.items.contains(where: { item in
       guard let id = item.identifier?.rawValue, id.hasPrefix(prefix) else { return false }
       return Self.targetItemNames.contains(String(id.dropFirst(prefix.count)))
-    }) { return }
-    let point = convert(event.locationInWindow, from: nil)
-    let context = ContextMenuContext(pageURL: url, point: CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
-    let actions = delegate.browser(page, contextMenuActionsFor: context)
+    }) {
+      replaceSearchWeb(in: menu, page: page, delegate: delegate, at: at)
+      return
+    }
+    let context = ContextMenuContext(pageURL: url, point: at)
+    let actions = delegate.browser(page, contextMenuActionsFor: context).filter { $0.placement == .top }
     guard !actions.isEmpty else { return }
     menu.addItem(.separator())
     for action in actions {
       if action.isSeparator { menu.addItem(.separator()); continue }
-      let item = NSMenuItem(title: action.title, action: #selector(pick(_:)), keyEquivalent: "")
-      item.target = self
-      item.representedObject = MenuPick(id: action.id, context: context)
-      menu.addItem(item)
+      menu.addItem(item(for: action, context: context))
     }
+  }
+
+  /// WebKit's "Search With <engine>" on a selection: Dew's selection items in its place, when the selection reads.
+  private func replaceSearchWeb(in menu: NSMenu, page: WebKitBrowserHandle, delegate: any BrowserHandleDelegate, at point: CGPoint) {
+    guard let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierSearchWeb" }),
+          let selection = selectedText(), !selection.isEmpty else { return }
+    let context = ContextMenuContext(selectionText: selection, pageURL: url, point: point)
+    let actions = delegate.browser(page, contextMenuActionsFor: context).filter { $0.placement == .selection && !$0.isSeparator }
+    guard !actions.isEmpty else { return }
+    menu.removeItem(at: index)
+    for (offset, action) in actions.enumerated() { menu.insertItem(item(for: action, context: context), at: index + offset) }
+  }
+
+  /// The page's selected words, as WebKit hands them to a Service (`NSServicesMenuRequestor`'s
+  /// `writeSelectionToPasteboard:types:`, which `WKWebView` answers from the page), through a pasteboard of its own.
+  /// WebKit writes words only for its string type (the legacy `NSStringPboardType`), and empty data for any other it is
+  /// asked for, so each type is asked for alone.
+  func selectedText() -> String? {
+    let selector = NSSelectorFromString("writeSelectionToPasteboard:types:")
+    guard responds(to: selector) else { return nil }
+    typealias Write = @convention(c) (AnyObject, Selector, NSPasteboard, NSArray) -> Bool
+    let write = unsafeBitCast(method(for: selector), to: Write.self)
+    for type in [NSPasteboard.PasteboardType("NSStringPboardType"), .string] {
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
+      if write(self, selector, pasteboard, [type] as NSArray), let text = pasteboard.string(forType: type) ?? pasteboard.string(forType: .string),
+         !text.isEmpty {
+        return text
+      }
+    }
+    return nil
+  }
+
+  private func item(for action: ContextMenuAction, context: ContextMenuContext) -> NSMenuItem {
+    let item = NSMenuItem(title: action.title, action: #selector(pick(_:)), keyEquivalent: "")
+    item.target = self
+    item.representedObject = MenuPick(id: action.id, context: context)
+    return item
   }
 
   @objc private func pick(_ item: NSMenuItem) {

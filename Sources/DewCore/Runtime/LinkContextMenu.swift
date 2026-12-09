@@ -50,8 +50,8 @@ extension TabRuntime {
 
   /// Opens a link as a subpage, in the split screen or as a page, in the workspace `source`'s links open in
   /// (`destination(forPagesOf:)`: a favorite's as top-level pages of its links' workspace). Only a split screen opened
-  /// from a main page is switched to.
-  func openPage(_ url: URL, from source: BrowserTab, as place: OpenAs) {
+  /// from a main page is switched to, and a subpage when `foreground` (a selection's search).
+  func openPage(_ url: URL, from source: BrowserTab, as place: OpenAs, foreground switchesToSubpage: Bool = false) {
     guard let workspace = destination(forPagesOf: source) else { return }
     // `source` as the new page's parent or neighbour: only a page of that workspace.
     let page = source.workspace === workspace && !source.isFavorite ? source : nil
@@ -70,8 +70,9 @@ extension TabRuntime {
          }) {
         return
       }
-      // A child of the page, in its pane, in the background (as a ⌘-click).
-      tab = actions.createTab(in: workspace, url: url, displayInSideView: fromSide, parent: page)
+      // A child of the page, in its pane, in the background (as a ⌘-click), or switched to.
+      tab = actions.createTab(in: workspace, url: url, switchToTab: switchesToSubpage && workspace === library.currentWorkspace,
+                              displayInSideView: fromSide, parent: page)
     case .splitScreen:
       // A side page; from a side page it stays in the background.
       tab = actions.createTab(in: workspace, url: url, switchToTab: !fromSide, displayInSideView: true)
@@ -80,7 +81,7 @@ extension TabRuntime {
       tab = actions.createTab(in: workspace, url: url, belowTab: fromSide ? nil : page)
     }
     guard let tab else { return }
-    let foreground = place == .splitScreen && !fromSide
+    let foreground = place == .splitScreen && !fromSide || place == .subpage && switchesToSubpage
     // A page opened in the background loads now, as a ⌘-click's does (only shown pages get a browser otherwise).
     if !foreground { ensureBrowser(for: tab, startsHidden: true) }
     didOpenPage(tab, from: source, foreground: foreground)

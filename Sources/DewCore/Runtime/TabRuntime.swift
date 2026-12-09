@@ -153,6 +153,8 @@ public final class TabRuntime {
   /// "Set as Profile Photo" in an image's menu, from the backend: shown while `isAvailable` (an account is signed in),
   /// `set` gets the image's URL (`ImageContextMenu.swift`).
   public var profilePhoto: (isAvailable: @MainActor () -> Bool, set: @MainActor (URL) -> Void)?
+  /// The person's search engine, for "Search <engine> for" on a selection (`SelectionContextMenu.swift`); Google without it.
+  public var searchEngine: (@MainActor () -> SearchEngine)?
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
   /// A recorded visit's title arrived later (SPA `pushState` or async title after load).
@@ -469,6 +471,7 @@ public final class TabRuntime {
     engine.delegate = delegateProxy
     installLinkContextMenu()
     installImageContextMenu()
+    installSelectionContextMenu()
     installWebKitRoutingMenu()
     preferences.onAutomaticPageWidthFitChange = { [weak self] in
       guard let self else { return }
@@ -5467,9 +5470,10 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
       guard let runtime else { return [] }
-      // A WebKit page's menu is WebKit's: only WebKit routing's items join it (the others reach into Chromium's page).
+      // A WebKit page's menu is WebKit's: only WebKit routing's items and the selection's search join it (the others reach
+      // into Chromium's page).
       if browser.pageEngine == .webkit, let tab = runtime.tab(for: browser) {
-        return runtime.contextMenuActions(for: tab, context: context, keys: [TabRuntime.webKitRoutingMenuKey])
+        return runtime.contextMenuActions(for: tab, context: context, keys: TabRuntime.webKitContextMenuKeys)
       }
       if let tab = runtime.tab(for: browser) { return runtime.contextMenuActions(for: tab, context: context) }
       // A Peek's or a pop-up's page: Chrome's "Open link in new tab" is left out there too, so these are its only ways.
@@ -5478,6 +5482,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, didSelectContextMenuAction id: String, context: ContextMenuContext) {
       guard let runtime else { return }
+      if browser.pageEngine == .webkit, let tab = runtime.tab(for: browser) {
+        return runtime.performContextMenuAction(id, tab: tab, context: context, keys: TabRuntime.webKitContextMenuKeys)
+      }
       if let tab = runtime.tab(for: browser) { return runtime.performContextMenuAction(id, tab: tab, context: context) }
       guard let source = runtime.popupSource(of: browser) else { return }
       runtime.performContextMenuAction(id, tab: source, context: context, keys: TabRuntime.popupContextMenuKeys)

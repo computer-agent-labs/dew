@@ -408,6 +408,8 @@ NS_SWIFT_UI_ACTOR
 @interface DewContextMenuAction : NSObject
 @property(nonatomic, copy) NSString* identifier;
 @property(nonatomic, copy) NSString* title;
+/// With the selection's own items (after Copy, where Chrome puts its search item), not in Dew's group at the top.
+@property(nonatomic) BOOL withSelection;
 - (instancetype)initWithIdentifier:(NSString*)identifier title:(NSString*)title;
 @end
 

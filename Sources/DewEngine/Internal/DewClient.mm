@@ -2,6 +2,7 @@
 #import "DewPumpActivity.h"
 
 #include <dlfcn.h>
+#include <vector>
 
 #include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
@@ -66,7 +67,8 @@ DewPermissionKinds KindsFromMedia(uint32_t t) {
 }
 
 // Chrome context-menu items that would open Chrome UI / new Chrome tabs or windows, or need Chrome UI we
-// don't host. Dew adds its own equivalents via BrowserHandleDelegate.contextMenuActionsFor. Chromium patch 0057's
+// don't host. Dew adds its own equivalents via BrowserHandleDelegate.contextMenuActionsFor ("Search <engine> for" a
+// selection takes the place of Chrome's: SelectionItemsIndex). Chromium patch 0057's
 // update keeps a copy for docked DevTools' menu, which never comes here (DewRemoveEmbedderUnsupportedItems): change both.
 const int kRemovedMenuIds[] = {
     IDC_CONTENT_CONTEXT_OPENLINKNEWTAB,
@@ -145,6 +147,29 @@ DewContextMenuContext* ContextFromParams(CefRefPtr<CefContextMenuParams> params)
 }
 
 constexpr int kUserMenuBase = MENU_ID_USER_FIRST + 100;
+
+// Where the selection's items go (Dew's "Search <engine> for"): in the place of Chrome's own search item, or of its
+// "Go to <address>" for a selection that reads as one, both removed next (kRemovedMenuIds); without either, after
+// Select All in a field or after Copy. -1: no such place (they join Dew's items at the top).
+int SelectionItemsIndex(CefRefPtr<CefMenuModel> model) {
+  for (int id : {IDC_CONTENT_CONTEXT_SEARCHWEBFOR, IDC_CONTENT_CONTEXT_GOTOURL}) {
+    if (int at = model->GetIndexOf(id); at >= 0) {
+      return at;
+    }
+  }
+  for (int id : {IDC_CONTENT_CONTEXT_SELECTALL, IDC_CONTENT_CONTEXT_COPY}) {
+    if (int at = model->GetIndexOf(id); at >= 0) {
+      return at + 1;
+    }
+  }
+  return -1;
+}
+
+// An item's title as the menu model takes it: `&` marks a mnemonic there, so a literal one is doubled (a selection's
+// "Q&A" keeps its `&`).
+std::string MenuModelLabel(NSString* title) {
+  return ToStd([title stringByReplacingOccurrencesOfString:@"&" withString:@"&&"]);
+}
 
 }  // namespace
 
@@ -1130,17 +1155,28 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
   if (!b) {
     return;
   }
-  RemoveUnsupportedItems(model);
   NSArray<DewContextMenuAction*>* actions = [b contextActionsFor:ContextFromParams(params)];
-  if (actions.count) {
+  // A command id is its item's index in `actions` (OnContextMenuCommand asks again and maps it back).
+  std::vector<NSUInteger> top;
+  int selectionAt = SelectionItemsIndex(model);
+  for (NSUInteger i = 0; i < actions.count && i < 100; ++i) {
+    if (actions[i].withSelection && actions[i].identifier.length && selectionAt >= 0) {
+      model->InsertItemAt(selectionAt++, kUserMenuBase + (int)i, MenuModelLabel(actions[i].title));
+    } else {
+      top.push_back(i);
+    }
+  }
+  RemoveUnsupportedItems(model);
+  if (!top.empty()) {
     if (model->GetCount()) {
       model->InsertSeparatorAt(0);
     }
-    for (NSUInteger i = 0; i < actions.count && i < 100; ++i) {
-      if (actions[i].identifier.length == 0) {
-        model->InsertSeparatorAt(i);
+    for (size_t at = 0; at < top.size(); ++at) {
+      DewContextMenuAction* action = actions[top[at]];
+      if (action.identifier.length == 0) {
+        model->InsertSeparatorAt(at);
       } else {
-        model->InsertItemAt(i, kUserMenuBase + (int)i, ToStd(actions[i].title));
+        model->InsertItemAt(at, kUserMenuBase + (int)top[at], MenuModelLabel(action.title));
       }
     }
   }

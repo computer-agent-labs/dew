@@ -9,7 +9,8 @@ import DewEngine
 /// in new tab / window". Each item is picked from the engine's real menu (`testAutoSelectNextContextMenu`) on a fixture
 /// page: the link as a subpage loading in the background, in the split screen (shown), as a separate page right below; a
 /// linked image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon" and, signed in,
-/// "Set as Profile Photo".
+/// "Set as Profile Photo". A selection's "Search <engine> for", or "Go to" for an address, after Copy (Chrome's own are
+/// left out too).
 extension UISuites {
   func addPageContextMenuTests(_ s: E2ESuite) {
     s.test("page menu: a link opens as a subpage, in the split screen or as a separate page; a linked image adds its own items",
@@ -105,6 +106,65 @@ extension UISuites {
       let patches = try await E2EDew.requests(ctx, path: "/v1/me").filter { $0["method"].string == "PATCH" }
       ctx.expect(patches.isEmpty, "nothing sent for an http image", "\(patches.count)")
       ctx.checkTree(d, "after the page menu's items")
+    }
+
+    s.test("page menu: a selection's Search item names the person's engine and sits after Copy, in a field too, or is Go to for an address; it opens the results as a subpage, switched to",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let settings = try ctx.unwrap(app.commandSystem?.env.settings, "command settings")
+      let engine = settings.settings.preferredSearchEngine
+      settings.settings.preferredSearchEngine = .duckDuckGo
+      ctx.onCleanup { settings.settings.preferredSearchEngine = engine }
+      let t = try await ctx.workspace(d, "Selection menu", tree: [("page", [])])
+      let (ws, page) = (t.ws, t["page"])
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/tabs/menu.html")
+      @MainActor func results() -> [E2ETabSnapshot] {
+        d.e2eWorkspaces().first { $0.id == ws }?.tabs.filter { $0.url?.host() == "duckduckgo.com" } ?? []
+      }
+      /// The menu a right-click at `selector` shows, captured as `name` and closed: its titles, the search item's place
+      /// and Copy's.
+      @MainActor func menu(at selector: String, _ name: String, item: String) async throws -> (titles: [String], at: Int?, copy: Int?) {
+        await ctx.sleep(0.5)
+        let point = try await ctx.windowPoint(for: selector, handle: b)
+        let shot = await WebKitRoutingE2ESuites.captureContextMenu(ctx, w, name) { await E2EInput.click(at: point, in: w, button: .right) }
+        ctx.log("\(name): \(shot.titles) (picture \(shot.saved ? "kept" : "not taken"))")
+        return (shot.titles, shot.titles.firstIndex(of: item), shot.titles.firstIndex(of: "Copy"))
+      }
+
+      // 1. Words on the page: the item after Copy, with Chrome's selection items, not in Dew's group at the top.
+      _ = try await ctx.js(b, "getSelection().selectAllChildren(document.getElementById('words')), true")
+      let words = try await menu(at: "#words", "page-menu-selection-search", item: "Search DuckDuckGo for “red flowers”")
+      let at = try ctx.unwrap(words.at, "the search item in a selection's menu: \(words.titles)")
+      ctx.expect(words.copy.map { at > $0 } == true, "after Copy", "\(words.titles)")
+      ctx.expect(!words.titles.contains { $0.hasPrefix("Search Google") }, "no Chrome search item", "\(words.titles)")
+
+      // 2. Words in a field: the item there too, after the field's Copy.
+      _ = try await ctx.js(b, "(() => { const f = document.getElementById('field'); f.focus(); f.select(); return true })()")
+      let field = try await menu(at: "#field", "page-menu-selection-search-field", item: "Search DuckDuckGo for “blue skies”")
+      let fieldAt = try ctx.unwrap(field.at, "the search item in a field's menu: \(field.titles)")
+      ctx.expect(field.copy.map { fieldAt > $0 } == true, "after the field's Copy", "\(field.titles)")
+
+      // 3. An address: "Go to" it instead, in the same place (Chrome's).
+      _ = try await ctx.js(b, "(() => { document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('address')); return true })()")
+      let address = try await menu(at: "#address", "page-menu-selection-go-to", item: "Go to example.com")
+      let goTo = try ctx.unwrap(address.at, "Go to in an address's menu: \(address.titles)")
+      ctx.expect(address.copy.map { goTo > $0 } == true, "Go to after Copy", "\(address.titles)")
+      ctx.expect(!address.titles.contains { $0.hasPrefix("Search ") }, "no search item beside it", "\(address.titles)")
+
+      // 4. Picked: the engine's results, a subpage of the page, switched to.
+      _ = try await ctx.js(b, "(() => { document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('words')); return true })()")
+      let point = try await ctx.windowPoint(for: "#words", handle: b)
+      DewEngineBootstrap.testAutoSelectNextContextMenu(b, title: "Search DuckDuckGo for “red flowers”")
+      ctx.onCleanup { DewEngineBootstrap.testAutoSelectNextContextMenu(b, title: nil) }
+      await E2EInput.click(at: point, in: w, button: .right)
+      try await ctx.waitUntil("the results opened", timeout: 5) { results().count == 1 }
+      let opened = try ctx.unwrap(results().first, "the results page")
+      ctx.expectEqual(opened.parentID, page, "a subpage of the page")
+      try await ctx.waitUntil("the results are switched to", timeout: 5) { d.e2eActiveTabID() == opened.id }
+      ctx.checkTree(d, "after a selection's search")
     }
   }
 }

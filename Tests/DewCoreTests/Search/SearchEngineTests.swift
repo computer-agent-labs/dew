@@ -97,6 +97,33 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(SearchEngine.searchTerms(inEngineURL: "https://www.google.com/search?q=a+b"), "a b")
     XCTAssertNil(SearchEngine.google.searchTerms(in: "https://example.com/?q=x"))
   }
+
+  /// A page's "Search <engine> for “…”": the person's engine by name, the selection on one line and shortened as Chrome
+  /// shortens it (cut at a word break before 50 characters, with "…"), the whole selection searched.
+  func testSelectionSearchTitleAndAddress() {
+    let fifty = String(repeating: "a", count: 50)
+    let rows: [(selection: String, engine: SearchEngine, title: String)] = [
+      ("keeps", .google, "Search Google for “keeps”"),
+      ("  red\n\tflowers \u{2028} ", .duckDuckGo, "Search DuckDuckGo for “red flowers”"),
+      ("Q&A", .bing, "Search Bing for “Q&A”"),
+      (fifty, .google, "Search Google for “\(fifty)”"),
+      ("The quick brown fox jumps over the lazy dog, then naps all afternoon", .chatGPT,
+       "Search ChatGPT for “The quick brown fox jumps over the lazy dog, then…”"),
+      ("Pneumonoultramicroscopicsilicovolcanoconiosisisaverylongword indeed", .google,
+       "Search Google for “Pneumonoultramicroscopicsilicovolcanoconiosisisav…”"),
+      ("flowers", .custom("https://www.startpage.com/do/search?q=%s"), "Search Startpage for “flowers”"),
+      ("flowers", .custom("not-a-url %s"), "Search for “flowers”"),
+    ]
+    for row in rows {
+      XCTAssertEqual(SelectionSearch.title(for: row.selection, engine: row.engine), row.title, row.selection)
+    }
+    let long = "The quick brown fox jumps over the lazy dog, then naps all afternoon"
+    XCTAssertEqual(SelectionSearch.url(for: "  red\n\tflowers ", engine: .duckDuckGo)?.absoluteString, "https://duckduckgo.com/?q=red%20flowers")
+    XCTAssertEqual(SelectionSearch.url(for: long, engine: .google), SearchEngine.google.searchURL(for: long), "the whole selection, not the menu's")
+    XCTAssertNil(SelectionSearch.url(for: " \n ", engine: .google))
+    XCTAssertEqual(SelectionSearch.goToTitle(for: "https://example.com/a/very/long/address/that/goes/on/and/on?q=1"),
+                   "Go to https://example.com/a/very/long/address/that/goes…", "shortened as the search's quote")
+  }
 }
 
 final class SearchSuggestionsTests: XCTestCase {

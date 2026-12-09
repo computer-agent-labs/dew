@@ -277,17 +277,25 @@ public struct LazySearchSection: Identifiable, Equatable, Sendable {
 public enum SearchNavigation {
   public static func url(for text: String, engine: SearchEngine, forceSearch: Bool) -> URL? {
     // Spaces or a line break around a pasted address ("example.com ") don't make it a search.
-    var search = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if URL.isWebsite(search) && !forceSearch {
-      // `host:port` reads as a scheme (`example.com:8080/a`) or doesn't parse (`127.0.0.1:8765/a`): it has none.
-      let scheme = URL.isHostWithPort(search) ? nil : URL(string: search)?.scheme
-      if scheme == nil { search = "http://\(search)" }
-    } else if URL.isLocalPath(search) {
-      // Local path, used as is.
-    } else {
-      return engine.searchURL(for: search)
-    }
-    return URL(string: search)
+    let search = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if URL.isWebsite(search) && !forceSearch { return website(search) }
+    // A local path, used as is.
+    if URL.isLocalPath(search) { return URL(string: search) }
+    return engine.searchURL(for: search)
+  }
+
+  /// Where "Go to" takes `text` rather than searching it: a website (`http://` added when it has no scheme) or a local
+  /// path; nil for words.
+  public static func address(for text: String) -> URL? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if URL.isWebsite(text) { return website(text) }
+    return URL.isLocalPath(text) ? URL(string: text) : nil
+  }
+
+  private static func website(_ text: String) -> URL? {
+    // `host:port` reads as a scheme (`example.com:8080/a`) or doesn't parse (`127.0.0.1:8765/a`): it has none.
+    let scheme = URL.isHostWithPort(text) ? nil : URL(string: text)?.scheme
+    return URL(string: scheme == nil ? "http://\(text)" : text)
   }
 
   /// A link pasted from the clipboard ("Paste Link into Folder"): one web address, nothing else; nil for any other text.

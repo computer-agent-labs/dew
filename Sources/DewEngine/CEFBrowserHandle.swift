@@ -864,7 +864,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func browser(_ browser: DewBrowser, contextMenuActionsFor context: DewContextMenuContext) -> [DewContextMenuAction] {
     guard let delegate else { return [] }
-    return delegate.browser(self, contextMenuActionsFor: Self.context(context)).map { DewContextMenuAction(identifier: $0.id, title: $0.title) }
+    return delegate.browser(self, contextMenuActionsFor: Self.context(context)).map { action in
+      let item = DewContextMenuAction(identifier: action.id, title: action.title)
+      item.withSelection = action.placement == .selection
+      return item
+    }
   }
 
   func browser(_ browser: DewBrowser, didSelectContextMenuAction identifier: String, context: DewContextMenuContext) {

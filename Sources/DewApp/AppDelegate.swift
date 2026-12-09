@@ -1534,6 +1534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let env = commands.env
+    // "Search <engine> for" on a page's selection searches the engine Lazy Search does.
+    services?.runtime.searchEngine = { [weak env] in env?.settings.settings.preferredSearchEngine ?? .google }
     // One reporter for what the person does with pages and with commands (Tips: `HintSystem` listens).
     env.hints = app.actions.hints
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }

@@ -489,6 +489,13 @@ final class WebKitRoutingTests: XCTestCase {
     let listed = await openTab("https://www.netflix.com/watch/1")
     XCTAssertEqual(page(listed).pageEngine, .webkit)
     XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openOtherBrowser"], "a listed page: all of them")
+    // A selection in a WebKit page: Dew's search (in place of WebKit's own), never the items that reach into Chromium.
+    runtime.contextMenuProviders["dewAgent.chat"] = PageContextMenuProvider(items: { _, _ in [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew")] },
+                                                                         perform: { _, _, _ in })
+    let webKitPage = page(listed), selection = ContextMenuContext(selectionText: "flowers", pageURL: listed.url)
+    XCTAssertEqual((webKitPage.delegate?.browser(webKitPage, contextMenuActionsFor: selection) ?? []).map(\.id), [TabRuntime.selectionSearchID])
+    webKitPage.delegate?.browser(webKitPage, didSelectContextMenuAction: TabRuntime.selectionSearchID, context: selection)
+    XCTAssertTrue(listed.workspace?.tabs.contains { $0.parent === listed && $0.url?.host() == "www.google.com" } == true, "its results as a subpage")
     runtime.webKitRouting.isInstalled = { ["com.google.Chrome", "com.brave.Browser"].contains($0) }
     runtime.webKitRouting.defaultBrowser = { "com.brave.Browser" }
     let menu = runtime.contextMenuActions(for: listed, context: ContextMenuContext(pageURL: listed.url), keys: [TabRuntime.webKitRoutingMenuKey])

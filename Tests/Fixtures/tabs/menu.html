@@ -11,6 +11,9 @@
 <h1>Page menu</h1>
 <div class="row"><a id="link" href="/tab?n=7">a plain link</a></div>
 <div class="row"><a id="thumb" href="/tab?n=8"><img id="thumb-img" src="/dew-agent/dish.png" width="240" height="135" alt="a linked image, as a video thumbnail"></a></div>
+<p><span id="words">red flowers</span></p>
+<p><span id="address">example.com</span></p>
+<div class="row"><input id="field" value="blue skies" size="10"></div>
 <script>
 const img = document.getElementById('thumb-img');
 if (img.complete) F.ready(); else img.addEventListener('load', F.ready);

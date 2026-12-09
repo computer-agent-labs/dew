@@ -486,9 +486,19 @@ public struct ContextMenuContext: Sendable, Equatable {
 
 /// App-provided context menu items appended to the engine's default menu. An empty `id` is a separator.
 public struct ContextMenuAction: Sendable, Identifiable {
+  /// Where the engine puts the item in its menu.
+  public enum Placement: Sendable, Equatable {
+    /// In Dew's own group at the top of the menu.
+    case top
+    /// With the selection's items, where Chrome puts its "Search <engine> for" item: after Copy, or after Select All
+    /// in a field (WebKit: in place of its own "Search With <engine>").
+    case selection
+  }
+
   public var id: String
   public var title: String
-  public init(id: String, title: String) { self.id = id; self.title = title }
+  public var placement: Placement
+  public init(id: String, title: String, placement: Placement = .top) { self.id = id; self.title = title; self.placement = placement }
 
   public static let separator = ContextMenuAction(id: "", title: "")
   public var isSeparator: Bool { id.isEmpty }
