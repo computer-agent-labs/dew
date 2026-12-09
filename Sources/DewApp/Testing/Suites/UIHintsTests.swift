@@ -894,6 +894,16 @@ extension UISuites {
                    "beak \(beakFrame.midY), row \(rowFrame.midY)")
       }
 
+      /// The side tip's card on screen (its accessibility id).
+      @MainActor func sideTipCard(in window: NSWindow) -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.accessibilityIdentifier() == "lazySearch.sideTip" { return v }
+          for sub in v.subviews { if let found = find(sub) { return found } }
+          return nil
+        }
+        return window.contentView.flatMap { find($0.superview ?? $0) }
+      }
+
       @MainActor func verifyFallbackLayout(_ label: String, in window: NSWindow) throws {
         let cardFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: window), "\(label) Lazy Search card frame")
         let tipFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: window), "\(label) fallback tip frame")
@@ -1025,11 +1035,15 @@ extension UISuites {
         ctx.capture(w, "side tip: New Page dark")
         app.preferences.colorScheme = .magic
         app.updatePalette()
-        // A third letter takes it away (no site search on Tab), back to "yt" brings it back.
+        // A third letter takes it away (no site search on Tab), back to "yt" brings it back, in the card it had: a tip
+        // comes and goes as the person types, and a card made again each time stalled the typing (its shadow's blur).
+        let card = sideTipCard(in: w)
+        ctx.expect(card != nil, "the tip's card")
         model.searchText = "ytz"
         try await ctx.waitUntil("a third letter takes the tip away", timeout: 3) { E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil }
         model.searchText = "yt"
         try await ctx.waitUntil("\"yt\" brings it back", timeout: 3) { E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil }
+        ctx.expect(sideTipCard(in: w) === card, "it comes back in the same card, not one made again")
         // A click on the tip is a click on the search: it stays up, and so does the tip.
         let shown = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: w), "the tip")
         await E2EInput.click(at: NSPoint(x: shown.minX + 40, y: shown.minY + 14), in: w)

@@ -840,6 +840,25 @@ enum HintArt {
     }
     return image
   }
+
+  private static var sideTipShadows: [ShadowKey: CGImage] = [:]
+
+  /// A Lazy Search side tip's shadow (`LazySearchSideTip`), outside its outline only: soft and falling straight down,
+  /// `reach` past the card all round. Drawn once for each size, shape and scale: the blur is the costly part of the tip,
+  /// and a tip comes and goes as the person types.
+  static func sideTipShadow(size: CGSize, shape: HintCardShape, scale: CGFloat) -> CGImage? {
+    let key = ShadowKey(width: size.width, height: size.height, shape: "\(shape)", dark: false, soft: false, scale: scale)
+    if let cached = sideTipShadows[key] { return cached }
+    let reach = HintCardShadowMetrics.reach
+    let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
+    let outline = shape.path(in: CGRect(origin: CGPoint(x: reach, y: reach), size: size))
+    let image = outsideShadow(outline, canvas: canvas, alpha: 0.18, offset: CGSize(width: 0, height: 6), sigma: 14, scale: scale)
+    if let image {
+      if sideTipShadows.count >= 16 { sideTipShadows.removeAll() }
+      sideTipShadows[key] = image
+    }
+    return image
+  }
 }
 
 enum HintCardShadowMetrics {

@@ -230,12 +230,10 @@ final class LazySearchSideTip: NSView {
       : nil
     let shadowReach = HintCardShadowMetrics.reach
     let shadowCanvas = CGSize(width: size.width + 2 * shadowReach, height: size.height + 2 * shadowReach)
-    let shadowOutline = shape.path(in: CGRect(origin: CGPoint(x: shadowReach, y: shadowReach), size: size))
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     shadowView.frame = cardRect
-    if let shadowImage = HintArt.outsideShadow(shadowOutline, canvas: shadowCanvas, alpha: 0.18,
-                                               offset: CGSize(width: 0, height: 6), sigma: 14, scale: scale) {
+    if let shadowImage = HintArt.sideTipShadow(size: size, shape: shape, scale: scale) {
       shadowLayer.contents = shadowImage
       shadowLayer.contentsScale = scale
     }

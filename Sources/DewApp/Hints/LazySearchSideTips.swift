@@ -50,6 +50,10 @@ final class LazySearchSideTips {
   private weak var lazyModel: LazySearchModel?
   /// The card shown, if any.
   private(set) var card: LazySearchSideTip?
+  /// The card last taken away, kept for the same tip coming back: a tip comes and goes as the person types ("google"
+  /// has a site search on Tab, "google." none, "google.com" one again), and a card made again each time was the
+  /// typing's stall.
+  private var spare: LazySearchSideTip?
   /// The row the tip is about (`lazySearch.tipTargetRow`, the measured row's E2E frame).
   private let row = HintAnchorSpot()
   /// When the shown tip's row went missing or out of the list's view (nil: it's there).
@@ -131,11 +135,14 @@ final class LazySearchSideTips {
       return
     }
     let card: LazySearchSideTip
-    if let shown = self.card, shown.model == wanted.model {
+    if let shown = self.card ?? spare, shown.model == wanted.model {
       shown.set(side: side == nil ? nil : .leading, tipY: side?.tipY ?? Self.defaultTipY)
       card = shown
+      self.card = shown
+      spare = nil
     } else {
       self.card?.removeFromSuperview()
+      spare = nil
       let hint = wanted.model.hint
       card = LazySearchSideTip(app: app, model: wanted.model, side: side == nil ? nil : .leading,
                                tipY: side?.tipY ?? Self.defaultTipY, gotIt: { [weak hints] in
@@ -188,10 +195,13 @@ final class LazySearchSideTips {
     if now - since >= Self.gapGrace - 0.05 { remove() }
   }
 
-  /// The tip goes (it comes back with the next `place` that has one).
+  /// The tip goes (it comes back with the next `place` that has one, in the same card when it's the same tip).
   func remove() {
     gapSince = nil
-    card?.removeFromSuperview()
+    if let card {
+      card.removeFromSuperview()
+      spare = card
+    }
     card = nil
     if row.superview != nil {
       ViewAnchors.untag(row)
