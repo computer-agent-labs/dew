@@ -730,7 +730,7 @@ final class KeyEventPipelineTests: XCTestCase {
     let esc = event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}")
     XCTAssertEqual(pipeline.handleKeyDown(esc, snapshot: typingInPage), .passThrough, "the page still sees Esc")
     XCTAssertTrue(context.scripts.isEmpty)
-    try await Task.sleep(nanoseconds: 100_000_000)
+    await pipeline.escapeUnfocusSettled()
     XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.leaveField(hold: false))
     XCTAssertEqual(context.scripts.last?.tabID, context.primaryTabID)
   }
@@ -913,7 +913,7 @@ final class KeyEventPipelineTests: XCTestCase {
   func testCommandQHoldQuits() async throws {
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command, repeat: true), snapshot: page), .consume, "auto-repeat swallowed")
-    try await Task.sleep(nanoseconds: 150_000_000)
+    await pipeline.quitTimerSettled()
     XCTAssertEqual(terminated, 1)
   }
 
@@ -2561,7 +2561,7 @@ final class KeyEventPipelineTests: XCTestCase {
     let popup = UUID()
     context.popupModalTabID = popup
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: typingInPage), .passThrough)
-    try await Task.sleep(nanoseconds: 100_000_000)
+    await pipeline.escapeUnfocusSettled()
     XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.leaveField(hold: false))
     XCTAssertEqual(context.scripts.last?.tabID, popup)
   }
@@ -2794,7 +2794,7 @@ final class KeyEventPipelineTests: XCTestCase {
   func testLongPressModifierIsALockGesture() async throws {
     let before = env.keyboard.modifierLockGestureCount
     flags(.shift)
-    try await Task.sleep(nanoseconds: 150_000_000)
+    await pipeline.longPressTimerSettled()
     XCTAssertTrue(env.keyboard.modifiersLongPressed)
     XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
     flags([])
@@ -2807,7 +2807,10 @@ final class KeyEventPipelineTests: XCTestCase {
     let delay = DelayedAction()
     delay.schedule(after: 0.05) { ran = true }
     delay.cancel()
-    try await Task.sleep(nanoseconds: 120_000_000)
+    // Drained, not waited out: a delay due after it has run, so the cancelled one had its turn first.
+    let later = DelayedAction()
+    later.schedule(after: 0.06) {}
+    await later.settled()
     XCTAssertFalse(ran)
   }
 

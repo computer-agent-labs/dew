@@ -337,6 +337,8 @@ public final class TabRuntime {
   private var leavingPages: Set<BrowserID> = []
   /// `LeftoverPages.signInGrace` (shorter in tests).
   var signInGrace: TimeInterval = LeftoverPages.signInGrace
+  /// What that grace sleeps on: macOS's clock, or a test's virtual one.
+  var signInSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   /// Opens a link in another app; true when an app took it. Tests record the link instead.
   public var openInOtherApp: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   /// Whether an app on this Mac opens `url` (tests set it: their links' apps aren't installed).
@@ -5159,9 +5161,9 @@ public final class TabRuntime {
     // A page that failed to load (no network, a certificate) isn't signed in: its error stays to retry.
     guard signInEnds(id), browser.state.lastError == nil else { return }
     signInCloses[id]?.cancel()
-    let grace = signInGrace
+    let grace = signInGrace, sleep = signInSleep
     signInCloses[id] = Task { @MainActor [weak self, weak browser] in
-      try? await Task.sleep(for: .seconds(grace))
+      try? await sleep(.seconds(grace))
       guard !Task.isCancelled, let self, let browser else { return }
       self.signInCloses[id] = nil
       guard self.signInEnds(id), !browser.state.isLoading, browser.state.lastError == nil else { return }

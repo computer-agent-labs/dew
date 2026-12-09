@@ -22,6 +22,8 @@ final class LeftoverPagesTests: XCTestCase {
   private var host: Host!
   private var effects: RecordingEffects!
   private var opened: [URL] = []
+  /// The sign-in grace's clock: `settle` moves it, so no test waits in real time.
+  private let time = VirtualTime()
 
   override func setUp() async throws {
     engine = MockBrowserEngine(loadDuration: .zero)
@@ -37,9 +39,17 @@ final class LeftoverPagesTests: XCTestCase {
     // Its default reads the keys held right now on this Mac: a ⌘ pressed anywhere during a run changes where links open.
     runtime.linkClickModifiers = { [] }
     runtime.signInGrace = 0.05
+    let time = self.time
+    // A grace still waiting when the test ends is woken by `finish()` in tearDown: what it closes then is this test's own.
+    runtime.signInSleep = { await time.sleep($0) }
     opened = []
     runtime.openInOtherApp = { [weak self] url in self?.opened.append(url); return true }
     runtime.hasAppToOpen = { _ in true }
+  }
+
+  override func tearDown() async throws {
+    time.finish()
+    try await super.tearDown()
   }
 
   private func openTab(_ url: String) async -> BrowserTab {
@@ -51,9 +61,9 @@ final class LeftoverPagesTests: XCTestCase {
 
   private func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
 
+  /// Lets the runtime's work run and moves the sign-in grace's clock on by `seconds`: what's due by then has run.
   private func settle(_ seconds: Double = 0.02) async {
-    await Task.yield()
-    try? await Task.sleep(for: .seconds(seconds))
+    await time.advance(by: .seconds(seconds))
   }
 
   /// `source` opens `url` as a switched-to subpage, shown on screen.

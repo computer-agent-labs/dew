@@ -56,10 +56,14 @@ public final class KeyEventPipeline {
   /// Returns once the ⌘Q hold timer's action has run or been dropped (tests).
   func quitTimerSettled() async { await quitTimer.settled() }
   private let longPressTimer = DelayedAction()
+  /// Returns once the modifier long-press timer's action has run or been dropped (tests).
+  func longPressTimerSettled() async { await longPressTimer.settled() }
   /// A key was pressed while the modifiers now held were down (⌥⌫): they made a shortcut, not a tap, so their release
   /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.
   private var modifiersMadeAChord = false
   private let escapeUnfocus = DelayedAction()
+  /// Returns once Esc's delayed leaving of a page's field has run or been dropped (tests).
+  func escapeUnfocusSettled() async { await escapeUnfocus.settled() }
   /// The last Esc a page got under Modern (its page and when, the event's timestamp): a second within
   /// `Timing.doubleEscapeWindow` is a double Esc (design rule M12). Any other key-down between them starts over.
   private var pageEscape: (tabID: UUID, timestamp: TimeInterval)?
