@@ -560,7 +560,9 @@ public struct ButtonLayout: Hashable, Sendable {
       // Between two buttons: not at either end of the place's movable ones, nor next to another space.
       let list = items(place).filter { $0 != item }
       let index = before.flatMap { list.firstIndex(of: $0) } ?? list.endIndex
-      let first = list.firstIndex { !Self.isFixed($0) } ?? list.endIndex
+      var first = list.firstIndex { !Self.isFixed($0) } ?? list.endIndex
+      // In the title bar the right-hand side starts with copy link (`copyLinkFirst`): a space goes after it.
+      if place == .titleBar, let copy = list.firstIndex(of: .builtIn(.copyLink)) { first = max(first, copy) }
       if index <= first || index >= list.endIndex || list[index].isSpace || list[index - 1].isSpace { return .edge }
     }
     if let source, source != place { update(source) { $0.removeAll { $0 == item } } }
@@ -609,7 +611,8 @@ public struct ButtonLayout: Hashable, Sendable {
   /// One of each per place, each built-in in one place only (the first's copy wins, `Place`'s order) and the fixed ones
   /// in their own place only, first; removed ones out (never the sidebar button), missing ones (neither out nor removed:
   /// a built-in this layout predates) back in their default place, unless a newer build keeps it in a list of its own
-  /// (`otherLists`). Spaces only between two buttons (`spacedOut`), numbered in order. Nothing else is cut: the limits
+  /// (`otherLists`). In the title bar, copy link before everything but back and forward and reload (`copyLinkFirst`).
+  /// Spaces only between two buttons (`spacedOut`), numbered in order. Nothing else is cut: the limits
   /// (`maxOwnButtons(in:)`) hold when a button is added or moved (`add`, `place`), so a layout another build or a tweak
   /// wrote, with more of the person's own or a newer build's tokens, is kept as it is and goes back up as it came.
   private mutating func normalize() {
@@ -649,9 +652,21 @@ public struct ButtonLayout: Hashable, Sendable {
       for fixed in BuiltIn.allCases where fixed.endsPlace {
         if let i = list.firstIndex(of: .builtIn(fixed)), i != list.count - 1 { list.append(list.remove(at: i)) }
       }
+      if place == .titleBar { list = Self.copyLinkFirst(list) }
       update(place) { $0 = Self.spacedOut(list) }
     }
     numberSpaces()
+  }
+
+  /// The title bar's right-hand side starts with copy link: it sits inside the title's plate, at its end, and the
+  /// person's own buttons and the built-ins moved here come after it. Anything but back and forward and reload put
+  /// before it (moved there, or a layout stored before this) comes right after it, in its order.
+  static func copyLinkFirst(_ list: [Item]) -> [Item] {
+    guard let copy = list.firstIndex(of: .builtIn(.copyLink)) else { return list }
+    let leading: Set<Item> = [.builtIn(.backForward), .builtIn(.reload)]
+    let ahead = list[..<copy]
+    guard ahead.contains(where: { !leading.contains($0) }) else { return list }
+    return ahead.filter { leading.contains($0) } + [list[copy]] + ahead.filter { !leading.contains($0) } + list[(copy + 1)...]
   }
 
   /// Each space its own number, in order through the places.

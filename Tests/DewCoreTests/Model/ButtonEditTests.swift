@@ -240,7 +240,8 @@ final class ButtonEditTests: XCTestCase {
 
   func testAddInAPlaceAfterAButton() throws {
     let done = try apply(.add(.command(lock), in: .titleBar, after: .builtIn(.reload)))
-    XCTAssertEqual(done.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .command(lock), .builtIn(.copyLink)])
+    // After reload, past copy link: copy link starts the title bar's right-hand side.
+    XCTAssertEqual(done.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .command(lock)])
     XCTAssertEqual(done.summary, "Added Pin page to the title bar")
   }
 
@@ -350,7 +351,7 @@ final class ButtonEditTests: XCTestCase {
 
   func testMoveAlongAndBetweenPlaces() throws {
     let into = try apply(.move(.builtIn(.focusMode), in: .titleBar, after: .builtIn(.reload)))
-    XCTAssertEqual(into.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)])
+    XCTAssertEqual(into.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .builtIn(.focusMode)])
     XCTAssertFalse(into.layout.topBar.contains(.builtIn(.focusMode)))
     XCTAssertEqual(into.summary, "Moved Focus mode to the title bar")
     let along = try apply(.move(.builtIn(.splitScreen), in: .topBar, after: .builtIn(.focusMode)))

@@ -1550,7 +1550,8 @@ extension UISuites {
       let bad = await dew("buttons", "add", "Pin", "page", "--in", "menu")
       ctx.expectEqual(bad.status, 2, "--in takes top, pill, sidebar, sidebar-bottom, sidebar-actions or page-row")
       let moved = await dew("buttons", "move", "Focus", "mode", "--in", "pill", "--after", "reload")
-      ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)],
+      // After reload, past copy link: copy link starts the pill's right-hand side.
+      ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .builtIn(.focusMode)],
                  "move into the pill after reload", moved.stderr)
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons back")

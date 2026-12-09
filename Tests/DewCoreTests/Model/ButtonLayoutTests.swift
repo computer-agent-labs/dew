@@ -375,7 +375,22 @@ final class ButtonLayoutTests: XCTestCase {
     var layout = ButtonLayout.standard
     XCTAssertNil(layout.place(.builtIn(.focusMode), in: .titleBar, before: .builtIn(.copyLink), from: .topBar))
     XCTAssertEqual(layout.topBar, [.builtIn(.downloads), .builtIn(.splitScreen)])
-    XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)])
+    // Dropped before copy link, it lands after it: copy link starts the title bar's right-hand side, inside the title's
+    // plate, and the rest come after it.
+    let titleBar: [ButtonLayout.Item] = [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .builtIn(.focusMode)]
+    XCTAssertEqual(layout.titleBar, titleBar)
+    // Copy link dropped after it stays first.
+    var last = layout
+    XCTAssertNil(last.place(.builtIn(.copyLink), in: .titleBar))
+    XCTAssertEqual(last.titleBar, titleBar)
+    // A layout stored with buttons before copy link reads back with them after it, in their order; reload stays on
+    // whichever side of copy link it was.
+    let stored = ButtonLayout(storage: ["topBar": ["downloads", "splitScreen"],
+                                        "titleBar": ["backForward", "reload", "command:pinMainPage", "focusMode", "copyLink"]])
+    XCTAssertEqual(stored?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .command(.pinMainPage),
+                                      .builtIn(.focusMode)])
+    let reloadAfter = ButtonLayout(storage: ["topBar": ["focusMode", "downloads", "splitScreen"], "titleBar": ["backForward", "copyLink", "reload"]])
+    XCTAssertEqual(reloadAfter?.titleBar, [.builtIn(.backForward), .builtIn(.copyLink), .builtIn(.reload)])
     // Stored and read back where it was put, not in its default place.
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
     // Hidden there, then put back: in its default place.
@@ -425,10 +440,13 @@ final class ButtonLayoutTests: XCTestCase {
     var layout = ButtonLayout.standard
     XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.splitScreen)))
     XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.downloads)))
-    XCTAssertNil(layout.place(.newSpace, in: .titleBar, before: .builtIn(.copyLink)))
+    // Not before copy link: it starts the title bar's right-hand side, at the end of the title's plate.
+    XCTAssertEqual(layout.place(.newSpace, in: .titleBar, before: .builtIn(.copyLink)), .edge)
+    XCTAssertTrue(layout.add(.newPage, to: .titleBar))
+    XCTAssertNil(layout.place(.newSpace, in: .titleBar, before: .command(.newPage)))
     XCTAssertEqual(layout.topBar, [.builtIn(.focusMode), .space(0), .builtIn(.downloads), .space(1), .builtIn(.splitScreen)],
                    "each its own, numbered in order")
-    XCTAssertEqual(layout.titleBar.filter(\.isSpace), [.space(2)])
+    XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .space(2), .command(.newPage)])
     XCTAssertEqual(layout.ownCount(.topBar), 0, "spaces aren't your own buttons")
     XCTAssertEqual(layout.storage["topBar"], ["focusMode", "space", "downloads", "space", "splitScreen"])
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
@@ -436,11 +454,12 @@ final class ButtonLayoutTests: XCTestCase {
 
     // Moved along, into another place, removed.
     layout.remove(.space(2), from: .titleBar)
-    XCTAssertNil(layout.place(.space(1), in: .titleBar, before: .builtIn(.copyLink), from: .topBar))
-    XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .space(1), .builtIn(.copyLink)])
+    XCTAssertNil(layout.place(.space(1), in: .titleBar, before: .command(.newPage), from: .topBar))
+    XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink), .space(1), .command(.newPage)])
     // Renumbered as they go: the next one is the first.
     layout.remove(.space(0), from: .topBar)
     layout.remove(.space(0), from: .titleBar)
+    layout.removeCommand(.newPage)
     XCTAssertEqual(layout, .standard)
     XCTAssertTrue(layout.removed.isEmpty, "a space removed isn't listed")
   }

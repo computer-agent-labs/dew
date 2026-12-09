@@ -131,10 +131,22 @@ final class ButtonEditing {
     for place in [ButtonLayout.Place.sidebar] + ButtonLayout.Place.bars.filter({ $0 != .sidebar }) {
       guard let bar = barArea(place), bar.insetBy(dx: -8, dy: -10).contains(point) else { continue }
       let frames = itemFrames(place).filter { $0.key != drag.item }.sorted { $0.value.minX < $1.value.minX }
-      return .bar(place, before: frames.first { $0.value.midX > point.x }?.key)
+      return .bar(place, before: landing(drag, in: place, before: frames.first { $0.value.midX > point.x }?.key))
     }
     if let panelFrame, panelFrame.contains(point) { return drag.fromPanel ? (drag.source == nil ? .panel : .nothing) : .remove }
     return drag.fromPanel || drag.source == nil ? .nothing : .remove
+  }
+
+  /// The button a drop before `before` really lands before, once the layout keeps its order: in the title bar copy link
+  /// comes before the person's own buttons and the built-ins moved there (`ButtonLayout.copyLinkFirst`), so one dropped
+  /// between the title and copy link lands just after copy link, and copy link dropped after them stays first. The
+  /// insertion mark shows that spot. Elsewhere, and for a space, `before` as it is.
+  private func landing(_ drag: Drag, in place: ButtonLayout.Place, before: ButtonLayout.Item?) -> ButtonLayout.Item? {
+    guard place == .titleBar, !drag.item.isSpace, let app = owner else { return before }
+    var layout = app.preferences.buttonLayout
+    guard layout.place(drag.item, in: place, before: before, from: drag.source, counting: BarButtons.counting(app)) == nil,
+          let at = layout.titleBar.firstIndex(of: drag.item) else { return before }
+    return layout.titleBar.indices.contains(at + 1) ? layout.titleBar[at + 1] : nil
   }
 
   /// A bar and its buttons together (a pill's buttons can run past its own frame).
@@ -144,10 +156,18 @@ final class ButtonEditing {
   }
 
   /// Where the insertion mark goes for `target`: a thin line before the button it lands before, or after the bar's last.
+  /// A button that isn't drawn now (one that applies only sometimes, a command that can't run here, one folded into
+  /// "…") has no frame: the mark goes before the first drawn one after it in the place, else after the bar's last.
   func mark(for target: Target) -> CGRect? {
     guard case .bar(let place, let before) = target, let bar = barArea(place) else { return nil }
     let frames = itemFrames(place).filter { $0.key != drag?.item }
-    let x = before.flatMap { frames[$0]?.minX } ?? (frames.values.map(\.maxX).max() ?? bar.minX + 4)
+    let drawn = before.flatMap { before -> CGRect? in
+      if let frame = frames[before] { return frame }
+      let list = owner?.preferences.buttonLayout.items(place) ?? []
+      guard let at = list.firstIndex(of: before) else { return nil }
+      return list[at...].lazy.compactMap { frames[$0] }.first
+    }
+    let x = drawn?.minX ?? (frames.values.map(\.maxX).max() ?? bar.minX + 4)
     return CGRect(x: x - 1.5, y: bar.minY + 4, width: 3, height: max(12, bar.height - 8))
   }
 

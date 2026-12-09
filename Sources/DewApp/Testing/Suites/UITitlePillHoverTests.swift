@@ -112,6 +112,132 @@ extension UISuites {
       ctx.expect(stuck.isEmpty, "the pill is at rest once a swipe has left it, after every burst",
                  "\(stuck.count) stuck: " + stuck.joined(separator: "; "))
     }
+
+    s.test("topbar: the title's hover area runs from reload through copy link, the project's button and copy link inside it, in the main window and in a mini-window, one look in both",
+           timeout: 180, requires: PixelTopBar.requires) { ctx in
+      let sc = try await PixelTopBar.scene(ctx, try ctx.fixture("/nav/a.html"))
+      _ = try await sc.browser.evaluateJavaScript("history.pushState({}, '', '/nav/a.html?step=2')")
+      try await ctx.waitUntil("back shows", timeout: 3) { E2EViewFrames.frame("topbar.back", in: sc.w) != nil }
+      let id = sc.tab.id.uuidString
+      await TitleBarArea.check(ctx, sc.w, prefix: "topbar", titleID: "topbar.title.\(id)", shots: "main",
+                               region: Metrics.topBarHeight + 9, app: sc.app, park: { await PixelTopBar.park(sc) })
+      // The sidebar hidden: the plate moves with the band's buttons, the title still in its middle.
+      let floating = sc.app.layout.leftPanelFloatingEnabled
+      sc.app.layout.showLeftPanel = false
+      await ctx.sleep(0.8)
+      await TitleBarArea.check(ctx, sc.w, prefix: "topbar", titleID: "topbar.title.\(id)", shots: "main-sidebar-hidden",
+                               region: Metrics.topBarHeight + 9, app: sc.app, park: { await PixelTopBar.park(sc) })
+      sc.app.layout.leftPanelFloatingEnabled = floating
+      sc.app.layout.showLeftPanel = true
+      await ctx.sleep(0.8)
+
+      await sc.d.e2eOpenMiniWindow(tabID: id)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { sc.d.e2eMiniWindow(tabID: id) != nil }
+      let mini = try ctx.unwrap(sc.d.e2eMiniWindow(tabID: id), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.onCleanup { (NSApp.delegate as? AppDelegate)?.appState?.effects.returnFromMiniWindow(sc.tab) }
+      mini.setContentSize(NSSize(width: 900, height: 600))
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the mini-window's title", timeout: 3) { E2EViewFrames.frame("miniWindow.titleArea", in: mini) != nil }
+      await TitleBarArea.check(ctx, mini, prefix: "miniWindow", titleID: "miniWindow.title.\(id)", shots: "mini",
+                               region: MiniWindowHeader.height + 9, app: sc.app, park: {
+        await E2EInput.hover(to: NSPoint(x: mini.frame.width / 2, y: 120), in: mini)
+      })
+    }
+  }
+}
+
+/// The title's plate in a title bar (the main window's or a mini-window's): from reload's right edge through copy link's
+/// end, the title's zone up to the local project's button (or copy link), lit from a spot just after reload as from the
+/// words, and still lit with copy link hovered; the page's other buttons after copy link; the title centred in the
+/// plate. The bar captured at rest, the
+/// title hovered and copy link hovered, light and dark, as `titlebar-<shots>-<state>-<appearance>`.
+@MainActor private enum TitleBarArea {
+  static func check(_ ctx: E2EContext, _ w: NSWindow, prefix: String, titleID: String, shots: String, region: CGFloat,
+                    app: AppState, park: () async -> Void) async {
+    @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+    // The window's title pills (the main row's, a mini-window's), found in its views.
+    @MainActor func pills(_ view: NSView) -> [TitlePill] { ((view as? TitlePill).map { [$0] } ?? []) + view.subviews.flatMap(pills) }
+    @MainActor func lit() -> Bool { pills(w.contentView?.superview ?? NSView()).contains { $0.isTitleHovered } }
+    @MainActor func plateLit() -> Bool { pills(w.contentView?.superview ?? NSView()).contains { $0.isPlateLit } }
+    @MainActor func shoot(_ state: String) async {
+      for scheme in PixelTopBar.appearances {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        guard let image = PixelScreen.image(w) else { ctx.log("titlebar-\(shots)-\(state): no image"); continue }
+        let scale = CGFloat(image.width) / w.frame.width
+        let crop = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: (region * scale).rounded())
+        if let cut = image.cropping(to: crop), let png = E2ECapture.pngData(cut) {
+          _ = ctx.attach(png, name: "titlebar-\(shots)-\(state)-\(scheme.rawValue).png")
+        }
+      }
+      app.colorScheme = .light
+      await ctx.sleep(0.4)
+    }
+    await park()
+    await shoot("rest")
+    // Read once the bar has settled (the workspace's extensions and a local page's project button come in after load).
+    let reload = frame("\(prefix).button.arrow.clockwise")
+    // Copy link, or the local project's button before it (the fixtures' server is a local project's).
+    let link = [frame("\(prefix).localProject"), frame("\(prefix).button.link")].compactMap { $0 }.min { $0.minX < $1.minX }
+    let area = frame("\(prefix).titleArea")
+    let detail = "reload \(reload.map(NSStringFromRect) ?? "none"), first right-hand button \(link.map(NSStringFromRect) ?? "none"), "
+      + "title area \(area.map(NSStringFromRect) ?? "none")"
+    ctx.log("\(shots): \(detail)")
+    // The title hovered in its middle, as most hovers are.
+    if let area {
+      await E2EInput.hover(to: NSPoint(x: area.midX, y: area.midY), in: w)
+      _ = await ctx.poll(timeout: 2) { lit() }
+      await ctx.sleep(0.4)
+      await shoot("hover")
+      await park()
+      _ = await ctx.poll(timeout: 2) { !lit() }
+    }
+    guard let reload, let link, let area else {
+      ctx.expect(false, "\(shots): reload, copy link and the title's area all show at rest", detail)
+      return
+    }
+    ctx.expect(abs(area.minX - reload.maxX) <= Metrics.topBarPlateGap + 0.5, "\(shots): the title's area starts at reload's right edge", detail)
+    // The title (the workspace, favicon and words) centred in the plate, from the title's area through copy link's end,
+    // while it has room to be.
+    if let title = frame(titleID), let copy = frame("\(prefix).button.link"), title.width < area.width - 40 {
+      let plate = (area.minX + copy.maxX) / 2
+      ctx.expect(abs(title.midX - plate) <= 1, "\(shots): the title centred in the plate",
+                 "title \(NSStringFromRect(title)), plate's middle \(plate)")
+    }
+    ctx.expect(abs(link.minX - area.maxX) <= Metrics.topBarPlateGap + 0.5,
+               "\(shots): the title's area ends at the first right-hand button's left edge (copy link's)", detail)
+    // Just after reload, well away from the words.
+    await E2EInput.hover(to: NSPoint(x: area.minX + 6, y: area.midY), in: w)
+    let near = await ctx.poll(timeout: 2) { lit() }
+    ctx.expect(near, "\(shots): the title lights from just after reload", detail)
+    await ctx.sleep(0.4)
+    await shoot("hover-near-reload")
+    // Lit, the bar may take in more buttons on its right (the extensions'): the zone as it is now.
+    let litArea = frame("\(prefix).titleArea") ?? area
+    await park()
+    _ = await ctx.poll(timeout: 2) { !lit() }
+    await E2EInput.hover(to: NSPoint(x: litArea.maxX - 6, y: litArea.midY), in: w)
+    let nearLink = await ctx.poll(timeout: 2) { lit() }
+    ctx.expect(nearLink, "\(shots): and from just before the first right-hand button", "\(detail); lit \(NSStringFromRect(litArea))")
+    await park()
+    _ = await ctx.poll(timeout: 2) { !plateLit() }
+    // Copy link hovered: its own hover, the plate still lit around it, the title not taking the click.
+    if let copy = frame("\(prefix).button.link") {
+      await E2EInput.hover(to: NSPoint(x: copy.midX, y: copy.midY), in: w)
+      let onPlate = await ctx.poll(timeout: 2) { plateLit() }
+      ctx.expect(onPlate && !lit(), "\(shots): copy link hovered keeps the plate lit, the title's zone not hovered",
+                 "plate lit \(onPlate), title hovered \(lit())")
+      await ctx.sleep(0.4)
+      await shoot("hover-copy-link")
+      // The page's other buttons in the pill (the "…" of folded ones) come after copy link, outside the plate.
+      if let more = frame(prefix == "topbar" ? "topbar.overflow.titleBar" : "\(prefix).overflow.titleBar") {
+        ctx.expect(more.minX >= copy.maxX - 0.5, "\(shots): \"…\" after copy link", "\(NSStringFromRect(more)) vs \(NSStringFromRect(copy))")
+      }
+      await park()
+    } else {
+      ctx.expect(false, "\(shots): copy link shows", detail)
+    }
   }
 }
 

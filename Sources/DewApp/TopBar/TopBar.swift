@@ -1401,7 +1401,6 @@ final class TopBar: NSView {
       if let sidePill {
         // Clamp side pill to its available clipped width so trailing controls are never clipped off-screen.
         let pillFrame = CGRect(x: start, y: rowTop, width: max(0, frame.width), height: rowHeight)
-        sidePill.cardCenterX = geometry.sideCard.map { $0.midX - geometry.topBar.minX - start }
         sidePill.externalHostsPuzzle = splitSideStandalonePuzzle
         sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
         sidePill.ink = sideInk
@@ -1418,7 +1417,6 @@ final class TopBar: NSView {
     if showsMain {
       let start = mainStart
       let end = mainEnd
-      mainPill.cardCenterX = geometry.mainCard.midX - geometry.topBar.minX - start
       mainPill.externalHostsPuzzle = false
       mainPill.externalHostsOverflow = moveMainOverflowToSide
       mainPill.ink = mainInk

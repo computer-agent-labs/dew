@@ -1032,10 +1032,12 @@ extension UISuites {
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "main title pill")
       let mainNeutral = NSPoint(x: pill.minX + 2, y: pill.minY - 6)
       try await probe("topbar.titleBar", in: w, neutral: mainNeutral)
-      if E2EViewFrames.frame("topbar.back", in: w) != nil {
+      // Back shows whether or not the page can go back (steady), disabled with the arrow when it can't (design rule K2).
+      let mainTab = try ctx.unwrap(UUID(uuidString: try ctx.unwrap(ids["t"], "tab")).flatMap { app.findTab($0) }, "main page")
+      if E2EViewFrames.frame("topbar.back", in: w) != nil, app.runtime.canGoBack(mainTab) {
         try await probe("topbar.back", in: w, neutral: mainNeutral)
       } else {
-        ctx.log("the main window's page has no back: not probed")
+        ctx.log("the main window's page can't go back: back not probed")
       }
     }
 
