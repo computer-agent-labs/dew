@@ -9,7 +9,8 @@ import Foundation
 /// so no read can fault) and lets it go. Each sample counts its top frame ("self") and every return address once
 /// ("inclusive"). Afterwards system frames are named with `dladdr`; frames in Dew's own images keep their offset in the
 /// image so `atos` can name them from the dSYM. A diagnostic: the stops slow the main thread a little, so never mix it
-/// with timed runs. Arm64 macOS only.
+/// with timed runs. On Intel the walk starts at the instruction pointer alone: there is no link register, and the word
+/// at the stack pointer is a return address only in a function that hasn't set up its frame yet.
 final class MainThreadSampler: @unchecked Sendable {
   private let main: thread_act_t
   private let stackLow: UInt
@@ -54,22 +55,33 @@ final class MainThreadSampler: @unchecked Sendable {
 
   private var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
 
-  /// Strips pointer-authentication bits from a return address (arm64e system code signs them).
+  /// Strips pointer-authentication bits from a return address (arm64e system code signs them; on Intel, a no-op).
   private static func strip(_ p: UInt) -> UInt { p & 0x0000_7FFF_FFFF_FFFF }
 
   private func sampleOnce() {
     var frames = [UInt]()
     frames.reserveCapacity(96)
     guard thread_suspend(main) == KERN_SUCCESS else { return }
+    // The top frames and the first frame pointer. Both chips lay a frame out the same way: the caller's frame pointer,
+    // then the return address.
+    #if arch(arm64)
     var state = arm_thread_state64_t()
     var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<UInt32>.size)
     let kr = withUnsafeMutablePointer(to: &state) {
       $0.withMemoryRebound(to: natural_t.self, capacity: Int(count)) { thread_get_state(main, ARM_THREAD_STATE64, $0, &count) }
     }
+    let top = [Self.strip(UInt(state.__pc)), Self.strip(UInt(state.__lr))], framePointer = UInt(state.__fp)
+    #else
+    var state = x86_thread_state64_t()
+    var count = mach_msg_type_number_t(MemoryLayout<x86_thread_state64_t>.size / MemoryLayout<UInt32>.size)
+    let kr = withUnsafeMutablePointer(to: &state) {
+      $0.withMemoryRebound(to: natural_t.self, capacity: Int(count)) { thread_get_state(main, x86_THREAD_STATE64, $0, &count) }
+    }
+    let top = [UInt(state.__rip)], framePointer = UInt(state.__rbp)
+    #endif
     if kr == KERN_SUCCESS {
-      frames.append(Self.strip(UInt(state.__pc)))
-      frames.append(Self.strip(UInt(state.__lr)))
-      var fp = UInt(state.__fp)
+      frames += top
+      var fp = framePointer
       while frames.count < 96, fp >= stackLow, fp + 16 <= stackHigh, fp & 7 == 0 {
         let pair = UnsafePointer<UInt>(bitPattern: fp)!
         let next = pair[0], ret = Self.strip(pair[1])

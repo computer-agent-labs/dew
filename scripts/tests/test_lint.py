@@ -391,6 +391,31 @@ class LintTests(unittest.TestCase):
         new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(new, [])
 
+    # 24. Apple silicon's code has an Intel counterpart.
+
+    def test_arm64_code_without_an_intel_branch_fails(self):
+        for head in ("#if arch(arm64)", "#if os(macOS) && arch(arm64)", "  #if arch( arm64 )", "#if !arch(x86_64)",
+                     "#if ! arch(x86_64)"):
+            with self.subTest(head=head):
+                self.assertEqual(self.findings("DewApp/A.swift", f"import Darwin\n{head}\nlet a = 1\n#endif\n"),
+                                 [(2, head.strip())])
+        self.write("Sources/DewApp/A.swift", "")
+        text = "#if DEBUG\nlet d = 1\n#elseif arch(arm64)\nlet a = 1\n#endif\n"
+        self.assertEqual(self.findings("DewApp/B.swift", text), [(1, "#if DEBUG")])
+        self.write("Sources/DewApp/B.swift", "")
+        # A nested chain is its own: the outer `#else` doesn't cover it.
+        text = "#if arch(arm64)\n#if DEBUG\nlet a = 1\n#endif\n#elseif arch(x86_64)\nlet b = 1\n#endif\n" \
+               "#if DEBUG\n#if arch(arm64)\nlet c = 1\n#endif\n#else\nlet d = 1\n#endif\n"
+        self.assertEqual(self.findings("DewApp/C.swift", text), [(9, "#if arch(arm64)")])
+
+    def test_arm64_code_with_an_intel_branch_or_none_needed_is_fine(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "#if arch(arm64)\nlet a = 1\n#else\nlet b = 2\n#endif\n"
+                                                        "#if arch(arm64)\nlet c = 1\n#elseif arch(x86_64)\nlet d = 2\n#endif\n"
+                                                        "#if !arch(arm64)\nlet e = 1\n#endif\n"
+                                                        "#if ! arch(arm64)\nlet i = 1\n#endif\n"
+                                                        "#if !arch(x86_64)\nlet g = 1\n#else\nlet h = 2\n#endif\n"
+                                                        "// #if arch(arm64)\n#if DEBUG\nlet f = 1\n#endif\n"), [])
+
     # 14. Labels.
 
     def test_a_label_ending_in_an_ellipsis_fails(self):

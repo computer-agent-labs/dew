@@ -107,6 +107,9 @@
    Swift file under Sources/ or Tests/ that names it doesn't build there. Use `Half` (Sources/DewCore/DesignSystem/
    Half.swift): `Float16` on Apple silicon, behind `#if arch(arm64)`, and the software `SoftHalf` on Intel Macs, bit for
    bit the same. HalfTests compares the two on Apple silicon only.
+24. No code for Apple silicon alone: an `#if arch(arm64)` or `#if !arch(x86_64)` (or `#elseif`) in a Swift file under
+   Sources/ has an `#else`, or an `arch(x86_64)` branch, in its chain, so the Intel build has its own code there rather
+   than none. `#if !arch(arm64)` is fine.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -354,6 +357,53 @@ def float16(rel, lines):
     return [(rel, i + 1, line.strip(WHITESPACES), "names Swift's Float16, which Intel Macs don't have: use `Half` "
              "(Sources/DewCore/DesignSystem/Half.swift), bit for bit the same")
             for i, line in enumerate(lines) if FLOAT16.search(code_of(line))]
+
+
+# 24. Apple silicon's code needs an Intel counterpart.
+CONDITIONAL = re.compile(r"^\s*#(if|elseif|else|endif)\b(.*)")
+# Apple silicon's code: `arch(arm64)`, or `!arch(x86_64)` (the same, said the other way). An Intel branch:
+# `arch(x86_64)` not negated. A `!` may have spaces after it.
+ARM64_ARCH = re.compile(r"\barch\(\s*arm64\s*\)")
+X86_ARCH = re.compile(r"\barch\(\s*x86_64\s*\)")
+
+
+def arch_named(pattern, condition, negated):
+    """Whether `condition` names the arch `pattern` matches, negated (`!arch(…)`, `! arch(…)`) or not."""
+    return any(bool(re.search(r"!\s*$", condition[:m.start()])) == negated for m in pattern.finditer(condition))
+
+
+def apple_silicon_branch(condition):
+    return arch_named(ARM64_ARCH, condition, False) or arch_named(X86_ARCH, condition, True)
+
+
+def intel_branch(condition):
+    return arch_named(X86_ARCH, condition, False)
+
+
+def arm64_only(rel, lines):
+    """An `#if`/`#elseif arch(arm64)` whose chain has no `#else` and no `arch(x86_64)` branch."""
+    found, chains = [], []  # chains: [line, code, names arm64, Intel has a branch] for each open `#if`
+    for i, line in enumerate(lines):
+        m = CONDITIONAL.match(code_of(line))
+        if not m:
+            continue
+        kind, condition = m.groups()
+        if kind == "if":
+            chains.append([i + 1, line.strip(WHITESPACES), False, False])
+        if not chains:
+            continue
+        chain = chains[-1]
+        if kind in ("if", "elseif"):
+            chain[2] = chain[2] or apple_silicon_branch(condition)
+            chain[3] = chain[3] or intel_branch(condition)
+        elif kind == "else":
+            chain[3] = True
+        else:
+            at, code, arm64, intel = chains.pop()
+            if arm64 and not intel:
+                found.append((rel, at, code, "code for Apple silicon with nothing for Intel: add an `#else` (or an "
+                              "`#elseif arch(x86_64)`) with the Intel code, so the Intel build has it too"))
+    return found
 
 
 def swift_files(sources):
@@ -1241,6 +1291,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         strict += found
         findings += swiftui_imports(rel, lines)
         findings += float16(rel, lines)
+        findings += arm64_only(rel, lines)
         findings += text_size(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
@@ -1383,7 +1434,8 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion, no brand font outside Private/, American spelling, no Float16).")
+                                                 "every animation length through Motion, no brand font outside Private/, American spelling, no Float16, "
+                                                 "no Apple-silicon-only code).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
