@@ -535,15 +535,7 @@ final class DewConnectTests: XCTestCase {
     let dew = try makeDew()
     DewConnectModel.thisDew = { dew }
     DewConnectModel.homeOverride = home
-    let mcpAvailable = DewConnectModel.mcpAvailable
-    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil; DewConnectModel.mcpAvailable = mcpAvailable }
-    // Without `dew mcp` (the public repository's build): no MCP rows, so Claude Desktop isn't listed.
-    DewConnectModel.mcpAvailable = false
-    let skillsOnly = DewConnectModel()
-    await skillsOnly.load()
-    XCTAssertEqual(skillsOnly.rows.map(\.id), ["skill.claude", "skill.agents"])
-    XCTAssertFalse(skillsOnly.mcpEverywhere)
-    DewConnectModel.mcpAvailable = true
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil }
     let model = DewConnectModel()
     await model.load()
     XCTAssertEqual(model.rows.map(\.id), ["skill.claude", "skill.agents", "mcp.claude-desktop"])
@@ -632,9 +624,7 @@ final class DewConnectTests: XCTestCase {
     _ = DewConnect.apply(DewConnect.plan(.init(agents: [.codex], mcp: true, parts: [.mcp]), dew: dew, on: machine()), dew: dew, on: machine())
     DewConnectModel.thisDew = { dew }
     DewConnectModel.homeOverride = home
-    let mcpAvailable = DewConnectModel.mcpAvailable
-    DewConnectModel.mcpAvailable = true
-    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil; DewConnectModel.mcpAvailable = mcpAvailable }
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil }
     let model = DewConnectModel()
     await model.load()
     XCTAssertFalse(model.mcpEverywhere, "Codex has it, Cursor doesn't")

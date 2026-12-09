@@ -108,8 +108,7 @@ enum AgentsSettings {
                                      connect.replace(copy)
                                    }))
         }
-        // `dew mcp` is the private repository's (`DewConnectModel.mcpAvailable`).
-        if DewConnectModel.mcpAvailable, connect.rows.contains(where: { $0.kind == .skill }) {
+        if connect.rows.contains(where: { $0.kind == .skill }) {
           rows.append(Settings.Row(title: "MCP server for all agents", subtitle: connect.mcpNote,
                                    control: .toggle(id: "connect.mcp", disabled: false, disabledValue: false, get: { connect.mcpEverywhere },
                                                     set: { connect.setMCPEverywhere($0) })))

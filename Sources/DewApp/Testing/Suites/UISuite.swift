@@ -2072,8 +2072,10 @@ final class UISuites: E2ESuiteProvider {
       addDewCommandLineTests(s)
       addDewPageTextTests(s)
 
-      // MARK: "Send to Agent", dew picked and dew mcp; an agent's ask in its chat in Agents (Private/)
+      // MARK: "Send to Agent" and dew picked; an agent's ask in its chat in Agents (Private/)
       s.addTests(at: "agents.connect")
+      // MARK: dew mcp and dew skill, run as an MCP client and an agent run them (UIDewMCPTests.swift)
+      addDewMCPTests(s)
       // MARK: Connected agents and the skill's copies (UIDewConnectTests.swift)
       addDewConnectTests(s)
 

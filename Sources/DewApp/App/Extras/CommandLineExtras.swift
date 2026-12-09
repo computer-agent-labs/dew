@@ -9,9 +9,9 @@ extension AppExtras {
 enum AgentCursorKind: Equatable { case click, type, select, keys }
 
 /// What the private side adds to `dew` (`DewCommands`): agents' sessions and their chats in Agents, Dew Agent's part in
-/// commands, and the commands for agents in Dew (`session`, `say`, `replies`, `cdp`, `picked`, `mcp`, `catalogue`,
-/// `reply`). Without it every command runs for whoever runs it, on the pages in front; the marker, Stop, the agent's
-/// pointer, the person taking a page over and questions to the person (`ask-human`, `dialog ask`) are the app's own.
+/// commands, and the commands for agents in Dew (`session`, `say`, `replies`, `cdp`, `picked`, `reply`). Without it every
+/// command runs for whoever runs it, on the pages in front; the marker, Stop, the agent's pointer, the person taking a
+/// page over and questions to the person (`ask-human`, `dialog ask`) are the app's own.
 @MainActor
 protocol CommandLineExtras: AnyObject {
   /// Hooks the agent side needs on the app (`DewCommands.init`).
@@ -22,8 +22,6 @@ protocol CommandLineExtras: AnyObject {
   var aliases: [String: String] { get }
   /// A line for `dew help` about agents.
   var helpLine: String? { get }
-  /// The text `dew mcp` gives agents with its tools.
-  func mcpInstructions(_ commands: [DewCommandInfo]) -> String
 
   // MARK: Who's calling
 

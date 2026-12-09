@@ -48,12 +48,7 @@ extension DewCommands {
       if !agents.contains(agent) { agents.append(agent) }
     }
     if args.has("mcp") && args.has("no-mcp") { throw Failure("--mcp or --no-mcp, not both", code: 2) }
-    // Without `dew mcp` (the private repository's): skills only, and an agent without a shell can't be connected.
-    if !DewConnectModel.mcpAvailable, args.has("mcp") { throw Failure("this Dew has no MCP server: dew connect links Dew's skill", code: 2) }
-    if !DewConnectModel.mcpAvailable, let agent = agents.first(where: { !$0.hasShell }) {
-      throw Failure("\(agent.displayName) needs Dew's MCP server, which this Dew doesn't have", code: 2)
-    }
-    let mcp: Bool? = DewConnectModel.mcpAvailable ? (args.has("mcp") ? true : args.has("no-mcp") ? false : nil) : false
+    let mcp: Bool? = args.has("mcp") ? true : args.has("no-mcp") ? false : nil
     let request = DewConnect.Request(agents: agents, mcp: mcp,
                                      project: args.has("project") ? DewAgentGuide.projectRoot(from: cwd) : nil,
                                      replace: args.has("replace"), remove: remove)

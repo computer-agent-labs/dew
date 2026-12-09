@@ -17,7 +17,10 @@ There is no `#if`. Each layer finds its private half by name at run time:
 - The app: `AppExtras.object` (Sources/DewApp/App/AppExtras.swift), `@objc(DewAppPrivateExtras)`. Each area has its own
   protocol in Sources/DewApp/App/Extras/ (`AppExtras.core`, `AppExtras.commandLine`, …). A nil hook means the feature
   isn't there: its entry points hide, or show nothing behind them.
-- The `dew` CLI: `cliExtras` (Sources/DewCLI/CLIExtras.swift), `@objc(DewCLIPrivateExtras)`.
+- The `dew` CLI: `cliExtras` (Sources/DewCLI/CLIExtras.swift), `@objc(DewCLIPrivateExtras)`: where the switch is, and
+  what it lets in, in the app with AI. The tool's own subcommands (`launch`, `install`, `where`, `connect`, `mcp`) are
+  all public; some of the commands it passes to the app (`session`, `say`, `replies`, `cdp`, `picked`, `reply`) are
+  the app's private side (`AppExtras.commandLine`).
 - Objects the private side keeps on public ones go in an `ExtrasBag` (`DewBackend.extras`, `AppServices.extras`,
   `AppState.extras`, `DewAgentSettings.extras`).
 - The E2E runner finds suites by class (`E2ESuiteProvider`), so suites register by themselves.
@@ -56,10 +59,11 @@ A build without `Private/`, with a server or without, brings SigmaOS over from t
 ## The `dew` command
 
 This build keeps the `dew` command for scripts and for agents the person runs (pages, `js`, `snapshot`, `screenshot`,
-`network`, `console`), AppleScript, and `dew connect`, `dew disconnect` and `dew skill`, which install the skill that
-teaches outside agents (Claude Code, Codex, Cursor and others) to use it. All of it sits behind one switch, "Let agents
-control Dew", off by default, with per-site cards. It's in Settings › Advanced, under Outside agents, where its Manage
-opens Connected agents (the dew command's Install, and a switch per agent's skill folder). What shows an agent at work
-is the app's own too: the marker on the pages it acts on and its glow at the card's edge, Stop, the menu bar's Agents
-panel, the agent's pointer, the person taking a page over, and questions to the person (`dew ask-human`'s banner and
-needs-you card, `dew dialog ask`), with `dew point`.
+`network`, `console`), AppleScript, `dew mcp`, which offers the same commands as tools to any MCP client, and
+`dew connect`, `dew disconnect` and `dew skill`, which install the skill that teaches outside agents (Claude Code,
+Codex, Cursor and others) to use it. All of it sits behind one switch, "Let agents control Dew", off by default, with
+per-site cards. It's in Settings › Advanced, under Outside agents, where its Manage opens Connected agents: the dew
+command's Install, a switch per agent's skill folder, one for Claude Desktop's MCP entry, and "MCP server for all
+agents". What shows an agent at work is the app's own too: the marker on the pages it acts on and its glow at the
+card's edge, Stop, the menu bar's Agents panel, the agent's pointer, the person taking a page over, and questions to
+the person (`dew ask-human`'s banner and needs-you card, `dew dialog ask`), with `dew point`.

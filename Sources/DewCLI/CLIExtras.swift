@@ -1,18 +1,15 @@
 import Foundation
 
-/// What the private repository adds to `dew` (`Private/`, docs/public-repo.md): connecting AI agents to Dew and the MCP
-/// server. Found by name at run time (`cliExtras`); the public repository's `dew` has none.
+/// What the private repository adds to `dew` (`Private/`, docs/public-repo.md): where the switch that lets agents in is,
+/// and what it lets in, in the app with AI. Found by name at run time (`cliExtras`); the public repository's `dew` has
+/// none, and serves MCP (`dew mcp`) and connects agents (`dew connect`) without it.
 @MainActor
 protocol DewCLIExtras: AnyObject {
   init()
-  /// Lines the usage lists under the tool's own commands.
-  var usageLines: String { get }
   /// Where the switch that lets `dew` drive Dew is, as the tool's messages name it.
   var switchPlace: String { get }
   /// What that switch lets in, as the tool's messages say it.
   var allowed: String { get }
-  /// Runs one of its commands here, in the tool; false for one it doesn't have, which goes to the app as usual.
-  func run(_ command: String) -> Bool
 }
 
 @MainActor let cliExtras: (any DewCLIExtras)? = (NSClassFromString("DewCLIPrivateExtras") as? any DewCLIExtras.Type)?.init()

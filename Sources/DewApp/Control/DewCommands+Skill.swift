@@ -58,7 +58,7 @@ extension DewCommands {
         written.append(["agent": agent.rawValue, "path": file.path, "result": what])
       }
       if refused { throw Failure(lines.joined(separator: "\n")) }
-      lines.append("For a project's AGENTS.md: dew skill agents-md." + (DewConnectModel.mcpAvailable ? " For MCP clients: dew mcp --config." : ""))
+      lines.append("For a project's AGENTS.md: dew skill agents-md. For MCP clients: dew mcp --config.")
       return Output(lines.joined(separator: "\n"), data: written)
     default:
       throw Failure("no \"skill \(verb)\": print, install or agents-md", code: 2)

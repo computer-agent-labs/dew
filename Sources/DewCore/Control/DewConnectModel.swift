@@ -69,10 +69,6 @@ public final class DewConnectModel {
   public init() {}
 
   public var isAvailable: Bool { Self.thisDew != nil }
-  /// The MCP server (`dew mcp`) is the private repository's (docs/public-repo.md): without it, no MCP rows, and Claude
-  /// Desktop, which runs no commands, isn't listed.
-  public static var mcpAvailable = DewExtras.hasPrivateFeatures
-
   /// Looks for agents, with the variables a new Terminal would have (a shell's profile may set `CODEX_HOME`).
   public func load() async {
     isLoading = true
@@ -92,7 +88,7 @@ public final class DewConnectModel {
     let links = [DewConnect.Agent.claudeCode, .codex].compactMap { DewConnect.places($0, on: machine, project: nil).skills }
     let desktop = DewConnect.places(.claudeDesktop, on: machine, project: nil).settings.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     somethingConnected = links.contains { DewConnect.isDews(skill: $0.appendingPathComponent("dew")) }
-      || Self.mcpAvailable && desktop && DewConnect.plan(.init(agents: [.claudeDesktop], parts: [.mcp]), dew: dew, on: machine).steps
+      || desktop && DewConnect.plan(.init(agents: [.claudeDesktop], parts: [.mcp]), dew: dew, on: machine).steps
         .contains { $0.kind == .mcp && [.unchanged, .update].contains($0.action) }
   }
 
@@ -112,14 +108,14 @@ public final class DewConnectModel {
                         connected: DewConnect.isDews(skill: skills.appendingPathComponent("dew")), problem: nil))
       }
     }
-    for agent in found where !agent.hasShell && Self.mcpAvailable {
+    for agent in found where !agent.hasShell {
       guard let settings = DewConnect.places(agent, on: machine, project: nil).settings else { continue }
       let state = DewConnect.plan(.init(agents: [agent], parts: [.mcp]), dew: dew, on: machine).steps.first { $0.kind == .mcp }
       rows.append(Row(id: "mcp.\(agent.rawValue)", title: agent.displayName, agents: [agent], kind: .mcp, place: settings,
                       connected: [.unchanged, .update].contains(state?.action), problem: nil))
     }
     let shellAgents = rows.filter { $0.kind == .skill && $0.connected }.flatMap(\.agents)
-    if initial, Self.mcpAvailable {
+    if initial {
       // On when every connected agent with a shell has Dew's entry (one alone isn't "all agents").
       let steps = shellAgents.isEmpty ? [] : DewConnect.plan(.init(agents: shellAgents, mcp: true, parts: [.mcp]), dew: dew, on: machine).steps.filter { $0.kind == .mcp }
       mcpEverywhere = !steps.isEmpty && steps.count == shellAgents.count && steps.allSatisfy { [.unchanged, .update].contains($0.action) }

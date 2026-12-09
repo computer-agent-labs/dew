@@ -8,8 +8,6 @@ import DewCore
 /// every agent's folder in it: the person's own agents' settings are never touched by a run.
 extension UISuites {
   func addDewConnectTests(_ s: E2ESuite) {
-    // Without `dew mcp` (a build without the private repository, `DewConnectModel.mcpAvailable`): skills only, and --mcp
-    // is refused.
     s.test("dew cli: dew connect links the skill for agents with a shell, adds dew mcp to Claude Desktop, and disconnect takes out only Dew's",
            requires: [.shellDriver]) { [self] ctx in
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -41,10 +39,9 @@ extension UISuites {
         return "\(agents.isEmpty ? "command" : agents) \(step["kind"] as? String ?? "") \(step["action"] as? String ?? "")"
       }
       let others = DewConnect.Agent.allCases.filter { $0.hasShell && $0 != .claudeCode }.map(\.rawValue).joined(separator: "+")
-      let mcp = DewConnectModel.mcpAvailable
-      ctx.expectEqual(steps, ["command command add", "claude-code skill add", "\(others) skill add"] + (mcp ? ["claude-desktop mcp add"] : []),
+      ctx.expectEqual(steps, ["command command add", "claude-code skill add", "\(others) skill add", "claude-desktop mcp add"],
                       "the skill for agents with a shell (one link for all but Claude Code), the MCP server for Claude Desktop")
-      if mcp { ctx.expect((plan["text"] as? String)?.contains("tools would load into every conversation") == true, "the plan says why") }
+      ctx.expect((plan["text"] as? String)?.contains("tools would load into every conversation") == true, "the plan says why")
 
       let fingerprint = try ctx.unwrap(plan["fingerprint"] as? String, "the plan's fingerprint")
       let done = await dew("connect", "--yes", "--expect", fingerprint)
@@ -58,14 +55,7 @@ extension UISuites {
       let tool = home.appendingPathComponent(".local/bin/dew")
       ctx.expectEqual(try? FileManager.default.destinationOfSymbolicLink(atPath: tool.path), DewInstaller.tool(inApp: Bundle.main.bundleURL).path, "dew is on the PATH")
       let desktopPath = "Library/Application Support/Claude/claude_desktop_config.json"
-      let desktopBefore = read(desktopPath)
-      if !mcp {
-        ctx.expectEqual(read(desktopPath), desktopBefore, "Claude Desktop's settings weren't touched")
-        ctx.expectEqual((await dew("connect", "--mcp", "--yes")).status, 2, "no --mcp without dew mcp")
-        ctx.expectEqual((await dew("connect", "claude-desktop", "--yes")).status, 2, "nor Claude Desktop, which needs it")
-      }
       let desktop = (try? JSONSerialization.jsonObject(with: Data((read(desktopPath) ?? "").utf8))) as? [String: Any]
-      if mcp {
       ctx.expectEqual(((desktop?["mcpServers"] as? [String: Any])?["dew"] as? [String: Any])?["command"] as? String, tool.path,
                       "Claude Desktop runs dew mcp from the link")
       ctx.expectEqual(((desktop?["mcpServers"] as? [String: Any])?["dew"] as? [String: Any])?["args"] as? [String],
@@ -77,25 +67,22 @@ extension UISuites {
       let kept = (try? FileManager.default.contentsOfDirectory(atPath: backups.path)) ?? []
       ctx.expect(kept.contains { $0.hasPrefix("claude_desktop_config.json-") }, "the file it was is kept in Dew's folder", "\(kept)")
       ctx.onCleanup { try? FileManager.default.removeItem(at: backups) }
-      }
       ctx.expectEqual(read(".codex/config.toml"), codexBefore, "Codex's settings weren't touched (it has a shell)")
       ctx.expectEqual(read(".cursor/mcp.json"), cursorBefore, "nor Cursor's")
       ctx.expectEqual((await dew("connect", "--dry-run")).json.flatMap { ($0 as? [String: Any])?["status"] as? String }, "unchanged", "again: nothing to do")
 
       // A plan that isn't the one shown isn't done.
-      let stale = mcp ? ["connect", "--mcp", "--yes", "--expect", "0000"] : ["disconnect", "--yes", "--expect", "0000"]
+      let stale = ["connect", "--mcp", "--yes", "--expect", "0000"]
       ctx.expectEqual((await dewArgs(stale)).status, 1, "a stale --expect")
       ctx.expect(link(".claude/skills/dew") != nil, "still linked")
       ctx.expectEqual(read(".codex/config.toml"), codexBefore, "nothing changed")
 
-      if mcp {
       let everywhere = await dew("connect", "--mcp", "--yes")
       ctx.expectEqual(everywhere.status, 0, "dew connect --mcp: \(everywhere.stderr)")
       let codex = read(".codex/config.toml") ?? ""
       ctx.expect(codex.hasPrefix(codexBefore ?? "?") && codex.contains("[mcp_servers.dew]\ncommand = \"\(tool.path)\""), "Codex: a table added after the rest", codex)
       let cursor = read(".cursor/mcp.json") ?? ""
       ctx.expect(cursor.contains("// servers I added") && cursor.contains("\"dew\": {"), "Cursor: its comment kept, dew added", cursor)
-      }
 
       let gone = await inTerminal(ctx, delegate, ["disconnect"], answer: "y")
       ctx.expectEqual(gone.status, 0, "dew disconnect, answered yes in a terminal: \(gone.output)")
@@ -129,8 +116,6 @@ extension UISuites {
         let frame = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.connectedAgents.list")
         await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       }
-      // Claude Desktop's row and the MCP server's are the private repository's (`DewConnectModel.mcpAvailable`).
-      let mcp = DewConnectModel.mcpAvailable
       @MainActor func shot(_ name: String, last: String? = nil) async {
         await agentsGroupShot(ctx, w, name, last: last)
       }
@@ -154,39 +139,32 @@ extension UISuites {
         try await ctx.waitUntil("Full access \(value ? "on" : "off")", timeout: 3) { app.preferences.agentsFullAccess == value }
       }
       _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.connectedAgents.list")
-      for id in ["skill.claude", "skill.agents"] + (mcp ? ["mcp.claude-desktop", "mcp"] : []) {
+      for id in ["skill.claude", "skill.agents", "mcp.claude-desktop", "mcp"] {
         _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.connectedAgents.list")
       }
       ctx.expect(E2EViewFrames.frame("preferences.button.dewConnect", in: w) == nil, "no Connect… button: the rows are under the switch")
-      if !mcp {
-        ctx.expect(E2EViewFrames.frame("preferences.toggle.connect.mcp", in: w) == nil, "no MCP row without dew mcp")
-      }
       await shot("connect-1-nothing-connected")
 
       try await flip("skill.agents")
       try await ctx.waitUntil("the shared folder's link was made", timeout: 8) { link(".agents/skills/dew") != nil }
       ctx.expect(link(".claude/skills/dew") == nil, "and nothing else")
-      if mcp {
-        try await flip("mcp.claude-desktop")
-        try await ctx.waitUntil("Claude Desktop's entry was added", timeout: 8) { desktopHasDew() }
-      }
+      try await flip("mcp.claude-desktop")
+      try await ctx.waitUntil("Claude Desktop's entry was added", timeout: 8) { desktopHasDew() }
       await shot("connect-2-codex-group-and-claude-desktop")
 
       try await flip("skill.agents")
       try await ctx.waitUntil("the shared link went with its group", timeout: 8) { link(".agents/skills/dew") == nil }
-      if mcp { ctx.expect(desktopHasDew(), "Claude Desktop's stays") }
+      ctx.expect(desktopHasDew(), "Claude Desktop's stays")
       await shot("connect-3-shared-group-disconnected")
 
       // A settings file Dew can't read: its row says so and can't change; the others still work.
-      if mcp { try "{ oops".write(to: desktop, atomically: true, encoding: .utf8) }
+      try "{ oops".write(to: desktop, atomically: true, encoding: .utf8)
       try await flip("skill.claude")
       try await ctx.waitUntil("Claude Code's link was made", timeout: 8) { link(".claude/skills/dew") != nil }
-      if mcp {
-        try await flip("mcp.claude-desktop")
-        try await Task.sleep(nanoseconds: 800_000_000)
-        ctx.expectEqual(try? String(contentsOf: desktop, encoding: .utf8), "{ oops", "the file Dew can't read wasn't touched")
-        await shot("connect-4-unreadable-settings")
-      }
+      try await flip("mcp.claude-desktop")
+      try await Task.sleep(nanoseconds: 800_000_000)
+      ctx.expectEqual(try? String(contentsOf: desktop, encoding: .utf8), "{ oops", "the file Dew can't read wasn't touched")
+      await shot("connect-4-unreadable-settings")
 
       // Off: only the switch (no Manage); nothing is disconnected.
       try await ctx.closeSettingsSheet(AISettingsSheets.connectedAgents, in: w)
@@ -249,7 +227,7 @@ extension UISuites {
   /// Settings' AI page (Advanced without AI) at its end. `last` defaults to the sheet's last row.
   @MainActor
   func agentsGroupShot(_ ctx: E2EContext, _ w: NSWindow, _ name: String, last: String? = nil) async {
-    let last = last ?? (DewConnectModel.mcpAvailable ? "preferences.toggle.connect.mcp" : "preferences.toggle.connect.skill.agents")
+    let last = last ?? "preferences.toggle.connect.mcp"
     let open = E2EViewFrames.frame("preferences.sheet.\(AISettingsSheets.connectedAgents)", in: w) != nil
     let listID = open ? "preferences.connectedAgents.list" : AgentAccessE2E.list
     _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: listID)

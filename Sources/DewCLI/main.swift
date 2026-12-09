@@ -17,7 +17,9 @@ let usage = """
                                 a different `dew` already there
     dew where                   the app, profile and socket this dew talks to
     dew connect [<agent>…]      connect your AI agents (Claude Code, Codex…) to Dew: Dew's skill where they read it;
-                                shows the plan and asks first. dew disconnect undoes it\(cliExtras?.usageLines ?? "")
+                                shows the plan and asks first. dew disconnect undoes it
+    dew mcp                     Dew as an MCP server on stdin and stdout (dew connect sets it up)
+    dew mcp --config            the settings to add by hand instead
 
   Options:
     --profile DIR     a profile other than the app's own (a dev instance: build/dev-app/<name>); also DEW_PROFILE
@@ -177,7 +179,6 @@ let socketPath = target.socketPath
 }
 
 if let command = commandArgs.first, ["connect", "disconnect"].contains(command), connectInTerminal() { exit(0) }
-if let command = commandArgs.first, cliExtras?.run(command) == true { exit(0) }
 
 switch commandArgs.first {
 case nil:
@@ -185,6 +186,8 @@ case nil:
   exit(0)
 case "install":
   install(Array(commandArgs.dropFirst()))
+case "mcp":
+  mcpCommand()
 case "where":
   print("app      \(appURL?.path ?? "not found")")
   print("profile  \(profile.path)")
