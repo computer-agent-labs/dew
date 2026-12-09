@@ -105,6 +105,42 @@ extension UISuites {
       ctx.expect(c.e2eIsCommandBarOpen, "the command bar stays open")
       env.modals.dismiss()
     }
+
+    // A text view's typing goes from its window's Undo when the view leaves the window: the window's undo manager doesn't
+    // keep the text a step changes alive, so a step left behind ran on freed memory at the next Undo there (Ask Dew's field
+    // made anew after a workspace switch, a closed report) and Dew quit. Here the test keeps the view alive, so a step left
+    // behind takes back its words instead.
+    s.test("edit menu: a text view's typing leaves the window's Undo with it (Ask Dew's field and the report's text)") { ctx in
+      let kinds: [(String, @MainActor () -> NSTextView)] = [("Ask Dew's field", { DewAgentFieldTextView() }),
+                                                           ("the report's text", { ReportSheet.PictureTakingTextView() })]
+      for (name, make) in kinds {
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        @MainActor func type(_ words: String, into view: NSTextView) async {
+          view.allowsUndo = true
+          window.contentView?.addSubview(view)
+          window.makeFirstResponder(view)
+          view.insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
+          view.breakUndoCoalescing()
+          await ctx.sleep(0.05)
+        }
+        let stays = NSTextView(frame: NSRect(x: 0, y: 100, width: 300, height: 40))
+        let leaves = make()
+        leaves.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
+        await type("stays", into: stays)
+        await type("leaves", into: leaves)
+        leaves.removeFromSuperview()
+        await ctx.sleep(0.05)
+        let manager = try ctx.unwrap(window.undoManager, "\(name): the window's undo manager")
+        ctx.expect(manager.canUndo, "\(name): the typing still in the window can be undone")
+        manager.undo()
+        ctx.expectEqual(stays.string, "", "\(name): Undo takes back the typing still in the window")
+        ctx.expectEqual(leaves.string, "leaves", "\(name): the words of the view that left are untouched")
+        ctx.expect(!manager.canUndo, "\(name): nothing of the view that left is left to undo")
+        window.close()
+      }
+    }
   }
 }
 

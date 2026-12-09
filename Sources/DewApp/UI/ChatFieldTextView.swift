@@ -174,6 +174,7 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
     // `viewWillMove`); this covers the field leaving on its own.
     if newWindow == nil, window?.firstResponder === self { onFocus?(false) }
     if newWindow == nil { stopWatchingClicks() }
+    dropUndoSteps(leaving: newWindow)
     super.viewWillMove(toWindow: newWindow)
   }
 
@@ -226,5 +227,15 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   private func stopWatchingClicks() {
     if let monitor = clickAwayMonitor { NSEvent.removeMonitor(monitor) }
     clickAwayMonitor = nil
+  }
+}
+
+extension NSTextView {
+  /// Leaving its window, its typing goes from that window's Undo. The window's undo manager doesn't keep a step's target
+  /// (this view's text storage) alive: a text view made anew in its place (Ask Dew's field after a workspace switch, a
+  /// closed report's) left steps that the next Undo there ran on freed memory, and Dew quit.
+  func dropUndoSteps(leaving newWindow: NSWindow?) {
+    guard newWindow !== window, let storage = textStorage else { return }
+    undoManager?.removeAllActions(withTarget: storage)
   }
 }

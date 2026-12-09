@@ -663,6 +663,11 @@ final class ReportSheet: NSView {
       super.paste(sender)
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      dropUndoSteps(leaving: newWindow)
+      super.viewWillMove(toWindow: newWindow)
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
       forwarding = dropTarget != nil && ReportMediaDraft.accepts(sender.draggingPasteboard)
       return forwarding ? dropTarget!.draggingEntered(sender) : super.draggingEntered(sender)
