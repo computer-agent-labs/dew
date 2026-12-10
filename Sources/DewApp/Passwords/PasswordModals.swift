@@ -366,14 +366,20 @@ final class ImportPasswordsModal: SizedModal {
               buttons: [ModalButton(title: "OK", style: .mainAction) {}])))
             return
           }
-          // One-time codes the file had and Dew didn't keep (not a time-based code, or the Keychain refused): the file
-          // still has them, so it isn't offered for the Trash.
+          // What the file had and Dew didn't keep: logins without a usable website, username or password, and one-time
+          // codes that aren't a time-based code or that the Keychain refused. The file still has them, so it isn't
+          // offered for the Trash.
           let codesMissed = parsed.codesSkipped + rows.filter { $0.oneTimeCode != nil }.count - result.codes
-          guard codesMissed == 0 else {
+          // Codes first: the logins' own "website, username or password" list ends the sentence.
+          let missed = [
+            codesMissed == 0 ? nil : "\(codesMissed) one-time code\(codesMissed == 1 ? "" : "s")",
+            parsed.skipped == 0 ? nil : "\(parsed.skipped) login\(parsed.skipped == 1 ? "" : "s") without a website, username or password",
+          ].compactMap { $0 }
+          guard missed.isEmpty else {
             env.modals.present(.sensitiveOperation(SensitiveOperation(
               title: "Passwords imported",
               message: "Imported \(Self.passwordCount(result.saved))\(Self.codeCount(result.codes)). " +
-                "\(codesMissed) one-time code\(codesMissed == 1 ? "" : "s") couldn't be imported: keep the file to add \(codesMissed == 1 ? "it" : "them") by hand.",
+                "\(missed.joined(separator: " and ")) couldn't be imported: keep the file to add \(parsed.skipped + codesMissed == 1 ? "it" : "them") by hand.",
               icon: .symbol("key.icloud"),
               buttons: [ModalButton(title: "OK", style: .mainAction) {}])))
             return
