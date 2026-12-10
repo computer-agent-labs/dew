@@ -529,6 +529,20 @@ final class LazySearchModelTests: XCTestCase {
     let address = makeModel()
     address.searchText = "https://example.com/docs"
     XCTAssertEqual(top(address).first, "go", "an address typed goes to it, not to a page titled so")
+
+    // A site completing in grey stays first letter by letter, as the field completes it: at "google" as at "google.",
+    // its own open page titled "Google" is the jump under Go to, not above it.
+    let google = open("Google", "https://www.google.com/")
+    let typing = makeModel()
+    let site = "google.com"
+    for end in site.indices {
+      let typed = String(site[...end])
+      typing.searchText = typed
+      typing.setAutocompleteSuggestion(typing.autoCompleteSuggestions.first { $0.hasPrefix(typed) })
+      XCTAssertTrue(isGoTo(typing.flatOptions.first), "\(typed): \(typing.flatOptions.prefix(3).map(\.title))")
+      if typed.count >= 2 { XCTAssertEqual(typing.flatOptions.first?.url?.host(), site, typed) }
+      if typed.hasPrefix("google") { XCTAssertTrue(isJump(typing.flatOptions[1], to: google.id), "\(typed): \(top(typing))") }
+    }
   }
 
   /// A row closed under the highlight: Ask Dew never takes it (⏎ would have sent the text to Dew Agent); the first row

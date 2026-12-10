@@ -119,6 +119,7 @@ struct LazySearchOptionsBuilder {
     // 2. after Go to, that site's page already open elsewhere, to jump to (`jumpOption`);
     // 3. under a search, Ask Dew (second: a search has no page to jump to). Not for a web page.
     // Only an open page whose title is what's typed, whole, goes above them (`openPageNamed`): its name is no guess.
+    // Not one of the site completing in grey: that site's page is the jump under Go to.
     // Everything else (pages, workspaces, commands…) comes after.
     var top: [LazySearchOption] = []
     // "/", "*" and "#" are a mode's key, not something to look up: their mode comes first ("/" → every command).
@@ -130,11 +131,15 @@ struct LazySearchOptionsBuilder {
     let search = searchSection().options
     // The open pages to jump to on top: the one named, then Go to's site's.
     var jumps: [LazySearchOption] = []
-    if symbolMode == nil, !walkthroughPages, let named = openPageNamed() {
+    let goTo = goToText()
+    // (Not a page of the site completing in grey: Go to stays first as its name is typed, "google" as "google.", and
+    // that site's page is the jump under it.)
+    let completingSite = goTo.flatMap { FavoriteCatalog.normalizedHost(goToOption($0).url?.host()) }
+    if symbolMode == nil, !walkthroughPages, let named = openPageNamed(),
+       completingSite == nil || FavoriteCatalog.normalizedHost(named.url?.host()) != completingSite {
       top.append(named)
       jumps.append(named)
     }
-    let goTo = goToText()
     if let goTo {
       top.append(goToOption(goTo))
       if !walkthroughPages, let jump = jumpOption(to: goTo), !jumps.contains(where: { $0.id == jump.id }) {
