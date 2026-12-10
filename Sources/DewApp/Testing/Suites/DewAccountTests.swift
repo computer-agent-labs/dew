@@ -1441,6 +1441,15 @@ extension DewAccountSuites {
     // Each shell view's own hidden state before the card; the split closed, so the side card's host is hidden.
     let split = app.rightPanel.showing
     let own = shell.subviews.map { (view: $0, hidden: $0.isHidden) }
+    // The pointer on the sidebar's divider as the setup card comes: its resize pill goes with the shell, and doesn't come
+    // back with it once the pointer has moved on.
+    @MainActor func pill() -> NSRect? { E2EViewFrames.frame("sidebar.dividerPill", in: w) }
+    var pillShown = false
+    if afterSetup, let divider = E2EViewFrames.frame("sidebar.divider", in: w), divider.height > 200 {
+      await E2EInput.hover(to: NSPoint(x: divider.midX, y: divider.midY), in: w)
+      pillShown = await ctx.poll(timeout: 2) { pill() != nil }
+      ctx.expect(pillShown, "the pointer on the divider shows its pill before the card")
+    }
     if afterSetup {
       // Signed in, setting up: the setup card in the shell's place (Set Up's welcome page, a first launch's import done).
       let commands = try ctx.unwrap(app.commandSystem, "command system")
@@ -1479,6 +1488,7 @@ extension DewAccountSuites {
     await ctx.sleep(0.3)
     ctx.expect(corner.isHiddenOrHasHiddenAncestor && probe.isHiddenOrHasHiddenAncestor,
                "made under the card, the corner and a view of the shell are out of sight")
+    if pillShown { await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w) }
     ctx.capture(w, afterSetup ? "setup-card-over-shell" : "welcome-card-over-shell")
 
     if afterSetup {
@@ -1492,6 +1502,7 @@ extension DewAccountSuites {
                                      ("Mission Control's blur", blur), ("a view added under the card", probe)]
     _ = await ctx.poll(timeout: 2) { views.allSatisfy { !$0.1.isHiddenOrHasHiddenAncestor } }
     for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows again after the card") }
+    if pillShown { ctx.expect(pill() == nil, "the divider's pill stays gone: the pointer left it under the card") }
     // Every shell view as it set itself before the card.
     let changed = own.filter { $0.view.superview === shell && $0.view.isHidden != $0.hidden }
     ctx.expect(changed.isEmpty, "every shell view is hidden or shown as before the card",
