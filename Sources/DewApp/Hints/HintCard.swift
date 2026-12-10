@@ -844,6 +844,9 @@ enum HintArt {
   private static var sideTipShadows: [ShadowKey: CGImage] = [:]
   /// Side tip shadows being drawn off the main thread (`preDrawSideTipShadows`).
   private static var sideTipShadowsDrawing: Set<ShadowKey> = []
+  /// The looks drawn ahead (`preDrawSideTipShadows`): kept when the cache is cleared, which only tips held lower by
+  /// the room's bottom (each its own tip height) fill.
+  private static var sideTipShadowsAhead: Set<ShadowKey> = []
 
   /// A Lazy Search side tip's shadow (`LazySearchSideTip`), outside its outline only: soft and falling straight down,
   /// `reach` past the card all round. Drawn once for each size, shape and scale: the blur is the costly part of the tip,
@@ -862,6 +865,7 @@ enum HintArt {
   static func preDrawSideTipShadows(_ looks: [(size: CGSize, shape: HintCardShape)], scale: CGFloat) {
     for look in looks {
       let key = sideTipShadowKey(size: look.size, shape: look.shape, scale: scale)
+      sideTipShadowsAhead.insert(key)
       guard sideTipShadows[key] == nil, !sideTipShadowsDrawing.contains(key) else { continue }
       sideTipShadowsDrawing.insert(key)
       let outline = sideTipOutline(size: look.size, shape: look.shape)
@@ -895,7 +899,7 @@ enum HintArt {
   }
 
   private static func keepSideTipShadow(_ image: CGImage, for key: ShadowKey) {
-    if sideTipShadows.count >= 16 { sideTipShadows.removeAll() }
+    if sideTipShadows.count >= 16 { sideTipShadows = sideTipShadows.filter { sideTipShadowsAhead.contains($0.key) } }
     sideTipShadows[key] = image
   }
 }

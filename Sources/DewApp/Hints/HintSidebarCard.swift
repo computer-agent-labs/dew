@@ -99,6 +99,8 @@ final class LazySearchSideTip: NSView {
   private var increaseContrast = false
   private var reduceTransparency = false
   private var displayFlags: StateObservation?
+  /// It has been in a window before.
+  private var wasShown = false
   private var paletteWatch: StateObservation?
 
   private struct PaletteInputs: Equatable {
@@ -148,15 +150,15 @@ final class LazySearchSideTip: NSView {
     setAccessibilityIdentifier("lazySearch.sideTip")
     setAccessibilityCustomActions(strip.accessibilityTurnOff)
     ViewAnchors.tag(self, "lazySearch.sideTip")
-    watch()
     sync()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Follows Increase contrast, Reduce transparency and the palette, restyling for them. Only while in a window: a card
-  /// set aside for its tip coming back (`LazySearchSideTips`) follows nothing, and catches up as it comes back.
+  /// Follows Increase contrast, Reduce transparency and the palette, restyling for them, only while in a window: a card
+  /// out of one (made and not yet shown, or set aside for its tip coming back by `LazySearchSideTips`) is drawn as it
+  /// goes in. Only the strip's Text size observer stays (`DewType.observe`, a Settings change).
   private func watch() {
     let flags = MaxGlassDisplay.shared
     increaseContrast = flags.increaseContrast
@@ -223,13 +225,18 @@ final class LazySearchSideTip: NSView {
       return
     }
     if paletteWatch == nil {
+      // Back from being set aside: the palette may have changed meanwhile (a new card's strip is drawn as it's made).
+      if wasShown { strip.restyle() }
+      wasShown = true
       watch()
-      strip.restyle()
     }
     restyle()
   }
 
+  /// In a window only, at its scale and in its look: out of one (made, its place changed while set aside) it waits
+  /// for `viewDidMoveToWindow`, so a card is drawn once as it goes in.
   private func restyle() {
+    guard window != nil else { return }
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
