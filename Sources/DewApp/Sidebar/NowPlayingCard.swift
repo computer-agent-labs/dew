@@ -471,9 +471,10 @@ final class NowPlayingCard: NSView {
     func reveal(height: CGFloat, motion: Animation?) {
       guard let layer else { return }
       let h = min(height, bounds.height)
-      // The layer's own coordinates: top-down when its contents are flipped, else from its bottom.
-      let y = layer.contentsAreFlipped() ? 0 : bounds.height - h
-      LayerMotion.set(shown, frame: CGRect(x: 0, y: y, width: bounds.width, height: h), animation: motion)
+      // Its top `h` points in the view (top-down: it's flipped), in the layer's own coordinates as AppKit lays them out.
+      // Read from a layer flag, the mask's place came out on the lines' bottom, which then showed their last points
+      // along the card's bottom edge at rest.
+      LayerMotion.set(shown, frame: convertToLayer(NSRect(x: 0, y: 0, width: bounds.width, height: h)), animation: motion)
     }
   }
 
