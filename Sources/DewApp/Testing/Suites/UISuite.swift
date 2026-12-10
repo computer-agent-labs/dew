@@ -2251,6 +2251,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Lazy Search's close: the dim lifts once, no flicker (UILazySearchCloseDimTests.swift)
       addLazySearchCloseDimTests(s)
 
+      // MARK: A question over Settings, open and close: frames and timings (UISettingsSheetMotionTests.swift)
+      addSettingsSheetMotionTests(s)
+
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
 

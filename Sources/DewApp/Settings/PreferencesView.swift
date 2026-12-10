@@ -187,6 +187,7 @@ final class PreferencesView: NSView {
       }
       listRows.addSubview(tab)
       tab.isHidden = sheetLayer != nil
+      closingLayer?.handBack(late: tab)
       return tab
     }
     needsLayout = true
@@ -313,6 +314,7 @@ final class PreferencesView: NSView {
     // Under the search's results and a sheet (or the blur easing off one), never over them.
     addUnderOverlays(view)
     view.isHidden = sheetLayer != nil || searchPage != nil
+    closingLayer?.handBack(late: view)
     page = view
     for tab in tabs { tab.isSelected = tab.category.isSameTab(as: selected) }
     updateTitle()
@@ -695,8 +697,13 @@ final class PreferencesView: NSView {
       view = DialogHost(card: card)
     }
     let replacing = sheetLayer
-    if replacing == nil { settingsStill = SettingsSheetLayer.blurredStill(of: self, hiding: [glass]) }
-    let layer = SettingsSheetLayer(sheet: sheet, sheetView: view, settingsStill: settingsStill) { [weak self] in
+    if replacing == nil {
+      // A close still easing off: done now, so the still is of Settings itself.
+      finishClosing()
+      settingsStill = SettingsSheetLayer.still(of: self, hiding: [glass], scale: window?.backingScaleFactor ?? 2)
+    }
+    let layer = SettingsSheetLayer(sheet: sheet, sheetView: view, settingsStill: settingsStill, scale: window?.backingScaleFactor ?? 2) {
+      [weak self] in
       guard let self, let sheet = self.sheetLayer?.sheet else { return }
       Self.sheetClickOut(sheet, keyboardShortcut: false, close: { self.closeSheet() })
     }
@@ -705,11 +712,13 @@ final class PreferencesView: NSView {
     sheetLayer = layer
     replacing?.removeFromSuperview()
     if replacing == nil {
+      // The blur, the dim and the sheet come in over Settings together; Settings' own views go under the still once it's
+      // in (`SettingsSheetLayer.open(over:)`).
       if animated {
-        layer.startHidden()
-        layer.fadeStill(in: true) { [weak self, weak layer] in
+        layer.open(over: settingsViews) { [weak self, weak layer] in
           guard let self, let layer, self.sheetLayer === layer else { return }
           for v in self.settingsViews { v.isHidden = true }
+          SettingsSheetLayer.settle(self.settingsViews)
         }
       } else {
         for v in settingsViews { v.isHidden = true }
@@ -718,6 +727,14 @@ final class PreferencesView: NSView {
     armSheet()
     updateSearchPage()
     needsLayout = true
+  }
+
+  /// The close under way, if any, ended: its layer gone and Settings' views shown.
+  private func finishClosing() {
+    guard let closing = closingLayer else { return }
+    closingLayer = nil
+    closing.removeFromSuperview()
+    SettingsSheetLayer.settle(settingsViews)
   }
 
   private func closeSheetIfShowing(_ token: UUID) {
@@ -735,15 +752,14 @@ final class PreferencesView: NSView {
     }
     sheetLayer = nil
     settingsStill = nil
-    for v in settingsViews { v.isHidden = false }
-    // The sheet and the dim go at once; the blur eases off Settings.
-    closing.sheetView.removeFromSuperview()
-    for v in closing.subviews { v.removeFromSuperview() }
-    closingLayer?.removeFromSuperview()
+    // Settings' views take clicks again at once, kept clear until the blur has nearly eased off the still over them (one
+    // copy of Settings at a time), then handed back under it; the sheet and the dim go with the blur.
+    finishClosing()
+    for v in settingsViews { v.isHidden = false; v.alphaValue = closing.blursLive ? 0 : 1 }
     closingLayer = closing
-    closing.fadeStill(in: false) { [weak self, weak closing] in
-      closing?.removeFromSuperview()
-      if self?.closingLayer === closing { self?.closingLayer = nil }
+    closing.close(handingBackTo: settingsViews) { [weak self, weak closing] in
+      guard let self, let closing, self.closingLayer === closing else { return }
+      self.finishClosing()
     }
     armSheet()
     updateSearchPage()

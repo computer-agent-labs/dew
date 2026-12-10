@@ -77,6 +77,9 @@ enum SettingsSheetMetrics {
   static let panelWidth: CGFloat = 744
   static let panelHeight: CGFloat = 456
   static let blurRadius: CGFloat = 7
+  /// Core Animation's gaussian blur radius that looks as Core Image's `blurRadius` does (its radius blurs further:
+  /// measured against it on the 2x screen, `ui/settings sheet motion*`).
+  static let liveBlurRadius: CGFloat = 4
   static let dimOpacity: CGFloat = 0.12
 }
 
@@ -267,27 +270,64 @@ final class SettingsPanelSheet: NSView {
   typealias CloseX = DewCloseButton
 }
 
-/// Settings' layer while a sheet is up (`PreferencesModalView.sheetLayer`): Settings under it as a still, blurred once
-/// (no filter on a layer), dimmed 12 % and clipped to Settings' corners; a click on the dim goes to the sheet
-/// (`sheetClickOut`); the sheet centred.
+/// Settings' layer while a sheet is up (`PreferencesModalView.sheetLayer`): Settings under it as a still, blurred
+/// `blurRadius` and dimmed 12 %, clipped to Settings' corners; a click on the dim goes to the sheet (`sheetClickOut`);
+/// the sheet centred. The still is sharp, and Core Animation blurs it (`filters.blur.inputRadius`), so the blur comes
+/// in and goes on the same curve as the dim and the sheet: one motion, never a sharp and a blurred copy of Settings
+/// at once. Without Core Animation's filters, the still is blurred once (Core Image) and fades in and out instead.
+///
+/// A still never draws Settings' words exactly as AppKit's text layers do (a little heavier), so each sharp end of the
+/// motion is a cross-fade rather than a swap: an open fades the still in over Settings' own views as its blur starts,
+/// then the views out under it (`open(over:)`); a close fades the views in under the still as its blur nears sharp,
+/// then the still off them (`handBack`).
 @MainActor
 final class SettingsSheetLayer: NSView {
   let sheet: SettingsSheet
   let sheetView: NSView
   private let frost = StillLayer()
   private let dim = Dim()
+  /// Whether `frost` blurs its still itself (`filters`), or holds one blurred already (which fades over Settings).
+  let blursLive: Bool
 
-  init(sheet: SettingsSheet, sheetView: NSView, settingsStill: CGImage?, tap: @escaping () -> Void) {
+  /// The curve the sheet, its dim and Settings' blur come in and go on, together.
+  static var motion: Animation? { AnimationPolicy.app(.easeOut(duration: length)) }
+  private static let length = 0.18
+
+  /// The part of `motion` from `start` to `end` (fractions of it), linear: a cross-fade at one of its sharp ends.
+  private static func part(_ start: Double, _ end: Double) -> Animation? {
+    AnimationPolicy.app(.linear(duration: length * (end - start)).delay(length * start))
+  }
+
+  /// Where the cross-fades run, as fractions of `motion`, while the blur is under about a point and a half. Opening: the
+  /// still fades in over Settings' views as its blur goes to 0.9 pt, then the views fade out under it. Closing: the views
+  /// fade in under the still as its blur eases from 1.4 to 0.7 pt, then the still fades off them by 0.2 pt, before its
+  /// heavier words would show sharp.
+  private static let stillIn = (0.0, 0.15)
+  private static let viewsOut = (0.15, 0.3)
+  private static let viewsIn = (0.45, 0.65)
+  private static let stillOut = (0.65, 0.85)
+
+  /// `settingsStill`: Settings as it shows, sharp (`still(of:hiding:)`), at `scale` pixels a point; blurred here.
+  init(sheet: SettingsSheet, sheetView: NSView, settingsStill: CGImage?, scale: CGFloat, tap: @escaping () -> Void) {
     self.sheet = sheet
     self.sheetView = sheetView
+    let blur = MaxGlass.blurFilter(named: "blur", radius: SettingsSheetMetrics.liveBlurRadius)
+    blursLive = blur != nil
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = false
     frost.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    frost.contents = settingsStill
+    if let blur {
+      frost.contents = settingsStill
+      frost.filters = [blur]
+    } else {
+      frost.contents = settingsStill.flatMap { Self.blurred($0, scale: scale) }
+    }
     frost.contentsGravity = .resize
     layer?.addSublayer(frost)
     dim.tap = tap
+    dim.wantsLayer = true
+    sheetView.wantsLayer = true
     addSubview(dim)
     addSubview(sheetView)
     ViewAnchors.tag(dim, "preferences.sheet.dim")
@@ -298,32 +338,154 @@ final class SettingsSheetLayer: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Only the dim and the sheet take clicks, never the layer itself. A closing layer (its dim and sheet gone, the blur
-  /// easing off for 0.18 s) let a click on Settings through to nothing, where Settings must take the next click
-  /// (ui/settings "Keep locked pages on top…": the switch clicked right after Esc cancelled the question asked
-  /// nothing).
+  /// Only the dim and the sheet take clicks, never the layer itself. A closing layer (the sheet, the dim and the blur
+  /// easing off together) lets a click through to Settings, which must take the next click (ui/settings "Keep locked
+  /// pages on top…": the switch clicked right after Esc cancelled the question asked nothing).
   override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !closing else { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }
 
-  /// The blurred still fades in (`.animationWrapper(.easeOut(duration: 0.18), value: sheet?.id)`) or out.
-  func fadeStill(in shown: Bool, completion: (() -> Void)? = nil) {
-    LayerMotion.set(frost, "opacity", to: shown ? 1 : 0, animation: AnimationPolicy.app(.easeOut(duration: 0.18)))
+  /// Going: the dim takes no click (`hitTest`), and the sheet is out of the window, only its picture fading (`close`).
+  private(set) var closing = false
+  /// When the close started (`CACurrentMediaTime`), for a view of Settings made while it goes (`handBack(late:)`).
+  private var closeStart: CFTimeInterval?
+
+  /// Comes in over Settings' own `views` (shown): the sheet, the dim and the blur on one curve, the still crossing over
+  /// the views at the start; `completion` once it's in, for the views to be hidden under it.
+  func open(over views: [NSView], completion: @escaping () -> Void) {
+    startHidden()
+    show(true, completion: completion)
+    guard blursLive, Self.motion != nil else { return }
+    CATransaction.begin()
+    for v in views {
+      if let layer = v.layer {
+        LayerMotion.stop(layer, "opacity")
+        LayerMotion.set(layer, "opacity", to: 0, animation: Self.part(Self.viewsOut.0, Self.viewsOut.1))
+      }
+      v.alphaValue = 0
+    }
+    CATransaction.commit()
+  }
+
+  /// Starts going: the sheet, the dim and the blur easing off together, and Settings' own `views` (under it, clear)
+  /// handed back at the end; `completion` once they're gone.
+  ///
+  /// The sheet leaves the window at once, as it did when it went in one step: its key monitors (Return and Esc on a
+  /// question's buttons, the sign-in card's), its field's keyboard, VoiceOver and its `disappeared` end now, so a quick
+  /// second Esc reaches Settings and a second Return presses nothing. Its layer stays here as it's drawn, glass included
+  /// (a still of it would draw no glass), and fades with the dim and the blur.
+  func close(handingBackTo views: [NSView], completion: @escaping () -> Void) {
+    closing = true
+    closeStart = CACurrentMediaTime()
+    if let card = sheetView.layer {
+      sheetView.removeFromSuperview()
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer?.addSublayer(card)
+      CATransaction.commit()
+    } else {
+      sheetView.removeFromSuperview()
+    }
+    show(false, completion: completion)
+    handBack(views)
+  }
+
+  /// Settings' `views` shown again under the closing layer: with the blur on Core Animation, they fade in once it's
+  /// nearly sharp and the still then fades off them (`viewsIn`, `stillOut`); otherwise, or without a motion, at once.
+  private func handBack(_ views: [NSView]) {
+    guard blursLive, Self.motion != nil else {
+      for v in views { v.alphaValue = 1 }
+      return
+    }
+    CATransaction.begin()
+    for v in views {
+      // From clear (`alphaValue` 0 may not have reached the layer yet, and an open's fade out may still run), up to the
+      // view's own 1.
+      if let layer = v.layer {
+        LayerMotion.stop(layer, "opacity")
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.setDisableActions(false)
+        LayerMotion.set(layer, "opacity", to: 1, animation: Self.part(Self.viewsIn.0, Self.viewsIn.1))
+      }
+      v.alphaValue = 1
+    }
+    LayerMotion.set(frost, "opacity", to: 0, animation: Self.part(Self.stillOut.0, Self.stillOut.1))
+    CATransaction.commit()
+  }
+
+  /// A view of Settings' made while the close runs (a page a click on the list opened): clear, then in on what's left of
+  /// the views' fade in (`viewsIn`), or at once once that's over. It popped in when the close ended, after the still
+  /// had gone.
+  func handBack(late view: NSView) {
+    guard blursLive, let motion = Self.motion, let closeStart, let layer = view.layer, motion.duration > 0 else {
+      view.alphaValue = 1
+      return
+    }
+    // Where the close is on the curve, in its unscaled seconds (the app's Motion factor scales `motion`).
+    let elapsed = (CACurrentMediaTime() - closeStart) * Self.length / motion.duration
+    let start = max(elapsed, Self.length * Self.viewsIn.0), end = Self.length * Self.viewsIn.1
+    guard start < end else {
+      view.alphaValue = 1
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.setDisableActions(false)
+    LayerMotion.set(layer, "opacity", to: 1, animation: AnimationPolicy.app(.linear(duration: end - start).delay(start - elapsed)))
+    view.alphaValue = 1
+    CATransaction.commit()
+  }
+
+  /// Settings' views at their own opacity at once, a cross-fade of theirs stopped: hidden once a sheet is in, or shown
+  /// when a close is cut short (a sheet opening over Settings again) or ends.
+  static func settle(_ views: [NSView]) {
+    for v in views {
+      v.alphaValue = 1
+      if let layer = v.layer { LayerMotion.stop(layer, "opacity") }
+    }
+  }
+
+  /// As it shows before it comes in: Settings sharp (its still unblurred, or the blurred one clear), no dim, no sheet.
+  func startHidden() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if blursLive { frost.setValue(0, forKeyPath: Self.radiusKey) }
+    frost.opacity = 0
+    dim.layer?.opacity = 0
+    sheetView.layer?.opacity = 0
+    CATransaction.commit()
+  }
+
+  /// The sheet, its dim and Settings' blur coming in (`shown`) or going, on one curve (`motion`); `completion` once
+  /// they've arrived, at once without a motion.
+  func show(_ shown: Bool, completion: (() -> Void)? = nil) {
+    let motion = Self.motion
+    CATransaction.begin()
+    if blursLive {
+      LayerMotion.replace(frost, Self.radiusKey, to: shown ? SettingsSheetMetrics.liveBlurRadius : 0, animation: motion)
+      // In over Settings' views at the start (`open(over:)`); a close takes it off at the end (`handBack`).
+      if shown { LayerMotion.set(frost, "opacity", to: 1, animation: Self.part(Self.stillIn.0, Self.stillIn.1)) }
+    } else {
+      LayerMotion.set(frost, "opacity", to: shown ? 1 : 0, animation: motion)
+    }
+    for l in [dim.layer, sheetView.layer].compactMap({ $0 }) {
+      LayerMotion.set(l, "opacity", to: shown ? 1 : 0, animation: motion)
+    }
+    CATransaction.commit()
+    // Not rasterized at rest: a rasterized frost drew its blur a little sharper, a step as the motion ended.
     guard let completion else { return }
-    if AnimationPolicy.app.enabled {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: completion)
+    if let motion {
+      DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration, execute: completion)
     } else {
       completion()
     }
   }
 
-  func startHidden() {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    frost.opacity = 0
-    CATransaction.commit()
-  }
+  private static let radiusKey = "filters.blur.inputRadius"
 
   override func layout() {
     super.layout()
@@ -332,6 +494,8 @@ final class SettingsSheetLayer: NSView {
     frost.frame = bounds
     CATransaction.commit()
     dim.frame = bounds
+    // Going: the sheet is out of the window, its picture where it was.
+    guard !closing else { return }
     // A panel as tall as its content stays 16 pt clear of Settings' edges; its content scrolls past that.
     var s = sheetView.fittingSize
     s.height = min(s.height, max(0, bounds.height - 32))
@@ -375,16 +539,38 @@ final class SettingsSheetLayer: NSView {
     override func mouseUp(with event: NSEvent) { if clickOut.up(event, on: self) { tap?() } }
   }
 
-  /// Settings' own views as a still, blurred `blurRadius`: made once as the sheet opens.
-  static func blurredStill(of view: NSView, hiding hidden: [NSView]) -> CGImage? {
-    guard view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+  /// Settings' own views as a still, sharp, as they show: their layers as drawn (`render(in:)`, as
+  /// `LayerMotion`'s crossfades take theirs), made once as the sheet opens. Not `cacheDisplay`, which draws every view
+  /// again: its words came out heavier than Settings' own, so the close ended on a step as the views came back, and it
+  /// took longer.
+  static func still(of view: NSView, hiding hidden: [NSView], scale: CGFloat) -> CGImage? {
+    guard let layer = view.layer, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
+    view.displayIfNeeded()
     let was = hidden.map(\.isHidden)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     for v in hidden { v.isHidden = true }
-    defer { for (v, w) in zip(hidden, was) { v.isHidden = w } }
-    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
-    view.cacheDisplay(in: view.bounds, to: rep)
-    guard let still = rep.cgImage else { return nil }
-    let scale = CGFloat(still.width) / view.bounds.width
+    defer {
+      for (v, w) in zip(hidden, was) { v.isHidden = w }
+      CATransaction.commit()
+    }
+    let (wd, ht) = (Int(ceil(view.bounds.width * scale)), Int(ceil(view.bounds.height * scale)))
+    let space = view.window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard let context = CGContext(data: nil, width: wd, height: ht, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+    // Core Animation draws a layer from its top left when the view is flipped, from its bottom left otherwise.
+    if layer.contentsAreFlipped() {
+      context.translateBy(x: 0, y: CGFloat(ht))
+      context.scaleBy(x: scale, y: -scale)
+    } else {
+      context.scaleBy(x: scale, y: scale)
+    }
+    layer.render(in: context)
+    return context.makeImage()
+  }
+
+  /// `still` blurred `blurRadius` (Core Image), for a Mac without Core Animation's filters.
+  private static func blurred(_ still: CGImage, scale: CGFloat) -> CGImage? {
     let extent = CGRect(x: 0, y: 0, width: still.width, height: still.height)
     let out = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(SettingsSheetMetrics.blurRadius * scale))
     return blurContext.createCGImage(out.cropped(to: extent), from: extent)
