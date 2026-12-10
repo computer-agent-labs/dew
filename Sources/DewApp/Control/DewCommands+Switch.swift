@@ -18,7 +18,8 @@ extension DewCommands {
     case .run: return nil
     case .refuse(.off): return refused(Self.switchIsOffMessage)
     case .refuse(.notNow): return refused(Self.notNowMessage(waiting: permissions.gate.timeLeftText()))
-    // The sign-in card draws no questions (`RootView`); the setup after it does, so that asks.
+    // Signed out, nothing asks. During setup it asks as it would after: the question waits in the shell's modal layer,
+    // out of sight with the shell under the setup card (`RootView`), and shows when setup ends.
     case .refuse(.signedOut): return refused("Dew is signed out: sign in in the app first", code: 5)
     case .ask: break
     }

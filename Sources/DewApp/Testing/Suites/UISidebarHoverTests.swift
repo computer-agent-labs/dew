@@ -823,6 +823,19 @@ extension UISuites {
       ctx.expect(rightPill.minX >= right.minX - 0.5 && rightPill.maxX <= right.maxX + 0.5 && abs(rightPill.width - 6) < 0.5,
                  "on the right, the 6 pt pill stays in the column's gap", "pill \(rightPill), divider \(right)")
       ctx.expect(abs(rightPill.midY - y) < 1, "centered on the pointer", "pill \(rightPill.midY), pointer \(y)")
+
+      // Hidden with the pointer on it (the sidebar closed), the pointer gone meanwhile: the sidebar back, its divider
+      // shows no pill until the pointer comes.
+      let shown = app.layout.showLeftPanel, floating = app.layout.leftPanelFloatingEnabled
+      ctx.onCleanup { app.setLeftPanel(showing: shown, floating: floating) }
+      app.setLeftPanel(showing: false, floating: false)
+      try await ctx.waitUntil("the sidebar closed, its divider hidden", timeout: 3) { E2EViewFrames.frame("sidebar.divider", in: w) == nil }
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+      await ctx.sleep(0.3)
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("the sidebar back, its divider", timeout: 3) { E2EViewFrames.frame("sidebar.divider", in: w) != nil }
+      await ctx.sleep(0.5)
+      ctx.expect(pill() == nil, "hidden while hovered: the pill doesn't come back with the sidebar")
     }
 
     // A drag needs the window in front: the root view takes no first mouse, so in an inactive window the press only
