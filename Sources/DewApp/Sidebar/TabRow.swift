@@ -1677,7 +1677,7 @@ final class TabRow: NSView {
       let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
         || attachTarget || pair != nil
       let needsHighlight = pill.fill == .hover || pill.fill == .gray || row.pressed || pair != nil
-      magicScheme = common?.magicScheme ?? (app.preferences.colorScheme == .magic)
+      magicScheme = common?.magicScheme ?? (app.effectiveTheme.setting == .magic)
       if needsAccent {
         if let inputs {
           let pal = inputs.palette

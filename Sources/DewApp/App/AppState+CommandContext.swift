@@ -932,11 +932,38 @@ extension AppState: CommandContext {
     services.developer.speedsChanged()
   }
 
-  /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
+  /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use. The app's theme:
+  /// over a workspace with colours of its own, the window shows the app's while it's open (`effectiveTheme`).
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }
     commandSystem?.env.modals.dismiss()
+    themePickerWorkspaceID = nil
+    workspaceThemeDraft = nil
     showsThemePicker = true
+    updatePalette()
+  }
+
+  /// The picker for a workspace's own colours (Workspace settings' Theme row, Edit workspace theme), gone to first if
+  /// another one is current. It opens on its colours, or on the app's Personal colours when it has none
+  /// (`workspaceThemeDraft`, saved only at the first edit). The app's theme setting isn't touched.
+  func showWorkspaceThemePicker(_ workspaceID: UUID) {
+    guard let ws = library.workspace(withID: workspaceID), WorkspaceTheme.allows(ws) else { return }
+    if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
+    commandSystem?.env.modals.dismiss()
+    themePickerWorkspaceID = ws.id
+    workspaceThemeDraft = ws.theme == nil ? WorkspaceTheme.seed(from: preferences.customTheme) : nil
+    showsThemePicker = true
+    updatePalette()
+  }
+
+  /// Saves a workspace's own colours (nil: back on the app's theme), with the app's light or dark
+  /// (`WorkspaceTheme.saved`), or the light or dark they already had (a later build's). Refused for Dew's own workspaces,
+  /// incognito and archived ones, checked as it saves: a drag's last step may land after the workspace went incognito.
+  func setWorkspaceTheme(_ theme: CustomTheme?, for workspaceID: UUID) {
+    guard let ws = library.workspace(withID: workspaceID), library.workspaces.contains(ws), WorkspaceTheme.allows(ws) else { return }
+    ws.theme = theme.map { WorkspaceTheme.saved($0, over: ws.theme) }
+    if themePickerWorkspaceID == workspaceID { workspaceThemeDraft = nil }
+    updatePalette()
   }
 
   /// What's New is the app delegate's (it holds the notes this build came with).
@@ -1490,11 +1517,13 @@ extension AppState: CommandContext {
     case .symbolOrEmoji(let s): iconName = s
     case .image(_, let fallback), .favicon(_, let fallback): iconName = fallback
     }
-    return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
-                            isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
-                            archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents,
-                            glyph: SpecialWorkspaceGlyph.glyph(for: ws)?.rawValue)
+    var summary = WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
+                                   isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
+                                   archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
+                                   profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents,
+                                   glyph: SpecialWorkspaceGlyph.glyph(for: ws)?.rawValue)
+    summary.hasOwnTheme = ws.theme != nil
+    return summary
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {

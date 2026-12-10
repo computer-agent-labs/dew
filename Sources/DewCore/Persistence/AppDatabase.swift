@@ -533,6 +533,11 @@ public struct AppDatabase: Sendable {
       guard try !db.columns(in: "tab").contains(where: { $0.name == "keepLoaded" }) else { return }
       try db.alter(table: "tab") { t in t.add(column: "keepLoaded", .boolean).notNull().defaults(to: false) }
     }
+    // A workspace's own colours (`Workspace.theme`, JSON). Every workspace comes in on the app's theme.
+    m.registerMigration("v39-workspace-theme", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "workspace").contains(where: { $0.name == "theme" }) else { return }
+      try db.alter(table: "workspace") { t in t.add(column: "theme", .text) }
+    }
     return m
   }
 

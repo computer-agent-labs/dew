@@ -48,6 +48,9 @@ public final class PreviewCommandContext: CommandContext {
     colorScheme = .custom
     themePickerRequests += 1
   }
+  /// The workspaces whose picker was asked for, in order (tests).
+  public var workspaceThemePickerRequests: [UUID] = []
+  public func showWorkspaceThemePicker(_ workspaceID: UUID) { workspaceThemePickerRequests.append(workspaceID) }
   public var notificationSetting: WebNotificationSetting = .all
   public var sidebarPlacement: SidebarPlacement = .left
   public var sidebarSpacing: SidebarSpacing = .default

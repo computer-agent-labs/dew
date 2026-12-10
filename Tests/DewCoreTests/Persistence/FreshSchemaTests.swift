@@ -159,7 +159,7 @@ table tweak on tweak
 CREATE TABLE "tweak" ("id" TEXT PRIMARY KEY NOT NULL, "sortKey" DOUBLE NOT NULL, "recipe" TEXT NOT NULL, "isOn" BOOLEAN NOT NULL DEFAULT 1, "version" INTEGER NOT NULL DEFAULT 1, "versions" TEXT NOT NULL DEFAULT '[]', "source" TEXT NOT NULL DEFAULT '{}', "createdAt" DOUBLE NOT NULL, "updatedAt" DOUBLE NOT NULL)
 
 table workspace on workspace
-CREATE TABLE "workspace" ("id" TEXT PRIMARY KEY NOT NULL, "sortKey" DOUBLE NOT NULL DEFAULT 0, "title" TEXT, "icon" TEXT, "iconURL" TEXT, "isPrivate" BOOLEAN NOT NULL DEFAULT 0, "autoClosing" BOOLEAN NOT NULL DEFAULT 0, "archivedAt" DATETIME, "showBadge" BOOLEAN NOT NULL DEFAULT 0, "pinnedExtensionIds" TEXT, "activeExtensionIds" TEXT, "primaryTabId" TEXT, "secondaryTabId" TEXT, "createdAt" DATETIME NOT NULL, "profileId" TEXT)
+CREATE TABLE "workspace" ("id" TEXT PRIMARY KEY NOT NULL, "sortKey" DOUBLE NOT NULL DEFAULT 0, "title" TEXT, "icon" TEXT, "iconURL" TEXT, "isPrivate" BOOLEAN NOT NULL DEFAULT 0, "autoClosing" BOOLEAN NOT NULL DEFAULT 0, "archivedAt" DATETIME, "showBadge" BOOLEAN NOT NULL DEFAULT 0, "pinnedExtensionIds" TEXT, "activeExtensionIds" TEXT, "primaryTabId" TEXT, "secondaryTabId" TEXT, "createdAt" DATETIME NOT NULL, "profileId" TEXT, "theme" TEXT)
 
 trigger __historyItemFTS_ad on historyItem
 CREATE TRIGGER "__historyItemFTS_ad" AFTER DELETE ON "historyItem" BEGIN

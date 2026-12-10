@@ -335,9 +335,28 @@ public final class LiveSyncService: LiveSyncTap {
         LiveSyncRecords.takeNewPagePositionAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeWorkspaceSwitchLandingAnOlderBuildKept(loaded.state, into: p)
+        let key = self.historyKey
+        let kept = LiveSyncRecords.takeWorkspaceThemesAnOlderBuildKept(loaded.state, into: p, library: self.library) { text, id in
+          key?.open(text, collection: LiveSyncRecords.workspace, id: id, field: "theme")?.value.string
+        }
+        if !kept.opened.isEmpty || !kept.waiting.isEmpty {
+          self.ledger?.mutate { state -> Set<String> in
+            for (k, value) in kept.opened { state.base[k]?.fields["theme"] = value }
+            for (k, fields) in kept.waiting {
+              state.unapplied.insert(k)
+              state.shown[k] = fields
+            }
+            return Set(kept.opened.keys).union(kept.waiting.keys)
+          }
+        }
       }
       self.mirrorKeys()
       self.session?.liveTap = self
+      // The colours an older build kept, taken above: done once they're saved, with the state (the tap writes it), before
+      // anything is compared. A quit before takes them again.
+      if !loaded.fresh, let p = self.sources.preferences, !p.liveSyncKnowsWorkspaceThemes, self.session?.flushSynchronously() == true {
+        p.liveSyncKnowsWorkspaceThemes = true
+      }
       self.observeSettings()
       // Agents' threads checked and stamped with this Mac before anything is compared.
       self.settleAgentThreads()
@@ -1831,10 +1850,11 @@ public final class LiveSyncService: LiveSyncTap {
     noteEverything()
   }
 
-  /// A new Mac's untouched "Home" (its first launch's: only a New Page).
+  /// A new Mac's untouched "Home" (its first launch's: only a New Page, no colours of its own).
   private func untouchedHomes() -> [Workspace] {
     library.workspaces.filter { ws in
-      ws.title == "Home" && ws.icon == "🏠" && ws.onlyContainsFreshNewPage && ws.folders.isEmpty && !ws.isSpecial && !ws.isPrivate
+      ws.title == "Home" && ws.icon == "🏠" && ws.onlyContainsFreshNewPage && ws.folders.isEmpty && ws.theme == nil && !ws.isSpecial
+        && !ws.isPrivate
     }
   }
 

@@ -198,6 +198,37 @@ final class LiveSyncEngineTests: XCTestCase {
     LiveSyncEngine.diff([page("P1"): ["title": .string("B"), "side": .bool(true)]], state: &state, now: 20)
     XCTAssertTrue(LiveSyncEngine.hasUrgent(state))
   }
+
+  /// A workspace's own colours (`theme`): null over a row that never had the field isn't sent (`absentIsNull`), so a Mac
+  /// just updated doesn't clear colours another Mac set before it pulled them; colours, and "Use default" over published
+  /// ones, go up.
+  func testANullWorkspaceThemeOverARowWithoutOneIsNotSent() {
+    var state = LiveSyncState()
+    let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
+    _ = receive([row(w, seq: 1, fields: ["title": .string("Home")], at: 10)], state: &state)
+    LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 20)
+    XCTAssertNil(state.pending[w.string]?.fields["theme"], "nothing to say")
+    LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .string("{}")]], state: &state, now: 30)
+    XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .string("{}"))
+    LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 40)
+    XCTAssertNil(state.pending[w.string]?.fields["theme"], "back on the default before they went up: nothing")
+    _ = receive([row(w, seq: 2, fields: ["title": .string("Home"), "theme": .string("{}")], at: 50)], state: &state)
+    LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 60)
+    XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .null, "Use default clears published colours")
+  }
+
+  /// A workspace whose colours an older build kept sealed waits for the key: applied now, they'd be lost and the "no
+  /// colours" left would go up over the other Mac's.
+  func testAWorkspaceWhoseKeptThemeIsStillSealedWaitsForTheKey() {
+    var state = LiveSyncState()
+    let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
+    state.base[w.string] = .init(fields: ["title": .string("Home"), "theme": .string("e1.AAAAAAAAAAAAAAAA.AAAA")],
+                                 times: ["title": 1, "theme": 1], deletedAt: nil, device: "mac-b")
+    state.unapplied = [w.string]
+    XCTAssertNil(LiveSyncEngine.unappliedPlan(state).upserts[w])
+    state.base[w.string]?.fields["theme"] = .string("{}")
+    XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"], .string("{}"), "opened: applied")
+  }
 }
 
 @MainActor

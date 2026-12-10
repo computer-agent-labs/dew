@@ -41,7 +41,7 @@ final class SetupLookThumbnail: SetupDecor {
     self.spec = spec
     self.magicTint = magicTint
     self.width = width
-    customTheme = fixed ?? app.palette.customTheme
+    customTheme = fixed ?? app.preferences.customTheme
     super.init(frame: .zero)
     for _ in 0..<(look == .system ? 2 : 1) {
       let window = SetupThumbWindow(app: app, width: width)
@@ -51,9 +51,9 @@ final class SetupLookThumbnail: SetupDecor {
     splitMask.backgroundColor = NSColor.black.cgColor
     if look == .system { windows[1].layer?.mask = splitMask }
     if look == .custom, fixed == nil {
-      observation = StateObservation(value: { [weak app] in app?.palette.customTheme }, changed: { [weak self, weak app] _ in
+      observation = StateObservation(value: { [weak app] in app?.preferences.customTheme }, changed: { [weak self, weak app] _ in
         guard let self, let app else { return }
-        self.customTheme = app.palette.customTheme
+        self.customTheme = app.preferences.customTheme
         self.needsLayout = true
       })
     }

@@ -310,16 +310,15 @@ final class RootView: NSView {
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
-    var colorScheme: ColorSchemeSetting
-    var customTheme: CustomTheme
+    /// The theme the window shows: the app's, or the current workspace's own colours (`AppState.effectiveTheme`).
+    var theme: WorkspaceTheme.Effective
     var glass: Bool
     var incognito: Bool
 
     @MainActor init(_ app: AppState) {
       pageColors = app.displayedPageColors
       includesFavicon = app.paletteIncludesFaviconColor
-      colorScheme = app.preferences.colorScheme
-      customTheme = app.preferences.customTheme
+      theme = app.effectiveTheme
       glass = app.frameIsGlass
       incognito = app.showsIncognito
     }
@@ -995,7 +994,7 @@ final class RootView: NSView {
       openWidth = app.rightPanel.openWidth
       dividerCrossed = app.rightPanel.dividerCrossed
       focusMode = app.focus.focusMode
-      colorScheme = app.preferences.colorScheme
+      colorScheme = app.effectiveTheme.setting
       incognito = app.palette.incognito
       peek = ModalLayerPeek.peekShown(app)
       showsStandInDesktop = app.showsStandInDesktop

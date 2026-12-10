@@ -31,7 +31,8 @@ final class ThemePickerPanel: NSView {
 
     init(app: AppState, showsIncognito: Bool) {
       glass = PanelGlass(app: app)
-      picker = ThemePickerContent(app: app)
+      picker = ThemePickerContent(app: app, scoped: true)
+      picker.sizeChanged = { [weak picker] in picker?.superview?.superview?.superview?.needsLayout = true }
       stage.wantsLayer = true
       stage.addSubview(cardShadow)
       panel.wantsLayer = true
@@ -91,8 +92,15 @@ final class ThemePickerPanel: NSView {
       guard let self else { return }
       _ = Self.wanted(self.app)
       _ = self.app.showsIncognito
+      _ = self.app.currentWorkspace?.id
     }, changed: { [weak self] motion in
       guard let self else { return }
+      // A workspace's picker edits that workspace only: another one current puts it away (a drag's waiting step still
+      // lands on its own workspace, `Shown.target`).
+      if self.shown, let target = self.app.themePickerWorkspaceID, self.app.currentWorkspace?.id != target {
+        withAppAnimation(.fastSnap) { self.app.showsThemePicker = false }
+        return
+      }
       if self.showsIncognito != self.app.showsIncognito {
         self.showsIncognito = self.app.showsIncognito
         if let c = self.content {
@@ -235,7 +243,7 @@ final class ThemePickerPanel: NSView {
     // showing it lays it out first.
     guard shown || !c.stage.isHidden else { return }
     c.cardShadow.frame = bounds
-    let size = showsIncognito ? CGSize(width: ThemePickerContent.width, height: c.incognito.height) : ThemePickerContent.size
+    let size = showsIncognito ? CGSize(width: ThemePickerContent.width, height: c.incognito.height) : c.picker.size
     // Windows go down to 400 pt, shorter than the picker: scaled down to fit, so its top stays in the window.
     let fitScale = min(1, max(0, (bounds.height - 2 * Self.inset) / size.height))
     let scaled = CGRect(x: Self.inset, y: bounds.height - Self.inset - size.height * fitScale,
@@ -243,7 +251,7 @@ final class ThemePickerPanel: NSView {
     c.panel.frame = scaled
     c.panel.bounds = CGRect(origin: .zero, size: size)
     c.glass.frame = c.panel.bounds
-    c.picker.frame = CGRect(origin: .zero, size: ThemePickerContent.size)
+    c.picker.frame = CGRect(origin: .zero, size: c.picker.size)
     c.incognito.frame = c.panel.bounds
     e2eFrame.frame = CGRect(x: 0, y: bounds.height - size.height - 2 * Self.inset, width: size.width + 2 * Self.inset,
                             height: size.height + 2 * Self.inset)
@@ -327,10 +335,24 @@ final class ThemePickerIncognitoMessage: NSView {
 /// of color dots to drag (the big one is the main color and the accent; − and + take dots away and add them, up to
 /// three for a gradient); a row of presets; the intensity wave and the grain knob, 14 pt apart, 62 pt tall. Everything
 /// applies as it moves (`app.customTheme`); the window around it is the preview.
+///
+/// For one workspace's own colours (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
+/// icon and name, "Use default") takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
+/// and it saves to that workspace (`AppState.setWorkspaceTheme`). On the Personal theme, over a workspace that can have
+/// colours of its own, a row above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that
+/// workspace), 40 pt more.
 @MainActor
 final class ThemePickerContent: NSView {
   private let app: AppState
   private let appearanceSwitch: AppearanceSwitch
+  private let header: WorkspaceHeader
+  private let scope: ScopeSwitch
+  /// Told when `size` changed (the scope row came or went): the panel lays it out again.
+  var sizeChanged: (() -> Void)?
+  /// The window's picker, which may edit a workspace (the scope row); setup's always edits the app's.
+  private let scoped: Bool
+  /// The scope row shows (`ScopeSwitch`), as the last refresh found.
+  private var showsScope = false
   private let canvas: Canvas
   private let presets: Presets
   private let wave: IntensityWave
@@ -348,6 +370,10 @@ final class ThemePickerContent: NSView {
   @MainActor
   final class Shown {
     var theme: CustomTheme
+    /// The workspace whose own colours it saves (`AppState.themePickerWorkspaceID`, taken at each showing); nil: the
+    /// app's. A step waiting for its frame keeps the one it was made for: put away or switched mid-drag, the last step
+    /// still lands there, never on the next workspace.
+    var target: UUID?
     private weak var app: AppState?
     let writes = FrameWriteCoalescer<CustomTheme>()
 
@@ -356,14 +382,20 @@ final class ThemePickerContent: NSView {
       self.app = app
     }
 
+    private func save(_ value: CustomTheme, to target: UUID?) {
+      guard let app else { return }
+      if let target { app.setWorkspaceTheme(value, for: target) } else { app.customTheme = value }
+    }
+
     /// A drag's step: shown at once, saved now or at the next frame (the newest step wins).
     func step(_ next: CustomTheme) {
       theme = next
+      let target = self.target
       guard !ThemePickerContent.writeEveryEvent else {
-        app?.customTheme = next
+        save(next, to: target)
         return
       }
-      writes.submit(next) { [weak self] value in self?.app?.customTheme = value }
+      writes.submit(next) { [weak self] value in self?.save(value, to: target) }
     }
 
     /// The drag let go (or the picker was put away mid-drag): its last step is saved now.
@@ -373,8 +405,24 @@ final class ThemePickerContent: NSView {
     func change(_ next: CustomTheme) {
       theme = next
       writes.cancel()
-      app?.customTheme = next
+      save(next, to: target)
     }
+
+    /// "Use app theme": a step still waiting is dropped (saved after, it would put the colours back), and the workspace
+    /// goes back on the app's theme.
+    func useAppTheme() {
+      writes.cancel()
+      guard let target else { return }
+      app?.setWorkspaceTheme(nil, for: target)
+    }
+  }
+
+  /// The theme as the app has it for the picker's target: the app's Personal colours; a workspace's own, or what its
+  /// picker shows before the first edit (`AppState.workspaceThemeDraft`).
+  private static func saved(_ app: AppState) -> CustomTheme {
+    guard let id = app.themePickerWorkspaceID else { return app.preferences.customTheme }
+    if let theme = app.library.workspace(withID: id)?.theme { return theme }
+    return app.workspaceThemeDraft ?? WorkspaceTheme.seed(from: app.preferences.customTheme)
   }
 
   static let writeEveryEvent = ProcessInfo.processInfo.environment["DEW_THEME_WRITE_EVERY_EVENT"] == "1"
@@ -383,9 +431,18 @@ final class ThemePickerContent: NSView {
   static let canvasSize = CGSize(width: 272, height: 272)
   /// 12 + 28 (◐ ☀️ 🌙) + 12 + 272 (canvas) + 12 + 30 (presets) + 12 + 62 (wave and knob) + 12.
   static let size = CGSize(width: width, height: 12 + 28 + 12 + 272 + 12 + 30 + 12 + GrainKnob.size + 12)
+  /// Its size now: `size`, and 40 pt more with the scope row.
+  var size: CGSize { CGSize(width: Self.width, height: Self.size.height + (showsScope ? 28 + 12 : 0)) }
 
-  init(app: AppState) {
+  /// The scope row shows: the app is on Personal (where "All workspaces" is the default colours) and the window's
+  /// workspace can have colours of its own.
+  private static func showsScope(_ app: AppState) -> Bool {
+    app.preferences.colorScheme == .custom && app.currentWorkspace.map(WorkspaceTheme.allows) == true
+  }
+
+  init(app: AppState, scoped: Bool = false) {
     self.app = app
+    self.scoped = scoped
     let shown = Shown(app.preferences.customTheme, app: app)
     self.shown = shown
     let theme: () -> CustomTheme = { shown.theme }
@@ -395,6 +452,18 @@ final class ThemePickerContent: NSView {
     let change: (CustomTheme) -> Void = { shown.change($0) }
     let ended: () -> Void = { shown.endDrag() }
     appearanceSwitch = AppearanceSwitch(app: app, theme: theme, set: change)
+    header = WorkspaceHeader(app: app, useAppTheme: { [weak app] in
+      shown.useAppTheme()
+      withAppAnimation(.fastSnap) { app?.showsThemePicker = false }
+    })
+    scope = ScopeSwitch(all: { [weak app] in
+      // The default's colours: the app picker (already on Personal), the same panel.
+      guard let app, app.themePickerWorkspaceID != nil else { return }
+      app.showThemePicker()
+    }, workspace: { [weak app] in
+      guard let app, app.themePickerWorkspaceID == nil, let id = app.currentWorkspace?.id else { return }
+      app.showWorkspaceThemePicker(id)
+    })
     canvas = Canvas(app: app, theme: theme, set: step, change: change, ended: ended)
     presets = Presets(app: app, theme: theme, set: change)
     wave = IntensityWave(app: app, theme: theme, set: step, ended: ended)
@@ -402,18 +471,48 @@ final class ThemePickerContent: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     canvas.presetPage = { [weak self] page in self?.presets.page = page }
-    for view in [appearanceSwitch, canvas, presets, wave, knob] as [NSView] { addSubview(view) }
+    for view in [scope, appearanceSwitch, header, canvas, presets, wave, knob] as [NSView] { addSubview(view) }
     // `.accessibilityElement(children: .contain)`.
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("themePicker")
-    observation = StateObservation(value: { [weak app] in app?.preferences.customTheme ?? .default }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak app] in app.map { Target($0) } ?? Target() }, changed: { [weak self] _ in
       guard let self else { return }
+      // Another target while it shows (Edit workspace theme over the app's picker): a fresh picker for it.
+      if self.app.themePickerWorkspaceID != self.shown.target {
+        self.reset()
+        return
+      }
       // A drag's step still waiting for its frame is what it shows.
-      if !self.shown.writes.isWaiting { self.shown.theme = self.app.preferences.customTheme }
+      if !self.shown.writes.isWaiting { self.shown.theme = Self.saved(self.app) }
       self.refresh()
     })
     reset()
+  }
+
+  /// What the picker follows: its target, the theme the app has for it, and the workspace's name and icon.
+  private struct Target: Equatable {
+    var id: UUID?
+    var theme = CustomTheme.default
+    var title: String?
+    var icon: WorkspaceIcon?
+    var hasOwn = false
+    var scope = false
+    var current: String?
+
+    init() {}
+
+    @MainActor init(_ app: AppState) {
+      id = app.themePickerWorkspaceID
+      theme = ThemePickerContent.saved(app)
+      scope = ThemePickerContent.showsScope(app)
+      current = app.currentWorkspace?.displayTitle
+      if let id, let ws = app.library.workspace(withID: id) {
+        title = ws.displayTitle
+        icon = ws.workspaceIcon
+        hasOwn = ws.theme != nil
+      }
+    }
   }
 
   @available(*, unavailable)
@@ -431,10 +530,11 @@ final class ThemePickerContent: NSView {
   /// The picker is put away (`ThemePickerPanel`): a drag's step still waiting is saved now.
   func endDrag() { shown.endDrag() }
 
-  /// A fresh picker, as at each showing: the preset page the theme is on, nothing dragged.
+  /// A fresh picker, as at each showing: its target, the preset page the theme is on, nothing dragged.
   func reset() {
     shown.endDrag()
-    shown.theme = app.preferences.customTheme
+    shown.target = app.themePickerWorkspaceID
+    shown.theme = Self.saved(app)
     presets.page = CustomTheme.presetPage(for: shown.theme)
     canvas.endDrag()
     refresh()
@@ -447,7 +547,20 @@ final class ThemePickerContent: NSView {
     let ink = theme.accent(dark: dark).map { NSColor.theme(dark ? $0 : Palette.readableOnLight($0)) } ?? NSColor.labelColor.opacity(0.75)
     wave.accent = ink
     knob.accent = ink
-    for view in [appearanceSwitch, canvas, presets, wave, knob] as [NSView] { view.needsLayout = true }
+    let workspace = shown.target.flatMap { app.library.workspace(withID: $0) }
+    appearanceSwitch.isHidden = workspace != nil
+    header.isHidden = workspace == nil
+    let scoped = self.scoped && Self.showsScope(app)
+    scope.isHidden = !scoped
+    scope.show(workspace: app.currentWorkspace?.displayTitle ?? "", editsWorkspace: workspace != nil)
+    // With the scope row naming it, the header says what it shows instead of naming it again.
+    header.show(workspace, named: !scoped)
+    for view in [scope, appearanceSwitch, header, canvas, presets, wave, knob] as [NSView] { view.needsLayout = true }
+    if scoped != showsScope {
+      showsScope = scoped
+      needsLayout = true
+      sizeChanged?()
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -465,8 +578,13 @@ final class ThemePickerContent: NSView {
     super.layout()
     let inner = Self.width - 28
     var y: CGFloat = 12
+    if showsScope {
+      scope.frame = CGRect(x: 14, y: y, width: inner, height: 28)
+      y += 28 + 12
+    }
     let switchWidth = AppearanceSwitch.width
     appearanceSwitch.frame = CGRect(x: (Self.width - switchWidth) / 2, y: y, width: switchWidth, height: 28)
+    header.frame = CGRect(x: 14, y: y, width: inner, height: 28)
     y += 28 + 12
     canvas.frame = CGRect(x: 14, y: y, width: Self.canvasSize.width, height: Self.canvasSize.height)
     y += Self.canvasSize.height + 12
@@ -479,6 +597,139 @@ final class ThemePickerContent: NSView {
 
   static func haptic() {
     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+  }
+
+  // MARK: - The workspace's header
+
+  /// In ◐ ☀️ 🌙's place for a workspace's own colours: its icon (15 pt, in an 18 pt box) and name (13 pt medium, one line,
+  /// cut short with an ellipsis), 8 pt apart, or under the scope row that names it, what it shows ("Its own colours", in
+  /// the secondary colour); and at the trailing edge "Use default" (`.tabText`) while it has colours of its own, which
+  /// puts it back on the app's theme and puts the picker away.
+  final class WorkspaceHeader: NSView {
+    private let iconLayer = StillLayer()
+    private let title = Label(labelWithString: "")
+    private let reset = TabActionIconButton(title: "Use default")
+    private var icon: WorkspaceIcon?
+    private var drawn: (key: String, drawn: WorkspaceIconImage.Drawn)?
+
+    init(app: AppState, useAppTheme: @escaping () -> Void) {
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.addSublayer(iconLayer)
+      DewType.track(title, 13, weight: .medium)
+      title.lineBreakMode = .byTruncatingTail
+      title.textColor = .labelColor
+      addSubview(title)
+      reset.action = useAppTheme
+      reset.setAccessibilityIdentifier("themePicker.useAppTheme")
+      ViewAnchors.tag(reset, "themePicker.useAppTheme")
+      addSubview(reset)
+      setAccessibilityElement(false)
+      ViewAnchors.tag(self, "themePicker.workspace")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above).
+    @MainActor func show(_ workspace: Workspace?, named: Bool) {
+      icon = named ? workspace?.workspaceIcon : nil
+      title.stringValue = named ? workspace?.displayTitle ?? "" : workspace?.theme == nil ? "Default until you pick" : "Its own colours"
+      title.textColor = named ? .labelColor : .secondaryLabelColor
+      reset.isHidden = workspace?.theme == nil
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      var x: CGFloat = 2
+      if let icon {
+        let key = "\(icon)|\(appearance.name.rawValue)|\(scale)"
+        if drawn?.key != key, let image = WorkspaceIconImage.draw(icon, loaded: WorkspaceIconImage.loadedImage(icon), color: nil, fontSize: 15,
+                                                                   weight: .regular, box: 18, imageCornerRadius: 4, maxGlyphWidth: 18,
+                                                                   appearance: appearance, scale: scale) {
+          drawn = (key, image)
+          image.apply(to: iconLayer)
+        }
+        if let image = drawn?.drawn { iconLayer.frame = image.frame.offsetBy(dx: x, dy: (bounds.height - 18) / 2) }
+        x += 18 + 8
+      }
+      var end = bounds.width
+      if !reset.isHidden {
+        let s = reset.fittingSize
+        reset.frame = CGRect(x: bounds.width - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        end = reset.frame.minX - 8
+      }
+      let ts = title.intrinsicContentSize
+      title.frame = CGRect(x: x, y: (bounds.height - ts.height) / 2, width: max(0, min(ts.width, end - x)), height: ts.height)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      drawn = nil
+      needsLayout = true
+    }
+  }
+
+  // MARK: - The scope row
+
+  /// "All workspaces" and the window's workspace by name, each a text button half the row wide (13 pt medium), the one
+  /// edited on AppearanceSwitch's soft chip (primary at 10 %, r8) in primary at 90 %, the other at 55 %.
+  final class ScopeSwitch: NSView {
+    private let allButton = StandardButton()
+    private let workspaceButton = StandardButton()
+    private let allLabel = Label(labelWithString: "All workspaces")
+    private let workspaceLabel = Label(labelWithString: "")
+    private var editsWorkspace = false
+
+    init(all: @escaping () -> Void, workspace: @escaping () -> Void) {
+      super.init(frame: .zero)
+      wantsLayer = true
+      for (button, label, id) in [(allButton, allLabel, "all"), (workspaceButton, workspaceLabel, "workspace")] {
+        DewType.track(label, 13, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.alignment = .center
+        button.content.addSubview(label)
+        button.radius = 8
+        button.hoveredColor = NSColor.labelColor.opacity(0.06)
+        button.setAccessibilityRole(.button)
+        button.setAccessibilityIdentifier("themePicker.scope.\(id)")
+        ViewAnchors.tag(button, "themePicker.scope.\(id)")
+        addSubview(button)
+      }
+      allButton.action = all
+      workspaceButton.action = workspace
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func show(workspace title: String, editsWorkspace: Bool) {
+      workspaceLabel.stringValue = title
+      self.editsWorkspace = editsWorkspace
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let half = (bounds.width - 6) / 2
+      allButton.frame = CGRect(x: 0, y: 0, width: half, height: bounds.height)
+      workspaceButton.frame = CGRect(x: half + 6, y: 0, width: half, height: bounds.height)
+      for (button, label, on) in [(allButton, allLabel, !editsWorkspace), (workspaceButton, workspaceLabel, editsWorkspace)] {
+        button.color = on ? NSColor.labelColor.opacity(0.1) : .clear
+        label.textColor = NSColor.labelColor.opacity(on ? 0.9 : 0.55)
+        let ls = label.intrinsicContentSize
+        label.frame = CGRect(x: 6, y: (bounds.height - ls.height) / 2, width: button.bounds.width - 12, height: ls.height)
+        button.setAccessibilityLabel(label.stringValue)
+        button.setAccessibilityValue(on ? "selected" : nil)
+      }
+    }
   }
 
   // MARK: - ◐ ☀️ 🌙

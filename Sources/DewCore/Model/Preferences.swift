@@ -448,6 +448,13 @@ public final class Preferences {
     set { defaults.set(newValue, forKey: Keys.liveSyncKnowsButtons) }
   }
 
+  /// Live sync has run in a build that knows a workspace's own colours (`LiveSyncRecords.takeWorkspaceThemesAnOlderBuildKept`).
+  /// Not synced.
+  public var liveSyncKnowsWorkspaceThemes: Bool {
+    get { defaults.bool(forKey: Keys.liveSyncKnowsWorkspaceThemes) }
+    set { defaults.set(newValue, forKey: Keys.liveSyncKnowsWorkspaceThemes) }
+  }
+
   public init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     Self.moveLegacyKeys(in: defaults)
@@ -700,5 +707,6 @@ public final class Preferences {
     public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"
     public static let buttonLayout = "buttonLayout"
     public static let liveSyncKnowsButtons = "liveSyncKnowsButtons"
+    public static let liveSyncKnowsWorkspaceThemes = "liveSyncKnowsWorkspaceThemes"
   }
 }

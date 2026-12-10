@@ -593,7 +593,8 @@ public final class SessionStore {
                            archivedAt: incognito ? ws.archivedTimestamp.map { _ in undated } : ws.archivedTimestamp,
                            showBadge: incognito ? false : ws.showBadge,
                            primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
-                           createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
+                           createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString,
+                           theme: ws.theme?.json)
   }
 
   /// An incognito workspace's page keeps only what reopens it in place: its address, its title (and
@@ -778,6 +779,7 @@ public final class SessionStore {
       var iconURL: URL?
       var isPrivate: Bool
       var profileID: UUID?
+      var theme: CustomTheme?
       var autoClosing: Bool
       var archivedAt: Date?
       var showBadge: Bool
@@ -903,6 +905,7 @@ public final class SessionStore {
         preparedWorkspaces.append(PreparedWorkspace(
           id: id, title: r.title, icon: r.icon, iconURL: r.iconURL.flatMap(URL.init(string:)),
           isPrivate: r.isPrivate, profileID: r.profileId.flatMap(UUID.init(uuidString:)),
+          theme: r.theme.flatMap { decodeJSON(CustomTheme.self, from: $0) },
           autoClosing: r.autoClosing, archivedAt: r.archivedAt, showBadge: r.showBadge,
           sortKey: r.sortKey, primaryTabRawID: r.primaryTabId, secondaryTabRawID: r.secondaryTabId,
           createdAt: r.createdAt, tabs: preparedTabs, hasParentLinks: hasParentLinks, folders: preparedFolders))
@@ -1011,6 +1014,7 @@ public final class SessionStore {
         if let iconURL = r.iconURL { ws.iconURL = iconURL }
         if r.isPrivate { ws.isPrivate = true }
         if let profileID = r.profileID { ws.profileID = profileID }
+        if let theme = r.theme { ws.theme = theme }
         // Only an incognito workspace closes when emptied.
         if r.autoClosing && r.isPrivate { ws.closesWhenEmpty = true }
         if let archivedAt = r.archivedAt { ws.archivedTimestamp = archivedAt }
@@ -1195,6 +1199,7 @@ public final class SessionStore {
     let ws = Workspace(id: UUID(), title: old.title, icon: old.icon)
     ws.iconURL = old.iconURL
     ws.profileID = old.profileID
+    ws.theme = old.theme
     ws.closesWhenEmpty = old.closesWhenEmpty
     ws.showBadge = old.showBadge
     ws.createdAt = old.createdAt

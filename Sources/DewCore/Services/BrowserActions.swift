@@ -2181,9 +2181,9 @@ public final class BrowserActions {
   }
 
   /// Esc on a workspace's name field: it closes, and a new workspace (never named, nothing in it but a fresh New Page) is
-  /// canceled: deleted, with no Undo, as nothing was put in it. An unnamed workspace that holds pages (a new window's
-  /// whose name field a click closed, the one Dew makes for a window left without one) keeps them: Esc only closes the
-  /// field. It took the workspace and every page in it, with no Undo.
+  /// canceled: deleted, with no Undo, as nothing was put in it (an icon or colors picked go with it). An unnamed
+  /// workspace that holds pages (a new window's whose name field a click closed, the one Dew makes for a window left
+  /// without one) keeps them: Esc only closes the field. It took the workspace and every page in it, with no Undo.
   public func cancelNaming(_ ws: Workspace) {
     ws.liveState.editingAttribute = nil
     guard ws.title?.isEmpty != false, ws.onlyContainsFreshNewPage, ws.folders.isEmpty else { return }

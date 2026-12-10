@@ -361,6 +361,12 @@ public enum LiveSyncEngine {
             if kept == value { if pending.restore != true { pending.drop(field) }; continue }
             held?[field] = nil
           }
+          // Null over a row that never had the field says nothing (`LiveSyncRecords.absentIsNull`): a Mac just updated
+          // doesn't clear what another Mac set before this one heard of it.
+          if value == .null, base!.fields[field] == nil, LiveSyncRecords.absentIsNull[key.collection]?.contains(field) == true {
+            pending.drop(field)
+            continue
+          }
           // Later than the value it replaces, whatever this Mac's clock says (a clock behind the other Mac's would lose).
           if base!.fields[field] == value {
             if pending.resealing?.contains(field) == true {
@@ -673,6 +679,9 @@ public enum LiveSyncEngine {
     var plan = LiveApplyPlan()
     for k in state.unapplied {
       guard let key = LiveRecordKey(string: k), let base = state.base[k] else { continue }
+      // A workspace whose colours an older build kept sealed waits for the key (`openLearned`): applied now, they'd be
+      // lost, and the "no colours" left would go up over the other Mac's. A theme is JSON: sealed text is never one.
+      if key.collection == LiveSyncRecords.workspace, base.fields["theme"].map(SyncKey.isSealed) == true { continue }
       let pending = state.pending[k]
       if base.isDeleted {
         if pending?.create != true { plan.deletes.insert(key) }

@@ -62,6 +62,17 @@ extension Commands {
         inv.context.startEditingWorkspace(id, attribute: .settings)
       },
 
+      // The current workspace's own colours (`Workspace.theme`), on the theme picker. Not in Dew's own workspaces or an
+      // incognito one, which keep the app's theme and Ink glass (`WorkspaceTheme.allows`).
+      CommandDefinition(.editWorkspaceTheme, persistedID: false, row: { env in
+        guard let workspace = env.context.currentWorkspace, !workspace.isBuiltIn, !workspace.isPrivate else { return nil }
+        return CommandRow(title: "Edit workspace theme", subtitle: workspace.hasOwnTheme ? "its own colours" : nil, icon: .symbol("paintpalette"),
+                          category: .workspaces, keywords: "colour color theme tint gradient personal personalize appearance", priority: .medium)
+      }) { inv in
+        guard let id = inv.context.currentWorkspaceID else { return }
+        inv.context.showWorkspaceThemePicker(id)
+      },
+
       CommandDefinition(.archiveWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
         let archived = workspace?.archivedAt != nil

@@ -271,9 +271,23 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): color dots on Magic's HSLuv
-  /// rails, for the Custom theme.
-  var showsThemePicker = false
+  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
+  /// rails, for the Custom theme, or for one workspace's own colours (`themePickerWorkspaceID`). Put away, it edits
+  /// nothing: the target and a draft not saved go with it.
+  var showsThemePicker = false {
+    didSet {
+      guard oldValue != showsThemePicker, !showsThemePicker else { return }
+      themePickerWorkspaceID = nil
+      workspaceThemeDraft = nil
+      updatePalette()
+    }
+  }
+  /// The workspace whose own colours (`Workspace.theme`) the picker edits (`showWorkspaceThemePicker`); nil: the app's.
+  var themePickerWorkspaceID: UUID?
+  /// What a workspace's picker shows for a workspace with no colours yet, before its first edit: the app's Personal
+  /// colours (`WorkspaceTheme.seed`). The window previews them; nothing is saved, so Esc or a click away leaves the
+  /// workspace on the app's theme.
+  var workspaceThemeDraft: CustomTheme?
   @ObservationIgnored var windowWidth: CGFloat = 1200
 
   /// The private side's values for this window that views follow (`hubSetupPane` in `Private/`), by name.
@@ -1332,19 +1346,35 @@ final class AppState {
   }
 
   func updatePalette() {
+    // Web pages take the app's theme alone: a workspace's colours are only Dew's (`WorkspaceTheme`).
     enginePreferences.applyColorScheme()
     // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
     // every page switch and color change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
     let always = Self.paletteWritesAlways
     // (Find the Raccoon on screen: the Dark theme for as long as it is, `raccoonNight`.)
-    let scheme = raccoonNight ? ColorSchemeSetting.dark : preferences.colorScheme
-    if always || palette.setting != scheme { palette.setting = scheme }
-    if always || palette.customTheme != preferences.customTheme { palette.customTheme = preferences.customTheme }
+    let theme = effectiveTheme
+    if always || palette.setting != theme.setting { palette.setting = theme.setting }
+    if always || palette.customTheme != theme.customTheme { palette.customTheme = theme.customTheme }
     if always || palette.includeFaviconColor != paletteIncludesFaviconColor { palette.includeFaviconColor = paletteIncludesFaviconColor }
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
     if palette.incognito != showsIncognito { palette.incognito = showsIncognito }
     palette.apply(page: displayedPageColors)
+  }
+
+  /// The theme this window shows (`WorkspaceTheme.effective`): Find the Raccoon's night, the app's while its picker is
+  /// open here, the current workspace's own colours, else the app's.
+  var effectiveTheme: WorkspaceTheme.Effective {
+    WorkspaceTheme.effective(app: preferences.colorScheme, appTheme: preferences.customTheme, workspace: shownWorkspaceTheme,
+                             raccoonNight: raccoonNight, previewsApp: showsThemePicker && themePickerWorkspaceID == nil)
+  }
+
+  /// The current workspace's own colours as the window shows them: what its picker shows (a draft not saved yet), else
+  /// what it has. Nil in Dew's own workspaces and incognito ones (`WorkspaceTheme.allows`).
+  var shownWorkspaceTheme: CustomTheme? {
+    guard let ws = currentWorkspace, WorkspaceTheme.allows(ws) else { return nil }
+    if showsThemePicker, themePickerWorkspaceID == ws.id, let draft = workspaceThemeDraft { return draft }
+    return ws.theme
   }
 
   /// The window is in an incognito workspace: its chrome takes the Ink glass look (`Palette.incognito`) until another
@@ -1360,7 +1390,7 @@ final class AppState {
   /// In Magic + focus mode with the sidebar and top bar hidden, a monochrome
   /// accent (typically the favicon's) still tints the chrome — the focus-mode frame glass.
   var paletteIncludesFaviconColor: Bool {
-    preferences.colorScheme == .magic && focus.focusMode && !layout.showLeftPanel && !layout.currentShowTopBar
+    effectiveTheme.setting == .magic && focus.focusMode && !layout.showLeftPanel && !layout.currentShowTopBar
       && !focus.focusModeLeftPanelAnimating
   }
 

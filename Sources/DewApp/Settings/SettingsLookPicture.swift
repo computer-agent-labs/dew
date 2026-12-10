@@ -65,7 +65,7 @@ final class SettingsLookPicture: NSView {
     self.look = look
     self.width = width
     self.sidebar = sidebar
-    customTheme = app.palette.customTheme
+    customTheme = app.preferences.customTheme
     workspaceRow = app.preferences.pinnedSectionEnabled
     super.init(frame: .zero)
     wantsLayer = true
@@ -93,10 +93,10 @@ final class SettingsLookPicture: NSView {
     }
     // Custom's theme (its colors, gradient, grain, appearance), value-compared: a new one is a new key.
     if look == .custom, observation == nil {
-      observation = StateObservation(value: { [weak app] in app?.palette.customTheme ?? .default },
+      observation = StateObservation(value: { [weak app] in app?.preferences.customTheme ?? .default },
                                     changed: { [weak self, weak app] _ in
                                       guard let self, let app else { return }
-                                      self.customTheme = app.palette.customTheme
+                                      self.customTheme = app.preferences.customTheme
                                       self.refresh()
                                     })
     }
@@ -109,7 +109,7 @@ final class SettingsLookPicture: NSView {
                                          self.refresh()
                                        })
     }
-    customTheme = app.palette.customTheme
+    customTheme = app.preferences.customTheme
     workspaceRow = app.preferences.pinnedSectionEnabled
     refresh()
   }
@@ -372,7 +372,7 @@ final class SettingsLookPicture: NSView {
   static func drawStills(_ key: Key, app: AppState, on host: NSView, live: SetupLookThumbnail?) {
     guard cache[key] == nil else { return }
     // The Custom theme changed between the key and this draw: the card's next pass makes the new key and draws that.
-    if let custom = key.custom, custom != app.palette.customTheme { return }
+    if let custom = key.custom, custom != app.preferences.customTheme { return }
     let t0 = CACurrentMediaTime()
     let size = pictureSize(width: key.width)
     var images: [CGImage] = []

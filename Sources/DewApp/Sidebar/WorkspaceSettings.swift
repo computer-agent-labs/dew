@@ -5,7 +5,9 @@ import DewCore
 /// workspace's title (its arrow at the pill), 310 pt, 15 pt in, on the theme's background at the frame's glass fill: the
 /// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
 /// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
-/// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…) and Incognito. Return saves (or
+/// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito and the workspace's
+/// own colours (Theme: "Default" or the colours' names, over a strip: Default, the colour presets, 🎨 for the picker).
+/// Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
 /// The icon button opens the emoji and icon picker over the settings (`IconPicker`), the popover growing for it at
@@ -28,6 +30,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognitoLabel = Label(labelWithString: "Incognito")
   private let incognitoHelp = HelpIcon()
   private let incognito = NSSwitch()
+  private let themeLabel = Label(labelWithString: "Theme")
+  private let themeHelp = HelpIcon()
+  /// The workspace's colours in words (`Workspace.theme`): "Default", or their names ("Blue and pink").
+  private let themeValue = Label(labelWithString: "Default")
+  private let themeStrip: ThemeStrip
   /// The switch at 80 % (`scaleEffect(0.8, anchor: .trailing)`): laid out at its full size, drawn smaller toward its
   /// trailing edge (an NSSwitch draws its own size whatever its frame).
   private let incognitoBox = NSView()
@@ -58,6 +65,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var editing: WorkspaceLiveState.EditingAttribute?
     var profile: BrowserProfile?
     var hasPages = false
+    /// Its own colours (`Workspace.theme`); nil: the app's theme.
+    var theme: CustomTheme?
     var accent = NSColor.clear
     var background = NSColor.clear
     /// The name being typed (`WorkspaceLiveState.typedTitle`): the field follows it, so a write from elsewhere shows in
@@ -76,6 +85,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       editing = workspace.liveState.editingAttribute
       profile = app.library.profile(of: workspace)
       hasPages = !workspace.tabs.isEmpty
+      theme = workspace.theme
       accent = app.palette.accent
       background = app.palette.background
       typedTitle = workspace.liveState.typedTitle
@@ -102,6 +112,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     // title3 (15 pt), at the person's Text size.
     field = SidebarNSTextField(fieldSize: 15, weight: .medium, autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
+    themeStrip = ThemeStrip(app: app, workspace: workspace)
     super.init(frame: .zero)
     wantsLayer = true
     iconButton.radius = 10
@@ -142,10 +153,22 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     addSubview(action)
     DewType.track(preferences, 11, weight: .medium)  // subheadline
     preferences.textColor = .secondaryLabelColor
-    for label in [profileLabel, incognitoLabel] { DewType.track(label, 13, weight: .medium) }
+    for label in [profileLabel, incognitoLabel, themeLabel] { DewType.track(label, 13, weight: .medium) }
     incognitoBox.wantsLayer = true
     incognitoBox.addSubview(incognito)
-    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView] { addSubview(view) }
+    DewType.track(themeValue, 13)
+    themeValue.textColor = .secondaryLabelColor
+    themeValue.lineBreakMode = .byTruncatingTail
+    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox,
+                 themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
+    // 🎨: the settings close as any close does (a typed name kept, `popoverClosed`), then the picker opens for it.
+    themeStrip.openPicker = { [weak self] in
+      guard let self, WorkspaceTheme.allows(self.workspace) else { return }
+      let id = self.workspace.id
+      self.workspace.liveState.editingAttribute = nil
+      self.app.showWorkspaceThemePicker(id)
+    }
+    ViewAnchors.tag(themeLabel, "workspaceSettings.theme")
     profileButton.action = { [weak self] in self?.openProfiles() }
     profileButton.opensMenu { [weak self] in self?.profileItems ?? [] }
     ViewAnchors.tag(profileButton, "profilePicker.\(workspace.id.uuidString)")
@@ -159,6 +182,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
       }, kind: .info),
       ToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }, kind: .info),
+      ToolTip(on: themeHelp, app: app, text: { [weak workspace] in
+        workspace?.isPrivate == true ? WorkspaceProfileTexts.themeWhileIncognitoHint : WorkspaceProfileTexts.themeHint
+      }, kind: .info),
     ]
     // A new Text size: the kerned name again at its new font, the popover at its new height.
     DewType.observe(self) { [weak self] in
@@ -245,7 +271,16 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private var preferencesHeight: CGFloat { ceil(preferences.intrinsicContentSize.height) }
   private var profileRowHeight: CGFloat { max(ceil(profileLabel.intrinsicContentSize.height), 16, ceil(profileButton.fittingSize.height)) }
   private var incognitoRowHeight: CGFloat { max(ceil(incognitoLabel.intrinsicContentSize.height), 16, ceil(incognito.intrinsicContentSize.height)) }
-  private var settingsHeight: CGFloat { preferencesHeight + 12 + profileRowHeight + 12 + incognitoRowHeight + extensionsHeight }
+  /// The Theme row: not in the tour's Playground, which stays on the app's theme (`WorkspaceTheme.allows`).
+  private var showsThemeRow: Bool { !shown.playground }
+  /// 12 above, the label's line, 8, the strip.
+  private var themeRowHeight: CGFloat {
+    showsThemeRow ? 12 + themeLineHeight + 8 + ThemeStrip.height : 0
+  }
+  private var themeLineHeight: CGFloat { max(ceil(themeLabel.intrinsicContentSize.height), 16, ceil(themeValue.intrinsicContentSize.height)) }
+  private var settingsHeight: CGFloat {
+    preferencesHeight + 12 + profileRowHeight + 12 + incognitoRowHeight + themeRowHeight + extensionsHeight
+  }
 
   override var fittingSize: NSSize {
     let iconPicker = editing == .icon
@@ -315,6 +350,10 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     profileButton.isEnabledButton = !shown.isPrivate && !shown.playground
     incognito.isEnabled = !shown.playground
+    // Incognito keeps Ink glass: the row stays, dimmed and taking no click, as Profile's does.
+    themeValue.stringValue = shown.theme?.colourNames ?? "Default"
+    themeStrip.show(shown.theme, enabled: !shown.isPrivate)
+    for view in [themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { view.isHidden = !showsThemeRow }
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
@@ -499,11 +538,12 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     // the swap's ease while the picker fades over them (the height snaps: `fittingSize` changes at once).
     let fadeMotion = laidOutPicker != nil && laidOutPicker != showsPicker ? swapMotion : nil
     laidOutPicker = showsPicker
-    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
+    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox, themeHelp, themeValue] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
       Self.fade(view, to: showsPicker ? 0 : 1, motion: fadeMotion)
     }
-    // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
+    // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`). Theme's too.
     Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
+    Self.fade(themeStrip, to: showsPicker ? 0 : (shown.isPrivate ? 0.5 : 1), motion: fadeMotion)
     // The editor is as wide as its scroll view (280 pt and a legacy scroll bar), centered over the 280 pt section.
     let scroller = IconPicker.legacyScrollerWidth
     picker?.frame = CGRect(x: 15 - 12 - scroller / 2, y: y - 12, width: Self.width - 30 + 24 + scroller, height: max(settingsHeight, 220) + 12)
@@ -528,6 +568,15 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
     incognito.frame = CGRect(origin: .zero, size: ss)
+    if showsThemeRow {
+      themeLabel.textColor = .labelColor
+      let vs = themeValue.intrinsicContentSize
+      row(themeLabel, themeHelp, dimmed: shown.isPrivate, themeValue, CGSize(width: min(ceil(vs.width), 150), height: ceil(vs.height)),
+          height: themeLineHeight)
+      // `row` went on 12 below the line: the strip sits 8 below it.
+      themeStrip.frame = CGRect(x: 15 - 4, y: y - 12 + 8, width: Self.width - 30 + 8, height: ThemeStrip.height)
+      y += 8 + ThemeStrip.height
+    }
     // 80 % about the trailing edge's middle. The sublayer transform turns about the layer's anchor point `a`: a point p
     // draws at a + 0.8 (p − a) + t, and it should draw at (0.2 w, 0.1 h) + 0.8 p, so t = (0.2 w, 0.1 h) − 0.2 a.
     if let box = incognitoBox.layer {
@@ -539,6 +588,125 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     if let extensionsSection {
       let h = extensionsSection.height(width: Self.width - 30)
       extensionsSection.frame = CGRect(x: 15, y: y, width: Self.width - 30, height: h)
+    }
+  }
+
+  /// The Theme row's strip, 26 pt tall: "Default" (a pill, ringed while it's in use), the seven colour presets
+  /// (`CustomTheme.colourPresets`) as swatches the picker draws (`CustomTheme.swatch`, 18 pt in a 24 pt button, ringed
+  /// when they're the workspace's colours), and 🎨 for the full picker (on its chip for colours no swatch has), 4 pt
+  /// apart. A click saves at once (`AppState.setWorkspaceTheme`): the window behind the popover is the preview. A swatch
+  /// keeps the workspace's strength and grain, or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
+  final class ThemeStrip: NSView {
+    static let height: CGFloat = 26
+    private let app: AppState
+    private let workspace: Workspace
+    /// 🎨: the full picker for this workspace.
+    var openPicker: (() -> Void)?
+    private let defaultButton = StandardButton()
+    private let defaultLabel = Label(labelWithString: "Default")
+    private var swatches: [StandardButton] = []
+    private var dots: [CALayer] = []
+    private let more = ThemePickerContent.IconButton(symbol: "paintpalette", pointSize: 13, weight: .medium)
+    private var theme: CustomTheme?
+    private var enabled = true
+
+    init(app: AppState, workspace: Workspace) {
+      self.app = app
+      self.workspace = workspace
+      super.init(frame: .zero)
+      wantsLayer = true
+      DewType.track(defaultLabel, 12, weight: .medium)
+      defaultButton.content.addSubview(defaultLabel)
+      defaultButton.radius = 12
+      defaultButton.hoveredColor = NSColor.labelColor.opacity(0.08)
+      defaultButton.setAccessibilityRole(.button)
+      defaultButton.setAccessibilityIdentifier("workspaceSettings.theme.default")
+      defaultButton.action = { [weak self] in
+        guard let self else { return }
+        self.app.setWorkspaceTheme(nil, for: self.workspace.id)
+      }
+      addSubview(defaultButton)
+      for preset in CustomTheme.colourPresets {
+        let button = StandardButton()
+        button.radius = 12
+        button.hoveredColor = NSColor.labelColor.opacity(0.08)
+        let dot = StillLayer()
+        dot.cornerRadius = 9
+        button.content.layer?.addSublayer(dot)
+        button.setAccessibilityRole(.button)
+        button.setAccessibilityLabel(preset.name)
+        button.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
+        button.action = { [weak self] in
+          guard let self else { return }
+          let base = self.workspace.theme ?? WorkspaceTheme.seed(from: self.app.preferences.customTheme)
+          self.app.setWorkspaceTheme(base.taking(preset), for: self.workspace.id)
+        }
+        addSubview(button)
+        swatches.append(button)
+        dots.append(dot)
+      }
+      more.chipRadius = 12
+      more.setAccessibilityLabel("More colours")
+      more.setAccessibilityIdentifier("workspaceSettings.theme.picker")
+      more.action = { [weak self] in self?.openPicker?() }
+      addSubview(more)
+      ViewAnchors.tag(more, "workspaceSettings.theme.picker")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// The workspace's colours (nil: Default) and whether they can change here (not while it's incognito).
+    func show(_ theme: CustomTheme?, enabled: Bool) {
+      self.theme = theme
+      self.enabled = enabled
+      defaultButton.isEnabled = enabled
+      for button in swatches { button.isEnabled = enabled }
+      more.isEnabled = enabled
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let ring = NSColor.labelColor.opacity(0.85).cgColor(in: appearance)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      let ls = defaultLabel.intrinsicContentSize
+      let pill = ceil(ls.width) + 16
+      defaultButton.frame = CGRect(x: 0, y: 1, width: pill, height: 24)
+      defaultLabel.frame = CGRect(x: 8, y: (24 - ls.height) / 2, width: ceil(ls.width), height: ls.height)
+      defaultLabel.textColor = NSColor.labelColor.opacity(theme == nil ? 0.9 : 0.6)
+      defaultButton.layer?.borderWidth = 1.5
+      defaultButton.layer?.borderColor = theme == nil ? ring : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
+      defaultButton.setAccessibilityLabel("Default")
+      defaultButton.setAccessibilityValue(theme == nil ? "selected" : nil)
+      var x = pill + 6
+      var matched = false
+      for (k, preset) in CustomTheme.colourPresets.enumerated() {
+        let button = swatches[k]
+        button.frame = CGRect(x: x, y: 1, width: 24, height: 24)
+        dots[k].frame = CGRect(x: 3, y: 3, width: 18, height: 18)
+        dots[k].backgroundColor = NSColor.theme(CustomTheme.swatch(preset.theme.main)).cgColor(in: appearance)
+        let on = theme?.uses(preset) == true
+        matched = matched || on
+        button.layer?.borderWidth = on ? 2 : 0
+        button.layer?.borderColor = ring
+        button.setAccessibilityValue(on ? "selected" : nil)
+        x += 24 + 4
+      }
+      more.frame = CGRect(x: x + 2, y: 1, width: 24, height: 24)
+      more.color = NSColor.labelColor.opacity(enabled ? 0.75 : 0.4)
+      more.chip = theme != nil && !matched ? NSColor.labelColor.opacity(0.1) : nil
+      more.needsLayout = true
+      CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
     }
   }
 

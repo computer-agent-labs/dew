@@ -65,6 +65,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       library?.adoptProfiles()
     }
   }
+  /// Its own Personal colours (`CustomTheme`), shown in a window showing it in place of the app's theme, whatever that
+  /// is (`WorkspaceTheme.effective`); nil: the app's theme. Kept while the workspace is incognito, where Ink glass wins,
+  /// for when it isn't any more. Junk drawer, Agent hub and the tour's Playground never have one (`WorkspaceTheme.allows`).
+  public var theme: CustomTheme? = nil { didSet { if oldValue != theme { touch() } } }
   /// An incognito workspace that closes once its last page goes (made by ⇧W and the like; a user edit keeps it). Stored and
   /// synced as `autoClosing`, the name it had when quick workspaces closed too; only an incognito one has it (Quick
   /// is one inbox that stays).
@@ -580,12 +584,14 @@ public final class WorkspaceLiveState {
     public let iconURL: URL?
     public let isPrivate: Bool
     public let profileID: UUID?
+    public let theme: CustomTheme?
 
     @MainActor public init(_ workspace: Workspace) {
       icon = workspace.icon
       iconURL = workspace.iconURL
       isPrivate = workspace.isPrivate
       profileID = workspace.profileID
+      theme = workspace.theme
     }
   }
   public var hoveringTab: BrowserTab?

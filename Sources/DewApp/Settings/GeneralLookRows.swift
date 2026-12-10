@@ -57,14 +57,17 @@ final class ThemePickerRow: NSView, ListRow {
   /// The selection and the palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
   private var observation: StateObservation?
 
+  /// `ownWorkspaceTheme`: the current workspace has colours of its own (`Workspace.theme`), said under the title unless
+  /// it's incognito, whose message wins.
   init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?,
-       locked: Bool = false) {
+       locked: Bool = false, ownWorkspaceTheme: Bool = false) {
     self.app = app
     self.selection = selection
     self.thumbnail = thumbnail
     self.editCustom = editCustom
     self.locked = locked
-    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : nil)
+    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage
+                                                     : ownWorkspaceTheme ? ThemePickerView.ownWorkspaceThemeMessage : nil)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
@@ -152,7 +155,7 @@ final class ThemePickerRow: NSView, ListRow {
   }
 
   private func read() -> Shown {
-    Shown(look: selection.get(), colors: SettingsChoiceColors(app: app), custom: thumbnail == nil ? app.palette.customTheme : .default)
+    Shown(look: selection.get(), colors: SettingsChoiceColors(app: app), custom: thumbnail == nil ? app.preferences.customTheme : .default)
   }
 
   private func apply() {
@@ -615,7 +618,7 @@ final class SidebarChoiceRow: NSView, ListRow {
   private func read() -> Shown {
     Shown(colors: SettingsChoiceColors(app: app),
           look: context.themeLockedByIncognito ? .dark : context.colorScheme,
-          custom: app.palette.customTheme,
+          custom: app.preferences.customTheme,
           spacing: context.sidebarSpacing, address: context.boolPreference(.addressBarInSidebar), right: context.sidebarPlacement == .right)
   }
 

@@ -88,7 +88,8 @@ public enum LiveSyncRecords {
     bookmark: ["title", "url", "icon", "keepsTitle", "source", "sourceId"],
     // `pinnedExtensions` (here and in `settings`): pins as earlier builds sent them, still sealed while they do;
     // no build reads them (an extension's pins go in its `webext` record).
-    workspace: ["title", "icon", "iconUrl", "pinnedExtensions"],
+    // `theme`: the workspace's own colours (`Workspace.theme`), as the person's theme is in `settings` (`customTheme`).
+    workspace: ["title", "icon", "iconUrl", "pinnedExtensions", "theme"],
     folder: ["name", "icon"],
     divider: ["name", "icon"],
     // A page's and a favorite's pinned address, under its name before format 1 too (`lockedUrl`, a favorite under
@@ -121,6 +122,10 @@ public enum LiveSyncRecords {
     // A drawn symbol's name and its SVG source: the person's own drawing.
     symbol: ["name", "svg"],
   ]
+  /// Per collection, the fields whose null means what a record without them means (a workspace's `theme`: the app's
+  /// theme). A Mac doesn't send null over a row that never had one (`LiveSyncEngine`): an earlier build's rows have no
+  /// `theme`, and a Mac just updated would otherwise clear colours another Mac set before this one pulled them.
+  public nonisolated static let absentIsNull: [String: Set<String>] = [workspace: ["theme"]]
   /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
   /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
   public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext, siteSearch, siteSearchOff]
@@ -398,6 +403,8 @@ public enum LiveSyncRecords {
       "icon": LiveValue(ws.icon),
       "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
       "profile": LiveValue(ws.profileID),
+      // Its own colours as JSON (`CustomTheme.json`, sorted keys); null: the app's theme. Dew's own never have any.
+      "theme": LiveValue(ws.isBuiltIn ? nil : ws.theme?.json),
       // Kept under its old name for Macs on earlier builds: false for every synced workspace now (only incognito ones close
       // when emptied, and they never sync), so theirs stop closing too.
       "autoClosing": .bool(false),
@@ -623,6 +630,40 @@ public enum LiveSyncRecords {
   /// "Your buttons" as the record has them: `ButtonLayout.storage`, tokens and all.
   static func buttonsValue(_ layout: ButtonLayout) -> LiveValue {
     .object(layout.storage.mapValues { .array($0.map(LiveValue.string)) })
+  }
+
+  /// The first time live sync runs in a build that knows a workspace's own colours: a build before it took each
+  /// `workspace` row in and kept it as its copy of the server's, `theme` and all, without applying `theme`. Compared now,
+  /// this Mac's "no colours" would look like its own change, newer than the other Mac's, and clear them. So each
+  /// workspace takes the copy's colours first, unless it has some of its own or a change of them waiting to go up. Once
+  /// (the caller marks it done, `Preferences.liveSyncKnowsWorkspaceThemes`, once what it took is saved): after that,
+  /// colours put back on the app's theme here while live sync was off are this Mac's change.
+  ///
+  /// The older build didn't know `theme` was sealed, so in a sealed account its copy kept it sealed: `open` opens it (nil
+  /// without the key). `opened`: the copies' opened values by record key, for the caller to keep in their place, as a
+  /// copy is kept opened (else the sealed value would look like another value, and go up again). `waiting`: the records
+  /// whose colours can't be opened yet (the key didn't load), with what the model shows of them, for the caller to
+  /// treat as rows not applied yet: they wait while their colours are sealed (`LiveSyncEngine.unappliedPlan`), so nothing
+  /// of them goes up, and once the key comes they're opened (`openLearned`) and applied whole, colours and all.
+  static func takeWorkspaceThemesAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences, library: BrowserLibrary,
+                                                  open: (_ sealed: String, _ id: String) -> String?)
+    -> (opened: [String: LiveValue], waiting: [String: LiveFields]) {
+    guard !p.liveSyncKnowsWorkspaceThemes else { return ([:], [:]) }
+    var opened: [String: LiveValue] = [:], waiting: [String: LiveFields] = [:]
+    for ws in library.workspaces + library.archivedWorkspaces where ws.theme == nil && WorkspaceTheme.allows(ws) {
+      let k = LiveRecordKey(workspace, ws.id.uuidString).string
+      guard !state.unapplied.contains(k), state.pending[k]?.fields["theme"] == nil, let base = state.base[k], !base.isDeleted,
+            !isIncognitoStub(base.fields), let kept = base.fields["theme"], let text = kept.string else { continue }
+      let sealed = SyncKey.isSealed(kept)
+      guard let json = sealed ? open(text, ws.id.uuidString) : text else {
+        waiting[k] = workspaceRecord(ws, in: library)
+        continue
+      }
+      guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8)) else { continue }
+      ws.theme = theme
+      if sealed { opened[k] = .string(json) }
+    }
+    return (opened, waiting)
   }
 
   /// A record's buttons; nil for none or not a layout (left as they are).

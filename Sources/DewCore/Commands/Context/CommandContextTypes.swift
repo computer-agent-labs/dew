@@ -175,6 +175,8 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var hasOwnProfile: Bool
   /// Its profile (`BrowserProfile`); nil: Personal.
   public var profileID: UUID?
+  /// It has colours of its own (`Workspace.theme`).
+  public var hasOwnTheme: Bool = false
   /// Incognito, closing once its last page goes (`Workspace.closesWhenEmpty`).
   public var closesWhenEmpty: Bool
   public var archivedAt: Date?

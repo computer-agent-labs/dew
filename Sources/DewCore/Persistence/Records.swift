@@ -23,6 +23,8 @@ public struct WorkspaceRecord: Codable, Sendable, Equatable, FetchableRecord, Pe
   public var createdAt: Date
   /// `Workspace.profileID` (nil: Personal).
   public var profileId: String? = nil
+  /// `Workspace.theme` as JSON (`CustomTheme.json`; nil: the app's theme).
+  public var theme: String? = nil
 }
 
 /// A workspace's folder (`PageFolder`). A folder shows where its pages are; `sortKey` keeps the workspace's list of them

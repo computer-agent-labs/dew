@@ -1108,7 +1108,8 @@ enum GeneralPreferences {
     // five setup pictures.
     let theme = ThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
                                    thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
-                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
+                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito,
+                                   ownWorkspaceTheme: ctx.currentWorkspace?.hasOwnTheme == true)
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     // Every window's, this Mac's only (`SidebarPlacement`, `SidebarSpacing`): Theme's cards.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)

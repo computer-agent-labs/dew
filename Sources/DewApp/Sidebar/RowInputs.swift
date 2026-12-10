@@ -212,7 +212,7 @@ final class RowInputs {
                                                    extensionSidePanelActive: Bool) {
     let appPalette = app.palette
     var common = Common()
-    common.magicScheme = app.preferences.colorScheme == .magic
+    common.magicScheme = app.effectiveTheme.setting == .magic
     common.onlyColorLoadedTabIcons = app.preferences.onlyColorLoadedTabIcons
     common.pinnedSectionEnabled = app.preferences.pinnedSectionEnabled
     common.renamingTabID = app.sidebar.renamingTabID

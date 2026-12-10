@@ -13,6 +13,12 @@ public enum WorkspaceProfileTexts {
   /// Workspace settings › "Incognito": every page has its own cookies, deleted when the page closes.
   public static let incognitoHint =
     "History won't be saved, and cookies will be deleted when you close the page: every page has its own. Your extensions run here too."
+  /// Workspace settings › "Theme": the workspace's own colours (`Workspace.theme`).
+  public static let themeHint =
+    "Give this workspace colours of its own, whatever the app's theme is. Pages keep the app's light or dark."
+  /// Workspace settings › "Theme" while Incognito is on.
+  public static let themeWhileIncognitoHint =
+    "Incognito keeps its own dark look. The workspace's colours come back when Incognito is off."
   /// Extensions manager, under a workspace on a profile other than Personal.
   public static let extensionsInSeparateProfile = "This workspace's profile keeps its own sign-ins: its extensions keep their own sign-in and settings."
 }

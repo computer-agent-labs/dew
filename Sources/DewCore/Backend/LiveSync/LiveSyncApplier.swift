@@ -239,6 +239,15 @@ public struct LiveSyncApplier {
           // A local icon file means nothing on the other Mac, so it never sends one: an icon of this Mac's own stays.
           if let url = v.url { workspace.iconURL = url } else if LiveSyncRecords.isRemoteImageURL(workspace.iconURL) { workspace.iconURL = nil }
         }
+        // Its own colours: JSON replaces them, null puts it back on the app's theme, and anything else (an unknown
+        // shape from a later build) leaves them as they are. Absent (an earlier build's record) changes nothing.
+        if let v = f["theme"] {
+          if v == .null {
+            workspace.theme = nil
+          } else if let json = v.string, let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8)) {
+            workspace.theme = theme
+          }
+        }
         if let v = f["profile"] {
           let profile = v.uuid
           setProfile(profile.flatMap { library.deletedProfileIDs.contains($0) ? nil : $0 }, for: workspace)

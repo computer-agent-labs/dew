@@ -299,6 +299,9 @@ public protocol CommandContext: AnyObject {
   var customTheme: CustomTheme { get set }
   /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
   func showThemePicker()
+  /// Shows the theme picker for a workspace's own colours (`Workspace.theme`), leaving the app's theme as it is
+  /// (default: nothing).
+  func showWorkspaceThemePicker(_ workspaceID: UUID)
   /// An incognito workspace is current: its window keeps its own dark look, so the theme isn't changed from it (the
   /// picker shows `ThemePickerView.incognitoMessage`; `colorScheme` and `customTheme` take no writes). Default: false.
   var themeLockedByIncognito: Bool { get }
@@ -651,6 +654,8 @@ public extension CommandContext {
 
   /// Shows the theme picker (on Magic's HSLuv rails) over the window, switching to the Custom theme.
   func showThemePicker() {}
+
+  func showWorkspaceThemePicker(_ workspaceID: UUID) {}
 
   var themeLockedByIncognito: Bool { false }
   var showsClassicSidebar: Bool { true }

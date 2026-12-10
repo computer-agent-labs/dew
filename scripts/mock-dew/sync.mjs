@@ -61,7 +61,9 @@ function versionInfo(state) {
     else if (r.c === 'page') pages += 1;
   }
   const rows = [...state.values()].sort((a, b) => (a.c === b.c ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.c < b.c ? -1 : 1));
-  const hash = crypto.createHash('sha256').update(JSON.stringify(rows.map((r) => [r.c, r.id, canonical(r.fields)]))).digest('hex').slice(0, 32);
+  // A workspace's `theme: null` hashes as a workspace without the field, as the server's.
+  const fieldsOf = (r) => r.c === 'workspace' && r.fields.theme === null ? Object.fromEntries(Object.entries(r.fields).filter(([f]) => f !== 'theme')) : r.fields;
+  const hash = crypto.createHash('sha256').update(JSON.stringify(rows.map((r) => [r.c, r.id, canonical(fieldsOf(r))]))).digest('hex').slice(0, 32);
   return {workspaces, pages, hash};
 }
 
@@ -79,7 +81,11 @@ function planRestore(version, now) {
     : r.c === 'divider' ? folderWorkspace.get(String(r.fields.folder)) : undefined;
   const inKept = (r) => !!r && typeof workspaceOf(r) === 'string' && kept.has(workspaceOf(r));
   const writes = [], deletes = [], addBack = [];
-  for (const [k, then] of version) if (!inKept(then) && !inKept(now.get(k))) writes.push(then);
+  // A workspace from before workspaces had colours of their own goes back on the app's theme, as the server's.
+  for (const [k, then] of version) {
+    if (inKept(then) || inKept(now.get(k))) continue;
+    writes.push(then.c === 'workspace' && !('theme' in then.fields) ? {...then, fields: {...then.fields, theme: null}} : then);
+  }
   for (const [k, today] of now) if (!version.has(k) && today.c !== 'profile' && !inKept(today)) deletes.push(today);
   for (const then of version.values()) {
     if (!['page', 'folder', 'divider'].includes(then.c)) continue;
@@ -106,7 +112,7 @@ const COOKIE_FIELDS = new Set(['cookies', 'empty']);
 const OPAQUE = /^s\/[A-Za-z0-9_-]{16,64}$/;
 const fieldsOf = (...f) => ({fields: new Set(f)});
 const SEALED = {
-  profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'pinnedExtensions'), folder: fieldsOf('name', 'icon'),
+  profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'pinnedExtensions', 'theme'), folder: fieldsOf('name', 'icon'),
   divider: fieldsOf('name', 'icon'), page: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl', 'lockedUrl'),
   favorite: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl'),
   applet: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
@@ -161,6 +167,10 @@ export function createSyncRoutes(ctx) {
     const row = l.rows.get(key);
     const cap = (t) => Math.min(t, Date.now() + 5 * 60 * 1000);
     const write = (fields, times, deletedAt) => {
+      // As the server: an incognito workspace's row keeps no colours of its own, on every write.
+      if (change.collection === 'workspace' && deletedAt === undefined && fields.incognito === true && fields.theme != null) {
+        fields = {...fields, theme: null}; times = {...times, theme: Math.max(times.theme ?? 0, ...Object.values(times))};
+      }
       l.seq += 1;
       const next = {collection: change.collection, id: change.id, seq: l.seq, device, fields, times};
       if (deletedAt !== undefined) next.deletedAt = deletedAt;
@@ -199,6 +209,8 @@ export function createSyncRoutes(ctx) {
         fields[f] = value; times[f] = t; changed = true;
       }
     }
+    // An incognito workspace's colours are cleared in `write`, this one's too when only they are left (an older stub's).
+    if (change.collection === 'workspace' && fields.incognito === true && fields.theme != null) changed = true;
     if (changed) write(fields, times);
   }
 

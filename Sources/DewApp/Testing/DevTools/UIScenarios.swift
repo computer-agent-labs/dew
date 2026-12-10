@@ -341,6 +341,9 @@ enum UIScenarios {
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced, prefsadvancedend, askdew, askdewtyped, askdewsent,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
+      wsthemeplain, wsthemeplaindark, wsthemewindow, wsthemewindowdark, wsthemerow, wsthemerowdark, wsthemerowplain,
+      wsthemepicker, wsthemepickerdark, wsthemefirst, wsthemesearch, wsthemeprefs, wsthemelight, wsthemepersonal, wsthemepersonalall,
+      wsthemenew, wsthemenewpicked,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -1208,6 +1211,48 @@ enum UIScenarios {
           env.settings.settings.preferredSearchEngine = .custom("https://www.startpage.com/do/search?q=%s")
           app.preferences.preferredLanguage = "Klingon"
           env.modals.present(.accountPreferences(self == .prefscustomengine ? .general : .dewAgent))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+      case .wsthemeplain, .wsthemeplaindark, .wsthemewindow, .wsthemewindowdark, .wsthemerow, .wsthemerowdark, .wsthemerowplain,
+           .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemesearch, .wsthemeprefs, .wsthemelight, .wsthemepersonal,
+           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked:
+        // A workspace's own colours (`Workspace.theme`), the app on Magic (Light for `wsthemelight`, Personal's Mandarin
+        // for `wsthemepersonal…`): the window with none (`plain`) and with Dusk's two colours, its settings' Theme row
+        // (with colours, or none), its picker (with colours, or opened on none: the app's Personal colours previewed;
+        // on Personal with the scope row, on the workspace or on All workspaces), Lazy Search's command, Settings ›
+        // Look's line, and a new workspace's popover (as made, and with Lilac picked). On a light Mac, or a dark one.
+        if [.wsthemeplaindark, .wsthemewindowdark, .wsthemerowdark, .wsthemepickerdark].contains(self) {
+          NSApp.appearance = NSAppearance(named: .darkAqua)
+          try? await Task.sleep(for: .milliseconds(300))
+        }
+        let personal = [.wsthemepersonal, .wsthemepersonalall].contains(self)
+        app.preferences.colorScheme = self == .wsthemelight ? .light : personal ? .custom : .magic
+        app.preferences.customTheme = CustomTheme.default
+        if let ws, ![.wsthemeplain, .wsthemeplaindark, .wsthemerowplain, .wsthemefirst, .wsthemenew, .wsthemenewpicked].contains(self) {
+          app.setWorkspaceTheme(CustomTheme.default.taking(CustomTheme.gradientPresets[4]), for: ws.id)
+        }
+        app.updatePalette()
+        try? await Task.sleep(for: .milliseconds(400))
+        switch self {
+        case .wsthemerow, .wsthemerowdark, .wsthemerowplain: ws?.liveState.editingAttribute = .settings
+        case .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemepersonal: if let ws { app.showWorkspaceThemePicker(ws.id) }
+        case .wsthemepersonalall: app.showThemePicker()
+        case .wsthemenew, .wsthemenewpicked:
+          let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+          try? await Task.sleep(for: .milliseconds(500))
+          if self == .wsthemenewpicked {
+            app.setWorkspaceTheme(CustomTheme.default.taking(CustomTheme.colourPresets[6]), for: made.id)
+          }
+        case .wsthemesearch:
+          app.openCommandBar?(CommandBarRequest(mode: .search))
+          try? await Task.sleep(for: .milliseconds(400))
+          app.commandSystem?.currentLazySearchModel?.searchText = "workspace theme"
+          try? await Task.sleep(for: .milliseconds(800))
+        case .wsthemeprefs:
+          // Look's Theme row is on Settings › Appearance, near its top.
+          app.commandSystem?.env.modals.present(.accountPreferences(.appearance))
+          try? await Task.sleep(for: .milliseconds(800))
+        default: break
         }
         try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
@@ -2571,6 +2616,19 @@ enum UIScenarios {
       case .prefslook, .prefslookdark:
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .wsthemeplain, .wsthemeplaindark, .wsthemewindow, .wsthemewindowdark, .wsthemerow, .wsthemerowdark, .wsthemerowplain,
+           .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemesearch, .wsthemeprefs, .wsthemelight, .wsthemepersonal,
+           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked:
+        app.commandSystem?.env.modals.dismiss()
+        app.showsThemePicker = false
+        for ws in app.library.workspaces { ws.liveState.editingAttribute = nil }
+        if [.wsthemenew, .wsthemenewpicked].contains(self), let made = app.currentWorkspace, made.title?.isEmpty != false {
+          app.actions.deleteWorkspace(made, undoable: false, userInitiated: false)
+        }
+        if let id = app.currentWorkspace?.id { app.setWorkspaceTheme(nil, for: id) }
+        app.preferences.colorScheme = .magic
+        NSApp.appearance = nil
         app.updatePalette()
       case .prefscustomengine, .prefstranslatetyped:
         app.commandSystem?.env.modals.dismiss()
