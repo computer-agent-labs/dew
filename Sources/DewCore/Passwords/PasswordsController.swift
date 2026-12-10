@@ -453,7 +453,7 @@ public final class PasswordsController {
       recentUsernames[tabID] = (frameHost, username, now())
 
     case let .submit(_, rawUsername, password):
-      // Signed out, a save would only fail ("Sign in to save passwords"): no prompt.
+      // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
       guard store.canSave else { return true }
       var username = rawUsername
       if username.isEmpty, let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),

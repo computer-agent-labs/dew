@@ -625,8 +625,8 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expectEqual(try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder]), openFolder, "this Mac's own data")
         ctx.expect(E2EDew.app?.services.signInSkipped == true, "as after Skip for now")
 
-        // Back on the account, its session ends again: Remove from this Mac takes This Mac's data away, with no Keychain
-        // step (nothing saved without an account is this folder's).
+        // Back on the account, its session ends again: Remove from this Mac takes This Mac's data away, and the passwords
+        // saved on it.
         try await Self.waitForSwitch(ctx, "the account's own data again") { try await Self.signIn(ctx, secondEmail) }
         try E2EDew.backend(ctx).account.logOut(reason: "e2e")
         ended = try await cardOverOpenData()
@@ -636,9 +636,9 @@ final class AccountDataSuites: E2ESuiteProvider {
         try await ctx.waitUntil("This Mac's row went", timeout: 10) { E2EViewFrames.frame("signin.thisMac", in: ended) == nil }
         let thisMacFolders = try Self.accountData(ctx).1.folders
         ctx.expect(!FileManager.default.fileExists(atPath: thisMacFolders.folderURL(openFolder).path), "This Mac's folder is deleted")
+        try await ctx.waitUntil("its passwords were deleted", timeout: 10) { thisMacFolders.loadRegistry()?.secretsToDelete == nil }
         let afterThisMac = try ctx.unwrap(thisMacFolders.loadRegistry(), "registry")
-        ctx.expect(afterThisMac.folder(named: openFolder) == nil && afterThisMac.secretsToDelete == nil,
-                   "the registry no longer has it, and has no Keychain items to delete for it")
+        ctx.expect(afterThisMac.folder(named: openFolder) == nil, "the registry no longer has it")
         _ = try await ctx.visibleControl("signin.account.\(secondEmail)", in: ended, "the account is still listed")
         // Signed in again on its own data, for Delete account.
         try await Self.signIn(ctx, secondEmail)

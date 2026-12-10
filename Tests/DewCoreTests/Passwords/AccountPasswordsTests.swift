@@ -120,8 +120,9 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
 /// Saved passwords are each account's own: tagged with the account, synced with it, and the
 /// passwords saved before accounts go to the account that takes the Mac's data from before accounts.
 final class AccountPasswordsTests: XCTestCase {
-  private func store(_ keychain: FakeKeychain, account: String?, adopts: Bool = false, sync: Bool = false) -> KeychainPasswordStore {
-    KeychainPasswordStore(configuration: .init(synchronizable: { sync }, account: PasswordAccountScope(accountID: account, adoptsUnscopedItems: adopts)),
+  private func store(_ keychain: FakeKeychain, account: String?, adopts: Bool = false, sync: Bool = false, folder: String? = nil) -> KeychainPasswordStore {
+    KeychainPasswordStore(configuration: .init(synchronizable: { sync }, account: PasswordAccountScope(accountID: account, adoptsUnscopedItems: adopts,
+                                                                                                         folderName: folder)),
                           keychain: keychain)
   }
 
@@ -206,6 +207,11 @@ final class AccountPasswordsTests: XCTestCase {
       XCTAssertEqual(try ann.password(host: "gitlab.com", username: "octo"), entitled ? "synced" : nil)
       XCTAssertEqual(try store(keychain, account: "bob").password(host: "github.com", username: "octo"), "bob's", "another account's stays")
       XCTAssertEqual(try store(keychain, account: nil).deleteItemsKeptOnlyHere(), 0, "no account: nothing")
+      // This Mac's own data removed: every login saved on it goes (none syncs), no one else's.
+      try store(keychain, account: nil, sync: true, folder: "mac").save(host: "github.com", username: "octo", password: "mac's", label: "")
+      XCTAssertEqual(try store(keychain, account: nil, sync: true, folder: "mac").deleteItemsKeptOnlyHere(), 1, "entitled: \(entitled)")
+      XCTAssertNil(try store(keychain, account: nil, folder: "mac").password(host: "github.com", username: "octo"))
+      XCTAssertEqual(try store(keychain, account: "bob").password(host: "github.com", username: "octo"), "bob's")
     }
   }
 
@@ -245,6 +251,20 @@ final class AccountPasswordsTests: XCTestCase {
     let ann = store(keychain, account: "ann", adopts: true)
     XCTAssertEqual(try ann.password(host: "github.com", username: "octo"), "new")
     XCTAssertEqual(keychain.items.count, 2, "the old one isn't deleted")
+
+    // The Mac's data from before accounts, used signed out: for a login both have, the one saved since is newer (and
+    // the old one, synced, could otherwise sit beside it).
+    let older = FakeKeychain()
+    older.seed(earlierItem("github.com", "octo", "old", sync: true))
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"))
+    try store(older, account: nil, folder: "mac").save(host: "github.com", username: "octo", password: "since", label: "")
+    try store(older, account: nil, folder: "mac").saveOneTimeCode(seed, host: "github.com", username: "octo")
+    let annTookIt = store(older, account: "ann", adopts: true, folder: "mac")
+    XCTAssertEqual(try annTookIt.password(host: "github.com", username: "octo"), "since")
+    XCTAssertEqual(try annTookIt.oneTimeCode(host: "github.com", username: "octo"), seed, "with its code")
+    XCTAssertEqual(try store(older, account: "ann", adopts: true, folder: "mac").password(host: "github.com", username: "octo"), "since",
+                   "and at the next launch's pass")
+    XCTAssertEqual(older.items.filter { $0.attributes[kSecAttrSecurityDomain as String] as? String == "dew-account:ann" }.count, 1)
   }
 
   // MARK: Dew's creator code ('DewB')
@@ -413,5 +433,55 @@ final class AccountPasswordsTests: XCTestCase {
     XCTAssertTrue(data.passwordScope.adoptsUnscopedItems, "the Mac's data from before accounts")
     XCTAssertEqual(data.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
     XCTAssertEqual(data.passwordScope.accountID, "ann")
+  }
+
+  /// Signed out on This Mac's own data, a password file imports: its logins and codes are that folder's own, on this
+  /// Mac only, never another account's or another folder's. The account that takes the folder takes them, as it takes
+  /// the folder's pages.
+  @MainActor
+  func testSignedOutPasswordsAreThisMacsOwnUntilAnAccountTakesItsData() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("pw-mac-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let folders = AccountDataFolders(root: root)
+    var registry = try folders.prepare()
+    let data = AccountData(folders: folders, folder: try folders.folderForLaunch(nil, registry: &registry))
+    let keychain = FakeKeychain()
+    try store(keychain, account: "bob", sync: true).save(host: "bob.com", username: "b", password: "bob's", label: "")
+    let mac = KeychainPasswordStore(configuration: .init(synchronizable: { true }, account: data.passwordScope), keychain: keychain)
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"))
+
+    XCTAssertTrue(mac.canSave)
+    XCTAssertEqual(mac.importLogins([PasswordCSV.Row(host: "github.com", username: "octo", password: "pw", oneTimeCode: seed)], keepingSaved: false),
+                   PasswordImportResult(saved: 1, codes: 1))
+    XCTAssertEqual(try mac.credentials().map(\.host), ["github.com"], "not bob's")
+    XCTAssertEqual(try mac.oneTimeCode(host: "github.com", username: "octo"), seed)
+    let saved = keychain.items.filter { ($0.attributes[kSecAttrSecurityDomain as String] ?? $0.attributes[kSecAttrService as String]) as? String
+      == "dew-mac:\(data.folderName)" }
+    XCTAssertEqual(saved.count, 2, "the login and its code, the folder's own")
+    XCTAssertTrue(saved.allSatisfy { $0.attributes[kSecAttrSynchronizable as String] as? Bool != true }, "on this Mac only")
+    XCTAssertNil(try store(keychain, account: "bob").password(host: "github.com", username: "octo"), "never another account's")
+    XCTAssertEqual(try store(keychain, account: nil, folder: "another").credentials(), [], "nor another folder's")
+
+    // A new account signs in on it: the folder, and so its logins and codes, are its own (synced or not, as they were).
+    XCTAssertEqual(data.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
+    XCTAssertEqual(try mac.credentials().map(\.host), ["github.com"])
+    XCTAssertEqual(try mac.password(host: "github.com", username: "octo"), "pw")
+    XCTAssertEqual(try mac.oneTimeCode(host: "github.com", username: "octo"), seed)
+    XCTAssertEqual(try store(keychain, account: "ann").password(host: "github.com", username: "octo"), "pw", "the account's on its next launch")
+    XCTAssertEqual(try store(keychain, account: "bob").credentials().map(\.host), ["bob.com"], "bob's left alone")
+    XCTAssertEqual(keychain.items.count, 3, "moved in place, nothing copied")
+
+    // An account on a folder of its own leaves This Mac's alone; one that already has a login keeps its copy.
+    let other = store(keychain, account: nil, folder: "other")
+    try other.save(host: "bob.com", username: "b", password: "this Mac's", label: "")
+    try other.save(host: "mail.com", username: "m", password: "this Mac's", label: "")
+    XCTAssertEqual(try store(keychain, account: "cyd", folder: "cyds").credentials(), [], "not its folder")
+    XCTAssertEqual(try other.credentials().count, 2)
+    let bobTookIt = store(keychain, account: "bob", folder: "other")
+    XCTAssertEqual(try bobTookIt.password(host: "mail.com", username: "m"), "this Mac's")
+    XCTAssertEqual(try bobTookIt.password(host: "bob.com", username: "b"), "bob's", "its own copy wins, synced or not")
+    XCTAssertEqual(keychain.items.filter { $0.attributes[kSecAttrSecurityDomain as String] as? String == "dew-account:bob"
+      && $0.attributes[kSecAttrServer as String] as? String == "bob.com" }.count, 1, "never side by side")
   }
 }

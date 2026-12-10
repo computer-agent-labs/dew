@@ -23,9 +23,15 @@ import Security
 /// don't sync. Items saved before logins had an account go to the account that takes
 /// the Mac's data from before accounts (`migrateItems`).
 ///
+/// While no account owns the open data (signed out on This Mac's own, or a session not placed yet), its logins are that
+/// folder's own: the domain `dew-mac:<folder>`, never synchronizable (they're only ever on this Mac). Filling one still
+/// asks for Touch ID or the Mac's password, as an account's does. The account that takes the folder takes them too, as
+/// it takes the folder's pages; one that opens a folder of its own leaves them with This Mac.
+///
 /// A login's one-time code (its authenticator seed, `OneTimeCodeSeed`) is a generic password beside it: Dew's creator
 /// code and the 'DwOT' type, in the same keychain and access group, synchronizable as its login is, its service the
-/// account's security domain (`dew-account:<id>`, or `dew-one-time-codes` when the store isn't divided by account) and
+/// account's security domain (`dew-account:<id>`, This Mac's `dew-mac:<folder>`, or `dew-one-time-codes` when the store
+/// isn't divided by account) and
 /// its account "host/username" (hosts have no slash). The seed, as an `otpauth://` link, is the item's data; nothing
 /// secret is in its attributes. Deleting a login deletes its code.
 public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
@@ -72,6 +78,9 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   /// The security domain an account's items carry.
   public static func securityDomain(account: String) -> String { "dew-account:\(account)" }
+
+  /// The security domain the logins of a folder no account owns carry (This Mac's own).
+  public static func thisMacDomain(folder: String) -> String { "dew-mac:\(folder)" }
 
   // MARK: Queries (pure; unit-tested)
 
@@ -135,8 +144,9 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   // MARK: PasswordStore
 
-  /// False while divided by account with no account owning the open data (`save` would throw `noAccount`).
-  public var canSave: Bool { configuration.account.map { $0.accountID != nil } ?? true }
+  /// False while divided by account with neither an account owning the open data nor a folder of its own to keep them
+  /// (`save` would throw `noAccount`).
+  public var canSave: Bool { configuration.account.map { $0.accountID != nil || $0.folderName != nil } ?? true }
 
   public func credentials() throws -> [SavedCredential] {
     let scope = try scope()
@@ -182,7 +192,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     let scope = try scope()
     if case .nobody = scope { throw PasswordStoreError.noAccount }
     let domain = scope.domain
-    let sync = configuration.synchronizable()
+    let sync = configuration.synchronizable() && scope.syncs
     try run { (dataProtection, group) -> Outcome<Void> in
       // Replace rather than update: the synchronizable flag can't be changed in place.
       var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
@@ -236,7 +246,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     let scope = try scope()
     if case .nobody = scope { throw PasswordStoreError.noAccount }
     let service = Self.oneTimeCodeService(scope.domain)
-    let sync = configuration.synchronizable()
+    let sync = configuration.synchronizable() && scope.syncs
     try run { (dataProtection, group) -> Outcome<Void> in
       // Replaced rather than updated, as logins are: the synchronizable flag can't change in place.
       let match = Self.oneTimeCodeQuery(service: service, host: host, username: username, dataProtection: dataProtection, accessGroup: group)
@@ -276,10 +286,11 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   /// The account's logins, and their one-time codes, that only this Mac keeps (the sign-in card's Remove from this Mac).
   /// Items that sync through iCloud Keychain stay: they're the account's on its other devices too, and Dew reads them
-  /// for no one until it signs in again. Returns how many logins went. Nothing without an account scope.
+  /// for no one until it signs in again. This Mac's own (a folder no account owns) never sync: all of them go. Returns
+  /// how many logins went. Nothing without an account or a folder.
   @discardableResult
   public func deleteItemsKeptOnlyHere() throws -> Int {
-    guard case .account(let domain) = try scope() else { return 0 }
+    guard let domain = try scope().domain else { return 0 }
     return try run { (dataProtection, group) -> Outcome<Int> in
       var removed = 0
       var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
@@ -320,52 +331,69 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   private enum Scope {
     /// Not divided by account: every Dew item.
     case everyone
-    /// Divided, but no account owns the open data yet: nothing to read, nowhere to save.
+    /// Divided, but neither an account nor a folder owns the open data: nothing to read, nowhere to save.
     case nobody
     /// The account's items (its security domain).
     case account(domain: String)
+    /// The open folder's own while no account owns it (`thisMacDomain`): never synchronizable.
+    case thisMac(domain: String)
 
-    var domain: String? { if case .account(let domain) = self { return domain } else { return nil } }
+    var domain: String? {
+      switch self {
+      case .account(let domain), .thisMac(let domain): return domain
+      case .everyone, .nobody: return nil
+      }
+    }
+
+    /// Whether new items may sync through iCloud Keychain: never This Mac's own.
+    var syncs: Bool { if case .thisMac = self { return false } else { return true } }
   }
 
   /// The scope for this store's queries. Migrates its items first (once per launch: a cheap listing when there's
-  /// nothing left to do): the ones from before logins had an account are adopted when this account takes them.
+  /// nothing left to do): the ones from before logins had an account are adopted when this account takes them, and
+  /// the open folder's own (This Mac's, saved before an account took it) always are.
   private func scope() throws -> Scope {
     guard let account = configuration.account else {
-      try migrateOnce(account: "", into: nil, adoptingUnscoped: false)
+      try migrateOnce(account: "", into: nil, adoptingUnscoped: false, adoptingFrom: nil)
       return .everyone
     }
-    guard let id = account.accountID else { return .nobody }
+    guard let id = account.accountID else {
+      return account.folderName.map { .thisMac(domain: Self.thisMacDomain(folder: $0)) } ?? .nobody
+    }
     let domain = Self.securityDomain(account: id)
-    try migrateOnce(account: id, into: domain, adoptingUnscoped: account.adoptsUnscopedItems)
+    try migrateOnce(account: id, into: domain, adoptingUnscoped: account.adoptsUnscopedItems,
+                    adoptingFrom: account.folderName.map(Self.thisMacDomain(folder:)))
     return .account(domain: domain)
   }
 
   /// `migrateItems`, unless this account's items were already migrated in the keychain the store uses now. Records the
   /// keychain the pass itself ran over, so a switch during or after it doesn't count as migrated there.
-  private func migrateOnce(account: String, into domain: String?, adoptingUnscoped: Bool) throws {
+  private func migrateOnce(account: String, into domain: String?, adoptingUnscoped: Bool, adoptingFrom thisMac: String?) throws {
     let done = lock.withLock { migrated.map { $0.account == account && $0.dataProtection == dataProtection } ?? false }
     if done { return }
-    let pass = try migrate(into: domain, adoptingUnscoped: adoptingUnscoped)
+    let pass = try migrate(into: domain, adoptingUnscoped: adoptingUnscoped, adoptingFrom: thisMac)
     lock.withLock { migrated = (account, pass.dataProtection) }
   }
 
   /// One pass over Dew's items, each updated in place by its persistent reference (nothing deleted or copied; its
   /// password and synchronizable flag stay as they were): with `adoptingUnscoped`, an item without an account (saved
-  /// before logins had one) gets `domain`. Another account's items, and other apps' (any other creator code, or none),
+  /// before logins had one) gets `domain`, and so does one of This Mac's `thisMac` domain (the folder the account took)
+  /// with its one-time code. Another account's items, and other apps' (any other creator code, or none),
   /// are never touched. An item that can't be updated is left as it was (an unscoped one whose login the account
-  /// already has stays unscoped). Returns how many changed.
+  /// already has stays unscoped, and a This Mac one stays in its folder's domain, hidden, until that folder's data is
+  /// removed). Returns how many changed.
   @discardableResult
-  public func migrateItems(into domain: String?, adoptingUnscoped: Bool) throws -> Int {
-    try migrate(into: domain, adoptingUnscoped: adoptingUnscoped).changed
+  public func migrateItems(into domain: String?, adoptingUnscoped: Bool, adoptingFrom thisMac: String? = nil) throws -> Int {
+    try migrate(into: domain, adoptingUnscoped: adoptingUnscoped, adoptingFrom: thisMac).changed
   }
 
   /// `migrateItems`, and the keychain it went over.
-  private func migrate(into domain: String?, adoptingUnscoped: Bool) throws -> (changed: Int, dataProtection: Bool) {
+  private func migrate(into domain: String?, adoptingUnscoped: Bool, adoptingFrom thisMac: String?) throws -> (changed: Int, dataProtection: Bool) {
     try run { (dataProtection, group) -> Outcome<(changed: Int, dataProtection: Bool)> in
       var changed = 0
-      guard adoptingUnscoped, let domain else { return .success((changed, dataProtection)) }
-      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group)
+      guard adoptingUnscoped || thisMac != nil, let domain else { return .success((changed, dataProtection)) }
+      // Every item, to find the unscoped ones; else only This Mac's.
+      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: adoptingUnscoped ? nil : thisMac)
       query[kSecMatchLimit as String] = kSecMatchLimitAll
       query[kSecReturnAttributes as String] = true
       query[kSecReturnPersistentRef as String] = true
@@ -373,14 +401,43 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       let (status, result) = keychain.copyMatching(query)
       if status == errSecItemNotFound { return .success((changed, dataProtection)) }
       guard status == errSecSuccess else { return .failure(status) }
-      for item in (result as? [[String: Any]]) ?? [] {
-        guard let ref = item[kSecValuePersistentRef as String] as? Data, (item[kSecAttrSecurityDomain as String] as? String ?? "").isEmpty,
-              let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+      let items = (result as? [[String: Any]]) ?? []
+      let fromThisMac = { (item: [String: Any]) in thisMac != nil && item[kSecAttrSecurityDomain as String] as? String == thisMac }
+      let login = { (item: [String: Any]) -> String? in
+        guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { return nil }
+        return "\(host)\u{1}\(username)"
+      }
+      // This Mac's first: for a login both have, its password is newer than one saved before accounts. An item for a
+      // login the account has (or just took from This Mac) stays as it was, even where the two could sit side by side
+      // (one synced, one not): the account's copy wins.
+      var taken = Set(items.filter { $0[kSecAttrSecurityDomain as String] as? String == domain }.compactMap(login))
+      if !adoptingUnscoped {
+        // Only This Mac's were listed: the account's own logins besides.
+        var own = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+        own[kSecMatchLimit as String] = kSecMatchLimitAll
+        own[kSecReturnAttributes as String] = true
+        if dataProtection { own[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let (ownStatus, owned) = keychain.copyMatching(own)
+        guard ownStatus == errSecSuccess || ownStatus == errSecItemNotFound else { return .failure(ownStatus) }
+        taken.formUnion(((owned as? [[String: Any]]) ?? []).compactMap(login))
+      }
+      for item in items.filter(fromThisMac) + items.filter({ !fromThisMac($0) }) {
+        let itemDomain = item[kSecAttrSecurityDomain as String] as? String ?? ""
+        guard let ref = item[kSecValuePersistentRef as String] as? Data, itemDomain.isEmpty ? adoptingUnscoped : itemDomain == thisMac,
+              let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String,
+              !taken.contains("\(host)\u{1}\(username)") else { continue }
         // The item by its reference, narrowed to Dew's creator, its site and username besides.
         var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
         match[kSecValuePersistentRef as String] = ref
         if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-        if keychain.update(match, [kSecAttrSecurityDomain as String: domain]) == errSecSuccess { changed += 1 }
+        guard keychain.update(match, [kSecAttrSecurityDomain as String: domain]) == errSecSuccess else { continue }
+        changed += 1
+        // A This Mac login's one-time code goes with it (its service is the domain).
+        if let thisMac, itemDomain == thisMac {
+          taken.insert("\(host)\u{1}\(username)")
+          let code = Self.oneTimeCodeQuery(service: thisMac, host: host, username: username, dataProtection: dataProtection, accessGroup: group)
+          _ = keychain.update(code, [kSecAttrService as String: domain])
+        }
       }
       return .success((changed, dataProtection))
     }
@@ -411,16 +468,21 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 }
 
 /// Whose logins a `KeychainPasswordStore` keeps: the account that owns the open data (`AccountData`), readable from any
-/// thread. Nil while no account owns it (signed out, or a session not yet placed).
+/// thread. Nil while no account owns it (signed out, or a session not yet placed): the logins are then the open folder's
+/// own (`folderName`, This Mac's), and the account that takes the folder takes them.
 public final class PasswordAccountScope: @unchecked Sendable {
   private let lock = NSLock()
   private var id: String?
   /// The open data is the Mac's from before accounts had their own: its account takes the logins saved before then.
   public let adoptsUnscopedItems: Bool
+  /// The open folder (`AccountData.folderName`): whose logins they are while no account owns it. Nil: none (nothing to
+  /// read or save then, as for a removed account's cleanup).
+  public let folderName: String?
 
-  public init(accountID: String?, adoptsUnscopedItems: Bool) {
+  public init(accountID: String?, adoptsUnscopedItems: Bool, folderName: String? = nil) {
     id = accountID
     self.adoptsUnscopedItems = adoptsUnscopedItems
+    self.folderName = folderName
   }
 
   public var accountID: String? {

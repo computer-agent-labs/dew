@@ -124,7 +124,8 @@ public struct AccountDataFolders: Sendable {
     /// removed by the next `prepare`, the one the sign-out's switch runs, or the next launch's after a quit or crash.
     public var foldersToRemove: [String]?
     /// Accounts removed from this Mac whose passwords kept only here and sync keys are still to delete (the app's
-    /// Keychain, `AccountDataRemoval`): kept until they are, so a crash in between doesn't leave them.
+    /// Keychain, `AccountDataRemoval`), and This Mac's own data removed with the passwords saved on it
+    /// (`thisMacSecrets`): kept until they are, so a crash in between doesn't leave them.
     public var secretsToDelete: [String]?
 
     public init() {}
@@ -734,10 +735,10 @@ public struct AccountDataFolders: Sendable {
     Self.log.notice("removed an account's data from this Mac: \(name, privacy: .public)")
   }
 
-  /// The folder `name` out of the registry and into `.Removed/`, its website data and an account's secrets noted to
-  /// delete. The folder no account has (This Mac's own data) has no secrets of its own: the Keychain items saved without
-  /// an account are every such folder's. Throws, changing nothing, when it isn't listed, is kept for a session no one
-  /// placed, is signed in, or won't move. Where the folder went (nil: it was gone).
+  /// The folder `name` out of the registry and into `.Removed/`, its website data and its secrets noted to delete: the
+  /// logins saved on it without an account (`thisMacSecrets`), and an account's.
+  /// Throws, changing nothing, when it isn't listed, is kept for a session no one placed, is signed in, or won't move.
+  /// Where the folder went (nil: it was gone).
   @discardableResult
   func takeAway(_ name: String, in registry: inout Registry) throws -> URL? {
     guard let folder = registry.folder(named: name), folder.accountID != nil || folder.openedForSession == nil else { throw RemoveError.notFound }
@@ -754,8 +755,20 @@ public struct AccountDataFolders: Sendable {
     registry.folders.removeAll { $0.name == name }
     registry.foldersToRemove?.removeAll { $0 == name }
     registry.websiteDataToDelete = (registry.websiteDataToDelete ?? []).filter { $0 != name } + [name]
-    if let accountID { registry.secretsToDelete = (registry.secretsToDelete ?? []).filter { $0 != accountID } + [accountID] }
+    // The logins saved on it without an account, which an account that took it adopts only at its first password use,
+    // then the account's own.
+    let secrets = [Self.thisMacSecrets(folderNamed: name)] + (accountID.map { [$0] } ?? [])
+    registry.secretsToDelete = (registry.secretsToDelete ?? []).filter { !secrets.contains($0) } + secrets
     return moved
+  }
+
+  /// `Registry.secretsToDelete`'s entry for the logins saved on a folder no account had (This Mac's own), by its name. An
+  /// account's entry is its id, which never has this form.
+  public static func thisMacSecrets(folderNamed name: String) -> String { "this-mac:\(name)" }
+
+  /// The folder a `thisMacSecrets` entry names; nil for an account's.
+  public static func thisMacFolder(ofSecrets entry: String) -> String? {
+    entry.hasPrefix("this-mac:") ? String(entry.dropFirst("this-mac:".count)) : nil
   }
 
   /// This Mac's own data was used without an account (the browser opened on it signed out, after Skip for now): the
@@ -989,8 +1002,9 @@ public final class AccountData {
     self.folder = folders.folderURL(folder.name)
     ownerID = folder.accountID
     ownerAtLaunch = folder.accountID
-    // The account that takes the Mac's data from before accounts takes the passwords saved before then too.
-    passwordScope = PasswordAccountScope(accountID: folder.accountID, adoptsUnscopedItems: folder.fromBeforeAccounts)
+    // The account that takes the Mac's data from before accounts takes the passwords saved before then too, and the one
+    // that takes this folder takes those saved here without an account.
+    passwordScope = PasswordAccountScope(accountID: folder.accountID, adoptsUnscopedItems: folder.fromBeforeAccounts, folderName: folder.name)
   }
 
   /// The account's own settings (a UserDefaults domain in its folder, by absolute path).

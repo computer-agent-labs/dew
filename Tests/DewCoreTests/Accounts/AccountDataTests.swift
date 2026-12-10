@@ -909,7 +909,9 @@ final class AccountDataTests: XCTestCase {
     try folders.removeAccount(folderNamed: ann.folderName, openFolder: nobody.folderName)
     XCTAssertFalse(fm.fileExists(atPath: ann.folder.path), "taken away at once")
     XCTAssertEqual(nobody.storedAccounts, [])
-    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, ["ann"], "its Keychain items are the app's to delete next")
+    // Its Keychain items are the app's to delete next: those saved on it before ann took it (not adopted yet), and hers.
+    let annsFolder = AccountDataFolders.thisMacSecrets(folderNamed: ann.folderName)
+    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, [annsFolder, "ann"])
     folders.deleteRemoved()
     XCTAssertFalse(folders.hasRemovedData)
     XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(ann.folderName).path))
@@ -919,10 +921,10 @@ final class AccountDataTests: XCTestCase {
     XCTAssertNil(folders.loadRegistry()?.websiteDataToDelete)
     XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "deleted, not put aside")
     // Ann signs in again before her Keychain items were deleted: a new, empty folder, and her items are hers again.
-    XCTAssertEqual(folders.secretsStillToDelete(), ["ann"])
+    XCTAssertEqual(folders.secretsStillToDelete(), [annsFolder, "ann"])
     XCTAssertEqual(nobody.place(accountID: "ann", email: "ann@x.com", token: "dew_ann2"), .here)
     XCTAssertNil(read("Dew.sqlite", in: nobody.folder))
-    XCTAssertNil(folders.loadRegistry()?.secretsToDelete, "ann is back: her Keychain items aren't deleted")
+    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, [annsFolder], "ann is back: her Keychain items aren't deleted, her old folder's still are")
     // A list that still names her (written before she came back) is never acted on.
     var stale = try XCTUnwrap(folders.loadRegistry())
     stale.secretsToDelete = ["ann", "bob"]
@@ -966,7 +968,7 @@ final class AccountDataTests: XCTestCase {
     }
   }
 
-  func testRemovingThisMacTakesItsFolderWithoutAKeychainStepAndTheNextSignedOutOpenIsEmpty() throws {
+  func testRemovingThisMacTakesItsFolderAndItsPasswordsAndTheNextSignedOutOpenIsEmpty() throws {
     let first = try launch(session("dew_ann", cached: "ann"))
     first.signedOut(byUser: true)
     let thisMac = try launch(nil, skipped: true)
@@ -982,7 +984,11 @@ final class AccountDataTests: XCTestCase {
     try folders.removeAccount(folderNamed: thisMac.folderName, openFolder: ann.folderName)
     XCTAssertFalse(fm.fileExists(atPath: thisMac.folder.path), "taken away at once")
     XCTAssertNil(ann.thisMac)
-    XCTAssertNil(folders.loadRegistry()?.secretsToDelete, "Keychain items saved without an account aren't this folder's")
+    let secrets = AccountDataFolders.thisMacSecrets(folderNamed: thisMac.folderName)
+    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, [secrets], "the passwords saved on it are the app's to delete next")
+    XCTAssertEqual(AccountDataFolders.thisMacFolder(ofSecrets: secrets), thisMac.folderName)
+    XCTAssertNil(AccountDataFolders.thisMacFolder(ofSecrets: "ann"), "an account's entry")
+    XCTAssertEqual(folders.secretsStillToDelete(), [secrets], "a folder never comes back")
     XCTAssertEqual(folders.loadRegistry()?.websiteDataToDelete, [thisMac.folderName])
     folders.deleteRemoved()
     XCTAssertFalse(fm.fileExists(atPath: folders.websiteDataDirectory.appendingPathComponent(thisMac.folderName).path))
@@ -1042,7 +1048,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertNil(registry.folder(of: "ann"))
     XCTAssertNil(registry.foldersToRemove)
     XCTAssertEqual(registry.websiteDataToDelete, [ann.folderName])
-    XCTAssertEqual(registry.secretsToDelete, ["ann"])
+    XCTAssertEqual(registry.secretsToDelete, [AccountDataFolders.thisMacSecrets(folderNamed: ann.folderName), "ann"])
     let nobody = AccountData(folders: switching, folder: try switching.folderForLaunch(nil, registry: &registry))
     XCTAssertNotEqual(nobody.folderName, ann.folderName)
     switching.deleteRemoved()
@@ -1054,7 +1060,7 @@ final class AccountDataTests: XCTestCase {
     folders.deleteRemoved()
     XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(ann.folderName).path))
     XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "never set aside")
-    folders.secretsDeleted(["ann"])
+    folders.secretsDeleted([AccountDataFolders.thisMacSecrets(folderNamed: ann.folderName), "ann"])
     XCTAssertNil(folders.loadRegistry()?.secretsToDelete)
   }
 

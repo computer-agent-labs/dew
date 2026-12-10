@@ -202,7 +202,8 @@ extension AppDelegate {
 
 /// Remove from this Mac (the sign-in card's, and Delete account's switch) after its quick part
 /// (`AccountDataFolders.removeAccount`, or `prepare` for Delete account's): the removed folders and website data on disk,
-/// then each removed account's passwords kept only on this Mac, its cards and addresses, and this Mac's copies of its sync key. iCloud Keychain's
+/// then each removed account's passwords kept only on this Mac, its cards and addresses, and this Mac's copies of its sync key
+/// (for This Mac's own data, the passwords saved on it). iCloud Keychain's
 /// passwords and key are never touched: they're on the person's other devices. What doesn't finish (a crash, a locked
 /// file) is done by the next launch's or switch's `AccountDataWiring.open`.
 enum AccountDataRemoval {
@@ -223,6 +224,12 @@ enum AccountDataRemoval {
     let done = await Task.detached { () -> [String] in
       folders.deleteRemoved()
       return pending.filter { accountID in
+        // This Mac's own data: the logins saved on it, all on this Mac only (no sync key, cards or addresses of its own).
+        if let folder = AccountDataFolders.thisMacFolder(ofSecrets: accountID) {
+          guard usesKeychain else { return true }
+          let scope = PasswordAccountScope(accountID: nil, adoptsUnscopedItems: false, folderName: folder)
+          return (try? KeychainPasswordStore(configuration: .init(accessGroup: group, account: scope)).deleteItemsKeptOnlyHere()) != nil
+        }
         keys?.deleteKeptOnlyHere(account: SyncKey.account(userID: accountID))
         guard usesKeychain else { return true }
         let scope = PasswordAccountScope(accountID: accountID, adoptsUnscopedItems: false)

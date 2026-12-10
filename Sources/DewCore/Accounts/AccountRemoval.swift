@@ -71,8 +71,8 @@ extension AccountDataFolders {
 public enum RemoveFromMac {
   public static let title = "Remove from this Mac?"
 
-  /// The question for This Mac's own data (no account, so no sync and no Keychain step).
-  public static let thisMacText = "Deletes the workspaces, pages, history and website logins used on this Mac without an account. You can't undo this."
+  /// The question for This Mac's own data (no account, so no sync; its passwords were only ever on this Mac).
+  public static let thisMacText = "Deletes the workspaces, pages, history, website logins and passwords used on this Mac without an account. You can't undo this."
 
   /// The question's text: what's deleted, what sync means for it, and what reading its synced data again needs.
   @MainActor
