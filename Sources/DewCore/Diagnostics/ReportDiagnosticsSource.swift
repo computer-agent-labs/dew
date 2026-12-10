@@ -20,6 +20,12 @@ public protocol ReportDiagnosticsSource: AnyObject {
   /// "Dew is slow right now": `/usr/bin/sample` of Dew and its GPU process for 3 s, with a health sample every second
   /// meanwhile. The samples, redacted, ready to attach.
   func captureSlow() async -> [DewReportAttachment]
+  /// Dew's settings (`ReportSettings`), as the report attaches them: read now.
+  func settingsFile() -> DewReportAttachment?
+}
+
+public extension ReportDiagnosticsSource {
+  func settingsFile() -> DewReportAttachment? { nil }
 }
 
 /// Files kept on the Mac for reports (Crashpad's dumps, MetricKit's payloads): listed newest first, and pruned.

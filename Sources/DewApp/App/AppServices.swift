@@ -769,7 +769,8 @@ final class AppServices {
     let dew = HealthSample.Dew(windows: windows.open.count, workspaces: library.workspaces.count, pages: tabs.count,
                                loaded: runtime.loadedPageCount, media: tabs.filter { $0.liveState.isPlayingAudio }.count,
                                agents: AppExtras.core?.runningAgents ?? 0)
-    flightRecorder.record(census, mac: MacHealth.current(), dew: dew, labels: rendererLabels)
+    let runtime = runtime
+    flightRecorder.record(census, mac: MacHealth.current(), dew: dew, labels: rendererLabels) { runtime.rendererKeep($0) }
     return census
   }
 

@@ -58,10 +58,35 @@ public struct HealthSample: Codable, Sendable, Equatable {
     /// A page it draws is really on screen: in a window that isn't minimised, covered or on another desktop, with Dew
     /// not hidden (nil: no page of Dew's is known to use it).
     public var shown: Bool?
+    /// The busiest renderer only, each when it applies (nil otherwise): a page it draws is a favorite, one is marked
+    /// "Keep loaded", and what keeps its hidden pages loaded (`HealthSample.Keep.reasons`).
+    public var favorite: Bool?
+    public var keepLoaded: Bool?
+    public var kept: [String]?
     public init(site: String?, footprint: UInt64, cpu: Double? = nil, shown: Bool? = nil) {
       self.site = site; self.footprint = footprint; self.cpu = cpu; self.shown = shown
     }
-    enum CodingKeys: String, CodingKey { case site = "s", footprint = "mem", cpu, shown = "v" }
+    enum CodingKeys: String, CodingKey { case site = "s", footprint = "mem", cpu, shown = "v", favorite = "f", keepLoaded = "kl", kept = "kr" }
+
+    /// `keep` on the renderer, leaving out what doesn't apply.
+    mutating func apply(_ keep: Keep) {
+      favorite = keep.favorite ? true : nil
+      keepLoaded = keep.keepLoaded ? true : nil
+      kept = keep.reasons.isEmpty ? nil : keep.reasons
+    }
+  }
+
+  /// What keeps a renderer's pages loaded (`TabRuntime.rendererKeep`): whether one is a favorite or marked "Keep loaded",
+  /// and for its hidden pages, at most two of: "unloading-off" ("Unload unused pages" is off and nothing else keeps it),
+  /// "due" (the automatic pass would free it now), "favorite" or a `SuspensionPolicy.StayReason`, "waiting" (only its
+  /// wait keeps it), in that order.
+  public struct Keep: Sendable, Equatable {
+    public var favorite: Bool
+    public var keepLoaded: Bool
+    public var reasons: [String]
+    public init(favorite: Bool, keepLoaded: Bool, reasons: [String]) {
+      self.favorite = favorite; self.keepLoaded = keepLoaded; self.reasons = reasons
+    }
   }
 
   /// What Dew knows of a renderer's pages, for a sample: the site of the pages it draws (none for private pages and
@@ -161,7 +186,8 @@ public struct HealthSampler: Sendable {
 
   /// The sample for `census` at `time`. `labels` says what Dew knows of a renderer's pages, by its pid.
   public mutating func sample(_ census: ProcessCensus, at time: Date, mac: HealthSample.Mac = .init(), dew: HealthSample.Dew = .init(),
-                              labels: [Int32: HealthSample.RendererLabel] = [:]) -> HealthSample {
+                              labels: [Int32: HealthSample.RendererLabel] = [:],
+                              keep: (Int32) -> HealthSample.Keep? = { _ in nil }) -> HealthSample {
     let interval = previousTime.map { max(0, time.timeIntervalSince($0)) } ?? 0
     var groups: [HealthSample.Kind: HealthSample.Group] = [:]
     var next: [Int32: Counters] = [:]
@@ -203,8 +229,14 @@ public struct HealthSampler: Sendable {
                                    shown: label?.shown)
     }
     let largest = all.sorted { $0.footprintBytes > $1.footprintBytes }.prefix(5).map(renderer)
+    // What keeps it loaded is asked of the busiest renderer alone, so a quiet sample asks nothing.
     let busiest = all.max { (cpuByPID[$0.pid] ?? 0) < (cpuByPID[$1.pid] ?? 0) }
-      .flatMap { (cpuByPID[$0.pid] ?? 0) >= Self.busiestFloor ? renderer($0) : nil }
+      .flatMap { p -> HealthSample.Renderer? in
+        guard (cpuByPID[p.pid] ?? 0) >= Self.busiestFloor else { return nil }
+        var r = renderer(p)
+        if let k = keep(p.pid) { r.apply(k) }
+        return r
+      }
     return HealthSample(time: time, interval: (interval * 10).rounded() / 10, groups: ordered, renderers: Array(largest), busiest: busiest,
                         mac: mac, dew: dew)
   }

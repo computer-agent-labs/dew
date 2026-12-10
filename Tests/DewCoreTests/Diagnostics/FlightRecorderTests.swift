@@ -70,9 +70,26 @@ final class FlightRecorderTests: XCTestCase {
     XCTAssertEqual(busy.busiest, .init(site: "busy.example", footprint: 120 << 20, cpu: 100, shown: false))
     XCTAssertEqual(busy.renderers.first { $0.cpu == 2 }?.footprint, 500 << 20, "the largest carry their CPU too")
 
+    var asked: [Int32] = []
+    let keep: (Int32) -> HealthSample.Keep? = { pid in
+      asked.append(pid)
+      return .init(favorite: true, keepLoaded: false, reasons: ["edits"])
+    }
     let idle = sampler.sample(ProcessCensus(processes: large + [process(20, "renderer", mb: 120, ticks: 30_600_000_000)]),
-                              at: t0.addingTimeInterval(60), labels: labels)
+                              at: t0.addingTimeInterval(60), labels: labels, keep: keep)
     XCTAssertNil(idle.busiest, "2 % of a core isn't busy")
+    XCTAssertEqual(asked, [], "a quiet sample asks nothing of what keeps pages loaded")
+
+    // What keeps its pages loaded is asked of the busiest renderer alone, and says only what applies.
+    let kept = sampler.sample(ProcessCensus(processes: large + [process(20, "renderer", mb: 120, ticks: 60_600_000_000)]),
+                              at: t0.addingTimeInterval(90), labels: labels, keep: keep)
+    XCTAssertEqual(asked, [20])
+    XCTAssertEqual(kept.busiest?.favorite, true)
+    XCTAssertNil(kept.busiest?.keepLoaded, "not marked Keep loaded: left out")
+    XCTAssertEqual(kept.busiest?.kept, ["edits"])
+    XCTAssertTrue(kept.renderers.allSatisfy { $0.favorite == nil && $0.kept == nil }, "the largest don't carry it")
+    let json = String(decoding: try! FlightRecorder.encoder().encode(kept.busiest), as: UTF8.self)
+    XCTAssertTrue(json.contains(#""f":true"#) && json.contains(#""kr":["edits"]"#) && !json.contains(#""kl""#), json)
   }
 
   /// A heavy sample, every field filled: all six kinds, renderers of several GB with CPU and long sites, a busiest renderer
@@ -98,8 +115,9 @@ final class FlightRecorderTests: XCTestCase {
     _ = sampler.sample(census(1), at: Date(timeIntervalSince1970: 1_796_758_950.9))
     let sample = sampler.sample(census(2), at: Date(timeIntervalSince1970: 1_796_758_981.3),
                                 mac: .init(thermal: 1, lowPower: true, onBattery: true, pressure: 2, sinceWake: 7_658.865_762_948_99),
-                                dew: .init(windows: 3, workspaces: 7, pages: 206, loaded: 47, media: 1, agents: 1), labels: labels)
-    XCTAssertNotNil(sample.busiest)
+                                dew: .init(windows: 3, workspaces: 7, pages: 206, loaded: 47, media: 1, agents: 1), labels: labels,
+                                keep: { _ in .init(favorite: true, keepLoaded: true, reasons: ["notifications", "picture-in-picture"]) })
+    XCTAssertNotNil(sample.busiest?.kept)
     XCTAssertEqual(sample.groups.count, 6)
     let bytes = try FlightRecorder.encoder().encode(sample).count
     XCTAssertLessThan(bytes, 1_500, "about 1.2 KB a sample at most (\(bytes))")

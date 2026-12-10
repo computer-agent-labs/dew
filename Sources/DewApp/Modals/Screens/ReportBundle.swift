@@ -4,7 +4,7 @@ import Observation
 
 /// What a problem report can carry from the Mac besides Dew's crash report, gathered when the sheet opens: each part is
 /// a row with its own tick, and what's ticked is sent, redacted as the person sees it. Defaults: health, recent
-/// problems and the log on; crash dumps and macOS's reports off. Every send asks again. The freeze recorder's counts
+/// problems, Dew's settings and the log on; crash dumps and macOS's reports off. Every send asks again. The freeze recorder's counts
 /// and the last day's main-thread freezes (freezes.txt) go with Dew's health (in every problem report).
 @Observable @MainActor
 final class ReportBundle {
@@ -33,6 +33,8 @@ final class ReportBundle {
   private(set) var healthFile: DewReportAttachment?
   private(set) var journalFile: DewReportAttachment?
   private(set) var freezesFile: DewReportAttachment?
+  /// Dew's settings (`ReportSettings`), read when the sheet opens.
+  private(set) var settingsFile: DewReportAttachment?
   var logFile: DewReportAttachment? { logReading.file }
   private(set) var payloadFiles: [DewReportAttachment] = []
   /// Dew's crash report as a file, built once when the sheet finds it (`setCrash`).
@@ -44,6 +46,7 @@ final class ReportBundle {
 
   var includeHealth = true
   var includeProblems = true
+  var includeSettings = true
   /// Unticked while Send waits for the log: the report goes now, without it.
   var includeLog = true {
     didSet { if !includeLog { logReading.stopWaiting() } }
@@ -111,6 +114,7 @@ final class ReportBundle {
     healthFile = ReportFlightData.healthAttachment(samples)
     journalFile = ReportFlightData.journalAttachment(events)
     freezesFile = ReportFlightData.freezesAttachment(freezes, totals: source.freezeTotals())
+    if settingsFile == nil { settingsFile = source.settingsFile() }
   }
 
   static func sized(_ urls: some Sequence<URL>) -> [(url: URL, bytes: Int)] {
@@ -130,11 +134,15 @@ final class ReportBundle {
     }
   }
 
+  /// The settings row's label.
+  static let settingsLabel = "Dew's settings"
+
   /// The ticked files that are already built, in the sheet's order (no dumps).
   private func built(crash: ReportCrashAttachment?, includeCrash: Bool) -> [DewReportAttachment] {
     var out: [DewReportAttachment] = []
     if includeHealth, let healthFile { out.append(healthFile) }
     if includeHealth, let freezesFile { out.append(freezesFile) }
+    if includeSettings, let settingsFile { out.append(settingsFile) }
     if includeProblems, let journalFile { out.append(journalFile) }
     if includeLog, let logFile { out.append(logFile) }
     if includeSlow { out += slow }

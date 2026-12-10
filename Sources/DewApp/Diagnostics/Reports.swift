@@ -147,6 +147,8 @@ final class ReportSheet: NSView {
       _ = self.bundle.slowFailed
       _ = self.bundle.includeHealth
       _ = self.bundle.includeProblems
+      _ = self.bundle.includeSettings
+      _ = self.bundle.settingsFile
       _ = self.bundle.includeLog
       _ = self.bundle.includeDumps
       _ = self.bundle.includePayloads
@@ -368,6 +370,7 @@ final class ReportSheet: NSView {
       rows.append(check(\.includeHealth, label, id: "report.includeHealth"))
       if !b.samples.isEmpty { rows.append(ReportHealthChart(samples: b.samples, app: app)) }
     }
+    if b.settingsFile != nil { rows.append(check(\.includeSettings, ReportBundle.settingsLabel, id: "report.includeSettings")) }
     if !b.events.isEmpty {
       let problems = b.problems
       rows.append(check(\.includeProblems, problems.isEmpty ? "What Dew noted, last 2 hours, with each page's site: no problems"

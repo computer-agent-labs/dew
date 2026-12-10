@@ -2234,6 +2234,25 @@ final class TabRuntimeTests: XCTestCase {
     keptPlaying.isPlayingAudio = true
     XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptPlaying, level: .warning), .audible)
     XCTAssertEqual(SuspensionPolicy.pressureKeepReason(keptPlaying, level: .critical), .audible)
+
+    // What keeps a page whatever its wait (the busiest renderer's `kr`): one row per reason, on a page the pass would
+    // free otherwise (idle > 12 h). A page is kept exactly when it has a reason.
+    let rows: [(SuspensionPolicy.StayReason?, (inout SuspensionPolicy.Candidate) -> Void)] = [
+      (nil, { _ in }),
+      (.keepLoaded, { $0.keepLoaded = true }), (.shown, { $0.isVisible = true }), (.audible, { $0.isPlayingAudio = true }),
+      (.miniWindow, { $0.inMiniWindow = true }), (.capturing, { $0.isCapturingMedia = true }),
+      (.notifications, { $0.notificationsAlwaysAllowed = true }), (.popup, { $0.hasPopup = true }), (.nextUp, { $0.isNextUp = true }),
+      (.edits, { $0.hasEdits = true }), (.pictureInPicture, { $0.isInPictureInPicture = true }),
+      (.download, { $0.hasActiveDownload = true }), (.pausedMedia, { $0.pausedMediaSince = now.addingTimeInterval(-60) }),
+      (nil, { $0.pausedMediaSince = now.addingTimeInterval(-SuspensionPolicy.pausedMediaKeep - 1) }),
+      (.history, { $0.hasHistory = true }), (nil, { $0.hasHistory = true; $0.keepsHistoryWhenFreed = true }),
+    ]
+    for (reason, set) in rows {
+      var c = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-13 * 3600), isVisible: false)
+      set(&c)
+      XCTAssertEqual(SuspensionPolicy.stayReason(c, now: now), reason)
+      XCTAssertEqual(SuspensionPolicy.tabsToSuspend([c], now: now).isEmpty, reason != nil, "\(String(describing: reason))")
+    }
   }
 
   /// "Unload after" counts from when the page was left, not from its last use: read for 10 minutes and left 5 s ago, a
@@ -3531,10 +3550,24 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(labels[2]?.shown, false, "shown in its window isn't on screen")
     runtime.isOnScreen = { _ in true }
 
+    // What keeps the busiest renderer's pages loaded.
     runtime.setVisibleTabs([shown])
+    XCTAssertEqual(runtime.rendererKeep(1), .init(favorite: false, keepLoaded: false, reasons: []), "shown: nothing to keep it")
+    XCTAssertEqual(runtime.rendererKeep(2)?.reasons, ["waiting"], "hidden, one of the 10 most recent, left just now")
+    busy.keepLoaded = true
+    XCTAssertEqual(runtime.rendererKeep(2), .init(favorite: false, keepLoaded: true, reasons: ["keep-loaded"]))
+    XCTAssertNil(runtime.rendererKeep(9), "no page of Dew's uses it")
+    busy.keepLoaded = false
+    let later = Date().addingTimeInterval(runtime.preferences.pageUnloadDelay.seconds + 60)
+    XCTAssertEqual(runtime.rendererKeep(2, now: later)?.reasons, ["due"], "past Unload after: the pass would free it")
+    runtime.preferences.enableAutomaticPageSuspension = false
+    XCTAssertEqual(runtime.rendererKeep(2, now: later)?.reasons, ["unloading-off"], "no pass runs: neither due nor waiting")
+    runtime.preferences.enableAutomaticPageSuspension = true
+
     XCTAssertTrue(runtime.discard(busy))
     labels = await runtime.rendererLabels(refresh: false)
     XCTAssertNil(labels[2], "a freed page's renderer isn't its any more")
+    XCTAssertNil(runtime.rendererKeep(2))
   }
 
   /// "Keep loaded" holds through macOS's warning while an ordinary hidden page goes; its critical frees it too (the mark

@@ -36,6 +36,9 @@ public struct DewSetting {
   public var choiceAliases: [String: String] = [:]
   /// A list setting's items and how one changes (`Kind.list`).
   public var list: DewSettingList?
+  /// A text setting's values a problem report may name, each by its own fixed word (`ReportSettings`): only an exact
+  /// match, and only Dew's own values, never anything the person typed or chose a folder for. Any other text is "set".
+  public var reportWords: [String: String] = [:]
 
   init(_ key: String, section: String, title: String, kind: Kind, keywords: String = "",
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -164,17 +167,7 @@ public enum DewSettings {
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     nightlyUpdates,
     .bool("pinned-pages-first", section: "Advanced", title: "Keep pinned pages first (with Classic sidebar on)", .orderedPinnedTabList),
-    DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
-               get: { $0.context.downloadsFolder?.path ?? "ask" },
-               set: { env, value in
-                 if value == "ask" { env.context.downloadsFolder = nil; return }
-                 let path = (value as NSString).expandingTildeInPath
-                 var isDirectory: ObjCBool = false
-                 guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-                   throw DewSettingError.invalidValue(key: "downloads-folder", value: value, expected: "a folder that exists, or \"ask\"")
-                 }
-                 env.context.downloadsFolder = URL(fileURLWithPath: path, isDirectory: true)
-               }),
+    downloadsFolder,
     DewSetting("notifications", section: "Websites", title: "Notifications from webpages",
                kind: .choice(WebNotificationSetting.allCases.map(\.rawValue)),
                get: { $0.context.notificationSetting.rawValue },
@@ -275,6 +268,24 @@ public enum DewSettings {
                })
   }
 
+  /// "Save downloads to": a folder, or "ask". A report names "ask" and never the folder.
+  static var downloadsFolder: DewSetting {
+    var setting = DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
+                             get: { $0.context.downloadsFolder?.path ?? "ask" },
+                             set: { env, value in
+                               if value == "ask" { env.context.downloadsFolder = nil; return }
+                               let path = (value as NSString).expandingTildeInPath
+                               var isDirectory: ObjCBool = false
+                               guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+                                     isDirectory.boolValue else {
+                                 throw DewSettingError.invalidValue(key: "downloads-folder", value: value, expected: "a folder that exists, or \"ask\"")
+                               }
+                               env.context.downloadsFolder = URL(fileURLWithPath: path, isDirectory: true)
+                             })
+    setting.reportWords = ["ask": "ask"]
+    return setting
+  }
+
   /// The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
   /// "appearance":"auto"}. Only the colours: Theme is its own setting (`theme`, custom to show them). Deliberately never
   /// switches Theme to Personal, so a card or Undo that sets Theme back doesn't end on Personal again; a Help card adds
@@ -298,6 +309,7 @@ public enum DewSettings {
       }
       return theme.json
     }
+    setting.reportWords = [CustomTheme.default.json: "default"]
     return setting
   }
 

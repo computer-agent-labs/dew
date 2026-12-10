@@ -45,6 +45,11 @@ final class ReportDiagnosticsProvider: ReportDiagnosticsSource {
 
   func freezes(since: Date) -> [MainFreeze] { services?.flightRecorder.freezes(since: since) ?? [] }
 
+  func settingsFile() -> DewReportAttachment? {
+    guard let env = services?.commandSystem?.env else { return nil }
+    return ReportSettings.attachment(settings: ReportSettings.values(env: env))
+  }
+
   func freezeTotals() -> MainFreezeTotals? {
     guard FlightRecorder.isEnabled, let engine = services?.engine else { return nil }
     return MainFreezeTotals(engineStats: DewEngineBootstrap.mainFreezes(engine))

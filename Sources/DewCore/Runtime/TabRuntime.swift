@@ -2194,6 +2194,39 @@ public final class TabRuntime {
                                keepLoaded: tab.keepLoaded)
   }
 
+  /// A hidden loaded page's place in the automatic pass: kept (a favorite, or its `StayReason`), or else, with
+  /// "Unload unused pages" off, kept for that (no pass runs); with it on, due (the pass frees it now) or waiting.
+  private func standing(of tab: BrowserTab, due: Set<UUID>, now: Date) -> String {
+    if tab.isFavorite { return "favorite" }
+    if let reason = SuspensionPolicy.stayReason(candidate(for: tab), now: now) { return reason.rawValue }
+    guard preferences.enableAutomaticPageSuspension else { return "unloading-off" }
+    return due.contains(tab.id) ? "due" : "waiting"
+  }
+
+  /// `rendererKeep`'s order: what most likely explains a busy page staying loaded first, `waiting` last.
+  private static func keepRank(_ reason: String) -> Int {
+    switch reason {
+    case "unloading-off": return 0
+    case "due": return 1
+    case "waiting": return 3
+    default: return 2
+    }
+  }
+
+  /// What keeps the pages renderer `pid` draws loaded, as they last answered (`rendererLabels`), for the health sample's
+  /// busiest renderer: nil when no page of Dew's is known to use it.
+  public func rendererKeep(_ pid: Int32, now: Date = Date()) -> HealthSample.Keep? {
+    let tabs = rememberedRenderers.filter { $0.value.contains(pid) }.keys
+      .compactMap(findTab).filter { !$0.liveState.isDiscarded && browsers[$0.id] != nil }
+    guard !tabs.isEmpty else { return nil }
+    let hidden = tabs.filter { !visibleTabIDs.contains($0.id) }
+    let due = hidden.isEmpty ? [] : Set(SuspensionPolicy.tabsToSuspend(suspensionCandidates, now: now, maxIdle: preferences.pageUnloadDelay.seconds))
+    let reasons = Set(hidden.map { standing(of: $0, due: due, now: now) })
+      .sorted { (Self.keepRank($0), $0) < (Self.keepRank($1), $1) }
+    return HealthSample.Keep(favorite: tabs.contains(where: \.isFavorite), keepLoaded: tabs.contains(where: \.keepLoaded),
+                             reasons: Array(reasons.prefix(2)))
+  }
+
   // MARK: The page after the one on screen
 
   /// The pages marking a page on screen as done would show (`BrowserActions.pageAfterClosing`), for the window's
@@ -5730,17 +5763,35 @@ public enum SuspensionPolicy {
   }
 
   /// Nothing keeps the page loaded but its wait: hidden, silent, not capturing, not typed into, not kept by the person…
-  private static func mayFree(_ c: Candidate, now: Date) -> Bool {
-    guard !c.keepLoaded, !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
+  private static func mayFree(_ c: Candidate, now: Date) -> Bool { stayReason(c, now: now) == nil }
+
+  /// What keeps a page loaded through the automatic pass whatever its wait, as the health sample's busiest renderer names
+  /// it (`stayReason(_:now:)`).
+  public enum StayReason: String, CaseIterable, Sendable {
+    case keepLoaded = "keep-loaded", shown, audible, miniWindow = "mini-window", capturing, notifications, popup
+    case nextUp = "next-up", edits, pictureInPicture = "picture-in-picture", download, pausedMedia = "paused-media", history
+  }
+
+  /// The first thing that keeps the page loaded whatever its wait, or nil when only its wait does (`mayFree`).
+  public static func stayReason(_ c: Candidate, now: Date) -> StayReason? {
+    if c.keepLoaded { return .keepLoaded }
+    if c.isVisible { return .shown }
+    if c.isPlayingAudio { return .audible }
+    if c.inMiniWindow { return .miniWindow }
+    if c.isCapturingMedia { return .capturing }
+    if c.notificationsAlwaysAllowed { return .notifications }
+    if c.hasPopup { return .popup }
     // Closing the page on screen shows it next: loaded ahead for that (`TabRuntime.loadPageAfterClosing`).
-    guard !c.isNextUp else { return false }
+    if c.isNextUp { return .nextUp }
     // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of that
     // (not `autocomplete=off` fields, not its own editors), so it stays, as on the other two paths. A field merely
     // focused (a search box focusing itself as the page loads, a chat's composer) holds nothing yet: it doesn't keep it.
-    guard !c.hasEdits, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
-    if let paused = c.pausedMediaSince, now.timeIntervalSince(paused) < pausedMediaKeep { return false }
+    if c.hasEdits { return .edits }
+    if c.isInPictureInPicture { return .pictureInPicture }
+    if c.hasActiveDownload { return .download }
+    if let paused = c.pausedMediaSince, now.timeIntervalSince(paused) < pausedMediaKeep { return .pausedMedia }
     // Closing the browser would lose the page's history; freed in place it keeps it.
-    return !c.hasHistory || c.keepsHistoryWhenFreed
+    return c.hasHistory && !c.keepsHistoryWhenFreed ? .history : nil
   }
 }
 

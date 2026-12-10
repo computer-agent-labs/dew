@@ -440,6 +440,11 @@ extension UISuites {
       bundle.includeHealth = false
       ctx.expect(!bundle.attachments(crash: nil, includeCrash: false).contains { $0.name == "freezes.txt" },
                  "unticking Dew's health leaves it out")
+      ctx.expect(bundle.attachments(crash: nil, includeCrash: false).contains { $0.name == "settings.json" },
+                 "Dew's settings go on their own tick, ticked by default")
+      bundle.includeSettings = false
+      ctx.expect(!bundle.attachments(crash: nil, includeCrash: false).contains { $0.name == "settings.json" },
+                 "unticking Dew's settings leaves them out")
 
       // The hourly limit: seven 400 ms holds after a fresh hour make six records; the seventh is counted. (400 ms, as
       // above: a hold just past 250 ms can end before a late watcher looks on a loaded Mac, and is then counted only
@@ -496,7 +501,7 @@ extension UISuites {
       ctx.expect(true, "measured")
     }
 
-    s.test("reports: Dew is slow right now samples Dew, then the send sheet offers it with Dew's health (a chart), recent problems and the log, ticked; Send carries what's ticked, redacted",
+    s.test("reports: Dew is slow right now samples Dew, then the send sheet offers it with Dew's health (a chart), Dew's settings, recent problems and the log, ticked; Send carries what's ticked, redacted",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -526,9 +531,9 @@ extension UISuites {
       env.run(.reportSlow)
       try await ctx.waitUntil("the sheet watches Dew", timeout: 5) { E2EViewFrames.frame("report.slowCapturing", in: w) != nil }
       try await ctx.waitUntil("Dew's samples, ticked", timeout: 45) { E2EViewFrames.frame("report.includeSlow", in: w) != nil }
-      let rows = ["report.includeHealth", "report.includeProblems", "report.includeLog"]
+      let rows = ["report.includeHealth", "report.includeSettings", "report.includeProblems", "report.includeLog"]
       do {
-        try await ctx.waitUntil("health, problems and the log", timeout: 30) { rows.allSatisfy { E2EViewFrames.frame($0, in: w) != nil } }
+        try await ctx.waitUntil("health, settings, problems and the log", timeout: 30) { rows.allSatisfy { E2EViewFrames.frame($0, in: w) != nil } }
       } catch {
         ctx.capture(w, "reports-send-sheet-health-missing")
         throw error
@@ -555,9 +560,17 @@ extension UISuites {
       ctx.expect(freezes.contains("main thread held 0.41 s"), "the main-thread freezes went with Dew's health", String(freezes.prefix(300)))
       ctx.expect(freezes.contains("https://secret.example.com") && !freezes.contains("token=1"), "redacted: the address a site")
       ctx.expect(!kinds.contains("journal"), "unticked, recent problems stayed")
-      let health = files.first { $0["kind"].string == "health" }?["text"].string ?? ""
+      let health = files.first { $0["name"].string == "health.json" }?["text"].string ?? ""
       let samples = (try? JSONSerialization.jsonObject(with: Data(health.utf8)) as? [String: Any])?["samples"] as? [Any]
       ctx.expect((samples?.count ?? 0) >= 2, "the health file holds the samples (\(samples?.count ?? 0))", String(health.prefix(400)) + " … " + String(health.suffix(200)))
+      // Dew's settings: every setting by its `dew settings` key, and nothing else.
+      let settingsFile = files.first { $0["name"].string == "settings.json" }
+      ctx.expect(settingsFile?["kind"].string == "health", "Dew's settings went, as a kind every server takes")
+      let settings = (try? JSONSerialization.jsonObject(with: Data((settingsFile?["text"].string ?? "").utf8))) as? [String: Any]
+      ctx.expect((settings?["settings"] as? [String: Any])?["unload-unused-pages"] is Bool && settings?.keys.count == 1,
+                 "settings.json holds the settings", String((settingsFile?["text"].string ?? "").prefix(300)))
+      ctx.expect(!(settingsFile?["text"].string ?? "").contains(NSHomeDirectory()), "and no folder")
+      _ = ctx.attach(Data((settingsFile?["text"].string ?? "").utf8), name: "settings.json")
       let log = files.first { $0["kind"].string == "log" }?["text"].string ?? ""
       ctx.expect(log.contains("e2e reports: loaded https://secret.example.com from ~"), "the log line, its address a site and the home folder ~")
       ctx.expect(!log.contains("token=1") && !log.contains(NSHomeDirectory()), "nothing more of either")
