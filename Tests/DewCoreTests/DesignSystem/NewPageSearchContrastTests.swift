@@ -10,14 +10,13 @@ import XCTest
 /// typing (`TypingFrost`): the frosted page under each card (the picture's own color at 75 % over the blur; pending:
 /// over the sharp picture) and the card's lifted tint over it, raised only as far as design rule C10 asks; in dark
 /// solved over the picture under the cards where they really lie, with the brighter gray ink. The highlighted row's
-/// tint one step up over the card in both. Over the 24 pictures (12 scenes, each its own light and dark art), their
-/// gradient fallbacks and the Custom theme's gradients, with the palette's real background in light, dark and Magic
-/// (and Custom's own), and the daily pictures under every Custom preset's frame.
+/// tint one step up over the card in both. Over the daily pictures (each scene has light and dark art) and their
+/// gradient fallbacks, with the palette's real background in light, dark and Magic, and the daily pictures under every
+/// Custom preset's frame.
 @MainActor
 final class NewPageSearchContrastTests: XCTestCase {
-  /// The 12 scenes' names, each shipped as a -light and a -dark picture.
-  private static let scenes = ["D1-clouds", "D3-sun", "D6-wisps", "D9-mountains", "D10-aurora", "D12-planet", "D15-eclipse",
-                               "D17-twin-moons", "D18-ringed-planet", "D19-prism", "D20-warm-rim", "D21-glitch"]
+  /// The 6 scenes' names, each shipped as a -light and a -dark picture: the 4 daily ones and the captures' 2.
+  private static let scenes = ["D1-clouds", "D3-sun", "D10-aurora", "D19-prism", "D20-warm-rim", "D21-glitch"]
 
   private struct Case {
     var name: String
@@ -37,8 +36,8 @@ final class NewPageSearchContrastTests: XCTestCase {
     return RGBA(r: c.r, g: c.g, b: c.b)
   }
 
-  /// Every look the New Page can show with the backgrounds it can have: the 24 pictures in the System theme and Magic, the
-  /// daily backdrops' gradients without their art likewise, and the Custom presets' gradients with their own frame color.
+  /// Every look the New Page can show with the backgrounds it can have: the daily pictures in the System theme and Magic, the
+  /// daily backdrops' gradients without their art likewise, and the daily pictures with each Custom preset's frame.
   private func cases() -> [Case] {
     var out: [Case] = []
     for scene in Self.scenes {
@@ -57,15 +56,6 @@ final class NewPageSearchContrastTests: XCTestCase {
         let name = "\(backdrop.name) gradient \(dark ? "dark" : "light")"
         out.append(Case(name: name, look: gradient, dark: dark, background: background(.system, look: gradient, dark: dark)))
         out.append(Case(name: "\(name) Magic", look: gradient, dark: dark, background: background(.magic, look: gradient, dark: dark)))
-      }
-    }
-    for preset in CustomTheme.colorPresets + CustomTheme.gradientPresets {
-      for dark in [false, true] {
-        let theme = CustomTheme.default.taking(preset)
-        let look = theme.newPageLook(dark: dark)
-        let gradient = NewPageBackdrop.Look(look.shape, look.stops.map { ($0.color.hex, $0.location) })
-        out.append(Case(name: "Custom \(preset.name) \(dark ? "dark" : "light")", look: gradient, dark: dark,
-                        background: background(.custom, look: gradient, dark: dark, custom: theme)))
       }
     }
     // The new page shows the day's picture in Personal too (the app's colours or a workspace's own): each preset's frame

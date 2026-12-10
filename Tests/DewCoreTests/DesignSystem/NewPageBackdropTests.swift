@@ -70,16 +70,11 @@ final class NewPageBackdropTests: XCTestCase {
     XCTAssertEqual(average?.b ?? 0, (Double(0xF1) + Double(0xD6)) / 2 / 255, accuracy: 0.03)
   }
 
-  /// Every daily background and every Custom preset named for one draws its dithered picture, Light and Dark: the
-  /// pictures ship in DewCore, and the colors the top bar and Magic read are the picture's.
+  /// Every daily background draws its dithered picture, Light and Dark: the pictures ship in DewCore, and the colors
+  /// the top bar and Magic read are the picture's.
   func testEveryBackgroundDrawsItsShippedPicture() throws {
-    var looks = NewPageBackdrop.all.flatMap { [("\($0.name) light", $0.light), ("\($0.name) dark", $0.dark)] }
-    for (preset, _) in CustomTheme.backdropArt {
-      let theme = CustomTheme.default.taking(preset)
-      looks += [("\(preset.name) light", theme.newPageLook(dark: false)), ("\(preset.name) dark", theme.newPageLook(dark: true))]
-    }
-    XCTAssertEqual(CustomTheme.backdropArt.count, 8)
-    XCTAssertEqual(looks.count, 24)
+    let looks = NewPageBackdrop.all.flatMap { [("\($0.name) light", $0.light), ("\($0.name) dark", $0.dark)] }
+    XCTAssertEqual(looks.count, 8)
     for (name, look) in looks {
       let picture = try XCTUnwrap(look.picture, "\(name): \(look.art ?? "no picture")")
       XCTAssertEqual(look.average, picture.average, name)
@@ -92,7 +87,5 @@ final class NewPageBackdropTests: XCTestCase {
     // The clouds under its controls: the faded ink doesn't read there, so the controls take full ink.
     XCTAssertTrue(ToolbarInk(backgrounds: clouds.topBand, isDark: !clouds.prefersLightScheme).strong)
     XCTAssertEqual(NewPageBackdrop.Look(.linear(degrees: 180), [("000000", 0), ("FFFFFF", 1)]).topBand.map(\.hex), Array(repeating: "000000", count: 9))
-    // A color that isn't a preset's keeps its gradient.
-    XCTAssertNil(CustomTheme(dots: [CustomTheme.Dot(hue: 101, chroma: 0.33)]).newPageLook(dark: false).art)
   }
 }

@@ -25,8 +25,7 @@ import IOSurface
 /// (a test arm) and `cg` (Core Graphics, 1-2 levels off). Bounded cache of rendered `.public` Metal
 /// gradient surfaces (`IOSurface`, max 2 entries) shared across `NewPage` instances so repeated `⌘T` opens hit a cached
 /// `IOSurface` (0.05 ms) instead of blocking the main thread on `MTLCommandBuffer.waitUntilCompleted()`. Exact same
-/// Metal bytes. Kept at file scope (outside `@MainActor`) so background prewarm completions store directly without
-/// hopping isolation.
+/// Metal bytes.
 private struct NewPageGradientCacheKey: Equatable, Sendable {
   var look: NewPageBackdrop.Look
   var pointWidthBits: UInt64
@@ -50,33 +49,14 @@ private struct NewPageGradientCacheKey: Equatable, Sendable {
 }
 
 private final class NewPageGradientCache: @unchecked Sendable {
-  private final class Inflight: @unchecked Sendable {
-    let key: NewPageGradientCacheKey
-    let group = DispatchGroup()
-    var surface: IOSurface?
-    init(key: NewPageGradientCacheKey) { self.key = key }
-  }
-
   static let shared = NewPageGradientCache()
   private let lock = NSLock()
   private var entries: [(key: NewPageGradientCacheKey, surface: IOSurface)] = []
-  private var inflight: [Inflight] = []
 
-  /// Returns a cached surface, awaiting an in-flight prewarm for the exact same key and reading its result directly
-  /// so cache eviction between completion and wake never forces a second render.
   func surface(for key: NewPageGradientCacheKey) -> IOSurface? {
     lock.lock()
-    if let hit = entries.first(where: { $0.key == key })?.surface {
-      lock.unlock()
-      return hit
-    }
-    let pending = inflight.first(where: { $0.key == key })
-    lock.unlock()
-    if let pending {
-      pending.group.wait()
-      return pending.surface
-    }
-    return nil
+    defer { lock.unlock() }
+    return entries.first(where: { $0.key == key })?.surface
   }
 
   func store(_ surface: IOSurface, for key: NewPageGradientCacheKey) {
@@ -85,36 +65,6 @@ private final class NewPageGradientCache: @unchecked Sendable {
     entries.removeAll { $0.key == key }
     entries.append((key, surface))
     if entries.count > 2 { entries.removeFirst(entries.count - 2) }
-  }
-
-  func beginPrewarm(_ key: NewPageGradientCacheKey) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    if entries.contains(where: { $0.key == key }) || inflight.contains(where: { $0.key == key }) { return false }
-    let job = Inflight(key: key)
-    job.group.enter()
-    inflight.append(job)
-    return true
-  }
-
-  func endPrewarm(_ key: NewPageGradientCacheKey, surface: IOSurface?) {
-    lock.lock()
-    var finished: [Inflight] = []
-    inflight.removeAll { job in
-      if job.key == key {
-        job.surface = surface
-        finished.append(job)
-        return true
-      }
-      return false
-    }
-    if let surface {
-      entries.removeAll { $0.key == key }
-      entries.append((key, surface))
-      if entries.count > 2 { entries.removeFirst(entries.count - 2) }
-    }
-    lock.unlock()
-    for job in finished { job.group.leave() }
   }
 }
 
@@ -235,23 +185,6 @@ final class NewPage: NSView {
   }
   private static var frostImageCache: [FrostCacheEntry] = []
 
-  /// Pre-renders the `.public` Metal gradient surface for `look` at `size` off the main thread so the first `⌘T` hits
-  /// `NewPageGradientCache` instead of stalling on synchronous Metal render+wait.
-  static func prewarm(look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat) {
-    guard !GradientPath.timesDraws, GradientPath.chosen == .public, look.art == nil,
-          size.width > 0, size.height > 0, scale > 0 else { return }
-    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
-    guard pixels.width > 0, pixels.height > 0 else { return }
-    let key = NewPageGradientCacheKey(look: look, size: size, pixels: pixels, scale: scale, reach: reach)
-    guard NewPageGradientCache.shared.beginPrewarm(key) else { return }
-    var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
-    fill.origin = CGPoint(x: 0, y: -reach)
-    let immutableFill = fill
-    DispatchQueue.global(qos: .userInitiated).async {
-      let out = GradientMetal.render(immutableFill, pixels: pixels, scale: scale)
-      NewPageGradientCache.shared.endPrewarm(key, surface: out?.surface)
-    }
-  }
   /// The frosted picture's contexts (`frostedPicture`), one per window color space, each working in that space's own
   /// encoded values, not Core Image's default linear light: Core Animation's blur mixes the encoded values of the
   /// window's backing, so a light cloud spreads less into a dark sky. Blurred in linear light, a dark picture came out

@@ -180,21 +180,6 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     }
   }
 
-  /// The new page's look: the frame's colors a little lighter (light) or darker (dark), less colorful, as one gradient
-  /// from the top, leaning right like the frame's (a single dot fades to a softer shade of itself), so a new page reads as part of the theme but stays calm.
-  public func newPageColors(dark: Bool, count: Int = 17) -> [RGBA] {
-    let path: [Dot] = isGradient ? dots : [main, Dot(hue: main.hue + 18, chroma: main.chroma * 0.55)]
-    return Self.samples(path, count: count).map { dot in
-      if dark {
-        // As colorful as the frame (HSLuv), a touch darker, so the page reads as the theme, not as plain charcoal.
-        return RGBA(hsluv: HSLuvColor(hue: dot.hue, saturation: dot.chroma * framePastel(dark: true),
-                                      lightness: max(9, frameLightness(dark: true) - 1)))
-      }
-      return RGBA(hpluv: HPLuvColor(hue: dot.hue, pastelSaturation: dot.chroma * framePastel(dark: false) * 0.8,
-                                    lightness: min(97.5, frameLightness(dark: false) + 2.5)))
-    }
-  }
-
   /// Whether the main dot is colorful enough to give an accent (else Dew's mandarin stays).
   public var hasOwnAccent: Bool { main.chroma >= 0.18 }
 
@@ -371,32 +356,6 @@ extension CustomTheme {
   public func uses(_ preset: Preset) -> Bool { dots == preset.theme.dots }
 }
 
-// MARK: - New page
-
-extension CustomTheme {
-  /// The new page's backdrop in the Custom theme: `newPageColors` as one gradient from the top, leaning right like the
-  /// frame's, under the preset's dithered picture when its colors are a preset that has one (`backdropArt`).
-  public func newPageLook(dark: Bool) -> NewPageBackdrop.Look {
-    let colors = newPageColors(dark: dark, count: 9)
-    let stops = colors.enumerated().map { index, color in ("#" + color.hex, Double(index) / Double(max(1, colors.count - 1))) }
-    let art = Self.backdropArt.first { uses($0.preset) }.map { "backdrop-\($0.scene)-\(dark ? "dark" : "light")" }
-    return NewPageBackdrop.Look(.linear(degrees: 160), stops, art: art)
-  }
-
-  /// The presets with a dithered new page picture, by scene; the others keep the gradient.
-  public static let backdropArt: [(preset: Preset, scene: String)] = {
-    let scenes: [(String, String)] = [
-      ("Sunrise", "D15-eclipse"), ("Peach sky", "D6-wisps"), ("Meadow", "D21-glitch"), ("Tide", "D17-twin-moons"),
-      ("Dusk", "D9-mountains"), ("Aurora", "D10-aurora"), ("Orchard", "D18-ringed-planet"), ("Mandarin", "D12-planet"),
-    ]
-    let presets = colorPresets + gradientPresets
-    return scenes.compactMap { name, scene -> (preset: Preset, scene: String)? in
-      guard let preset = presets.first(where: { $0.name == name }) else { return nil }
-      return (preset: preset, scene: scene)
-    }
-  }()
-}
-
 // MARK: - JSON
 
 extension CustomTheme {
@@ -422,8 +381,10 @@ extension CustomTheme {
     return "\(colors), \(Int((intensity * 100).rounded()))% strong, \(look)"
   }
 
-  /// Its colors by name, main first: "Blue and pink".
+  /// Its colors by name: a swatch's own name when they're one of the picker's ("Lilac"), else by hue, main first
+  /// ("Blue and pink").
   public var colorNames: String {
+    if let preset = Self.presetPages.joined().first(where: { uses($0) }) { return preset.name }
     var names: [String] = []
     for dot in dots {
       let name = Self.colorName(dot)

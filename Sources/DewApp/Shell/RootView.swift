@@ -1427,7 +1427,6 @@ final class RootView: NSView {
     scheduleNewPagePrewarm()
   }
 
-  private var newPagePrewarmScheduled = false
   private var searchFrostPrewarmed: (art: String, size: CGSize)?
 
   /// The New Page's own search shows the picture's frost from its first frame, inside its glass. The main card's frost
@@ -1447,31 +1446,9 @@ final class RootView: NSView {
     NewPage.prewarmSearchFrost(look: look, box: box, scale: window.backingScaleFactor, space: space)
   }
 
-  /// Pre-renders the New Page `.public` Metal gradient off the main thread once the window has settled so the very
-  /// first `⌘T` hits `NewPage`'s `IOSurface` cache instead of blocking on GPU sync.
+  /// The New Page's search frost is worked out once the window has settled (`prewarmSearchFrost`).
   private func scheduleNewPagePrewarm() {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in MainActor.assumeIsolated { self?.prewarmSearchFrost() } }
-    guard !newPagePrewarmScheduled, window != nil,
-          GradientPath.chosen == .public, !GradientPath.timesDraws else { return }
-    newPagePrewarmScheduled = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self, let window = self.window, !self.app.isClosed,
-              GradientPath.chosen == .public, !GradientPath.timesDraws else { return }
-        let size = self.mainCard.bounds.size
-        guard size.width > 0, size.height > 0 else { return }
-        // Built-in themes and art-backed Custom presets render dithered PNGs rather than the Metal gradient, and
-        // constructing their `NewPageBackdrop.Look` synchronously decodes `BackdropArt` PNGs on the main thread.
-        guard self.app.palette.setting == .custom,
-              !CustomTheme.backdropArt.contains(where: { self.app.palette.customTheme.uses($0.preset) }) else { return }
-        let look = NewPageLook.look(self.app.palette)
-        guard look.art == nil else { return }
-        let rect = self.convert(self.mainCard.bounds, from: self.mainCard)
-        let titleBar = self.bounds.height - window.contentLayoutRect.maxY
-        let reach = max(0, min(rect.minY, titleBar)).rounded()
-        NewPage.prewarm(look: look, size: size, scale: window.backingScaleFactor, reach: reach)
-      }
-    }
   }
 
   /// The root sets the window's `contentMinSize` to 0 × 0 once it's in the window; `MainWindow`
