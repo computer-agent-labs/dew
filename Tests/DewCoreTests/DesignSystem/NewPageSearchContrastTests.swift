@@ -12,7 +12,7 @@ import XCTest
 /// solved over the picture under the cards where they really lie, with the brighter gray ink. The highlighted row's
 /// tint one step up over the card in both. Over the 24 pictures (12 scenes, each its own light and dark art), their
 /// gradient fallbacks and the Custom theme's gradients, with the palette's real background in light, dark and Magic
-/// (and Custom's own).
+/// (and Custom's own), and the daily pictures under every Custom preset's frame.
 @MainActor
 final class NewPageSearchContrastTests: XCTestCase {
   /// The 12 scenes' names, each shipped as a -light and a -dark picture.
@@ -66,6 +66,17 @@ final class NewPageSearchContrastTests: XCTestCase {
         let gradient = NewPageBackdrop.Look(look.shape, look.stops.map { ($0.color.hex, $0.location) })
         out.append(Case(name: "Custom \(preset.name) \(dark ? "dark" : "light")", look: gradient, dark: dark,
                         background: background(.custom, look: gradient, dark: dark, custom: theme)))
+      }
+    }
+    // The new page shows the day's picture in Personal too (the app's colours or a workspace's own): each preset's frame
+    // colour over each daily picture.
+    for backdrop in NewPageBackdrop.all {
+      for dark in [false, true] {
+        let look = backdrop.look(dark: dark)
+        for preset in CustomTheme.colourPresets + CustomTheme.gradientPresets {
+          out.append(Case(name: "\(backdrop.name) Custom \(preset.name) \(dark ? "dark" : "light")", look: look, dark: dark,
+                          background: background(.custom, look: look, dark: dark, custom: CustomTheme.default.taking(preset))))
+        }
       }
     }
     return out

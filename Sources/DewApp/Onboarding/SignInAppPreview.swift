@@ -1285,8 +1285,8 @@ final class PreviewWindow: NSView {
         picture.minificationFilter = .trilinear
       }
     case .newPage:
-      // Personal: the Custom theme's backdrop in place of the day's.
-      let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
+      // The day's picture, Personal too (`NewPageLook`).
+      let look = NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
       // A look with a picture (the day's dithered art, `BackdropArt`) draws it instead of the gradient, aspect fill
       // with no smoothing in the page's frame, clipped, as `NewPage` does. The image lands aspect fill, centered, its
       // edges on the screen's pixels in the window's own points (the preview is scaled after its layout), the picture

@@ -343,7 +343,7 @@ enum UIScenarios {
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       wsthemeplain, wsthemeplaindark, wsthemewindow, wsthemewindowdark, wsthemerow, wsthemerowdark, wsthemerowplain,
       wsthemepicker, wsthemepickerdark, wsthemefirst, wsthemesearch, wsthemeprefs, wsthemelight, wsthemepersonal, wsthemepersonalall,
-      wsthemenew, wsthemenewpicked,
+      wsthemenew, wsthemenewpicked, wsthemecolours, wsthemecoloursdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -1255,6 +1255,35 @@ enum UIScenarios {
         default: break
         }
         try? await Task.sleep(for: .milliseconds(500))
+      case .wsthemecolours, .wsthemecoloursdark:
+        // The window over a new page (the day's picture) as Home's own colours change: Default (the app on Magic), each
+        // of the Theme row's 7 swatches, Dusk's two colours, then Default again with the app on Personal
+        // (`wsthemecolours[dark]-<NN>-<name>.png`). On a light Mac, or a dark one.
+        if self == .wsthemecoloursdark {
+          NSApp.appearance = NSAppearance(named: .darkAqua)
+          try? await Task.sleep(for: .milliseconds(300))
+        }
+        app.preferences.colorScheme = .magic
+        app.preferences.customTheme = CustomTheme.default
+        _ = app.newPage(inSide: false)
+        app.updatePalette()
+        try? await Task.sleep(for: .milliseconds(800))
+        let presets = CustomTheme.colourPresets + [CustomTheme.gradientPresets[4]]
+        var steps: [(name: String, theme: CustomTheme?)] = [("default", nil)]
+        steps += presets.map { ($0.name.lowercased().replacingOccurrences(of: " ", with: "-"), CustomTheme.default.taking($0)) }
+        for (i, step) in steps.enumerated() {
+          if let id = ws?.id { app.setWorkspaceTheme(step.theme, for: id) }
+          app.updatePalette()
+          try? await Task.sleep(for: .milliseconds(700))
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+            String(format: "%@-%02d-%@.png", rawValue, i, step.name)))
+        }
+        if let id = ws?.id { app.setWorkspaceTheme(nil, for: id) }
+        app.preferences.colorScheme = .custom
+        app.updatePalette()
+        try? await Task.sleep(for: .milliseconds(700))
+        WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+          String(format: "%@-%02d-app-personal.png", rawValue, steps.count)))
       case .prefslook, .prefslookdark:
         // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
         app.preferences.colorScheme = self == .prefslookdark ? .dark : .light
@@ -2626,6 +2655,11 @@ enum UIScenarios {
         if [.wsthemenew, .wsthemenewpicked].contains(self), let made = app.currentWorkspace, made.title?.isEmpty != false {
           app.actions.deleteWorkspace(made, undoable: false, userInitiated: false)
         }
+        if let id = app.currentWorkspace?.id { app.setWorkspaceTheme(nil, for: id) }
+        app.preferences.colorScheme = .magic
+        NSApp.appearance = nil
+        app.updatePalette()
+      case .wsthemecolours, .wsthemecoloursdark:
         if let id = app.currentWorkspace?.id { app.setWorkspaceTheme(nil, for: id) }
         app.preferences.colorScheme = .magic
         NSApp.appearance = nil

@@ -14,8 +14,7 @@ enum NewPageLook {
     if let scene = pinnedScene {
       return NewPageBackdrop.Look(.linear(degrees: 160), [("808080", 0), ("808080", 1)], art: "backdrop-\(scene)-\(dark ? "dark" : "light")")
     }
-    // The Custom theme's new page is its own colors, softer (`CustomTheme.newPageColors`).
-    if palette.setting == .custom { return palette.customTheme.newPageLook(dark: dark) }
+    // The day's picture in every theme: Personal colors (the app's, or a workspace's own) tint the frame, not the page.
     return NewPageBackdrop.pick(on: pinnedDate ?? date ?? Date()).look(dark: dark)
   }
 
