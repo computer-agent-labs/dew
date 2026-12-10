@@ -472,7 +472,8 @@ final class PageCardsLayerView: NSView {
     case .keyDown:
       // Return, Enter, and Space (with Full Keyboard Access it presses the focused button).
       guard [36, 76, 49].contains(event.keyCode) else { return false }
-      return PageCards.shownLayers(in: window).contains { $0.inAnswerGuard && takesKeys($0) }
+      // Only a question in sight: one placed under the sign-in or setup card leaves the keys to what shows.
+      return PageCards.shownLayers(in: window).contains { !$0.isHiddenOrHasHiddenAncestor && $0.inAnswerGuard && takesKeys($0) }
     default:
       return false
     }

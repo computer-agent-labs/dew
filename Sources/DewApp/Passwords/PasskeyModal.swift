@@ -111,7 +111,10 @@ final class PasskeyModal: SizedModal {
     request.onChange = { [weak self] in self?.refresh() }
     refresh()
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self) else { return event }
+      // Not while out of sight: Return would take the picked way unseen.
+      guard let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor, PageCardsLayerView.takesKeys(self) else {
+        return event
+      }
       return self.moveSelection(event) ? nil : event
     }
     focusPIN()

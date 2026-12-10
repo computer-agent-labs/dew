@@ -157,8 +157,10 @@ final class ScreenSharePickerView: NSView {
     if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
     guard window != nil, !picker.isThisPageOnly else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      // ↑ / ↓ only on the card that takes the keys (not a split view's other pane's: `PageCardsLayerView.takesKeys`).
-      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self), self.moveChoice(event) else {
+      // ↑ / ↓ only on the card that takes the keys (not a split view's other pane's: `PageCardsLayerView.takesKeys`), and
+      // never while it's out of sight.
+      guard let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor, PageCardsLayerView.takesKeys(self),
+            self.moveChoice(event) else {
         return event
       }
       return nil

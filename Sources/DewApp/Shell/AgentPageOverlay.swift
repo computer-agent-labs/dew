@@ -886,12 +886,13 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// ↩ and esc in its window, unless the person is typing in the page or a field.
+  /// ↩ and esc in its window, unless the person is typing in the page or a field, or the banner is out of sight.
   private func key(_ event: NSEvent) -> Bool {
     // Any key but ↩, keypad Enter and esc is never the card's: it goes on before the window and the typing walk up the
     // first responder's views (`DEW_KEY_PATH_FULL=1`: after them).
     if !KeyPathSwitch.full, ![36, 76, 53].contains(event.keyCode) { return false }
-    guard let window, event.window === window, !AgentAskCard.personIsTyping(in: window),
+    // Not while out of sight (hidden, or its page under the sign-in or setup card): ↩ would tell the agent Done unseen.
+    guard let window, event.window === window, !isHiddenOrHasHiddenAncestor, !AgentAskCard.personIsTyping(in: window),
           event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]).isEmpty else { return false }
     switch event.keyCode {
     case 36, 76:
