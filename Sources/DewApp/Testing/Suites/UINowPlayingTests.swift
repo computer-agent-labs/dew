@@ -815,7 +815,7 @@ extension UISuites {
 
     // The card follows the video out of sight, with the float: another app's window over it in the main window, or over
     // its mini-window.
-    s.test("now playing: the card comes with the float when another app's window covers the video in the main window or a mini-window, stays with it while that window moves off, and goes when Dew is back; with the setting off a window covered whole shows none, as without it",
+    s.test("now playing: the card comes with the float when another app's window covers the video in the main window or a mini-window, stays with it while that window moves off or a click brings only the browser window forward, and goes when Dew is back; with the setting off a window covered whole shows none, as without it",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -870,13 +870,243 @@ extension UISuites {
       ctx.onCleanup { app.effects.miniWindows.close(tabID: tabID) }
       await ctx.sleep(0.6)
       ctx.expect(p.app.nowPlaying.card == nil, "no card while the mini-window shows")
+      // The small mini-window's page wraps its text, and its log grows above the video: kept at the top of the page's view,
+      // the video stays in sight there.
+      _ = try await ctx.js(p.browser, "(() => { const a = document.getElementById('a'); a.style.position = 'fixed'; a.style.top = '0'; a.style.left = '0'; return true; })()")
       cover = try await CoverWindow(ctx, mini.frame.insetBy(dx: -20, dy: -20))
       pips.expectTogether(await pips.cardAndFloat(p), "another app's window over the mini-window")
       await stays(cover, to: NSPoint(x: mini.frame.maxX + 60, y: mini.frame.minY), "the mini-window")
+
+      // Over most of its video again, a sliver of the mini-window still showing (no occlusion change, and nothing reads
+      // while it floats), then a click in the browser window: only that window comes forward and the mini-window's page
+      // is still out of sight, so the float and the card stay, with no gap.
+      // The video sits at the top left of the page's view: the cover goes over all of it, the sliver on the mini-window's
+      // right, past the video.
+      let miniVideo = try await pips.videoOnScreen(p.browser, id: "a")
+      let coverSize = mini.frame.insetBy(dx: -20, dy: -20).size
+      let coverOrigin = NSPoint(x: mini.frame.minX - 20 - 60, y: min(mini.frame.minY - 20, miniVideo.minY - 10))
+      ctx.expect(NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: 5, dy: 5).contains(miniVideo),
+                 "the video lies under the cover, clear of the sliver")
+      cover.move(to: coverOrigin)
+      await ctx.sleep(0.8)
+      ctx.expect(mini.occlusionState.contains(.visible), "a sliver of the mini-window still shows")
+      let covered = NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: -10, dy: -10)
+      // In the sidebar, clear of its rows and card: the page's own place shows "Page open in mini-window", whose click
+      // brings the page back.
+      let w = p.w.frame
+      let standIn = p.frame("content.poppedOutPlaceholder.\(p.tab.id.uuidString)").map { p.w.convertToScreen($0) } ?? .zero
+      let spot = [NSPoint(x: w.minX + 100, y: w.midY), NSPoint(x: w.minX + 100, y: w.minY + w.height * 0.35)]
+        .first { !covered.contains($0) && !mini.frame.insetBy(dx: -10, dy: -10).contains($0) && !standIn.contains($0) }
+      await FloatMouse.click(at: try ctx.unwrap(spot, "a spot in the browser window clear of the mini-window and the cover"))
+      var gap = false
+      let clickedAt = Date()
+      while Date().timeIntervalSince(clickedAt) < 1.5 {
+        if !p.tab.liveState.isInPictureInPicture || p.app.nowPlaying.card?.id != p.tab.id { gap = true }
+        await ctx.sleep(0.02)
+      }
+      ctx.expect(NSApp.isActive, "the click brought Dew forward")
+      ctx.expect(!gap, "a click in the browser window, the mini-window still covered: the float and the card stay, with no gap")
       cover.close()
       NSApp.activate(ignoringOtherApps: true)
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("back with the mini-window, the card goes", timeout: 6) { p.app.nowPlaying.card == nil }
+    }
+
+    // A float's buttons and a drag on it work from another app: Dew made active by the click isn't the person coming back,
+    // and a float Dew closes waits for the mouse button.
+    s.test("auto picture in picture: from another app the float's play / pause, back to tab, close and a drag work without the click counting as coming back, floated out of sight (partly or wholly covered) or on leaving the page; a click in the browser window, the Dock or back to tab is coming back, and a float closed under a drag closes on release",
+           timeout: 300, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      @MainActor func floating(_ what: String) async throws -> NSRect {
+        try await ctx.waitUntil(what, timeout: 6) { p.tab.liveState.isInPictureInPicture && pips.windows().first != nil }
+        await ctx.sleep(0.6)
+        return try ctx.unwrap(pips.windows().first?.frame, "the float")
+      }
+      /// The float's frame now (it can settle after it shows).
+      @MainActor func float() -> NSRect { pips.windows().first?.frame ?? .zero }
+      /// Still floating, the browser window not the one with the keyboard.
+      @MainActor func stillAway(_ what: String) {
+        ctx.expect(p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty, "\(what): the video still floats")
+        ctx.expect(NSApp.keyWindow !== p.w, "\(what): the browser window doesn't take the keyboard")
+      }
+      /// The float gone and the page no longer in Picture in Picture: never a page reporting it with no window.
+      @MainActor func closed(_ what: String, within seconds: TimeInterval = 5) async {
+        let gone = await ctx.poll(timeout: seconds, interval: 0.1) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
+        ctx.expect(gone, what, "in Picture in Picture \(p.tab.liveState.isInPictureInPicture), float windows \(pips.windows().count)")
+      }
+      @MainActor func backToDew() async throws {
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew in front again", timeout: 5) { NSApp.isActive && NSApp.keyWindow === p.w }
+      }
+      // The float's controls (Chromium 158): back to tab and close at its top right, play / pause in its middle; a clear
+      // spot of video a quarter in and a fifth down.
+      func backToTab(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 40, y: f.maxY - 17) }
+      func closeButton(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 17, y: f.maxY - 17) }
+      func middle(_ f: NSRect) -> NSPoint { NSPoint(x: f.midX, y: f.midY) }
+      func clear(_ f: NSRect) -> NSPoint { NSPoint(x: f.minX + f.width * 0.25, y: f.maxY - f.height * 0.22) }
+      /// The pointer onto the control on the float as it is now (its controls come up under the pointer), the float
+      /// captured as it's pressed, then the click and a moment for it to act.
+      @MainActor func press(_ at: (NSRect) -> NSPoint, _ name: String) async {
+        await FloatMouse.move(to: at(float()))
+        await ctx.sleep(0.6)
+        let point = at(float())
+        await FloatMouse.move(to: point)
+        if let w = pips.windows().first { _ = ctx.capture(w, "press-\(name)") }
+        FloatMouse.post(.leftMouseDown, point)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        FloatMouse.post(.leftMouseUp, point)
+        await ctx.sleep(0.6)
+      }
+      @MainActor func playPause(_ what: String) async {
+        let before = await paused()
+        await press(middle, what)
+        let toggled = await ctx.poll(timeout: 3, interval: 0.1) { await paused() != before }
+        let after = await paused()
+        ctx.expect(toggled, "\(what): play / pause on the float reaches the page", "paused \(before) -> \(after)")
+        stillAway(what)
+      }
+      /// `forward`: Dew comes to the front too. For a float from leaving the page it doesn't always from another app (the
+      /// page is shown, Dew sometimes stays behind that app): the same without Automatic Picture in Picture, so only told.
+      @MainActor func backToTabWorks(_ what: String, forward expected: Bool = true) async {
+        await press(backToTab, "\(what) back to tab")
+        await closed("\(what): back to tab closes the float")
+        ctx.expect(await ctx.poll(timeout: 3, interval: 0.05) { p.d.e2eActiveTabID() == p.id }, "\(what): back to tab shows the page")
+        let forward = await ctx.poll(timeout: 3, interval: 0.05) { NSApp.isActive && p.w.isKeyWindow }
+        if expected {
+          ctx.expect(forward, "\(what): back to tab brings Dew's window forward", "active \(NSApp.isActive), window key \(p.w.isKeyWindow)")
+        } else {
+          ctx.log("\(what): back to tab, Dew \(forward ? "came" : "didn't come") to the front")
+        }
+      }
+      @MainActor func closeWorks(_ what: String) async {
+        await press(closeButton, "\(what) close")
+        await closed("\(what): close closes the float")
+        await ctx.sleep(1.5)
+        ctx.expect(!p.tab.liveState.isInPictureInPicture, "\(what): and it stays closed")
+      }
+      /// A new float from leaving the page in Dew, then another app in front.
+      @MainActor func leftPageFloat(_ what: String) async throws -> CoverWindow {
+        try await backToDew()
+        if p.d.e2eActiveTabID() == p.other { try await p.back(); await ctx.sleep(0.6) }
+        if await paused() { try await p.play() }
+        try await p.leave()
+        _ = try await floating("\(what): leaving the page floats it")
+        return try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 200, height: 150))
+      }
+      /// A new float from another app's window over the video (or over the whole window).
+      @MainActor func outOfSightFloat(_ what: String, whole: Bool = false) async throws -> CoverWindow {
+        try await backToDew()
+        if p.d.e2eActiveTabID() == p.other { try await p.back(); await ctx.sleep(0.6) }
+        if await paused() { try await p.play() }
+        // Where the video is now (the window can have moved).
+        let video = try await pips.videoOnScreen(p.browser, id: "a")
+        let cover = try await CoverWindow(ctx, whole ? p.w.frame.insetBy(dx: -20, dy: -20) : video.insetBy(dx: -20, dy: -20))
+        _ = try await floating("\(what): covered, it floats")
+        return cover
+      }
+      @MainActor func done(_ cover: CoverWindow) async throws {
+        cover.close()
+        if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+        try await ctx.waitUntil("the float gone before the next case", timeout: 5) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
+      }
+
+      // Partly covered: play / pause and a drag keep it; then a click in the browser window is coming back.
+      var cover = try await outOfSightFloat("partly covered")
+      await playPause("partly covered, pause")
+      let start = float()
+      await FloatMouse.drag(from: clear(start), by: CGVector(dx: -90, dy: -70))
+      await ctx.sleep(1.2)
+      ctx.expect(abs(float().minX - start.minX) > 40, "the drag moves the float", "\(float()) from \(start)")
+      stillAway("a drag of the float")
+      await playPause("partly covered, play")
+      // A click in the browser window (its page's right side, clear of the other app's window): the person is back.
+      await FloatMouse.click(at: NSPoint(x: p.w.frame.maxX - 60, y: p.w.frame.midY))
+      try await ctx.waitUntil("a click in the browser window: Dew in front", timeout: 5) { NSApp.isActive }
+      await closed("a click in the browser window is coming back: it closes")
+      try await done(cover)
+
+      // Covered whole: a click on the float's video, then the covering window gone: the browser window showing again
+      // isn't coming back. Then another app, and back from the Dock: that is (a Dock click brings every window forward, as
+      // ⌘-Tab does: the same activation; a posted ⌘-Tab doesn't reach the app switcher on the test hosts).
+      cover = try await outOfSightFloat("covered whole", whole: true)
+      await press(clear, "covered whole video")
+      stillAway("a click on the float's video")
+      cover.close()
+      await ctx.sleep(1.5)
+      stillAway("the covering window gone after a click on the float")
+      let next = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 160, height: 120))
+      ctx.expect(p.tab.liveState.isInPictureInPicture, "another app in front: the video still floats")
+      await ctx.sleep(0.6)
+      // The other app's icon joins the Dock too: Dew's item where it settles.
+      var item = try ctx.unwrap(FloatMouse.dockItem(), "Dew's item in the Dock")
+      for _ in 0..<20 {
+        await ctx.sleep(0.25)
+        guard let now = FloatMouse.dockItem() else { break }
+        if now == item { break }
+        item = now
+      }
+      await FloatMouse.click(at: NSPoint(x: item.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - item.y))
+      try await ctx.waitUntil("a click on Dew's Dock item brings Dew forward", timeout: 5) { NSApp.isActive }
+      await closed("back from the Dock is coming back: it closes")
+      try await done(next)
+
+      // The float left with the keyboard (a click on its video), another app in front, then back by a click in the browser
+      // window: that click is coming back, though the float had the keyboard last.
+      cover = try await outOfSightFloat("a click on the float, then away")
+      await press(clear, "float video before going away")
+      stillAway("a click on the float's video")
+      let away = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 160, height: 120))
+      ctx.expect(p.tab.liveState.isInPictureInPicture, "another app in front again: the video still floats")
+      await FloatMouse.click(at: NSPoint(x: p.w.frame.maxX - 60, y: p.w.frame.midY))
+      try await ctx.waitUntil("back by a click in the browser window: Dew in front", timeout: 5) { NSApp.isActive }
+      await closed("back by a click in the browser window, the float having had the keyboard: it closes")
+      away.close()
+      try await done(cover)
+
+      // The float's buttons, each on a float of its own.
+      cover = try await outOfSightFloat("out of sight, close")
+      await closeWorks("out of sight")
+      try await done(cover)
+      cover = try await outOfSightFloat("covered whole, close", whole: true)
+      await closeWorks("covered whole")
+      try await done(cover)
+      cover = try await leftPageFloat("left page, close")
+      await closeWorks("left page")
+      try await done(cover)
+      cover = try await outOfSightFloat("out of sight, back to tab")
+      await backToTabWorks("out of sight")
+      try await done(cover)
+      cover = try await leftPageFloat("left page, back to tab")
+      await backToTabWorks("left page", forward: false)
+      try await done(cover)
+      cover = try await leftPageFloat("left page, play / pause")
+      await playPause("left page, pause")
+      await playPause("left page, play")
+      try await done(cover)
+
+      // Dew closes its float while a drag on it is still held (the page shown again in Dew): it closes on release, and the
+      // page doesn't stay in Picture in Picture.
+      cover = try await leftPageFloat("closed under a drag")
+      let held = float()
+      await FloatMouse.move(to: clear(held))
+      FloatMouse.post(.leftMouseDown, clear(held))
+      for i in 1...8 {
+        FloatMouse.post(.leftMouseDragged, NSPoint(x: clear(held).x - CGFloat(i) * 4, y: clear(held).y - CGFloat(i) * 3))
+        try? await Task.sleep(nanoseconds: 16_000_000)
+      }
+      await p.d.e2eSelectTab(id: p.id)
+      await ctx.sleep(1.0)
+      ctx.expect(p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty, "the page shown again under a drag: the float waits for the release")
+      FloatMouse.post(.leftMouseUp, NSPoint(x: clear(held).x - 32, y: clear(held).y - 24))
+      await closed("released, it closes", within: 3)
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { !(await paused()) }, "and the video plays on in the page")
+      cover.close()
     }
 
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
@@ -1021,8 +1251,8 @@ final class CoverWindow {
         $.NSMakeRect(\(rect.minX), \(rect.minY), \(rect.width), \(rect.height)), 0, 2, false);
       w.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.2, 0.45, 0.55, 1);
       w.makeKeyAndOrderFront(null);
-      // Asks for the front until it has it (2 s at most), then never again, so Dew can take it back; each line of the
-      // control file ("x y") moves the window there.
+      // Asks for the front until it has it (2 s at most) or the test says it's settled, then never again, so Dew can take
+      // it back; each other line of the control file ("x y") moves the window there.
       let seen = 0, turns = 0, asked = false;
       while (true) {
         if (!asked && turns++ < 40) {
@@ -1033,6 +1263,7 @@ final class CoverWindow {
         if (text.isNil()) continue;
         const lines = ObjC.unwrap(text).split('\\n').filter(l => l.length);
         for (; seen < lines.length; seen++) {
+          if (lines[seen] === 'settled') { asked = true; continue; }
           const [x, y] = lines[seen].split(' ').map(Number);
           w.setFrameOrigin($.NSMakePoint(x, y));
         }
@@ -1052,15 +1283,23 @@ final class CoverWindow {
     }
     if !yielded { NSApp.deactivate() }
     try await ctx.waitUntil("the other app in front", timeout: 5) { !NSApp.isActive }
+    // Its script asks for the front until it sees it has it: once it's in front, told to stop (it reads the control file
+    // each 50 ms turn), so Dew brought forward after isn't taken back.
+    _ = await ctx.poll(timeout: 2, interval: 0.05) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    write("settled")
     await ctx.sleep(0.2)
+  }
+
+  private func write(_ line: String) {
+    guard let handle = try? FileHandle(forWritingTo: control) else { return }
+    handle.seekToEndOfFile()
+    handle.write(Data("\(line)\n".utf8))
+    try? handle.close()
   }
 
   /// Its window's bottom-left corner to `origin` (screen points), its app still in front.
   func move(to origin: NSPoint) {
-    guard let handle = try? FileHandle(forWritingTo: control) else { return }
-    handle.seekToEndOfFile()
-    handle.write(Data("\(Int(origin.x)) \(Int(origin.y))\n".utf8))
-    try? handle.close()
+    write("\(Int(origin.x)) \(Int(origin.y))")
   }
 
   func close() {
@@ -1450,5 +1689,70 @@ extension UISuites {
     let overRow = topDown ? (linesRect.minY + showing) - (cardRect.maxY - rowSpan) : (cardRect.minY + rowSpan) - (linesRect.maxY - showing)
     return (gap(shownCard, shownTitle, shownRoot) - gap(card, titleLayer, root), opacity, overRow,
             showing - NowPlayingCard.TitleLines.ringRoom)
+  }
+}
+
+/// The real mouse on a floating video window (HID events, as a person's: a posted event skips what the window server
+/// does with a click, activating the app among it).
+@MainActor
+private enum FloatMouse {
+  static let source = CGEventSource(stateID: .hidSystemState)
+
+  static func post(_ type: CGEventType, _ p: NSPoint) {
+    let point = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y)
+    CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+  }
+
+  /// In small steps from where the pointer is, then a moment for the float's controls to show.
+  static func move(to target: NSPoint) async {
+    let start = NSEvent.mouseLocation
+    let n = max(1, Int((hypot(target.x - start.x, target.y - start.y) / 6).rounded(.up)))
+    for i in 1...n {
+      let t = CGFloat(i) / CGFloat(n)
+      post(.mouseMoved, NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t))
+      try? await Task.sleep(nanoseconds: 8_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 400_000_000)
+  }
+
+  static func click(at p: NSPoint) async {
+    await move(to: p)
+    post(.leftMouseDown, p)
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    post(.leftMouseUp, p)
+  }
+
+  /// Dew's item in the Dock, its middle (global, top-left), by the Dock's accessibility.
+  static func dockItem() -> CGPoint? {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+    let name = NSRunningApplication.current.localizedName ?? "Dew"
+    func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+      var value: CFTypeRef?
+      AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+      return value
+    }
+    for list in value(AXUIElementCreateApplication(dock.processIdentifier), kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+      for item in value(list, kAXChildrenAttribute) as? [AXUIElement] ?? [] where value(item, kAXTitleAttribute) as? String == name {
+        guard let position = value(item, kAXPositionAttribute), let size = value(item, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        AXValueGetValue(position as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        return CGPoint(x: origin.x + extent.width / 2, y: origin.y + extent.height / 2)
+      }
+    }
+    return nil
+  }
+
+  static func drag(from p: NSPoint, by d: CGVector) async {
+    await move(to: p)
+    post(.leftMouseDown, p)
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    for i in 1...20 {
+      let t = CGFloat(i) / 20
+      post(.leftMouseDragged, NSPoint(x: p.x + d.dx * t, y: p.y + d.dy * t))
+      try? await Task.sleep(nanoseconds: 16_000_000)
+    }
+    post(.leftMouseUp, NSPoint(x: p.x + d.dx, y: p.y + d.dy))
   }
 }

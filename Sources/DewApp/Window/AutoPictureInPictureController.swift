@@ -14,7 +14,10 @@ import Observation
 /// still shown but no longer in sight. Pages that go off screen with their window closing, a mini-window ending, or
 /// behind the sign-in card or setup don't float; nor after quit or an account switch (`stop`); nor while the screen is
 /// locked, asleep or under the screen saver. Dew hidden (⌘H) is out of sight too: Chromium's floating window stays on
-/// screen through a hide (set where the engine reshapes it), as the system's does for WebKit pages.
+/// screen through a hide (set where the engine reshapes it), as the system's does for WebKit pages. A click on Chromium's
+/// floating window (its buttons, a drag) makes Dew the active app with the float taking the keyboard: that isn't coming
+/// back to the page, so the float stays; a click or key of the person's in another of Dew's windows is
+/// (`activeThroughFloat`). A float Dew closes waits for the mouse button to be up, so a press or drag on it ends first.
 ///
 /// Coverage is read 0.5 s after Dew goes to the back (once the other app's windows have come forward; at the switch
 /// itself they usually aren't yet), when a window's occlusion changes, the desktop does or another app comes forward,
@@ -112,13 +115,22 @@ final class AutoPictureInPictureController {
     // A window's occlusion changes in bursts (every window of a switch): one look for each burst.
     observe(center, NSWindow.didChangeOcclusionStateNotification) { $0.lookAgain() }
     observe(center, NSApplication.didResignActiveNotification) { $0.wentToTheBack() }
+    // How Dew is becoming active, read while AppKit handles the activation event (as `OrderBehindOtherApps` does).
+    observe(center, NSApplication.willBecomeActiveNotification) { controller in
+      let event = NSApp.currentEvent
+      let input = event.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains($0.type) } ?? false
+      controller.activation = (DewActivation.of(event), Self.isFloat(event?.window), input, event?.window?.windowNumber)
+    }
+    // Back by a click on one of its windows, the others may still lie under other apps' windows: one taking the keyboard
+    // (the person clicked it) has them read again.
+    observe(center, NSWindow.didBecomeKeyNotification) { if $0.frontOnly != nil { $0.lookAgain() } }
     observe(center, NSApplication.didBecomeActiveNotification) { $0.cameToTheFront() }
     let workspace = NSWorkspace.shared.notificationCenter
     observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.lookAgain() }
     // Another app came forward, hid, showed or quit (Dew in the back): its windows may cover the video now, or not.
     for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didHideApplicationNotification,
                  NSWorkspace.didUnhideApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-      observe(workspace, name) { if !NSApp.isActive { $0.lookAgain() } }
+      observe(workspace, name) { if !$0.personInDew || $0.frontOnly != nil { $0.lookAgain() } }
     }
     // Dew's own window moved or resized while a page is watched: the page's place on screen changed.
     for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
@@ -149,6 +161,8 @@ final class AutoPictureInPictureController {
     pageWatchSerial &+= 1
     settle?.cancel()
     settle = nil
+    activeThroughFloat = false
+    frontOnly = nil
     outWake?.cancel()
     outWake = nil
     outNow = []
@@ -184,6 +198,8 @@ final class AutoPictureInPictureController {
   /// Another app came forward: a look now (a window no longer seen at all), and one with the windows on screen once that
   /// app's are up.
   private func wentToTheBack() {
+    activeThroughFloat = false
+    frontOnly = nil
     refresh()
     settle?.cancel()
     settle = Task { @MainActor [weak self] in
@@ -210,11 +226,103 @@ final class AutoPictureInPictureController {
   /// after that, as its video floats (`AutoPictureInPicture.sightDelay`).
   private static let cardLead = AutoPictureInPicture.sightDelay - NowPlayingBoard.showDelay
 
+  /// Dew is the active app only through a click on a floating video (Chromium's float takes the keyboard): its play,
+  /// pause and other buttons, a drag. That isn't coming back to the page: the float stays, the page still out of sight.
+  /// Ends when the person clicks or types in another of Dew's windows (`personMonitor`), comes back by ⌘-Tab, the Dock or
+  /// a link, or Dew goes to the back. Not when one of Dew's windows takes the keyboard by itself: AppKit's own activation
+  /// gives it back to the browser window a moment after the click, while the button is still on the float.
+  private var activeThroughFloat = false {
+    didSet {
+      guard activeThroughFloat != oldValue else { return }
+      if let personMonitor { NSEvent.removeMonitor(personMonitor) }
+      personMonitor = nil
+      guard activeThroughFloat else { return }
+      personMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+        let number = event.windowNumber
+        MainActor.assumeIsolated {
+          // In one of Dew's windows other than the float: the person is back (after the event, which goes where it was made).
+          guard let self, self.activeThroughFloat, let window = NSApp.window(withWindowNumber: number), !Self.isFloat(window) else { return }
+          DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { if self?.activeThroughFloat == true { self?.cameBack(front: number) } }
+          }
+        }
+        return event
+      }
+    }
+  }
+  /// Watches for the person's own click or key in Dew while `activeThroughFloat`.
+  private var personMonitor: Any?
+  /// The activation under way (`willBecomeActiveNotification`): how, whether its event was on the float, whether that
+  /// event was the person's click or key, and the window it was in.
+  private var activation: (how: DewActivation, onFloat: Bool, input: Bool, window: Int?)?
+  /// The last activation the person's own click or key decided: whether it was on the float, when, and in which window.
+  /// A click makes Dew active in two steps (the click, then AppKit's application-activated event about 0.1 s later, which
+  /// gives the keyboard back to the window Dew had key last, the float after a click on it): the second keeps the
+  /// click's answer.
+  private var lastInputActivation: (onFloat: Bool, at: TimeInterval, window: Int?)?
+  /// Back in Dew with only one window brought forward (a click in it; nil: with every window, by ⌘-Tab, the Dock or a
+  /// link): the person is back with the pages that one shows, and with another window's only once a fresh read finds no
+  /// other app's window over its video. -1: none of them is known to have come forward (no click or key to go by). Only
+  /// while a float Dew opened out of sight is up for a page in another window (`floatElsewhere`): with none, Dew in
+  /// front counts as in sight, as by ⌘-Tab.
+  private var frontOnly: Int?
+
+  /// A float Dew opened out of sight is up for a page shown in a window other than `front`.
+  private func floatElsewhere(than front: Int) -> Bool {
+    rule.opened.contains { id, leave in
+      leave == .sight && shownIn[id]?.window.map { $0.windowNumber != front } == true
+    }
+  }
+
+  /// The person is in Dew: it's the active app, and not only through a click on a floating video.
+  private var personInDew: Bool { NSApp.isActive && !activeThroughFloat }
+
+  /// Chromium's floating video window (Picture in Picture), one of Dew's own windows.
+  static func isFloat(_ window: NSWindow?) -> Bool {
+    guard let window else { return false }
+    return window.level == .floating && NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac")
+  }
+
   private func cameToTheFront() {
+    // Made active by a click on the float: still in the back. A click or key elsewhere in Dew, ⌘-Tab or the Dock (every
+    // window forward), or a link, is coming back, even when the float had the keyboard last. With no click or key to go
+    // by (`open -a`, a launcher), the float having the keyboard decides.
+    let how = activation?.how ?? .unknown, onFloat = activation?.onFloat == true, input = activation?.input == true
+    let clicked = activation?.window
+    activation = nil
+    let now = ProcessInfo.processInfo.systemUptime
+    let throughFloat: Bool, front: Int?
+    if how == .allWindows || how == .link {
+      throughFloat = false
+      front = nil
+    } else if input {
+      throughFloat = onFloat
+      front = clicked ?? -1
+      lastInputActivation = (onFloat, now, clicked)
+    } else if let last = lastInputActivation, now - last.at < 0.5 {
+      throughFloat = last.onFloat
+      front = last.window ?? -1
+    } else {
+      throughFloat = Self.isFloat(NSApp.keyWindow)
+      front = -1
+    }
+    if throughFloat {
+      activeThroughFloat = true
+      queueRefresh()
+      return
+    }
+    cameBack(front: front)
+  }
+
+  /// The person is back in Dew: with every window (`front` nil), or with the one window that came forward.
+  private func cameBack(front: Int?) {
+    activeThroughFloat = false
     settle?.cancel()
     settle = nil
     windowList = nil
+    frontOnly = coverageReadsOn ? front.flatMap { floatElsewhere(than: $0) ? $0 : nil } : nil
     refresh()
+    if frontOnly != nil { readWindows { [weak self] in self?.refresh() } }
   }
 
   /// A window's occlusion or the desktop changed: a look now, and with another app in front and a video playing, once more
@@ -226,7 +334,7 @@ final class AutoPictureInPictureController {
 
   /// Coverage matters now: another app is in front and a shown page plays.
   private var needsWindows: Bool {
-    guard coverageReadsOn, !NSApp.isActive, !NSApp.isHidden else { return false }
+    guard coverageReadsOn, !personInDew || frontOnly != nil, !NSApp.isHidden else { return false }
     return shownIn.keys.contains { services.runtime.anyTab(withID: $0)?.liveState.mediaSession?.isPlaying == true }
   }
 
@@ -245,7 +353,7 @@ final class AutoPictureInPictureController {
       let list = await Task.detached(priority: .userInitiated) { Self.windowsOnScreen() }.value
       guard let self, !self.stopped else { return }
       self.readingWindows = false
-      self.windowList = NSApp.isActive ? nil : list
+      self.windowList = self.personInDew && self.frontOnly == nil ? nil : list
       for body in waiting { body() }
       if !self.readingWindows, !self.afterRead.isEmpty { self.startRead() }
     }
@@ -254,7 +362,7 @@ final class AutoPictureInPictureController {
   private func refresh() {
     guard !stopped else { return }
     let gated = services.requiresSignIn || services.onboarding != nil
-    let active = NSApp.isActive
+    let active = personInDew
     let now = Date()
     var places: [UUID: Place] = [:]
     if !gated {
@@ -275,9 +383,18 @@ final class AutoPictureInPictureController {
       // never seen: open and out of the Dock is seen there.
       guard !NSApp.isHidden, let window = place.window,
             window.occlusionState.contains(.visible) || TestLaunch.keepsOwnDesktop else { continue }
-      if active {
+      if active, frontOnly == nil || frontOnly == window.windowNumber {
         seen.insert(id)
         back.insert(id)
+      } else if active {
+        // Another of Dew's windows than the one that came forward: in sight, and the person back with it, by a fresh read
+        // (until it comes, as it was and not back).
+        if windowList == nil {
+          if seenNow.contains(id) { seen.insert(id) }
+        } else if !isCovered(id, in: window) {
+          seen.insert(id)
+          back.insert(id)
+        }
       } else if !reads || !isCovered(id, in: window) {
         seen.insert(id)
       }
@@ -302,6 +419,11 @@ final class AutoPictureInPictureController {
     for id in seen { leftFrom[id] = nil }
     carryOut(rule.update(seen: seen, back: back, left: left, at: now))
     updateOutOfSight(at: now)
+    // Back with the last of those floats (or it closed): Dew in front is in sight again, and nothing is read for it.
+    if let front = frontOnly, !floatElsewhere(than: front) {
+      frontOnly = nil
+      windowList = nil
+    }
     schedule()
     updateCoverageCheck()
   }
@@ -338,7 +460,7 @@ final class AutoPictureInPictureController {
   /// A coverage read once a second may be worth it: Dew is in the background (not hidden), the setting is on, nothing
   /// floats anywhere, and the screen is on. Which pages it watches is `coverageTargets`.
   private var coverageCheckNeeded: Bool {
-    !stopped && isArmed && services.preferences.automaticPictureInPicture && !NSApp.isActive && !NSApp.isHidden
+    !stopped && isArmed && services.preferences.automaticPictureInPicture && !personInDew && !NSApp.isHidden
       && services.runtime.pictureInPictureTabIDs.isEmpty && !screenLocked && !displaysAsleep && !screenSaver
   }
 
@@ -590,8 +712,25 @@ final class AutoPictureInPictureController {
         }
       case .exit(let id):
         seenFloating.remove(id)
-        runtime.browser(forTabID: id)?.exitPictureInPicture()
+        closeWhenReleased(id)
       }
+    }
+  }
+
+  /// Closes the float Dew opened for `id` once no mouse button is down: closed under a press or a drag on it, Chromium's
+  /// window went with the button still down and the page kept reporting Picture in Picture with no window to show it.
+  private func closeWhenReleased(_ id: UUID) {
+    guard NSEvent.pressedMouseButtons != 0 else {
+      services.runtime.browser(forTabID: id)?.exitPictureInPicture()
+      return
+    }
+    Task { @MainActor [weak self] in
+      while NSEvent.pressedMouseButtons != 0 {
+        try? await Task.sleep(for: .milliseconds(50))
+        guard let self, !self.stopped else { return }
+      }
+      guard let self, !self.stopped else { return }
+      self.services.runtime.browser(forTabID: id)?.exitPictureInPicture()
     }
   }
 
