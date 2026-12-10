@@ -730,7 +730,7 @@ extension UISuites {
     }
 
     // Out of sight: another app's window over the video or over the whole window, then back to Dew.
-    s.test("auto picture in picture: another app's window over the video or the whole window floats it after a second and coming back to Dew closes it; a window over a corner, a glance away or Mission Control floats nothing",
+    s.test("auto picture in picture: another app's window over the video (at once or moved there later) or the whole window floats it after a second and coming back to Dew closes it; a window over a corner, a glance away or Mission Control floats nothing",
            timeout: 150, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -788,6 +788,18 @@ extension UISuites {
       try await backToDew()
       cover.close()
       await pips.expectNone(p.tab, "a glance away floats nothing", wait: 2)
+
+      // Another app in front with the video uncovered, then its window moved over the video: the read once a second finds
+      // it, and the video floats.
+      cover = try await CoverWindow(ctx, NSRect(x: p.w.frame.maxX + 40, y: video.minY - 20, width: video.width + 40,
+                                                height: video.height + 40))
+      await pips.expectNone(p.tab, "the video still in sight floats nothing", wait: 1.5)
+      cover.move(to: NSPoint(x: video.minX - 20, y: video.minY - 20))
+      try await ctx.waitUntil("a window moved over the video later floats it", timeout: 5) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      try await backToDew()
+      try await ctx.waitUntil("back in Dew it closes", timeout: 5) { !p.tab.liveState.isInPictureInPicture }
+      cover.close()
 
       // Mission Control shows every window: nothing floats.
       let missionControl = URL(fileURLWithPath: "/System/Applications/Mission Control.app")

@@ -16,10 +16,12 @@ import Observation
 /// locked, asleep or under the screen saver. Dew hidden (⌘H) is out of sight too: Chromium's floating window stays on
 /// screen through a hide (set where the engine reshapes it), as the system's does for WebKit pages.
 ///
-/// Coverage is read only at events: 0.5 s after Dew goes to the back (once the other app's windows have come forward;
-/// at the switch itself they usually aren't yet), and when a window's occlusion changes or the desktop does. Never on a
-/// timer (a read once a second while it could matter cost the main thread more than the noise between runs): a window
-/// moved over the video later floats nothing until the next event.
+/// Coverage is read 0.5 s after Dew goes to the back (once the other app's windows have come forward; at the switch
+/// itself they usually aren't yet), when a window's occlusion changes, the desktop does or another app comes forward,
+/// hides, shows or quits, and once a second while it could matter (`coverageCheckNeeded`: Dew in the background, a video
+/// that may float playing in sight in a window that can be seen, nothing floating, the screen on). That last read runs
+/// off the main thread (`AutoPictureInPictureCoverageWatch`) and wakes it only when the video's coverage changes: it
+/// finds another app's window moved over the video later on.
 @MainActor
 final class AutoPictureInPictureController {
   private unowned let services: AppServices
@@ -57,6 +59,16 @@ final class AutoPictureInPictureController {
   private var afterRead: [@MainActor () -> Void] = []
   private var wake: Task<Void, Never>?
   private var settle: Task<Void, Never>?
+  /// The once-a-second coverage read, off the main thread (`updateCoverageCheck`).
+  private lazy var coverageWatch = AutoPictureInPictureCoverageWatch { [weak self] in
+    MainActor.assumeIsolated { self?.coverageMayHaveChanged() }
+  }
+  /// It watches pages now.
+  private var watchingCoverage = false
+  /// The pages in sight at the last look.
+  private var seenNow: Set<UUID> = []
+  /// Counts the watches on the watched pages' state: only the latest asks again.
+  private var pageWatchSerial = 0
 
   private var refreshQueued = false
   private var observers: [any NSObjectProtocol] = []
@@ -103,17 +115,26 @@ final class AutoPictureInPictureController {
     observe(center, NSApplication.didBecomeActiveNotification) { $0.cameToTheFront() }
     let workspace = NSWorkspace.shared.notificationCenter
     observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.lookAgain() }
-    observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.displaysAsleep = true }
+    // Another app came forward, hid, showed or quit (Dew in the back): its windows may cover the video now, or not.
+    for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didHideApplicationNotification,
+                 NSWorkspace.didUnhideApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+      observe(workspace, name) { if !NSApp.isActive { $0.lookAgain() } }
+    }
+    // Dew's own window moved or resized while a page is watched: the page's place on screen changed.
+    for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+      observe(center, name) { if $0.watchingCoverage { $0.queueRefresh() } }
+    }
+    observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.displaysAsleep = true; $0.queueRefresh() }
     observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.displaysAsleep = false; $0.queueRefresh() }
     let distributed = DistributedNotificationCenter.default()
     for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
       distributedObservers.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.screenLocked = locked; if !locked { self?.queueRefresh() } }
+        MainActor.assumeIsolated { self?.screenLocked = locked; self?.queueRefresh() }
       })
     }
     for (name, on) in [("com.apple.screensaver.didstart", true), ("com.apple.screensaver.didstop", false)] {
       distributedObservers.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.screenSaver = on; if !on { self?.queueRefresh() } }
+        MainActor.assumeIsolated { self?.screenSaver = on; self?.queueRefresh() }
       })
     }
   }
@@ -123,6 +144,9 @@ final class AutoPictureInPictureController {
     stopped = true
     wake?.cancel()
     wake = nil
+    coverageWatch.watch([])
+    watchingCoverage = false
+    pageWatchSerial &+= 1
     settle?.cancel()
     settle = nil
     rule.reset()
@@ -247,10 +271,78 @@ final class AutoPictureInPictureController {
       }
     }
     shownIn = places
+    seenNow = seen
     for id in seen { leftFrom[id] = nil }
     carryOut(rule.update(seen: seen, back: back, left: left, at: Date()))
     schedule()
+    updateCoverageCheck()
   }
+
+  /// A coverage read once a second may be worth it: Dew is in the background (not hidden), the setting is on, nothing
+  /// floats anywhere, and the screen is on. Which pages it watches is `coverageTargets`.
+  private var coverageCheckNeeded: Bool {
+    !stopped && isArmed && services.preferences.automaticPictureInPicture && !NSApp.isActive && !NSApp.isHidden
+      && services.runtime.pictureInPictureTabIDs.isEmpty && !screenLocked && !displaysAsleep && !screenSaver
+  }
+
+  /// The pages in sight, in a window that can be seen, that play a video that may float: their windows, views and
+  /// videos' places on screen.
+  private func coverageTargets() -> [AutoPictureInPictureCoverageWatch.Target] {
+    let runtime = services.runtime
+    return seenNow.compactMap { id -> AutoPictureInPictureCoverageWatch.Target? in
+      guard let window = shownIn[id]?.window, window.occlusionState.contains(.visible), page(id)?.qualifies == true,
+            let tab = runtime.anyTab(withID: id), let view = screenRect(of: tab) else { return nil }
+      guard let key = placeKey(of: tab), let place = videoPlaces[id], place.key == key else {
+        return .init(id: id, window: CGWindowID(window.windowNumber), view: view, area: view, hasPlace: false)
+      }
+      // Asked, and no video heard there: nothing to watch.
+      guard let inView = place.inView, let area = screenRect(of: tab, inView: inView) else { return nil }
+      return .init(id: id, window: CGWindowID(window.windowNumber), view: view, area: area, hasPlace: true)
+    }.sorted { $0.id.uuidString < $1.id.uuidString }
+  }
+
+  /// Gives the off-main read the pages to watch now (none ends it), and follows those pages' state while it runs.
+  private func updateCoverageCheck() {
+    let needed = coverageCheckNeeded
+    // Dew in front (most looks): nothing watched, nothing to tell the read.
+    guard needed || watchingCoverage else { return }
+    let targets = needed ? coverageTargets() : []
+    watchingCoverage = !targets.isEmpty
+    coverageWatch.watch(targets)
+    pageWatchSerial &+= 1
+    if watchingCoverage { watchWatchedPages() }
+  }
+
+  /// While pages are watched: a change in what makes them worth watching (playing, muted, another document, Picture in
+  /// Picture, full screen, its browser) looks again, instead of the read asking every second.
+  private func watchWatchedPages() {
+    let serial = pageWatchSerial
+    let runtime = services.runtime
+    let tabs = seenNow.compactMap { runtime.anyTab(withID: $0) }
+    guard !tabs.isEmpty else { return }
+    withObservationTracking {
+      for tab in tabs {
+        let live = tab.liveState
+        _ = live.mediaSession; _ = live.isMuted; _ = live.documentGeneration; _ = live.isInPictureInPicture
+        _ = live.isFullscreen; _ = live.inFullscreenWindow; _ = live.hasBrowser; _ = live.hasVideo
+      }
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, !self.stopped, self.pageWatchSerial == serial else { return }
+        self.queueRefresh()
+      }
+    }
+  }
+
+  /// The off-main read found a page's video covered or uncovered, or another app's window first over a page whose
+  /// video's place isn't known: a look with the windows on screen now.
+  private func coverageMayHaveChanged() {
+    guard !stopped else { return }
+    readWindows { [weak self] in self?.refresh() }
+  }
+
+  /// Settings' switch changed: the watch starts or ends with it.
+  func settingChanged() { queueRefresh() }
 
   /// Other apps' windows in front of `window` cover `coveredShare` of the page's video (or of its view, until the page
   /// said where its video is), by the last window list read. Only for a page whose media plays: nothing else could

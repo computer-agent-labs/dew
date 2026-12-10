@@ -1347,8 +1347,11 @@ final class AppState {
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
-         .agentsFullAccess, .askBeforeKeepingLoaded, .automaticPictureInPicture:
+         .agentsFullAccess, .askBeforeKeepingLoaded:
       break
+    case .automaticPictureInPicture:
+      // Its once-a-second read while Dew is in the back starts or ends with the switch.
+      services.autoPictureInPicture.settingChanged()
     case .perPageProfiles:
       // Every flip reaches the library through `Preferences.onPerPageProfilesChange` (`AppServices`), another Mac's too.
       break
