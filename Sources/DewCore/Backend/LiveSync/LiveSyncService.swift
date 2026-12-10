@@ -461,7 +461,7 @@ public final class LiveSyncService: LiveSyncTap {
         return before == state.pending ? [] : Set(before.keys).union(state.pending.keys)
       }
     }
-    let all = LiveSyncNames.wire(everything(), format: wire), held = LiveSyncRecords.heldAgentRecords(sources)
+    let all = LiveSyncNames.wire(everything(), format: wire), held = LiveSyncRecords.heldAgentRecords(sources).union(LiveSyncRecords.heldPageRecords(sources))
     let extensions = outgoingExtensions()
     ledger.mutate { state in
       LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held, moves: movesReady)

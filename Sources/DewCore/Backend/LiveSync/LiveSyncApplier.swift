@@ -398,7 +398,7 @@ public struct LiveSyncApplier {
         if let v = f["overriddenTitle"] { page.overriddenTitle = v.string }
         if let v = f["side"]?.bool { page.displayInSideView = v }
         if let v = f["pinned"]?.bool { page.pinned = v }
-        if let v = f["pinnedUrl"] { page.pinnedURL = v.url }
+        if let v = f["pinnedUrl"], !Self.isOwnAddress(v, page.pinnedURL) { page.pinnedURL = v.url }
         if let v = f["collapsed"]?.bool { page.collapseChildren = v }
         if let v = f["attachedTo"] { page.attachedToID = v.uuid }
         if let v = f["profile"] { page.profileID = v.uuid }
@@ -442,17 +442,29 @@ public struct LiveSyncApplier {
       for ws in touched.values { ws.syncTabOrder() }
     }
 
-    /// The URL, title and icon, unless the page has a document here: then it keeps its own, and they're held.
+    /// The URL, title and icon, unless the page has a document here: then it keeps its own, and they're held. An address
+    /// that is what this Mac sends for its own (a long one shortened: `LiveSyncRecords.syncedURLString`) is the one it has.
+    /// One here that can't sync even shortened (an inline page) is kept, as a loaded page's is.
     mutating func setAmbient(_ key: LiveRecordKey, _ tab: BrowserTab, _ f: LiveFields) {
       let loaded = applier.isLoaded(tab)
       if let v = f["url"] {
         let url = v.url
-        if url != tab.url && !(url?.absoluteString == BrowserTab.newPageURLPrefix && tab.url == nil) {
-          if loaded { decline(key, "url") } else { tab.url = url }
+        if url != tab.url && !(url?.absoluteString == BrowserTab.newPageURLPrefix && tab.url == nil),
+           v.string == nil || v.string != LiveSyncRecords.syncedURLString(tab.url) {
+          if loaded || Self.keepsOwnAddress(tab.url) { decline(key, "url") } else { tab.url = url }
         }
       }
       if let v = f["title"], v.string != tab.title { if loaded { decline(key, "title") } else { tab.title = v.string } }
       if let v = f["favicon"], v.url != tab.faviconURL { if loaded { decline(key, "favicon") } else { tab.faviconURL = v.url } }
+    }
+
+    /// An address here that can't sync even shortened (an inline page): the record has an older one, or none.
+    static func keepsOwnAddress(_ url: URL?) -> Bool { url != nil && LiveSyncRecords.syncedURLString(url) == nil }
+
+    /// `value` is what this Mac sends for `url` (a long one shortened, or none for one that can't sync): `url` stays.
+    static func isOwnAddress(_ value: LiveValue, _ url: URL?) -> Bool {
+      guard let url, LiveSyncRecords.urlString(url) == nil else { return false }
+      return value.string == LiveSyncRecords.syncedURLString(url)
     }
 
     // MARK: Favorites
@@ -486,7 +498,7 @@ public struct LiveSyncApplier {
         setAmbient(key, favorite, f)
         if let v = f["overriddenTitle"] { favorite.overriddenTitle = v.string }
         if let v = f["pinned"]?.bool { favorite.pinned = v }
-        if let v = f["pinnedUrl"] { favorite.pinnedURL = v.url }
+        if let v = f["pinnedUrl"], !Self.isOwnAddress(v, favorite.pinnedURL) { favorite.pinnedURL = v.url }
         if ["originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"].contains(where: { f[$0] != nil }) {
           let origin = favorite.favoriteOrigin
           let workspace = f["originWorkspace"].map(\.uuid) ?? origin?.workspaceID

@@ -233,14 +233,15 @@ public enum LiveSyncRecords {
     var workspaces = Set(drained.workspaces.map(ObjectIdentifier.init))
     var touched = drained.workspaces
     for tab in drained.tabs {
-      out[LiveRecordKey(page, tab.id.uuidString)] = .some(pageRecord(tab, in: library))
+      // At an address that can't sync: nothing is written, so its record stays as it was (`holdsPage`).
+      if !holdsPage(tab, in: library) { out[LiveRecordKey(page, tab.id.uuidString)] = .some(pageRecord(tab, in: library)) }
       if let ws = tab.workspace, workspaces.insert(ObjectIdentifier(ws)).inserted { touched.append(ws) }
     }
     for ws in touched { out[LiveRecordKey(workspace, ws.id.uuidString)] = .some(workspaceRecord(ws, in: library)) }
     for f in drained.folders { out[LiveRecordKey(folder, f.id.uuidString)] = .some(folderRecord(f, in: library)) }
     for d in drained.dividers { out[LiveRecordKey(divider, d.id.uuidString)] = .some(dividerRecord(d, in: library)) }
     // (A page unpinned into a workspace has its page record above: its favorite record goes.)
-    for tab in drained.favorites { out[LiveRecordKey(favorite, tab.id.uuidString)] = .some(favoriteRecord(tab)) }
+    for tab in drained.favorites where !holdsFavorite(tab) { out[LiveRecordKey(favorite, tab.id.uuidString)] = .some(favoriteRecord(tab)) }
     for id in drained.profiles { out[LiveRecordKey(profile, id.uuidString)] = .some(library.profiles.first { $0.id == id }.map(profileRecord)) }
     for row in drained.sites {
       if row === library.defaultPagePreference {
@@ -403,7 +404,7 @@ public enum LiveSyncRecords {
   static func pageRecord(_ tab: BrowserTab, in library: BrowserLibrary) -> LiveFields? {
     guard let ws = tab.workspace, isSynced(ws, in: library), ws.tabs.contains(tab), !tab.liveState.pendingDeletion,
           !tab.isFreshNewPage, !tab.isPlaygroundPractice, !tab.liveState.isDewsOwn,
-          let url = urlString(tab) else { return nil }
+          let url = pageURLString(tab) else { return nil }
     let parent = tab.parent.flatMap { $0.parent == nil && ws.tabs.contains($0) && pageRecordable($0) ? $0 : nil }
     return [
       "workspace": .string(ws.id.uuidString),
@@ -415,7 +416,7 @@ public enum LiveSyncRecords {
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "side": .bool(tab.displayInSideView),
       "pinned": .bool(tab.pinned),
-      "pinnedUrl": LiveValue(urlString(tab.pinnedURL)),
+      "pinnedUrl": LiveValue(syncedURLString(tab.pinnedURL)),
       "collapsed": .bool(tab.collapseChildren),
       // The main page this side page is attached to (`BrowserTab.attachedToID`). A Mac on an earlier build leaves it as
       // it is and sends the page back without it, which keeps it (fields merge one by one).
@@ -431,8 +432,32 @@ public enum LiveSyncRecords {
     ]
   }
 
+  /// A page of a synced workspace at an address that can't sync, even shortened (an inline `data:` page, another scheme,
+  /// a path too long by itself): its record, if it has one, is left as it was, neither changed nor taken for a page
+  /// that went, until the page is at an address that can sync. One that never had a record stays unsynced.
+  static func holdsPage(_ tab: BrowserTab, in library: BrowserLibrary) -> Bool {
+    guard let ws = tab.workspace, isSynced(ws, in: library), ws.tabs.contains(tab), !tab.liveState.pendingDeletion,
+          !tab.isFreshNewPage, !tab.isPlaygroundPractice, !tab.liveState.isDewsOwn else { return false }
+    return pageURLString(tab) == nil
+  }
+
+  /// A favorite at an address that can't sync, even shortened: held as a page is (`holdsPage`).
+  static func holdsFavorite(_ tab: BrowserTab) -> Bool {
+    tab.isFavorite && tab.favoriteScope != nil && tab.url != nil && syncedURLString(tab.url) == nil
+  }
+
+  /// The records of the pages and favorites `holdsPage` and `holdsFavorite` hold, for a full comparison
+  /// (`LiveSyncEngine.diffAll`) to leave alone.
+  static func heldPageRecords(_ sources: LiveSyncSources) -> Set<String> {
+    let library = sources.library
+    let pages = (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs).filter { holdsPage($0, in: library) }
+      .map { LiveRecordKey(page, $0.id.uuidString).string }
+    let favorites = library.allFavorites.filter(holdsFavorite).map { LiveRecordKey(favorite, $0.id.uuidString).string }
+    return Set(pages + favorites)
+  }
+
   private static func pageRecordable(_ tab: BrowserTab) -> Bool {
-    !tab.liveState.pendingDeletion && !tab.isFreshNewPage && !tab.isPlaygroundPractice && !tab.liveState.isDewsOwn && urlString(tab) != nil
+    !tab.liveState.pendingDeletion && !tab.isFreshNewPage && !tab.isPlaygroundPractice && !tab.liveState.isDewsOwn && pageURLString(tab) != nil
   }
 
   static func folderRecord(_ f: PageFolder, in library: BrowserLibrary) -> LiveFields? {
@@ -467,7 +492,7 @@ public enum LiveSyncRecords {
   }
 
   static func favoriteRecord(_ tab: BrowserTab) -> LiveFields? {
-    guard tab.isFavorite, let scope = tab.favoriteScope, let url = urlString(tab.url) else { return nil }
+    guard tab.isFavorite, let scope = tab.favoriteScope, let url = syncedURLString(tab.url) else { return nil }
     let origin = tab.favoriteOrigin
     return [
       "scope": LiveValue(scope.storageKey),
@@ -477,7 +502,7 @@ public enum LiveSyncRecords {
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "favicon": LiveValue(faviconString(tab.faviconURL)),
       "pinned": .bool(tab.pinned),
-      "pinnedUrl": LiveValue(urlString(tab.pinnedURL)),
+      "pinnedUrl": LiveValue(syncedURLString(tab.pinnedURL)),
       "originWorkspace": LiveValue(origin?.workspaceID),
       "originPreviousTab": LiveValue(origin?.previousTabID),
       "originParentTab": LiveValue(origin?.parentTabID),
@@ -667,6 +692,25 @@ public enum LiveSyncRecords {
   }
 
   nonisolated static let maxURLLength = 4096
+
+  /// A page's address for its record: `urlString`, or one too long for a record (a sign-in page carrying its whole
+  /// request in `next=`) without its query and fragment, so the page still syncs, to its site and path. With no record,
+  /// the page would go up as one that went, and that close would come back and close it here.
+  static func pageURLString(_ tab: BrowserTab) -> String? {
+    urlString(tab) ?? syncedURLString(tab.url)
+  }
+
+  /// What a record says for `url` (a page's or favorite's, a pinned address): `urlString`, or a web address too long for
+  /// a record without its query and fragment; nil when even that can't sync. The applier takes an incoming address equal
+  /// to what this Mac sends for its own as the one it has (`LiveSyncApplier.setAmbient`).
+  static func syncedURLString(_ url: URL?) -> String? {
+    if let string = urlString(url) { return string }
+    guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+          var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    parts.query = nil
+    parts.fragment = nil
+    return urlString(parts.url)
+  }
 
   /// An icon's address, never inline data (`data:`): the other Mac fetches the icon itself.
   static func faviconString(_ url: URL?) -> String? {

@@ -202,6 +202,20 @@ final class LiveSyncEngineTests: XCTestCase {
 
 @MainActor
 final class LiveSyncRecordsTests: XCTestCase {
+  /// A page whose address is too long for a record (a sign-in page carrying its whole request in `next=`) syncs it
+  /// shortened, to its site and path: still a page, never taken for one that went. An inline `data:` page still doesn't sync.
+  func testAPageWhoseAddressIsTooLongSyncsItShortened() {
+    let library = BrowserLibrary()
+    let work = Fixture.workspace("Work", in: library)
+    let long = "https://login.example/login?next=" + String(repeating: "a", count: LiveSyncRecords.maxURLLength) + "#step"
+    let page = Fixture.tab(long, title: "Sign in", in: work)
+    let inline = Fixture.tab("data:text/html," + String(repeating: "a", count: LiveSyncRecords.maxURLLength), in: work)
+
+    let records = LiveSyncRecords.all(LiveSyncSources(library: library))
+    XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.page, page.id.uuidString)]?["url"], .string("https://login.example/login"))
+    XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.page, inline.id.uuidString)])
+  }
+
   /// A folder moved to another workspace on one Mac (`BrowserActions.moveFolder`) arrives whole on the other, from the
   /// fields that changed (what a push sends): in one plan, split across two (its folder's first, as pushes order them),
   /// and with a relaunch between the two (`FolderLayout.repair`, which drops a page's folder that isn't its workspace's).
@@ -630,6 +644,113 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await b.round()
     XCTAssertNil(b.page("A"))
     XCTAssertNil(a.page("A"))
+  }
+
+  /// A page that goes on to an address too long for a record (a sign-in page carrying its whole request in `next=`) stays
+  /// open on this Mac, with its own address, whether loaded or not; its record goes up shortened, and the other Mac gets
+  /// that. Taken for a page with no record any more, it went up as a close, which came back and closed it here.
+  func testAPageWhoseAddressGrowsTooLongStaysOpen() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let page = Fixture.tab("https://login.example/start", title: "Sign in", in: work)
+    try await a.start()
+    try await b.start()
+    let long = "https://login.example/login?next=" + String(repeating: "a", count: LiveSyncRecords.maxURLLength)
+    for loaded in [true, false] {
+      a.loaded = loaded ? [page.id] : []
+      page.url = URL(string: long + (loaded ? "&open" : "&unloaded"))!
+      a.clock += 200
+      try await a.round()
+      try await a.round()
+      XCTAssertTrue(work.tabs.contains(page), "loaded \(loaded): the page stays")
+      XCTAssertEqual(page.url?.absoluteString, long + (loaded ? "&open" : "&unloaded"), "loaded \(loaded): with its own address")
+      XCTAssertEqual(server.row("page", page.id.uuidString)?.fields["url"] as? String, "https://login.example/login")
+      try await b.round()
+      XCTAssertEqual(b.page("Sign in")?.url?.absoluteString, "https://login.example/login", "loaded \(loaded): the other Mac's")
+      // The other Mac changes something else of it: its row comes back whole, with the shortened address, which is
+      // this Mac's own, so the page keeps its long one.
+      b.page("Sign in")?.overriddenTitle = loaded ? "Renamed open" : "Renamed unloaded"
+      b.clock += 200
+      try await b.round()
+      try await a.round()
+      XCTAssertEqual(page.overriddenTitle, loaded ? "Renamed open" : "Renamed unloaded")
+      XCTAssertEqual(page.url?.absoluteString, long + (loaded ? "&open" : "&unloaded"), "loaded \(loaded): its address after the other Mac's edit")
+    }
+    // An address that can't sync even shortened (an inline page; a path too long by itself): the page stays, and its
+    // record stays as it was, until the page is at one that can.
+    let unsyncable = ["data:text/html," + String(repeating: "a", count: LiveSyncRecords.maxURLLength),
+                      "https://login.example/" + String(repeating: "a", count: LiveSyncRecords.maxURLLength)]
+    for address in unsyncable {
+      a.loaded = [page.id]
+      page.url = URL(string: address)!
+      a.clock += 200
+      try await a.round()
+      try await a.round()
+      XCTAssertTrue(work.tabs.contains(page), "\(address.prefix(5)): the page stays")
+      XCTAssertEqual(page.url?.absoluteString, address)
+      XCTAssertEqual(server.row("page", page.id.uuidString)?.fields["url"] as? String, "https://login.example/login",
+                     "\(address.prefix(5)): its record as it was")
+      try await b.round()
+      XCTAssertEqual(b.page("Sign in")?.url?.absoluteString, "https://login.example/login")
+    }
+    page.url = URL(string: "https://login.example/done")!
+    a.clock += 200
+    try await a.round()
+    XCTAssertEqual(server.row("page", page.id.uuidString)?.fields["url"] as? String, "https://login.example/done", "then it syncs again")
+    // Unloaded at such an address, the other Mac's edit doesn't take it back to the record's older one.
+    a.loaded = []
+    page.url = URL(string: unsyncable[0])!
+    a.clock += 200
+    try await a.round()
+    b.page("Sign in")?.overriddenTitle = "Renamed inline"
+    b.clock += 200
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(page.overriddenTitle, "Renamed inline")
+    XCTAssertEqual(page.url?.absoluteString, unsyncable[0], "an unloaded inline page keeps its own address")
+    page.url = URL(string: "https://login.example/done")!
+    a.clock += 200
+    try await a.round()
+    // A page that never had a record, at such an address, stays unsynced, as before.
+    let inline = Fixture.tab(unsyncable[0], title: "Inline", in: work)
+    a.clock += 200
+    try await a.round()
+    XCTAssertTrue(work.tabs.contains(inline))
+    XCTAssertNil(server.row("page", inline.id.uuidString))
+  }
+
+  /// A favorite at an address too long for a record, and a pinned address that long: synced shortened, kept whole here
+  /// through the other Mac's edits. Taken for one with no record, the favorite went up as gone and came back gone.
+  func testALongFavoriteAndPinnedAddressStay() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let page = Fixture.tab("https://app.example/home", title: "Pinned", in: work)
+    let favorite = BrowserTab(url: URL(string: "https://fav.example/start")!, title: "Favorite")
+    a.library.insertFavorite(favorite, in: .shared)
+    try await a.start()
+    try await b.start()
+    let long = "?next=" + String(repeating: "a", count: LiveSyncRecords.maxURLLength)
+    favorite.url = URL(string: "https://fav.example/login" + long)!
+    page.pinned = true
+    page.pinnedURL = URL(string: "https://app.example/pinned" + long)!
+    a.clock += 200
+    try await a.round()
+    try await a.round()
+    XCTAssertEqual(a.library.allFavorites.map(\.id), [favorite.id], "the favorite stays")
+    XCTAssertEqual(favorite.url?.absoluteString, "https://fav.example/login" + long)
+    XCTAssertEqual(server.row("favorite", favorite.id.uuidString)?.fields["url"] as? String, "https://fav.example/login")
+    XCTAssertEqual(server.row("page", page.id.uuidString)?.fields["pinnedUrl"] as? String, "https://app.example/pinned")
+    try await b.round()
+    XCTAssertEqual(b.library.allFavorites.first?.url?.absoluteString, "https://fav.example/login")
+    XCTAssertEqual(b.page("Pinned")?.pinnedURL?.absoluteString, "https://app.example/pinned")
+    // The other Mac edits both: their rows come back whole, with this Mac's own shortened addresses.
+    b.library.allFavorites.first?.overriddenTitle = "Fav renamed"
+    b.page("Pinned")?.overriddenTitle = "Pinned renamed"
+    b.clock += 200
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(favorite.overriddenTitle, "Fav renamed")
+    XCTAssertEqual(favorite.url?.absoluteString, "https://fav.example/login" + long, "the favorite keeps its address")
+    XCTAssertEqual(page.overriddenTitle, "Pinned renamed")
+    XCTAssertEqual(page.pinnedURL?.absoluteString, "https://app.example/pinned" + long, "the page keeps its pinned address")
   }
 
   func testAnOpenPageKeepsWhatItShows() async throws {
