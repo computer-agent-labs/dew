@@ -1,6 +1,17 @@
 import AppKit
 import DewCore
 
+/// A section, tile or row of the Extensions panel's list that lights under the pointer: its key in the list's hover
+/// (`ExtensionsManager`'s `ScrollHover`), its look, and its entry and exit handed to the list.
+@MainActor
+protocol ExtensionsListHoverable: NSView {
+  /// Unique among the list's sections, or among its tiles and rows.
+  var hoverKey: String { get }
+  /// The pointer came onto or left it: the list reads the hover again from where it is. Unset, it sets its own.
+  var pointerCrossed: (() -> Void)? { get set }
+  func setHover(_ on: Bool)
+}
+
 /// The right panel's "Extensions" (Extensions/Views/ExtensionsManager.swift's `ExtensionsManager`, ⌥E): the header
 /// (‹ Back · Extensions ⓘ · +), the info nudge, Passwords and the ad blocker on the grids' first two columns, then the drop
 /// zones "Active everywhere" / "Active in <workspace>" / "Disabled" with draggable tiles about three a row, their pins
@@ -57,6 +68,23 @@ final class ExtensionsManager: NSView {
   private var springing = false
   private var nudgeFade = 0
 
+  /// The list's hover: the section under the pointer (its title's keycaps) and the tile or row under it, each by its
+  /// view's `hoverKey`.
+  struct ListHover: Hashable {
+    var section: String?
+    var item: String?
+  }
+
+  /// What's under the pointer in the list (`ScrollHover`): AppKit sends no entry or exit to a tile or section the list
+  /// scrolled under or out from under a still pointer (tiles stayed lit and titles kept their keycaps, or the one under
+  /// it stayed dark), so a scroll and their entries and exits read it from the pointer. A section and the tile in it
+  /// light together.
+  private lazy var hover: ScrollHover<ListHover> = ScrollHover(scroll, pointer: .frontmost, row: { [weak self] sample in
+    self?.listHover(sample)
+  }, changed: { [weak self] old, new in self?.showHover(old, new) })
+  private var hoverSections: [NSView] { sectionsView?.hoverSections ?? [] }
+  private var hoverItems: [NSView] { sectionsView?.hoverItems ?? emptyView?.hoverItems ?? [] }
+
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
     self.system = system
@@ -68,6 +96,7 @@ final class ExtensionsManager: NSView {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = document
+    _ = hover
     // The sections fill the room beside any scroll bar (`.frame(maxWidth: .infinity)` inside the ScrollView, `bodyWidth`):
     // the scroll bars' style changing lays them out again.
     NotificationCenter.default.addObserver(self, selector: #selector(scrollerStyleChanged),
@@ -95,6 +124,38 @@ final class ExtensionsManager: NSView {
   override var isFlipped: Bool { true }
 
   @objc private func scrollerStyleChanged() { needsLayout = true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { hover.clear() }
+  }
+
+  /// The section and the tile or row under the pointer, nil for neither.
+  private func listHover(_ sample: ScrollHover<ListHover>.Sample) -> ListHover? {
+    let section = (sample.row(in: hoverSections) as? ExtensionsListHoverable)?.hoverKey
+    let item = (sample.row(in: hoverItems) as? ExtensionsListHoverable)?.hoverKey
+    return section == nil && item == nil ? nil : ListHover(section: section, item: item)
+  }
+
+  /// The hover moved from `old` to `new`: only the sections and tiles that changed are told.
+  private func showHover(_ old: ListHover?, _ new: ListHover?) {
+    if old?.section != new?.section {
+      for case let view as ExtensionsListHoverable in hoverSections where view.hoverKey == old?.section || view.hoverKey == new?.section {
+        view.setHover(view.hoverKey == new?.section)
+      }
+    }
+    if old?.item != new?.item {
+      for case let view as ExtensionsListHoverable in hoverItems where view.hoverKey == old?.item || view.hoverKey == new?.item {
+        view.setHover(view.hoverKey == new?.item)
+      }
+    }
+  }
+
+  /// The list's views made again, none of them lit: the hover is read again once they're laid out.
+  private func hoverRebuilt() {
+    hover.forget()
+    hover.syncSoon()
+  }
 
   /// The width the sections fill in a `full`-wide, `viewport`-tall scroll view: all of it, or, when they scroll with
   /// legacy scroll bars (a Mac with no trackpad), the room beside the bar (about three tiles of 109 pt a row at 400 pt,
@@ -141,10 +202,13 @@ final class ExtensionsManager: NSView {
     case .sections:
       let view = Sections(app: app, system: system)
       view.sizeChanged = { [weak self] in self?.needsLayout = true }
+      view.pointerCrossed = { [weak self] in self?.hover.sync() }
+      view.rebuilt = { [weak self] in self?.hoverRebuilt() }
       document.addSubview(view)
       sectionsView = view
     case .empty:
       let view = EmptyState(app: app, system: system)
+      view.pointerCrossed = { [weak self] in self?.hover.sync() }
       document.addSubview(view)
       emptyView = view
     case .none:
@@ -152,6 +216,7 @@ final class ExtensionsManager: NSView {
     }
     header.showInfo = showInfo
     needsLayout = true
+    hoverRebuilt()
   }
 
   override func layout() {
@@ -485,12 +550,17 @@ final class ExtensionsManager: NSView {
     private let line = wrappingLabel("No extensions left", size: 13, color: .secondaryLabelColor, alignment: .center)
     private let webStore: ExtensionNavButton
     private let unpacked: UnpackedRow?
+    /// Its row's entry and exit, handed to the list's hover.
+    var pointerCrossed: (() -> Void)?
+    /// The row that lights under the pointer, if any.
+    var hoverItems: [NSView] { unpacked.map { [$0] } ?? [] }
 
     init(app: AppState, system: ExtensionsSystem) {
       self.app = app
       webStore = ExtensionNavButton(app: app, title: "Chrome Web Store", icon: "bag.fill", style: .plainFilled(.information), bloated: true)
       unpacked = system.unpackedRecord.entries.isEmpty ? nil : UnpackedRow(app: app, system: system)
       super.init(frame: .zero)
+      unpacked?.pointerCrossed = { [weak self] in self?.pointerCrossed?() }
       wantsLayer = true
       piece.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(piece)
@@ -565,6 +635,14 @@ final class ExtensionsManager: NSView {
     private var dragging = false
     private var hoveredSection: DropTarget?
     private var hoveredDefault: String?
+    /// The sections, and the tiles and rows in them, that light under the pointer (`ExtensionsListHoverable`): the
+    /// manager's hover reads and sets them.
+    private(set) var hoverSections: [NSView] = []
+    private(set) var hoverItems: [NSView] = []
+    /// Their entries and exits, handed to the manager's hover.
+    var pointerCrossed: (() -> Void)?
+    /// Made again (every section and tile new, none lit).
+    var rebuilt: (() -> Void)?
 
     init(app: AppState, system: ExtensionsSystem) {
       self.app = app
@@ -651,6 +729,7 @@ final class ExtensionsManager: NSView {
       let globalZone = DropZone(app: app, target: .global, color: app.palette.accent, isEmpty: global.isEmpty, idleText: "Drag an extension here",
                                 dropText: "Use in every workspace", content: grid(global, scope: .global, workspaceID: workspaceID))
       let globalGroup = SectionGroup([globalTitle, globalZone], spacing: ExtensionsManager.titleGap)
+      globalGroup.hoverKey = "section.global"
       globalGroup.hover = { [weak self, weak globalTitle] on in
         self?.hoveredSection = on ? .global : nil
         globalTitle?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
@@ -669,6 +748,7 @@ final class ExtensionsManager: NSView {
           views.append(InsetView(note, horizontal: 0))
         }
         let group = SectionGroup(views, spacing: ExtensionsManager.titleGap)
+        group.hoverKey = "section.workspace"
         group.hover = { [weak self, weak title] on in
           self?.hoveredSection = on ? .workspace : nil
           title?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
@@ -687,6 +767,7 @@ final class ExtensionsManager: NSView {
       disabledTitle = disabled.isEmpty ? title : nil
       title.isHidden = disabled.isEmpty && dragOver != .disabled
       let group = SectionGroup([title, zone], spacing: ExtensionsManager.titleGap)
+      group.hoverKey = "section.disabled"
       // No keys on Disabled's title: no command acts on it (⌥E there was the panel's own).
       group.hover = { [weak self] on in self?.hoveredSection = on ? .disabled : nil }
       add(group)
@@ -701,8 +782,36 @@ final class ExtensionsManager: NSView {
           zone.dropped = { [weak self] target, id in self?.drop(id, on: target) }
         }
       }
+      collectHoverables()
       needsLayout = true
       sizeChanged?()
+      rebuilt?()
+    }
+
+    /// `hoverSections` and `hoverItems` from the parts: Passwords' and the ad blocker's sections and tiles, the zones'
+    /// sections (with a hover) and tiles, and the folders row.
+    private func collectHoverables() {
+      var sections: [NSView] = []
+      var items: [NSView] = []
+      for part in parts {
+        if let row = part as? DefaultsRow {
+          for section in row.sections {
+            sections.append(section)
+            items.append(section.tile)
+          }
+        } else if let group = part as? SectionGroup {
+          if group.hover != nil { sections.append(group) }
+          for item in group.items {
+            if let zone = item as? DropZone { items.append(contentsOf: zone.tiles as [NSView]) }
+            if let row = item as? UnpackedRow { items.append(row) }
+          }
+        }
+      }
+      hoverSections = sections
+      hoverItems = items
+      for case let view as ExtensionsListHoverable in sections + items {
+        view.pointerCrossed = { [weak self] in self?.pointerCrossed?() }
+      }
     }
 
     private func add(_ view: NSView) {
@@ -715,6 +824,7 @@ final class ExtensionsManager: NSView {
       let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker")
       let tile = ExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
       let view = DefaultSection(title: title, tile: tile)
+      view.hoverKey = "default.\(info.id)"
       view.hover = { [weak self, weak title] on in
         guard let self else { return }
         self.hoveredDefault = on ? info.id : nil
@@ -802,7 +912,7 @@ final class ExtensionsManager: NSView {
   /// grid has one column.
   final class DefaultsRow: NSView {
     /// Passwords then the ad blocker, each only when set: their columns, left to right.
-    private let sections: [DefaultSection]
+    let sections: [DefaultSection]
 
     init(passwords: DefaultSection?, blocker: DefaultSection?) {
       sections = [passwords, blocker].compactMap { $0 }
@@ -860,7 +970,7 @@ final class ExtensionsManager: NSView {
   /// Passwords or the ad blocker (`defaultSection`): its title, whole over its tile's width (when wider, it runs over to
   /// the right, or to the left on the row's second column: `titleRunsLeft`), and 7 pt under it its tile, the grids'
   /// tiles' size; ⌘-hovering it shows ⌘P's keycaps on Passwords.
-  final class DefaultSection: NSView {
+  final class DefaultSection: NSView, ExtensionsListHoverable {
     let title: SectionTitle
     let tile: ExtensionManagerTile
     /// Set by `DefaultsRow` from the section's column.
@@ -868,7 +978,11 @@ final class ExtensionsManager: NSView {
     /// Set by `DefaultsRow` side by side: the row's taller tile's height, which this tile takes too; nil, its own.
     var rowTileHeight: CGFloat? { didSet { if rowTileHeight != oldValue { needsLayout = true } } }
     var hover: ((Bool) -> Void)?
+    var hoverKey = ""
+    var pointerCrossed: (() -> Void)?
     private var tracking: NSTrackingArea?
+
+    func setHover(_ on: Bool) { hover?(on) }
 
     init(title: SectionTitle, tile: ExtensionManagerTile) {
       self.title = title
@@ -907,9 +1021,9 @@ final class ExtensionsManager: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hover?(true) } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hover?(false) }
+    override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hover?(false) } }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { hover?(false) }
@@ -920,7 +1034,7 @@ final class ExtensionsManager: NSView {
   /// background highlighted (low) with 8 pt smooth corners, 12 pt in: the folder (body, secondary), 8 pt, the words
   /// (medium, taking the rest, on two lines in a narrow panel), how many aren't in Dew yet (semibold, secondary, while
   /// any), 8 pt, the chevron (caption bold, secondary). It opens the page.
-  final class UnpackedRow: NSView {
+  final class UnpackedRow: NSView, ExtensionsListHoverable {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     static var height: CGFloat { DewType.height(34) }
@@ -974,6 +1088,14 @@ final class ExtensionsManager: NSView {
     private var hovering = false
     private var held = false
     private var tracking: NSTrackingArea?
+    let hoverKey = "unpacked"
+    var pointerCrossed: (() -> Void)?
+
+    func setHover(_ on: Bool) {
+      guard on != hovering else { return }
+      hovering = on
+      needsLayout = true
+    }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -985,9 +1107,13 @@ final class ExtensionsManager: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; held = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) {
+      held = false
+      needsLayout = true
+      if let pointerCrossed { pointerCrossed() } else { setHover(false) }
+    }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { held = true; needsLayout = true }
     // Pointer action: none — a button
@@ -1037,11 +1163,15 @@ final class ExtensionsManager: NSView {
   }
 
   /// A section's views stacked `spacing` apart, its ⌘-hover reported (`.cmdHover`).
-  final class SectionGroup: NSView {
+  final class SectionGroup: NSView, ExtensionsListHoverable {
     let items: [NSView]
     let spacing: CGFloat
     var hover: ((Bool) -> Void)?
+    var hoverKey = ""
+    var pointerCrossed: (() -> Void)?
     private var tracking: NSTrackingArea?
+
+    func setHover(_ on: Bool) { hover?(on) }
 
     init(_ items: [NSView], spacing: CGFloat) {
       self.items = items
@@ -1090,9 +1220,9 @@ final class ExtensionsManager: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hover?(true) } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hover?(false) }
+    override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hover?(false) } }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { hover?(false) }
@@ -1180,6 +1310,8 @@ final class ExtensionsManager: NSView {
     private let dropText: String
     private let tintWhenIdle: Bool
     private let content: TileGrid?
+    /// Its tiles, in its grid.
+    var tiles: [ExtensionManagerTile] { content?.tiles ?? [] }
     private let line = wrappingLabel("", size: 13, alignment: .center)
     private let outline = DropOutline()
     /// The disabled zone while empty: a clear 60 pt drop area only, until a tile is over it.
@@ -1396,7 +1528,7 @@ enum RoundedFonts {
 /// right corner (12 pt semibold in a 22 pt square, 4 pt in; an unpinned one only while the tile is hovered) pins it to
 /// the title row; a right click: its menu. Drag it to another zone.
 @MainActor
-final class ExtensionManagerTile: NSView, NSDraggingSource {
+final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHoverable {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
@@ -1420,6 +1552,10 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
   private var held = false
   private var hovered = false
   private var pinHovered = false
+  /// Its extension: its key in the list's hover.
+  var hoverKey: String { info.id }
+  /// Its entry and exit, handed to the list's hover; unset, it sets its own.
+  var pointerCrossed: (() -> Void)?
   private var tracking: NSTrackingArea?
   private var mouseDownAt: NSPoint?
   private var observation: StateObservation?
@@ -1628,10 +1764,24 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
     tracking = area
   }
 
+  /// Hovered or not: the hover fill and emboss, and an unpinned one's pin. Unhovered, the pin isn't either.
+  func setHover(_ on: Bool) {
+    guard on != hovered || (!on && pinHovered) else { return }
+    hovered = on
+    if !on { pinHovered = false }
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovered = false; pinHovered = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    if pinHovered {
+      pinHovered = false
+      needsLayout = true
+    }
+    if let pointerCrossed { pointerCrossed() } else { setHover(false) }
+  }
   // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) {
     let over = pin.superview != nil && pin.frame.contains(convert(event.locationInWindow, from: nil))

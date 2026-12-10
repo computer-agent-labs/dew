@@ -15,6 +15,19 @@ final class ScreenSharePickerView: NSView {
   private let list = NSScrollView()
   private let rowsView = Flipped()
   private var rows: [Row] = []
+  /// The page row under the pointer, by its place in `rows`, read again as the pages scroll under a still pointer
+  /// (momentum too) and on a row's enter or exit (`ScrollHover`), while the window is key (as the rows' tracking). A
+  /// window and Entire screen sit outside the scroll: they keep their own hover.
+  private lazy var pageHover: ScrollHover<Int> = ScrollHover(list, row: { [weak self] sample in
+    guard let self, self.window?.isKeyWindow == true,
+          let row = sample.row(in: self.rows.filter { $0.superview === self.rowsView }) else { return nil }
+    return self.rows.firstIndex { $0 === row }
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for index in [old, new].compactMap({ $0 }) where self.rows.indices.contains(index) {
+      self.rows[index].setHovered(index == new)
+    }
+  })
   private let section: NSTextField?
   private let divider = CALayer()
   private let listWell = CALayer()
@@ -81,6 +94,8 @@ final class ScreenSharePickerView: NSView {
       }
       // The pages scroll; A window and Entire screen stay under them, always in sight.
       for row in rows { if case .page = row.choice { rowsView.addSubview(row) } else { addSubview(row) } }
+      // A scroll reads the page row under the pointer (`pageHover`).
+      _ = pageHover
       layer?.addSublayer(divider)
     }
     pictureView.imageScaling = .scaleProportionallyDown
@@ -345,6 +360,13 @@ final class ScreenSharePickerView: NSView {
     override var isFlipped: Bool { true }
   }
 
+  /// A row's enter or exit at `windowPoint`: a page row's hover is read from there (`pageHover`), an exit lighting no
+  /// row; a row outside the scroll takes its own.
+  private func pointerCrossed(_ row: Row, at windowPoint: NSPoint, entered: Bool) {
+    guard row.superview === rowsView else { return row.setHovered(entered) }
+    if entered { pageHover.sync(at: windowPoint) } else { pageHover.left(at: windowPoint) }
+  }
+
   /// One row: the icon in its 25 pt slot, the title; the pill, emboss and key edge as the sidebar's page row draws them.
   private final class Row: NSView {
     let choice: ScreenSharePicker.Choice
@@ -406,10 +428,19 @@ final class ScreenSharePickerView: NSView {
       tracking = area
     }
 
+    /// The pointer is on the row: its fill shows (a page row's set by the picker's `pageHover` alone).
+    func setHovered(_ on: Bool) {
+      guard on != hovered else { return }
+      hovered = on
+      needsLayout = true
+    }
+
+    // The picker reads a page row's hover from the pointer: an enter or exit can come late or out of order as the pages
+    // scroll.
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { picker?.pointerCrossed(self, at: event.locationInWindow, entered: true) }
     // Pointer action: none — highlights the row
-    override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { picker?.pointerCrossed(self, at: event.locationInWindow, entered: false) }
     // A row takes the click that brings the window forward (as the card's buttons do), and keeps its release: a click on a
     // row never reaches the backdrop behind the card.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

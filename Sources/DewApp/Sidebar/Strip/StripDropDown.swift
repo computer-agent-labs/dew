@@ -295,7 +295,21 @@ final class StripPagesList: NSView {
   private var observation: StateObservation?
   private var contentHeight: CGFloat = 0
   var sizeChanged: (() -> Void)?
-  nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
+  /// Its page rows, as last made.
+  private var pageRows: [PageRow] = []
+  /// The row under the pointer, by its page, from one hit test for the list (`ScrollHover`, `.frontmost`): read again on
+  /// each scroll and on a row's (or its dots') enter or exit. Scrolled, a row carried and still at its place goes where the
+  /// rows are now.
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
+    sync()
+    // (A row carried and still at its place: where the row is now.)
+    if let self, let gesture = self.gesture, gesture.atPlace { self.moved(to: gesture.last) }
+    else if let self, self.gesture != nil { self.drag?.refreshAllPagesHome() }
+  }, row: { [weak self] sample in
+    sample.row(in: self?.pageRows ?? [])?.mainPage.id
+  }, changed: { [weak self] old, new in
+    for row in self?.pageRows ?? [] where row.mainPage.id == old || row.mainPage.id == new { row.setHover(row.mainPage.id == new) }
+  })
   /// The strip's drag and its space (`StripDropDown.drag`), and what the list does as a row is lifted out of it.
   weak var drag: StripDrag?
   weak var space: NSView?
@@ -315,10 +329,6 @@ final class StripPagesList: NSView {
     headingPress.ended = { [weak self] in self?.done() }
   }
 
-  deinit {
-    if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
-  }
-
   private struct Section: Equatable {
     var title: String?
     var item: SidebarStripItem
@@ -336,17 +346,8 @@ final class StripPagesList: NSView {
     scroll.contentView.drawsBackground = false
     scroll.documentView = content
     addSubview(scroll)
-    // Scrolled under a still pointer, no row hears an enter or exit: lit only the row under it (one hit test).
-    scroll.contentView.postsBoundsChangedNotifications = true
-    scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
-                                                            queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated {
-        self?.syncHover()
-        // (A row carried and still at its place: where the row is now.)
-        if let self, let gesture = self.gesture, gesture.atPlace { self.moved(to: gesture.last) }
-        else if let self, self.gesture != nil { self.drag?.refreshAllPagesHome() }
-      }
-    }
+    // Scrolled under a still pointer, no row hears an enter or exit: lit only the row under it (`hover`).
+    _ = hover
     observation = StateObservation(value: { [weak self] in self?.sections() ?? [] }, changed: { [weak self] _ in self?.rebuild() })
     // A new Text size: the rows made and measured again.
     DewType.observe(self) { [weak self] in self?.rebuild() }
@@ -787,15 +788,8 @@ final class StripPagesList: NSView {
     if StripListCarry.source === self { StripListCarry.source = nil }
   }
 
-  private func syncHover() {
-    let hit = StripPointer.hit(in: window)
-    func walk(_ view: NSView) {
-      for sub in view.subviews {
-        if let row = sub as? PageRow { row.setHover(StripPointer.isOver(row, hit: hit)) } else { walk(sub) }
-      }
-    }
-    walk(content)
-  }
+  /// The row under the pointer lit, every other one not (`hover`): a row's own enter or exit, or its dots', asks here.
+  fileprivate func syncHover() { hover.sync() }
 
   private func sections() -> [Section] {
     guard let workspace = app.currentWorkspace else { return [] }
@@ -834,6 +828,7 @@ final class StripPagesList: NSView {
     gesture?.vanished = []
     gesture?.exiting = false
     for view in content.subviews { view.removeFromSuperview() }
+    pageRows = []
     let width: CGFloat = 300
     let inner = width - 12
     var y: CGFloat = 6
@@ -912,11 +907,16 @@ final class StripPagesList: NSView {
     invalidateIntrinsicContentSize()
     needsLayout = true
     sizeChanged?()
+    // Rows made again under a still pointer: the hover is read again once they're in place.
+    hover.syncSoon()
   }
 
   private func addRow(_ tab: BrowserTab, indent: Int, pinned: Bool, x: CGFloat, width: CGFloat, y: CGFloat, in host: NSView? = nil) -> CGFloat {
     let row = PageRow(app: app, tab: tab, pinned: pinned) { [weak self] in self?.done() }
     row.owner = self
+    // Made again for the hovered page: it keeps the hover.
+    if hover.current == tab.id { row.setHover(true) }
+    pageRows.append(row)
     ViewAnchors.tag(row, "strip.allPages.row.\(tab.id.uuidString)")
     // The column's indent at this Text size (`RowSize.subIndent`: 30 at Default, 32 at Largest), so a subpage's favicon
     // is as far in from its parent's as in the column and its dots stand under the parent's favicon (a
@@ -1407,15 +1407,20 @@ final class StripPagesList: NSView {
       tracking = area
     }
 
-    /// Lit from the list's hit test after a scroll (`StripPagesList.syncHover`).
+    /// Lit from the list's hit test (`StripPagesList.hover`).
     func setHover(_ on: Bool) { hovering = on }
-    /// The pointer came onto its dots or left them (`StripSubpageDots.pointer`): on them it's on the row.
-    func readHover() { hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+    /// The pointer came onto the row, its dots (`StripSubpageDots.pointer`: on them it's on the row), or off them: in its
+    /// list, the list reads the hover for every row from the pointer; else the row reads its own.
+    func readHover() {
+      if let owner { owner.syncHover() } else { hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+    }
 
     // Pointer action: none — the hover look (only if the pointer really is on it: an enter can come late, after a scroll)
     override func mouseEntered(with event: NSEvent) { readHover() }
-    // Pointer action: none — the hover look (off the row it may still be on its dots)
-    override func mouseExited(with event: NSEvent) { hovering = subpage && StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+    // Pointer action: none — the hover look (off the row it may still be on its dots, whose hit test is the row's)
+    override func mouseExited(with event: NSEvent) {
+      if let owner { owner.syncHover() } else { hovering = subpage && StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+    }
     /// The list it's in: a press moved far enough drags its page (`StripPagesList.pressDragged`).
     weak var owner: StripPagesList?
 

@@ -155,6 +155,68 @@ extension UISuites {
       ctx.expect(!list.isPrepared, "the list was let go")
     }
 
+    // Found: rows scrolled under a still pointer each lit and kept "Go →", so after a scroll several rows showed it.
+    s.test("mini-window: the ⌄ list lights only the row under a still pointer as it scrolls (wheel and trackpad)",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      // Enough workspaces that the list scrolls (about seven rows show).
+      for k in 1...12 {
+        let ws = await d.e2eCreateWorkspace(title: "E2E scroll hover \(k)")
+        ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      }
+      let (_, _, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html", makeKey: false)
+      let list = try ctx.unwrap((mini.windowController as? MiniWindowController)?.workspaceList, "the link's ⌄ list")
+      try await ctx.waitUntil("the list is built after the window opens", timeout: 5) { list.isPrepared }
+      list.toggle()
+      ctx.onCleanup { list.close() }
+      try await ctx.waitUntil("the list shows", timeout: 3) { list.phase == .shown }
+      let window = try ctx.unwrap(list.window, "list window")
+      ctx.env.registerOwnWindow(window)
+      func find<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.flatMap { ($0 as? T).map { [$0] } ?? find(type, in: $0) }
+      }
+      let root = try ctx.unwrap(window.contentView, "the list's view")
+      let rows = { find(WorkspaceList.Row.self, in: root) }
+      let clip = try ctx.unwrap(rows().first?.enclosingScrollView?.contentView, "the rows' clip view")
+      try await ctx.waitUntil("the rows are more than the list shows", timeout: 3) {
+        CGFloat(rows().count) * WorkspaceListMetrics.rowHeight > clip.bounds.height + 3 * WorkspaceListMetrics.rowHeight
+      }
+      @MainActor func whole(_ row: NSView) -> Bool {
+        clip.convert(clip.bounds, to: nil).insetBy(dx: -0.5, dy: -0.5).contains(row.convert(row.bounds, to: nil))
+      }
+      @MainActor func underPointer() -> [WorkspaceList.Row] {
+        let pointer = window.mouseLocationOutsideOfEventStream
+        return rows().filter { whole($0) && $0.bounds.contains($0.convert(pointer, from: nil)) }
+      }
+      @MainActor func lit() -> [WorkspaceList.Row] { rows().filter(\.hovering) }
+      await ctx.sleep(0.4)
+      // The pointer rests on the middle of the second whole row.
+      let start = try ctx.unwrap(rows().filter { whole($0) }.dropFirst().first, "a whole row near the top")
+      let middle = start.convert(NSPoint(x: start.bounds.midX, y: start.bounds.midY), to: nil)
+      await E2EInput.hover(to: middle, in: window)
+      try await ctx.waitUntil("the row under the pointer is lit", timeout: 3) { start.hovering }
+      ctx.capture(window, "scroll-hover-start")
+      // Two rows' worth each time, down as a wheel (lines) and a trackpad (pixels, a few at a time), then back up.
+      let steps: [(String, CGFloat, Bool)] = [("wheel down", -6, false), ("trackpad down", -2 * WorkspaceListMetrics.rowHeight, true),
+                                              ("wheel up", 6, false), ("trackpad up", 2 * WorkspaceListMetrics.rowHeight, true)]
+      for (name, dy, trackpad) in steps {
+        let before = underPointer().first
+        if trackpad {
+          await E2EInput.smoothScroll(dy: dy, at: middle, in: window, duration: 0.2)
+        } else {
+          E2EInput.scroll(dy: dy, at: middle, in: window, precise: false)
+        }
+        await ctx.sleep(0.4)
+        ctx.log("\(name): scrolled to \(clip.bounds.minY)")
+        let under = underPointer()
+        try ctx.require(under.count == 1 && under[0] !== before, "\(name): the list scrolled another row under the pointer")
+        ctx.expect(under[0].hovering, "\(name): the row now under the still pointer is lit")
+        ctx.expect(before?.hovering == false, "\(name): the row that moved away isn't lit")
+        ctx.expectEqual(lit().count, 1, "\(name): one row lit")
+        ctx.capture(window, "scroll-hover-\(name.replacingOccurrences(of: " ", with: "-"))")
+      }
+    }
+
     // Found: ⌄'s "Another workspace" tip stayed up behind the list it opened.
     s.test("mini-window: ⌄'s tip goes when it's clicked and stays away until the pointer leaves ⌄",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in

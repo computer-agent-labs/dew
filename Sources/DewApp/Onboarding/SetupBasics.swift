@@ -688,6 +688,22 @@ final class SetupGlassMenu: NSView {
   private let scroll = NSScrollView()
   private let document = FlippedView()
   private var lit: Int? { didSet { if lit != oldValue { for (k, row) in rows.enumerated() { row.lit = k == lit } } } }
+  /// Where the pointer was when ↑ ↓ last moved the light: neither a row's enter nor a scroll under it lights a row
+  /// until it has moved from there (`RestingPointer`, as the list modals' rows).
+  private var pointer = RestingPointer()
+  /// The row under the pointer, by index, read again as the menu scrolls under a still pointer (momentum too) and on a
+  /// row's enter (`ScrollHover`): it lights, once the pointer has moved since ↑ ↓ last moved the light. From then on
+  /// the light follows the rows under the pointer as they scroll.
+  private lazy var rowHover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    guard let self, self.pointer.pointerMoved() else { return }
+    sync()
+  }, row: { [weak self] sample in
+    guard let self, let row = sample.row(in: self.rows) else { return nil }
+    return self.rows.firstIndex { $0 === row }
+  }, changed: { [weak self] _, index in
+    guard let self, let index, self.pointer.pointerMoved() else { return }
+    self.lit = index
+  })
 
   init(id: String, choices: [Choice], picked: @escaping (@escaping () -> Void) -> Void) {
     self.id = id
@@ -701,12 +717,15 @@ final class SetupGlassMenu: NSView {
     addSubview(scroll)
     for (k, choice) in choices.enumerated() {
       let row = Row(menuID: id, choice: choice) { [weak self] in self?.pick(k) }
-      row.onHover = { [weak self] in self?.lit = k }
+      // Read from the pointer: an enter can come late or out of order as the menu scrolls.
+      row.onHover = { [weak self] in self?.rowHover.sync() }
       document.addSubview(row)
       rows.append(row)
     }
     lit = choices.firstIndex(where: \.selected)
     for (k, row) in rows.enumerated() { row.lit = k == lit }
+    // A scroll reads the row under the pointer (`rowHover`).
+    _ = rowHover
     setAccessibilityElement(true)
     setAccessibilityRole(.menu)
     ViewAnchors.tag(self, id)
@@ -756,6 +775,9 @@ final class SetupGlassMenu: NSView {
   private func move(_ step: Int) {
     guard !rows.isEmpty else { return }
     lit = lit.map { min(max(0, $0 + step), rows.count - 1) } ?? (step > 0 ? 0 : rows.count - 1)
+    // The keys hold the light until the pointer moves: its next row is a change again.
+    pointer.rest()
+    rowHover.forget()
   }
 
   private func pick(_ index: Int) { picked(choices[index].pick) }

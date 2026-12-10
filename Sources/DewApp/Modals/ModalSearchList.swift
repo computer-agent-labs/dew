@@ -82,6 +82,22 @@ final class ModalSearchList: NSView {
   /// `HighlightState`'s pointer: a hover takes the highlight only once the pointer has moved since the rows last changed
   /// under it (`RestingPointer`: the list appeared, the text changed, the keyboard scrolled it).
   private var pointer = RestingPointer()
+  /// The row under the pointer, by index, read again as the list scrolls under a still pointer (momentum too) and on a
+  /// row's enter or exit (`ScrollHover`): it takes the highlight as a row's enter did (`hovered`). A scroll under a
+  /// pointer resting since the keys (or the rows) last moved under it reads nothing: the keys' highlight stays until the
+  /// pointer really moves (`RestingPointer`, the rule a row's enter follows too). From then on the highlight follows the
+  /// rows under the pointer as they scroll.
+  private lazy var hover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    guard let self else { return }
+    self.placeHighlight()
+    guard self.pointer.pointerMoved() else { return }
+    sync()
+  }, row: { [weak self] sample in
+    guard let self, let row = sample.row(in: self.rows) else { return nil }
+    return self.rows.firstIndex { $0 === row }
+  }, changed: { [weak self] _, index in
+    if let index { self?.hovered(index) }
+  })
   private var taskComplete: ModalOption?
   /// ⌥ is held: the highlighted row says what its ⌥ choice does (`optionRightText`). Watched only while a row has one.
   private var optionHeld = false {
@@ -254,10 +270,8 @@ final class ModalSearchList: NSView {
     scroll.wantsLayer = true
     scroll.layer?.zPosition = 2
     layer?.addSublayer(highlightSurface)
-    scroll.contentView.postsBoundsChangedNotifications = true
-    NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.placeHighlight() }
-    }
+    // A scroll places the highlight's ground again and reads the row under the pointer (`hover`).
+    _ = hover
     if let hint {
       let pill = HintPill(app: app, hint: hint)
       addSubview(pill)
@@ -395,6 +409,11 @@ final class ModalSearchList: NSView {
     hovered(index)
   }
 
+  /// A row's enter or exit at `windowPoint`: the hover is read from there (`hover`); an exit lights no row.
+  private func pointerCrossed(at windowPoint: NSPoint, entered: Bool) {
+    if entered { hover.sync(at: windowPoint) } else { hover.left(at: windowPoint) }
+  }
+
   private func choose(_ index: Int) {
     let options = searched
     guard !options.isEmpty, taskComplete == nil else { return }
@@ -467,7 +486,7 @@ final class ModalSearchList: NSView {
     while rows.count < options.count {
       let row = Row(app: app)
       let k = rows.count
-      row.onHover = { [weak self] in self?.hovered(k) }
+      row.pointerCrossed = { [weak self] point, entered in self?.pointerCrossed(at: point, entered: entered) }
       row.onMove = { [weak self] in self?.movedOnRow(k) }
       row.onClick = { [weak self] in self?.choose(k) }
       list.addSubview(row)
@@ -594,6 +613,8 @@ final class ModalSearchList: NSView {
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
     list.frame = CGRect(x: 0, y: 0, width: card.width, height: (rowTops.last ?? 0) + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
+    // Rows made, gone or moved under a still pointer: its row is read again once this pass is done.
+    hover.syncSoon()
     // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
     // part came out empty and the first row showed no highlight at rest.
     scroll.layoutSubtreeIfNeeded()
@@ -637,7 +658,9 @@ final class ModalSearchList: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
     /// brings the window forward); a background test run's posted press is no such click (`ActivatingPress`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
-    var onHover: (() -> Void)?
+    /// The pointer came onto (`entered`) or left the row, at that point in the window: its list reads the row under the
+    /// pointer (`ScrollHover`).
+    var pointerCrossed: ((_ windowPoint: NSPoint, _ entered: Bool) -> Void)?
     /// A move on the row (its list's held-back hover, `RestingPointer`); nil for a list that doesn't need it.
     var onMove: (() -> Void)?
     var onClick: (() -> Void)?
@@ -811,10 +834,13 @@ final class ModalSearchList: NSView {
       tracking = area
     }
 
-    // The highlight follows the pointer onto a row (`onHover`'s enter), once the pointer has moved since the rows last
-    // changed under it (`RestingPointer`).
+    // The highlight follows the pointer onto a row (`pointerCrossed`'s enter), once the pointer has moved since the rows last
+    // changed under it (`RestingPointer`). The list reads the row under the pointer: an enter or exit can come late or
+    // out of order as it scrolls.
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { onHover?() }
+    override func mouseEntered(with event: NSEvent) { pointerCrossed?(event.locationInWindow, true) }
+    // Pointer action: none — highlights the row
+    override func mouseExited(with event: NSEvent) { pointerCrossed?(event.locationInWindow, false) }
     // A move on the row counts only while its list holds a hover back: the first move highlights the row the pointer
     // rested on; after that, nudging the pointer on a row leaves the highlight where it is.
     // Pointer action: none — highlights the row the pointer rested on, at its first move

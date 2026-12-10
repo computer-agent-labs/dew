@@ -1586,10 +1586,23 @@ final class Reports: NSView {
       tracking = area
     }
 
+    /// In the list's scroll its hover is read from where the pointer is (`ScrollHoverRows`): a scroll moves rows under a
+    /// still pointer, and AppKit's entry and exit for them come late, out of order or not at all.
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      ScrollHoverRows.attach(self) { [weak self] on in self?.setHover(on) }
+    }
+
+    private func setHover(_ on: Bool) {
+      guard hovering != on else { return }
+      hovering = on
+      needsLayout = true
+    }
+
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: true) { setHover($0) } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: false) { setHover($0) } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

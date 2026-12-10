@@ -32,6 +32,16 @@ final class ArchivedWorkspaces: NSView {
   private let empty = Label(labelWithString: "Looks like you have no archived workspaces!")
   private let emptyHint = Label(labelWithString: "Right-click > Archive")
   private var cards: [NSView] = []
+  /// The card under the pointer, by its workspace: read again on each scroll sideways, on a card's enter or exit and
+  /// once the cards are made again (`ScrollHover`). A card lifts and crossfades as it gets or loses it
+  /// (`ArchivedWorkspaceCard.setHovered`).
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, row: { [weak self] sample in
+    sample.row(in: self?.cards.compactMap { $0 as? ArchivedWorkspaceCard } ?? [])?.workspaceID
+  }, changed: { [weak self] old, new in
+    for case let card as ArchivedWorkspaceCard in self?.cards ?? [] where card.workspaceID == old || card.workspaceID == new {
+      card.setHovered(card.workspaceID == new)
+    }
+  })
   private var observation: StateObservation?
   /// The archived workspaces (newest first) and the theme as `observation` last read them: layout and the cards draw
   /// these, never the context or the palette.
@@ -93,6 +103,7 @@ final class ArchivedWorkspaces: NSView {
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("modal.archivedWorkspaces")
+    _ = hover
     take(Read(env: env, app: app))
     observation = StateObservation(value: { [weak self] in self.map { Read(env: $0.env, app: $0.app) } }, changed: { [weak self] _ in
       guard let self else { return }
@@ -113,7 +124,13 @@ final class ArchivedWorkspaces: NSView {
 
   private func rebuild() {
     for card in cards { card.removeFromSuperview() }
-    cards = archived.map { ArchivedWorkspaceCard(env: env, app: app, workspace: $0, colors: colors) as NSView }
+    // The new cards are at rest: the hover is read again once they're laid out.
+    hover.forget()
+    cards = archived.map { summary in
+      let card = ArchivedWorkspaceCard(env: env, app: app, workspace: summary, colors: colors)
+      card.pointerCrossed = { [weak self] in self?.hover.sync() }
+      return card as NSView
+    }
     // None archived: the placeholders blurred (2 pt), each its own picture drawn once (no filter on the strip).
     let blurred = archived.isEmpty
     cards += (0..<max(0, 3 - cards.count)).map { _ in ArchivedWorkspacePlaceholder(background: colors.background, blurred: blurred) as NSView }
@@ -121,6 +138,7 @@ final class ArchivedWorkspaces: NSView {
     deleteAll.ink = colors.background
     deleteAll.isHidden = archived.isEmpty
     needsLayout = true
+    hover.syncSoon()
   }
 
   override var fittingSize: NSSize {
@@ -333,6 +351,11 @@ final class ArchivedWorkspaceCard: NSView {
   private let trash = TrashButton()
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The pointer came onto or off the card: the sheet reads the hover again from where it is (`ArchivedWorkspaces.hover`),
+  /// which sets it here. With none the card sets its own.
+  var pointerCrossed: (() -> Void)?
+  /// The archived workspace it shows: its key in the sheet's hover.
+  var workspaceID: UUID { workspace.id }
   /// The theme as the sheet read it, and the command bar's image cache: layout draws these.
   private let colors: PaletteColors
   private let cache: CommandImageCache?
@@ -636,12 +659,17 @@ final class ArchivedWorkspaceCard: NSView {
     tracking = area
   }
 
-  // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHovered(true) }
-  // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { setHovered(false) }
+  // Pointer action: none — the hover look (the sheet's hover, read from the pointer)
+  override func mouseEntered(with event: NSEvent) {
+    if let pointerCrossed { pointerCrossed() } else { setHovered(true) }
+  }
+  // Pointer action: none — the hover look (the sheet's hover, read from the pointer)
+  override func mouseExited(with event: NSEvent) {
+    if let pointerCrossed { pointerCrossed() } else { setHovered(false) }
+  }
 
-  private func setHovered(_ on: Bool) {
+  /// Hovered or not: lifted, the live card crossfaded in, Revive told (from the sheet's hover, `ArchivedWorkspaces.hover`).
+  fileprivate func setHovered(_ on: Bool) {
     hovering = on
     // `.spring()`: response 0.5, damping 0.825.
     let spring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825))

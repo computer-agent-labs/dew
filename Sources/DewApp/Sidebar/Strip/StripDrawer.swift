@@ -59,6 +59,24 @@ final class StripDrawer: NSView {
     return press
   }()
   private var rows: [UUID: StripDrawerRow] = [:]
+  /// The row under the pointer, by its entry, from one hit test for the drawer (`ScrollHover`, `.frontmost`): read again
+  /// on each scroll, on a row's (its dots', its line's) enter or exit and as rows come or go. Scrolled, the drag finds the
+  /// rows where they now show (and only those in view), and aims where they now are.
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
+    guard let self else { return }
+    self.reportFrames()
+    // Scrolled under a still pointer: lit only the row under it, and a drag aims where the rows now are.
+    sync()
+    let y = self.scroll.contentView.bounds.minY
+    let moved = y != self.lastScrollY
+    self.lastScrollY = y
+    self.drag.retrack(scrolled: moved)
+  }, row: { [weak self] sample in
+    sample.row(in: self?.rows.values.map { $0 } ?? [])?.entry.id
+  }, changed: { [weak self] old, new in
+    if let old { self?.rows[old]?.setHover(false) }
+    if let new { self?.rows[new]?.setHover(true) }
+  })
   private var headers: [UUID: StripPagesList.DividerHeader] = [:]
   /// The looks the headings were made with (`Shown.headerLooks`).
   private var madeLooks: [UUID: String] = [:]
@@ -133,21 +151,8 @@ final class StripDrawer: NSView {
     scroll.horizontalScrollElasticity = .none
     scroll.contentView.drawsBackground = false
     scroll.documentView = content
-    // Scrolled, the drag finds the rows where they now show (and only those in view).
-    scroll.contentView.postsBoundsChangedNotifications = true
-    scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
-                                                            queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.reportFrames()
-        // Scrolled under a still pointer: lit only the row under it, and a drag aims where the rows now are.
-        self.syncHover()
-        let y = self.scroll.contentView.bounds.minY
-        let moved = y != self.lastScrollY
-        self.lastScrollY = y
-        self.drag.retrack(scrolled: moved)
-      }
-    }
+    // Scrolled, the drag finds the rows where they now show (and only those in view): `hover`.
+    _ = hover
     clip.addSubview(scroll)
     content.addSubview(slot)
     ViewAnchors.tag(slot, "strip.drawerSlot")
@@ -276,6 +281,7 @@ final class StripDrawer: NSView {
       } else {
         let view = StripDrawerRow(app: app, drag: drag, entry: entry)
         view.owner = self
+        if hover.current == entry.id { view.setHover(true) }
         content.addSubview(view)
         content.addSubview(view.subDots)
         view.subDots.row = view
@@ -284,6 +290,7 @@ final class StripDrawer: NSView {
       }
     }
     for (id, view) in rows where !ids.contains(id) {
+      if hover.current == id { hover.forget() }
       view.gone()
       view.subDots.removeFromSuperview()
       view.removeFromSuperview()
@@ -469,18 +476,10 @@ final class StripDrawer: NSView {
   /// its indent became the column's, and a page let go there in a folder's left gutter went into the folder).
   private var laidFrames: [UUID: CGRect] = [:]
   private var laidSlot: CGRect?
-  nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
-
-  deinit {
-    if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
-  }
 
   /// The row under the pointer lit, every other one not (one hit test: rows scrolled under a still pointer hear no enter
-  /// or exit).
-  private func syncHover() {
-    let hit = StripPointer.hit(in: window)
-    for row in rows.values { row.setHover(StripPointer.isOver(row, hit: hit)) }
-  }
+  /// or exit). A row's own enter and exit ask here too.
+  fileprivate func syncHover() { hover.sync() }
 
   /// Where the drag finds the rows (in its space): those in view of its scroll.
   private func reportFrames() {
@@ -588,7 +587,7 @@ final class StripDrawer: NSView {
     return (point.y, part)
   }
 
-  /// Scrolls the rows by `delta` down the list (the bounds' change tracks the drag again: `scrollObserver`).
+  /// Scrolls the rows by `delta` down the list (the bounds' change tracks the drag again: `hover`).
   private func scrollList(by delta: CGFloat) -> Bool {
     let clipView = scroll.contentView
     let most = max(0, content.frame.height - clipView.bounds.height)
@@ -1209,22 +1208,24 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     tracking = area
   }
 
-  /// Lit from the drawer's hit test after a scroll (`StripDrawer.syncHover`).
+  /// Lit from the drawer's hit test (`StripDrawer.hover`).
   func setHover(_ on: Bool) {
     hovering = on
     readHalf()
   }
 
-  // Pointer action: none — the hover look (only if the pointer really is on it: an enter can come late, after a scroll)
+  // Pointer action: none — the hover look (only if the pointer really is on it: an enter can come late, after a scroll).
+  // In the drawer, the drawer reads it from the pointer for every row (`StripDrawer.syncHover`); else the row its own.
   override func mouseEntered(with event: NSEvent) {
-    hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window))
+    if let owner { owner.syncHover() } else { hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
     readHalf()
   }
   // Pointer action: none — which half of a pair the pointer is on (each half shows its own ✓)
   override func mouseMoved(with event: NSEvent) { readHalf() }
-  // Pointer action: none — the hover look (off its pill it may still be on its line, before the pill: `lead`)
+  // Pointer action: none — the hover look (off its pill it may still be on its line, before the pill: `lead`, whose hit
+  // test is the row's)
   override func mouseExited(with event: NSEvent) {
-    hovering = lead > 0 && StripPointer.isOver(self, hit: StripPointer.hit(in: window))
+    if let owner { owner.syncHover() } else { hovering = lead > 0 && StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
   }
 
   // Pointer action: strip-drawer-row, strip-pill-drag

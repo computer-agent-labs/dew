@@ -724,10 +724,16 @@ final class StripPill: NSView, NSTextFieldDelegate {
   /// Lit from the row's hit test (`StripPills.syncHover`): a scroll or a glide moved it under or off a still pointer.
   func setHover(_ on: Bool) { hovering = on }
 
-  // Pointer action: none — the hover look (only if the pointer really is on it: an enter can come late, after a scroll)
-  override func mouseEntered(with event: NSEvent) { hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+  // Pointer action: none — the hover look (only if the pointer really is on it: an enter can come late, after a scroll).
+  // In a row, the row reads it from the pointer for every pill (`StripPills.syncHover`); a lone pill (lifted, carried)
+  // reads its own.
+  override func mouseEntered(with event: NSEvent) {
+    if let owner { owner.syncHover() } else { hovering = StripPointer.isOver(self, hit: StripPointer.hit(in: window)) }
+  }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false }
+  override func mouseExited(with event: NSEvent) {
+    if let owner { owner.syncHover() } else { hovering = false }
+  }
 
   /// The click that makes the window key also presses the pill, and that press drags too, as the list's page row does
   /// (`TabRow.acceptsFirstMouse`: since macOS 15 a system button takes the activating click; a press that wouldn't

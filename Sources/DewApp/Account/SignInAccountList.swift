@@ -22,6 +22,19 @@ final class SignInAccountList: NSView, ListRow {
   private var lines: [StillLayer] = []
   /// The row the arrows picked (an index into `allRows`); nil until an arrow is pressed.
   private(set) var keyed: Int?
+  /// The account row under the pointer, by its place in `rows` (`ScrollHover`): AppKit's entry and exit for a row a scroll
+  /// moves under or out from under a still pointer come late, out of order or not at all, so a scroll and a row's own
+  /// entry or exit read it from where the pointer is; only while Dew is active, as the rows' own tracking was. "Use
+  /// another account" sits under the scroll and keeps its own. The arrows' row (`keyed`) is apart from it, as before.
+  private lazy var hover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { sync in
+    if NSApp.isActive { sync() }
+  }, row: { [weak self] sample in
+    guard let self, let under = sample.row(in: self.rows) else { return nil }
+    return self.rows.firstIndex { $0 === under }
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for k in [old, new].compactMap({ $0 }) where self.rows.indices.contains(k) { self.rows[k].setHovering(k == new) }
+  })
 
   var allRows: [SignInAccountRow] { rows + [another] }
 
@@ -51,10 +64,12 @@ final class SignInAccountList: NSView, ListRow {
     scroll.contentView.drawsBackground = false
     scroll.documentView = document
     addSubview(scroll)
+    _ = hover
     for row in rows {
       row.isEnabled = enabled
       row.isBusy = row.folderName != nil && row.folderName == busy
       row.hoverChanged = { [weak self] in self?.placeLines() }
+      row.pointerCrossed = { [weak self] in self?.hover.sync() }
       document.addSubview(row)
     }
     self.another.isEnabled = enabled
@@ -196,6 +211,9 @@ final class SignInAccountRow: NSView {
   var isBusy = false { didSet { if isBusy != oldValue { needsLayout = true } } }
   var isKeyed = false { didSet { if isKeyed != oldValue { needsLayout = true } } }
   var hoverChanged: (() -> Void)?
+  /// The pointer came onto or off this row: its list reads the hover again from where it is (`ScrollHover`). Without
+  /// one ("Use another account", out of the scroll) its own entry and exit set its hover.
+  var pointerCrossed: (() -> Void)?
   /// Hovered, pressed or keyed: its fill shows.
   var isLit: Bool { isEnabled && (hovering || pressed || isKeyed) }
 
@@ -294,11 +312,12 @@ final class SignInAccountRow: NSView {
   }
 
   // Pointer action: none — the row's hover look
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHovering(true) } }
   // Pointer action: none — the row's hover look
-  override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHovering(false) } }
 
-  private func setHovering(_ on: Bool) {
+  /// The hover look on or off (the ⋯ with it), and the list's hairlines placed again (`hoverChanged`).
+  func setHovering(_ on: Bool) {
     guard hovering != on else { return }
     hovering = on
     needsLayout = true

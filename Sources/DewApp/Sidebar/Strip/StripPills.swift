@@ -94,11 +94,24 @@ final class StripPills: NSView {
   /// The pills (not pinned) and the others' width, as last laid out.
   private var laidPillCount = 0
   private var laidEven: CGFloat = 0
-  nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
-
-  deinit {
-    if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
-  }
+  /// The pill under the pointer, by entry, from one hit test for the row (`ScrollHover`, `.frontmost`): read again on
+  /// each scroll, on a pill's enter or exit and as the pills glide to new widths.
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
+    guard let self else { return }
+    self.reportFrames(self.laid, label: self.laidLabel)
+    self.updateFade()
+    // Scrolled (momentum too) under a still pointer: lit only the pill under it, and a drag aims where the pills now are.
+    sync()
+    let x = self.scroll.contentView.bounds.minX
+    let moved = x != self.lastScrollX
+    self.lastScrollX = x
+    self.drag.retrack(scrolled: moved)
+  }, row: { [weak self] sample in
+    sample.row(in: self?.pillViews.values.map { $0 } ?? [])?.entry.id
+  }, changed: { [weak self] old, new in
+    if let old { self?.pillViews[old]?.setHover(false) }
+    if let new { self?.pillViews[new]?.setHover(true) }
+  })
   var shownOnScreen = false {
     didSet {
       guard shownOnScreen != oldValue else { return }
@@ -202,22 +215,8 @@ final class StripPills: NSView {
     content.addSubview(sideCell)
     content.addSubview(mainCell)
     if kind == .strip { ViewAnchors.tag(slot, "strip.dropSlot") }
-    // Scrolled sideways, the open drawer follows its pill, and the drag finds only the pills in view.
-    scroll.contentView.postsBoundsChangedNotifications = true
-    scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
-                                                            queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.reportFrames(self.laid, label: self.laidLabel)
-        self.updateFade()
-        // Scrolled (momentum too) under a still pointer: lit only the pill under it, and a drag aims where the pills now are.
-        self.syncHover()
-        let x = self.scroll.contentView.bounds.minX
-        let moved = x != self.lastScrollX
-        self.lastScrollX = x
-        self.drag.retrack(scrolled: moved)
-      }
-    }
+    // Scrolled sideways, the open drawer follows its pill, and the drag finds only the pills in view (`hover`).
+    _ = hover
     sideLabel.isHidden = true
     mainFlag.isHidden = true
     slot.isHidden = true
@@ -406,12 +405,14 @@ final class StripPills: NSView {
       } else {
         let pill = StripPill(app: app, entry: entry, drag: drag, kind: kind)
         pill.owner = self
+        if hover.current == entry.id { pill.setHover(true) }
         pill.shownOnScreen = shownOnScreen
         content.addSubview(pill)
         pillViews[entry.id] = pill
       }
     }
     for (id, pill) in pillViews where !pillIDs.contains(id) {
+      if hover.current == id { hover.forget() }
       pill.removeFromSuperview()
       pillViews[id] = nil
       laid[id] = nil
@@ -427,7 +428,10 @@ final class StripPills: NSView {
     return 36
   }
 
-  func resetHover() { for pill in pillViews.values { pill.resetHover() } }
+  func resetHover() {
+    hover.clear()
+    for pill in pillViews.values { pill.resetHover() }
+  }
 
   // MARK: The row scrolls under a pill held at its end
 
@@ -525,12 +529,9 @@ final class StripPills: NSView {
   }
 
   /// The pill under the pointer lit, every other one not, from one hit test for the row: a scroll, or the pills gliding
-  /// to new widths, moves them under a still pointer with no enter or exit, so each one it passed stayed lit (his 4 Dec
-  /// note), and the one under it wasn't.
-  func syncHover() {
-    let hit = StripPointer.hit(in: window)
-    for pill in pillViews.values { pill.setHover(StripPointer.isOver(pill, hit: hit)) }
-  }
+  /// to new widths, moves them under a still pointer with no enter or exit, so each one it passed stayed lit, and the one
+  /// under it wasn't. A pill's own enter and exit ask here too.
+  func syncHover() { hover.sync() }
 
   private var selectedID: UUID? {
     shown.entries.first { entry in entry.pages.contains { shown.shownPages.contains(ObjectIdentifier($0)) } }?.id

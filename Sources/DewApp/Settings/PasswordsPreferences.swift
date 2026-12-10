@@ -201,7 +201,7 @@ final class AutofillTab: NSView {
   private let label = Label(labelWithString: "")
   private let key = SettingsRowKey()
   private let action: () -> Void
-  private var hovering = false
+  private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   private var pressed = false
   private var tracking: NSTrackingArea?
   var isSelected = false { didSet { needsLayout = true } }
@@ -263,10 +263,17 @@ final class AutofillTab: NSView {
     tracking = area
   }
 
+  /// In the page's scroll (a page too short for its list) its hover is read from where the pointer is
+  /// (`ScrollHoverRows`): a scroll moves the strip under a still pointer, and AppKit's entry and exit come late or not at all.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    ScrollHoverRows.attach(self) { [weak self] on in self?.hovering = on }
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: true) { hovering = $0 } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: false) { hovering = $0 } }
   // Pointer action: none — a button (pressed, its key goes flat)
   override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button
@@ -320,6 +327,22 @@ final class PasswordManager: NSView {
   private let passkeyHeader = Label(labelWithString: "Passkeys")
   private let passkeyHeaderLine = StillLayer()
   private var passkeyRows: [PasskeyRow] = []
+  /// A row in the list by what it shows, logins and passkeys alike: the hover's key.
+  enum ListKey: Hashable {
+    case login(String)
+    case passkey(Data)
+  }
+  /// The row under the pointer, a login's or a passkey's (`ScrollHover`): AppKit's entry and exit for a row a scroll
+  /// moves under or out from under a still pointer come late, out of order or not at all, so a scroll and a row's own
+  /// entry or exit read it from where the pointer is.
+  private lazy var hover: ScrollHover<ListKey> = ScrollHover(listScroll, row: { [weak self] sample in
+    guard let self else { return nil }
+    return sample.row(in: self.rows)?.listKey ?? sample.row(in: self.passkeyRows)?.listKey
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for row in self.rows where row.listKey == old || row.listKey == new { row.setHover(row.listKey == new) }
+    for row in self.passkeyRows where row.listKey == old || row.listKey == new { row.setHover(row.listKey == new) }
+  })
   /// The passkey whose card shows, kept in `PasswordsSystem.selectedPasskeyID`.
   private var selectedPasskey: Passkey? {
     didSet { if system.selectedPasskeyID != selectedPasskey?.id { system.selectedPasskeyID = selectedPasskey?.id } }
@@ -387,6 +410,7 @@ final class PasswordManager: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
+    _ = hover
     listColumn.wantsLayer = true
     DewType.track(empty, 13)
     listColumn.addSubview(empty)
@@ -532,7 +556,11 @@ final class PasswordManager: NSView {
       CredentialRow(credential: credential, isSelected: selection == credential && !creating, accent: colors.accent,
                         imageCache: imageCache) { [weak self] in self?.pick(credential) }
     }
+    let crossed: () -> Void = { [weak self] in self?.hover.sync() }
     for r in rows {
+      // A row made again keeps the hover it had.
+      r.setHover(hover.current == r.listKey)
+      r.pointerCrossed = crossed
       listColumn.addSubview(r)
       ViewAnchors.tag(r, "passwords.row")
     }
@@ -541,10 +569,16 @@ final class PasswordManager: NSView {
       PasskeyRow(passkey: passkey, isSelected: selectedPasskey?.id == passkey.id, accent: colors.accent,
                  imageCache: imageCache) { [weak self] in self?.pick(passkey) }
     }
-    for r in passkeyRows { listColumn.addSubview(r) }
+    for r in passkeyRows {
+      r.setHover(hover.current == r.listKey)
+      r.pointerCrossed = crossed
+      listColumn.addSubview(r)
+    }
     passkeyHeader.isHidden = passkeyRows.isEmpty
     passkeyHeaderLine.isHidden = passkeyRows.isEmpty
     needsLayout = true
+    // Rows made again under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   private func pick(_ passkey: Passkey) {
@@ -1075,6 +1109,10 @@ final class CredentialRow: NSView {
   private let user = Label(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The pointer came onto or off this row: the list reads the hover again from where it is (`ScrollHover`).
+  var pointerCrossed: (() -> Void)?
+  /// The row's key in the list's hover.
+  var listKey: PasswordManager.ListKey { .login(credential.id) }
 
   init(credential: SavedCredential, isSelected: Bool, accent: NSColor, imageCache: CommandImageCache?, action: @escaping () -> Void) {
     self.credential = credential
@@ -1140,10 +1178,17 @@ final class CredentialRow: NSView {
     tracking = area
   }
 
+  /// The hover look on or off: set by the list's hover, or by its own entry and exit out of a list.
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

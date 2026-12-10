@@ -523,10 +523,18 @@ final class CreatePageRow: NSView, HoversUnderModal {
     tracking = area
   }
 
+  /// In the list's scroll its hover is read from where the pointer is (`ScrollHoverRows`): a scroll moves the row under or
+  /// off a still pointer, and AppKit's entry and exit come late or not at all. The sticky copy out of the scroll keeps its
+  /// own.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    ScrollHoverRows.attach(self) { [weak self] on in self?.setHover(on) }
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHover(true) }
+  override func mouseEntered(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: true) { setHover($0) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { setHover(false) }
+  override func mouseExited(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: false) { setHover($0) } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

@@ -1235,9 +1235,27 @@ final class SettingsRowView: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) {
+    ScrollHoverRows.pointerCrossed(self, entered: true) { setHover($0) }
+  }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    ScrollHoverRows.pointerCrossed(self, entered: false) { setHover($0) }
+  }
+
+  /// A link row in the page's scroll takes its hover from where the pointer is (`ScrollHoverRows`): a scroll moves rows
+  /// under a still pointer, and AppKit's entry and exit for them come late, out of order or not at all.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard case .link = row.control else { return }
+    ScrollHoverRows.attach(self) { [weak self] on in self?.setHover(on) }
+  }
+
+  private func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
   /// A link row is a button: it takes its own mouse-down (not passed on up the chain), acts on a release inside it
   /// after that press, and takes the first click in an inactive window.
   private var linkPressed = false

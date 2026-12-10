@@ -2161,6 +2161,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: the ⌄ list starts fresh each time and ⌄ again closes it (UIMiniWindowWorkspaceListTests.swift)
       addMiniWindowWorkspaceListTests(s)
 
+      // MARK: Scroll hover: only the row under a still pointer is lit as a list scrolls (UIScrollHoverTests.swift)
+      addScrollHoverTests(s)
+
       // MARK: Popover buttons: two quick clicks never zoom the window; a second click closes the popover, a third opens it (UITitleBarDoubleClickTests.swift)
       addTitleBarDoubleClickTests(s)
 

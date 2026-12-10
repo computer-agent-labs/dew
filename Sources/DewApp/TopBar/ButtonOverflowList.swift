@@ -31,6 +31,10 @@ struct HoverAfterMove {
     return start()
   }
 
+  /// A scroll brought the view under the pointer: the pointer's own act, so hovering starts at once. True when
+  /// `hovering` changed.
+  mutating func scrolledUnder() -> Bool { start() }
+
   /// The pointer left the view (`mouseExited`): true when `hovering` changed.
   mutating func exited() -> Bool {
     waiting = false
@@ -85,6 +89,16 @@ final class ButtonListRow: NSView {
   /// Hovered once the pointer moves onto it (`onHover`).
   private var hover = HoverAfterMove()
   var hovering: Bool { hover.hovering }
+  /// The pointer came onto or left the row: the list it scrolls in reads the hover again from where the pointer is and
+  /// sets it here (`setHover`). Unset, the row's own entry and exit set it.
+  var pointerCrossed: (() -> Void)?
+
+  /// Its list's hover came onto the row or left it. Coming, it waits for a move inside while the pointer rests where the
+  /// row arrived (`HoverAfterMove`), unless a scroll brought it under the pointer (`scrolled`).
+  func setHover(_ on: Bool, scrolled: Bool = false) {
+    let changed = on ? (scrolled ? hover.scrolledUnder() : hover.entered()) : hover.exited()
+    if changed { needsLayout = true }
+  }
 
   private let fill = StillLayer()
   private let iconLayer = StillLayer()
@@ -236,14 +250,14 @@ final class ButtonListRow: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { if hover.entered() { needsLayout = true } }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) {
     if hover.moved() { needsLayout = true }
     super.mouseMoved(with: event)
   }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { if hover.exited() { needsLayout = true } }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

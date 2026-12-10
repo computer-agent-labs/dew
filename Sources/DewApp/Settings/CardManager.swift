@@ -37,6 +37,12 @@ final class CardManager: NSView {
   private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [AddressRow] = []
+  /// The card row under the pointer, by card, read again as the list scrolls under a still pointer (`ScrollHover`).
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(listScroll, row: { [weak self] sample in
+    sample.row(in: self?.rows ?? [])?.listKey
+  }, changed: { [weak self] old, new in
+    for row in self?.rows ?? [] where row.listKey == old || row.listKey == new { row.setHover(row.listKey == new) }
+  })
   /// The cards `rows` were drawn from.
   private var listed: [SavedCard] = []
   private var selection: UUID?
@@ -82,6 +88,7 @@ final class CardManager: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
+    _ = hover
     DewType.track(empty, 13)
     listColumn.addSubview(empty)
     DewType.track(header, 15, weight: .semibold)
@@ -175,9 +182,14 @@ final class CardManager: NSView {
       let row = AddressRow(symbol: "creditcard.fill", title: saved.displayName, summary: saved.summary,
                                isSelected: selection == saved.id && !creating, accent: colors.accent) { [weak self] in self?.pick(saved) }
       ViewAnchors.tag(row, "autofill.card.row.\(index)")
+      row.listKey = saved.id
+      // A row made again keeps the hover it had.
+      row.setHover(hover.current == saved.id)
+      row.pointerCrossed = { [weak self] in self?.hover.sync() }
       return row
     }
     for r in rows { listColumn.addSubview(r) }
+    hover.syncSoon()
     needsLayout = true
   }
 

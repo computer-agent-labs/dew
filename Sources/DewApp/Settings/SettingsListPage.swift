@@ -7,6 +7,16 @@ protocol ListRow: NSView {
   func height(width: CGFloat) -> CGFloat
 }
 
+/// A list row whose hover its page sets (`SelectableRow`, `TweakRow`): the page reads the row under the pointer on each
+/// scroll and on a row's entry or exit (`ScrollHover`), as AppKit's own entry and exit for a row a scroll moves under or
+/// out from under a still pointer come late, out of order or not at all.
+@MainActor
+protocol HoveredListRow: AnyObject {
+  /// The pointer came onto (`entered`) or left the row, at that point in the window.
+  var pointerCrossed: ((_ point: NSPoint, _ entered: Bool) -> Void)? { get set }
+  func setHover(_ on: Bool)
+}
+
 /// A list row drawn in the accent (`SelectableRow`, `TweakRow`): the page hands it the accent after each build and
 /// on each change of it, so the row isn't made again for a new accent (Magic following the page in front made every row
 /// again, a tweak's switch under a press too). The row doesn't read the palette as it's made: a read inside the page's
@@ -59,6 +69,19 @@ final class SettingsListPage: NSView {
   private let card = StillLayer()
   private let edge = StillShapeLayer()
   private var rows: [ListRow] = []
+  /// The row under the pointer, by its place in `rows` (`HoveredListRow`). Held while the menu's popover is open (the
+  /// rows' `hoverEnabled`): nothing lights under it.
+  private lazy var hover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    if self?.menuButton.isPresented == false { sync() }
+  }, row: { [weak self] sample in
+    guard let self, let under = sample.row(in: self.rows.lazy.map { $0 as NSView }) else { return nil }
+    return self.rows.firstIndex { $0 === under }
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for k in [old, new].compactMap({ $0 }) where self.rows.indices.contains(k) {
+      (self.rows[k] as? HoveredListRow)?.setHover(k == new)
+    }
+  })
   private var hairlines: [CALayer] = []
   private let actionButton = StandardButton()
   private let actionLabel = Label(labelWithString: "")
@@ -113,6 +136,7 @@ final class SettingsListPage: NSView {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = column
+    _ = hover
     scroll.wantsLayer = true
     scroll.layer?.cornerRadius = 10
     scroll.layer?.cornerCurve = .continuous
@@ -177,7 +201,17 @@ final class SettingsListPage: NSView {
     rows = content.rows
     takeAccent()
     hairlines = []
-    for r in rows { column.addSubview(r) }
+    for (k, r) in rows.enumerated() {
+      if let hovered = r as? HoveredListRow {
+        // A row made again in the same place keeps the hover it had.
+        hovered.setHover(hover.current == k)
+        hovered.pointerCrossed = { [weak self] point, entered in
+          guard let self, !self.menuButton.isPresented else { return }
+          if entered { self.hover.sync(at: point) } else { self.hover.left(at: point) }
+        }
+      }
+      column.addSubview(r)
+    }
     for _ in rows.dropFirst() {
       let line = StillLayer()
       column.layer?.addSublayer(line)
@@ -190,6 +224,8 @@ final class SettingsListPage: NSView {
     // The action's width springs to its new title (`.animationWrapper(.interactiveSpring(), value: actionTitle)`).
     layoutAction(animated: !old.isEmpty && old != content.actionTitle)
     needsLayout = true
+    // Rows made again under a still pointer: the hover is read again once they're laid out.
+    if !menuButton.isPresented { hover.syncSoon() }
   }
 
   private var actionSize: CGSize {
@@ -417,7 +453,7 @@ final class LoadingText: NSView {
 /// A row of a list page (`SettingsSelectableRow`): an icon (17 pt), the title over a grey subtitle, and a checkmark in
 /// the accent when picked; 14 pt in, 7 above and below; the accent at 12 % when picked, 6 % while hovered.
 @MainActor
-final class SelectableRow: NSView, ListRow, AccentedRow {
+final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
@@ -520,18 +556,25 @@ final class SelectableRow: NSView, ListRow, AccentedRow {
     tracking = area
   }
 
+  /// The pointer came onto or left this row: its page reads the hover again from where it is (`HoveredListRow`).
+  var pointerCrossed: ((_ point: NSPoint, _ entered: Bool) -> Void)?
+
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     guard hoverEnabled() else { return }
-    hovering = true
-    needsLayout = true
+    if let pointerCrossed { pointerCrossed(event.locationInWindow, true) } else { setHover(true) }
   }
 
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoverEnabled() else { return }
-    hovering = false
-    needsLayout = true
+    if let pointerCrossed { pointerCrossed(event.locationInWindow, false) } else { setHover(false) }
   }
 
   // Pointer action: none — a button
@@ -870,7 +913,7 @@ enum TweaksPreferences {
 /// A tweak's row (`TweakRow`): its emoji (16 pt in 20) 8 pt before the name and subtitle, a checkmark when picked, then
 /// its versions (once it has changed) and its switch, 8 pt apart; at 75 % while it or every tweak is off.
 @MainActor
-final class TweakRow: NSView, ListRow, AccentedRow, NSPopoverDelegate {
+final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDelegate {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
@@ -1031,18 +1074,25 @@ final class TweakRow: NSView, ListRow, AccentedRow, NSPopoverDelegate {
     tracking = area
   }
 
+  /// The pointer came onto or left this row: its page reads the hover again from where it is (`HoveredListRow`).
+  var pointerCrossed: ((_ point: NSPoint, _ entered: Bool) -> Void)?
+
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     guard hoverEnabled() else { return }
-    hovering = true
-    needsLayout = true
+    if let pointerCrossed { pointerCrossed(event.locationInWindow, true) } else { setHover(true) }
   }
 
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoverEnabled() else { return }
-    hovering = false
-    needsLayout = true
+    if let pointerCrossed { pointerCrossed(event.locationInWindow, false) } else { setHover(false) }
   }
 
   // Pointer action: none — a button

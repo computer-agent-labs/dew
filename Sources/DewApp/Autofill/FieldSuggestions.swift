@@ -206,6 +206,22 @@ final class SuggestionList: NSView {
   private let divider = StillLayer()
   private var trailingView: RowView?
   private var selected = -1
+  /// Where the pointer was when the keys (or the page) last moved the selection: neither a row's enter nor a scroll
+  /// under it takes the selection until it has moved from there (`RestingPointer`, as the list modals' rows).
+  private var pointer = RestingPointer()
+  /// The scrolling row under the pointer, by index, read again as the rows scroll under a still pointer (momentum too)
+  /// and on a row's enter (`ScrollHover`): it takes the selection (`hover`), once the pointer has moved since the keys
+  /// last moved it. From then on the selection follows the rows under the pointer as they scroll.
+  private lazy var rowHover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    guard let self, self.pointer.pointerMoved() else { return }
+    sync()
+  }, row: { [weak self] sample in
+    guard let self, let row = sample.row(in: self.rowViews) else { return nil }
+    return self.rowViews.firstIndex { $0 === row }
+  }, changed: { [weak self] _, index in
+    guard let self, let index, self.pointer.pointerMoved() else { return }
+    self.hover?(index)
+  })
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
   /// The accent the panel is filled with, read by `observation` (not in `layout()`).
@@ -231,6 +247,8 @@ final class SuggestionList: NSView {
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
     scroll.documentView = document
+    // A scroll reads the row under the pointer (`rowHover`).
+    _ = rowHover
     clip.addSubview(scroll)
     clip.layer?.addSublayer(divider)
     observation = StateObservation(value: { [weak app] in app.map { PaletteColors($0.palette) } }, changed: { [weak self] _ in
@@ -253,12 +271,18 @@ final class SuggestionList: NSView {
 
   func show(_ rows: [Row], trailing: Row?, selected: Int) {
     let scrollTo = selected != self.selected
+    // The keys (or the page) moved the selection: the pointer takes it again once it moves, at its next row.
+    if scrollTo, selected != rowHover.current {
+      pointer.rest()
+      rowHover.forget()
+    }
     self.selected = selected
     while rowViews.count < rows.count {
       let index = rowViews.count
       let view = RowView(app: app)
       view.tap = { [weak self] in self?.choose?(index) }
-      view.enter = { [weak self] in self?.hover?(index) }
+      // Read from the pointer: an enter can come late or out of order as the rows scroll.
+      view.enter = { [weak self] in self?.rowHover.sync() }
       view.press = { [weak self] in self?.keepAlive?() }
       document.addSubview(view)
       rowViews.append(view)

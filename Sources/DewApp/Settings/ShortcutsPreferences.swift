@@ -38,8 +38,15 @@ final class ShortcutsPage: NSView {
   private var filterConflicts = false
   /// The command whose row the pointer is on (`ShortcutRemapRow.hovered`): one row's own hover, kept here so the row
   /// made again for a change (the page makes its rows again when the shortcuts or the recording change) keeps it. Set
-  /// from where the pointer is (`hoverFromPointer`) on a row's enter or exit and on a scroll.
-  private var hoveredCommand: CommandID?
+  /// from where the pointer is (`hoverFromPointer`) on a row's enter or exit and on a scroll (`ScrollHover`).
+  private lazy var hover: ScrollHover<CommandID> = ScrollHover(scroll, scrolled: { [weak self] _ in self?.hoverFromPointer() }, row: { [weak self] sample in
+    guard let self else { return nil }
+    // Rows made again and not yet laid out keep the hover as it was (`hoverFromPointer`).
+    guard !self.remapRows.contains(where: { $0.bounds.isEmpty }) else { return self.hover.current }
+    return sample.row(in: self.remapRows)?.command.id
+  }, changed: { [weak self] old, new in
+    for row in self?.remapRows ?? [] where row.command.id == old || row.command.id == new { row.hoverChanged() }
+  })
   private let recordingPopover = RecordingPopover()
 
   private var store: ShortcutStore { env.shortcuts }
@@ -59,9 +66,7 @@ final class ShortcutsPage: NSView {
     scroll.documentView = column
     addSubview(scroll)
     // A scroll moves rows under a still pointer: their enter and exit come late, out of order or not at all.
-    scroll.contentView.postsBoundsChangedNotifications = true
-    NotificationCenter.default.addObserver(self, selector: #selector(hoverFromPointer), name: NSView.boundsDidChangeNotification,
-                                           object: scroll.contentView)
+    _ = hover
     fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
@@ -253,15 +258,15 @@ final class ShortcutsPage: NSView {
 
   // MARK: Rows' state
 
-  func isHovered(_ id: CommandID) -> Bool { hoveredCommand == id }
+  func isHovered(_ id: CommandID) -> Bool { hover.current == id }
 
   /// The hover is the row under the pointer now, or none: a row's enter and exit and each scroll ask, so an enter or exit
   /// that comes late or out of order in a scroll (the next row's enter before the last one's exit) can't leave a row lit
   /// or dark wrongly. The row it moves off redraws too. Rows made again and not yet laid out (a rebuild shortens the list
   /// and the clip view moves) keep the hover as it was, and it asks once more after that layout.
-  @objc func hoverFromPointer() {
+  func hoverFromPointer() {
     makeRowsInSight()
-    hoverUnderPointer(retry: true)
+    if remapRows.contains(where: { $0.bounds.isEmpty }) { hover.syncSoon() } else { hover.sync() }
   }
 
   /// How far past the list's visible part rows are made (a little, so a scroll's next rows are there before it shows them).
@@ -276,21 +281,6 @@ final class ShortcutsPage: NSView {
     var made: [ShortcutRemapRow] = []
     for card in cards where card.superview === column { made += card.makeRows(in: column.convert(sight, to: card)) }
     remapRows += made
-  }
-
-  private func hoverUnderPointer(retry: Bool) {
-    guard let window else { return }
-    guard !remapRows.contains(where: { $0.bounds.isEmpty }) else {
-      if retry { DispatchQueue.main.async { [weak self] in self?.hoverUnderPointer(retry: false) } }
-      return
-    }
-    let point = window.mouseLocationOutsideOfEventStream
-    let inList = scroll.contentView.bounds.contains(scroll.contentView.convert(point, from: nil))
-    let next = inList ? remapRows.first { $0.window === window && $0.bounds.contains($0.convert(point, from: nil)) }?.command.id : nil
-    guard next != hoveredCommand else { return }
-    let old = hoveredCommand
-    hoveredCommand = next
-    for row in remapRows where row.command.id == old || row.command.id == next { row.hoverChanged() }
   }
 
   private func recordingAnchor() -> NSView? {
@@ -870,7 +860,7 @@ final class BasicButton: NSView {
 /// records, "Revert to Default" (when changed) and a remove ✕ before each key; a clash's warning sign before the name
 /// (medium when changed or clashing). Right-click: Duplicate.
 ///
-/// One row's hover at a time (`ShortcutsPage.hoveredCommand`, the row under the pointer on a row's enter or exit and
+/// One row's hover at a time (`ShortcutsPage.hover`, the row under the pointer on a row's enter or exit and
 /// on a scroll), redrawing the row it leaves and the row it reaches; while it records it stays active whatever the
 /// pointer does, so its buttons don't come and go and move the keys the popover hangs from; its title keeps to one
 /// line, cut off in a crowded row and shown whole in a tooltip on hover, so hover never changes the row's height.

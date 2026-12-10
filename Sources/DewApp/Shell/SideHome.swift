@@ -578,6 +578,16 @@ final class DownloadsSide: NSView {
   private let list = FlippedList()
   private let empty = EmptyState()
   private var rows: [Int: Row] = [:]
+  /// The row under the pointer, by its download (`ScrollHover`): AppKit sends no entry or exit to a row the list scrolled
+  /// under or out from under a still pointer (one kept its fill and its magnifying glass or ✕, or the one under it showed
+  /// neither), so a scroll and a row's entry or exit read it from the pointer.
+  private lazy var hover: ScrollHover<Int> = ScrollHover(scroll, pointer: .frontmost, row: { [weak self] sample in
+    sample.row(in: self?.rows.values.map { $0 } ?? [])?.entry.id
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    if let old { self.rows[old]?.setHover(false) }
+    if let new { self.rows[new]?.setHover(true) }
+  })
   private var observation: StateObservation?
   /// What it shows, stored by its observation: the downloads, each as its row shows it, and the
   /// palette's colours. `layout()` and the rows read only these.
@@ -641,6 +651,7 @@ final class DownloadsSide: NSView {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = list
+    _ = hover
     for view in [back, title, clear, scroll, empty] as [NSView] { addSubview(view) }
     take()
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in
@@ -720,23 +731,35 @@ final class DownloadsSide: NSView {
     let rowWidth = max(0, below.width - 2 * Self.listInset)
     var seen = Set<Int>()
     var y = Self.listTop
+    // A row came, went or moved: the hover is read again.
+    var moved = false
     for (entry, shown) in entries {
       let row = rows[entry.id] ?? {
         let row = Row(app: app, entry: entry)
         row.take(shown, colors: colors)
+        row.pointerCrossed = { [weak self] in self?.hover.sync() }
         list.addSubview(row)
         rows[entry.id] = row
         return row
       }()
       seen.insert(entry.id)
       let h = row.height(width: rowWidth)
-      row.frame = CGRect(x: Self.listInset, y: y, width: rowWidth, height: h)
+      let frame = CGRect(x: Self.listInset, y: y, width: rowWidth, height: h)
+      if row.frame != frame { moved = true }
+      row.frame = frame
       row.needsLayout = true
       y += h + Self.rowGap
     }
-    for (id, row) in rows where !seen.contains(id) { row.removeFromSuperview(); rows[id] = nil }
+    for (id, row) in rows where !seen.contains(id) {
+      if hover.current == id { hover.forget() }
+      row.removeFromSuperview()
+      rows[id] = nil
+      moved = true
+    }
     let listHeight = entries.isEmpty ? 0 : y - Self.rowGap + Self.listInset
     list.frame = CGRect(x: 0, y: 0, width: below.width, height: max(listHeight, scroll.bounds.height))
+    // Rows came, went or moved under a still pointer: the hover is read again once they're laid out.
+    if moved { hover.syncSoon() }
   }
 
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
@@ -808,6 +831,8 @@ final class DownloadsSide: NSView {
     /// A flagged one's tile, tinted in the failure colour over the tile's fill.
     private let tint = StillLayer()
     private var hovering = false
+    /// Its entry and exit, handed to the list's hover; unset, it sets its own.
+    var pointerCrossed: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var tips: [ToolTip] = []
     /// The download as its side view's observation last stored it, and the palette's colours.
@@ -1062,10 +1087,17 @@ final class DownloadsSide: NSView {
       tracking = area
     }
 
+    /// Hovered or not: a finished one's tile brightens and shows its magnifying glass, a running one its ✕.
+    func setHover(_ on: Bool) {
+      guard on != hovering else { return }
+      hovering = on
+      needsLayout = true
+    }
+
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
     // Pointer action: none — a button: the row takes the press, and opens on its release
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

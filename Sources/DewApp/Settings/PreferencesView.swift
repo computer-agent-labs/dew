@@ -54,6 +54,13 @@ final class PreferencesView: NSView {
   /// Tab from the window or empty search field enters the shown Settings page's focusable controls.
   private var tabMonitor: Any?
   private var tabs: [Tab] = []
+  /// The tab under the pointer, by its page (`ScrollHover`): the list scrolls when its rows don't fit, and AppKit's entry
+  /// and exit for a row a scroll moves under or out from under a still pointer come late, out of order or not at all.
+  private lazy var tabHover: ScrollHover<PreferencesCategory> = ScrollHover(listScroll, row: { [weak self] sample in
+    sample.row(in: self?.tabs ?? [])?.category
+  }, changed: { [weak self] old, new in
+    for tab in self?.tabs ?? [] where tab.category == old || tab.category == new { tab.hovering = tab.category == new }
+  })
   private var page: NSView?
   /// The tabs' accent and whether there's a tweak, read through `tabsObservation` (layout reads only what it stored).
   private var tabsObservation: StateObservation?
@@ -131,6 +138,7 @@ final class PreferencesView: NSView {
     listScroll.verticalScrollElasticity = .none
     listScroll.documentView = listRows
     addSubview(listScroll)
+    _ = tabHover
     setAccessibilityIdentifier("preferences")
     let initial = tabsState()
     makeTabs(accent: initial.accent)
@@ -169,6 +177,8 @@ final class PreferencesView: NSView {
     tabs = PreferencesCategory.allCases.filter(isAvailable).map { category in
       let tab = Tab(app: app, category: category)
       tab.accent = accent
+      tab.hovering = tabHover.current == category
+      tab.pointerCrossed = { [weak self] in self?.tabHover.sync() }
       tab.isSelected = category.isSameTab(as: selected)
       // A tab click ends the search and drops the field's focus.
       tab.action = { [weak self] in
@@ -180,6 +190,8 @@ final class PreferencesView: NSView {
       return tab
     }
     needsLayout = true
+    // Tabs made again under a still pointer: the hover is read again once they're laid out.
+    tabHover.syncSoon()
   }
 
   private func tabsChanged() {
@@ -856,7 +868,9 @@ final class PreferencesView: NSView {
     private let key = SettingsRowKey()
     private let glyph = StillLayer()
     private let name = Label(labelWithString: "")
-    private var hovering = false
+    var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+    /// The pointer came onto or off this tab: the list reads the hover again from where it is (`ScrollHover`).
+    var pointerCrossed: (() -> Void)?
     private var pressed = false
     private var tracking: NSTrackingArea?
 
@@ -921,9 +935,9 @@ final class PreferencesView: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hovering = true } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { hovering = false } }
     // Pointer action: none — a button (pressed, the key goes flat)
     override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
     // Pointer action: none — a button

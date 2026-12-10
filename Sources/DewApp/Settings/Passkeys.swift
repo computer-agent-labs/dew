@@ -17,6 +17,11 @@ final class PasskeyRow: NSView {
   private let user = Label(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The pointer came onto or off this row: Settings › Passwords' list reads the hover again from where it is
+  /// (`ScrollHover`, shared with the logins' rows).
+  var pointerCrossed: (() -> Void)?
+  /// The row's key in the list's hover.
+  var listKey: PasswordManager.ListKey { .passkey(passkey.id) }
 
   init(passkey: Passkey, isSelected: Bool, accent: NSColor, imageCache: CommandImageCache?, action: @escaping () -> Void) {
     self.passkey = passkey
@@ -92,10 +97,17 @@ final class PasskeyRow: NSView {
     tracking = area
   }
 
+  /// The hover look on or off: set by the list's hover, or by its own entry and exit out of a list.
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

@@ -18,6 +18,21 @@ final class FavoritePickerView: NSView {
   /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result
   /// (`RestingPointer`, as the command bar's and the list modals' rows).
   private var restingPointer = RestingPointer()
+  /// The tile under the pointer, by index, read again as the grid scrolls under a still pointer (momentum too) and on a
+  /// tile's enter, move or exit (`ScrollHover`): it takes the highlight as a tile's enter did (`hover`). A scroll under
+  /// a pointer resting since the keys (or the tiles) last moved under it reads nothing: the keys' highlight stays until
+  /// the pointer really moves (`RestingPointer`, the rule a tile's enter follows too). From then on the highlight
+  /// follows the tiles under the pointer as they scroll.
+  private lazy var tileHover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    guard let self else { return }
+    guard self.restingPointer.pointerMoved() else { return }
+    sync()
+  }, row: { [weak self] sample in
+    guard let self, let tile = sample.row(in: self.tiles) else { return nil }
+    return self.tiles.firstIndex { $0 === tile }
+  }, changed: { [weak self] _, index in
+    if let index { self?.hover(index) }
+  })
   private let visited: [FavoriteChoice]
   private let glass: PanelGlass
   private let outline = StillShapeLayer()
@@ -80,6 +95,8 @@ final class FavoritePickerView: NSView {
     scroll.hasVerticalScroller = false
     scroll.documentView = content
     addSubview(scroll)
+    // A scroll reads the tile under the pointer (`tileHover`).
+    _ = tileHover
     empty.textColor = .secondaryLabelColor
     content.addSubview(empty)
     setAccessibilityIdentifier("appletPicker")
@@ -170,6 +187,14 @@ final class FavoritePickerView: NSView {
     setHighlight(index, byMouse: true)
   }
 
+  /// A tile's enter or move (`on`) or exit at `windowPoint`: the hover is read from there (`tileHover`); an exit lights
+  /// no tile. Every move on a tile counts, as before: once the pointer has moved, it takes the highlight back from the keys.
+  private func pointerCrossed(at windowPoint: NSPoint, on: Bool) {
+    guard on else { return tileHover.left(at: windowPoint) }
+    tileHover.sync(at: windowPoint)
+    if let index = tileHover.current { hover(index) }
+  }
+
   private func setHighlight(_ index: Int, byMouse: Bool) {
     highlight = index
     for (k, tile) in tiles.enumerated() { tile.setHighlighted(k == index) }
@@ -245,7 +270,7 @@ final class FavoritePickerView: NSView {
       for choice in section.choices {
         let index = k
         let tile = Tile(app: app, choice: choice, address: section.kind == .address, accent: accent)
-        tile.onHover = { [weak self] in self?.hover(index) }
+        tile.onHover = { [weak self] point, on in self?.pointerCrossed(at: point, on: on) }
         tile.onClick = { [weak self] in self?.choose(index) }
         tile.setHighlighted(index == highlight)
         content.addSubview(tile)
@@ -338,6 +363,8 @@ final class FavoritePickerView: NSView {
       }
     }
     content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(cy + 22, Self.bodyHeight))
+    // Tiles made again or moved under a still pointer: its tile is read again once this pass is done.
+    tileHover.syncSoon()
   }
 
   final class FlippedContent: NSView { override var isFlipped: Bool { true } }
@@ -347,7 +374,8 @@ final class FavoritePickerView: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
     /// brings the window forward); a background test run's posted press is no such click (`ActivatingPress`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
-    var onHover: (() -> Void)?
+    /// The pointer came onto or moved on (`on`) or left the tile, at that point in the window.
+    var onHover: ((_ windowPoint: NSPoint, _ on: Bool) -> Void)?
     var onClick: (() -> Void)?
     private let app: AppState
     let choice: FavoriteChoice
@@ -506,10 +534,13 @@ final class FavoritePickerView: NSView {
       tracking = area
     }
 
+    // The picker reads the tile under the pointer: an enter or exit can come late or out of order as the grid scrolls.
     // Pointer action: none — highlights the favorite
-    override func mouseEntered(with event: NSEvent) { onHover?() }
+    override func mouseEntered(with event: NSEvent) { onHover?(event.locationInWindow, true) }
     // Pointer action: none — highlights the favorite
-    override func mouseMoved(with event: NSEvent) { onHover?() }
+    override func mouseMoved(with event: NSEvent) { onHover?(event.locationInWindow, true) }
+    // Pointer action: none — highlights the favorite
+    override func mouseExited(with event: NSEvent) { onHover?(event.locationInWindow, false) }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

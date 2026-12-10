@@ -904,6 +904,11 @@ final class ExtensionPillOverflowList: NSView {
   private let add: AddExtensionTile
   private let scroll = NSScrollView()
   private let grid = ExtensionSuggestionsFlipped()
+  /// The tile under the pointer (`TileHover`): past three rows the grid scrolls, and AppKit sends no entry or exit to a
+  /// tile scrolled under or out from under a still pointer.
+  private lazy var hover: ScrollHover<String> = ScrollHover(scroll, row: { [weak self] sample in
+    TileHover.key(at: sample.windowPoint, in: self?.ordered ?? [])
+  }, changed: { [weak self] old, new in TileHover.show(old, new, in: self?.ordered ?? []) })
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   private var activeObservation: StateObservation?
@@ -933,6 +938,8 @@ final class ExtensionPillOverflowList: NSView {
     scroll.documentView = grid
     addSubview(scroll)
     grid.addSubview(add)
+    _ = hover
+    add.pointerCrossed = { [weak self] in self?.hover.sync() }
 
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
@@ -999,6 +1006,7 @@ final class ExtensionPillOverflowList: NSView {
       let tile = tiles[info.id] ?? {
         let tile = ExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID, iconCornerRadius: 3)
         tile.onOpen = { [weak self] in self?.close() }
+        tile.pointerCrossed = { [weak self] in self?.hover.sync() }
         grid.addSubview(tile)
         tiles[info.id] = tile
         return tile
@@ -1018,6 +1026,8 @@ final class ExtensionPillOverflowList: NSView {
       sizeChanged?()
     }
     needsLayout = true
+    // Tiles come, go or move under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   private var columnCount: Int { max(1, min(Self.maxPerRow, ordered.count)) }
@@ -1441,6 +1451,11 @@ final class PinnedExtensionsSection: NSView {
   private var tiles: [String: ExtensionSettingsTile] = [:]
   private var ordered: [NSView] = []
   private let add: AddExtensionTile
+  /// The tile under the pointer (`TileHover`): past three rows the grid scrolls, and AppKit sends no entry or exit to a
+  /// tile scrolled under or out from under a still pointer.
+  private lazy var hover: ScrollHover<String> = ScrollHover(scroll, row: { [weak self] sample in
+    TileHover.key(at: sample.windowPoint, in: self?.ordered ?? [])
+  }, changed: { [weak self] old, new in TileHover.show(old, new, in: self?.ordered ?? []) })
   private var observation: StateObservation?
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
@@ -1457,6 +1472,8 @@ final class PinnedExtensionsSection: NSView {
     addSubview(empty)
     addSubview(scroll)
     grid.addSubview(add)
+    _ = hover
+    add.pointerCrossed = { [weak self] in self?.hover.sync() }
     observation = StateObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
@@ -1491,6 +1508,7 @@ final class PinnedExtensionsSection: NSView {
       keep.insert(info.id)
       let tile = tiles[info.id] ?? {
         let tile = ExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID)
+        tile.pointerCrossed = { [weak self] in self?.hover.sync() }
         grid.addSubview(tile)
         tiles[info.id] = tile
         return tile
@@ -1504,6 +1522,8 @@ final class PinnedExtensionsSection: NSView {
     }
     needsLayout = true
     superview?.needsLayout = true
+    // Tiles come, go or move under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   private func gridHeight(width: CGFloat) -> CGFloat {
@@ -1551,6 +1571,33 @@ final class PinnedExtensionsSection: NSView {
   }
 }
 
+/// The hover of the extension tiles in a grid that scrolls (Workspace Settings' section, the puzzle's popover), for its
+/// `ScrollHover`: keyed by extension id, `addKey` for "+".
+@MainActor
+private enum TileHover {
+  static let addKey = "+"
+
+  /// The tile whose 48 × 32 plate is under `point` (in the window): its badge's overhang isn't, as its own tracking
+  /// rect's wasn't.
+  static func key(at point: NSPoint, in tiles: [NSView]) -> String? {
+    let plate = CGRect(origin: .zero, size: PinnedExtensionsSection.tile)
+    for view in tiles where view.window != nil && !view.isHiddenOrHasHiddenAncestor {
+      guard plate.contains(view.convert(point, from: nil)) else { continue }
+      if let tile = view as? ExtensionSettingsTile { return tile.hoverKey }
+      if view is AddExtensionTile { return addKey }
+    }
+    return nil
+  }
+
+  /// The hover moved from `old` to `new`: those two tiles are drawn so.
+  static func show(_ old: String?, _ new: String?, in tiles: [NSView]) {
+    for view in tiles {
+      if let tile = view as? ExtensionSettingsTile, let key = tile.hoverKey, key == old || key == new { tile.setHover(key == new) }
+      if let add = view as? AddExtensionTile, addKey == old || addKey == new { add.setHover(addKey == new) }
+    }
+  }
+}
+
 /// A flipped plain view (a scroll view's document; the extension popover's glass host).
 final class ExtensionSuggestionsFlipped: NSView {
   override var isFlipped: Bool { true }
@@ -1573,6 +1620,10 @@ final class ExtensionSettingsTile: NSView {
   /// Closes what the tile is in before the extension opens (the pill's puzzle dropdown); nil: Workspace Settings.
   var onOpen: (() -> Void)?
   private var hovered = false
+  /// Its entry and exit, handed to its grid's hover (`TileHover`); unset, it sets its own.
+  var pointerCrossed: (() -> Void)?
+  /// Its extension: its key in its grid's hover.
+  var hoverKey: String? { info?.id }
   /// The hover as last laid out: only a change of it eases the plate.
   private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
@@ -1672,10 +1723,17 @@ final class ExtensionSettingsTile: NSView {
     tracking = area
   }
 
+  /// Hovered or not: its plate eases to primary 10 %.
+  func setHover(_ on: Bool) {
+    guard on != hovered else { return }
+    hovered = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   /// `.dewPointerStyle(.link)`.
   override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
   // Pointer action: none — a button
@@ -1797,6 +1855,8 @@ final class AddExtensionTile: NSView {
   private let plate = StillLayer()
   private let glyph = StillLayer()
   private var hovered = false
+  /// Its entry and exit, handed to its grid's hover (`TileHover`); unset, it sets its own.
+  var pointerCrossed: (() -> Void)?
   /// The hover as last laid out: only a change of it eases the plate.
   private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
@@ -1887,10 +1947,17 @@ final class AddExtensionTile: NSView {
     tracking = area
   }
 
+  /// Hovered or not: its plate eases to primary 10 %.
+  func setHover(_ on: Bool) {
+    guard on != hovered else { return }
+    hovered = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
   /// `.opensMenu(items)`: the menu opens on the press, under the tile.
   // Pointer action: none — a button

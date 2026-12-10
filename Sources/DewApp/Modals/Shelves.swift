@@ -107,7 +107,7 @@ final class Shelves: NSView {
   private let title = Label(labelWithString: "Shelves")
   private let subtitle = Label(labelWithString: "")
   private let scroll = NSScrollView()
-  private let stripClip = ShelfCard.ScrollClip()
+  private let stripClip = NSClipView()
   private let strip = Flipped()
   private let stripHost = Flipped()
   private let fadeMask = StillGradientLayer()
@@ -116,6 +116,20 @@ final class Shelves: NSView {
   private let newShelf: NewShelfCard
   private var placeholder: ShelfPlaceholder?
   private var cards: [NSView] = []
+  /// The card under the pointer (its shelf's id, `newShelfKey` for New shelf), read again as the strip scrolls sideways
+  /// under a still pointer (momentum too) and on a card's enter or exit (`ScrollHover`): it lifts or lights as its own
+  /// enter and exit had it (`setHovered`). A scroll first marks the cards coming near (`markNearCards`).
+  private lazy var cardHover: ScrollHover<String> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    self?.markNearCards()
+    sync()
+  }, row: { [weak self] sample in
+    self?.cardKey(at: sample.windowPoint)
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for key in [old, new].compactMap({ $0 }) { self.setCardHovered(key, key == new) }
+  })
+  /// New shelf's key in `cardHover` (no shelf's id).
+  private static let newShelfKey = "shelves.newShelf"
   private var observation: StateObservation?
   /// The palette's colours as last read (`layout()` reads this copy).
   private var colors: PaletteColors
@@ -150,8 +164,11 @@ final class Shelves: NSView {
     scroll.drawsBackground = false
     stripClip.drawsBackground = false
     scroll.documentView = strip
-    // `LazyHStack`: a card's pages are made as it comes near the strip's visible part.
-    stripClip.onScroll = { [weak self] in self?.markNearCards() }
+    // `LazyHStack`: a card's pages are made as it comes near the strip's visible part; the card under the pointer is
+    // read again (`cardHover`).
+    _ = cardHover
+    unsortedCard.onPointer = { [weak self] point, entered in self?.cardPointerCrossed(at: point, entered: entered) }
+    newShelf.onPointer = { [weak self] point, entered in self?.cardPointerCrossed(at: point, entered: entered) }
     stripHost.wantsLayer = true
     stripHost.addSubview(scroll)
     addSubview(stripHost)
@@ -220,12 +237,22 @@ final class Shelves: NSView {
     next.append(unsortedCard)
     var kept: [String: ShelfCard] = [:]
     for shelf in shelves where kept[shelf.id] == nil {
-      let card = shelfCards[shelf.id] ?? ShelfCard(env: env, app: app, shelfID: shelf.id)
+      let card = shelfCards[shelf.id] ?? {
+        let card = ShelfCard(env: env, app: app, shelfID: shelf.id)
+        card.onPointer = { [weak self] point, entered in self?.cardPointerCrossed(at: point, entered: entered) }
+        // Made again under the pointer: it keeps the hover.
+        if cardHover.current == shelf.id { card.setHovered(true) }
+        return card
+      }()
       card.update(now: now, saveKeys: keys)
       kept[shelf.id] = card
       next.append(card)
     }
     shelfCards = kept
+    // The hovered shelf is gone (its card unhovered as it left the window).
+    if let hovered = cardHover.current, hovered != Self.newShelfKey, hovered != ShelfItem.unsortedID, kept[hovered] == nil {
+      cardHover.forget()
+    }
     newShelf.needsLayout = true
     next.append(newShelf)
     if shelves.isEmpty {
@@ -239,6 +266,8 @@ final class Shelves: NSView {
     // In the strip's order (VoiceOver follows it): kept cards reordered, new ones in, gone ones out.
     if strip.subviews != next { strip.subviews = next }
     cards = next
+    // Cards in or out move the rest under a still pointer: its card is read again once they're laid out.
+    cardHover.syncSoon()
     let empty = (library?.unsortedPages.isEmpty ?? true) && shelves.isEmpty
     subtitle.stringValue = empty ? ShortcutSentences.shelvesEmpty(keys: keys) : "Pages you kept, on shelves."
     needsLayout = true
@@ -314,6 +343,30 @@ final class Shelves: NSView {
     needsLayout = true
   }
 
+  /// The key of the card whose face (under its caption, as its tracking area) is at `windowPoint`, nil for none.
+  private func cardKey(at windowPoint: NSPoint) -> String? {
+    let point = strip.convert(windowPoint, from: nil)
+    for card in cards where !card.isHidden {
+      let face = CGRect(x: card.frame.minX, y: card.frame.minY + Self.headHeight, width: card.frame.width, height: Self.cardHeight)
+      guard face.contains(point) else { continue }
+      if let card = card as? ShelfCard { return card.shelfID }
+      return card === newShelf ? Self.newShelfKey : nil
+    }
+    return nil
+  }
+
+  /// The card of `key` lifts or lights (`on`), or settles.
+  private func setCardHovered(_ key: String, _ on: Bool) {
+    if key == Self.newShelfKey { return newShelf.setHovered(on) }
+    let card = key == ShelfItem.unsortedID ? unsortedCard : shelfCards[key]
+    card?.setHovered(on)
+  }
+
+  /// A card's enter or exit at `windowPoint`: the hover is read from there (`cardHover`); an exit lights no card.
+  private func cardPointerCrossed(at windowPoint: NSPoint, entered: Bool) {
+    if entered { cardHover.sync(at: windowPoint) } else { cardHover.left(at: windowPoint) }
+  }
+
   /// Cards within a card's width of the strip's visible part make their pages (and keep them).
   private func markNearCards() {
     // The visible part from the scroll's offset and the panel's width (the clip may not be sized yet on the first pass).
@@ -354,7 +407,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private var renaming = false
   private let chip = IconChip()
   private let list = NSScrollView()
-  private let clip = ScrollClip()
+  private let clip = NSClipView()
   private let rows = RowList()
   /// What the list shows, in order: a folder's divider (its id and name), a page.
   private enum Item {
@@ -369,7 +422,18 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private var rowViews: [NSView] = []
   private var rowByID: [String: Row] = [:]
   private var dividerByID: [String: Divider] = [:]
-  private var hoveredRow: String?
+  /// The page row under the pointer (`cmdHover` on each row), by page id: read again as the pointer moves over the list
+  /// and as the rows move under it (scrolled, resized, a row taken out), as `ScrollHover` does.
+  private lazy var hover: ScrollHover<String> = ScrollHover(list, scrolled: { [weak self] sync in
+    guard let self else { return }
+    self.makeNearRows()
+    if !self.heldHover { sync() }
+  }, row: { [weak self] sample in
+    sample.row(in: self?.rowViews.compactMap { $0 as? Row } ?? [])?.page.id
+  }, changed: { [weak self] old, new in
+    for case let row as Row in self?.rowViews ?? [] where row.page.id == old || row.page.id == new { row.hovered = row.page.id == new }
+  })
+  private var hoveredRow: String? { hover.current }
   /// Near the strip's visible part (`LazyHStack`): its pages are made from then on.
   var isNear = false { didSet { if isNear != oldValue { needsLayout = true } } }
   private let emptyIcon = StillLayer()
@@ -380,6 +444,9 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private let more = MoreButton()
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The card's enter or exit (`entered`) at that point in the window, for the strip that holds its hover
+  /// (`Shelves.cardHover`); without one the card takes its own.
+  var onPointer: ((_ windowPoint: NSPoint, _ entered: Bool) -> Void)?
   private var picker: DewPopover?
   // What the card shows, as of the last update.
   private var shelf: ShelfItem?
@@ -443,13 +510,10 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     list.drawsBackground = false
     clip.drawsBackground = false
     list.documentView = rows
-    clip.onScroll = { [weak self] in
-      self?.makeNearRows()
-      self?.pointRowHover()
-    }
+    _ = hover
     rows.onPointer = { [weak self] point in
       self?.heldHover = false
-      self?.rowHover(at: point)
+      self?.hover.sync(at: point)
     }
     card.addSubview(list)
     emptyIcon.actions = ["contents": NSNull(), "frame": NSNull()]
@@ -559,7 +623,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     for (id, divider) in Array(dividerByID) {
       if let title = dividers[id] { divider.update(title: title, color: accent) } else { dividerByID[id] = nil }
     }
-    if let hovered = hoveredRow, pages[hovered] == nil { hoveredRow = nil }
+    if let hovered = hoveredRow, pages[hovered] == nil { hover.forget() }
     if let renaming = renamingRow, pages[renaming] == nil { cancelRowRename(renaming) }
   }
 
@@ -773,7 +837,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     more.frame = CGRect(x: inner.maxX - 44, y: buttonsTop, width: 44, height: Shelves.buttonHeight)
     openButton.frame = CGRect(x: inner.minX, y: buttonsTop, width: more.frame.minX - 8 - inner.minX, height: Shelves.buttonHeight)
     openButton.cardHovered = hovering
-    pointRowHover()
+    if !heldHover { hover.sync() }
   }
 
   // Its symbols and colours are drawn for the appearance: again when it changes.
@@ -795,10 +859,11 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     tracking = area
   }
 
+  // The strip reads the card under the pointer (`onPointer`): an enter or exit can come late or out of order as it scrolls.
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHovered(true) }
+  override func mouseEntered(with event: NSEvent) { if let onPointer { onPointer(event.locationInWindow, true) } else { setHovered(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { setHovered(false) }
+  override func mouseExited(with event: NSEvent) { if let onPointer { onPointer(event.locationInWindow, false) } else { setHovered(false) } }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -820,8 +885,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let here = Set(sections.flatMap { $0.pages.map(\.id) })
     if let id = rows.hovered, here.contains(id) {
       heldHover = true
-      hoveredRow = id
-      for case let row as Row in rowViews { row.hovered = row.page.id == id }
+      hover.set(id)
     }
     if let id = rows.renaming, here.contains(id), let page = env.context.shelfLibrary?.shelfItem(id) {
       beginRowRename(page, draft: rows.draft)
@@ -829,7 +893,8 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     if rows.renamingShelf == shelfID { beginRename(draft: rows.draft) }
   }
 
-  private func setHovered(_ on: Bool) {
+  /// The card lifts 2 pt with its shadow, and Open shows after a second (`on`), or settles.
+  func setHovered(_ on: Bool) {
     guard on != hovering else { return }
     hovering = on
     // `.spring()`: response 0.5, damping 0.825.
@@ -839,25 +904,6 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     LayerMotion.set(shadowLayer, "shadowOpacity", to: on ? 0.1 : 0, animation: spring)
     openButton.cardHovered = on
     needsLayout = true
-  }
-
-  /// The row under the pointer is the hovered one (`cmdHover` on each row): as the pointer moves over the list, and when
-  /// the rows move under it (scrolled, or a row taken out).
-  private func rowHover(at point: NSPoint?) {
-    var id: String?
-    if let point { id = rowViews.compactMap { $0 as? Row }.first { $0.frame.contains(point) }?.page.id }
-    guard id != hoveredRow else { return }
-    hoveredRow = id
-    for case let row as Row in rowViews { row.hovered = row.page.id == id }
-  }
-
-  private func pointRowHover() {
-    guard !heldHover else { return }
-    guard let window, !list.isHidden else { return rowHover(at: nil) }
-    let inWindow = window.mouseLocationOutsideOfEventStream
-    let inClip = clip.convert(inWindow, from: nil)
-    guard clip.bounds.contains(inClip) else { return rowHover(at: nil) }
-    rowHover(at: rows.convert(inWindow, from: nil))
   }
 
   // MARK: Rename
@@ -1026,16 +1072,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override var isFlipped: Bool { true }
   }
 
-  /// The list's clip view: tells the card when it scrolled (the row under the pointer changes).
-  final class ScrollClip: NSClipView {
-    var onScroll: (() -> Void)?
-    override func scroll(to newOrigin: NSPoint) {
-      super.scroll(to: newOrigin)
-      onScroll?()
-    }
-  }
-
-  /// The rows' document view: follows the pointer over them (nil once it leaves).
+  /// The rows' document view: follows the pointer over them (in window coordinates; nil once it leaves).
   final class RowList: NSView {
     var onPointer: ((NSPoint?) -> Void)?
     private var tracking: NSTrackingArea?
@@ -1049,9 +1086,9 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       tracking = area
     }
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { onPointer?(convert(event.locationInWindow, from: nil)) }
+    override func mouseEntered(with event: NSEvent) { onPointer?(event.locationInWindow) }
     // Pointer action: none — highlights the row
-    override func mouseMoved(with event: NSEvent) { onPointer?(convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { onPointer?(event.locationInWindow) }
     // Pointer action: none — highlights the row
     override func mouseExited(with event: NSEvent) { onPointer?(nil) }
   }
@@ -1658,6 +1695,9 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
   private var naming = false
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The card's enter or exit (`entered`) at that point in the window, for the strip that holds its hover
+  /// (`Shelves.cardHover`); without one the card takes its own.
+  var onPointer: ((_ windowPoint: NSPoint, _ entered: Bool) -> Void)?
   /// The open naming, for its click away (`savesOnClickAway(editing: naming)`).
   private var edit: ClickAway.Edit?
   private let clickAway = ClickAway()
@@ -1771,10 +1811,18 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     tracking = area
   }
 
+  /// The card lights (`on`) or not.
+  func setHovered(_ on: Bool) {
+    guard on != hovering else { return }
+    hovering = on
+    needsLayout = true
+  }
+
+  // The strip reads the card under the pointer (`onPointer`): an enter or exit can come late or out of order as it scrolls.
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let onPointer { onPointer(event.locationInWindow, true) } else { setHovered(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let onPointer { onPointer(event.locationInWindow, false) } else { setHovered(false) } }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()

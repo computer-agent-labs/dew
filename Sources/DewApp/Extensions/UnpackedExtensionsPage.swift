@@ -28,6 +28,16 @@ final class UnpackedExtensionsPage: NSView {
   private let note2 = UnpackedText.wrapping("Back here any time from the Extensions manager.", size: 12.5,
                                                 color: .secondaryLabelColor)
   private var rows: [UnpackedRow] = []
+  /// The Add button under the pointer, by its extension's id (`ScrollHover`): AppKit sends no entry or exit to a button
+  /// the page scrolled under or out from under a still pointer (one kept "Remove", or the one under it stayed plain), so
+  /// a scroll and a button's entry or exit read it from the pointer. Only in the key window, as the buttons' own
+  /// tracking was.
+  private lazy var hover: ScrollHover<String> = ScrollHover(scroll, pointer: .frontmost, row: { [weak self] sample in
+    guard let self, self.window?.isKeyWindow == true else { return nil }
+    return sample.row(in: self.rows.map(\.addButton))?.itemID
+  }, changed: { [weak self] old, new in
+    for row in self?.rows ?? [] where row.id == old || row.id == new { row.addButton.setHover(row.id == new) }
+  })
   private var builtIDs: [String] = []
   /// The rows opened to Chrome's lines (`expanded`).
   private var expanded: Set<String> = []
@@ -72,6 +82,7 @@ final class UnpackedExtensionsPage: NSView {
     scroll.borderType = .noBorder
     scroll.documentView = document
     addSubview(scroll)
+    _ = hover
     for view in [title, intro, empty, card, note1, note2] as [NSView] { document.addSubview(view) }
     ViewAnchors.tag(scroll, "unpacked.page")
     ViewAnchors.tag(card, "unpacked.list")
@@ -116,12 +127,16 @@ final class UnpackedExtensionsPage: NSView {
           next.append(row)
         } else {
           let row = UnpackedRow(app: app, id: item.id) { [weak self] id in self?.toggleExpanded(id) }
+          row.addButton.pointerCrossed = { [weak self] in self?.hover.sync() }
           card.addSubview(row)
           next.append(row)
         }
       }
       let live = Set(next.map { ObjectIdentifier($0) })
-      for row in rows where !live.contains(ObjectIdentifier(row)) { row.removeFromSuperview() }
+      for row in rows where !live.contains(ObjectIdentifier(row)) {
+        if hover.current == row.id { hover.forget() }
+        row.removeFromSuperview()
+      }
       rows = next
       builtIDs = ids
     }
@@ -258,6 +273,8 @@ final class UnpackedRow: NSView {
   private let failed = UnpackedText.wrapping("", size: 12.5, color: .systemOrange)
   private let chevron: UnpackedChevron
   private let add: UnpackedAddButton
+  /// Add, whose hover the page keeps (`ScrollHover`).
+  var addButton: UnpackedAddButton { add }
   private let details = UnpackedDetails()
   /// Pinned to the row's bottom (it rides along as the row opens).
   private let divider = UnpackedFlipped()
@@ -512,6 +529,11 @@ final class UnpackedAddButton: NSView {
   private var item: ImportFolderExtensions.Item?
   private weak var offer: ImportFolderExtensions?
   private var hovering = false
+  /// The pointer came onto or left the button: the page reads the hover again from where it is (`ScrollHover`). Unset,
+  /// its own entry and exit set it.
+  var pointerCrossed: (() -> Void)?
+  /// The extension shown, the button's key in the page's hover.
+  var itemID: String? { item?.id }
   private var removable = false
   /// Add's capsule (`theme.accent`), read by the page's observation (`update`), not in `layout()`.
   private var accent: NSColor = .controlAccentColor
@@ -554,8 +576,15 @@ final class UnpackedAddButton: NSView {
     }
   }
 
+  /// Hovered or not: an added one Dew can take out reads "Remove" in red.
+  func setHover(_ on: Bool) {
+    guard on != hovering else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) {
     guard !hovering, item?.state == .added else { return }
@@ -563,7 +592,7 @@ final class UnpackedAddButton: NSView {
     needsLayout = true
   }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
 
   func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, accent: NSColor) {
     // An added item's button starts unhovered: no "Remove" until the pointer moves on it.

@@ -30,6 +30,14 @@ final class AddressManager: NSView {
   private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "")
   private var rows: [AddressRow] = []
+  /// The row under the pointer, by its address (`ScrollHover`): AppKit's entry and exit for a row a scroll moves under or
+  /// out from under a still pointer come late, out of order or not at all, so a scroll and a row's own entry or exit read
+  /// it from where the pointer is.
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(listScroll, row: { [weak self] sample in
+    sample.row(in: self?.rows ?? [])?.listKey
+  }, changed: { [weak self] old, new in
+    for row in self?.rows ?? [] where row.listKey == old || row.listKey == new { row.setHover(row.listKey == new) }
+  })
   private var selection: UUID?
   private var creating = false
   private var detail: AddressDetail?
@@ -69,6 +77,7 @@ final class AddressManager: NSView {
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
+    _ = hover
     DewType.track(empty, 13)
     listColumn.addSubview(empty)
     DewType.track(header, 15, weight: .semibold)
@@ -121,10 +130,16 @@ final class AddressManager: NSView {
         self?.pick(address)
       }
       ViewAnchors.tag(row, "autofill.address.row.\(index)")
+      row.listKey = address.id
+      // A row made again keeps the hover it had.
+      row.setHover(hover.current == address.id)
+      row.pointerCrossed = { [weak self] in self?.hover.sync() }
       return row
     }
     for r in rows { listColumn.addSubview(r) }
     needsLayout = true
+    // Rows made again under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   private func pick(_ address: SavedAddress) {
@@ -254,6 +269,11 @@ final class AddressRow: NSView {
   private let summary = Label(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// Its key in its list's hover (`AddressManager`'s: the address), nil out of one.
+  var listKey: UUID?
+  /// The pointer came onto or off this row: its list reads the hover again from where it is (`ScrollHover`). Without one
+  /// its own entry and exit set its hover.
+  var pointerCrossed: (() -> Void)?
 
   convenience init(address: SavedAddress, isSelected: Bool, accent: NSColor, action: @escaping () -> Void) {
     self.init(symbol: address.label.lowercased() == "work" ? "building.2.fill" : "house.fill", title: address.title,
@@ -321,10 +341,17 @@ final class AddressRow: NSView {
     tracking = area
   }
 
+  /// The hover look on or off: set by its list's hover, or by its own entry and exit out of one.
+  func setHover(_ on: Bool) {
+    guard hovering != on else { return }
+    hovering = on
+    needsLayout = true
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(true) } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { if let pointerCrossed { pointerCrossed() } else { setHover(false) } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

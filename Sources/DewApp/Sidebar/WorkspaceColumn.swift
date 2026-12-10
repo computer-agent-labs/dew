@@ -39,6 +39,30 @@ final class WorkspaceColumn: NSView {
   /// `ScrollView(.vertical, showsIndicators: false)` round the regular tiles and the "+".
   private let scroll = NSScrollView()
   private let column = Column()
+  /// What scrolls with the column and lights under the pointer: a regular tile (by its workspace) or the "+".
+  private enum Hovered: Hashable { case tile(UUID), plus }
+  /// The regular tile or the "+" under the pointer, from one hit test for the column (`ScrollHover`, `.frontmost`): read
+  /// again on each scroll and on their enter or exit. A special tile, pinned under the column, keeps its own. A scroll
+  /// lays nothing out: during a drag the tiles' drop frames follow it here, or a tile scrolled into sight kept the frame it
+  /// had below the column. Outside one a scroll writes nothing (`SidebarUIState.dropFramesLive`): the tests' helpers read
+  /// the tagged tiles then (`AppState.e2eDropFrames`).
+  private lazy var hover: ScrollHover<Hovered> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
+    if let self, self.app.sidebar.dropFramesLive { self.scheduleDropFrames() }
+    sync()
+  }, row: { [weak self] sample in
+    guard let self else { return nil }
+    if let tile = sample.row(in: self.tiles.values.filter { $0.superview === self.column }) { return .tile(tile.workspace.id) }
+    return sample.row(in: [self.plus]) != nil ? .plus : nil
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    for (key, on) in [(old, false), (new, true)] {
+      switch key {
+      case .tile(let id)?: self.tiles[id]?.setHover(on)
+      case .plus?: self.plus.setHover(on)
+      case nil: break
+      }
+    }
+  })
   private var observation: StateObservation?
   /// Under the tiles and their "+", scrolling with them (`WorkspaceListView(afterTiles:)`: the top strip's rail puts the
   /// applets there), 2 pt under the "+"'s frame, centred; as tall as its `intrinsicContentSize`.
@@ -103,11 +127,6 @@ final class WorkspaceColumn: NSView {
   }
 
   private var shown = Shown()
-  nonisolated(unsafe) private var scrollWatch: NSObjectProtocol?
-
-  deinit {
-    if let scrollWatch { NotificationCenter.default.removeObserver(scrollWatch) }
-  }
 
   init(app: AppState) {
     self.app = app
@@ -121,17 +140,8 @@ final class WorkspaceColumn: NSView {
     scroll.documentView = column
     addSubview(scroll)
     addSubview(allWorkspaces)
-    // A scroll lays nothing out: during a drag the tiles' drop frames follow it here, or a tile scrolled into sight
-    // kept the frame it had below the column. Outside one a scroll writes nothing (`SidebarUIState.dropFramesLive`):
-    // the tests' helpers read the tagged tiles then (`AppState.e2eDropFrames`).
-    scroll.contentView.postsBoundsChangedNotifications = true
-    scrollWatch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
-                                                         queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, self.app.sidebar.dropFramesLive else { return }
-        self.scheduleDropFrames()
-      }
-    }
+    // A scroll: the hover read again, and during a drag the drop frames follow (`hover`).
+    _ = hover
     // E2E: the column's visible part and its "+" as they are now, outside a drag too (read by
     // `AppState.e2eDropFrames`).
     ViewAnchors.tag(scroll, "sidebar.workspaceColumn")
@@ -143,6 +153,7 @@ final class WorkspaceColumn: NSView {
     plus.onHoverChanged = { [weak self] _ in
       self?.restartObservation()
     }
+    plus.pointerCrossed = { [weak self] in self?.hover.sync() }
     plusTip = ToolTip(on: plus, app: app, side: .trailing) { [weak self] in
       guard let self else { return [] }
       let has = self.app.drawnWorkspaces.contains { !$0.isSpecial }
@@ -196,6 +207,14 @@ final class WorkspaceColumn: NSView {
       guard let ws = byID[id] else { continue }
       let tile = Tile(app: app, workspace: ws)
       tile.isNew = true
+      // In the column its hover is the column's; pinned under it, its own.
+      tile.pointerCrossed = { [weak self, weak tile] entered in
+        guard let self, let tile else { return }
+        if tile.superview === self.column { self.hover.sync() } else { tile.setHover(entered) }
+      }
+      tile.hoverDropped = { [weak self] in
+        if self?.hover.current == Hovered.tile(id) { self?.hover.forget() }
+      }
       // E2E: the tile as it is now, outside a drag too (no press bounce in it).
       ViewAnchors.tag(tile, "sidebar.workspaceTile.\(id.uuidString)")
       // The tour's Workspaces step rings the tile of the workspace to go back to (`.hintAnchor(.homeWorkspaceTile, of:)`).
@@ -203,6 +222,7 @@ final class WorkspaceColumn: NSView {
       tiles[id] = tile
     }
     for (id, tile) in tiles where !wanted.contains(id) {
+      if hover.current == Hovered.tile(id) { hover.forget() }
       tile.removeFromSuperview()
       tiles[id] = nil
       reportedTiles[id] = nil
@@ -474,6 +494,11 @@ final class WorkspaceColumn: NSView {
     private let icon = StillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The pointer came onto (true) or off it: in the column, the column reads the hover again from where the pointer is
+    /// and sets it here (`setHover`). With none (the switcher's tiles) the tile sets its own.
+    var pointerCrossed: ((Bool) -> Void)?
+    /// It let go of its hover itself (hidden, out of its window): the column's hover lets go of it too.
+    var hoverDropped: (() -> Void)?
     private var observation: StateObservation?
     private let badge = NumberBadge()
     /// Junk drawer's and the Agents hub's tips point at their tiles (`.quickButton` on Junk drawer, `.agentsHubButton`):
@@ -884,10 +909,16 @@ final class WorkspaceColumn: NSView {
       tracking = area
     }
 
-    // Pointer action: none — the hover look
+    // Pointer action: none — the hover look (in the column, the column's hover, read from the pointer)
     override func mouseEntered(with event: NSEvent) {
-      hovering = true
-      hoverIntent.setHovering(!shown.sidebarDragging && window != nil && !isHiddenOrHasHiddenAncestor)
+      if let pointerCrossed { pointerCrossed(true) } else { setHover(true) }
+    }
+
+    /// Hovered or not: its look, and the hover-intent wait for its glyph and corner badge (from its own enter and exit,
+    /// or the column's hover).
+    func setHover(_ on: Bool) {
+      hovering = on
+      hoverIntent.setHovering(on && !shown.sidebarDragging && window != nil && !isHiddenOrHasHiddenAncestor)
       refreshForLocalState()
       needsLayout = true
     }
@@ -896,6 +927,7 @@ final class WorkspaceColumn: NSView {
       super.viewDidHide()
       hovering = false
       hoverIntent.reset()
+      hoverDropped?()
     }
 
     override func viewDidMoveToWindow() {
@@ -903,6 +935,7 @@ final class WorkspaceColumn: NSView {
       if window == nil {
         hovering = false
         hoverIntent.reset()
+        hoverDropped?()
       }
     }
 
@@ -911,6 +944,7 @@ final class WorkspaceColumn: NSView {
       guard hovering else { return }
       hovering = false
       hoverIntent.setHovering(false)
+      hoverDropped?()
       // May run inside `WorkspaceSwitcherHUD.layout()`, which reads only stored values: defer observation refresh
       // outside layout.
       localObserveLater.startSoon { [weak self] in
@@ -919,12 +953,9 @@ final class WorkspaceColumn: NSView {
       needsLayout = true
     }
 
-    // Pointer action: none — the hover look
+    // Pointer action: none — the hover look (in the column, the column's hover, read from the pointer)
     override func mouseExited(with event: NSEvent) {
-      hovering = false
-      hoverIntent.setHovering(false)
-      refreshForLocalState()
-      needsLayout = true
+      if let pointerCrossed { pointerCrossed(false) } else { setHover(false) }
     }
 
     private let press = PressBounce.workspace
@@ -1025,6 +1056,9 @@ final class NewWorkspaceTile: NSView {
   /// Called when pointer hover toggles so `WorkspaceColumn` only subscribes to palette colours while needed.
   var onHoverChanged: ((Bool) -> Void)?
   var isHovering: Bool { hovering }
+  /// The pointer came onto or off it: in the workspace column, the column reads the hover again from where the pointer
+  /// is and sets it here (`setHover`). With none it sets its own.
+  var pointerCrossed: (() -> Void)?
 
   /// The palette's colours it draws in.
   struct Colors: Equatable {
@@ -1139,20 +1173,23 @@ final class NewWorkspaceTile: NSView {
     tracking = area
   }
 
-  // Pointer action: none — the hover look
+  // Pointer action: none — the hover look (in the workspace column, the column's hover, read from the pointer)
   override func mouseEntered(with event: NSEvent) {
-    hovering = true
-    onHoverChanged?(true)
-    needsLayout = true
+    if let pointerCrossed { pointerCrossed() } else { setHover(true) }
     if let first = onFirstHover {
       onFirstHover = nil
       first(event)
     }
   }
-  // Pointer action: none — the hover look
+  // Pointer action: none — the hover look (in the workspace column, the column's hover, read from the pointer)
   override func mouseExited(with event: NSEvent) {
-    hovering = false
-    onHoverChanged?(false)
+    if let pointerCrossed { pointerCrossed() } else { setHover(false) }
+  }
+
+  /// Hovered or not (from its own enter and exit, or the workspace column's hover).
+  func setHover(_ on: Bool) {
+    hovering = on
+    onHoverChanged?(on)
     needsLayout = true
   }
   /// VoiceOver's press runs it.

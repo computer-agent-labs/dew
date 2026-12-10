@@ -820,6 +820,9 @@ final class SettingsChoiceTile: NSView {
     super.viewDidMoveToWindow()
     // `.cmdHover`'s `.onDisappear { action(false) }`.
     if window == nil, hovered { hovered = false }
+    // In the page's scroll its hover is read from where the pointer is (`ScrollHoverRows`): a scroll moves cards under
+    // a still pointer, and AppKit's entry and exit for them come late, out of order or not at all.
+    ScrollHoverRows.attach(self) { [weak self] on in self?.hovered = on }
   }
 
   /// `.contentShape(shape)`: the card's rounded shape takes the click.
@@ -840,9 +843,9 @@ final class SettingsChoiceTile: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovered = true }
+  override func mouseEntered(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: true) { hovered = $0 } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovered = false }
+  override func mouseExited(with event: NSEvent) { ScrollHoverRows.pointerCrossed(self, entered: false) { hovered = $0 } }
   /// The first click into a window that isn't key picks the card (`StandardButton`'s note): without it, with Dew
   /// behind another app, a click on a theme or an app icon only brought the window forward.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

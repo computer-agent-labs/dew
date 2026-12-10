@@ -202,10 +202,9 @@ final class LazySearch: NSView {
     scroll.hasHorizontalScroller = false
     scroll.verticalScrollElasticity = .allowed
     scroll.documentView = list
-    // Its rows have views only in view (`realizeRows`): a scroll makes the ones coming into view.
-    scroll.contentView.postsBoundsChangedNotifications = true
-    NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification,
-                                           object: scroll.contentView)
+    // Its rows have views only in view (`realizeRows`): a scroll makes the ones coming into view, and reads the row
+    // under the pointer again (`hover`).
+    _ = hover
     clip.addSubview(scroll)
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -298,6 +297,8 @@ final class LazySearch: NSView {
     places = []
     placeByID = [:]
     listIsLazy = false
+    // Its rows are gone: none is hovered (no row is left to draw).
+    hover.forget()
   }
 
   /// The kept card opened again, for a new presentation with its new model (`ModalLayer`): it opens as a new card
@@ -896,19 +897,13 @@ final class LazySearch: NSView {
   /// got AppKit's enter for the row under the resting pointer as the row was put there, inside the 0.2 s hold-off of
   /// the card's opening, so the highlight stayed, and the next move in place gave nothing. pixel/shell's page-card
   /// blank (macOS 27, 2x) parks the pointer on the third row after New Page opens its bar: the highlight (its ✕
-  /// and actions) belongs on that row, and it stayed on the first. So the card follows the app's moves too: a move onto
-  /// another row than the last move's (by its option, the row's identity) enters that row as its tracking area does.
-  /// Moving on a row leaves the highlight where the keys put it, as before, except the first move while a hover is held
-  /// back (`RestingPointer`), which highlights the row it's on.
+  /// and actions) belongs on that row, and it stayed on the first. So the card follows the app's moves too: each move
+  /// reads the row under it (`hover`), as a row's own enter and exit do. Moving on a row leaves the highlight where the
+  /// keys put it, as before, except the first move while a hover is held back (`RestingPointer`), which highlights the
+  /// row it's on.
   private var moveMonitor: Any?
-  /// The option of the row under the app's last move in this window, nil off the rows.
-  private var movedOver: String?
-  /// That row, so a move onto another row (or off the rows) exits it.
-  private weak var movedOverRow: NSView?
 
   private func followMoves(_ on: Bool) {
-    movedOver = nil
-    movedOverRow = nil
     if on, moveMonitor == nil {
       // Pointer action: none — highlights the row under the app's own moves
       moveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
@@ -923,24 +918,64 @@ final class LazySearch: NSView {
 
   private func moved(_ event: NSEvent) {
     guard isShown, let window, event.window === window else { return }
-    var over: (id: String, row: NSView)?
-    if scroll.contentView.bounds.contains(scroll.contentView.convert(event.locationInWindow, from: nil)) {
-      let point = list.convert(event.locationInWindow, from: nil)
-      let all: [(String, NSView)] = rows.map { ($0.key, $0.value as NSView) } + historyRows.map { ($0.key, $0.value as NSView) }
-        + passageRows.map { ($0.key, $0.value as NSView) } + answerRows.map { ($0.key, $0.value as NSView) }
-      if let hit = all.first(where: { $0.1.superview === list && !$0.1.isHidden && $0.1.frame.contains(point) }) { over = (hit.0, hit.1) }
-    }
     // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
     // sends no new enter (LazySearchView's one `.onContinuousHover` on the list, which does nothing otherwise): so the
     // first move of a pointer resting on a row highlights that row without its leaving it, as in a macOS menu.
-    if model.restingPointer.restingAt != nil, let id = over?.id, let i = placeByID[id], places.indices.contains(i) {
-      hovered(places[i].index)
+    if model.restingPointer.restingAt != nil, let id = rowID(at: event.locationInWindow), let index = flatIndex(id) {
+      hovered(index)
     }
-    guard over?.id != movedOver else { return }
-    if let left = movedOverRow, left !== over?.row { left.mouseExited(with: event) }
-    movedOver = over?.id
-    movedOverRow = over?.row
-    over?.row.mouseEntered(with: event)
+    hover.sync(at: event.locationInWindow)
+  }
+
+  /// The row under the pointer, by its option's id: read again as the list scrolls under a still pointer (momentum
+  /// too), on a row's enter or exit (`pointerCrossed`), on the app's moves (`moved`) and once the list is laid out
+  /// again (`layOutList`). A page row shows its ✕ under it, and it takes the highlight as a row's enter did (`hovered`).
+  /// A scroll under a pointer resting since the keys (or the rows) last moved under it reads nothing: the keys'
+  /// highlight and the ✕ stay where they are until the pointer really moves (`RestingPointer`, the rule a row's enter
+  /// follows too). From then on the hover, and the highlight with it, follow the rows as they scroll.
+  private lazy var hover: ScrollHover<String> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    guard let self else { return }
+    self.listScrolled()
+    // Placing the list moves its rows: the pointer's row is read once they're laid out (`layOutList`).
+    guard !self.layingOutList, self.model.restingPointer.pointerMoved() else { return }
+    sync()
+  }, row: { [weak self] sample in
+    self?.rowID(at: sample.windowPoint)
+  }, changed: { [weak self] _, id in
+    self?.hoverMoved(to: id)
+  })
+
+  /// The id of the list's row at `windowPoint` (in the window): nil off the list's visible part or its rows, or while
+  /// the card is closed.
+  private func rowID(at windowPoint: NSPoint) -> String? {
+    let clipView = scroll.contentView
+    guard isShown, clipView.bounds.contains(clipView.convert(windowPoint, from: nil)) else { return nil }
+    let point = list.convert(windowPoint, from: nil)
+    func over(_ row: NSView) -> Bool { row.superview === list && !row.isHidden && row.frame.contains(point) }
+    return rows.first { over($0.value) }?.key ?? historyRows.first { over($0.value) }?.key
+      ?? passageRows.first { over($0.value) }?.key ?? answerRows.first { over($0.value) }?.key
+  }
+
+  /// The flat index of the row of `id`, nil while it isn't in the list.
+  private func flatIndex(_ id: String) -> Int? {
+    guard let i = placeByID[id], places.indices.contains(i) else { return nil }
+    return places[i].index
+  }
+
+  /// The pointer came onto the row of `id` (nil: off the rows): a page row's ✕ shows under it alone, and the row takes
+  /// the highlight once the pointer has moved since the rows last changed under it (`hovered`).
+  private func hoverMoved(to id: String?) {
+    var relayout = false
+    for (key, row) in rows {
+      if row.setRowHovered(key == id) { relayout = true }
+    }
+    if relayout { rowHoverChanged() }
+    if let id, let index = flatIndex(id) { hovered(index) }
+  }
+
+  /// A row's enter or exit at `windowPoint`: the hover is read from there (`hover`); an exit lights no row.
+  fileprivate func pointerCrossed(at windowPoint: NSPoint, entered: Bool) {
+    if entered { hover.sync(at: windowPoint) } else { hover.left(at: windowPoint) }
   }
 
   /// The header's icon is drawn at the window's scale.
@@ -1329,6 +1364,8 @@ final class LazySearch: NSView {
     list.frame = CGRect(x: 0, y: 0, width: width, height: y)
     layingOutList = false
     realizeRows(showing: true, motion: historyMotion, highlighted: highlighted, appearance: appearance, scale: scale)
+    // The rows may have moved under a still pointer: its row is read again once this pass is done.
+    hover.syncSoon()
   }
 
   /// The list's scroll keeps `inset` under its rows (a New Page's capped list, `NewPageSearchLook.Spec.list`).
@@ -1425,6 +1462,8 @@ final class LazySearch: NSView {
         guard showing || existing == nil else { continue }
         let row = existing ?? {
           let row = Row(owner: self)
+          // Made again under the pointer: it keeps the hover (`hover`), drawn as it's shown here.
+          row.setRowHovered(hover.current == place.id)
           list.addSubview(row)
           rows[place.id] = row
           return row
@@ -1442,7 +1481,7 @@ final class LazySearch: NSView {
   }
 
   /// The list scrolled (the pointer, or a key's `scrollToVisible`): the rows coming into view get their views.
-  @objc private func listScrolled(_ note: Notification) {
+  private func listScrolled() {
     guard isShown, !layingOutList, !places.isEmpty else { return }
     realizeRows(showing: false, motion: nil, highlighted: shown.highlighted, appearance: effectiveAppearance,
                 scale: window?.backingScaleFactor ?? 2)
@@ -2033,20 +2072,24 @@ final class LazySearch: NSView {
       tracking = area
     }
 
-    private func setRowHovered(_ on: Bool) {
-      guard on != rowHovered else { return }
+    /// The pointer is on the row or not (the card's `hover` alone sets it). True when the list needs laying out again:
+    /// only a page row shows anything for it (its ✕).
+    @discardableResult
+    fileprivate func setRowHovered(_ on: Bool) -> Bool {
+      guard on != rowHovered else { return false }
       rowHovered = on
-      // Only a page row shows anything for it (its ✕).
-      if let option, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage { owner?.rowHoverChanged() }
+      guard let option else { return false }
+      return option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage
     }
 
     // The highlight follows the pointer as it comes onto a row (`onHover`'s enter), once the pointer has moved since the
     // rows last changed under it (`hovered`, `RestingPointer`). The first move on the row it rested on counts too (the
-    // card's `moved`); after that, moving on a row leaves the highlight where it is.
+    // card's `moved`); after that, moving on a row leaves the highlight where it is. The card reads the row under the
+    // pointer (`pointerCrossed`): an enter or exit can come late or out of order as the list scrolls.
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { setRowHovered(true); owner?.hovered(index) }
+    override func mouseEntered(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: true) }
     // Pointer action: none — highlights the row
-    override func mouseExited(with event: NSEvent) { setRowHovered(false) }
+    override func mouseExited(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { rowHovered = false }
@@ -2352,7 +2395,9 @@ final class LazySearch: NSView {
     }
 
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseEntered(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: true) }
+    // Pointer action: none — highlights the row
+    override func mouseExited(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: false) }
     // Pointer action: lazy-search-click
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: lazy-search-click
@@ -2678,7 +2723,9 @@ extension LazySearch {
     }
 
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { if aboveBar == nil { owner?.hovered(index) } }
+    override func mouseEntered(with event: NSEvent) { if aboveBar == nil { owner?.pointerCrossed(at: event.locationInWindow, entered: true) } }
+    // Pointer action: none — highlights the row
+    override func mouseExited(with event: NSEvent) { if aboveBar == nil { owner?.pointerCrossed(at: event.locationInWindow, entered: false) } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     /// The ⓘ toggles the credit; the line (8 pt in each side) chooses the row; the credit takes clicks only on its link.
@@ -3297,7 +3344,9 @@ extension LazySearch {
     }
 
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseEntered(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: true) }
+    // Pointer action: none — highlights the row
+    override func mouseExited(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: false) }
     // Pointer action: lazy-search-click
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: lazy-search-click
@@ -3586,3 +3635,14 @@ private extension LazySearchOption {
     return false
   }
 }
+
+#if DEW_E2E
+extension LazySearch {
+  var e2eScrollView: NSScrollView { scroll }
+  /// Each row's frame in the window, by its flat index (its place, whether it has a view or not).
+  var e2eRowFrames: [Int: NSRect] {
+    Dictionary(placeByID.values.compactMap { i in places.indices.contains(i) ? (places[i].index, list.convert(places[i].frame, to: nil)) : nil },
+               uniquingKeysWith: { first, _ in first })
+  }
+}
+#endif

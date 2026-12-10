@@ -302,6 +302,24 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
   private let results = NSScrollView()
   private let resultsList = FlippedView()
   private var rows: [CommandID: ButtonListRow] = [:]
+  /// The result row under the pointer, by its command (`ScrollHover`): AppKit sends no entry or exit to a row the results
+  /// scrolled under or out from under a still pointer (rows stayed lit, or the one under it stayed plain), so a scroll and
+  /// a row's entry or exit read it from the pointer. A wheel or trackpad scroll lights the row it brings under the pointer
+  /// at once; one arriving under a resting pointer otherwise waits for a move (`HoverAfterMove`).
+  private lazy var resultsHover: ScrollHover<CommandID> = ScrollHover(results, pointer: .frontmost, scrolled: { [weak self] sync in
+    self?.resultsScrolled = NSApp.currentEvent?.type == .scrollWheel
+    sync()
+    self?.resultsScrolled = false
+  }, row: { [weak self] sample in
+    guard let self, let row = sample.row(in: self.rows.values) else { return nil }
+    return self.rows.first { $0.value === row }?.key
+  }, changed: { [weak self] old, new in
+    guard let self else { return }
+    if let old { self.rows[old]?.setHover(false) }
+    if let new { self.rows[new]?.setHover(true, scrolled: self.resultsScrolled) }
+  })
+  /// While a wheel or trackpad scroll asks `resultsHover`.
+  private var resultsScrolled = false
   private var observation: StateObservation?
   private var shown = Shown()
   private var registeredPanel = false
@@ -385,6 +403,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     results.autohidesScrollers = true
     results.borderType = .noBorder
     results.documentView = resultsList
+    _ = resultsHover
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("buttonEditor.panel")
@@ -490,6 +509,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     let ids = Set(shown.results.map(\.commandID))
     for (id, row) in rows where !ids.contains(id) {
       app.buttonEditing.setPanelItemProbe(row, present: false, for: .command(id))
+      if resultsHover.current == id { resultsHover.forget() }
       row.removeFromSuperview()
       rows[id] = nil
     }
@@ -502,6 +522,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     }
     needsLayout = true
     superview?.needsLayout = true
+    // Rows come, go or move under a still pointer: the hover is read again once they're laid out.
+    resultsHover.syncSoon()
   }
 
   /// A search result (`PanelRow`): drag it into a bar, or click to add it at the top bar's end.
@@ -509,6 +531,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     let id = option.commandID
     let row = ButtonListRow(icon: option.icon, title: option.title, shortcut: option.shortcut)
     row.hoverOpacity = 0.07
+    row.pointerCrossed = { [weak self] in self?.resultsHover.sync() }
     row.followPalette { [weak app] in app?.palette }
     row.action = { [weak app] in
       guard let app else { return }

@@ -450,7 +450,6 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
   private let item: FolderPeek.Item
   private var query = ""
   private var selected: Int?
-  private var hoveredID: UUID?
   private let glassGlyph = StillLayer()
   private let field = NSTextField()
   private let divider = StillLayer()
@@ -458,6 +457,13 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
   private let content = Flipped()
   private let empty = Label(labelWithString: "No pages match")
   private var rowViews: [NSView] = []
+  /// The page row under the pointer, by its page: read again on each scroll (the keys' too), on a row's enter or exit
+  /// and once rows are made again (`ScrollHover`). The keys' pick (`isPicked`) is apart from it.
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, row: { [weak self] sample in
+    sample.row(in: self?.rowViews.compactMap { $0 as? PageRow } ?? [])?.page.id
+  }, changed: { [weak self] old, new in
+    for case let r as PageRow in self?.rowViews ?? [] where r.page.id == old || r.page.id == new { r.isHovered = r.page.id == new }
+  })
   private var tracking: NSTrackingArea?
   var resized: (() -> Void)?
   /// The rows it shows (the item's, filtered by what's typed), kept: `layout()` and the bubble's size read only these.
@@ -491,6 +497,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     empty.textColor = .secondaryLabelColor
     addSubview(empty)
     setAccessibilityIdentifier("folderPeek")
+    _ = hover
     rebuild()
     observation = StateObservation(value: { [weak self] in self?.filteredRows().map(\.id) ?? [] }, changed: { [weak self] _ in
       guard let self else { return }
@@ -600,7 +607,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         let view = (old.removeValue(forKey: ObjectIdentifier(page)) as? PageRow) ?? makeRow(page)
         if view.superview !== content { content.addSubview(view) }
         view.isPicked = index != nil && index == selected
-        view.isHovered = hoveredID == page.id
+        view.isHovered = hover.current == page.id
         views.append(view)
       }
     }
@@ -608,15 +615,13 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     rowViews = views
     empty.isHidden = !shownRows.isEmpty
     needsLayout = true
+    // Rows filtered or moved under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   private func makeRow(_ page: BrowserTab) -> PageRow {
     let view = PageRow(app: app, page: page)
-    view.onHover = { [weak self, weak page] on in
-      guard let self, let page else { return }
-      self.hoveredID = on ? page.id : (self.hoveredID == page.id ? nil : self.hoveredID)
-      for case let r as PageRow in self.rowViews { r.isHovered = self.hoveredID == r.page.id }
-    }
+    view.pointerCrossed = { [weak self] in self?.hover.sync() }
     view.onClick = { [weak self, weak page] in
       guard let self, let page else { return }
       FolderPeek.open(page, app: self.app)
@@ -748,7 +753,8 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     private let subtitle = Label(labelWithString: "")
     var isPicked = false { didSet { if isPicked != oldValue { needsLayout = true } } }
     var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true } } }
-    var onHover: ((Bool) -> Void)?
+    /// The pointer came onto or off the row: the list reads the hover again from where it is (`FolderPeekList.hover`).
+    var pointerCrossed: (() -> Void)?
     var onClick: (() -> Void)?
     private var tracking: NSTrackingArea?
 
@@ -870,10 +876,10 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       tracking = area
     }
 
-    // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { onHover?(true) }
-    // Pointer action: none — highlights the row
-    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    // Pointer action: none — highlights the row (the list's hover, read from the pointer)
+    override func mouseEntered(with event: NSEvent) { pointerCrossed?() }
+    // Pointer action: none — highlights the row (the list's hover, read from the pointer)
+    override func mouseExited(with event: NSEvent) { pointerCrossed?() }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

@@ -18,6 +18,11 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
   private let scroll = NSScrollView()
   private let rowsView = FlippedRows()
   private var rows: [Row] = []
+  /// The row under the pointer, by its workspace: read again on each scroll and on a row's enter or exit (`ScrollHover`).
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, row: { [weak self] sample in sample.row(in: self?.rows ?? [])?.workspaceID },
+                                             changed: { [weak self] old, new in
+    for row in self?.rows ?? [] where row.workspaceID == old || row.workspaceID == new { row.hovering = row.workspaceID == new }
+  })
   private let divider = StillLayer()
   private let remember = Label(labelWithString: "")
   private let toggle = NSSwitch()
@@ -77,6 +82,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     addSubview(toggle)
     setAccessibilityIdentifier("miniWindow.openIn.popover")
     ViewAnchors.tag(self, "miniWindow.openIn.popover")
+    _ = hover
     observation = StateObservation(value: { [weak self] in self?.read() ?? Reads() }, changed: { [weak self] _ in self?.update() })
     update()
     // A Text size change: "Remember for <site>" and the rows made again at the new size.
@@ -163,9 +169,11 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     if session.scrollResetRequest != lastReset {
       lastReset = session.scrollResetRequest
       scroll.contentView.scroll(to: .zero)
-      for row in rows { row.hovering = false }
+      hover.clear()
     }
     needsLayout = true
+    // Rows filtered or made again under a still pointer: the hover is read again once they're laid out.
+    hover.syncSoon()
   }
 
   @objc private func toggled() { session.remember = toggle.state == .on }
@@ -214,6 +222,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     let current = listed.current
     while rows.count < list.count {
       let row = Row(app: app)
+      row.pointerMoved = { [weak self] in self?.hover.sync() }
       rowsView.addSubview(row)
       rows.append(row)
     }
@@ -223,7 +232,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
       row.show(workspace, title: entry.title, icon: entry.icon, loaded: entry.loaded, accent: listed.accent, isDefault: !listed.remember && workspace === current,
-               remember: listed.remember && !workspace.isAgents, highlighted: listed.filtering && k == 0) { [weak self] in
+               remember: listed.remember && !workspace.isAgents, highlighted: listed.filtering && k == 0,
+               hovering: hover.current == workspace.id) { [weak self] in
         guard let self else { return }
         self.go(workspace, self.session.remember)
       }
@@ -267,8 +277,12 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     private let arrow = StillLayer()
     private var tracking: NSTrackingArea?
     var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+    /// The pointer came onto or off this row: the list reads the hover again from where it is (`ScrollHover`).
+    var pointerMoved: (() -> Void)?
     private var action: (() -> Void)?
     private var workspace: Workspace?
+    /// The workspace shown, the row's key in the list's hover.
+    var workspaceID: UUID? { workspace?.id }
     private var title = ""
     private var icon: WorkspaceIcon?
     /// The icon's image as the list's observation read it (nil: not loaded, or a glyph).
@@ -307,7 +321,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
 
     func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, loaded: NSImage?, accent: NSColor, isDefault: Bool,
-              remember: Bool, highlighted: Bool, action: @escaping () -> Void) {
+              remember: Bool, highlighted: Bool, hovering: Bool, action: @escaping () -> Void) {
       self.workspace = workspace
       self.title = title
       self.icon = icon
@@ -317,6 +331,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       self.isDefault = isDefault
       self.remember = remember
       self.highlighted = highlighted
+      // A row handed another workspace takes that one's hover.
+      self.hovering = hovering
       self.action = action
       ViewAnchors.tag(self, "miniWindow.openIn.workspace.\(workspace.id.uuidString)")
       setAccessibilityLabel(title)
@@ -376,9 +392,9 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) { pointerMoved?() }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseExited(with event: NSEvent) { pointerMoved?() }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button
