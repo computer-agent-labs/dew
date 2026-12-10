@@ -1333,6 +1333,14 @@ final class HintSystem {
     return nil
   }
 
+  /// Site Search's side tip while it may still show (tips on, the tip not done or dismissed), whatever's typed: what a
+  /// Lazy Search draws ahead as it opens (`LazySearchSideTips`). Nil: it won't show.
+  func siteSearchTipToCome() -> HintCardModel? {
+    guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false,
+          !engine.isRetired(.siteSearch) else { return nil }
+    return contextualModel(.siteSearch)
+  }
+
   /// Start timestamp of the current Tips session (advances after 30 min of inactivity).
   var currentSessionID: Date? { engine.ledger.sessionStartedAt }
 

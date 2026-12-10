@@ -658,7 +658,7 @@ enum HintArt {
   /// The shadow of `path` (top-down points in a canvas of `canvas` size) at `alpha`, moved by `offset` (to the nearest
   /// pixel, as a layer lands on whole pixels), blurred as a Gaussian of `sigma` (SwiftUI's radius as its sigma, as the
   /// app's other shadows), and only outside `path`: premultiplied black, row 0 at the top.
-  static func outsideShadow(_ path: CGPath, canvas: CGSize, alpha: CGFloat, offset: CGSize, sigma: CGFloat, scale: CGFloat) -> CGImage? {
+  nonisolated static func outsideShadow(_ path: CGPath, canvas: CGSize, alpha: CGFloat, offset: CGSize, sigma: CGFloat, scale: CGFloat) -> CGImage? {
     let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0 else { return nil }
     let count = pixelsW * pixelsH
@@ -842,22 +842,61 @@ enum HintArt {
   }
 
   private static var sideTipShadows: [ShadowKey: CGImage] = [:]
+  /// Side tip shadows being drawn off the main thread (`preDrawSideTipShadows`).
+  private static var sideTipShadowsDrawing: Set<ShadowKey> = []
 
   /// A Lazy Search side tip's shadow (`LazySearchSideTip`), outside its outline only: soft and falling straight down,
   /// `reach` past the card all round. Drawn once for each size, shape and scale: the blur is the costly part of the tip,
   /// and a tip comes and goes as the person types.
   static func sideTipShadow(size: CGSize, shape: HintCardShape, scale: CGFloat) -> CGImage? {
-    let key = ShadowKey(width: size.width, height: size.height, shape: "\(shape)", dark: false, soft: false, scale: scale)
+    let key = sideTipShadowKey(size: size, shape: shape, scale: scale)
     if let cached = sideTipShadows[key] { return cached }
+    let image = drawSideTipShadow(sideTipOutline(size: size, shape: shape), size: size, scale: scale)
+    if let image { keepSideTipShadow(image, for: key) }
+    return image
+  }
+
+  /// Draws the side tip's shadow for each of `looks` off the main thread, kept for the tip's first card: its blur was
+  /// most of that card's time. A look already drawn, or being drawn, is skipped; a card wanting one still being drawn
+  /// draws it itself.
+  static func preDrawSideTipShadows(_ looks: [(size: CGSize, shape: HintCardShape)], scale: CGFloat) {
+    for look in looks {
+      let key = sideTipShadowKey(size: look.size, shape: look.shape, scale: scale)
+      guard sideTipShadows[key] == nil, !sideTipShadowsDrawing.contains(key) else { continue }
+      sideTipShadowsDrawing.insert(key)
+      let outline = sideTipOutline(size: look.size, shape: look.shape)
+      let size = look.size
+      DispatchQueue.global(qos: .utility).async {
+        let image = drawSideTipShadow(outline, size: size, scale: scale)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            sideTipShadowsDrawing.remove(key)
+            if let image, sideTipShadows[key] == nil { keepSideTipShadow(image, for: key) }
+          }
+        }
+      }
+    }
+  }
+
+  private static func sideTipShadowKey(size: CGSize, shape: HintCardShape, scale: CGFloat) -> ShadowKey {
+    ShadowKey(width: size.width, height: size.height, shape: "\(shape)", dark: false, soft: false, scale: scale)
+  }
+
+  private static func sideTipOutline(size: CGSize, shape: HintCardShape) -> CGPath {
+    let reach = HintCardShadowMetrics.reach
+    return shape.path(in: CGRect(origin: CGPoint(x: reach, y: reach), size: size))
+  }
+
+  /// Any thread: `outline` is the card's outline `reach` in.
+  private nonisolated static func drawSideTipShadow(_ outline: CGPath, size: CGSize, scale: CGFloat) -> CGImage? {
     let reach = HintCardShadowMetrics.reach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
-    let outline = shape.path(in: CGRect(origin: CGPoint(x: reach, y: reach), size: size))
-    let image = outsideShadow(outline, canvas: canvas, alpha: 0.18, offset: CGSize(width: 0, height: 6), sigma: 14, scale: scale)
-    if let image {
-      if sideTipShadows.count >= 16 { sideTipShadows.removeAll() }
-      sideTipShadows[key] = image
-    }
-    return image
+    return outsideShadow(outline, canvas: canvas, alpha: 0.18, offset: CGSize(width: 0, height: 6), sigma: 14, scale: scale)
+  }
+
+  private static func keepSideTipShadow(_ image: CGImage, for key: ShadowKey) {
+    if sideTipShadows.count >= 16 { sideTipShadows.removeAll() }
+    sideTipShadows[key] = image
   }
 }
 
@@ -2008,6 +2047,13 @@ final class HintStripCheck: NSView {
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
     addTrackingArea(area)
     tracking = area
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Taken away under the pointer (a Lazy Search tip set aside as the person types): no exit comes, so it lets go of its
+    // light and the hand here, else it comes back lit.
+    if window == nil, hovering { hover(false) }
   }
 
   // Pointer action: none — a tip card's checkmark lights under the pointer, with the hand (`HintPointer`)

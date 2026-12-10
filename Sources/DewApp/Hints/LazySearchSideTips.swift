@@ -87,6 +87,23 @@ final class LazySearchSideTips {
       self.moved()
     })
     wanted = read()
+    if bar != nil { preDrawShadow() }
+  }
+
+  /// Site Search's tip may show in this bar: its shadow is drawn now, off the main thread, so the keystroke that first
+  /// brings it up doesn't draw it (`HintArt.preDrawSideTipShadows`). Beside a row with its tip at the usual height, and
+  /// over the bar; a tip held lower by the room's bottom draws its own. After the opening turn, so the bar shows first.
+  private func preDrawShadow() {
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.bar != nil, let holder = self.holder, let tip = self.app.hints?.siteSearchTipToCome() else { return }
+        let scale = holder.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        HintArt.preDrawSideTipShadows([
+          (LazySearchSideTip.size(tip, side: .leading), HintCardShape(side: .leading, tip: .centered(Self.defaultTipY))),
+          (LazySearchSideTip.size(tip, side: nil), HintCardShape(side: nil, tip: nil)),
+        ], scale: scale)
+      }
+    }
   }
 
   private func read() -> Wanted? {

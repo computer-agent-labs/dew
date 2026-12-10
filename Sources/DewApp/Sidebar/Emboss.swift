@@ -214,7 +214,7 @@ final class Emboss {
   }
 
   /// A separable Gaussian of `sigma` pixels, 3 sigma each way; the plane's edges are clear, so extending them adds nothing.
-  static func gaussianBlur(_ plane: inout [Float], width: Int, height: Int, sigma: Float) {
+  nonisolated static func gaussianBlur(_ plane: inout [Float], width: Int, height: Int, sigma: Float) {
     guard sigma > 0 else { return }
     let radius = Int((3 * sigma).rounded(.up))
     var kernel = (-radius...radius).map { x -> Float in exp(-Float(x * x) / (2 * sigma * sigma)) }

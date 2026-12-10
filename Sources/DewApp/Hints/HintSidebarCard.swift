@@ -148,6 +148,16 @@ final class LazySearchSideTip: NSView {
     setAccessibilityIdentifier("lazySearch.sideTip")
     setAccessibilityCustomActions(strip.accessibilityTurnOff)
     ViewAnchors.tag(self, "lazySearch.sideTip")
+    watch()
+    sync()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// Follows Increase contrast, Reduce transparency and the palette, restyling for them. Only while in a window: a card
+  /// set aside for its tip coming back (`LazySearchSideTips`) follows nothing, and catches up as it comes back.
+  private func watch() {
     let flags = MaxGlassDisplay.shared
     increaseContrast = flags.increaseContrast
     reduceTransparency = flags.reduceTransparency
@@ -157,7 +167,7 @@ final class LazySearchSideTip: NSView {
       self.reduceTransparency = flags.reduceTransparency
       self.restyle()
     })
-    let observedPalette = app.palette
+    let observedPalette = palette
     paletteWatch = StateObservation(value: {
       PaletteInputs(background: observedPalette.background, accent: observedPalette.accent,
                     glassFrame: observedPalette.glassFrame, incognito: observedPalette.incognito)
@@ -166,17 +176,16 @@ final class LazySearchSideTip: NSView {
       self.restyle()
       self.strip.restyle()
     })
-    sync()
   }
 
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
+  /// Its size beside a row (`side`) or over the bar, for `model`.
+  static func size(_ model: HintCardModel, side: HintCardSide?) -> CGSize {
+    CGSize(width: stripWidth + 22 + (side == nil ? 0 : HintCardMetrics.tipLength),
+           height: HintStripView.height(model, width: stripWidth) + 18)
+  }
 
   /// Its size: the strip's height, 9 pt above and below; the tip's length beside it.
-  var size: CGSize {
-    CGSize(width: Self.stripWidth + 22 + (side == nil ? 0 : HintCardMetrics.tipLength),
-           height: HintStripView.height(model, width: Self.stripWidth) + 18)
-  }
+  var size: CGSize { Self.size(model, side: side) }
 
   /// Beside the row (`side`, its tip `tipY` down) or over the bar.
   func set(side: HintCardSide?, tipY: CGFloat) {
@@ -208,7 +217,16 @@ final class LazySearchSideTip: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { restyle() }
+    guard window != nil else {
+      displayFlags = nil
+      paletteWatch = nil
+      return
+    }
+    if paletteWatch == nil {
+      watch()
+      strip.restyle()
+    }
+    restyle()
   }
 
   private func restyle() {
