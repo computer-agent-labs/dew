@@ -69,6 +69,10 @@ public final class ModalCenter {
 
   /// Present (replacing any current modal) or dismiss with `nil`.
   public func present(_ newValue: Modal?, keyboardShortcut: Bool? = nil) {
+    // Closing the modal an enqueued one waits on: that one shows instead (any other change drops it).
+    let next = newValue == nil ? queued : nil
+    queued = nil
+    let newValue = newValue ?? next
     let oldValue = modal
     delegate?.modalCenterWillChange(from: oldValue, to: newValue)
     modalID = UUID()
@@ -121,8 +125,16 @@ public final class ModalCenter {
     if pageReturns { showingInMiniWindowTabID = nil } else { dismiss() }
   }
 
-  /// Presents immediately (replacing the current modal).
-  public func enqueue(_ modal: Modal) { present(modal) }
+  /// Shows `modal` once the modal up now closes, in its place: a dialog button that opens the next modal (every one
+  /// closes its dialog after acting, `SensitiveOperation.presentedButtons`). Nothing up: shown at once. Another modal
+  /// presented first drops it.
+  public func enqueue(_ modal: Modal) {
+    guard isPresented else { return present(modal) }
+    queued = modal
+  }
+
+  /// `enqueue`'s modal, waiting on the modal up now (every `present` clears it).
+  @ObservationIgnored private var queued: Modal?
 
   /// Toggle helper used by many commands: dismiss when `isSame(current)`, else present.
   public func toggle(_ newValue: Modal, keyboardShortcut: Bool = false, isSame: (Modal) -> Bool) {

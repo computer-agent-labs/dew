@@ -34,6 +34,28 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertEqual(operation.presentedIcon, .symbol("key.fill"))
   }
 
+  /// A button that opens the next modal ("Change ad blocker?" → the ad blocker chooser): the dismiss every button runs
+  /// after acting closes the question, and the chooser shows. Another modal presented meanwhile drops it.
+  func testEnqueuedModalShowsOnceTheCurrentOneCloses() {
+    env.modals.present(.sensitiveOperation(SensitiveOperation(title: "Change ad blocker?", message: "m", icon: nil, buttons: [
+      ModalButton(title: "", style: .mainAction) { [env] in env?.modals.enqueue(.chooseDefaultAdBlocker(source: .app)) },
+    ])))
+    guard case .sensitiveOperation(let operation) = env.modals.modal else { return XCTFail("expected the question") }
+    operation.presentedButtons { [env] in env?.modals.dismiss() }[0].action()
+    XCTAssertEqual(env.modals.modal, .chooseDefaultAdBlocker(source: .app))
+    env.modals.dismiss()
+    XCTAssertFalse(env.modals.isPresented, "shown once")
+
+    env.modals.present(.help)
+    env.modals.enqueue(.chooseDefaultPasswordManager(source: .app))
+    env.modals.present(.changeSearchEngine)
+    env.modals.dismiss()
+    XCTAssertFalse(env.modals.isPresented, "replaced before it closed: dropped")
+
+    env.modals.enqueue(.chooseDefaultAdBlocker(source: .app))
+    XCTAssertEqual(env.modals.modal, .chooseDefaultAdBlocker(source: .app), "nothing up: shown at once")
+  }
+
   func testClickOutRules() {
     // Sensitive operations: clicks do nothing, Esc runs the last enabled cancel action.
     var cancelled = false

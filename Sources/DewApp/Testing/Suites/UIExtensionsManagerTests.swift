@@ -243,5 +243,76 @@ extension UISuites {
         panel.width = RightPanelState.initialWidth
       }
     }
+
+    s.test("extensions panel: Disable on the default ad blocker asks to change it, Yes, continue opens the chooser, and None turns it off",
+           timeout: 90, requires: [.shellDriver, .realEngine]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.extensions, "extensions system")
+      let model = system.model
+      let env = system.env
+      let blockerBefore = system.currentAdBlocker
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-blocker-\(UUID().uuidString)", isDirectory: true)
+      let box = Loaded()
+      ctx.onCleanup {
+        env.modals.dismiss()
+        model.setDefaultAdBlocker(blockerBefore)
+        for id in box.ids { try? await model.uninstall(id) }
+        model.dismissNewExtension()
+        try? FileManager.default.removeItem(at: folder)
+      }
+      // None also uninstalls uBlock Origin Lite: only on a profile without it, which this test can't put back.
+      try ctx.require(model.info(UBlockOriginLite.id) == nil, "no uBlock Origin Lite on the test profile")
+      try await ctx.waitUntil("Dew has the engine's list", timeout: 15) { ctx.engine.extensions.isInstalledListCurrent }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data(#"{"manifest_version": 3, "name": "E2E Blocker", "version": "1.0"}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+      let id = try await ctx.engine.extensions.loadUnpacked(at: folder)
+      box.ids.append(id)
+      model.reloadInstalled()
+      model.dismissNewExtension()
+      try await ctx.waitUntil("Dew lists it", timeout: 10) { model.info(id) != nil }
+      model.move(id, to: .global, from: system.currentWorkspaceID)
+      model.setDefaultAdBlocker(id)
+
+      /// The chooser's row titled `title`, in window coordinates.
+      @MainActor func row(_ title: String) -> NSRect? {
+        func find(_ view: NSView) -> NSView? {
+          if view is ModalSearchList.Row, view.accessibilityLabel() == title { return view }
+          return view.subviews.lazy.compactMap(find).first
+        }
+        guard let content = w.contentView, let row = find(content), row.window === w, !row.isHiddenOrHasHiddenAncestor else { return nil }
+        return row.convert(row.bounds, to: nil)
+      }
+
+      try await ctx.step("Disable asks to change the ad blocker") {
+        system.disable(id)
+        try await ctx.waitUntil("the question", timeout: 3) {
+          if case .sensitiveOperation(let operation) = env.modals.modal { return operation.title == "Change ad blocker?" }
+          return false
+        }
+        ctx.expectEqual(model.scope(of: id, in: system.currentWorkspaceID), .global, "still on while it asks")
+        _ = try await ctx.visibleControl("modal.button.Yes, continue", in: w, "Yes, continue")
+        _ = ctx.capture(w, "adblocker-change-question")
+      }
+
+      try await ctx.step("Yes, continue opens the ad blocker chooser") {
+        let yes = try await ctx.visibleControl("modal.button.Yes, continue", in: w, "Yes, continue")
+        await E2EInput.click(at: NSPoint(x: yes.midX, y: yes.midY), in: w)
+        // What the window shows once the question's close has played.
+        await ctx.sleep(0.6)
+        _ = ctx.capture(w, "adblocker-after-yes")
+        try await ctx.waitUntil("the chooser", timeout: 3) { env.modals.modal == .chooseDefaultAdBlocker(source: .app) }
+        try await ctx.waitUntil("its None row", timeout: 3) { row("None (show ads)") != nil }
+      }
+
+      try await ctx.step("None (show ads): the blocker goes off") {
+        let none = try ctx.unwrap(row("None (show ads)"), "None (show ads)")
+        await E2EInput.click(at: NSPoint(x: none.midX, y: none.midY), in: w)
+        try await ctx.waitUntil("None is the ad blocker", timeout: 5) { system.currentAdBlocker == ExtensionDefaults.off }
+        try await ctx.waitUntil("the chooser closed", timeout: 3) { env.modals.modal == nil }
+        ctx.expectEqual(model.scope(of: id, in: system.currentWorkspaceID), .disabled, "the extension is off")
+        _ = ctx.capture(w, "adblocker-after-none")
+      }
+    }
   }
 }
