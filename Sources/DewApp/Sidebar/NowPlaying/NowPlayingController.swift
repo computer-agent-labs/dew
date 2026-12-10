@@ -145,6 +145,7 @@ final class NowPlayingController {
     let ids = Set(runtime.mediaSessionPages.tabIDs).union(board.trackedIDs)
     guard !ids.isEmpty, !app.isClosed else { return [] }
     let shown = app.windowVisibleTabs
+    let outOfSight = app.services.autoPictureInPicture.outOfSight
     let current = app.currentWorkspace
     return ids.compactMap { id -> NowPlayingBoard.Page? in
       guard let tab = runtime.anyTab(withID: id) else { return nil }
@@ -155,7 +156,12 @@ final class NowPlayingController {
         && tab.workspace?.archivedTimestamp == nil
         && (tab.workspace.map { app.library.workspaces.contains($0) } ?? true)
       // A mini-window counts while it can be seen (one behind the browser window plays unseen: Spotify popped out).
-      let shownHere = shown.contains { $0 === tab } || (live.miniWindowID != nil && live.miniWindowOnScreen) || live.inFullscreenWindow
+      // Shown, but its video floats out of sight (another app's window over it, on another desktop, Dew hidden), with
+      // Automatic Picture in Picture on: as for a page the window doesn't show from when the card comes with the float
+      // until the float closes, and until then as seen, a mini-window too (`AutoPictureInPictureController.outOfSight`).
+      let miniShows = live.miniWindowOnScreen || outOfSight.waiting.contains(id)
+      let shownHere = (shown.contains { $0 === tab } || (live.miniWindowID != nil && miniShows) || live.inFullscreenWindow)
+        && !outOfSight.ids.contains(id)
       return NowPlayingBoard.Page(id: id, session: live.mediaSession, startedAt: live.mediaStartedAt, pausedAt: live.mediaPausedAt,
                                   isShownHere: shownHere, isAllowedHere: allowed, isDismissed: live.mediaDismissed)
     }

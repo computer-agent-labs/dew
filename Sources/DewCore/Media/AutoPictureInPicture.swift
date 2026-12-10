@@ -117,6 +117,13 @@ public struct AutoPictureInPicture: Equatable, Sendable {
   /// When the next float falls due, if one waits.
   public var nextDue: Date? { due.values.min() }
 
+  /// The pages whose float is on its way: asked and not answered yet, or waiting to fall due and able to float then (out
+  /// of sight, `qualifies`, nothing floating anywhere). The player card comes with these.
+  public func floatsComing(anyPictureInPicture: Bool, page: (UUID) -> Page?) -> Set<UUID> {
+    guard !anyPictureInPicture else { return asking }
+    return asking.union(due.keys.filter { !seen.contains($0) && page($0)?.qualifies == true })
+  }
+
   /// The floats due by `date`, given what each page does now (nil: the page is gone). At most one: only while nothing
   /// floats (`anyPictureInPicture`), and not when the setting is off (`enabled`; those due are dropped).
   public mutating func takeDue(at date: Date, enabled: Bool, anyPictureInPicture: Bool, page: (UUID) -> Page?) -> [Action] {

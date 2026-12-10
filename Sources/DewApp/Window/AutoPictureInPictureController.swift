@@ -149,6 +149,11 @@ final class AutoPictureInPictureController {
     pageWatchSerial &+= 1
     settle?.cancel()
     settle = nil
+    outWake?.cancel()
+    outWake = nil
+    outNow = []
+    outSince = [:]
+    outOfSight.update(ids: [], waiting: [])
     rule.reset()
     shownIn = [:]
     leftFrom = [:]
@@ -183,10 +188,27 @@ final class AutoPictureInPictureController {
     settle?.cancel()
     settle = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(0.5))
-      guard !Task.isCancelled else { return }
-      self?.readWindows { [weak self] in self?.refresh() }
+      guard !Task.isCancelled, let self, self.coverageReadsOn else { return }
+      self.readWindows { [weak self] in self?.refresh() }
     }
   }
+
+  /// Windows are read (for partial cover), and the player card told about floats out of sight, only with the setting on
+  /// (and armed): off, nothing reads them, and the card is as it was without the setting.
+  private var coverageReadsOn: Bool { isArmed && services.preferences.automaticPictureInPicture }
+
+  /// The pages whose video floats, or is about to, while still shown in a window (covered, on another desktop, Dew
+  /// hidden), for the player card: it shows for them as for a page the window doesn't show, from when the float opens
+  /// until it closes, whatever covers the page meanwhile (`updateOutOfSight`).
+  let outOfSight = PagesOutOfSight()
+  /// The pages shown but out of sight at the last look.
+  private var outNow: Set<UUID> = []
+  /// Each page whose float is coming, since when (with the setting on).
+  private var outSince: [UUID: Date] = [:]
+  private var outWake: Task<Void, Never>?
+  /// A page counts as out of sight for the card this long after it went: the card comes `NowPlayingBoard.showDelay`
+  /// after that, as its video floats (`AutoPictureInPicture.sightDelay`).
+  private static let cardLead = AutoPictureInPicture.sightDelay - NowPlayingBoard.showDelay
 
   private func cameToTheFront() {
     settle?.cancel()
@@ -204,7 +226,7 @@ final class AutoPictureInPictureController {
 
   /// Coverage matters now: another app is in front and a shown page plays.
   private var needsWindows: Bool {
-    guard !NSApp.isActive, !NSApp.isHidden else { return false }
+    guard coverageReadsOn, !NSApp.isActive, !NSApp.isHidden else { return false }
     return shownIn.keys.contains { services.runtime.anyTab(withID: $0)?.liveState.mediaSession?.isPlaying == true }
   }
 
@@ -233,6 +255,7 @@ final class AutoPictureInPictureController {
     guard !stopped else { return }
     let gated = services.requiresSignIn || services.onboarding != nil
     let active = NSApp.isActive
+    let now = Date()
     var places: [UUID: Place] = [:]
     if !gated {
       for app in services.windows.open where !app.isClosed {
@@ -246,16 +269,20 @@ final class AutoPictureInPictureController {
       }
     }
     var seen: Set<UUID> = [], back: Set<UUID> = []
+    let reads = coverageReadsOn
     for (id, place) in places {
-      // Dew hidden: none of its windows can be seen.
-      guard !NSApp.isHidden, let window = place.window, window.occlusionState.contains(.visible) else { continue }
+      // Dew hidden: none of its windows can be seen. A background test run's windows are on a desktop of their own,
+      // never seen: open and out of the Dock is seen there.
+      guard !NSApp.isHidden, let window = place.window,
+            window.occlusionState.contains(.visible) || TestLaunch.keepsOwnDesktop else { continue }
       if active {
         seen.insert(id)
         back.insert(id)
-      } else if !isCovered(id, in: window) {
+      } else if !reads || !isCovered(id, in: window) {
         seen.insert(id)
       }
     }
+    outNow = Set(places.keys).subtracting(seen)
     // The rule keeps only leaves of pages that were in sight.
     var left: [UUID: AutoPictureInPicture.Leave] = [:]
     if !gated {
@@ -273,9 +300,39 @@ final class AutoPictureInPictureController {
     shownIn = places
     seenNow = seen
     for id in seen { leftFrom[id] = nil }
-    carryOut(rule.update(seen: seen, back: back, left: left, at: Date()))
+    carryOut(rule.update(seen: seen, back: back, left: left, at: now))
+    updateOutOfSight(at: now)
     schedule()
     updateCoverageCheck()
+  }
+
+  /// Tells the player card which shown pages float: a page out of sight whose float is coming `cardLead` after it went,
+  /// so its card comes with the float, and until then as waiting (the card holds off, as for a page seen: a mini-window's
+  /// own occlusion says it's unseen at once); one Dew floated out of sight, until its float closes. Any other page is as
+  /// without the setting: covering it brings no card. With the setting off, none.
+  private func updateOutOfSight(at now: Date) {
+    outWake?.cancel()
+    outWake = nil
+    let coming = rule.floatsComing(anyPictureInPicture: !services.runtime.pictureInPictureTabIDs.isEmpty) { [self] in page($0) }
+    outSince = coverageReadsOn ? outNow.intersection(coming).reduce(into: [:]) { $0[$1] = outSince[$1] ?? now } : [:]
+    var due: Set<UUID> = coverageReadsOn ? Set(rule.opened.filter { $0.value == .sight }.keys) : []
+    var waiting: Set<UUID> = [], next: Date?
+    for (id, since) in outSince {
+      let at = since.addingTimeInterval(Self.cardLead)
+      if at <= now {
+        due.insert(id)
+      } else {
+        waiting.insert(id)
+        next = min(next ?? at, at)
+      }
+    }
+    outOfSight.update(ids: due, waiting: waiting)
+    guard let next else { return }
+    outWake = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(max(0.01, next.timeIntervalSinceNow)))
+      guard !Task.isCancelled, let self, !self.stopped else { return }
+      self.refresh()
+    }
   }
 
   /// A coverage read once a second may be worth it: Dew is in the background (not hidden), the setting is on, nothing
@@ -479,6 +536,8 @@ final class AutoPictureInPictureController {
                                anyPictureInPicture: !runtime.pictureInPictureTabIDs.isEmpty) { [self] id in page(id) }
     for case .enter(let id) in actions { leftFrom[id] = nil }
     carryOut(actions)
+    // A float dropped (another floating, the page paused): its card doesn't come either.
+    updateOutOfSight(at: Date())
     schedule()
   }
 
@@ -555,6 +614,8 @@ final class AutoPictureInPictureController {
         rule.ended(id)
       }
     }
+    // The card goes with a float that closed, or one that never opened.
+    updateOutOfSight(at: Date())
     let watched = tabs.compactMap(\.1)
     guard !rule.opened.isEmpty, !watched.isEmpty else { return }
     withObservationTracking {
@@ -565,5 +626,21 @@ final class AutoPictureInPictureController {
         self.watchFloating()
       }
     }
+  }
+}
+
+/// The pages shown in a window whose video floats, or is about to, out of sight
+/// (`AutoPictureInPictureController.outOfSight`): observable, written only when it changes.
+@MainActor
+@Observable
+final class PagesOutOfSight {
+  /// Floating, or out of sight long enough for the card to come with the float: the player card shows for them.
+  private(set) var ids: Set<UUID> = []
+  /// Out of sight with a float coming, not long enough yet: the card holds off, as for a page seen.
+  private(set) var waiting: Set<UUID> = []
+
+  func update(ids: Set<UUID>, waiting: Set<UUID>) {
+    if self.ids != ids { self.ids = ids }
+    if self.waiting != waiting { self.waiting = waiting }
   }
 }

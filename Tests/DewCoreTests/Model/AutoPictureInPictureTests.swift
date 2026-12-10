@@ -148,11 +148,19 @@ final class AutoPictureInPictureTests: XCTestCase {
     // Another app in front, covering the video.
     XCTAssertEqual(auto.update(seen: [], back: [], left: [id: .sight], at: t0), [])
     XCTAssertEqual(auto.nextDue, at(AutoPictureInPicture.sightDelay))
+    // Its float is coming (the player card comes with it); not one that couldn't float then.
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in self.video(id) }, [id])
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: true) { _ in self.video(id) }, [], "another already floats")
+    var muted = video(id)
+    muted.isMuted = true
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in muted }, [], "a muted page floats nothing")
     XCTAssertEqual(auto.takeDue(at: at(0.5), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [])
     XCTAssertEqual(auto.takeDue(at: at(AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) },
                    [.enter(id)])
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: true) { _ in self.video(id) }, [id], "asked: its own float opening")
     XCTAssertEqual(auto.answered(id, entered: true), [])
     XCTAssertEqual(auto.opened, [id: .sight])
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: true) { _ in self.video(id) }, [], "floating: no longer coming")
     // The other app's window moves off: in sight again, but the person is still in the other app.
     XCTAssertEqual(auto.update(seen: [id], back: [], left: [:], at: at(3)), [], "it floats on")
     XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(5)), [.exit(id)], "back in Dew: it closes")
@@ -164,6 +172,7 @@ final class AutoPictureInPictureTests: XCTestCase {
     _ = auto.update(seen: [], back: [], left: [id: .sight], at: t0)
     XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(0.6)), [], "⌘-Tab and straight back")
     XCTAssertNil(auto.nextDue)
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in self.video(id) }, [], "in sight again: no float coming")
   }
 
   /// Back with Dew before the page answered: what opens closes at once.

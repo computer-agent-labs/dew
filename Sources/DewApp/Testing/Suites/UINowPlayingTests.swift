@@ -813,6 +813,72 @@ extension UISuites {
       if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
     }
 
+    // The card follows the video out of sight, with the float: another app's window over it in the main window, or over
+    // its mini-window.
+    s.test("now playing: the card comes with the float when another app's window covers the video in the main window or a mini-window, stays with it while that window moves off, and goes when Dew is back; with the setting off a window covered whole shows none, as without it",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      let video = try await pips.videoOnScreen(p.browser, id: "a")
+      ctx.expect(p.app.nowPlaying.card?.id != p.tab.id, "no card for the page while its video is seen")
+      @MainActor func backToDew() async throws {
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew in front again", timeout: 5) { NSApp.isActive }
+      }
+
+      // The card stays with the float, not with the cover: the other app's window moved off, that app still in front.
+      @MainActor func stays(_ cover: CoverWindow, to point: NSPoint, _ what: String) async {
+        cover.move(to: point)
+        await ctx.sleep(1.5)
+        ctx.expect(!NSApp.isActive && p.tab.liveState.isInPictureInPicture && p.app.nowPlaying.card?.id == p.tab.id,
+                   "\(what): the window moved off, the card stays with the float")
+      }
+
+      var cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
+      pips.expectTogether(await pips.cardAndFloat(p), "another app's window over the video in the main window")
+      ctx.expect(p.w.occlusionState.contains(.visible), "the window itself still shows")
+      await ctx.sleep(0.5)
+      _ = ctx.capture(p.w, "now-playing-card-video-covered")
+      await stays(cover, to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY), "the main window")
+      cover.close()
+      try await backToDew()
+      try await ctx.waitUntil("back in Dew, the card goes", timeout: 6) { p.app.nowPlaying.card == nil && p.cardFrame() == nil }
+      if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+
+      // The setting off: the card is as without it, so even the whole window covered brings none.
+      p.app.setBoolPreference(.automaticPictureInPicture, false)
+      cover = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
+      try await ctx.waitUntil("the window is covered whole", timeout: 5) { !p.w.occlusionState.contains(.visible) }
+      await ctx.sleep(2.5)
+      ctx.expect(p.app.nowPlaying.card == nil, "with the setting off, the window covered whole brings no card")
+      cover.close()
+      try await backToDew()
+
+      // In a mini-window, the setting on: another app's window over the whole mini-window (its own occlusion says it's
+      // unseen at once). The card comes with the float.
+      p.app.setBoolPreference(.automaticPictureInPicture, true)
+      await p.d.e2eOpenMiniWindow(tabID: p.id)
+      try await ctx.waitUntil("the page shows in a mini-window", timeout: 5) {
+        p.d.e2eMiniWindow(tabID: p.id) != nil && p.tab.liveState.miniWindowOnScreen
+      }
+      let mini = try ctx.unwrap(p.d.e2eMiniWindow(tabID: p.id), "the mini-window")
+      let tabID = p.tab.id, app = p.app
+      ctx.onCleanup { app.effects.miniWindows.close(tabID: tabID) }
+      await ctx.sleep(0.6)
+      ctx.expect(p.app.nowPlaying.card == nil, "no card while the mini-window shows")
+      cover = try await CoverWindow(ctx, mini.frame.insetBy(dx: -20, dy: -20))
+      pips.expectTogether(await pips.cardAndFloat(p), "another app's window over the mini-window")
+      await stays(cover, to: NSPoint(x: mini.frame.maxX + 60, y: mini.frame.minY), "the mini-window")
+      cover.close()
+      NSApp.activate(ignoringOtherApps: true)
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("back with the mini-window, the card goes", timeout: 6) { p.app.nowPlaying.card == nil }
+    }
+
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -867,6 +933,32 @@ struct AutoPictureInPictureScene {
             let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
       return rect.width >= 100 && rect.height >= 60
     }
+  }
+
+  /// How long from now until the player card first shows for the scene's page, and until its video first floats (nil:
+  /// not within `timeout`), looked at every 20 ms.
+  fileprivate func cardAndFloat(_ p: NowPlayingScene, timeout: TimeInterval = 5) async -> (card: TimeInterval?, float: TimeInterval?) {
+    let start = Date()
+    var card: TimeInterval?, float: TimeInterval?
+    while card == nil || float == nil, Date().timeIntervalSince(start) < timeout {
+      let now = Date().timeIntervalSince(start)
+      if card == nil, p.app.nowPlaying.card?.id == p.tab.id { card = now }
+      if float == nil, p.tab.liveState.isInPictureInPicture { float = now }
+      await ctx.sleep(0.02)
+    }
+    return (card, float)
+  }
+
+  /// The card and the float came, within 0.3 s of each other (the float's own time to open included).
+  func expectTogether(_ times: (card: TimeInterval?, float: TimeInterval?), _ what: String) {
+    let text = "card at " + (times.card.map { String(format: "%.2f s", $0) } ?? "none") + ", float at "
+      + (times.float.map { String(format: "%.2f s", $0) } ?? "none")
+    ctx.log("\(what): \(text)")
+    guard let card = times.card, let float = times.float else {
+      ctx.expect(false, "\(what): the card and the float both come", text)
+      return
+    }
+    ctx.expect(abs(card - float) < 0.3, "\(what): the card comes with the float", text)
   }
 
   /// Nothing floats for `tab` well past the delay.
