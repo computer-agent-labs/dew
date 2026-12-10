@@ -987,6 +987,15 @@ extension UISuites {
           }
           try verifyFallbackLayout("Hindsight", in: w)
         }
+        // The tip can show while the list is still filling (Hindsight's row lower, the other results a few ms away): the
+        // row then moves and the tip with it, and a click at once lands where it was. Click once it has held still.
+        var heldFrame: NSRect?
+        var heldSince = CACurrentMediaTime()
+        try await ctx.waitUntil("Hindsight ✓ holds still", timeout: 3) {
+          let now = E2EViewFrames.frame("hint.card.gotIt", in: w)
+          if now != heldFrame { heldFrame = now; heldSince = CACurrentMediaTime() }
+          return now != nil && CACurrentMediaTime() - heldSince >= 0.15
+        }
         let gotItFrame = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: w), "Hindsight ✓ button frame")
         await E2EInput.click(at: NSPoint(x: gotItFrame.midX, y: gotItFrame.midY), in: w)
         try await ctx.waitUntil("clicking ✓ retires Ask Hindsight tip", timeout: 3) {
