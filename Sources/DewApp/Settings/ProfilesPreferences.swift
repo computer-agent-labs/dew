@@ -327,6 +327,8 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let notesHeight = lines.reduce(0) { $0 + $1.height } + CGFloat(max(0, lines.count - 1)) * 4
     // The two cards at one size: tall enough for the longer list, down to the room the page has (then that list scrolls
     // inside its card), never under 180 pt while a list needs it.
+    // A lone workspace is as tall as the profile row beside it, so the two sit centred on each other.
+    workspacesCard.loneRowHeight = profilesCard.firstRowHeight(width: columnWidth)
     let needed = max(profilesCard.contentHeight(width: columnWidth), workspacesCard.contentHeight(width: columnWidth))
     let room = bounds.height - cardsY - 16 - notesHeight - Self.bottomRoom
     let cardHeight = ceil(max(min(needed, 180), min(needed, room)))
@@ -359,6 +361,10 @@ final class ScrollingCard: NSView {
   private let edge = StillShapeLayer()
   private var rows: [ListRow] = []
   private var hairlines: [CALayer] = []
+  /// A lone row's least height (its contents stay centred in it).
+  var loneRowHeight: CGFloat = 0 {
+    didSet { if loneRowHeight != oldValue { needsLayout = true } }
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -399,7 +405,14 @@ final class ScrollingCard: NSView {
 
   /// Its rows' height with the hairlines between them, at `width`: the card's height with nothing to scroll.
   func contentHeight(width: CGFloat) -> CGFloat {
-    rows.reduce(0) { $0 + $1.height(width: width) } + CGFloat(max(0, rows.count - 1))
+    rows.reduce(0) { $0 + rowHeight($1, width: width) } + CGFloat(max(0, rows.count - 1))
+  }
+
+  /// Its first row's height at `width`, or 0 with none.
+  func firstRowHeight(width: CGFloat) -> CGFloat { rows.first.map { rowHeight($0, width: width) } ?? 0 }
+
+  private func rowHeight(_ row: ListRow, width: CGFloat) -> CGFloat {
+    rows.count == 1 ? max(row.height(width: width), loneRowHeight) : row.height(width: width)
   }
 
   override func layout() {
@@ -417,7 +430,7 @@ final class ScrollingCard: NSView {
         hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
         y += 1
       }
-      let h = row.height(width: bounds.width)
+      let h = rowHeight(row, width: bounds.width)
       row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }
