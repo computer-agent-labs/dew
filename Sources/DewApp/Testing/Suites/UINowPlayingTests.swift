@@ -371,6 +371,76 @@ extension UISuites {
       ctx.expect(!still.isRising && still.isStill, "no notes from a video")
     }
 
+    // The grown card's title line lies under its mask at rest, its last points on and past the card's bottom edge: the mask
+    // shows its top, so none of it is drawn there. The card's last row and the row under it are each even from end to end
+    // (the card's fill and its shadow are the same all along); a sliver of the title line's icon or text stands out.
+    s.test("now playing: nothing of the card's title line shows under the card at rest, before and after it grows, for a page in the Dock and for one another app covers; grown, the title line shows",
+           requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      try await p.play()
+      try await p.leave()
+      _ = try await p.waitForCard()
+      let card = try ctx.unwrap(p.cardView(), "the card's view")
+      @MainActor func underEdge(_ what: String) { p.expectPlainBottomEdge(ctx, what) }
+      underEdge("at rest")
+      _ = ctx.capture(p.w, "now-playing-card-rest")
+
+      // Grown: the title line shows, its text against the card.
+      let frame = try ctx.unwrap(p.cardFrame(), "the card")
+      await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: p.w)
+      try await ctx.waitUntil("the card grows", timeout: 3) { p.frame("sidebar.nowPlaying.open") != nil }
+      await ctx.sleep(0.6)
+      let title = card.convert(try ctx.unwrap(p.frame("sidebar.nowPlaying.open"), "the title line"), from: nil)
+      // Its caption and title are lines of their own: a row through each sixth of its height.
+      if let image = E2ECapture.windowImage(p.w) {
+        let rows = (1...5).map { title.minY + title.height * CGFloat($0) / 6 }
+        let shows = rows.contains { y in
+          let row = stride(from: title.minX + 30, through: title.maxX - 30, by: 1).compactMap {
+            E2ECapture.pixel(in: card, at: NSPoint(x: $0, y: y), image: image)
+          }
+          guard !row.isEmpty else { return false }
+          let middle = row.sorted { ($0.r + $0.g + $0.b) < ($1.r + $1.g + $1.b) }[row.count / 2]
+          return row.contains { !$0.close(to: middle, tolerance: 40) }
+        }
+        ctx.expect(shows, "grown, the title line's text shows")
+      }
+      _ = ctx.capture(p.w, "now-playing-card-grown")
+
+      // At rest again.
+      await p.pointerAway()
+      try await ctx.waitUntil("the card is one row again", timeout: 3) {
+        p.frame("sidebar.nowPlaying.open") == nil && abs((p.cardFrame()?.height ?? 0) - NowPlayingCard.restHeight) < 0.5
+      }
+      await ctx.sleep(0.6)
+      underEdge("at rest again")
+      _ = ctx.capture(p.w, "now-playing-card-rest-again")
+
+      // The card for a page in a mini-window put in the Dock: made again for it, the same at rest.
+      try await p.back()
+      try await ctx.waitUntil("no card while the page shows", timeout: 6) { p.cardFrame() == nil }
+      p.app.effects.openInMiniWindow(p.tab)
+      ctx.onCleanup { if p.app.effects.miniWindows.window(for: p.tab.id) != nil { p.app.effects.closeMiniWindow(p.tab) } }
+      try await ctx.waitUntil("its mini-window", timeout: 6) { p.app.effects.miniWindows.window(for: p.tab.id) != nil }
+      let mini = try ctx.unwrap(p.app.effects.miniWindows.window(for: p.tab.id), "the mini-window")
+      mini.miniaturize(nil)
+      _ = try await p.waitForCard("the card shows for the page in the Dock")
+      await ctx.sleep(0.6)
+      p.expectPlainBottomEdge(ctx, "for a page in the Dock")
+      _ = ctx.capture(p.w, "now-playing-card-mini-window")
+
+      // Out of the Dock, then another app's window over it: the card shows while Dew is in the back.
+      mini.deminiaturize(nil)
+      try await ctx.waitUntil("no card while the mini-window shows", timeout: 6) { p.cardFrame() == nil }
+      let other = try await E2EOtherAppWindow(ctx, mini.frame.insetBy(dx: -30, dy: -30))
+      _ = try await p.waitForCard("the card shows for the covered mini-window")
+      await ctx.sleep(0.6)
+      p.expectPlainBottomEdge(ctx, "with Dew in the back")
+      _ = ctx.capture(p.w, "now-playing-card-in-the-back")
+      other.close()
+      NSApp.activate(ignoringOtherApps: true)
+      p.w.makeKeyAndOrderFront(nil)
+    }
+
     // Picture in Picture shows a window on every desktop: only with the app in front.
     s.test("now playing: a page's video offers Picture in Picture in the grown card's row, out and back; ✕ closes it with the card",
            requires: web.union([.foreground])) { ctx in
@@ -753,6 +823,39 @@ private struct NowPlayingScene {
   }
 
   func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+
+  /// The card's last row of points and the row under it are each even from end to end (its corners aside): nothing of
+  /// its masked title line shows there.
+  func expectPlainBottomEdge(_ ctx: E2EContext, _ what: String) {
+    guard let card = cardView(), let image = E2ECapture.windowImage(w) else {
+      ctx.expect(false, "\(what): the card and a picture of the window")
+      return
+    }
+    for (name, y) in [("on", card.isFlipped ? card.bounds.maxY - 1 : card.bounds.minY + 1),
+                      ("under", card.isFlipped ? card.bounds.maxY + 1 : card.bounds.minY - 1)] {
+      let row = stride(from: card.bounds.minX + 16, through: card.bounds.maxX - 16, by: 1).compactMap {
+        E2ECapture.pixel(in: card, at: NSPoint(x: $0, y: y), image: image)
+      }
+      guard row.count > 10 else {
+        ctx.expect(false, "\(what): the row \(name) the card's bottom edge", "\(row.count) pixels")
+        continue
+      }
+      let middle = row.sorted { ($0.r + $0.g + $0.b) < ($1.r + $1.g + $1.b) }[row.count / 2]
+      let off = row.filter { !$0.close(to: middle, tolerance: 14) }
+      ctx.expect(off.isEmpty, "\(what): nothing drawn \(name) the card's bottom edge",
+                 "\(off.count) of \(row.count) pixels off \(middle): \(off.prefix(6))")
+    }
+  }
+
+  /// The card's view in the window.
+  func cardView() -> NowPlayingCard? {
+    func find(_ view: NSView) -> NowPlayingCard? {
+      if let card = view as? NowPlayingCard { return card }
+      for sub in view.subviews { if let card = find(sub) { return card } }
+      return nil
+    }
+    return w.contentView.flatMap(find)
+  }
   func cardFrame() -> NSRect? { frame("sidebar.nowPlaying") }
 
   /// A value of the page's `window.__result`, by key path ("calls.next").
