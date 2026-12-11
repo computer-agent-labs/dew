@@ -132,9 +132,13 @@ extension UISuites {
       await ctx.sleep(0.4)
       shownBanner.isHidden = false
       ctx.expect(presence.question(on: tab.id) != nil, "pane: ↩ and esc don't answer the question while its banner is out of sight")
+      // Esc is the page's while it has the keys (`personIsTyping`), and the page back from the mini-window can take them
+      // at any time: this step is about the banner being in sight again, so the keys are nobody's as it's pressed.
+      let typingIn = w.firstResponder.map { "\(type(of: $0))" } ?? "none"
+      w.makeFirstResponder(nil)
       await E2EInput.press(.escape, in: w)
       let skipped = await ctx.poll(timeout: 3) { presence.question(on: tab.id) == nil }
-      ctx.expect(skipped, "pane: shown again, esc answers it")
+      ctx.expect(skipped, "pane: shown again, esc answers it", "first responder before: \(typingIn), now: \(w.firstResponder.map { "\(type(of: $0))" } ?? "none")")
       if let question = presence.question(on: tab.id) { presence.resolve(question.id, .withdrawn) }
       _ = await pane.value
 
