@@ -261,7 +261,7 @@ public final class CommandEnvironment {
     runDepth += 1
     runCount += 1
     definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters,
-                                         isRepeat: isRepeat))
+                                         isRepeat: isRepeat, isAutomated: source == .agent || AgentInput.isActive))
     runDepth -= 1
     if runDepth == 0 { dropEmbeddedNewPageSearchIfNotItsPages() }
     guard listening else { return }
@@ -287,7 +287,8 @@ public final class CommandEnvironment {
     let active = context
     if let window, window !== active { context = window }
     defer { if context !== active { context = active } }
-    definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target,
+                                         isAutomated: source == .agent || AgentInput.isActive))
     return true
   }
 
@@ -453,12 +454,20 @@ public final class CommandEnvironment {
   // MARK: Lazy Search
 
   /// `command` opens the command bar, so keys typed right after its shortcut are meant for its field: the commands that
-  /// always do (`CommandID.opensCommandBar`), and the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`).
+  /// always do (`CommandID.opensCommandBar`), the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`), and workspace
+  /// switches when "When switching workspaces" is New page.
   public func opensCommandBar(_ command: CommandID) -> Bool {
     if CommandID.opensCommandBar.contains(command) { return true }
     let numbered = context.numberedWorkspaceIDs.prefix(9)
-    guard let index = numbered.firstIndex(of: Workspace.quickWorkspaceId) else { return false }
-    return command == .goToWorkspace(index)
+    if let index = numbered.firstIndex(of: Workspace.quickWorkspaceId), command == .goToWorkspace(index) { return true }
+    guard context.workspaceSwitchLanding == .newPage else { return false }
+    if command == .nextWorkspace || command == .previousWorkspace { return true }
+    if let index = (0..<9).first(where: { command == .goToWorkspace($0) }), index < numbered.count {
+      let target = numbered[index]
+      return target != context.currentWorkspaceID && target != Workspace.agentsWorkspaceId
+        && target != Workspace.playgroundWorkspaceID
+    }
+    return false
   }
 
   /// `modal` is the New Page's own search (`NewPageSearchLook`): a New Page's bar (`createLastTab`, which only ⌘T, a

@@ -1040,8 +1040,10 @@ public final class LazySearchModel {
       env.run(.goToQuick, source: .lazySearch)
 
     case .workspace(let id):
-      ctx.goToWorkspace(id)
+      // Dismiss first: with "When switching workspaces" set to New page, switching opens the destination's New Page
+      // search, which a dismissal after it would close.
       finish()
+      ctx.goToWorkspace(id)
 
     case .favorite(let id):
       // Popped out, as any open page picked there: ⌥O brings it back to the main window.

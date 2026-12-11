@@ -570,7 +570,7 @@ extension Commands {
           inv.env.run(.goToQuick)
           return
         }
-        inv.context.goToWorkspace(numbered[index])
+        inv.context.goToWorkspace(numbered[index], opensNewPage: !inv.isAutomated)
       })
     }
     for index in 0..<9 {

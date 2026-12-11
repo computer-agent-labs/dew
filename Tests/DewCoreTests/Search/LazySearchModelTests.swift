@@ -348,6 +348,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Settings").first?.title, "Open new pages at", "matching setting stays listed under the exact command")
     model.searchText = "new page bottom"
     XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "new-page-position", value: "bottom", verb: "Switch to Bottom"))
+    model.searchText = "switching workspaces new"
+    XCTAssertEqual(rows(model, "Settings").first?.action,
+                   .setting(key: "workspace-switch-landing", value: "new-page", verb: "Switch to New page"))
   }
 
   func testNoShowAllCommandsRow() {

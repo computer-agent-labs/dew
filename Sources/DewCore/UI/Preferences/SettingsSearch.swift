@@ -60,6 +60,8 @@ public enum SettingsSearch {
   public static let appsWithoutAskingTitle = "Apps a page can open without asking"
   /// Pages & Links' Open new pages at row's line.
   public static let newPagePositionLine = "Where new pages appear in the list."
+  /// Pages & Links' When switching workspaces row's line.
+  public static let workspaceSwitchLandingLine = "New page opens ready to search. Esc returns to your last page."
   /// Pages & Links' Automatic Picture in Picture row's line.
   public static let autoPictureInPictureLine = "A video playing with sound floats in a small window when you leave its page or Dew."
   /// Pages & Links' Remember Side Page per workspace row's line.
@@ -107,6 +109,8 @@ public enum SettingsSearch {
                            keywords: "alerts"),
     "new-page-position": Extra(group: "Pages", subtitle: newPagePositionLine,
                                keywords: "new tab open top bottom start end order list sidebar"),
+    "workspace-switch-landing": Extra(group: "Pages", subtitle: workspaceSwitchLandingLine,
+                                      keywords: "workspace switch swipe change landing new page tab last visited"),
     "fit-wide-pages": Extra(group: "Pages", keywords: "zoom shrink narrow window"),
     "auto-picture-in-picture": Extra(group: "Pages", subtitle: autoPictureInPictureLine, keywords: "pip float video mini player"),
     "remember-side-page-per-workspace": Extra(group: "Pages", subtitle: rememberSidePagePerWorkspaceLine,

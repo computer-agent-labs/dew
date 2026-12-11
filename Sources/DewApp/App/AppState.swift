@@ -554,6 +554,8 @@ final class AppState {
   @ObservationIgnored private var holdGeneration = 0
   /// Holds started (tests: a single swipe never holds).
   @ObservationIgnored private(set) var presentationHolds = 0
+  /// A workspace switched to during a swipe chain opened a New Page whose command bar waits for the chain to settle.
+  @ObservationIgnored var pendingNewPageCommandBar = false
 
   func holdPresentation() {
     guard presentationHold == nil, !isClosed, !requiresSignIn, onboarding == nil else { return }
@@ -596,9 +598,18 @@ final class AppState {
   /// shown once, from the model as it is now.
   func releasePresentation(fade: Bool) {
     guard presentationHold != nil else { return }
+    let openNewPageBar = pendingNewPageCommandBar
+    pendingNewPageCommandBar = false
     presentationRevealFades = fade
     presentationHold = nil
     refreshDisplayedTabs(immediately: true)
+    if openNewPageBar, currentWorkspace?.primaryTab?.isFreshNewPage == true,
+       let env = commandSystem?.env {
+      env.dropEmbeddedNewPageSearchIfNotItsPages()
+      if env.modals.modal == nil {
+        openCommandBar?(CommandBarRequest(mode: .newPage(inSide: false)))
+      }
+    }
   }
 
   private func holdCover() -> RGBA? {

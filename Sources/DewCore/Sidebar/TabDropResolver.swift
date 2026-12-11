@@ -513,7 +513,7 @@ public enum TabDropResolver {
       let ws = actions.createPrivateWorkspace(goTo: false)
       for (i, tab) in roots.enumerated() { actions.moveTab(tab, to: ws, stackUndo: i != 0) }
       source?.liveState.selection = []
-      actions.goToWorkspace(ws)
+      actions.goToWorkspace(ws, opensNewPage: false)
     } else {
       actions.createWorkspace(movingIn: roots)
       source?.liveState.selection = []

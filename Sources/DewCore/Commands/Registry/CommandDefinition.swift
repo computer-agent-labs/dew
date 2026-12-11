@@ -106,14 +106,16 @@ public struct CommandInvocation {
   /// `withSelectionTarget`), or its current workspace (`workspaceID`). Only the commands that read their target through
   /// these take one (`DewAgentAppTiers`, a test runs each).
   public let target: CommandInvocationTarget?
+  /// Triggered by automation (`dew run`, AppleScript, Dew Agent) rather than the person directly.
+  public let isAutomated: Bool
 
   public var context: any CommandContext { env.context }
   public var modals: ModalCenter { env.modals }
 
   public init(env: CommandEnvironment, keyboardShortcut: Bool, eventCharacters: String? = nil, isRepeat: Bool = false,
-              target: CommandInvocationTarget? = nil) {
+              target: CommandInvocationTarget? = nil, isAutomated: Bool = false) {
     self.env = env; self.keyboardShortcut = keyboardShortcut; self.eventCharacters = eventCharacters; self.isRepeat = isRepeat
-    self.target = target
+    self.target = target; self.isAutomated = isAutomated
   }
 
   public var source: ActionOrigin { keyboardShortcut ? .keyboardShortcut : .app }

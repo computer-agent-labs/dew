@@ -169,7 +169,7 @@ final class ScriptWindow: NSObject {
     get { state?.currentWorkspace.map { ScriptWorkspace(id: $0.id, window: state) } }
     set {
       guard let id = newValue?.id else { return DewScripting.fail("that isn't a workspace", number: DewScripting.cantSet) }
-      DewScripting.attempt { try prepare().goToWorkspace(id) }
+      DewScripting.attempt { try prepare().goToWorkspace(id, opensNewPage: false) }
     }
   }
 

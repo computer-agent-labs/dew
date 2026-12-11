@@ -600,4 +600,164 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(decoded, [.goToQuick, .createWorkspace])
     XCTAssertTrue(CommandID.opensCommandBar.contains(.goToQuick))
   }
+
+  // MARK: When switching workspaces = New page
+
+  /// Default (`.lastVisited`) lands on the destination workspace's last visited page without opening a New Page.
+  /// With `.newPage`, switching lands on a fresh New Page with its command bar without activating the last visited
+  /// page; Esc stays in that workspace (never returning to the previous workspace as Quick does) and loads that page.
+  func testWorkspaceSwitchLandingNewPageAndEscRestoresLastVisitedInPlace() throws {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let homePage = Fixture.tab("https://home.example", in: home)
+    let older = Fixture.tab("https://older.example", in: work)
+    let kept = Fixture.tab("https://kept.example", in: work)
+    actions.goToTab(older)
+    actions.goToTab(kept)
+    actions.goToTab(homePage)
+    XCTAssertEqual(actions.preferences.workspaceSwitchLanding, .lastVisited)
+
+    // Default: lands directly on `kept`, no New Page.
+    actions.goToWorkspace(work)
+    XCTAssertTrue(library.currentWorkspace === work)
+    XCTAssertTrue(work.primaryTab === kept)
+    XCTAssertFalse(work.tabs.contains(where: \.isFreshNewPage))
+    XCTAssertEqual(effects.newPageCommandBarRequests, [])
+
+    actions.goToWorkspace(home)
+    actions.preferences.workspaceSwitchLanding = .newPage
+    let activatedBefore = effects.activated.count
+
+    // Switch to Work: lands on a fresh New Page without activating `kept`.
+    actions.goToWorkspace(work)
+    XCTAssertTrue(library.currentWorkspace === work)
+    let fresh = try XCTUnwrap(work.primaryTab)
+    XCTAssertTrue(fresh.isFreshNewPage, "lands on a fresh New Page")
+    XCTAssertNil(fresh.liveState.quickSource, "never carries Quick's return-to-previous-workspace source")
+    XCTAssertEqual(effects.newPageCommandBarRequests, [false], "opens the New Page's search")
+    XCTAssertFalse(effects.activated.dropFirst(activatedBefore).contains { $0 === kept },
+                   "last visited page is not activated until Esc")
+
+    // Esc: stays in Work, prunes the unused New Page, and activates `kept`.
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === work, "stays in the destination workspace")
+    XCTAssertTrue(work.primaryTab === kept, "restores the last visited page")
+    XCTAssertEqual(work.tabs, [older, kept], "unused New Page is pruned")
+    XCTAssertTrue(effects.activated.last === kept, "last visited page activates on Esc")
+  }
+
+  /// Switching away from a workspace that landed on a New Page without pressing Esc prunes the unused New Page and
+  /// restores that workspace's last visited page silently (never activating it).
+  func testSwitchingAwayWithoutEscRestoresPreviousWorkspacesLastVisitedSilently() throws {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let play = actions.createWorkspace(title: "Play", icon: "🎲", goTo: false)
+    let homePage = Fixture.tab("https://home.example", in: home)
+    let workPage = Fixture.tab("https://work.example", in: work)
+    let playPage = Fixture.tab("https://play.example", in: play)
+    actions.goToTab(workPage)
+    actions.goToTab(playPage)
+    actions.goToTab(homePage)
+
+    actions.preferences.workspaceSwitchLanding = .newPage
+    let activatedBefore = effects.activated.count
+    actions.goToNextWorkspace() // Home -> Work
+    XCTAssertTrue(library.currentWorkspace === work)
+    XCTAssertTrue(work.primaryTab?.isFreshNewPage == true)
+
+    actions.goToNextWorkspace() // Work -> Play without Esc
+    XCTAssertTrue(library.currentWorkspace === play)
+    XCTAssertTrue(play.primaryTab?.isFreshNewPage == true)
+    XCTAssertTrue(work.primaryTab === workPage, "Work's last visited page is restored")
+    XCTAssertFalse(work.tabs.contains(where: \.isFreshNewPage), "Work's unused New Page is pruned")
+    XCTAssertFalse(effects.activated.dropFirst(activatedBefore).contains { $0 === workPage },
+                   "Work's page was never activated while passing through")
+  }
+
+  /// Empty workspace, attached side page, and excluded transitions (`goToTab`, Agents, Playground, other window,
+  /// `openQuick`, `createWorkspace`, same workspace) all behave cleanly under `.newPage`.
+  func testWorkspaceSwitchLandingEdgeCases() throws {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let empty = actions.createWorkspace(title: "Empty", icon: "📭", goTo: false)
+    let agents = actions.ensureAgents()
+    let homePage = Fixture.tab("https://home.example", in: home)
+    let workMain = Fixture.tab("https://work.example", in: work)
+    let workSide = Fixture.tab("https://side.example", in: work)
+    actions.goToTab(workMain)
+    XCTAssertTrue(actions.attach(workSide, to: workMain))
+    XCTAssertTrue(work.secondaryTab === workSide)
+    actions.goToTab(homePage)
+
+    actions.preferences.workspaceSwitchLanding = .newPage
+    let barCountBefore = effects.newPageCommandBarRequests.count
+
+    // Attached side page stays hidden on the New Page and returns when Esc restores its main page.
+    actions.goToWorkspace(work)
+    let fresh = try XCTUnwrap(work.primaryTab)
+    XCTAssertTrue(fresh.isFreshNewPage)
+    XCTAssertNil(work.secondaryTab, "attached side page is not shown beside the fresh New Page")
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(work.primaryTab === workMain)
+    XCTAssertTrue(work.secondaryTab === workSide, "attached side page returns with its main page on Esc")
+
+    // Switching to an empty workspace creates a fresh New Page and stays in that workspace.
+    actions.goToWorkspace(empty)
+    XCTAssertTrue(library.currentWorkspace === empty)
+    XCTAssertTrue(empty.primaryTab?.isFreshNewPage == true)
+
+    // Re-selecting the current workspace does not open a second bar.
+    let beforeSame = effects.newPageCommandBarRequests.count
+    actions.goToWorkspace(empty)
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeSame)
+
+    // Agents hub never opens a browser New Page.
+    let beforeAgents = effects.newPageCommandBarRequests.count
+    actions.goToWorkspace(agents)
+    XCTAssertTrue(library.currentWorkspace === agents)
+    XCTAssertFalse(agents.tabs.contains(where: \.isFreshNewPage))
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeAgents)
+
+    // Stepping into Quick (Junk drawer) preserves Quick's existing landing behavior without creating a New Page.
+    let quick = actions.ensureQuick()
+    let quickTab = Fixture.tab("https://quick.example", in: quick)
+    quick.primaryTab = quickTab
+    let beforeQuickStep = effects.newPageCommandBarRequests.count
+    actions.goToWorkspace(quick)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(quick.primaryTab === quickTab)
+    XCTAssertFalse(quick.tabs.contains(where: \.isFreshNewPage))
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeQuickStep)
+
+    // Jumping directly to a page in another workspace (`goToTab`) lands on that page, not a New Page.
+    let beforeGoToTab = effects.newPageCommandBarRequests.count
+    actions.goToTab(homePage)
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertTrue(home.primaryTab === homePage)
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeGoToTab)
+
+    // CLI/automation next/previous (`opensNewPage: false`) land on the destination's last visited page without a New Page.
+    let beforeStepOptOut = effects.newPageCommandBarRequests.count
+    actions.goToNextWorkspace(opensNewPage: false)
+    XCTAssertTrue(library.currentWorkspace === work)
+    XCTAssertTrue(work.primaryTab === workMain)
+    XCTAssertFalse(work.tabs.contains(where: \.isFreshNewPage))
+    actions.goToPreviousWorkspace(opensNewPage: false)
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertTrue(home.primaryTab === homePage)
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeStepOptOut)
+
+    // Quick (`openQuick`) still sets `quickSource` and does not double-open a bar.
+    let beforeQuick = effects.newPageCommandBarRequests.count
+    let quickPage = try XCTUnwrap(actions.openQuick())
+    XCTAssertTrue(quickPage.liveState.quickSource?.workspace === home)
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeQuick, "openQuick leaves presenting the bar to its caller")
+    XCTAssertGreaterThan(beforeQuick, barCountBefore)
+
+    // A workspace shown in another window comes forward as it is without creating a New Page.
+    actions.goToTab(homePage)
+    library.otherWindowsWorkspaces = [work]
+    let beforeOtherWin = effects.newPageCommandBarRequests.count
+    actions.goToWorkspace(work)
+    XCTAssertTrue(work.primaryTab === workMain)
+    XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeOtherWin)
+    library.otherWindowsWorkspaces = []
+  }
 }

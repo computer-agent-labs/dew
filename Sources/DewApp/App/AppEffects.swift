@@ -690,6 +690,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func willSwitchWorkspace(from: Workspace?, to: Workspace) {
+    app.pendingNewPageCommandBar = false
     // End any active strip-origin drag and its provisional hover before `followPair` reads or opens the destination
     // workspace's right panel, preserving any pre-existing `beforePair` snapshot on `to` (2026-12-07).
     app.dragController.strip?.cancelDragForWorkspaceSwitch(beforeFollowPair: true)
@@ -962,6 +963,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// the card alone over the old page; the list's rebuild and the pane's refresh (`didActivate`, next turn) came a commit
   /// later, and the whole window changed again ~100 ms after the card. `DEW_NEWPAGE_OLD=1`: as before.
   func openCommandBarForNewPage(inSide: Bool) {
+    if !inSide, app.presentationHold != nil {
+      app.pendingNewPageCommandBar = true
+      return
+    }
     if !Self.newPageOld {
       app.dragController.tabList?.flushPendingRebuild()
       app.dragController.tabList?.layOutForNewPage()

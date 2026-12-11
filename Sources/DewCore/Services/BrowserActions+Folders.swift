@@ -563,7 +563,7 @@ extension BrowserActions {
       ws = createWorkspace(title: folder.displayName, icon: icon, profileID: source.profileID ?? BrowserProfile.personalID, goTo: false)
     }
     guard moveFolder(folder, to: ws) else { return ws }
-    goToWorkspace(ws)
+    goToWorkspace(ws, opensNewPage: false)
     if let first = FolderLayout.pages(in: folder).first { goToTab(first, userInitiated: false) }
     return ws
   }

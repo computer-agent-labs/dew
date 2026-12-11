@@ -24,6 +24,7 @@ final class SettingsSearchTests: XCTestCase {
       ("user agent", "Site settings"),
       ("load page as", "Site settings"),
       ("open new pages", "Open new pages at"),
+      ("when switching workspaces", "When switching workspaces"),
       ("xyz", nil),
       ("   ", nil),
     ]

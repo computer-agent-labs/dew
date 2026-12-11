@@ -988,6 +988,49 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  func testWorkspaceSwitchLandingSyncsAndSurvivesAnOlderBuildsUpdate() async throws {
+    func waitForPreferencesRecorded(on mac: LiveMac) async {
+      for _ in 0..<200 where !mac.library.changeLog.pending.settings.contains(LiveSyncRecords.preferencesSetting) {
+        await Task.yield()
+      }
+      XCTAssertTrue(mac.library.changeLog.pending.settings.contains(LiveSyncRecords.preferencesSetting))
+    }
+    try await a.start()
+    try await b.start()
+    try await exchange()
+    b.sync.setAutoSync([], showNotification: false)
+    a.preferences.workspaceSwitchLanding = .newPage
+    await waitForPreferencesRecorded(on: a)
+    try await a.round()
+    // B upgrades with a stale snapshot (no `workspaceSwitchLanding` field in base, unset locally): it must not push
+    // its implicit `.lastVisited` over A's `.newPage`.
+    b.defaults.removeObject(forKey: Preferences.Keys.workspaceSwitchLanding)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.workspaceSwitchLanding, .newPage, "B pulls A's new-page without pushing implicit default")
+    XCTAssertEqual(a.preferences.workspaceSwitchLanding, .newPage, "A's preference isn't overwritten")
+    XCTAssertFalse(b.live.state.hasPending)
+    // B was an older build that already pulled A's `workspaceSwitchLanding: new-page` into its base without applying it.
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.workspaceSwitchLanding = .lastVisited
+    b.defaults.removeObject(forKey: Preferences.Keys.workspaceSwitchLanding)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.workspaceSwitchLanding, .newPage)
+    XCTAssertEqual(a.preferences.workspaceSwitchLanding, .newPage)
+    XCTAssertFalse(b.live.state.hasPending)
+    // Explicit round-trip back to `.lastVisited` syncs cleanly from A to B.
+    a.preferences.workspaceSwitchLanding = .lastVisited
+    await waitForPreferencesRecorded(on: a)
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.preferences.workspaceSwitchLanding, .lastVisited, "B syncs back to Last visited page")
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
   /// "Let agents control Dew" is turned on on each Mac by the person: another Mac's on doesn't turn it on here (a record
   /// the sync ledger could replay forged), but its off still turns it off.
   func testLetAgentsControlDewTakesOnlyAnOffFromSync() async throws {

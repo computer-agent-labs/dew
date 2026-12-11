@@ -1423,6 +1423,117 @@ extension UISuites {
       ctx.expectEqual(ws.secondaryTabs.map(\.id), [sideTop.id, s1.id], "Side New Page lands at top")
       app.actions.discardNewPage(sideTop)
     }
+
+    // Settings › Pages & Links › Pages › "When switching workspaces": picks Last visited page or New page, captures
+    // Light & Dark stills of the row in Settings, then verifies switching workspaces opens a New Page ready to search
+    // and Esc stays in that workspace and returns to its last visited page.
+    s.test("settings: When switching workspaces opens a new page and Esc returns to the last visited page",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = (landing: app.preferences.workspaceSwitchLanding, scheme: app.colorScheme)
+      let first = try await ctx.workspace(d, "Switch A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let second = try await ctx.workspace(d, "Switch B", tree: [("b1", []), ("b2", [])],
+                                           urls: [try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.preferences.workspaceSwitchLanding = saved.landing
+        app.colorScheme = saved.scheme
+        await d.e2eDeleteWorkspace(id: first.ws)
+        await d.e2eDeleteWorkspace(id: second.ws)
+      }
+      let wsA = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == first.ws }, "wsA")
+      let wsB = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == second.ws }, "wsB")
+      let b2 = try ctx.unwrap(wsB.tabs.first { $0.id.uuidString == second["b2"] }, "b2")
+      app.actions.goToTab(b2)
+      await d.e2eSelectTab(id: first["a"])
+
+      @MainActor func findPopUp(in view: NSView?) -> LazyPopUp? {
+        guard let view else { return nil }
+        if let popup = view as? LazyPopUp, popup.accessibilityIdentifier() == "preferences.picker.When switching workspaces" { return popup }
+        for sub in view.subviews { if let found = findPopUp(in: sub) { return found } }
+        return nil
+      }
+
+      app.preferences.workspaceSwitchLanding = .lastVisited
+      app.colorScheme = .light
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      _ = try await ctx.visibleControl("preferences.picker.When switching workspaces", in: w, "When switching workspaces picker",
+                                       scrollingIn: "preferences.pagesAndLinks.list")
+      _ = try? await ctx.visibleControl("preferences.toggle.Automatic Picture in Picture", in: w,
+                                        "Automatic Picture in Picture toggle",
+                                        scrollingIn: "preferences.pagesAndLinks.list")
+      try await ctx.waitUntil("settings.workspace-switch-landing anchor visible", timeout: 2) {
+        UIAnchors.visibleFrame("settings.workspace-switch-landing", in: w) != nil
+      }
+      let popup = try ctx.unwrap(findPopUp(in: w.contentView), "When switching workspaces LazyPopUp")
+      ctx.expectEqual(popup.titleOfSelectedItem, WorkspaceSwitchLanding.lastVisited.title, "starts on Last visited page")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-workspace-switch-last-visited-light")
+      ctx.capture2x(w.contentView, "settings-workspace-switch-last-visited-light-2x")
+
+      // Switch to New page through the picker menu, as a user click does.
+      if let menu = popup.menu {
+        popup.menuNeedsUpdate(menu)
+        let idx = try ctx.unwrap(menu.items.firstIndex { $0.title == WorkspaceSwitchLanding.newPage.title }, "New page menu item")
+        popup.selectItem(at: idx)
+        popup.sendAction(popup.action, to: popup.target)
+      }
+      try await ctx.waitUntil("workspaceSwitchLanding is newPage", timeout: 2) { app.preferences.workspaceSwitchLanding == .newPage }
+      ctx.expectEqual(popup.titleOfSelectedItem, WorkspaceSwitchLanding.newPage.title, "picker shows New page")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-workspace-switch-new-page-light")
+      ctx.capture2x(w.contentView, "settings-workspace-switch-new-page-light-2x")
+
+      app.colorScheme = .dark
+      await ctx.sleep(0.5)
+      ctx.capture(w, "settings-workspace-switch-new-page-dark")
+      ctx.capture2x(w.contentView, "settings-workspace-switch-new-page-dark-2x")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
+
+      // Switching to wsB lands on a fresh New Page with its embedded search ready.
+      app.pickWorkspace(wsB)
+      try await ctx.waitUntil("wsB lands on fresh New Page with embedded search", timeout: 3) {
+        app.currentWorkspace === wsB && wsB.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown,
+                 "embedded New Page search, no floating bar over it")
+
+      // Esc stays in wsB, removes the unused New Page, and loads b2 (last visited in wsB).
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc stays in wsB on last visited page b2", timeout: 4) {
+        app.currentWorkspace === wsB && wsB.primaryTab === b2 && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(!wsB.tabs.contains(where: \.isFreshNewPage), "unused New Page pruned")
+
+      // Switching wsB -> wsA -> wsB without Esc keeps wsA's last visited page intact.
+      // Swipe chain starting on wsA's unused New Page dismisses wsA's stale embedded search and opens wsB's.
+      app.pickWorkspace(wsA)
+      try await ctx.waitUntil("wsA lands on fresh New Page", timeout: 3) {
+        app.currentWorkspace === wsA && wsA.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      app.holdPresentation()
+      app.swipeLanding()
+      app.actions.goToWorkspace(wsB)
+      app.holdLanded()
+      ctx.expect(app.presentationHold != nil && app.pendingNewPageCommandBar,
+                 "swipe hold defers wsB's New Page search until the chain settles")
+      app.releasePresentation(fade: true)
+      try await ctx.waitUntil("swipe from wsA's New Page opens wsB's fresh New Page search", timeout: 3) {
+        guard app.currentWorkspace === wsB, let freshB = wsB.primaryTab, freshB.isFreshNewPage,
+              case .lazySearch(let req)? = env.modals.modal else { return false }
+        return req.newPageID == freshB.id && env.isEmbeddedNewPageSearch(env.modals.modal)
+      }
+      ctx.expectEqual(wsA.primaryTab?.id.uuidString, first["a"], "wsA's last visited page restored when leaving without Esc")
+      ctx.expect(!wsA.tabs.contains(where: \.isFreshNewPage), "wsA's unused New Page pruned")
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc restores b2 again", timeout: 4) {
+        app.currentWorkspace === wsB && wsB.primaryTab === b2 && !commands.e2eIsCommandBarOpen
+      }
+    }
   }
 }
 

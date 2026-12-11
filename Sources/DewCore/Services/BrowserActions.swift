@@ -1893,7 +1893,7 @@ public final class BrowserActions {
 
   // MARK: - Workspaces
 
-  public func goToWorkspace(_ workspace: Workspace, userInitiated: Bool = true) {
+  public func goToWorkspace(_ workspace: Workspace, userInitiated: Bool = true, opensNewPage: Bool = true) {
     guard workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
     // Shown in another window: that window comes forward as it is, its right panel too.
     let inOtherWindow = library.isShownInOtherWindow(workspace)
@@ -1902,6 +1902,18 @@ public final class BrowserActions {
     // what it showed. Put in its middle before the switch, so the switch shows it at once (a second step after it left
     // the sidebar on the workspace before). Never for a switch that follows a chat or page opened from elsewhere.
     if switched, userInitiated, !inOtherWindow, AgentHub.wantsNewChat(workspace, now: clock()) { fx.hubEnteredAfterAway(workspace) }
+    // "When switching workspaces" = New page: put a fresh New Page in the destination workspace before switching so the
+    // last visited page never activates, loads, or flashes its attached side page; Esc stays in this workspace and
+    // restores that last visited page (`rememberShownBefore` / `discardNewPage`).
+    let landsOnNewPage = switched && userInitiated && opensNewPage && !inOtherWindow
+      && preferences.workspaceSwitchLanding == .newPage
+      && !workspace.isBuiltIn
+    if landsOnNewPage {
+      if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
+        workspace.primaryTab = first
+      }
+      _ = newPage(inSide: false, in: workspace, openCommandBar: false)
+    }
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
@@ -1920,24 +1932,27 @@ public final class BrowserActions {
       sidePageMemory.setOpen(false, for: workspace)
       if isSplitOrHomeOpen || fx.rightPanelShown == nil { fx.setSplitScreen(open: false) }
     }
+    if landsOnNewPage { fx.openCommandBarForNewPage(inSide: false) }
   }
 
   /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. ⌘↑ / ⌘↓ and the
   /// sidebar's swipes step through the same list, every workspace with a tile, Dew's own too: Junk drawer empty or not,
   /// Agents idle or working, so the swipes and ⌘↑ / ⌘↓ always agree.
-  public func goToNextWorkspace() { stepWorkspace(through: library.visibleWorkspacesInThisWindow) }
+  public func goToNextWorkspace(opensNewPage: Bool = true) {
+    stepWorkspace(through: library.visibleWorkspacesInThisWindow, opensNewPage: opensNewPage)
+  }
 
-  public func goToPreviousWorkspace() {
+  public func goToPreviousWorkspace(opensNewPage: Bool = true) {
     guard let source = library.currentWorkspace else { return }
     let visible = library.visibleWorkspacesInThisWindow
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
-    goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
+    goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count], opensNewPage: opensNewPage)
   }
 
-  private func stepWorkspace(through visible: [Workspace]) {
+  private func stepWorkspace(through visible: [Workspace], userInitiated: Bool = true, opensNewPage: Bool = true) {
     guard let source = library.currentWorkspace, !visible.isEmpty else { return }
     let newIndex = visible.firstIndex(of: source).map { ($0 + 1) % visible.count } ?? 0
-    goToWorkspace(visible[newIndex])
+    goToWorkspace(visible[newIndex], userInitiated: userInitiated, opensNewPage: opensNewPage)
   }
 
   /// ⌘1…⌘9 (first nine workspaces the active window's sidebar draws).
@@ -1954,7 +1969,7 @@ public final class BrowserActions {
       goToWorkspace(last, userInitiated: false)
     } else {
       // Where the window goes when its workspace goes away.
-      stepWorkspace(through: library.visibleWorkspacesInThisWindow)
+      stepWorkspace(through: library.visibleWorkspacesInThisWindow, userInitiated: false)
     }
   }
 
@@ -1970,7 +1985,7 @@ public final class BrowserActions {
     library.adoptLegacyLinkRules()
     Analytics.capture(.workspaceCreated(isPrivate: isPrivate))
     if !ws.isPrivate, !ws.isBuiltIn { hints.signal(.workspaceCreated) }
-    if goTo { goToWorkspace(ws) }
+    if goTo { goToWorkspace(ws, opensNewPage: false) }
     if editTitle {
       ws.liveState.editingAttribute = .title
       ws.liveState.untouchedSinceCreated = .init(ws)
@@ -1993,7 +2008,7 @@ public final class BrowserActions {
     // Q again in Quick on Q's New Page, still unused: Esc still goes back to where the first Q was pressed.
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
     let waitingSource = waiting?.liveState.quickSource
-    if source !== quick { goToWorkspace(quick) }
+    if source !== quick { goToWorkspace(quick, opensNewPage: false) }
     guard let page = newPage(inSide: false, in: quick, openCommandBar: false) else { return nil }
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, favorite: favorite) }
@@ -2021,7 +2036,7 @@ public final class BrowserActions {
     let ws = createWorkspace(title: Self.provisionalTitle(for: named), icon: "", profileID: profile, goTo: false)
     for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
     if goTo {
-      goToWorkspace(ws)
+      goToWorkspace(ws, opensNewPage: false)
       if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
       // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
       ws.liveState.editingAttribute = .title
@@ -2179,7 +2194,7 @@ public final class BrowserActions {
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
       if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
-      self.goToWorkspace(ws)
+      self.goToWorkspace(ws, opensNewPage: false)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
   }
@@ -2188,7 +2203,7 @@ public final class BrowserActions {
     guard library.archivedWorkspaces.contains(ws) else { return }
     for tab in ws.tabs { tab.liveState.pendingDeletion = false }
     WorkspaceArchivalUseCase.unarchive(ws, in: library)
-    goToWorkspace(ws)
+    goToWorkspace(ws, opensNewPage: false)
   }
 
   public func deleteWorkspace(_ ws: Workspace, undoable: Bool = true, userInitiated: Bool = true) {
@@ -2220,7 +2235,7 @@ public final class BrowserActions {
       self.library.insertLinkRules(rules)
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
       if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
-      self.goToWorkspace(ws)
+      self.goToWorkspace(ws, opensNewPage: false)
     }, cleanup: nil)
     if userInitiated {
       fx.present(toast: .init(title: "Workspace deleted", subtitle: ws.titleWithIcon(), icon: "trash.fill", sentiment: .negative, showsUndo: true))

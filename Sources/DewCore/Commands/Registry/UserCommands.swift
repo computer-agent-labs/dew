@@ -83,11 +83,11 @@ public enum UserCommands {
           guard let found = workspaceID(workspace, in: context) else { return noWorkspace(workspace, context) }
           target = found
         }
-        if let target, target != context.currentWorkspaceID { context.goToWorkspace(target) }
+        if let target, target != context.currentWorkspaceID { context.goToWorkspace(target, opensNewPage: false) }
         context.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: true, workspaceID: target))
       case .workspace(let name):
         guard let target = workspaceID(name, in: context) else { return noWorkspace(name, context) }
-        context.goToWorkspace(target)
+        context.goToWorkspace(target, opensNewPage: false)
       case .run(let id):
         // Checked again here: only what `runnable` lists, whatever the recipe says.
         guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { continue }

@@ -398,11 +398,11 @@ extension Commands {
 
       CommandDefinition(.previousWorkspace, fixedRow: {
         CommandRow(title: "Go up a workspace", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
-      }) { inv in inv.context.goToPreviousWorkspace() },
+      }) { inv in inv.context.goToPreviousWorkspace(opensNewPage: !inv.isAutomated) },
 
       CommandDefinition(.nextWorkspace, fixedRow: {
         CommandRow(title: "Go down a workspace", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
-      }) { inv in inv.context.goToNextWorkspace() },
+      }) { inv in inv.context.goToNextWorkspace(opensNewPage: !inv.isAutomated) },
 
       // More windows on one session: another monitor, or side by side.
       CommandDefinition(.newWindow, global: true, fixedRow: {

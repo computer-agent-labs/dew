@@ -175,10 +175,13 @@ public protocol CommandContext: AnyObject {
   @discardableResult func createPrivateWorkspace() -> UUID?
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute)
   func goToWorkspace(_ workspaceID: UUID)
+  func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool)
   /// Shows the folder: its workspace, the folder open, in view.
   func openFolder(_ folderID: UUID)
   func goToNextWorkspace()
+  func goToNextWorkspace(opensNewPage: Bool)
   func goToPreviousWorkspace()
+  func goToPreviousWorkspace(opensNewPage: Bool)
   func goToLastAccessedWorkspace()
   func moveWorkspaceUp(_ workspaceID: UUID)
   func moveWorkspaceDown(_ workspaceID: UUID)
@@ -322,6 +325,8 @@ public protocol CommandContext: AnyObject {
   var newPagePosition: NewPagePosition { get set }
   /// "Favorite rows" (`Preferences.favoriteRows`): how many rows of favorites a set may fill. Only Dew Agent changes it.
   var favoriteRows: Int { get set }
+  /// Settings › Pages & Links "When switching workspaces" (`WorkspaceSwitchLanding`): last visited page or new page.
+  var workspaceSwitchLanding: WorkspaceSwitchLanding { get set }
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.
@@ -523,6 +528,9 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) { goToWorkspace(workspaceID) }
+  func goToNextWorkspace(opensNewPage: Bool) { goToNextWorkspace() }
+  func goToPreviousWorkspace(opensNewPage: Bool) { goToPreviousWorkspace() }
   func toggleTabInSideView(_ tabID: UUID) { toggleTabInSideView(tabID, stackUndo: false) }
   /// One step for them all: the first that moves starts it.
   func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {

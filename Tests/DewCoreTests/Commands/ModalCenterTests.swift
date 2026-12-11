@@ -197,6 +197,25 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertEqual(env.modals.modalID, shown, "pressed again: the same search, with what's typed in it")
   }
 
+  /// With "When switching workspaces" set to New page, workspace-switching commands buffer type-ahead for the bar,
+  /// except for the current workspace or Agents hub.
+  func testOpensCommandBarFollowsWorkspaceSwitchLanding() {
+    let second = WorkspaceSummary(title: "Work")
+    let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, isSpecial: true, isAgents: true)
+    context.workspaces = [context.workspaces[0], second, agents]
+    context.currentWorkspaceID = context.workspaces[0].id
+    XCTAssertFalse(env.opensCommandBar(.nextWorkspace))
+    XCTAssertFalse(env.opensCommandBar(.previousWorkspace))
+    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(1)))
+
+    context.workspaceSwitchLanding = .newPage
+    XCTAssertTrue(env.opensCommandBar(.nextWorkspace))
+    XCTAssertTrue(env.opensCommandBar(.previousWorkspace))
+    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(0)), "already on workspace 0")
+    XCTAssertTrue(env.opensCommandBar(.goToWorkspace(1)), "normal destination opens New Page search")
+    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(2)), "Agents hub does not open a New Page")
+  }
+
   /// Q and ⌃Q (and Quick's tile, which runs the same command): Quick's New Page with its own search, as ⌘T's New Page
   /// has, never the floating bar over it; in Classic too. Esc gives the New Page up and goes back where Q was pressed.
   func testQShowsTheNewPagesOwnSearchNotABarOverIt() {

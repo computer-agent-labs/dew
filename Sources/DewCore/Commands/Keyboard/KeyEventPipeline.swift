@@ -306,18 +306,30 @@ public final class KeyEventPipeline {
 
     // 9a'. The New Page's own field is its page's (the page is the search): a ⌘ key it doesn't type, move, delete or
     // pick with runs Dew's shortcut there, as a key a page's field passes on (⌘T, ⇧⌘T, ⌘L, ⌘W, ⌘1), on that page and its
-    // pane (the Side Page's ⌘W closes the Side New Page, never main's page); the Edit menu's keys stay the field's. A
-    // floating bar's field keeps them all.
-    if case .textField(true, _) = snapshot.responder, flags.contains(.command),
-       case .lazySearch(let request)? = env.modals.modal, env.isEmbeddedNewPageSearch(env.modals.modal),
-       !Self.fieldEditingKeyCodes.union(Self.fieldPickingKeyCodes).contains(event.keyCode) {
+    // pane (the Side Page's ⌘W closes the Side New Page, never main's page); the Edit menu's keys stay the field's.
+    // When empty and workspace-switch New Page is on, ⌘↑/⌘↓ and Classic's ⌃1…⌃9 also switch workspaces so keyboard
+    // switching keeps working when each workspace lands on a New Page. A floating bar's field keeps them all.
+    if case .textField(true, let isEmpty) = snapshot.responder,
+       flags.contains(.command) || (isEmpty && flags.contains(.control)
+         && env.context.workspaceSwitchLanding == .newPage && env.context.currentWorkspace?.isQuick != true),
+       case .lazySearch(let request)? = env.modals.modal, env.isEmbeddedNewPageSearch(env.modals.modal) {
       let pane: FocusArea = request.modifiers?.contains(.side) == true ? .secondary : .primary
       let typing = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(pane), editableFocused: true)
       if let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) {
-        if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(match.id)) {
-          env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat, inPane: pane)
+        let isControlWorkspaceJump = !flags.contains(.command)
+          && (0..<9).contains { match.id == .goToWorkspace($0) }
+        if flags.contains(.command) || isControlWorkspaceJump {
+          let blocked = Self.fieldEditingKeyCodes.union(Self.fieldPickingKeyCodes).contains(event.keyCode)
+          let workspaceStep = isEmpty && env.context.workspaceSwitchLanding == .newPage
+            && env.context.currentWorkspace?.isQuick != true
+            && (match.id == .nextWorkspace || match.id == .previousWorkspace)
+          if !blocked || workspaceStep {
+            if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(match.id)) {
+              env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat, inPane: pane)
+            }
+            return consumed(event)
+          }
         }
-        return consumed(event)
       }
     }
 

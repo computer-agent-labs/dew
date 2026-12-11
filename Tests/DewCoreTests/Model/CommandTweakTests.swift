@@ -92,6 +92,7 @@ final class CommandTweakTests: XCTestCase {
 
     env.run(id)
     XCTAssertEqual(context.currentWorkspaceID, work.id, "went to Work by name")
+    XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, false, "command tweak does not open a New Page on switch")
     XCTAssertTrue(context.log.contains("createTab(https://mail.example,side:false,last:true)"))
     XCTAssertTrue(context.log.contains("createTab(https://calendar.example,side:true,last:true)"))
     XCTAssertEqual(env.lastExecutedCommandID, .focusMode, "its run step ran Dew's command")

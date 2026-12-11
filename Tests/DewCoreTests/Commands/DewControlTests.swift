@@ -302,6 +302,21 @@ final class DewControlTests: XCTestCase {
     XCTAssertThrowsError(try DewSettings.set("new-page-position", to: "bottom", env: env))
   }
 
+  /// "When switching workspaces" takes last-visited or new-page, defaults to last-visited, syncs, and formats nicely.
+  func testWorkspaceSwitchLandingSettingChoicesAndSync() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(DewSettings.setting("workspace-switch-landing")?.kind, .choice(["last-visited", "new-page"]))
+    XCTAssertEqual(DewSettings.setting("workspace-switch-landing")?.get(env), "last-visited")
+    XCTAssertEqual(try DewSettings.set("workspace-switch-landing", to: "new-page", env: env), "new-page")
+    XCTAssertEqual(context.workspaceSwitchLanding, .newPage)
+    XCTAssertEqual(try DewSettings.set("workspace-switch-landing", to: "LAST-VISITED", env: env), "last-visited")
+    XCTAssertEqual(context.workspaceSwitchLanding, .lastVisited)
+    XCTAssertThrowsError(try DewSettings.set("workspace-switch-landing", to: "home", env: env))
+    XCTAssertTrue(DewSettings.syncs("workspace-switch-landing"))
+    XCTAssertEqual(HelpSettingChange.word("new-page", key: "workspace-switch-landing"), "New page")
+    XCTAssertEqual(HelpSettingChange.word("last-visited", key: "workspace-switch-landing"), "Last visited page")
+  }
+
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")

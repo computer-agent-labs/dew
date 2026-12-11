@@ -186,6 +186,13 @@ public enum DewSettings {
                  try refuseInIncognito("new-page-position", env)
                  env.context.newPagePosition = NewPagePosition(rawValue: value) ?? .top
                }),
+    DewSetting("workspace-switch-landing", section: "Pages & Links", title: "When switching workspaces",
+               kind: .choice(WorkspaceSwitchLanding.allCases.map(\.rawValue)),
+               keywords: "workspace switch swipe change landing new page tab last visited",
+               get: { $0.context.workspaceSwitchLanding.rawValue },
+               set: { env, value in
+                 env.context.workspaceSwitchLanding = WorkspaceSwitchLanding(rawValue: value) ?? .lastVisited
+               }),
     .bool("fit-wide-pages", section: "Pages & Links", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
           keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("auto-picture-in-picture", section: "Pages & Links", title: "Automatic Picture in Picture", .automaticPictureInPicture,
@@ -615,7 +622,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = [
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
@@ -717,7 +724,7 @@ public enum DewSettings {
   public static func syncs(_ key: String) -> Bool {
     // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
     if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position",
-        "favorite-rows"].contains(key) { return true }
+        "workspace-switch-landing", "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }

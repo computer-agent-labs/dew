@@ -2104,6 +2104,56 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): ⌘L")
       XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘L: the New Page's field is its address field")
       XCTAssertEqual(model.fieldFocusRequests, 1, "\(mode): its text selected")
+      // ⌘↓ / ⌘↑ (and Classic's ⌃1…⌃9) switch workspaces from an empty New Page field only when workspace-switch New Page is on.
+      let stepMods: NSEvent.ModifierFlags = mode == .modern ? .command : [.command, .control]
+      let emptyFieldForStep = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow, stepMods), snapshot: emptyFieldForStep), .passThrough,
+                     "\(mode): default Last visited keeps arrow with the field")
+      XCTAssertFalse(context.log.contains("goToNextWorkspace"), "\(mode)")
+      if mode == .classic {
+        XCTAssertEqual(press("2", .control, emptyFieldForStep).down, .passThrough,
+                       "\(mode): default Last visited keeps ⌃2 with the field")
+      }
+      context.workspaceSwitchLanding = .newPage
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow, stepMods), snapshot: emptyFieldForStep), .consume,
+                     "\(mode): next workspace from empty New Page field")
+      XCTAssertTrue(context.log.contains("goToNextWorkspace"), "\(mode)")
+      XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, true, "\(mode): user shortcut opens New Page")
+      if mode == .classic {
+        let beforeWorkspace = context.currentWorkspaceID
+        context.clearLog()
+        XCTAssertEqual(press("2", .control, emptyFieldForStep).down, .consume,
+                       "\(mode): ⌃2 switches workspaces from empty New Page field")
+        XCTAssertEqual(env.lastExecutedCommandID, .goToWorkspace(1), "\(mode)")
+        XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, true, "\(mode)")
+        context.currentWorkspaceID = beforeWorkspace
+        context.clearLog()
+        XCTAssertEqual(press("2", .control, field).down, .passThrough,
+                       "\(mode): ⌃2 stays with field when text is typed")
+      }
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow, stepMods), snapshot: field), .passThrough,
+                     "\(mode): arrow stays with field when text is typed")
+      XCTAssertFalse(context.log.contains("goToNextWorkspace"), "\(mode)")
+      // Automation (`dew run`, AppleScript) passes `source: .agent` and opts out of landing on a New Page.
+      env.run(.nextWorkspace, source: .agent)
+      XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, false, "\(mode): automated nextWorkspace opts out")
+      env.run(.previousWorkspace, source: .agent)
+      XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, false, "\(mode): automated previousWorkspace opts out")
+      let beforeAgentJump = context.currentWorkspaceID
+      env.run(.goToWorkspace(1), source: .agent)
+      XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, false, "\(mode): automated goToWorkspace opts out")
+      context.currentWorkspaceID = beforeAgentJump
+      // Simulated shortcut input (`dew ui key cmd+2`) runs under `AgentInput.handling(byAgent: true)` and also opts out.
+      AgentInput.handling(byAgent: true) {
+        let mods: NSEvent.ModifierFlags = mode == .modern ? .command : .control
+        XCTAssertEqual(press("2", mods, emptyFieldForStep).down, .consume, "\(mode): simulated workspace jump")
+      }
+      XCTAssertEqual(context.lastWorkspaceSwitchOpensNewPage, false, "\(mode): AgentInput shortcut opts out")
+      context.currentWorkspaceID = beforeAgentJump
+      context.workspaceSwitchLanding = .lastVisited
       env.currentLazySearchModel = { nil }
       XCTAssertEqual(press("t", .command, field).down, .consume, "\(mode): ⌘T")
       XCTAssertNil(env.modals.modal, "\(mode): empty, the New Page given up for the page before it")

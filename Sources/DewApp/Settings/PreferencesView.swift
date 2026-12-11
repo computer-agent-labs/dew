@@ -1378,9 +1378,11 @@ enum GeneralPreferences {
                                    customIsLive: true)]
       // Fitting a page to its pane (it was in Websites; Keep pinned pages on top sits under Classic sidebar in Advanced).
       let positions = NewPagePosition.allCases
+      let switchLandings = WorkspaceSwitchLanding.allCases
       let classic = ctx.boolPreference(.classicSidebar)
       // Read here so a change made elsewhere (`dew settings`, Dew Agent's card, sync) updates the row.
       _ = ctx.newPagePosition
+      _ = ctx.workspaceSwitchLanding
       let pages = [
         Settings.Row(title: "Open new pages at",
                      subtitle: classic ? "Classic sidebar always opens new pages at the bottom." : SettingsSearch.newPagePositionLine,
@@ -1388,6 +1390,11 @@ enum GeneralPreferences {
                                       selected: { positions.firstIndex(of: ctx.newPagePosition) ?? 0 },
                                       pick: { ctx.newPagePosition = positions[$0] }),
                      unavailable: classic),
+        Settings.Row(title: "When switching workspaces",
+                     subtitle: SettingsSearch.workspaceSwitchLandingLine,
+                     control: .picker(id: "When switching workspaces", titles: switchLandings.map(\.title),
+                                      selected: { switchLandings.firstIndex(of: ctx.workspaceSwitchLanding) ?? 0 },
+                                      pick: { ctx.workspaceSwitchLanding = switchLandings[$0] })),
         Settings.Row(title: "Fit pages that are slightly too wide",
                          control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
                                           get: { ctx.boolPreference(.automaticPageWidthFit) },

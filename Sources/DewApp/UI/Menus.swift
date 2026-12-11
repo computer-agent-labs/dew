@@ -314,7 +314,7 @@ enum TabRowMenu {
       if tab.isPrivatePage || app.library.agentThreadSourceIsPrivate(tab) {
         let ws = app.actions.createPrivateWorkspace(goTo: false)
         for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
-        app.actions.goToWorkspace(ws)
+        app.actions.goToWorkspace(ws, opensNewPage: false)
       } else {
         app.actions.createWorkspace(movingIn: roots)
       }
@@ -384,10 +384,10 @@ enum WorkspaceMenu {
       ]
     }
     var items: [DewMenuItem] = [
-      .button("Settings for \(workspace.titleWithIcon())") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
+      .button("Settings for \(workspace.titleWithIcon())") { app.actions.goToWorkspace(workspace, opensNewPage: false); workspace.liveState.editingAttribute = .settings },
       .divider,
-      .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
-      .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
+      .button("Rename") { app.actions.goToWorkspace(workspace, opensNewPage: false); workspace.liveState.editingAttribute = .title },
+      .button("Change Icon") { app.actions.goToWorkspace(workspace, opensNewPage: false); workspace.liveState.editingAttribute = .icon },
       .divider,
       // Something Clean up would close: not a pinned or Pinned-section page, nor an open one (`PinnedSection.closedByClear`).
       .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },

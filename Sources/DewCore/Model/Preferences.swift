@@ -93,6 +93,15 @@ public final class Preferences {
   /// Whether "Favorite rows" was ever set in this data (by Dew Agent, or by sync); never set, it reads the default
   /// (`LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept`).
   public var favoriteRowsIsSet: Bool { defaults.object(forKey: Keys.favoriteRows) != nil }
+  /// Settings › Pages & Links › "When switching workspaces" (`WorkspaceSwitchLanding`; default `.lastVisited`): whether
+  /// switching to another workspace lands on its last visited page or opens a fresh New Page ready to search (Esc stays
+  /// in that workspace and returns to the last visited page). Synced across Macs.
+  public var workspaceSwitchLanding: WorkspaceSwitchLanding {
+    didSet { defaults.set(workspaceSwitchLanding.rawValue, forKey: Keys.workspaceSwitchLanding) }
+  }
+  /// Whether "When switching workspaces" was ever set in this data (by the person, or by sync); never set, it reads
+  /// `.lastVisited` (`LiveSyncRecords.takeWorkspaceSwitchLandingAnOlderBuildKept`).
+  public var workspaceSwitchLandingIsSet: Bool { defaults.object(forKey: Keys.workspaceSwitchLanding) != nil }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -432,6 +441,8 @@ public final class Preferences {
     rememberSidePagePerWorkspace = defaults.object(forKey: Keys.rememberSidePagePerWorkspace) as? Bool ?? true
     newPagePosition = defaults.string(forKey: Keys.newPagePosition).flatMap(NewPagePosition.init(rawValue:)) ?? .top
     favoriteRows = (defaults.object(forKey: Keys.favoriteRows) as? Int).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
+    workspaceSwitchLanding = defaults.string(forKey: Keys.workspaceSwitchLanding)
+      .flatMap(WorkspaceSwitchLanding.init(rawValue:)) ?? .lastVisited
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
@@ -607,6 +618,7 @@ public final class Preferences {
     public static let rememberSidePagePerWorkspace = "rememberSidePagePerWorkspace"
     public static let newPagePosition = "newPagePosition"
     public static let favoriteRows = "favoriteRows"
+    public static let workspaceSwitchLanding = "workspaceSwitchLanding"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"

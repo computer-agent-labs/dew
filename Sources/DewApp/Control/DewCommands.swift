@@ -1120,7 +1120,7 @@ extension DewCommands {
           throw Failure("\(Workspace.quickTitle) isn't private: use --private alone for a private workspace", code: 2)
         }
         let quick = app.actions.ensureQuick()
-        if !args.has("background") { app.goToWorkspace(quick.id) }
+        if !args.has("background") { app.goToWorkspace(quick.id, opensNewPage: false) }
         return Output("pages without a home go in \(Workspace.quickTitle) (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
       }
       let title = rest.joined(separator: " ")
@@ -1132,7 +1132,7 @@ extension DewCommands {
       let w = try namedWorkspace(rest, "go")
       // A hub session's Agents is its page (`dew go`), not the hub's own main page as the person left it.
       if sessionThread != nil, w.id == Workspace.agentsWorkspaceId { throw Self.sessionShowsItsPageWithGo }
-      app.goToWorkspace(w.id)
+      app.goToWorkspace(w.id, opensNewPage: false)
       return Output("now in \(w.title)", data: ["id": w.id.uuidString])
     case "rename":
       guard rest.count >= 2 else { throw Failure("usage: dew workspaces rename <ws> <title>", code: 2) }
@@ -1155,10 +1155,10 @@ extension DewCommands {
       app.deleteWorkspace(w.id, undoable: true)
       return Output("deleted \(w.title) (dew run undoLastAction brings it back)", data: ["id": w.id.uuidString])
     case "next":
-      app.goToNextWorkspace()
+      app.actions.goToNextWorkspace(opensNewPage: false)
       return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
     case "previous", "prev":
-      app.goToPreviousWorkspace()
+      app.actions.goToPreviousWorkspace(opensNewPage: false)
       return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
     default:
       throw Failure("no workspaces command \"\(verb)\"", code: 2)

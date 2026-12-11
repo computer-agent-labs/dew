@@ -163,6 +163,8 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       return NewPagePosition(rawValue: value)?.title ?? word(value)
     case "favorite-rows":
       return Int(value).flatMap(BrowserLibrary.favoriteRows(_:)).map { "\($0) rows (\($0 * BrowserLibrary.favoritesPerRow) favorites)" } ?? word(value)
+    case "workspace-switch-landing":
+      return WorkspaceSwitchLanding(rawValue: value)?.title ?? word(value)
     case "theme":
       return ColorSchemeSetting(rawValue: value)?.title ?? word(value)
     case "search-engine":

@@ -51,6 +51,7 @@ public enum LazySearchSettings {
     "app-icon": "dock icon logo",
     "hardware-video-on-youtube": "hardware video youtube",
     "new-page-position": "new page tab open position top bottom list sidebar",
+    "workspace-switch-landing": "workspace switch swipe change landing new page tab last visited",
     "auto-picture-in-picture": "automatic picture in picture pip float video",
     "remember-side-page-per-workspace": "remember side page split screen workspace switch collapse close hide reopen",
     "auto-collapse-ask-dew": "auto collapse ask dew agent sidebar panel close hide switch page new page workspace",

@@ -134,7 +134,7 @@ final class ScriptWorkspace: NSObject {
       if let window, !window.isClosed, window !== DewScripting.services?.windows.active {
         DewScripting.services?.windows.bringForward(window)
       }
-      DewScripting.app?.goToWorkspace(model.id)
+      DewScripting.app?.goToWorkspace(model.id, opensNewPage: false)
     }
     return nil
   }

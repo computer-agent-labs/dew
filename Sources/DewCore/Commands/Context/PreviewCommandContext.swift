@@ -57,6 +57,7 @@ public final class PreviewCommandContext: CommandContext {
   public var pageUnloadDelay: PageUnloadDelay = .standard
   public var newPagePosition: NewPagePosition = .top
   public var favoriteRows = BrowserLibrary.defaultFavoriteRows
+  public var workspaceSwitchLanding: WorkspaceSwitchLanding = .lastVisited
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
   /// Developer mode (tests turn it on).
@@ -309,7 +310,13 @@ public final class PreviewCommandContext: CommandContext {
     createWorkspace(title: "Ninja Notes", icon: "🥷", isPrivate: true, switchTo: true)
   }
   public func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) { record("startEditingWorkspace(\(attribute))") }
-  public func goToWorkspace(_ workspaceID: UUID) { currentWorkspaceID = workspaceID; record("goToWorkspace(\(workspaceID))") }
+  public var lastWorkspaceSwitchOpensNewPage: Bool?
+  public func goToWorkspace(_ workspaceID: UUID) { goToWorkspace(workspaceID, opensNewPage: true) }
+  public func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) {
+    lastWorkspaceSwitchOpensNewPage = opensNewPage
+    currentWorkspaceID = workspaceID
+    record("goToWorkspace(\(workspaceID))")
+  }
   public var folders: [FolderSummary] = []
   public func openFolder(_ folderID: UUID) { record("openFolder(\(folderID))") }
   /// Tweaks (tests): the library user commands come from.
@@ -339,8 +346,16 @@ public final class PreviewCommandContext: CommandContext {
   public func makeFavorite(_ tabID: UUID) { madeFavorites.append(tabID); record("pinAsApplet(\(tabID))") }
   public func unfavorite(_ tabID: UUID) { madeFavorites.removeAll { $0 == tabID }; record("unfavorite(\(tabID))") }
   public func goToFavorite(_ tabID: UUID) { activeFavoriteID = tabID; record("goToFavorite(\(tabID))") }
-  public func goToNextWorkspace() { record("goToNextWorkspace") }
-  public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }
+  public func goToNextWorkspace() { goToNextWorkspace(opensNewPage: true) }
+  public func goToNextWorkspace(opensNewPage: Bool) {
+    lastWorkspaceSwitchOpensNewPage = opensNewPage
+    record("goToNextWorkspace")
+  }
+  public func goToPreviousWorkspace() { goToPreviousWorkspace(opensNewPage: true) }
+  public func goToPreviousWorkspace(opensNewPage: Bool) {
+    lastWorkspaceSwitchOpensNewPage = opensNewPage
+    record("goToPreviousWorkspace")
+  }
   public func goToLastAccessedWorkspace() { record("goToLastAccessedWorkspace") }
   public func moveWorkspaceUp(_ workspaceID: UUID) { record("moveWorkspaceUp") }
   public func moveWorkspaceDown(_ workspaceID: UUID) { record("moveWorkspaceDown") }

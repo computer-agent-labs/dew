@@ -452,6 +452,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "When switching workspaces, in Settings › Pages & Links.",
+      "id" : "settings.workspace-switch-landing",
+      "name" : "When switching workspaces",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Fit pages that are slightly too wide, in Settings › Pages & Links.",
       "id" : "settings.fit-wide-pages",
       "name" : "Fit pages that are slightly too wide",

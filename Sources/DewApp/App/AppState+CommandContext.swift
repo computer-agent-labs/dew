@@ -51,7 +51,7 @@ extension AppState: CommandContext {
   func openFolder(_ folderID: UUID) {
     guard let ws = library.workspaces.first(where: { $0.folder(withID: folderID) != nil }),
           let folder = ws.folder(withID: folderID) else { return }
-    if currentWorkspace !== ws { actions.goToWorkspace(ws) }
+    if currentWorkspace !== ws { actions.goToWorkspace(ws, opensNewPage: false) }
     folder.isCollapsed = false
     refreshDisplayedTabs(immediately: true)
     DispatchQueue.main.async { [weak self] in self?.dragController.tabList?.scrollToFolder(folderID, animated: true) }
@@ -517,6 +517,9 @@ extension AppState: CommandContext {
   }
 
   func goToWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.goToWorkspace($0) } }
+  func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) {
+    library.workspace(withID: workspaceID).map { actions.goToWorkspace($0, opensNewPage: opensNewPage) }
+  }
 
   /// A workspace picked by hand (its tile in the sidebar, the bottom bar or the workspace row): Quick opens as Q does, a
   /// New Page with Lazy Search over it, as its keyboard shortcut does; any other workspace is gone to.
@@ -528,7 +531,9 @@ extension AppState: CommandContext {
     }
   }
   func goToNextWorkspace() { actions.goToNextWorkspace() }
+  func goToNextWorkspace(opensNewPage: Bool) { actions.goToNextWorkspace(opensNewPage: opensNewPage) }
   func goToPreviousWorkspace() { actions.goToPreviousWorkspace() }
+  func goToPreviousWorkspace(opensNewPage: Bool) { actions.goToPreviousWorkspace(opensNewPage: opensNewPage) }
   func goToLastAccessedWorkspace() { actions.goToLastAccessedWorkspace() }
   func moveWorkspaceUp(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.moveWorkspaceUp($0) } }
   func moveWorkspaceDown(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.moveWorkspaceDown($0) } }
@@ -896,6 +901,11 @@ extension AppState: CommandContext {
   var favoriteRows: Int {
     get { preferences.favoriteRows }
     set { preferences.favoriteRows = newValue }
+  }
+
+  var workspaceSwitchLanding: WorkspaceSwitchLanding {
+    get { preferences.workspaceSwitchLanding }
+    set { preferences.workspaceSwitchLanding = newValue }
   }
 
   @discardableResult

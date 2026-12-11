@@ -134,6 +134,7 @@ extension UIAnchors {
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "new-page-position": SettingPlace("Open new pages at", .pagesAndLinks),
+    "workspace-switch-landing": SettingPlace("When switching workspaces", .pagesAndLinks),
     "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
     "auto-picture-in-picture": SettingPlace("Automatic Picture in Picture", .pagesAndLinks),
     "remember-side-page-per-workspace": SettingPlace("Remember Side Page per workspace", .pagesAndLinks),

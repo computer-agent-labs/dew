@@ -68,6 +68,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.rememberSidePagePerWorkspace, "Remember Side Page per workspace: on")
     XCTAssertEqual(prefs.newPagePosition, .top, "Open new pages at: Top by default")
     XCTAssertEqual(prefs.favoriteRows, 2, "Favorite rows: two by default, six favorites")
+    XCTAssertEqual(prefs.workspaceSwitchLanding, .lastVisited, "When switching workspaces: Last visited page by default")
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
@@ -384,11 +385,13 @@ final class PreferencesParityTests: XCTestCase {
     prefs.textSize = .larger
     prefs.newPagePosition = .bottom
     prefs.favoriteRows = 4
+    prefs.workspaceSwitchLanding = .newPage
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarSpacing), "spacious")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.newPagePosition), "bottom")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.workspaceSwitchLanding), "new-page")
     let reloaded = Preferences(defaults: defaults)
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
@@ -397,6 +400,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(reloaded.textSize, .larger)
     XCTAssertEqual(reloaded.newPagePosition, .bottom)
     XCTAssertEqual(reloaded.favoriteRows, 4)
+    XCTAssertEqual(reloaded.workspaceSwitchLanding, .newPage)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {
