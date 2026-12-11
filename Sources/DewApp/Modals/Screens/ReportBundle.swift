@@ -4,7 +4,7 @@ import Observation
 
 /// What a problem report can carry from the Mac besides Dew's crash report, gathered when the sheet opens: each part is
 /// a row with its own tick, and what's ticked is sent, redacted as the person sees it. Defaults: health, recent
-/// problems, Dew's settings and the log on; crash dumps and macOS's reports off. Every send asks again. The freeze recorder's counts
+/// problems, Dew's settings and the log on; crash dumps, macOS's reports and the page's errors off. Every send asks again. The freeze recorder's counts
 /// and the last day's main-thread freezes (freezes.txt) go with Dew's health (in every problem report).
 @Observable @MainActor
 final class ReportBundle {
@@ -35,6 +35,8 @@ final class ReportBundle {
   private(set) var freezesFile: DewReportAttachment?
   /// Dew's settings (`ReportSettings`), read when the sheet opens.
   private(set) var settingsFile: DewReportAttachment?
+  /// The page in front's errors (`ReportPageErrorsReading`), read when the sheet opens; nil with none to offer.
+  var pageErrors: ReportPageErrorsReading.Found?
   var logFile: DewReportAttachment? { logReading.file }
   private(set) var payloadFiles: [DewReportAttachment] = []
   /// Dew's crash report as a file, built once when the sheet finds it (`setCrash`).
@@ -54,6 +56,8 @@ final class ReportBundle {
   var includeDumps = false
   var includePayloads = false
   var includeSlow = true
+  /// Unticked on every sheet, never remembered: the person opts in each time.
+  var includePageErrors = false
 
   var problems: [String] { FlightJournal.problems(in: events) }
   var dumpBytes: Int { dumps.reduce(0) { $0 + $1.bytes } }
@@ -145,6 +149,7 @@ final class ReportBundle {
     if includeSettings, let settingsFile { out.append(settingsFile) }
     if includeProblems, let journalFile { out.append(journalFile) }
     if includeLog, let logFile { out.append(logFile) }
+    if includePageErrors, let file = pageErrors?.file { out.append(file) }
     if includeSlow { out += slow }
     if includeCrash, crash != nil, let crashFile { out.append(crashFile) }
     if includePayloads { out += payloadFiles }

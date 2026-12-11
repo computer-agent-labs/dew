@@ -153,6 +153,8 @@ final class ReportSheet: NSView {
       _ = self.bundle.includeDumps
       _ = self.bundle.includePayloads
       _ = self.bundle.includeSlow
+      _ = self.bundle.pageErrors
+      _ = self.bundle.includePageErrors
       _ = self.bundle.payloadFiles.count
       _ = self.bundle.crashFile
     }, changed: { [weak self] _ in self?.refresh() })
@@ -244,6 +246,9 @@ final class ReportSheet: NSView {
     let slow = request.slow
     let bundle = self.bundle
     Task { await bundle.load(source, slow: slow) }
+    // The page in front's errors: read now, offered unticked (`ReportPageErrorsReading`).
+    let app = self.app
+    Task { bundle.pageErrors = await ReportPageErrorsReading.read(app: app) }
     let path = request.crashReportPath
     let fromNote = request.fromCrashNote
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
@@ -276,7 +281,7 @@ final class ReportSheet: NSView {
   private var rowsKey: String {
     let b = bundle
     return [b.samples.count, b.events.count, b.dumps.count, b.payloads.count, b.slow.count, b.log?.utf8.count ?? -1].map(String.init).joined(separator: ",")
-      + "\(b.capturingSlow)\(b.slowFailed)\(crash?.name ?? "")\(crash?.tooLarge == true)\(b.problems.prefix(3))"
+      + "\(b.capturingSlow)\(b.slowFailed)\(crash?.name ?? "")\(crash?.tooLarge == true)\(b.problems.prefix(3))\(b.pageErrors?.count ?? -1)"
   }
   private var shownRowsKey: String?
   /// The log's row while it's read: "Reading…" after its tick only while it's ticked, set in place so the box keeps its focus.
@@ -393,6 +398,14 @@ final class ReportSheet: NSView {
     if !b.payloads.isEmpty {
       rows.append(check(\.includePayloads, "macOS's reports on Dew from the last week (\(b.payloads.count))", size: b.payloadBytes, id: "report.includePayloads"))
     }
+    if let found = b.pageErrors {
+      // Last: it comes in after the sheet opens, so nothing moves under a click. Unticked every time; Show writes
+      // exactly the file that would go.
+      let row = check(\.includePageErrors, ReportPageErrors.label(count: found.count, site: found.site), id: "report.includePageErrors")
+      row.trailing = LinkButton("Show", identifier: "report.showPageErrors") { Self.show(found.file) }
+      rows.append(row)
+      rows.append(Caption("What the page's own code reported, to tell a Dew bug from a site's. Emails, numbers and tokens are taken out."))
+    }
     return rows
   }
 
@@ -479,6 +492,16 @@ final class ReportSheet: NSView {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let file = folder.appendingPathComponent(crash.name)
     guard (try? crash.redacted.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+    CrashNoteFinder.show(file, true)
+  }
+
+  /// One file as it would be sent, selected in Finder.
+  static func show(_ attachment: DewReportAttachment) {
+    let folder = previewFolder
+    try? FileManager.default.removeItem(at: folder)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent(attachment.name)
+    guard let text = attachment.text, (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
     CrashNoteFinder.show(file, true)
   }
 

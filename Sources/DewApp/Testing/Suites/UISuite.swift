@@ -2186,6 +2186,8 @@ final class UISuites: E2ESuiteProvider {
       addCrashNoteTests(s)
       // MARK: Help's reports: the send sheet, Your reports, the crash note's Report it (UIReportsTests.swift)
       addReportsTests(s)
+      // MARK: The page in front's errors on the send sheet (UIReportPageErrorsTests.swift)
+      addReportPageErrorsTests(s)
 
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
