@@ -248,8 +248,9 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "settings-search/4-jump-tidy-row")
 
-      // Folders are behind Use your files' Manage: "folders" finds that switch's row.
-      try await search("folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
+      // Folders are behind Use your files' Manage: "ai folders" finds that switch's row. Results go by tab, and
+      // Appearance's Sidebar spacing line names folders too, so "folders" alone holds that row first.
+      try await search("ai folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
       try await expectMarked("preferences.find.ai-\(AIFeature.files.rawValue)", "Use your files' row")
       ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row's Manage opens it")
       await ctx.sleep(0.4)
@@ -263,7 +264,7 @@ extension UISuites {
       // Ask Dew off hides the switches nested under it: the jump lands on Ask Dew's.
       ai.set(.chat, on: false)
       ctx.onCleanup { ai.set(.chat, on: true) }
-      try await search("folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
+      try await search("ai folders", for: "preferences.find.ai-\(AIFeature.files.rawValue)")
       try await expectMarked("settings.\(AIFeature.chat.settingKey)", "Ask Dew's switch")
     }
   }
