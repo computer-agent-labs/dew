@@ -96,6 +96,9 @@ extension UISuites {
       let tab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == url }, "the link's page")
       let id = tab.id.uuidString
       ctx.onCleanup { if ctx.tab(d, id) != nil { app.actions.removeTab(tab, canUndo: false) } }
+      // "Open in" moves the page with an Undo step ("Page moved"); the cleanup marks the page done with none, so a later
+      // test's ⌘Z would put the done page back in the list. Its steps go with it.
+      ctx.onCleanup { app.undoStack.removeAll { _ in true } }
       weak let mini = d.e2eMiniWindow(tabID: id)
       let number = mini?.windowNumber ?? 0
       try ctx.unwrap(mini, "mini-window").makeKeyAndOrderFront(nil)

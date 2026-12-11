@@ -139,6 +139,9 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       ctx.onCleanup { env.modals.dismiss() }
+      // ⌘Z in the field with nothing of its own to undo goes on to Dew's last step: with earlier tests' steps on the app's
+      // stack it would undo one of theirs (a page moved, then marked done, back in the list).
+      app.undoStack.removeAll { _ in true }
       try await ctx.env.ensureForeground(w)
       env.modals.present(.accountPreferences(nil))
       try await ctx.waitUntil("Settings with its search field", timeout: 4) { E2EViewFrames.frame("preferences.search", in: w) != nil }
