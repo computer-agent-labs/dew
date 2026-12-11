@@ -4,8 +4,9 @@ import DewCore
 /// The drawer (Drawer): the open folder's pages, or a page and its subpages, as the sidebar lists them
 /// (its rows, icons and indents, a divider's heading before its pages, a page's caret folding its subpages in place, in
 /// its favicon's place while its row is hovered as the column's, the rows' own menus), in a panel hanging from its pill over the page: the floating panel's look and shadow (design rule G9), r14, 300
-/// wide, growing to 60 % of the window before it scrolls. It stays open across clicks; Esc, its pill again or another
-/// folder's close it. Rows drag in and out with the sidebar's dashed slot (`StripDrag`), a divider by its heading
+/// wide, growing to 60 % of the window before it scrolls. It stays open as pages are picked in it; a click outside it
+/// (2026-12-12), Esc, its pill again or another folder's close it; its ✓, carets, menus and drags don't.
+/// Rows drag in and out with the sidebar's dashed slot (`StripDrag`), a divider by its heading
 /// with its pages; a folder without pages shows "Drop pages here" while something is dragged. The strip lays it under
 /// its pill as the row scrolls, reorders or resizes (`SidebarStrip.placeDrawer`). Its frame has 16 pt of room round
 /// the panel for its shadow.
@@ -663,7 +664,7 @@ final class StripDrawer: NSView {
 /// the pair. Hovered, the column row's ✓ at its end (Mark as done, `StripRowDone`; a pair's on the half under the
 /// pointer), its hover striking the title through and its subpages' with it; a pinned page's stands just before its
 /// pin, which keeps its place at the row's end, as the column's (`PageRowLayout.items(pinned:)`). A click goes to the
-/// page (the drawer stays); right-click, its row's menu.
+/// page (the drawer stays, so several can be opened from it); right-click, its row's menu.
 @MainActor
 final class StripDrawerRow: NSView, NSTextFieldDelegate {
   private let app: AppState

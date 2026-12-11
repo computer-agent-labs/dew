@@ -7,7 +7,7 @@ import DewCore
 /// The strip at the top's folders and drag (docs/sidebar-placement.md): a dragged pill shows the sidebar's dashed slot
 /// where it lands and lands there; over a folder's middle it goes in, held there the folder's drawer opens; held over a
 /// page's middle the two make a folder (main's rule since 1 Dec: pairing is the page's "Attach to"). The drawer stays open
-/// across clicks. Its menus are the sidebar's own, and revealed
+/// as pages are picked in it; a click outside it closes it. Its menus are the sidebar's own, and revealed
 /// from the top edge it looks as it does docked.
 extension UISuites {
   func addTopStripFolderTests(_ s: E2ESuite) {
@@ -209,7 +209,99 @@ extension UISuites {
       }
     }
 
-    s.test("sidebar at the top, drag: the slot shows where a pill lands, a folder's middle takes it in and opens its drawer, a hold over a page makes a folder of the two, the drawer stays open across clicks",
+    // A page picked in a folder's drawer opens and the drawer stays, so several can be opened from it; a click outside it
+    // (the page, another page's pill, the strip's empty span) closes it; a pill dragged into the open drawer's folder keeps
+    // it open (2026-12-12).
+    for placement in [SidebarPlacement.top, .bottom] {
+      let edge = placement == .top ? "top" : "bottom"
+      s.test("sidebar at the top drawer closes at the \(edge): a page picked in a folder's drawer opens and keeps it open; a click on the page, another pill or the strip's empty span closes it; a pill dragged into its folder keeps it open",
+             timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+        let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", [])], folder: ["c", "d"])
+        let (app, w, workspace, folder) = (t.app, t.w, t.workspace, t.folder)
+        let (a, b, c, d) = (try t.page("a"), try t.page("b"), try t.page("c"), try t.page("d"))
+        @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
+        @MainActor func drawer() -> NSRect? { E2EViewFrames.frame("strip.drawer", in: w) }
+        @MainActor func closed() -> Bool { app.sidebar.stripDropDown == nil && drawer() == nil }
+        @MainActor func isOpen() -> Bool { app.sidebar.stripDropDown == folder.id && drawer() != nil }
+        @MainActor func open() async throws {
+          app.sidebar.stripDropDown = folder.id
+          try await ctx.waitUntil("the folder's drawer with c and d in it", timeout: 3) {
+            guard let box = drawer(), let c = pill(c.id), let d = pill(d.id) else { return false }
+            return box.contains(NSPoint(x: c.midX, y: c.midY)) && box.contains(NSPoint(x: d.midX, y: d.midY))
+          }
+          await ctx.sleep(0.3)
+        }
+        app.sidebarPlacement = placement
+        try await ctx.waitUntil("the strip is docked at the \(edge)", timeout: 3) {
+          guard let f = E2EViewFrames.frame("sidebar", in: w) else { return false }
+          return abs(f.height - ShellGeometry.stripHeight) < 1 && (placement == .top ? f.maxY > w.frame.height / 2 : f.minY < w.frame.height / 2)
+        }
+        await ctx.sleep(0.6)
+
+        // 1. c picked in the drawer, then d: each shows, and the drawer stays open.
+        try await open()
+        let cRow = try ctx.unwrap(pill(c.id), "c's row in the drawer")
+        await E2EInput.click(at: NSPoint(x: cRow.midX, y: cRow.midY), in: w)
+        try await ctx.waitUntil("c is shown", timeout: 5) { workspace.primaryTab === c }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "after-pick-\(edge)")
+        ctx.expect(isOpen(), "the drawer stays open after a page picked in it")
+        let dRow = try ctx.unwrap(pill(d.id), "d's row in the drawer")
+        await E2EInput.click(at: NSPoint(x: dRow.midX, y: dRow.midY), in: w)
+        try await ctx.waitUntil("d is shown", timeout: 5) { workspace.primaryTab === d }
+        await ctx.sleep(0.4)
+        ctx.expect(isOpen(), "and after another: several pages open from it in a row")
+
+        // 2. A click on the page, away from the drawer: it closes, and the page shown stays d.
+        let onPage = NSPoint(x: w.frame.width - 60, y: w.frame.height / 2)
+        ctx.expect(!(drawer()?.contains(onPage) ?? true), "the click's point is off the drawer")
+        await E2EInput.click(at: onPage, in: w)
+        try await ctx.waitUntil("a click on the page closes it", timeout: 3) { closed() }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "after-outside-click-\(edge)")
+        ctx.expect(workspace.primaryTab === d, "the page shown is still d")
+
+        // 3. A click on another page's pill: that page shows, and the drawer closes.
+        try await open()
+        let aPill = try ctx.unwrap(pill(a.id), "a's pill")
+        await E2EInput.click(at: NSPoint(x: aPill.midX, y: aPill.midY), in: w)
+        try await ctx.waitUntil("a is shown", timeout: 5) { workspace.primaryTab === a }
+        try await ctx.waitUntil("a click on another pill closes it", timeout: 3) { closed() }
+
+        // 4. A click on the strip's empty span (its window-drag surface, which moves the window in the window server's
+        // own loop, so its release never comes back): the drawer closes, and the window stays where it was.
+        try await open()
+        let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame")
+        let strip = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the strip")
+        let box = drawer() ?? .zero
+        let spots = stride(from: strip.minX + 8, to: strip.maxX - 8, by: 4).flatMap { x in
+          [strip.midY, strip.maxY - 3, strip.minY + 3].map { NSPoint(x: x, y: $0) }
+        }
+        let empty = try ctx.unwrap(spots.first { !box.contains($0) && frameView.hitTest($0) is TopBarChromeNSView },
+                                   "an empty stretch of the strip")
+        let home = w.frame
+        await E2EInput.click(at: empty, in: w)
+        try await ctx.waitUntil("a click on the strip's empty span closes it", timeout: 3) { closed() }
+        ctx.expect(w.frame == home, "the click moved nothing", "\(home) → \(w.frame)")
+
+        // 5. b's pill carried onto the open drawer's folder: b goes in, and the drawer stays open (the press lifted it).
+        try await open()
+        let bPill = try ctx.unwrap(pill(b.id), "b's pill")
+        let carry = await E2EDragGesture.begin(at: NSPoint(x: bPill.minX + 20, y: bPill.midY), in: w)
+        await carry.move(to: NSPoint(x: bPill.minX + 34, y: bPill.midY), duration: 0.1)
+        try await ctx.waitUntil("b is lifted", timeout: 3) { E2EViewFrames.frame("strip.dropSlot", in: w) != nil }
+        let fNow = try ctx.unwrap(pill(folder.id), "the folder's pill")
+        await carry.move(to: NSPoint(x: fNow.midX, y: fNow.midY), duration: 0.3)
+        try await ctx.waitUntil("the folder takes it", timeout: 3) { StripPillDragProbe.target.hasPrefix("folder") }
+        await carry.release()
+        try await ctx.waitUntil("b is in the folder", timeout: 3) { FolderLayout.folder(of: b) === folder }
+        await ctx.sleep(0.4)
+        ctx.expect(isOpen(), "the drawer is still open after the drag into its folder")
+        ctx.capture(w, "after-drag-in-\(edge)")
+      }
+    }
+
+    s.test("sidebar at the top, drag: the slot shows where a pill lands, a folder's middle takes it in and opens its drawer, a hold over a page makes a folder of the two, a click outside the drawer closes it",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", [])], folder: ["c"])
       let (app, w, workspace, folder) = (t.app, t.w, t.workspace, t.folder)
@@ -282,8 +374,8 @@ extension UISuites {
       await ctx.sleep(0.2)
       ctx.expectEqual(StripFeedbackProbe.landings.count, landingsBefore, "no landing into the icon with the folder's drawer open")
 
-      // 3. The drawer hangs from its pill over the page (the strip keeps its height) and stays open across clicks: on its
-      // rows, on the strip's pills. Esc closes it, as its ✕ does.
+      // 3. The drawer hangs from its pill over the page (the strip keeps its height). A page picked in it opens and the
+      // drawer stays; a click on another pill, outside it, closes it (2026-12-12). Esc closes it, and its pill.
       ctx.expectEqual(app.sidebar.stripDropDown, folder.id, "the folder's drawer is open")
       try await ctx.waitUntil("under its pill", timeout: 3) {
         guard let drawer = E2EViewFrames.frame("strip.drawer", in: w), let f = pill(folder.id) else { return false }
@@ -298,12 +390,21 @@ extension UISuites {
       let cPill = try ctx.unwrap(pill(c.id), "c's pill")
       await E2EInput.click(at: NSPoint(x: cPill.midX, y: cPill.midY), in: w)
       try await ctx.waitUntil("c is shown", timeout: 5) { workspace.primaryTab === c }
+      await ctx.sleep(0.4)
+      ctx.expect(app.sidebar.stripDropDown == folder.id && E2EViewFrames.frame("strip.drawer", in: w) != nil,
+                 "the drawer is still open after a page picked in it")
       let ePill = try ctx.unwrap(pill(e.id), "e's pill")
       await E2EInput.click(at: NSPoint(x: ePill.midX, y: ePill.midY), in: w)
       try await ctx.waitUntil("e is shown", timeout: 5) { workspace.primaryTab === e }
+      try await ctx.waitUntil("a click on another pill closes it", timeout: 3) {
+        app.sidebar.stripDropDown == nil && E2EViewFrames.frame("strip.drawer", in: w) == nil
+      }
+      let shut = try ctx.unwrap(pill(folder.id), "the folder's pill")
+      await E2EInput.click(at: NSPoint(x: shut.midX, y: shut.midY), in: w)
+      try await ctx.waitUntil("its pill opens it", timeout: 3) {
+        app.sidebar.stripDropDown == folder.id && E2EViewFrames.frame("strip.drawer", in: w) != nil
+      }
       await ctx.sleep(0.4)
-      ctx.expectEqual(app.sidebar.stripDropDown, folder.id, "the drawer is still open after clicks on its page and the strip's")
-      ctx.expect(E2EViewFrames.frame("strip.drawer", in: w) != nil, "and on screen")
       ctx.capture(w, "drawer-open")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes it", timeout: 3) { app.sidebar.stripDropDown == nil && E2EViewFrames.frame("strip.drawer", in: w) == nil }

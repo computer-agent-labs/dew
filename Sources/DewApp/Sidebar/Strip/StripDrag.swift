@@ -48,8 +48,9 @@ final class StripDrag {
   }
 
   /// Monotonic per-lift identity so deferred release-monitor callbacks from an earlier lost gesture never cancel or
-  /// finish a replacement lift (N10, 2026-12-07).
-  @ObservationIgnored private var liftGeneration: UInt64 = 0
+  /// finish a replacement lift (N10, 2026-12-07). A press that lifted something moved it on: a click outside the drawer
+  /// closes it only when it lifted nothing (`SidebarStrip.outsideClick`).
+  @ObservationIgnored private(set) var liftGeneration: UInt64 = 0
   @ObservationIgnored private(set) var activeLiftID: UInt64?
   @ObservationIgnored var allPagesHome: AllPagesSourceHome?
   /// Reveals (`true`) or re-fades (`false`) the carried All Pages list panel on deliberate return to `allPagesHome` (N8).
