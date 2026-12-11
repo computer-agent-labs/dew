@@ -192,6 +192,7 @@ final class StripFavoritesDrawer: NSView {
   func setShown(_ shown: Bool) {
     isHidden = !shown
     if shown, monitor == nil {
+      // Pointer action: none — closes the drawer on Esc or a click away (plumbing)
       monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
         guard let self, !self.isHidden, event.window === self.window else { return event }
         if event.type == .keyDown {
