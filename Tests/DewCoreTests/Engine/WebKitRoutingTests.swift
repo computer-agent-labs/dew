@@ -1086,29 +1086,37 @@ final class WebKitRoutingTests: XCTestCase {
       let source = page(tab)
       let port = SwitchReply<String>()
       defer { port.cancel() }
-      source.getAllCookiesReply = { try await port.wait() }
+      // The port's read and the destination's load are awaited as they happen: the port runs in tasks of its own, and
+      // how many main-queue turns they take behind the test's isn't fixed.
+      let read = needsPort ? expectation(description: "\(label): the port reads the page it leaves") : nil
+      source.getAllCookiesReply = {
+        read?.fulfill()
+        return try await port.wait()
+      }
 
       var loadedWithCookie = false
+      let loaded = expectation(description: "\(label): the destination loaded")
       runtime.onDocumentLoaded = { [webKit] id in
         guard id == tab.id else { return }
         loadedWithCookie = webKit?.cookieStores[.shared]?[netflixCookie.key]?.value == netflixCookie.value
+        loaded.fulfill()
       }
       defer { runtime.onDocumentLoaded = nil }
       runtime.switchEngine(tab, to: .webkit, url: destination)
       let next = page(tab)
-      if needsPort {
-        await drainMainQueue()
+      if let read {
+        await fulfillment(of: [read], timeout: 5)
         XCTAssertTrue(port.isWaiting, label)
         XCTAssertNil(source.view.superview, label)
         XCTAssertFalse(source.isClosed, "\(label): detached Chromium still serves DevTools")
         XCTAssertTrue(shown.view.isDescendant(of: next.view), label)
         XCTAssertTrue(next.loadedURLs.isEmpty, "\(label): load waits for cookies")
         try port.reply(.success(devToolsCookies))
-        await drainMainQueue()  // the port resumes and imports cookies
-        await drainMainQueue()  // its waiter loads the destination and releases the source
+        await fulfillment(of: [loaded], timeout: 5)  // the port imports the cookies, then its waiter loads the destination
         XCTAssertTrue(loadedWithCookie, "\(label): the destination loaded with the cookies the open source gave")
       } else {
         XCTAssertTrue(source.isClosed, "\(label): closes synchronously when no port is needed")
+        await fulfillment(of: [loaded], timeout: 5)
         await drainMainQueue()
         XCTAssertFalse(port.isWaiting, label)
       }
