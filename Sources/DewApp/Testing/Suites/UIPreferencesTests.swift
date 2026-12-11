@@ -608,8 +608,8 @@ extension UISuites {
     }
 
     // The pinned-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
-    // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Pages & Links
-    // throughout.
+    // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Advanced (the
+    // switch is in its Experimental group) throughout.
     s.test("settings: Keep locked pages on top asks over Settings; outside clicks leave the question, Esc cancels, Organize turns it on",
            requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
@@ -624,28 +624,28 @@ extension UISuites {
       }
       app.setBoolPreference(.classicSidebar, true)   // the switch shows only with Classic sidebar on
       app.setBoolPreference(.orderedPinnedTabList, false)
-      env.modals.present(.accountPreferences(.pagesAndLinks))
-      let onPagesAndLinks = { env.modals.modal == .accountPreferences(.pagesAndLinks) }
+      env.modals.present(.accountPreferences(.advanced))
+      let onAdvanced = { env.modals.modal == .accountPreferences(.advanced) }
       let asking = { E2EViewFrames.frame("modal.button.Organize my pinned pages", in: w) != nil }
 
-      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
-      try await ctx.waitUntil("the question shows over Settings", timeout: 3) { asking() && onPagesAndLinks() }
+      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "advanced", in: w)
+      try await ctx.waitUntil("the question shows over Settings", timeout: 3) { asking() && onAdvanced() }
       ctx.capture(w, "preferences-sheet-locked-pages")
       let dim = try ctx.unwrap(E2EViewFrames.frame("preferences.sheet.dim", in: w), "Settings' dim")
       await E2EInput.click(at: NSPoint(x: dim.minX + 30, y: dim.minY + 30), in: w)
       env.modals.clickOut(keyboardShortcut: false)   // the window's backdrop, outside Settings
       await ctx.sleep(0.3)
-      ctx.expect(asking() && onPagesAndLinks() && !app.boolPreference(.orderedPinnedTabList), "clicks outside leave the question up")
+      ctx.expect(asking() && onAdvanced() && !app.boolPreference(.orderedPinnedTabList), "clicks outside leave the question up")
 
       if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
-      try await ctx.waitUntil("Esc cancelled it; Settings stays", timeout: 2) { !asking() && onPagesAndLinks() }
+      try await ctx.waitUntil("Esc cancelled it; Settings stays", timeout: 2) { !asking() && onAdvanced() }
       ctx.expect(!app.boolPreference(.orderedPinnedTabList), "Esc left the switch off")
 
-      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
+      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "advanced", in: w)
       let organize = try await ctx.visibleControl("modal.button.Organize my pinned pages", in: w, "Organize my pinned pages")
       await E2EInput.click(at: NSPoint(x: organize.midX, y: organize.midY), in: w)
       try await ctx.waitUntil("Organize turned it on; Settings stays", timeout: 2) {
-        app.boolPreference(.orderedPinnedTabList) && !asking() && onPagesAndLinks()
+        app.boolPreference(.orderedPinnedTabList) && !asking() && onAdvanced()
       }
     }
 
