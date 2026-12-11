@@ -55,7 +55,9 @@ extension BrowserActions {
       for other in workspace.allSideTabs where other !== page && other.attachedToID == main.id { other.attachedToID = nil }
       page.attachedToID = main.id
       if workspace.primaryTab === main {
-        workspace.liveState.beforePair = workspace.liveState.beforePair ?? .init(panel: panel)
+        var savedPanel = panel
+        if preferences.autoCollapseAskDew, wasShown, savedPanel?.view == .assistant { savedPanel?.showing = false }
+        workspace.liveState.beforePair = workspace.liveState.beforePair ?? .init(panel: savedPanel)
         followPair(from: nil, to: main, in: workspace)
         workspace.liveState.focusedOn = wasShown ? .secondary : .primary
       } else if current {
@@ -97,7 +99,14 @@ extension BrowserActions {
   func followPair(from previous: BrowserTab?, to main: BrowserTab?, in workspace: Workspace) {
     guard workspace === library.currentWorkspace, !workspace.isAgents else { return }
     if let main, let side = workspace.attachedSide(of: main) {
-      if workspace.liveState.beforePair == nil { workspace.liveState.beforePair = .init(panel: fx.rightPanelShown) }
+      if workspace.liveState.beforePair == nil {
+        var panel = fx.rightPanelShown
+        if preferences.autoCollapseAskDew, previous !== main, panel?.view == .assistant { panel?.showing = false }
+        workspace.liveState.beforePair = .init(panel: panel)
+      } else if preferences.autoCollapseAskDew, let previous, previous !== main, workspace.liveState.beforePair?.panel?.view == .assistant {
+        // Ask Dew saved on another pair's page doesn't come back on this one.
+        workspace.liveState.beforePair?.panel?.showing = false
+      }
       setSecondary(side, in: workspace)
       if !fx.isSplitScreenOpen { fx.setSplitScreen(open: true) }
       return
@@ -123,7 +132,7 @@ extension BrowserActions {
     // The right panel showing something else now (an extension's, the to-dos) stays as it is.
     func isSplit(_ p: RightPanelShown) -> Bool { p.view == .sideWebView || p.view == .home }
     if let now = fx.rightPanelShown, now.showing, !isSplit(now) { return }
-    if let panel, panel.showing, !isSplit(panel) {
+    if let panel, panel.showing, !isSplit(panel), !(preferences.autoCollapseAskDew && panel.view == .assistant) {
       fx.restoreRightPanel(panel)
     } else {
       fx.restoreRightPanel(RightPanelShown(showing: false, view: .sideWebView))

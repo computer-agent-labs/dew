@@ -60,6 +60,8 @@ public enum SettingsSearch {
   public static let appsWithoutAskingTitle = "Apps a page can open without asking"
   /// Pages & Links' Automatic Picture in Picture row's line.
   public static let autoPictureInPictureLine = "A video playing with sound floats in a small window when you leave its page."
+  /// AI › Dew Agent's Auto-collapse Ask Dew row's line.
+  public static let autoCollapseAskDewLine = "Closes the panel when you switch pages, open a new one or change workspace."
   public static let appsWithoutAskingGroup = "Opening other apps"
 
   static let extras: [String: Extra] = [
@@ -135,6 +137,9 @@ public enum SettingsSearch {
     "command-line": Extra(group: "Outside agents", keywords: "allow agents dew command cli mcp claude codex connected"),
     "continue-agents": Extra(group: "Outside agents", subtitle: "Agents working when Dew updates or quits carry on when it opens again.",
                              keywords: "restart update quit crash resume dew agent"),
+    "auto-collapse-ask-dew": Extra(group: AIFeature.Group.dewAgent.rawValue, subtitle: autoCollapseAskDewLine,
+                                   keywords: "close hide collapse sidebar agent panel switch page tab new page workspace",
+                                   revealedBy: "settings.\(AIFeature.chat.settingKey)"),
   ]
 
   /// Rows with no `dew settings` key, tagged `preferences.find.<id>`, in page order per tab; and Site Search's, a page

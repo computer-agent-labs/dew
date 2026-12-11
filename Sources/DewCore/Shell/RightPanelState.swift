@@ -196,6 +196,18 @@ public final class RightPanelState {
     return nil
   }
 
+  /// An extension's side panel is covering an open Ask Dew panel (`extensionSidePanelReturn`).
+  public var extensionReturnsToAssistant: Bool {
+    extensionSidePanelReturn.map { $0.sideViewType == .assistant && $0.showing } ?? false
+  }
+
+  /// Drops an open Ask Dew return saved behind an extension's side panel so hiding that panel closes instead of
+  /// reopening Ask Dew on another page.
+  public func collapseAssistantReturn() {
+    guard extensionSidePanelReturn?.sideViewType == .assistant else { return }
+    extensionSidePanelReturn?.showing = false
+  }
+
   /// Shows `extensionID`'s side panel: it takes the panel (a side page, a side view or nothing), which comes back with
   /// `hideExtensionSidePanel()`. Another extension's panel showing is replaced; what it had taken the panel from stays the
   /// one to give back.

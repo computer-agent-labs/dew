@@ -163,6 +163,9 @@ final class AppState {
   /// A site's suggestion as a toast, when that's the style (c1, for the pick).
   @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
+  /// Tracks which page Ask Dew was opened on so `Preferences.autoCollapseAskDew` collapses it when switching pages,
+  /// creating a new page or changing workspace.
+  @ObservationIgnored private var askDewAutoCollapse = AskDewAutoCollapse()
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
   /// The pane a command run from the New Page's own field acts on (`CommandContext.commandPane`), for that run only.
@@ -345,11 +348,13 @@ final class AppState {
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
     // (`DewAgentChatPanel`'s hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
     rightPanel.onAssistantEntry = { [weak self] in
+      self?.noteAskDewEntered()
       Task { @MainActor [weak self] in
         guard let self else { return }
         AppExtras.appChat?.assistantEntry(in: self)
       }
     }
+    anchorAskDewAutoCollapseIfOpen()
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -613,6 +618,7 @@ final class AppState {
   /// Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the way
   /// aren't shown, so they aren't loaded either.
   func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
+    autoCollapseAskDewIfNeeded()
     noteActiveTabChange()
     // A swipe chain holds the panes: nothing is shown, created or focused until it settles (`releasePresentation`).
     // A request that isn't the landings' own and wants the pages now ends the hold (it shows the pages at once).
@@ -875,6 +881,51 @@ final class AppState {
     guard isActiveWindow, focusedTab?.id != lastActiveTabID else { return }
     lastActiveTabID = focusedTab?.id
     extensions?.activeTabDidChange()
+  }
+
+  /// Current `(workspaceID, mainPaneTabID)` context for `AskDewAutoCollapse`.
+  var askDewAutoCollapseContext: AskDewAutoCollapse.Context {
+    .init(workspaceID: currentWorkspace?.id, pageID: mainPaneTab?.id)
+  }
+
+  /// Something keeps Ask Dew open across a page or workspace switch (welcome card, tour automation, Dew Agent's own
+  /// tool call, active voice recording for Ask Dew, or Set Up with Dew).
+  private var holdsAskDewOpen: Bool {
+    showsWelcomeCard
+      || actions.hints.isAutomated
+      || DewCommands.isDewAgentCall
+      || AppExtras.appChat?.holdsAskDewPanelOpen(in: self) == true
+  }
+
+  private func noteAskDewEntered() {
+    askDewAutoCollapse.anchor(on: askDewAutoCollapseContext)
+  }
+
+  func anchorAskDewAutoCollapseIfOpen() {
+    if (rightPanel.isShowingOrOpening && rightPanel.sideViewType == .assistant)
+      || rightPanel.extensionReturnsToAssistant {
+      askDewAutoCollapse.anchor(on: askDewAutoCollapseContext)
+    }
+  }
+
+  /// Collapses the Ask Dew right panel synchronously when the window moves to another page or workspace while
+  /// Settings › AI › "Auto-collapse Ask Dew" is on.
+  func autoCollapseAskDewIfNeeded() {
+    switch askDewAutoCollapse.evaluate(
+      context: askDewAutoCollapseContext,
+      panelOnAssistant: rightPanel.isShowingOrOpening && rightPanel.sideViewType == .assistant,
+      extensionReturnsToAssistant: rightPanel.extensionReturnsToAssistant,
+      enabled: preferences.autoCollapseAskDew,
+      heldOpen: holdsAskDewOpen
+    ) {
+    case .none:
+      break
+    case .collapsePanel:
+      rightPanel.showing = false
+      AppExtras.appChat?.askDewPanelCollapsed(in: self)
+    case .collapseExtensionReturn:
+      rightPanel.collapseAssistantReturn()
+    }
   }
 
   /// A `syncEngineVisibilityAfterCommit` observer is waiting: one sync covers the refreshes of that pass.
@@ -1289,6 +1340,10 @@ final class AppState {
     case .missionControlOverlay:
       // Turned off while it shows: it goes. Turned on: the next time Mission Control opens.
       MissionControlOverlays.shared.settingChanged()
+    case .autoCollapseAskDew:
+      if preferences.autoCollapseAskDew {
+        for app in allWindows { app.anchorAskDewAutoCollapseIfOpen() }
+      }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,

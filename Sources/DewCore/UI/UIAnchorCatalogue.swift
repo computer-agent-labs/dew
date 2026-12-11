@@ -160,6 +160,7 @@ extension UIAnchors {
     "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "in Page features, with AI and Tidy pages on"),
     "command-line": SettingPlace(AgentSwitchText.title, PreferencesCategory.agentAccessHost),
     "continue-agents": SettingPlace("Continue agents after restarts", .dewAgent),
+    "auto-collapse-ask-dew": SettingPlace("Auto-collapse Ask Dew", .dewAgent, shownWhen: "with AI and Ask Dew on"),
   ]
 
   /// Where `setting`'s control is: `settingPlaces`, or an AI feature's switch (its own title, under AI while AI is on).

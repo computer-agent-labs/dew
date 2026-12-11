@@ -188,6 +188,12 @@
       "place" : "Settings › AI › Outside agents"
     },
     {
+      "description" : "Auto-collapse Ask Dew, in Settings › AI (with AI and Ask Dew on).",
+      "id" : "settings.auto-collapse-ask-dew",
+      "name" : "Auto-collapse Ask Dew",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
       "description" : "How Tidy sorts, in Settings › AI (in Page features, with AI and Tidy pages on).",
       "id" : "settings.tidy-instructions",
       "name" : "How Tidy sorts",

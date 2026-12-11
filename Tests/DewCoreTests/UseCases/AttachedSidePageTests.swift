@@ -10,6 +10,7 @@ import XCTest
 final class AttachedSidePageTests: XCTestCase {
   private var library: BrowserLibrary!
   private var ws: Workspace!
+  private var preferences: Preferences!
   private var actions: BrowserActions!
   private var effects: RecordingEffects!
 
@@ -18,7 +19,8 @@ final class AttachedSidePageTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "attach-\(UUID())")!), effects: effects)
+    preferences = Preferences(defaults: UserDefaults(suiteName: "attach-\(UUID())")!)
+    actions = BrowserActions(library: library, preferences: preferences, effects: effects)
   }
 
   private func page(_ n: String, side: Bool = false) -> BrowserTab {
@@ -499,5 +501,70 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertFalse(moved.withLock { $0 }, "moved: News's row isn't drawn again for it")
     XCTAssertTrue(actions.attach(page("clip", side: true), to: news))
     XCTAssertTrue(moved.withLock { $0 }, "paired after the move: News's row hears of it")
+  }
+
+  /// With Auto-collapse Ask Dew on, moving from a page with Ask Dew open to a paired page and then away doesn't reopen
+  /// Ask Dew; non-assistant panels still come back, and attaching on the current page still restores Ask Dew if that
+  /// side page closes on the same page.
+  func testAutoCollapseAskDewDoesNotRestoreAssistantAfterLeavingPair() {
+    preferences.autoCollapseAskDew = true
+    let a = page("a"), docs = page("docs"), notes = page("notes", side: true), c = page("c")
+    actions.setPrimary(docs, in: ws)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+
+    // Ask Dew open on A -> switch to paired Docs -> switch to C: Ask Dew stays closed.
+    actions.goToTab(a)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    actions.goToTab(docs)
+    XCTAssertEqual(ws.liveState.beforePair?.panel, RightPanelShown(showing: false, view: .assistant))
+    actions.goToTab(c)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView))
+
+    // Closing a pair's side page after switching from A into Docs also keeps Ask Dew closed.
+    actions.goToTab(a)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    actions.goToTab(docs)
+    actions.removeTab(notes, userInitiated: true)
+    XCTAssertEqual(effects.panel?.showing, false)
+
+    // Downloads still comes back across a pair even with Auto-collapse Ask Dew on.
+    let memo = page("memo", side: true)
+    actions.goToTab(docs)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    actions.goToTab(a)
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    actions.goToTab(docs)
+    actions.goToTab(c)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .downloadManager))
+
+    // Attaching a side page while Ask Dew is open on the same page keeps Ask Dew if its side page closes on that page,
+    // but doesn't reopen Ask Dew if the user switches away to another page.
+    actions.goToTab(a)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    let clip = page("clip", side: true)
+    XCTAssertTrue(actions.attach(clip, to: a))
+    XCTAssertEqual(ws.liveState.beforePair?.panel, RightPanelShown(showing: true, view: .assistant))
+    actions.removeTab(clip, userInitiated: true)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
+
+    let clip2 = page("clip2", side: true)
+    XCTAssertTrue(actions.attach(clip2, to: a))
+    actions.goToTab(c)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView))
+  }
+
+  /// Ask Dew saved by A's pair doesn't come back when another pair's side page closes on Docs.
+  func testAutoCollapseAskDewDoesNotBringBackAssistantSavedByAnotherPair() {
+    preferences.autoCollapseAskDew = true
+    let a = page("a"), docs = page("docs"), notes = page("notes", side: true), clip = page("clip", side: true)
+    actions.setPrimary(docs, in: ws)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    actions.goToTab(a)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    XCTAssertTrue(actions.attach(clip, to: a))
+    XCTAssertEqual(ws.liveState.beforePair?.panel, RightPanelShown(showing: true, view: .assistant))
+    actions.goToTab(docs)
+    actions.removeTab(notes, userInitiated: true)
+    XCTAssertNotEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
   }
 }

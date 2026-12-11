@@ -51,6 +51,7 @@ public enum LazySearchSettings {
     "app-icon": "dock icon logo",
     "hardware-video-on-youtube": "hardware video youtube",
     "auto-picture-in-picture": "automatic picture in picture pip float video",
+    "auto-collapse-ask-dew": "auto collapse ask dew agent sidebar panel close hide switch page new page workspace",
   ]
 
   /// Words that say what to do, not which setting: they pick the value of a switch ("turn off" → off).

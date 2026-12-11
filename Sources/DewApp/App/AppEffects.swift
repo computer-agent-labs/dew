@@ -592,7 +592,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
-    if tab.liveState.pendingDeletion { PageCards.pageClosed(tab, app: app) }
+    if tab.liveState.pendingDeletion {
+      PageCards.pageClosed(tab, app: app)
+      app.autoCollapseAskDewIfNeeded()
+    }
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }

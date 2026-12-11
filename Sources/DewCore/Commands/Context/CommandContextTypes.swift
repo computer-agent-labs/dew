@@ -433,6 +433,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case allowCommandLineControl
   /// Settings › AI "Continue agents after restarts": per Mac, never synced.
   case continueAgentsAfterRestarts
+  /// Settings › AI › Dew Agent "Auto-collapse Ask Dew": closes the Ask Dew panel when switching pages, creating a new
+  /// page or changing workspace. Off by default.
+  case autoCollapseAskDew
   /// Settings › AI "Full access" (`OutsideAgentAccess`): never changed through `dew`.
   case agentsFullAccess
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.

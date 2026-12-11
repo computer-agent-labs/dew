@@ -248,6 +248,8 @@ public enum DewSettings {
     // Placed as the build shows it (`agentAccessHost`): on AI, or on Advanced without AI.
     .bool("command-line", section: PreferencesCategory.agentAccessHost.name, title: AgentSwitchText.title, .allowCommandLineControl),
     .bool("continue-agents", section: "AI", title: "Continue agents after restarts", .continueAgentsAfterRestarts),
+    .bool("auto-collapse-ask-dew", section: "AI", title: "Auto-collapse Ask Dew", .autoCollapseAskDew,
+          keywords: "close hide collapse sidebar agent panel switch page tab new page workspace"),
     tidyInstructions,
   ] + aiSwitches
 
@@ -552,7 +554,7 @@ public enum DewSettings {
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
-    "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels",
+    "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels", "auto-collapse-ask-dew",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }

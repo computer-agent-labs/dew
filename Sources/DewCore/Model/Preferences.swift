@@ -283,6 +283,11 @@ public final class Preferences {
   public var continueAgentsAfterRestarts: Bool {
     didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
   }
+  /// Settings › AI › Dew Agent "Auto-collapse Ask Dew" (default off): closes the Ask Dew panel when switching pages,
+  /// opening a new page or changing workspace (`AskDewAutoCollapse`).
+  public var autoCollapseAskDew: Bool {
+    didSet { defaults.set(autoCollapseAskDew, forKey: Keys.autoCollapseAskDew) }
+  }
   /// Settings › AI "Full access" (default off; this account's, never synced): outside agents may change settings, answer
   /// Dew's permission questions, go past certificate warnings and read cookies (`OutsideAgentAccess`). Never changed
   /// through `dew`. Sealed (`installAgentSwitchSeals`).
@@ -419,6 +424,7 @@ public final class Preferences {
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     continueAgentsAfterRestarts = defaults.object(forKey: Keys.continueAgentsAfterRestarts) as? Bool ?? true
+    autoCollapseAskDew = defaults.object(forKey: Keys.autoCollapseAskDew) as? Bool ?? false
     agentsFullAccess = defaults.object(forKey: Keys.agentsFullAccess) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
@@ -473,6 +479,7 @@ public final class Preferences {
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
     case .continueAgentsAfterRestarts: return continueAgentsAfterRestarts
+    case .autoCollapseAskDew: return autoCollapseAskDew
     case .agentsFullAccess: return agentsFullAccess
     case .suggestions: return suggestions
     case .fillCardsAndAddresses: return fillCardsAndAddresses
@@ -510,6 +517,7 @@ public final class Preferences {
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .continueAgentsAfterRestarts: continueAgentsAfterRestarts = value
+    case .autoCollapseAskDew: autoCollapseAskDew = value
     case .agentsFullAccess: agentsFullAccess = value
     case .suggestions: suggestions = value
     case .fillCardsAndAddresses: fillCardsAndAddresses = value
@@ -589,6 +597,7 @@ public final class Preferences {
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let continueAgentsAfterRestarts = "continueAgentsAfterRestarts"
+    public static let autoCollapseAskDew = "autoCollapseAskDew"
     public static let agentsFullAccess = "agentsFullAccess"
     public static let allowCommandLineControlSeal = "allowCommandLineControlSeal"
     public static let agentsFullAccessSeal = "agentsFullAccessSeal"

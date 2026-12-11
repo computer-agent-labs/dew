@@ -21,6 +21,10 @@ protocol AppChatExtras: AnyObject {
   func workspaceSwitched(in app: AppState)
   /// Ask Dew was opened or toggled (`RightPanelState.onAssistantEntry`).
   func assistantEntry(in app: AppState)
+  /// Keeps Ask Dew from auto-collapsing on page switches while `app` is recording voice for it or in Set Up with Dew.
+  func holdsAskDewPanelOpen(in app: AppState) -> Bool
+  /// Ask Dew auto-collapsed on a page or workspace switch: clears field focus so the new page or command bar takes it.
+  func askDewPanelCollapsed(in app: AppState)
   /// Panes stopped drawing these threads' chats.
   func panesLeft(_ threads: Set<UUID>, in app: AppState)
   /// A running job's unseen page opened a pop-up: it becomes one of the job's pages instead of a card (true).

@@ -85,6 +85,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
+    XCTAssertFalse(prefs.autoCollapseAskDew, "Auto-collapse Ask Dew is off by default")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.fillCardsAndAddresses, "Dew fills cards and addresses until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
@@ -139,6 +140,7 @@ final class PreferencesParityTests: XCTestCase {
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,
+      .autoCollapseAskDew: K.autoCollapseAskDew,
       .fillCardsAndAddresses: K.fillCardsAndAddresses,
       .agentsFullAccess: K.agentsFullAccess,
     ]
