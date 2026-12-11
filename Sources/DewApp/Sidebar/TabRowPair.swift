@@ -92,9 +92,10 @@ struct PairShown: Equatable {
     self.side = PageRef(page: side)
     title = side.titleForTabRow
     let mainShown = workspace.primaryTab === tab
-    let sideShown = workspace.secondaryTab === side
+    let sideShown = previewLook.map { $0.secondaryTabID == side.id } ?? (workspace.secondaryTab === side)
     let focusSecondary = TabRow.focusSecondary(workspace, space: space, previewLook: previewLook)
-    shownInPanes = mainShown && sideShown && app.effects.isSplitScreenOpen
+    let sideVisible = previewLook?.splitShowsSide ?? app.effects.isSplitScreenOpen
+    shownInPanes = mainShown && sideShown && sideVisible
     inFront = shownInPanes && focusSecondary
     pinned = side.pinned
     audible = side.liveState.isAudible

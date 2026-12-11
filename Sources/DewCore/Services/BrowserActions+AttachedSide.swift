@@ -34,34 +34,36 @@ extension BrowserActions {
     // The loose side page to go back to: not `page`, which Side shows on its way there (`setSecondary`).
     let looseBefore = workspace.liveState.lastLooseSide.flatMap { $0 === page ? nil : $0 }
     undoablePairing(in: workspace, title: "Paired") {
-      // Its main page first, so the page going to Side isn't the page shown (`mainLetsGo` would pick another).
-      if wasShown { setPrimary(main, in: workspace, followsPair: false) }
-      if !page.displayInSideView {
-        if wasShown {
-          toggleTabInSideView(page, userInitiated: false)
-        } else {
-          // A main page that isn't shown goes to Side without showing there (no pane, no use stamped, no split screen
-          // of its own): Side and the split screen stay as they are, an unused New Page there too.
-          page.liveState.sideTrip = nil
-          // A side page isn't pinned, paired or not (`PinnedSection.canPin`): the pair's Undo gives the pin back.
-          unpinGoingToSide(page, withSubpages: false)
-          page.displayInSideView = true
-          page.collapseChildren = false
-          reorderForPinnedList(page)
-          FolderLayout.normalize(workspace)
+      suppressingSidePageMemorySync {
+        // Its main page first, so the page going to Side isn't the page shown (`mainLetsGo` would pick another).
+        if wasShown { setPrimary(main, in: workspace, followsPair: false) }
+        if !page.displayInSideView {
+          if wasShown {
+            toggleTabInSideView(page, userInitiated: false)
+          } else {
+            // A main page that isn't shown goes to Side without showing there (no pane, no use stamped, no split screen
+            // of its own): Side and the split screen stay as they are, an unused New Page there too.
+            page.liveState.sideTrip = nil
+            // A side page isn't pinned, paired or not (`PinnedSection.canPin`): the pair's Undo gives the pin back.
+            unpinGoingToSide(page, withSubpages: false)
+            page.displayInSideView = true
+            page.collapseChildren = false
+            reorderForPinnedList(page)
+            FolderLayout.normalize(workspace)
+          }
         }
-      }
-      workspace.liveState.lastLooseSide = looseBefore
-      for other in workspace.allSideTabs where other !== page && other.attachedToID == main.id { other.attachedToID = nil }
-      page.attachedToID = main.id
-      if workspace.primaryTab === main {
-        var savedPanel = panel
-        if preferences.autoCollapseAskDew, wasShown, savedPanel?.view == .assistant { savedPanel?.showing = false }
-        workspace.liveState.beforePair = workspace.liveState.beforePair ?? .init(panel: savedPanel)
-        followPair(from: nil, to: main, in: workspace)
-        workspace.liveState.focusedOn = wasShown ? .secondary : .primary
-      } else if current {
-        letGoOfAttached(in: workspace, panel: panel)
+        workspace.liveState.lastLooseSide = looseBefore
+        for other in workspace.allSideTabs where other !== page && other.attachedToID == main.id { other.attachedToID = nil }
+        page.attachedToID = main.id
+        if workspace.primaryTab === main {
+          var savedPanel = panel
+          if preferences.autoCollapseAskDew, wasShown, savedPanel?.view == .assistant { savedPanel?.showing = false }
+          workspace.liveState.beforePair = workspace.liveState.beforePair ?? .init(panel: savedPanel)
+          followPair(from: nil, to: main, in: workspace)
+          workspace.liveState.focusedOn = wasShown ? .secondary : .primary
+        } else if current {
+          letGoOfAttached(in: workspace, panel: panel)
+        }
       }
     }
     return true

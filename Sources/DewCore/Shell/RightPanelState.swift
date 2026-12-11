@@ -63,6 +63,16 @@ public final class RightPanelState {
   /// Current main-window width, or `nil` when unknown (then only the minimum applies).
   @ObservationIgnored public var windowWidthProvider: @MainActor () -> CGFloat?
   @ObservationIgnored private var pendingOpen: ScheduledWork?
+  /// Observable counterpart of `pendingOpen != nil` so `isShowingOrOpening` wakes observers as soon as an open begins.
+  private var opening = false
+  /// Called when `(isShowingOrOpening, sideViewType, showHover)` changes.
+  @ObservationIgnored public var onPanelStateChange: (@MainActor () -> Void)?
+  private struct PanelSnapshot: Equatable {
+    var open: Bool
+    var view: SideViewType
+    var hover: Bool
+  }
+  @ObservationIgnored private var lastNotifiedPanelState: PanelSnapshot?
   /// Runs the open's second step (`width`) instead of `scheduler`'s `openStepDelay`: the app's runs it right after the
   /// main run loop's next Core Animation commit (`ScheduledWork.afterCommit`), so the commit carrying the first step
   /// goes out first, as with the delay, but the step doesn't wait for a timer that fires behind the main thread's other
@@ -106,7 +116,9 @@ public final class RightPanelState {
     self.storedWidth = initialWidth
     self.contentWidth = initialWidth
     let restoredType = store.string(DefaultsKey.sideViewType) ?? SideViewType.home.rawValue
-    self.sideViewType = SideViewType(rawValue: restoredType) ?? .home
+    let restoredView = SideViewType(rawValue: restoredType) ?? .home
+    self.sideViewType = restoredView
+    self.lastNotifiedPanelState = PanelSnapshot(open: initialWidth >= Self.minWidth, view: restoredView, hover: false)
   }
 
   // MARK: - Side view type
@@ -129,6 +141,7 @@ public final class RightPanelState {
       }
       store.set(persistedSideViewType.rawValue, DefaultsKey.sideViewType)
       fitToWindow()
+      notifyPanelStateIfChanged()
     }
   }
 
@@ -206,6 +219,138 @@ public final class RightPanelState {
   public func collapseAssistantReturn() {
     guard extensionSidePanelReturn?.sideViewType == .assistant else { return }
     extensionSidePanelReturn?.showing = false
+    if dividerDragging {
+      pendingWidthSave = (false, pendingWidthSave?.width)
+    } else {
+      store.set(false, DefaultsKey.showing)
+    }
+  }
+
+  /// Updates a saved split or closed return state behind an extension's side panel when switching workspaces, so hiding
+  /// a page-specific extension panel on the new workspace (or relaunching on it) restores that workspace's Side Page
+  /// open state instead of the departing workspace's. Open non-split panels (Ask Dew, Downloads, Extensions, Cheat
+  /// Sheet) stay untouched.
+  public func updateSplitReturn(wantsSideOpen: Bool) {
+    guard let saved = extensionSidePanelReturn else { return }
+    let isSplitOrClosed = !saved.showing || saved.sideViewType == .sideWebView || saved.sideViewType == .home
+    guard isSplitOrClosed else { return }
+    let updated: (sideViewType: SideViewType, showing: Bool) = wantsSideOpen
+      ? (.sideWebView, true)
+      : (saved.sideViewType, false)
+    extensionSidePanelReturn = updated
+    store.set(persistedSideViewType.rawValue, DefaultsKey.sideViewType)
+    if dividerDragging {
+      pendingWidthSave = (updated.showing, pendingWidthSave?.width)
+    } else {
+      store.set(updated.showing, DefaultsKey.showing)
+    }
+  }
+
+  /// Whether a non-split right panel stays open (or an extension side panel shows) across a workspace switch.
+  /// - Parameter extensionSidePanelShowsOnDestination: whether an extension side panel will show on the destination
+  ///   page (either following from the departing workspace or re-showing a hidden session on the destination).
+  public func nonSplitPanelStaysOnSwitch(
+    enteringAgents: Bool,
+    autoCollapseAskDew: Bool,
+    holdsAskDewOpen: Bool,
+    extensionSidePanelShowsOnDestination: Bool = false
+  ) -> Bool {
+    if extensionSidePanelShowsOnDestination { return true }
+    guard isShowingOrOpening, !showHover else { return false }
+    if extensionSidePanelID != nil {
+      guard let saved = extensionSidePanelReturn, saved.showing else { return false }
+      return Self.nonSplitViewStays(saved.sideViewType, enteringAgents: enteringAgents,
+                                    autoCollapseAskDew: autoCollapseAskDew, holdsAskDewOpen: holdsAskDewOpen)
+    }
+    if sideViewType.isModal { return true }
+    return Self.nonSplitViewStays(sideViewType, enteringAgents: enteringAgents,
+                                  autoCollapseAskDew: autoCollapseAskDew, holdsAskDewOpen: holdsAskDewOpen)
+  }
+
+  private static func nonSplitViewStays(
+    _ view: SideViewType,
+    enteringAgents: Bool,
+    autoCollapseAskDew: Bool,
+    holdsAskDewOpen: Bool
+  ) -> Bool {
+    if view == .assistant {
+      if enteringAgents { return false }
+      return !(autoCollapseAskDew && !holdsAskDewOpen)
+    }
+    return view != .sideWebView && view != .home
+  }
+
+  /// Predicted landed right-panel state for a swipe preview (`PreviewLook`): whether the Side Page shows, which pane
+  /// holds keyboard focus, and which page sits in the secondary pane after `followPair` / Agents New Chat settle.
+  public struct PreviewPrediction: Equatable, Sendable {
+    public var splitShowsSide: Bool
+    public var focus: FocusedPane
+    public var secondaryTabID: UUID?
+    public init(splitShowsSide: Bool, focus: FocusedPane, secondaryTabID: UUID?) {
+      self.splitShowsSide = splitShowsSide
+      self.focus = focus
+      self.secondaryTabID = secondaryTabID
+    }
+  }
+
+  /// Resolves the destination page that will sit in the secondary pane once `followPair` / Agents New Chat run.
+  public static func previewLandedSecondary(in workspace: Workspace, agentsNewChat: Bool) -> BrowserTab? {
+    if !workspace.isAgents, let primary = workspace.primaryTab, let attached = workspace.attachedSide(of: primary) {
+      return attached
+    }
+    if agentsNewChat { return nil }
+    guard let shown = workspace.secondaryTab else { return nil }
+    if let owner = workspace.attachedMain(of: shown), owner !== workspace.primaryTab {
+      return workspace.liveState.lastLooseSide.flatMap {
+        $0 !== shown && workspace.secondaryTabs.contains($0) && !$0.liveState.pendingDeletion ? $0 : nil
+      }
+    }
+    return shown
+  }
+
+  /// Resolves the destination swipe preview state (`splitShowsSide`, `focus`, `secondaryTabID`) for `workspace`.
+  public static func previewDestination(
+    in workspace: Workspace,
+    agentsNewChat: Bool,
+    looseSideRememberedOpen: Bool,
+    nonSplitPanelStays: Bool,
+    extensionSidePanelShowsOnDestination: Bool
+  ) -> PreviewPrediction {
+    let isPaired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
+    let landedSecondary = previewLandedSecondary(in: workspace, agentsNewChat: agentsNewChat)
+    let splitShowsSide = previewSplitShowsSide(
+      isPaired: isPaired,
+      wantsLooseSideOpen: !agentsNewChat && landedSecondary != nil && looseSideRememberedOpen,
+      nonSplitPanelStays: nonSplitPanelStays,
+      extensionSidePanelShowsOnDestination: extensionSidePanelShowsOnDestination
+    )
+    let rawFocus = workspace.liveState.focusedOn
+    let focus: FocusedPane = rawFocus == .secondary && !splitShowsSide ? .primary : rawFocus
+    return PreviewPrediction(splitShowsSide: splitShowsSide, focus: focus, secondaryTabID: landedSecondary?.id)
+  }
+
+  /// Predicts whether a destination workspace's Side Page will be visible once a workspace switch lands.
+  /// A returning/following extension side panel on the destination covers both paired and loose Side Pages.
+  public static func previewSplitShowsSide(
+    isPaired: Bool,
+    wantsLooseSideOpen: Bool,
+    nonSplitPanelStays: Bool,
+    extensionSidePanelShowsOnDestination: Bool
+  ) -> Bool {
+    if extensionSidePanelShowsOnDestination { return false }
+    if isPaired { return true }
+    if nonSplitPanelStays { return false }
+    return wantsLooseSideOpen
+  }
+
+  /// The destination page that will hold focus after `followPair` settles `landedSecondary` on landing, used when
+  /// checking whether a page-specific extension side panel belongs to the landed page rather than a replaced Side Page.
+  public static func previewFocusedTab(
+    primary: BrowserTab?,
+    landedSecondary: BrowserTab?,
+    focusedOn: FocusedPane
+  ) -> BrowserTab? {
+    focusedOn == .secondary ? (landedSecondary ?? primary) : primary
   }
 
   /// Shows `extensionID`'s side panel: it takes the panel (a side page, a side view or nothing), which comes back with
@@ -315,7 +460,11 @@ public final class RightPanelState {
   public private(set) var contentWidth: CGFloat
 
   /// Drag-to-split hover mode: the panel overlays the main card while a main tab is dragged over it.
-  public var showHover: Bool = false
+  public var showHover: Bool = false {
+    didSet {
+      if showHover != oldValue { notifyPanelStateIfChanged() }
+    }
+  }
 
   /// `windowWidth × sideViewType.maxFraction`, or `.infinity` when the window width is unknown; never under `minWidth`.
   /// Downloads takes 22% of the window, under the minimum below 909 pt: it opens at the minimum there, as
@@ -372,7 +521,7 @@ public final class RightPanelState {
 
   /// Showing, or opening (its delayed width step has not run yet): what a toggle reads. `showing` follows the width, which
   /// trails an open by `openStepDelay`, so a toggle pressed in between read the panel as closed and opened it again.
-  public var isShowingOrOpening: Bool { showing || pendingOpen != nil }
+  public var isShowingOrOpening: Bool { showing || opening }
 
   /// When the panel last closed (or an open was called off): its content still draws while the card shrinks, so what
   /// it showed is held a moment longer (`DewAgentChatController.quotesReading`). Stamped again once the main thread is
@@ -450,6 +599,7 @@ public final class RightPanelState {
     if newValue, !showing, !wasOpening, sideViewType == .assistant { noteAssistantEntry() }
     pendingOpen?.cancel()
     pendingOpen = nil
+    opening = false
     contentCollapsePending = false
 
     guard showing != newValue else {
@@ -458,29 +608,36 @@ public final class RightPanelState {
         temporaryWidth = nil
         contentWidth = storedWidth
         noteClosed()
+        notifyPanelStateIfChanged()
       }
       return
     }
 
     if newValue {
       contentWidth = openingWidth
+      opening = true
       let step: @MainActor () -> Void = { [weak self] in
         guard let self else { return }
-        pendingOpen = nil
         openStepRanAt = ProcessInfo.processInfo.systemUptime
         applyWidth(savedWidth, updatesContent: false)
+        pendingOpen = nil
+        opening = false
         // A temporary width set as it opened: the open goes to it, the person's width still the one saved.
         if temporaryWidth != nil, storedWidth > 0 { storedWidth = fittedWidth }
         if contentWidth != storedWidth { contentWidth = storedWidth }
         didOpenStep?()
+        notifyPanelStateIfChanged()
       }
       pendingOpen = openStepRunner?(step) ?? scheduler.schedule(after: Self.openStepDelay, step)
+      if pendingOpen == nil { opening = false }
+      notifyPanelStateIfChanged()
     } else {
       // A grow for a card ends with the panel: it opens next at the person's width.
       temporaryWidth = nil
       applyWidth(0, updatesContent: false)
       contentCollapsePending = true
       noteClosed()
+      notifyPanelStateIfChanged()
     }
   }
 
@@ -515,6 +672,14 @@ public final class RightPanelState {
       // The clamped value, never the requested one.
       contentWidth = width
     }
+    notifyPanelStateIfChanged()
+  }
+
+  private func notifyPanelStateIfChanged() {
+    let snapshot = PanelSnapshot(open: isShowingOrOpening, view: sideViewType, hover: showHover)
+    guard snapshot != lastNotifiedPanelState else { return }
+    lastNotifiedPanelState = snapshot
+    onPanelStateChange?()
   }
 }
 

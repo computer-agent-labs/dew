@@ -840,6 +840,183 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showHover)
     XCTAssertFalse(panel.showing, "hover mode does not open the panel by itself")
   }
+
+  func testOnPanelStateChangeTracksOpenCloseAndViewTransitions() {
+    let panel = makePanel(windowWidth: nil, sideViewType: .sideWebView)
+    var states: [(Bool, SideViewType, Bool)] = []
+    panel.onPanelStateChange = { states.append((panel.isShowingOrOpening, panel.sideViewType, panel.showHover)) }
+
+    panel.showing = true
+    XCTAssertEqual(states.count, 1)
+    XCTAssertEqual(states.last?.0, true)
+    XCTAssertEqual(states.last?.1, .sideWebView)
+
+    // Completing the open step doesn't emit a duplicate open notification.
+    scheduler.runAll()
+    XCTAssertEqual(states.count, 1)
+
+    // Width-only resize stays silent; dragging below minimum notifies close.
+    panel.width = 450
+    XCTAssertEqual(states.count, 1)
+    panel.dragDivider(to: 100)
+    XCTAssertEqual(states.count, 2)
+    XCTAssertEqual(states.last?.0, false)
+  }
+
+  func testUpdateSplitReturnUpdatesOnlySplitOrClosedReturns() {
+    // Direction 1: open split behind extension side panel -> destination wants closed -> persists closed and hides.
+    let panel = makePanel(windowWidth: nil, sideViewType: .sideWebView)
+    panel.showing = true
+    scheduler.runAll()
+    panel.showExtensionSidePanel("ext-a")
+    panel.updateSplitReturn(wantsSideOpen: false)
+    let reloadedClosed = RightPanelState(defaults: testDefaults, scheduler: scheduler)
+    XCTAssertFalse(reloadedClosed.showing, "relaunch reflects updated closed return state")
+    XCTAssertEqual(reloadedClosed.sideViewType, .sideWebView)
+    panel.hideExtensionSidePanel()
+    XCTAssertFalse(panel.isShowingOrOpening)
+    XCTAssertEqual(panel.sideViewType, .sideWebView)
+
+    // Direction 2: closed home behind extension side panel -> destination wants open -> persists open .sideWebView and restores Side Page.
+    panel.sideViewType = .home
+    panel.showExtensionSidePanel("ext-a")
+    panel.updateSplitReturn(wantsSideOpen: true)
+    let reloadedOpen = RightPanelState(defaults: testDefaults, scheduler: scheduler)
+    XCTAssertTrue(reloadedOpen.showing, "relaunch reflects updated open return state")
+    XCTAssertEqual(reloadedOpen.sideViewType, .sideWebView)
+    panel.hideExtensionSidePanel()
+    XCTAssertTrue(panel.isShowingOrOpening)
+    XCTAssertEqual(panel.sideViewType, .sideWebView)
+
+    // Open non-split panel (Downloads) behind extension side panel stays untouched.
+    scheduler.runAll()
+    panel.sideViewType = .downloadManager
+    panel.showExtensionSidePanel("ext-a")
+    panel.updateSplitReturn(wantsSideOpen: false)
+    let reloadedDownloads = RightPanelState(defaults: testDefaults, scheduler: scheduler)
+    XCTAssertTrue(reloadedDownloads.showing)
+    XCTAssertEqual(reloadedDownloads.sideViewType, .downloadManager)
+    panel.hideExtensionSidePanel()
+    XCTAssertTrue(panel.isShowingOrOpening)
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+
+    // Open Ask Dew collapsed before updateSplitReturn (entering Agents / auto-collapse) persists closed and can restore Side Page.
+    panel.sideViewType = .assistant
+    panel.showExtensionSidePanel("ext-a")
+    panel.collapseAssistantReturn()
+    XCTAssertFalse(RightPanelState(defaults: testDefaults, scheduler: scheduler).showing)
+    panel.updateSplitReturn(wantsSideOpen: true)
+    let reloadedAgentsSide = RightPanelState(defaults: testDefaults, scheduler: scheduler)
+    XCTAssertTrue(reloadedAgentsSide.showing)
+    XCTAssertEqual(reloadedAgentsSide.sideViewType, .sideWebView)
+    panel.hideExtensionSidePanel()
+    XCTAssertTrue(panel.isShowingOrOpening)
+    XCTAssertEqual(panel.sideViewType, .sideWebView)
+  }
+
+  func testNonSplitPanelStaysOnSwitchAccountsForExtensionSidePanelRoundTrip() {
+    let panel = makePanel(windowWidth: nil, sideViewType: .sideWebView)
+    panel.showing = true
+    scheduler.runAll()
+    panel.showExtensionSidePanel("ext-a")
+
+    // Window-wide extension follows destination -> non-split panel stays open.
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                   extensionSidePanelShowsOnDestination: true))
+    // Leg 1 (A -> B): page-specific extension hides on B -> saved split return lets B's Side Page memory govern preview.
+    XCTAssertFalse(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                    extensionSidePanelShowsOnDestination: false))
+
+    // Land on B (closed): extension hides and panel closes.
+    panel.updateSplitReturn(wantsSideOpen: false)
+    panel.hideExtensionSidePanel()
+    XCTAssertFalse(panel.isShowingOrOpening)
+    XCTAssertNil(panel.extensionSidePanelID)
+
+    // Leg 2 (B closed -> A): A's hidden page-specific extension will re-show on landing -> preview keeps Side covered.
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                   extensionSidePanelShowsOnDestination: true))
+    // Same when B has its own loose Side Page open and swipes back to A with a hidden page-specific extension.
+    panel.showing = true
+    scheduler.runAll()
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                   extensionSidePanelShowsOnDestination: true))
+    // Without a destination extension, B's open Side Page does not block a destination workspace's Side Page memory.
+    XCTAssertFalse(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                    extensionSidePanelShowsOnDestination: false))
+
+    // Page-specific extension hiding over open Downloads still restores Downloads.
+    panel.sideViewType = .downloadManager
+    panel.showExtensionSidePanel("ext-a")
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                   extensionSidePanelShowsOnDestination: false))
+
+    // Page-specific extension hiding over open Ask Dew follows Ask Dew's Agents and auto-collapse rules.
+    panel.hideExtensionSidePanel()
+    panel.sideViewType = .assistant
+    panel.showExtensionSidePanel("ext-a")
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                   extensionSidePanelShowsOnDestination: false))
+    XCTAssertFalse(panel.nonSplitPanelStaysOnSwitch(enteringAgents: true, autoCollapseAskDew: false, holdsAskDewOpen: false,
+                                                    extensionSidePanelShowsOnDestination: false))
+    XCTAssertFalse(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: true, holdsAskDewOpen: false,
+                                                    extensionSidePanelShowsOnDestination: false))
+    XCTAssertTrue(panel.nonSplitPanelStaysOnSwitch(enteringAgents: false, autoCollapseAskDew: true, holdsAskDewOpen: true,
+                                                   extensionSidePanelShowsOnDestination: false))
+
+    // Paired-page round-trip: returning to a paired workspace with a hidden page-specific extension keeps Side covered,
+    // while a paired workspace with no returning extension shows its pair even over another open non-split panel.
+    XCTAssertFalse(RightPanelState.previewSplitShowsSide(isPaired: true, wantsLooseSideOpen: false, nonSplitPanelStays: false,
+                                                         extensionSidePanelShowsOnDestination: true))
+    XCTAssertTrue(RightPanelState.previewSplitShowsSide(isPaired: true, wantsLooseSideOpen: false, nonSplitPanelStays: true,
+                                                        extensionSidePanelShowsOnDestination: false))
+    XCTAssertTrue(RightPanelState.previewSplitShowsSide(isPaired: false, wantsLooseSideOpen: true, nonSplitPanelStays: false,
+                                                        extensionSidePanelShowsOnDestination: false))
+    XCTAssertFalse(RightPanelState.previewSplitShowsSide(isPaired: false, wantsLooseSideOpen: true, nonSplitPanelStays: false,
+                                                         extensionSidePanelShowsOnDestination: true))
+
+    // End-to-end preview resolution: when a paired workspace still has a focused loose Side Page in `secondaryTab`
+    // that `followPair` replaces with `attached` on landing, preview resolution carries `attached.id` (never `loose.id`)
+    // for row/pair highlighting and extension lookup, and hands focus to primary if a returning extension covers it.
+    let library = Fixture.library()
+    let ws = Fixture.workspace("Paired", in: library)
+    let main = Fixture.tab("https://main.example", title: "Main", in: ws)
+    let loose = Fixture.tab("https://loose.example", title: "Loose", in: ws)
+    let attached = Fixture.tab("https://attached.example", title: "Attached", in: ws)
+    loose.displayInSideView = true
+    attached.displayInSideView = true
+    attached.attachedToID = main.id
+    ws.primaryTab = main
+    ws.secondaryTab = loose
+    ws.liveState.focusedOn = .secondary
+
+    let landed = RightPanelState.previewLandedSecondary(in: ws, agentsNewChat: false)
+    XCTAssertTrue(landed === attached)
+    let resolved = RightPanelState.previewFocusedTab(primary: ws.primaryTab, landedSecondary: landed, focusedOn: ws.liveState.focusedOn)
+    XCTAssertTrue(resolved === attached, "paired destination resolves the pair's attached side page rather than the replaced loose side page")
+
+    let pairPreview = RightPanelState.previewDestination(in: ws, agentsNewChat: false, looseSideRememberedOpen: false,
+                                                         nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: false)
+    XCTAssertEqual(pairPreview, .init(splitShowsSide: true, focus: .secondary, secondaryTabID: attached.id))
+
+    let pairCoveredByExt = RightPanelState.previewDestination(in: ws, agentsNewChat: false, looseSideRememberedOpen: false,
+                                                              nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: true)
+    XCTAssertEqual(pairCoveredByExt, .init(splitShowsSide: false, focus: .primary, secondaryTabID: attached.id))
+
+    // Agents New Chat clears secondaryTab to nil and hands focus to primary.
+    let hub = Fixture.workspace("Agents", in: library, id: Workspace.agentsWorkspaceId)
+    let hubChat = Fixture.tab("https://chat.example", title: "Chat", in: hub)
+    let hubSide = Fixture.tab("https://side.example", title: "Side", in: hub)
+    hubSide.displayInSideView = true
+    hub.primaryTab = hubChat
+    hub.secondaryTab = hubSide
+    hub.liveState.focusedOn = .secondary
+    let agentsNewChatPreview = RightPanelState.previewDestination(in: hub, agentsNewChat: true, looseSideRememberedOpen: true,
+                                                                  nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: false)
+    XCTAssertEqual(agentsNewChatPreview, .init(splitShowsSide: false, focus: .primary, secondaryTabID: nil))
+    let resolvedNoSide = RightPanelState.previewFocusedTab(primary: hub.primaryTab, landedSecondary: nil, focusedOn: hub.liveState.focusedOn)
+    XCTAssertTrue(resolvedNoSide === hubChat, "when landedSecondary is nil (e.g. Agents New Chat), resolves primary")
+  }
 }
 
 /// Blocks the calling thread (the main thread, in a test standing for a stall); synchronous, so callable from async code.

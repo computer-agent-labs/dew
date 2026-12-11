@@ -657,6 +657,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   var isRightPanelHoverPreview: Bool { app.rightPanel.showHover }
+  var isRightPanelModal: Bool { app.rightPanel.sideViewType.isModal && app.rightPanel.isShowingOrOpening }
 
   func restoreRightPanel(_ shown: RightPanelShown) {
     guard rightPanelShown != shown || app.rightPanel.showHover else { return }
@@ -670,6 +671,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.rightPanel.sideViewType = shown.view
     }
     app.refreshDisplayedTabs()
+  }
+
+  func updateExtensionSidePanelReturn(wantsSideOpen: Bool) {
+    app.rightPanel.updateSplitReturn(wantsSideOpen: wantsSideOpen)
   }
 
   func showSideHome() {
@@ -687,6 +692,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // End any active strip-origin drag and its provisional hover before `followPair` reads or opens the destination
     // workspace's right panel, preserving any pre-existing `beforePair` snapshot on `to` (2026-12-07).
     app.dragController.strip?.cancelDragForWorkspaceSwitch(beforeFollowPair: true)
+    // Collapse Ask Dew before `followPair` and per-workspace side-page restoration inspect the right panel
+    // (the Agents hub has no Ask Dew quick-access panel, so Ask Dew always closes on entry there).
+    if to.isAgents {
+      if app.rightPanel.isShowingOrOpening, app.rightPanel.sideViewType == .assistant {
+        app.rightPanel.showing = false
+        AppExtras.appChat?.askDewPanelCollapsed(in: app)
+      } else if app.rightPanel.extensionReturnsToAssistant {
+        app.rightPanel.collapseAssistantReturn()
+        AppExtras.appChat?.askDewPanelCollapsed(in: app)
+      }
+    }
+    app.autoCollapseAskDewIfNeeded()
   }
 
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {
@@ -696,7 +713,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   private func didSwitchWorkspaceEffects(from: Workspace?, to: Workspace) {
-    if to.secondaryTab == nil, app.rightPanel.sideViewType == .sideWebView { app.rightPanel.showing = false }
+    if to.secondaryTab == nil, app.rightPanel.sideViewType == .sideWebView, app.rightPanel.isShowingOrOpening {
+      app.rightPanel.showing = false
+    }
     if app.workspaceRow.isOn {
       // The real sidebar and its row show the switch (not the switcher HUD), unless they're out already.
       if !app.layout.showLeftPanel || app.workspaceRow.isVisible { app.workspaceRow.requestSwitchFeedback() }

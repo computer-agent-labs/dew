@@ -354,7 +354,11 @@ final class AppState {
         AppExtras.appChat?.assistantEntry(in: self)
       }
     }
+    rightPanel.onPanelStateChange = { [weak self] in
+      self?.syncCurrentWorkspaceSidePageMemory()
+    }
     anchorAskDewAutoCollapseIfOpen()
+    seedWorkspaceSidePageMemoryIfOpen()
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -504,6 +508,11 @@ final class AppState {
     rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
+  /// The split screen shows, or is opening to show, the workspace's side page.
+  var splitScreenWillShowSideTab: Bool {
+    rightPanel.isShowingOrOpening && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
+  }
+
   /// A pane of this window draws `tab` by its own rules (`refreshDisplayedTabs`): the main pane (a favorite over it wins),
   /// or the side pane while the split screen shows a page (not Dew Agent or another panel). A mini-window's page handed back
   /// keeps its questions only where it will show.
@@ -562,7 +571,7 @@ final class AppState {
   /// screen won't show hands it to Main now, as the swipe's preview showed (`PreviewLook`). The engine would move it only
   /// once Main's page shows (`focusDisplayedPage`), which waits for a chain to settle or the window to be key.
   func swipeLanded() {
-    if let ws = currentWorkspace, ws.liveState.focusedOn == .secondary, !splitScreenShowsSideTab {
+    if let ws = currentWorkspace, ws.liveState.focusedOn == .secondary, !splitScreenWillShowSideTab {
       ws.liveState.focusedOn = .primary
     }
     holdLanded()
@@ -890,11 +899,38 @@ final class AppState {
 
   /// Something keeps Ask Dew open across a page or workspace switch (welcome card, tour automation, Dew Agent's own
   /// tool call, active voice recording for Ask Dew, or Set Up with Dew).
-  private var holdsAskDewOpen: Bool {
+  var holdsAskDewOpen: Bool {
     showsWelcomeCard
       || actions.hints.isAutomated
       || DewCommands.isDewAgentCall
       || AppExtras.appChat?.holdsAskDewPanelOpen(in: self) == true
+  }
+
+  /// Seeds per-workspace side-page memory at window creation when a restored window starts with its loose side page open.
+  private func seedWorkspaceSidePageMemoryIfOpen() {
+    guard let ws = currentWorkspace, rightPanel.isShowingOrOpening, !rightPanel.showHover,
+          rightPanel.sideViewType == .sideWebView, ws.secondaryTab != nil, !actions.isShowingAttachedPair(ws)
+    else { return }
+    actions.sidePageMemory.setOpen(true, for: ws)
+  }
+
+  /// Keeps the current workspace's loose side-page memory in sync with direct right-panel opens and closes (shortcuts,
+  /// top-bar button, divider drags). An open non-split tool panel (Ask Dew, Downloads, Extensions, Cheat Sheet, modal)
+  /// leaves the workspace's remembered side-page state untouched while covering it; once the panel is closed while
+  /// viewing this workspace, the workspace is viewed with no side page open so its remembered state becomes false.
+  private func syncCurrentWorkspaceSidePageMemory() {
+    guard !actions.suppressesSidePageMemorySync, let ws = currentWorkspace, !rightPanel.showHover,
+          !actions.isShowingAttachedPair(ws)
+    else { return }
+    if rightPanel.isShowingOrOpening {
+      if rightPanel.sideViewType == .sideWebView, ws.secondaryTab != nil {
+        actions.sidePageMemory.setOpen(true, for: ws)
+      } else if rightPanel.sideViewType == .home {
+        actions.sidePageMemory.setOpen(false, for: ws)
+      }
+    } else {
+      actions.sidePageMemory.setOpen(false, for: ws)
+    }
   }
 
   private func noteAskDewEntered() {
@@ -1225,8 +1261,10 @@ final class AppState {
     focusWhenKey = false
     guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
           sidebar.renamingTabID == nil, sidebar.renamingFolderItemID == nil,
-          currentWorkspace?.liveState.editingAttribute == nil,
-          let tab = focusedTab, !tab.isNewPage, !PageCards.hasCard(tab.id), let window else { return }
+          currentWorkspace?.liveState.editingAttribute == nil else { return }
+    // Wait for the split panel's width step rather than focusing Main and overwriting `focusedOn` to `.primary`.
+    if currentWorkspace?.liveState.focusedOn == .secondary, splitScreenWillShowSideTab, !splitScreenShowsSideTab { return }
+    guard let tab = focusedTab, !tab.isNewPage, !PageCards.hasCard(tab.id), let window else { return }
     guard window.isKeyWindow else {
       focusWhenKey = true
       return

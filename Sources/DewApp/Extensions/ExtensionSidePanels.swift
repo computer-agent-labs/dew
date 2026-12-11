@@ -279,6 +279,25 @@ final class ExtensionSidePanels {
     refresh()
   }
 
+  /// Whether an extension side panel will be shown on `targetTab` after switching to its workspace, matching
+  /// `refresh()`. When `afterPairTakesPanel` is true and an extension is currently showing (`shown != nil`),
+  /// `followPair` runs `closeSidePanel()` first (closing `shown` and `windowPanel`, while leaving other pages'
+  /// `pagePanels` intact).
+  func panelStays(on targetTab: BrowserTab?, runtime: TabRuntime, afterPairTakesPanel: Bool = false) -> Bool {
+    let active = shown
+    let pairClosesActive = afterPairTakesPanel && active != nil
+    guard let page = targetTab, let browser = runtime.browser(for: page) else {
+      return !pairClosesActive && windowPanel != nil && !windowPanelBeingReplaced && active === windowPanel
+    }
+    if let pageSession = pagePanels[browser.id], !(pairClosesActive && pageSession === active) { return true }
+    if pairClosesActive || windowPanelBeingReplaced { return false }
+    guard let session = windowPanel, let lookup = controller?.sidePanelLookup(session.extensionID, for: browser) else {
+      return false
+    }
+    if case .panel(let found) = lookup, found.isAllowedHere { return true }
+    return false
+  }
+
   /// The user closed the right panel, or put another side view in it, over `extensionID`'s panel: the side panel closes.
   func rightPanelLeft(_ extensionID: String) {
     guard let session = shown, session.extensionID == extensionID else { return }

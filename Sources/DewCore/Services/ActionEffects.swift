@@ -137,8 +137,12 @@ public protocol ActionEffects: AnyObject {
   /// True while the right panel is open only as a drag-to-split hover preview (`RightPanelState.showHover`), used so
   /// Undo of an actual Side delivery records that the panel was closed before the drag while non-Side drops stay as before.
   var isRightPanelHoverPreview: Bool { get }
+  /// True while the right panel is showing or opening a modal view (extension popup or extension side panel).
+  var isRightPanelModal: Bool { get }
   /// Puts the right panel back as `shown` says (`rightPanelShown`).
   func restoreRightPanel(_ shown: RightPanelShown)
+  /// Updates a saved split/closed return state behind an extension's side panel for the workspace being entered.
+  func updateExtensionSidePanelReturn(wantsSideOpen: Bool)
   /// The tab became the active page of its pane in the current workspace.
   func didActivate(_ tab: BrowserTab)
   /// The window is about to switch workspaces (before the destination workspace applies its pair/panel state).
@@ -187,7 +191,9 @@ public extension ActionEffects {
   func showSideHome() {}
   var rightPanelShown: RightPanelShown? { nil }
   var isRightPanelHoverPreview: Bool { false }
+  var isRightPanelModal: Bool { false }
   func restoreRightPanel(_ shown: RightPanelShown) {}
+  func updateExtensionSidePanelReturn(wantsSideOpen: Bool) {}
   func didActivate(_ tab: BrowserTab) {}
   func willSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
@@ -220,7 +226,9 @@ final class UndoMutedEffects: ActionEffects {
   func showSideHome() { base.showSideHome() }
   var rightPanelShown: RightPanelShown? { base.rightPanelShown }
   var isRightPanelHoverPreview: Bool { base.isRightPanelHoverPreview }
+  var isRightPanelModal: Bool { base.isRightPanelModal }
   func restoreRightPanel(_ shown: RightPanelShown) { base.restoreRightPanel(shown) }
+  func updateExtensionSidePanelReturn(wantsSideOpen: Bool) { base.updateExtensionSidePanelReturn(wantsSideOpen: wantsSideOpen) }
   func didActivate(_ tab: BrowserTab) { base.didActivate(tab) }
   func willSwitchWorkspace(from: Workspace?, to: Workspace) { base.willSwitchWorkspace(from: from, to: to) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
@@ -274,7 +282,11 @@ public final class RecordingEffects: ActionEffects {
   public var reopensPage: ((BrowserTab) -> Bool)?
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
-  public func hubEnteredAfterAway(_ hub: Workspace) { hubNewChats.append(hub) }
+  public var onHubEnteredAfterAway: (@MainActor (Workspace) -> Void)?
+  public func hubEnteredAfterAway(_ hub: Workspace) {
+    hubNewChats.append(hub)
+    onHubEnteredAfterAway?(hub)
+  }
   public func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
                            cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))
@@ -295,6 +307,7 @@ public final class RecordingEffects: ActionEffects {
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
+  public var onSetSplitScreen: (@MainActor (Bool) -> Void)?
   public func setSplitScreen(open: Bool) {
     splitScreenOpen = open
     if open {
@@ -303,6 +316,7 @@ public final class RecordingEffects: ActionEffects {
     } else {
       panel?.showing = false
     }
+    onSetSplitScreen?(open)
   }
   public var isSplitScreenOpen: Bool { splitScreenOpen == true }
   /// How many times the side panel's home was shown (no side page).
@@ -311,10 +325,15 @@ public final class RecordingEffects: ActionEffects {
   /// The right panel as the app would have it: set by the test, moved by `setSplitScreen` and `restoreRightPanel`.
   public var panel: RightPanelShown?
   public var isRightPanelHoverPreview = false
+  public var isRightPanelModal = false
   public var rightPanelShown: RightPanelShown? { panel }
   public func restoreRightPanel(_ shown: RightPanelShown) {
     panel = shown
     splitScreenOpen = shown.showing && shown.view == .sideWebView
+  }
+  public private(set) var extensionSidePanelReturnUpdates: [Bool] = []
+  public func updateExtensionSidePanelReturn(wantsSideOpen: Bool) {
+    extensionSidePanelReturnUpdates.append(wantsSideOpen)
   }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }

@@ -73,6 +73,15 @@ final class RowInputs {
   /// (`PreviewLook`). Written only when it changes, so the panel's width, written on each step of a divider drag, doesn't
   /// wake it.
   private(set) var sidePagesShow = false
+  /// The right panel is showing a non-split view (or an extension side panel's underlying non-split return view) that
+  /// stays open across a workspace switch when no extension side panel shows on the destination (`nonSplitPanelStays(_:inAgents:)`):
+  /// a swipe's preview reads it (`PreviewLook`).
+  private(set) var nonSplitPanelStays = false
+  /// Same for entering the Agents hub (which has no Ask Dew quick-access panel, so Ask Dew never blocks its side page).
+  private(set) var nonSplitPanelStaysInAgents = false
+  /// An extension side panel is currently showing (or opening) in the right panel (`extensionSidePanelActive(_:)`).
+  /// Kept here so `PreviewLook` never reads `rightPanel.isShowingOrOpening` directly during a divider drag.
+  private(set) var extensionSidePanelActive = false
   /// The main page whose row a dragged page held over its middle would pair with (`TabDragSession.attachTarget`): that
   /// row draws the lit dashed outline (`AttachDropOutline`). Rows don't read it: each reads its own flag
   /// (`isAttachTarget`), so a held page crossing a row's middle wakes the two rows involved, not every row in view.
@@ -183,6 +192,9 @@ final class RowInputs {
     if drag != now.drag { drag = now.drag }
     if hoveringCleanUp != now.hoveringCleanUp { hoveringCleanUp = now.hoveringCleanUp }
     if sidePagesShow != now.sidePagesShow { sidePagesShow = now.sidePagesShow }
+    if nonSplitPanelStays != now.nonSplitPanelStays { nonSplitPanelStays = now.nonSplitPanelStays }
+    if nonSplitPanelStaysInAgents != now.nonSplitPanelStaysInAgents { nonSplitPanelStaysInAgents = now.nonSplitPanelStaysInAgents }
+    if extensionSidePanelActive != now.extensionSidePanelActive { extensionSidePanelActive = now.extensionSidePanelActive }
     if attachTargetID != now.attachTargetID {
       if let old = attachTargetID { attachFlags[old]?.on = false }
       attachTargetID = now.attachTargetID
@@ -195,7 +207,9 @@ final class RowInputs {
   /// The sources, read as `TabRow.Shown` reads them.
   private static func sources(_ app: AppState) -> (common: Common, palette: PaletteColors, frameHighlight: NSColor,
                                                    pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool,
-                                                   attachTargetID: UUID?, sidePagesShow: Bool) {
+                                                   attachTargetID: UUID?, sidePagesShow: Bool,
+                                                   nonSplitPanelStays: Bool, nonSplitPanelStaysInAgents: Bool,
+                                                   extensionSidePanelActive: Bool) {
     let appPalette = app.palette
     var common = Common()
     common.magicScheme = app.preferences.colorScheme == .magic
@@ -206,21 +220,40 @@ final class RowInputs {
     common.pageRow = PageRowLayout(app.preferences.buttonLayout)
     let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)
     let frameHighlight = appPalette.frameHighlight
-    let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenShowsSideTab)
+    let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenWillShowSideTab)
     let session = app.sidebar.tabDrag
     let drag = session.map {
       Drag(lit: $0.showsSlot, held: ($0.draggedPosition != nil && $0.holdsRow) || $0.hoveredTarget == .pinnedSection,
            subTab: $0.draggedIsSubTab)
     }
     return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id,
-            sidePagesShow(app))
+            sidePagesShow(app), nonSplitPanelStays(app, inAgents: false), nonSplitPanelStays(app, inAgents: true),
+            extensionSidePanelActive(app))
   }
 
-  /// The right panel is open on Side pages, not a hover peek (`AppState.splitScreenShowsSideTab` without the current
-  /// workspace's Side page).
+  /// The right panel is open (or opening) on Side pages, not a hover peek (`AppState.splitScreenWillShowSideTab`
+  /// without the current workspace's Side page).
   static func sidePagesShow(_ app: AppState) -> Bool {
     let panel = app.rightPanel
-    return panel.showing && !panel.showHover && panel.sideViewType == .sideWebView
+    return panel.isShowingOrOpening && !panel.showHover && panel.sideViewType == .sideWebView
+  }
+
+  /// A non-split right panel (Downloads, Extensions, Cheat Sheet, extension popup, or Ask Dew when it won't
+  /// auto-collapse) — or an extension side panel's underlying non-split return view — stays open across a workspace
+  /// switch when no extension side panel shows on the destination. In the Agents hub, Ask Dew always closes on entry.
+  static func nonSplitPanelStays(_ app: AppState, inAgents: Bool = false) -> Bool {
+    app.rightPanel.nonSplitPanelStaysOnSwitch(
+      enteringAgents: inAgents,
+      autoCollapseAskDew: app.preferences.autoCollapseAskDew,
+      holdsAskDewOpen: app.holdsAskDewOpen,
+      extensionSidePanelShowsOnDestination: false
+    )
+  }
+
+  /// An extension side panel is currently showing (or opening) in the right panel, not a hover peek.
+  static func extensionSidePanelActive(_ app: AppState) -> Bool {
+    let panel = app.rightPanel
+    return panel.isShowingOrOpening && !panel.showHover && panel.extensionSidePanelID != nil
   }
 }
 

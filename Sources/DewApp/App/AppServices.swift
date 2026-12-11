@@ -277,7 +277,9 @@ final class AppServices {
                 newHere: !onboardingCompleted)
     AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
-    actions = BrowserActions(library: library, preferences: preferences)
+    let sidePageMemory = WorkspaceSidePageMemory(defaults: defaults)
+    sidePageMemory.prune(keeping: Set(library.workspaces.map(\.id)))
+    actions = BrowserActions(library: library, preferences: preferences, sidePageMemory: sidePageMemory)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     undoStack = UndoStack()
     downloads = DownloadsModel(scheduler: scheduler)

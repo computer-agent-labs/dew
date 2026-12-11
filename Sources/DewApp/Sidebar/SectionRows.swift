@@ -147,7 +147,7 @@ final class SectionLabel: NSView {
 
   private func readShown() -> Shown {
     guard let look = previewLook else {
-      return Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenShowsSideTab, colors: PaletteColors(app.palette))
+      return Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenWillShowSideTab, colors: PaletteColors(app.palette))
     }
     return Shown(focus: look.focus, splitSide: look.splitShowsSide, colors: PaletteColors(app.palette))
   }

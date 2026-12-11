@@ -699,7 +699,9 @@ extension BrowserWindows: ActionEffects {
   func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
   var rightPanelShown: RightPanelShown? { (closing?.effects ?? activeEffects).rightPanelShown }
   var isRightPanelHoverPreview: Bool { (closing?.effects ?? activeEffects).isRightPanelHoverPreview }
+  var isRightPanelModal: Bool { (closing?.effects ?? activeEffects).isRightPanelModal }
   func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
+  func updateExtensionSidePanelReturn(wantsSideOpen: Bool) { (closing?.effects ?? activeEffects).updateExtensionSidePanelReturn(wantsSideOpen: wantsSideOpen) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func willSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.willSwitchWorkspace(from: from, to: to) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }

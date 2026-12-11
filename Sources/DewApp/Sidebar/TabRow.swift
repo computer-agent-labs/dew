@@ -1556,7 +1556,8 @@ final class TabRow: NSView {
         // only for a row of the current workspace, the focused pane only for a page in a pane (`activeInList`).
         let inCurrent = row.inCurrentWorkspace
         let favorite = inCurrent && !preview && row.windowFavoriteOpen
-        let isPrimary = tab.isPrimary, isSecondary = tab.isSecondary
+        let isPrimary = tab.isPrimary
+        let isSecondary = row.isSecondaryForDisplay
         let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, favoriteOpen: favorite, space: space,
                                          previewLook: preview ? row.previewLook : nil)
         // `TabRowPill(tab:…)`'s pair rule: a main page with a side page attached is one row for both, active while either
@@ -1716,6 +1717,9 @@ final class TabRow: NSView {
   private static func pairSideHasKeys(_ tab: BrowserTab, space: RowSpace?, previewLook: PreviewLook? = nil) -> Bool {
     guard let workspace = tab.workspace, !tab.displayInSideView, !workspace.isAgents,
           focusSecondary(workspace, space: space, previewLook: previewLook) else { return false }
+    if let look = previewLook {
+      return workspace.attachedSide(of: tab).map { $0.id == look.secondaryTabID && !$0.liveState.pendingDeletion } == true
+    }
     return workspace.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
   }
 
@@ -1791,7 +1795,7 @@ final class TabRow: NSView {
   }
   private var windowSplitShowsSide: Bool {
     inputs?.refreshIfStale()
-    return inputs?.pane.splitShowsSide ?? app.splitScreenShowsSideTab
+    return inputs?.pane.splitShowsSide ?? app.splitScreenWillShowSideTab
   }
   /// Its page's workspace is the window's current one: a swipe's preview's always is; a list row's as its cell gives it
   /// (`cellCurrent`, value-compared in `Shown`: a parked cell's row isn't told of a switch); else the window's
@@ -1801,8 +1805,11 @@ final class TabRow: NSView {
     if let cellCurrent { return tab.workspace?.id == cellCurrent.id }
     return tab.workspace === app.currentWorkspace
   }
+  private var isSecondaryForDisplay: Bool {
+    isPreview ? (previewLook.map { $0.secondaryTabID == tab.id } ?? tab.isSecondary) : tab.isSecondary
+  }
   private var isHighlighted: Bool {
-    (tab.isPrimary && !favoriteOpen) || (tab.isSecondary && (isPreview ? previewSplitShowsSide : windowSplitShowsSide))
+    (tab.isPrimary && !favoriteOpen) || (isSecondaryForDisplay && (isPreview ? previewSplitShowsSide : windowSplitShowsSide))
   }
 
   /// A swipe preview row's split and pane with the keyboard, as they will be once its workspace is current.

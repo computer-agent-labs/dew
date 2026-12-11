@@ -185,6 +185,7 @@ extension BrowserActions {
         if let back, !library.isShownInOtherWindow(back) { goToWorkspace(back, userInitiated: false) } else { goToLastAccessedWorkspace() }
       }
       library.removeFromWorkspaces(playground)
+      sidePageMemory.forget(playground.id)
       if library.currentWorkspace === playground {
         library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
       }

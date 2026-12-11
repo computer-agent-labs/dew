@@ -9,6 +9,18 @@ import Foundation
 public final class BrowserActions {
   @ObservationIgnored public let library: BrowserLibrary
   @ObservationIgnored public let preferences: Preferences
+  @ObservationIgnored public let sidePageMemory: WorkspaceSidePageMemory
+  /// Re-entrant counter suppressing window-level right-panel callbacks from mutating loose side-page memory during
+  /// workspace switches and page-pairing transitions.
+  @ObservationIgnored private var suppressSidePageMemorySyncDepth = 0
+  /// True while a workspace switch or pairing transition is in flight so right-panel callbacks don't overwrite loose
+  /// side-page memory mid-transition.
+  public var suppressesSidePageMemorySync: Bool { suppressSidePageMemorySyncDepth > 0 }
+  func suppressingSidePageMemorySync<T>(_ body: () -> T) -> T {
+    suppressSidePageMemorySyncDepth += 1
+    defer { suppressSidePageMemorySyncDepth -= 1 }
+    return body()
+  }
   @ObservationIgnored public weak var effects: (any ActionEffects)?
   @ObservationIgnored private let fallbackEffects = NoEffects()
   var fx: any ActionEffects {
@@ -114,12 +126,44 @@ public final class BrowserActions {
   /// archiving, bringing back and using a thread stamp. E2E sets it days ahead.
   @ObservationIgnored public var agentClock: @MainActor () -> Date = { Date() }
 
-  public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil) {
+  public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil,
+              sidePageMemory: WorkspaceSidePageMemory = WorkspaceSidePageMemory()) {
     self.library = library
     self.preferences = preferences
     self.effects = effects
+    self.sidePageMemory = sidePageMemory
     // A page refiled in Agents opens again in its new thread's sign-ins.
     library.onAgentPagesRefiled = { [weak self] pages in _ = self?.fx.reopenInWorkspaceProfile(pages) }
+  }
+
+  /// Whether `workspace`'s current main page is showing its attached side page (`attachedSide(of:)`).
+  public func isShowingAttachedPair(_ workspace: Workspace) -> Bool {
+    guard !workspace.isAgents, let primary = workspace.primaryTab,
+          let attached = workspace.attachedSide(of: primary) else { return false }
+    return workspace.secondaryTab === attached
+  }
+
+  /// Whether the right panel stays on a non-split view when entering `workspace`: the Agents hub has no Ask Dew
+  /// quick-access panel, so an open Ask Dew panel closes on entry rather than blocking the hub's side page.
+  private func rightPanelStaysNonSplit(entering workspace: Workspace) -> Bool {
+    if fx.isRightPanelModal { return true }
+    guard let shown = fx.rightPanelShown, shown.showing else { return false }
+    if workspace.isAgents, shown.view == .assistant { return false }
+    return shown.view != .sideWebView && shown.view != .home
+  }
+
+  /// The right panel is open (or opening) on a side page, not a drag-to-split hover preview.
+  private var isSplitScreenShowingSidePage: Bool {
+    if fx.isRightPanelHoverPreview { return false }
+    if let shown = fx.rightPanelShown { return shown.showing && shown.view == .sideWebView }
+    return fx.isSplitScreenOpen
+  }
+
+  /// The right panel is open (or opening) on a side page or the empty split-screen home.
+  private var isSplitOrHomeOpen: Bool {
+    if fx.isRightPanelHoverPreview { return false }
+    if let shown = fx.rightPanelShown { return shown.showing && (shown.view == .sideWebView || shown.view == .home) }
+    return fx.isSplitScreenOpen
   }
 
   public var currentWorkspace: Workspace? { library.currentWorkspace }
@@ -149,7 +193,7 @@ public final class BrowserActions {
     voluntaryChange = true
     if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
-    if tab == nil { fx.showSideHome() }
+    if tab == nil, workspace === library.currentWorkspace { fx.showSideHome() }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
@@ -205,35 +249,63 @@ public final class BrowserActions {
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
-    // Shown in another window: that window comes forward with it (`BrowserLibrary.windowStateDidChange`), and the one
-    // the switch came from keeps its workspace and favorite as they are.
-    let leavesPrevious = !library.isShownInOtherWindow(workspace)
-    // To Quick from what this window showed: closing Quick's last page comes back here (`leaveEmptiedQuick`).
-    if leavesPrevious, workspace.isQuick, let previous {
-      workspace.liveState.cameFrom = .init(workspace: previous, favorite: library.activeFavorite)
+    suppressingSidePageMemorySync {
+      // Shown in another window: that window comes forward with it (`BrowserLibrary.windowStateDidChange`), and the one
+      // the switch came from keeps its workspace and favorite as they are.
+      let leavesPrevious = !library.isShownInOtherWindow(workspace)
+      // Capture the departing workspace's right-panel state before `library.currentWorkspace` changes.
+      let leftPair = previous.map { isShowingAttachedPair($0) } ?? false
+      let previousPanelWasSplit = leavesPrevious && isSplitScreenShowingSidePage
+      let previousPanelWasNonSplit = leavesPrevious && (previous.map { rightPanelStaysNonSplit(entering: $0) } ?? false)
+      // To Quick from what this window showed: closing Quick's last page comes back here (`leaveEmptiedQuick`).
+      if leavesPrevious, workspace.isQuick, let previous {
+        workspace.liveState.cameFrom = .init(workspace: previous, favorite: library.activeFavorite)
+      }
+      if leavesPrevious { library.activeFavorite = nil }
+      library.currentWorkspace = workspace
+      voluntaryChange = true
+      if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
+      if let primary = workspace.primaryTab { noteAccessed(primary, settlesWalk: !primary.isFreshNewPage) }
+      if leavesPrevious, let previous {
+        windowDidLeave(previous)
+        // Remember whether the departing workspace had its loose side page open; pairs and non-split panels leave its
+        // loose side-page memory untouched.
+        if !leftPair, !previousPanelWasNonSplit {
+          sidePageMemory.setOpen(previousPanelWasSplit && previous.secondaryTab != nil, for: previous)
+        }
+      }
+      if leavesPrevious { fx.willSwitchWorkspace(from: previous, to: workspace) }
+      // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
+      // page opened there from another workspace was set while the window didn't show it. Before the window shows the
+      // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.
+      if leavesPrevious, sideAskedFor != nil && workspace.secondaryTab === sideAskedFor {
+        if workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil {
+          // Side kept on the page asked for: a main page with no pair keeps no panel to give back (`beforePair`).
+          workspace.liveState.beforePair = nil
+        }
+        sidePageMemory.setOpen(true, for: workspace)
+        fx.setSplitScreen(open: true)
+      } else if leavesPrevious {
+        followPair(from: nil, to: workspace.primaryTab, in: workspace)
+        let paired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
+        if !paired {
+          let wantsSideOpen = workspace.secondaryTab != nil && sidePageMemory.isOpen(workspace)
+          if rightPanelStaysNonSplit(entering: workspace) {
+            fx.updateExtensionSidePanelReturn(wantsSideOpen: wantsSideOpen)
+          } else if wantsSideOpen {
+            if !isSplitScreenShowingSidePage { fx.setSplitScreen(open: true) }
+          } else {
+            if workspace.secondaryTab == nil { sidePageMemory.setOpen(false, for: workspace) }
+            let closingAssistantInAgents = workspace.isAgents && fx.rightPanelShown.map { $0.showing && $0.view == .assistant } == true
+            if isSplitOrHomeOpen || closingAssistantInAgents || (workspace.secondaryTab == nil && fx.rightPanelShown == nil) {
+              fx.setSplitScreen(open: false)
+            }
+          }
+        }
+      }
+      fx.didSwitchWorkspace(from: previous, to: workspace)
+      if let active = workspace.activeTab { fx.didActivate(active) }
     }
-    if leavesPrevious { library.activeFavorite = nil }
-    library.currentWorkspace = workspace
-    voluntaryChange = true
-    if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
-    if let primary = workspace.primaryTab { noteAccessed(primary, settlesWalk: !primary.isFreshNewPage) }
-    if leavesPrevious, let previous { windowDidLeave(previous) }
-    // A pair shown here: its split screen isn't the next workspace's general one.
-    let leftPair = previous.map { p in p.primaryTab.flatMap { p.attachedSide(of: $0) }.map { $0 === p.secondaryTab } ?? false }
-    if leavesPrevious { fx.willSwitchWorkspace(from: previous, to: workspace) }
-    // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
-    // page opened there from another workspace was set while the window didn't show it. Before the window shows the
-    // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.
-    if leavesPrevious, sideAskedFor == nil || workspace.secondaryTab !== sideAskedFor {
-      followPair(from: nil, to: workspace.primaryTab, in: workspace)
-      let paired = workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
-      if leftPair == true, !paired, !workspace.isAgents, fx.isSplitScreenOpen { fx.setSplitScreen(open: false) }
-    } else if leavesPrevious, workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil {
-      // Side kept on the page asked for: a main page with no pair keeps no panel to give back (`beforePair`).
-      workspace.liveState.beforePair = nil
-    }
-    fx.didSwitchWorkspace(from: previous, to: workspace)
-    if let active = workspace.activeTab { fx.didActivate(active) }
   }
 
   /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, and an emptied incognito
@@ -322,7 +394,10 @@ public final class BrowserActions {
       }
     }
     guard workspace !== library.currentWorkspace || !tab.isActiveInTabList else {
-      if tab.displayInSideView { fx.setSplitScreen(open: true) }
+      if tab.displayInSideView {
+        if workspace.attachedMain(of: tab) == nil { sidePageMemory.setOpen(true, for: workspace) }
+        fx.setSplitScreen(open: true)
+      }
       return
     }
     let sameWorkspace = workspace === library.currentWorkspace
@@ -337,8 +412,11 @@ public final class BrowserActions {
         setPrimary(main, in: workspace)
       }
       workspace.liveState.focusedOn = .secondary
-      fx.setSplitScreen(open: true)
       setSecondary(tab, in: workspace)
+      if sameWorkspace {
+        if workspace.attachedMain(of: tab) == nil { sidePageMemory.setOpen(true, for: workspace) }
+        fx.setSplitScreen(open: true)
+      }
     }
     if !sameWorkspace {
       sideAskedFor = tab.displayInSideView && workspace.attachedMain(of: tab) == nil ? tab : nil
@@ -728,17 +806,15 @@ public final class BrowserActions {
     if displayInSideView, switchToTab { hints.sideOpened(newTab.id) }
 
     if switchToTab {
-      if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
-      if !displayInSideView {
+      if displayInSideView {
+        goToTab(newTab, userInitiated: false)
+      } else {
+        if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
         endFavoriteForMainPage(in: workspace)
         setPrimary(newTab, in: workspace)
         workspace.liveState.focusedOn = .primary
-      } else {
-        setSecondary(newTab, in: workspace)
-        workspace.liveState.focusedOn = .secondary
-        fx.setSplitScreen(open: true)
+        if workspace !== library.currentWorkspace { goToWorkspace(workspace, userInitiated: false) }
       }
-      if workspace !== library.currentWorkspace { goToWorkspace(workspace, userInitiated: false) }
     }
     return newTab
   }
@@ -1402,7 +1478,7 @@ public final class BrowserActions {
               undoing || !workspace.secondaryTabs.contains(where: { !$0.liveState.pendingDeletion }) {
       // The split screen ⇧→ opened closes again (or shows what it showed): with nothing left in it, or on ⌘Z.
       fx.restoreRightPanel(panel)
-    } else if workspace.secondaryTab == nil {
+    } else if workspace.secondaryTab == nil, library.currentWorkspace === workspace {
       fx.showSideHome()
     }
   }
@@ -1821,10 +1897,12 @@ public final class BrowserActions {
       setPrimary(first, in: workspace)
     }
     workspace.showBadge = false
-    // Ask Dew stays open: it's the new workspace's quick access now (a switch with it open is an entry,
-    // `DewAgentChatController.workspaceEntered`, which closes it in Agents, the hub having none).
-    let asksDew = fx.rightPanelShown.map { $0.showing && $0.view == .assistant } == true
-    if workspace.secondaryTab == nil, !inOtherWindow, !asksDew { fx.setSplitScreen(open: false) }
+    // Ask Dew and other non-split panels stay open across workspace switches; when staying on an empty-Side workspace,
+    // close an open split screen.
+    if !switched, workspace.secondaryTab == nil, !inOtherWindow, !rightPanelStaysNonSplit(entering: workspace) {
+      sidePageMemory.setOpen(false, for: workspace)
+      if isSplitOrHomeOpen || fx.rightPanelShown == nil { fx.setSplitScreen(open: false) }
+    }
   }
 
   /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. ⌘↑ / ⌘↓ and the
@@ -1985,8 +2063,11 @@ public final class BrowserActions {
     // back to an ordinary workspace when it's put away, which a page can't do across the private browsing boundary.
     if let isPrivate, !ws.isPlayground { ws.isPrivate = isPrivate }
     if ws.isPrivate && !wasPrivate {
+      sidePageMemory.workspaceTurnedPrivate(ws.id)
       pagesTurnedPrivate(ws.tabs)
       onWorkspaceTurnedPrivate?(ws)
+    } else if !ws.isPrivate && wasPrivate && sidePageMemory.isOpen(ws) {
+      sidePageMemory.setOpen(true, for: ws)
     }
     if let ownProfile, !ws.isPrivate, !ws.isPlayground { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
     if userInitiated { ws.closesWhenEmpty = false }
@@ -2072,12 +2153,15 @@ public final class BrowserActions {
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.archive(ws, in: library)
+    let hadSideOpen = sidePageMemory.isOpen(ws)
+    sidePageMemory.forget(ws.id)
     unloadUnshownFavorites()
     // The whole workspace, its pages as they were.
     fx.registerUndo(title: "Workspace archived", menuName: "Archive Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
+      if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
       self.goToWorkspace(ws)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
@@ -2104,6 +2188,8 @@ public final class BrowserActions {
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.remove(ws, from: library)
+    let hadSideOpen = sidePageMemory.isOpen(ws)
+    sidePageMemory.forget(ws.id)
     if library.currentWorkspace === ws {
       library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
     }
@@ -2116,6 +2202,7 @@ public final class BrowserActions {
       if wasArchived { self.library.addToArchivedWorkspaces(ws) } else { self.restoreDeletedWorkspace(ws, at: originalIndex) }
       self.library.insertLinkRules(rules)
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
+      if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
       self.goToWorkspace(ws)
     }, cleanup: nil)
     if userInitiated {
