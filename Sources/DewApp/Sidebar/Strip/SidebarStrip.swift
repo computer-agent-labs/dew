@@ -42,6 +42,11 @@ final class SidebarStrip: NSView {
   private var atBottom = false
   /// On screen (not waiting above the window).
   private(set) var isShownOnScreen = false
+  /// A click outside the open drawer closes it (`watchOutsideClick`).
+  private var outsideClickMonitor: Any?
+  /// A press on a pill, a favorite or the rail while a drawer was open: its release decides, unless something was
+  /// dragged meanwhile (`outsideClick`).
+  private var outsidePress: (open: UUID, lift: UInt64, dragged: Bool)?
 
   init(app: AppState) {
     self.app = app
@@ -209,11 +214,15 @@ final class SidebarStrip: NSView {
     super.viewWillMove(toWindow: newWindow)
     if newWindow != nil {
       app.dragController.strip = self
+      watchOutsideClick()
     } else {
       if app.dragController.strip === self { app.dragController.strip = nil }
       dropDown.update(open: nil)
       app.layout.showingStripDropDown = false
       row.drag.stopWatchingEscape()
+      if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+      outsideClickMonitor = nil
+      outsidePress = nil
       // Gone mid-drag (the sidebar back to a column): its drag goes with it, never dropped later by a stray release, and
       // its monitors with it — including a strip-origin drag currently handed off to `DragController` (2026-12-06).
       if row.drag.lifted != nil {
@@ -2223,6 +2232,69 @@ final class RailFavorites: NSView {
         }
       }
     }
+  }
+}
+
+// MARK: A click outside the drawer closes it
+
+extension SidebarStrip {
+  /// A click outside the open drawer closes it (2026-12-12), as a click outside ☰'s list closes that: on the page, the
+  /// title row, the strip's empty span (its window-drag surface), anywhere else in this window. One on a pill, a
+  /// favorite or the rail waits for its release, after the click's own action (its pill closes it, another folder's
+  /// opens that one), and closes it only if nothing was dragged meanwhile: a pill carried into the open drawer, or a
+  /// tile reordered in the rail, keeps it. Clicks in the drawer are its own (a page picked there opens and the drawer
+  /// stays); a drag under way, here or the page drag, is left alone.
+  fileprivate func watchOutsideClick() {
+    guard outsideClickMonitor == nil else { return }
+    // Pointer action: none — a click outside the open drawer closes it, as a popover's would (plumbing)
+    outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] event in
+      MainActor.assumeIsolated { self?.outsideClick(event) }
+      return event
+    }
+  }
+
+  private func outsideClick(_ event: NSEvent) {
+    let drag = row.drag
+    // A drag of any kind under way (a pill or favorite lifted, a rail tile carried by the sidebar's drag): its release
+    // isn't a click. Read before the release reaches the drag, which ends it.
+    let dragging = drag.lifted != nil || app.sidebar.isDragging
+    if event.type == .leftMouseDragged {
+      if dragging, outsidePress?.dragged == false { outsidePress?.dragged = true }
+      return
+    }
+    if event.type == .leftMouseUp {
+      guard let press = outsidePress else { return }
+      outsidePress = nil
+      guard !press.dragged, !dragging else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.app.sidebar.stripDropDown == press.open, self.row.drag.lifted == nil,
+              self.row.drag.liftGeneration == press.lift, !self.app.sidebar.isDragging else { return }
+        self.app.sidebar.stripDropDown = nil
+      }
+      return
+    }
+    outsidePress = nil
+    guard let window, event.windowNumber == window.windowNumber, let open = app.sidebar.stripDropDown,
+          open != SidebarUIState.stripAllPagesID, app.stripDrawerItem != nil, !drawerClip.isHidden, !dragging else { return }
+    // What the click lands on (the window's own hit test: the drawer's shadow and the strip's own empty span aren't
+    // theirs).
+    let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
+    if let hit, hit.isDescendant(of: drawer) { return }
+    // Only these wait for their release: the strip's drag surface moves the window in the window server's loop, so its
+    // release never comes back here, and the strip's other controls don't need to act first.
+    if event.type == .leftMouseDown, let hit, waitsForRelease(hit) {
+      outsidePress = (open, drag.liftGeneration, false)
+      return
+    }
+    app.sidebar.stripDropDown = nil
+  }
+
+  /// A press here can be a click or the start of a drag: a pill, a favorite's tile, the rail.
+  private func waitsForRelease(_ hit: NSView) -> Bool {
+    hit.isDescendant(of: row.pills) || hit.isDescendant(of: rail)
+      || sequence(first: hit, next: \.superview).contains { $0 is StripFavoriteTile }
   }
 }
 
