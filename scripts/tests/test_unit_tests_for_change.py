@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s scripts/tests
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -95,6 +96,11 @@ FILES = {
 }
 
 
+# The made-up repository's Help/ test classes (each reads the Help pages).
+HELP = {f"DewCoreTests/{c}" for path, text in FILES.items() if path.startswith(selector.HELP_TESTS)
+        for c in re.findall(r"class (\w+): XCTestCase", text)}
+
+
 class SelectorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -103,6 +109,7 @@ class SelectorTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
+        self.git("config", "maintenance.auto", "false")   # a commit's detached maintenance outlives tearDown's rmtree
         for path, text in FILES.items():
             self.write(path, text)
         self.commit("base")
@@ -179,13 +186,37 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(verdict, "ALL")
         self.assertIn("no test declares DewCoreTests/SettingsSearchSourceTests", why[0])
 
-    def test_any_new_file_inside_a_unit_target_runs_everything(self):
-        for path in ("Sources/DewCore/Search/Spelling.swift", "Tests/DewCoreTests/Search/SpellingTests.swift"):
+    def test_a_new_file_inside_a_unit_target_maps_like_a_changed_one(self):
+        # A new source: the tests named after it, the tests naming what it declares (a changed test here), one step
+        # out, its folder's tests and the scans. A new test file: its own classes and the tests naming what it declares.
+        self.write("Sources/DewCore/Search/Spelling.swift", "struct Spelling {}\n")
+        self.write("Sources/DewCore/Hindsight/StoreFit.swift", "enum StoreFit {\n  static func width() {}\n}\n")
+        self.write("Tests/DewCoreTests/Search/SpellingTests.swift",
+                   "import XCTest\nfinal class SpellingTests: XCTestCase {\n  func testIt() { _ = Spelling() }\n}\n")
+        self.write("Tests/DewCoreTests/Hindsight/HindsightStoreTests.swift",
+                   "import XCTest\nfinal class HindsightStoreTests: XCTestCase {\n  func testFit() { StoreFit.width() }\n}\n")
+        self.write("Sources/DewCore/Leftovers/LeftoverPages.swift",
+                   "struct LeftoverPages {\n  func close() { SiteMatching.host(); StoreFit.width() }\n}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertEqual(classes, {
+            "DewCoreTests/SpellingTests",       # named after Spelling, and new itself
+            "DewCoreTests/HindsightStoreTests",  # names StoreFit
+            "DewCoreTests/LeftoverPagesTests",   # one step out: LeftoverPages uses StoreFit
+            "DewCoreTests/QueryRankerTests", "DewCoreTests/SearchHistoryTests",   # Spelling's folder
+            "DewCoreTests/SearchEnginesTests", "DewCoreTests/RankAssertTests",
+        } | SCANS)
+
+    def test_a_new_file_no_test_maps_to_or_new_test_support_runs_everything(self):
+        for path, text, reason in (
+                ("Sources/DewCore/Search/Lonely.swift", "struct Lonely {}\n", "no test maps to it"),
+                ("Tests/DewCoreTests/Search/SpellingFixtures.swift", "func makeSpelling() {}\n", "test support"),
+                ("Tests/DewCoreTests/Search/SpellingHelper.swift", "func spell() {}\n", "no test class of its own")):
             with self.subTest(path=path):
-                self.write(path, "import XCTest\nfinal class SpellingTests: XCTestCase {}\n")
+                self.write(path, text)
                 verdict, _, why = self.run_selector()
                 self.assertEqual(verdict, "ALL")
-                self.assertIn("new inside a unit target", why[0])
+                self.assertIn(reason, why[0])
                 self.base = self.git("rev-parse", "HEAD").strip()
 
     def test_a_new_file_outside_the_unit_targets_runs_only_its_readers(self):
@@ -283,39 +314,133 @@ class SelectorTests(unittest.TestCase):
 
     # The fail-safe rules.
 
-    def test_a_private_checkout_of_its_own_with_changes_runs_everything(self):
-        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
-        head = self.commit("change")
+    def private(self, *args):
+        return subprocess.run(["git", "-C", "Private", "-c", "user.email=t@example.com", "-c", "user.name=t",
+                               "-c", "maintenance.auto=false", *args],
+                              capture_output=True, text=True, check=True).stdout
+
+    def private_checkout(self):
+        """Private/ as a checkout of its own on its main, ignored by the public one, as Dew's checkouts have it."""
         with open(".git/info/exclude", "a") as f:
-            f.write("/Private/\n")   # the public checkout ignores the private one cloned into it
+            f.write("/Private/\n")
+        for path, text in {
+            "Private/Sources/DewCore/Search/QuerySpeller.swift": "struct QuerySpeller {}\n",
+            "Private/Sources/DewCore/Help/TipDeck.swift": "enum TipDeck {\n  static let all = 1\n}\n",
+            "Private/Tests/DewCoreTests/Help/TipDeckTests.swift": (
+                "import XCTest\nfinal class TipDeckTests: XCTestCase {\n  func testIt() { _ = TipDeck.all }\n}\n"),
+            "Private/Tests/DewCoreTests/Search/RankSpellTests.swift": (
+                "import XCTest\nfinal class RankSpellTests: XCTestCase {\n  func testIt() { rankAll() }\n}\n"),
+            "Private/Sources/DewApp/Chat.swift": "final class Chat {}\n",
+            "Private/Tests/Fixtures/agents/fake-agent.py": "print()\n",
+            "Private/docs/notes.md": "# Notes\n",
+            # The bridge DewExtras finds by name, and a store only it uses.
+            "Private/Sources/DewCore/Extras/Bridge.swift": "final class Bridge {\n  func on() -> Bool { CardStore.on }\n}\n",
+            "Private/Sources/DewCore/Help/CardStore.swift": "enum CardStore {\n  static let on = true\n}\n",
+            "Private/Tests/DewCoreTests/Help/CardStoreTests.swift": (
+                "import XCTest\nfinal class CardStoreTests: XCTestCase {\n  func testIt() { _ = CardStore.on }\n}\n"),
+        }.items():
+            self.write(path, text)
+        self.private("init", "-q", "-b", "main")
+        self.private("add", "-A")
+        self.private("commit", "-q", "-m", "base")
+
+    def test_a_private_checkout_maps_its_own_changes(self):
+        # A Private/ folder that isn't a checkout of its own (ignored here) is no part of the change.
+        with open(".git/info/exclude", "a") as f:
+            f.write("/Private/\n")
+        self.write("Private/notes.txt", "x\n")
+        self.assertEqual(selector.select(self.base)[:2], ("SOME", set()), "a Private/ that isn't a checkout")
+        self.private_checkout()
+        query_ranker = FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"]
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", query_ranker + "//\n")
+        head = self.commit("change")
 
         def run():
             out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", self.base, head], capture_output=True, text=True)
             return out.stdout, out.stderr
 
-        def private(*args):
-            return subprocess.run(["git", "-C", "Private", "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
-                                  capture_output=True, text=True, check=True).stdout
-
         selective = "-only-testing:DewCoreTests/QueryRankerTests\n"
-        self.write("Private/notes.txt", "x\n")
-        self.assertEqual(run()[0], selective, "a Private/ that isn't a checkout of its own")
-        private("init", "-q", "-b", "main")
-        private("add", "-A")
-        private("commit", "-q", "-m", "base")
-        self.assertEqual(run()[0], selective, "a clean private checkout on its main")
-        private("switch", "-q", "-c", "work")
-        self.write("Private/Sources/DewApp/Chat.swift", "final class Chat {}\n")
-        private("add", "-A")
-        private("commit", "-q", "-m", "chat")
+        self.assertEqual(run()[0], selective, "a clean private checkout")
+        # Committed on a branch and uncommitted: a DewCore source in its folder, a new private test, an app file.
+        self.private("switch", "-q", "-c", "work")
+        self.write("Private/Sources/DewCore/Help/TipDeck.swift", "enum TipDeck {\n  static let all = 2\n}\n")
+        self.private("commit", "-q", "-am", "cards")
+        self.write("Private/Tests/DewCoreTests/Search/SpellTests.swift",
+                   "import XCTest\nfinal class SpellTests: XCTestCase {\n  func testIt() { _ = QuerySpeller() }\n}\n")
+        self.write("Private/Sources/DewApp/Chat.swift", "final class Chat { var x = 1 }\n")
+        self.write("Private/docs/notes.md", "# Notes\nmore\n")
+        out, err = run()
+        self.assertEqual(set(out.split()), {f"-only-testing:{c}" for c in {
+            "DewCoreTests/QueryRankerTests",
+            "DewCoreTests/TipDeckTests",   # names TipDeck
+            # Help/ in both trees: Private's other class and the public folder's (HELP)
+            "DewCoreTests/CardStoreTests",
+            "DewCoreTests/SpellTests",       # a new private test: its own class
+        } | HELP | SCANS})                   # the app file under Private/'s Sources: read by the scans
+        self.assertIn("Private/ ", err)
+        self.assertIn("M Private/Sources/DewCore/Help/TipDeck.swift", err)
+        self.assertIn("A Private/Tests/DewCoreTests/Search/SpellTests.swift", err)
+        self.assertIn("M Private/docs/notes.md: 0", err)
+        # A fixture the private tests read is test support, as public's are.
+        self.write("Private/Tests/Fixtures/agents/fake-agent.py", "print(1)\n")
         out, err = run()
         self.assertEqual(out, "ALL\n")
-        self.assertIn("1 commit(s) ahead of main", err)
-        private("switch", "-q", "main")
-        self.write("Private/Sources/DewApp/Chat.swift", "final class Chat {}\n")
-        out, err = run()
-        self.assertEqual(out, "ALL\n", "an uncommitted private file")
-        self.assertIn("uncommitted files", err)
+        self.assertIn("Private/Tests/Fixtures/agents/fake-agent.py: test support", err)
+
+    def test_private_history_maps_reverts_and_runs_everything_for_deletes_and_strays(self):
+        self.private_checkout()
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        self.commit("docs")
+        self.private("switch", "-q", "-c", "work")
+        cards = "Private/Sources/DewCore/Help/TipDeck.swift"
+        self.write(cards, "enum TipDeck {\n  static let all = 2\n}\n")
+        self.private("commit", "-q", "-am", "cards")
+        self.write(cards, "enum TipDeck {\n  static let all = 1\n}\n")
+        self.private("commit", "-q", "-am", "cards back")
+        verdict, classes, reasons, _ = selector.select(self.base)
+        self.assertEqual(verdict, "SOME", "changed and changed back: no net diff, but its tests still run")
+        self.assertIn("DewCoreTests/TipDeckTests", classes)
+        self.assertIn(("M", cards), {(r[0], r[1]) for r in reasons})
+        # A deleted private source, as a public one: everything.
+        os.remove("Private/Sources/DewCore/Search/QuerySpeller.swift")
+        verdict, _, _, why = selector.select(self.base)
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("QuerySpeller.swift: deleted or renamed inside a unit target", why[0])
+        self.private("checkout", "--", ".")
+        # The bridge, and a file only the bridge uses: its callers reach both without naming them.
+        for path, text, reason in (
+                ("Private/Sources/DewCore/Extras/Bridge.swift",
+                 "final class Bridge {\n  func on() -> Bool { !CardStore.on }\n}\n", "shared: DewCore/Extras/"),
+                ("Private/Sources/DewCore/Help/CardStore.swift",
+                 "enum CardStore {\n  static let on = false\n}\n", "used by Private/Sources/DewCore/Extras/Bridge.swift")):
+            with self.subTest(path=path):
+                self.write(path, text)
+                verdict, _, _, why = selector.select(self.base)
+                self.assertEqual(verdict, "ALL")
+                self.assertIn(reason, why[0])
+                self.private("checkout", "--", ".")
+        # History with no commit in common with its main.
+        self.private("switch", "-q", "--orphan", "stray")
+        self.private("commit", "-q", "--allow-empty", "-m", "stray")
+        verdict, _, _, why = selector.select(self.base)
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("no commit in common with its main", why[0])
+
+    def test_a_public_change_runs_the_private_tests_that_name_it(self):
+        self.private_checkout()
+        self.write("Sources/DewCore/Search/QueryRanker.swift", "struct QueryRanker {\n  func rank() { }\n}\nfunc rankAll() {}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/RankSpellTests", classes)   # names rankAll, and in Search/ in Private's tree
+        self.assertNotIn("DewCoreTests/TipDeckTests", classes)
+
+    def test_a_private_checkout_with_no_main_runs_everything(self):
+        self.private_checkout()
+        self.private("branch", "-m", "main", "trunk")
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("no main to compare with", why[0])
 
     def test_a_base_that_cant_be_resolved_runs_everything(self):
         out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", "no-such-commit"], capture_output=True, text=True)
@@ -457,11 +582,14 @@ class SelectorTests(unittest.TestCase):
                               text=True, check=True).stdout.strip()
         os.chdir(root)
         tree = selector.Tree("HEAD")
+        private = selector.private_checkout()
+        if isinstance(private, tuple):   # Private/'s tests join DewCoreTests
+            tree.nest(selector.Tree("HEAD", private[0], selector.PRIVATE))
         repo = selector.Repo(tree, tree)
         self.assertTrue(repo.test_classes)
         self.assertEqual(repo.unlisted_readers, [], "add their classes to READERS or FIXTURE_READERS")
         self.assertEqual({c for c in repo.help_classes}, {f"DewCoreTests/{c}" for p in repo.test_files
-                         if p.startswith(selector.HELP_TESTS) for c in repo.classes_in.get(p, ())})
+                         if p.startswith(selector.HELP_TEST_FOLDERS) for c in repo.classes_in.get(p, ())})
 
 
 class DefaultBaseTests(SelectorTests):
