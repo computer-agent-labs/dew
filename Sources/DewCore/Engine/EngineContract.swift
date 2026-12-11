@@ -1756,6 +1756,12 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// `contentSetting` reads it as `.allow`, but nothing keeps it and it ends with the visit. False otherwise, and on an
   /// engine without the patch.
   func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool
+  /// The origins in `profile` that asked for the camera or microphone or had either set (a page's own origin, an
+  /// extension's `chrome-extension://<id>/`): where a kept answer may be. Empty on an engine that doesn't keep them.
+  func mediaOrigins(profile: ProfileKind) -> [URL]
+  /// Runs `block` once `profile` has loaded (Chromium reads a profile's settings only then; its content settings read
+  /// as the default before): at once when it has, else when it's ready. On an engine without profiles: at once.
+  func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void)
   /// Delete an isolated profile's data (profile deleted): its browsers close, its cookies and cache go at once and its
   /// folder, site storage too, at the next launch; an incognito context: close its browsers.
   /// Cookie / data calls on an incognito context that doesn't exist (no open page) do nothing and never create one.

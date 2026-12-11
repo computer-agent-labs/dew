@@ -67,6 +67,9 @@ public struct ExtensionPillLayout: Equatable, Sendable {
 public final class ExtensionsModel {
   @ObservationIgnored public let controller: any ExtensionsController
   @ObservationIgnored private let persistence: any ExtensionSettingsPersistence
+  /// An extension uninstalled (here, or from another Mac), or gone from Chrome's list otherwise: the app forgets what it
+  /// kept for it (its camera and microphone row).
+  @ObservationIgnored public var onUninstalled: (String) -> Void = { _ in }
   public private(set) var installed: [ExtensionInfo] = [] { didSet { revision &+= 1 } }
   /// Goes up with every change to `installed` or `settings` (an install, an update, Chrome turning one off, a scope or
   /// pin change, a synced change): what was worked out from them before is current while it's unchanged.
@@ -265,6 +268,9 @@ public final class ExtensionsModel {
     let gone = Set(settings.knownIDs.filter { !ids.contains($0) })
     let lostProfile = noteAccountChanges(gone: gone)
     if lostProfile { keepDefaultsOfLostProfile(gone: gone) }
+    // Gone from Chrome's list between two good listings (removed outside Dew, or by itself): its row goes, as with
+    // Dew's Uninstall. Not when the whole profile was lost: those install again.
+    if !lostProfile { for id in gone.sorted() { onUninstalled(id) } }
     // Once a run: a saved default that's neither installed nor waiting for its install hands back to Dew's own. Earlier
     // builds saved a pick before its install, so a declined or abandoned one stayed the default: no password manager at
     // all. An installed but disabled one stays.
@@ -764,6 +770,7 @@ public final class ExtensionsModel {
     }
     apply(.disabled, to: id)
     settings.knownIDs.removeAll { $0 == id }
+    onUninstalled(id)
     Analytics.capture(.extensionRemoved)
     if settings.defaultPasswordManager == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
     // Dew's own blocker (uBlock Origin Lite) removed: ads show (Dew's own again would install it again); another

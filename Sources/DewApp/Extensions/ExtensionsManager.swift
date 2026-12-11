@@ -1906,6 +1906,16 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       case .controls: items.append(.button("Stop controlling pages") { debuggers.stop(info.id) })
       }
     }
+    // Its kept camera or microphone answer (its card's Always allow or Never allow): Website settings with it chosen,
+    // where it can be changed or reset.
+    if let sites = app.commandSystem?.sitePreferences,
+       !ExtensionMediaEditor.listed([info], store: sites.store, engine: sites.engine).isEmpty {
+      let app = app
+      items.append(.divider)
+      items.append(.button("Camera and microphone") {
+        app.commandSystem?.env.modals.present(.preferencesList(host: ExtensionMediaEditor.listKey(info.id)))
+      })
+    }
     items.append(.divider)
     if enabled { items.append(.button("Disable") { system.disable(info.id) }) }
     items.append(.button("Uninstall") { system.uninstall(info.id) })

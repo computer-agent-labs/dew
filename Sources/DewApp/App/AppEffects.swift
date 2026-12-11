@@ -1234,8 +1234,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                extensionPage: (any BrowserHandle)? = nil) {
     let watched = WatchedMediaCaptureRequest(mediaCapture)
     watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
-    let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow,
-                                                  isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false)
+    let isPrivate = tab.map { app.runtime.isPrivate($0) } ?? false
+    // Its lasting answer ("Always allow", "Never allow") is the site's row (the extension's for an extension's page): every
+    // workspace's profile gets it, and it syncs. A private page's stays with it.
+    if !isPrivate, (browser ?? extensionPage)?.profile.isIncognito != true {
+      let site = mediaCapture.site
+      watched.lasting = { [weak app] allowed, kinds in app?.runtime.keepMediaAnswer(allowed: allowed, kinds: kinds, site: site) }
+    }
+    let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow, isPrivate: isPrivate)
     if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     ask(modal, for: tab, asking: browser)

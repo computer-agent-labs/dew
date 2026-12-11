@@ -2430,6 +2430,8 @@ final class UISuites: E2ESuiteProvider {
       addExtensionInstallTests(s)
       // MARK: The Extensions panel: +, the empty panel, tiles three a row (UIExtensionsManagerTests.swift)
       addExtensionsManagerTests(s)
+      // MARK: An extension's kept camera / microphone in Site settings (UIExtensionMediaSettingsTests.swift)
+      addExtensionMediaSettingsTests(s)
       addExtensionPermissionsTests(s)
       // MARK: An extension's pages asking for the microphone (UIExtensionMediaTests.swift)
       addExtensionMediaTests(s)

@@ -173,6 +173,12 @@ public final class RoutingEngine: BrowserEngine {
 
   public func thirdPartyCookieSites(profile: ProfileKind) -> [String] { primary.thirdPartyCookieSites(profile: profile) }
 
+  public func mediaOrigins(profile: ProfileKind) -> [URL] { primary.mediaOrigins(profile: profile) }
+
+  public func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) {
+    primary.whenProfileReady(profile, run: block)
+  }
+
   public func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
     primary.storageAccessGrants(onSite: site, profile: profile)
   }

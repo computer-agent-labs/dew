@@ -1692,6 +1692,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // (the edit itself wrote the shared profile and the page's).
       if preference == nil { app?.enginePreferences.applyDefaultContentSettings() } else { app?.runtime.savedSiteSettings.refresh() }
     }
+    // A site's camera or microphone chosen in its settings: the person's own now, not what the one-time merge filled.
+    siteStore.onContentSettings = { [weak app] preference, writes in
+      guard let host = PagePreference.normalizedHost(preference?.host), !host.isEmpty else { return }
+      let kinds: [SitePermissionKind] = writes.compactMap { $0.kind == .camera ? .camera : $0.kind == .microphone ? .microphone : nil }
+      if !kinds.isEmpty { app?.runtime.savedSiteSettings.mediaChosen(host: host, kinds: kinds) }
+    }
     // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
     let privateSiteStore = PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
       app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
@@ -1857,6 +1863,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
     // A camera or microphone question from an extension's popup or side panel: Dew's card on the page it acts on, gone
     // with the extension's page.
+    // Uninstalled: its camera and microphone row goes (the engine clears its answers in every profile itself).
+    extensions.model.onUninstalled = { [weak self] id in self?.appState?.runtime.forgetExtensionRow(id) }
     extensions.askMediaCapture = { [weak self] request, asker, page in
       guard let app = self?.appState else { request.respond(allowed: [], remember: false); return }
       app.effects.present(mediaCapture: request, for: page.flatMap { app.runtime.tab(for: $0) }, extensionPage: asker)

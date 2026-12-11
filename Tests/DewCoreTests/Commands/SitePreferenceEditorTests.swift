@@ -275,4 +275,136 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(engine.profileContentSettings[workspace]?["camera|https://meet.example"], .block)
     XCTAssertEqual(engine.profileContentSettings[.shared]?["camera|https://meet.example"], .block)
   }
+
+  // MARK: An extension's camera and microphone (its row, keyed by its id; its origin chrome-extension://<id>/)
+
+  private func extensionInfo(_ id: String, _ name: String) -> ExtensionInfo {
+    ExtensionInfo(id: id, name: name, version: "1", description: "", isEnabled: true, iconPNG: nil, hasPopup: false, optionsURL: nil,
+                  homepageURL: nil, isUnpacked: false, permissions: [])
+  }
+
+  /// Chrome's ids are 32 letters a to p.
+  private func id(_ letter: Character) -> String { String(repeating: letter, count: 32) }
+
+  func testExtensionsWithAKeptCameraOrMicrophoneAreListedByName() {
+    let origin = { (id: String) in URL(string: "chrome-extension://\(id)/")! }
+    let installed = [extensionInfo(id("a"), "Zed Recorder"), extensionInfo(id("b"), "Nothing kept"), extensionInfo(id("c"), "a meeting notes"),
+                     extensionInfo(id("d"), "Allowed once")]
+    // Its row (a card's Always allow), one kept by the engine alone (before the merge), one allowed this time only.
+    let zed = PagePreference(host: id("a"))
+    zed.microphone = .always
+    store.sitePreferences.append(zed)
+    engine.setContentSetting(.camera, origin: origin(id("c")), value: .block, profile: .shared)
+    engine.simulateAllowOnce(.microphone, origin: origin(id("d")), profile: .shared)
+    // One not installed here (another Mac's row): it can't ask, so it isn't listed.
+    let elsewhere = PagePreference(host: id("e"))
+    elsewhere.microphone = .always
+    store.sitePreferences.append(elsewhere)
+    XCTAssertEqual(ExtensionMediaEditor.listed(installed, store: store, engine: engine).map(\.id), [id("c"), id("a")],
+                   "kept answers only (not Allow this time), by name")
+    XCTAssertEqual(ExtensionMediaEditor.extensionID(ofListKey: ExtensionMediaEditor.listKey(id("a").uppercased())), id("a"))
+    XCTAssertNil(ExtensionMediaEditor.extensionID(ofListKey: "meet.example"), "a site's host is never an extension's key")
+    XCTAssertEqual(SitePreferencesHost(store: store, engine: engine).listedHosts(thirdPartyCookiesBlockedEverywhere: false), [],
+                   "an extension's row is never listed as a site")
+    // The Default row's Never blocks every site and extension: an extension's own Never is no different then.
+    store.defaultPreference.camera = .deny
+    engine.setDefaultContentSetting(.camera, value: .block)  // as the app gives Chromium the Default row (`EnginePreferences`)
+    XCTAssertEqual(ExtensionMediaEditor.listed(installed, store: store, engine: engine).map(\.id), [id("a")])
+  }
+
+  func testAnExtensionsEditsAreItsRowAndGoToItsOwnOrigin() {
+    let recorder = id("k"), origin = "chrome-extension://\(id("k"))/"
+    let editor = ExtensionMediaEditor(extensionID: recorder.uppercased(), name: "Meeting Recorder", store: store, engine: engine)
+    XCTAssertEqual(editor.title, "Settings for Meeting Recorder")
+    XCTAssertEqual(editor.permission(.microphone), .ask)
+    XCTAssertFalse(editor.canReset)
+    editor.setPermission(.microphone, .always)
+    editor.setPermission(.camera, .deny)
+    XCTAssertEqual(store.sitePreferences.map(\.host), [recorder], "its row, keyed by its id")
+    XCTAssertEqual(store.sitePreferences.first?.microphone, .always)
+    XCTAssertEqual(engine.contentSettings["microphone|\(origin)"], .allow, "written for its own origin")
+    XCTAssertEqual(engine.contentSettings["camera|\(origin)"], .block)
+    XCTAssertFalse(engine.contentSettings.keys.contains { $0.contains("https://") }, "never a site's https origin")
+    XCTAssertTrue(editor.canReset)
+    editor.reset()
+    XCTAssertTrue(store.sitePreferences.isEmpty, "Reset: its row goes")
+    XCTAssertEqual(engine.contentSettings["microphone|\(origin)"], .default)
+    XCTAssertFalse(editor.canReset)
+    // Uninstalled while its settings are open: an edit makes no row, so installed again it asks again.
+    let gone = ExtensionMediaEditor(extensionID: recorder, name: "Meeting Recorder", store: store, engine: engine, isInstalled: { false })
+    let before = engine.contentSettings
+    gone.setPermission(.camera, .always)
+    gone.reset()
+    XCTAssertTrue(store.sitePreferences.isEmpty)
+    XCTAssertEqual(engine.contentSettings, before, "nothing written for an extension no longer installed")
+  }
+
+  // MARK: Camera and microphone answers as rows (shared by every profile)
+
+  /// A card's Always allow / Never allow is its site's row (an extension's by its id); nothing for what the Default row
+  /// gives anyway, and a row left matching the default goes.
+  func testACardsLastingAnswerIsItsSitesRow() {
+    XCTAssertTrue(SitePreferenceRules.keepMediaAnswer(.always, kind: .camera, host: "meet.example", store: store))
+    XCTAssertEqual(store.sitePreferences.map(\.host), ["meet.example"])
+    XCTAssertEqual(store.sitePreferences[0].camera, .always)
+    XCTAssertTrue(SitePreferenceRules.keepMediaAnswer(.deny, kind: .camera, host: "meet.example", store: store), "the answer now replaces it")
+    XCTAssertEqual(store.sitePreferences[0].camera, .deny)
+    XCTAssertTrue(SitePreferenceRules.keepMediaAnswer(.ask, kind: .camera, host: "meet.example", store: store))
+    XCTAssertTrue(store.sitePreferences.isEmpty, "back to the default: the row goes")
+    XCTAssertFalse(SitePreferenceRules.keepMediaAnswer(.ask, kind: .microphone, host: "quiet.example", store: store), "no row for the default")
+    XCTAssertFalse(SitePreferenceRules.keepMediaAnswer(.always, kind: .location, host: "maps.example", store: store), "camera and microphone only")
+    XCTAssertEqual(SitePreferenceRules.mediaRowHost(of: URL(string: "http://www.Meet.example:8443/")), "meet.example")
+    XCTAssertEqual(SitePreferenceRules.mediaRowHost(of: URL(string: "chrome-extension://\(id("k"))/")), id("k"))
+    XCTAssertEqual(SitePreferenceRules.origins(host: id("k"), pageURL: nil), [URL(string: "chrome-extension://\(id("k"))/")!])
+    XCTAssertFalse(SitePreferenceRules.isExtensionHost("meet.example"))
+  }
+
+  /// The one-time merge of answers kept in profiles fills only a row with no value of its own; among the old answers,
+  /// Never wins (over one an earlier merge filled); a row's own value always decides; an answer that's the Default's
+  /// is none.
+  func testMergedAnswersFillOnlyEmptyRowsAndNeverWinsAmongThem() {
+    typealias Answer = SavedSiteContentSettings.MediaAnswer
+    var filled: [String: PagePreference.Permission] = [:]
+    @discardableResult func merge(_ answers: [Answer]) -> Bool { SitePreferenceRules.mergeMediaAnswers(answers, store: store, filled: &filled) }
+    func camera(_ host: String) -> PagePreference.Permission? { store.sitePreferences.first { $0.host == host }?.camera }
+    // A first profile's Allow fills; another's Never (an older answer too) wins over it; an Allow never undoes a Never.
+    XCTAssertTrue(merge([Answer(host: "meet.example", kind: .camera, value: .always)]))
+    XCTAssertEqual(camera("meet.example"), .always)
+    merge([Answer(host: "meet.example", kind: .camera, value: .deny)])
+    XCTAssertEqual(camera("meet.example"), .deny, "Never wins among the old answers")
+    merge([Answer(host: "meet.example", kind: .camera, value: .always)])
+    XCTAssertEqual(camera("meet.example"), .deny)
+    // In one profile, both: Never.
+    merge([Answer(host: "both.example", kind: .camera, value: .always), Answer(host: "both.example", kind: .camera, value: .deny)])
+    XCTAssertEqual(camera("both.example"), .deny)
+    // A row's own value (Settings, a card, another Mac) decides, even against an old Never.
+    let own = PagePreference(host: "own.example")
+    own.camera = .always
+    store.sitePreferences.append(own)
+    XCTAssertFalse(merge([Answer(host: "own.example", kind: .camera, value: .deny)]))
+    XCTAssertEqual(own.camera, .always, "the row's own Allow stays")
+    // Under a Default Never, every origin reads Never: no answer. A zoom-only row and an "Ask me first" row are left alone.
+    store.defaultPreference.camera = .deny
+    let zoomed = PagePreference(host: "zoomed.example")
+    zoomed.zoomFactor = 1.25
+    let asks = PagePreference(host: "asks.example")
+    asks.camera = .ask
+    store.sitePreferences += [zoomed, asks]
+    XCTAssertFalse(merge([Answer(host: "zoomed.example", kind: .camera, value: .deny), Answer(host: "asks.example", kind: .camera, value: .deny),
+                          Answer(host: "new.example", kind: .camera, value: .deny)]))
+    XCTAssertNil(zoomed.camera, "the Default's block isn't the site's Never")
+    XCTAssertEqual(asks.camera, .ask, "a site let to ask under Default Never still asks")
+    XCTAssertNil(camera("new.example"), "no row made for the Default's value")
+  }
+
+  /// A private page keeps apart: a saved row's camera / microphone Never applies there, its Allow doesn't; a private
+  /// page's own row applies whole.
+  func testAPrivatePageTakesASavedNeverButNotASavedAllow() {
+    let row = PagePreference(host: "meet.example")
+    row.camera = .always
+    row.microphone = .deny
+    XCTAssertNil(SitePreferenceRules.mediaAnswer(.camera, of: row, savedRowOnPrivatePage: true))
+    XCTAssertEqual(SitePreferenceRules.mediaAnswer(.microphone, of: row, savedRowOnPrivatePage: true), .deny)
+    XCTAssertEqual(SitePreferenceRules.mediaAnswer(.camera, of: row, savedRowOnPrivatePage: false), .always)
+  }
 }

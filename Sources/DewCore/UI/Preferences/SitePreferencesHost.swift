@@ -21,7 +21,8 @@ public struct SitePreferencesHost {
   /// need each such workspace's profile loaded (Chromium reads only a loaded profile's settings) and a list row per
   /// profile, whose editor acts on that profile.
   public func listedHosts(thirdPartyCookiesBlockedEverywhere: Bool, profile: ProfileKind = .shared) -> [String] {
-    let rows = store.sitePreferences.compactMap(\.host)
+    // An extension's row is listed as the extension (`ExtensionMediaEditor.listed`), never as a site named by its id.
+    let rows = store.sitePreferences.compactMap(\.host).filter { !SitePreferenceRules.isExtensionHost(PagePreference.normalizedHost($0)) }
     guard thirdPartyCookiesBlockedEverywhere, let engine, engine.supportsThirdPartyCookiesPerSite else { return rows }
     let known = Set(rows.compactMap { PagePreference.normalizedHost($0) })
     let allowed = engine.thirdPartyCookieSites(profile: profile)

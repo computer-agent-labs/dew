@@ -135,10 +135,13 @@ public final class TabRuntime {
   public let actions: BrowserActions
   public let preferences: Preferences
   public let history: HistoryStore?
-  /// Saved site rows' Location, Notifications and Auto-Play in every persistent profile a page loads in.
-  public private(set) lazy var savedSiteSettings = SavedSiteContentSettings(engine: engine, defaults: preferences.store) { [unowned self] in
-    self.library.pagePreferencesArray
-  }
+  /// Saved site rows' Location, Notifications, Auto-Play, Camera and Microphone in every persistent profile a page loads
+  /// in; a profile's kept camera / microphone answers merged into rows once.
+  public private(set) lazy var savedSiteSettings = SavedSiteContentSettings(
+    engine: engine, defaults: preferences.store, rows: { [unowned self] in self.library.pagePreferencesArray },
+    mergeMedia: { [unowned self] answers, filled in
+      SitePreferenceRules.mergeMediaAnswers(answers, store: LibrarySitePreferenceStore(library: self.library), filled: &filled)
+    })
   public weak var host: (any TabRuntimeHost)?
   /// Pages asked before Dew leaves them, for actions running now (`askBeforeLeaving`).
   let pagesAsked = LeavingPages()
@@ -2944,6 +2947,39 @@ public final class TabRuntime {
 
   // MARK: Camera / microphone from a site's row
 
+  /// An extension uninstalled: its row (camera and microphone, keyed by its id) goes, here and, synced, on other Macs,
+  /// and what it wrote in every profile with it.
+  public func forgetExtensionRow(_ extensionID: String) {
+    let host = extensionID.lowercased()
+    guard SitePreferenceRules.isExtensionHost(host) else { return }
+    let rows = library.pagePreferencesArray.filter { PagePreference.normalizedHost($0.host) == host }
+    guard !rows.isEmpty else { return }
+    for row in rows { library.removePagePreference(row) }
+    savedSiteSettings.refresh()
+  }
+
+  /// A card's lasting camera / microphone answer ("Always allow", "Never allow") for `site` (a page's origin, or an
+  /// extension's): its site's row, so every workspace's profile has it and it syncs. Not a private page's (the caller's),
+  /// not Allow once or Don't allow (nothing kept).
+  public func keepMediaAnswer(allowed: Bool, kinds: Set<MediaCaptureKind>, site: URL?) {
+    guard let host = SitePreferenceRules.mediaRowHost(of: site) else { return }
+    let store = LibrarySitePreferenceStore(library: library)
+    var changed = false
+    for kind in kinds {
+      let permission: SitePermissionKind
+      switch kind {
+      case .camera: permission = .camera
+      case .microphone: permission = .microphone
+      default: continue
+      }
+      savedSiteSettings.mediaChosen(host: host, kinds: [permission])
+      changed = SitePreferenceRules.keepMediaAnswer(allowed ? .always : .deny, kind: permission, host: host, store: store) || changed
+    }
+    guard changed else { return }
+    savedSiteSettings.refresh()
+    sitePreferenceDidChange(host: host)
+  }
+
   /// Camera / microphone the site's own Website settings row decides ("Allow", "Never", "Ask me first") where Chrome
   /// doesn't have it yet: a row's settings go to the site's https origins and the origins already seen, and Chrome keys
   /// them by exact origin (http, another port); a row's choice also beats the default's or the regular profile's block.
@@ -2959,7 +2995,10 @@ public final class TabRuntime {
     let kinds = request.kinds
     guard let origin = request.site, !kinds.isEmpty, kinds.isSubset(of: [.camera, .microphone]),
           let row = library.pagePreference(for: origin, isPrivate: browser.profile.isIncognito) else { return false }
-    func rowValue(_ kind: MediaCaptureKind) -> PagePreference.Permission? { kind == .camera ? row.camera : row.microphone }
+    let savedRowOnPrivatePage = browser.profile.isIncognito && !library.privatePagePreferences.contains { $0 === row }
+    func rowValue(_ kind: MediaCaptureKind) -> PagePreference.Permission? {
+      SitePreferenceRules.mediaAnswer(kind == .camera ? .camera : .microphone, of: row, savedRowOnPrivatePage: savedRowOnPrivatePage)
+    }
     for kind in kinds {
       // This origin only, and only a change: not an edit (another origin's answer, or one pending here, stays).
       guard let value = rowValue(kind) else { continue }

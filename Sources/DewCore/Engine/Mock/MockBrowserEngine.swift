@@ -124,6 +124,27 @@ public final class MockBrowserEngine: BrowserEngine {
     if let own = profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"], own != .default { return own }
     return defaultContentSettings[kind] ?? .default
   }
+  /// Tests: `whenProfileReady` waits for `makeProfileReady` (a profile Chromium hasn't loaded yet), else runs at once.
+  public var defersProfileReady = false
+  private var waitingForReady: [ProfileKind: [@MainActor () -> Void]] = [:]
+  public func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) {
+    guard defersProfileReady else { block(); return }
+    waitingForReady[profile, default: []].append(block)
+  }
+  /// `profile` has loaded: what waited for it runs.
+  public func makeProfileReady(_ profile: ProfileKind) {
+    for block in waitingForReady.removeValue(forKey: profile) ?? [] { block() }
+  }
+  /// The origins with a camera or microphone setting written in `profile`, as Chromium's side notes them.
+  public func mediaOrigins(profile: ProfileKind) -> [URL] {
+    let keys = (profileContentSettings[profile] ?? [:]).keys
+    let origins = keys.compactMap { key -> String? in
+      let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+      guard parts.count == 2, parts[0] == ContentSettingKind.camera.rawValue || parts[0] == ContentSettingKind.microphone.rawValue else { return nil }
+      return parts[1]
+    }
+    return Set(origins).sorted().compactMap(URL.init(string:))
+  }
   /// One-time grants (`simulateAllowOnce`), per profile: an Allow `contentSetting` reads, ended by any write there.
   private var allowedOnce: [ProfileKind: Set<String>] = [:]
   /// The page's prompt was allowed for this visit only (Chrome's "Allow this time").

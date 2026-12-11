@@ -641,8 +641,19 @@ final class ExtensionsModelTests: XCTestCase {
     model.setDefaultAdBlocker(ubol)
     let bitwarden = ExtensionDefaults.passwordManagers[4].id
     model.setDefaultPasswordManager(bitwarden)
+    var forgotten: [String] = []
+    model.onUninstalled = { forgotten.append($0) }
+    // A failed listing (nothing listed) forgets nothing.
+    let listed = controller.installed
+    controller.installed = []
+    controller.isInstalledListCurrent = false
+    model.reloadInstalled()
+    XCTAssertEqual(forgotten, [], "not on a listing that failed")
+    controller.installed = listed
+    controller.isInstalledListCurrent = true
     controller.installed.removeAll { $0.id == ubol }
     model.reloadInstalled()
+    XCTAssertEqual(forgotten, [ubol], "its camera and microphone row goes, as with Dew's Uninstall")
     XCTAssertFalse(model.settings.knownIDs.contains(ubol))
     XCTAssertTrue(model.settings.knownIDs.contains(onePassword))
     XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")

@@ -156,6 +156,16 @@ public final class AccountScopedEngine: BrowserEngine {
     return wrapped.areThirdPartyCookiesAllowed(onSite: site, profile: profile)
   }
 
+  public func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) {
+    guard !refuse() else { return }
+    wrapped.whenProfileReady(profile, run: block)
+  }
+
+  public func mediaOrigins(profile: ProfileKind) -> [URL] {
+    guard !refuse() else { return [] }
+    return wrapped.mediaOrigins(profile: profile)
+  }
+
   public func thirdPartyCookieSites(profile: ProfileKind) -> [String] {
     guard !refuse() else { return [] }
     return wrapped.thirdPartyCookieSites(profile: profile)

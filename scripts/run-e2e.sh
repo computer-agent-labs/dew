@@ -29,6 +29,9 @@
 #                   with --account-data: everything is in the account's folder and profiles)
 #                   webkit-store-relaunch = two launches on one profile: webkit-store-write (a protected-video page
 #                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
+#                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
+#                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
+#                   (that workspace's page shown: the Never is the site's row)
 #                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
 #                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
 #                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
@@ -158,6 +161,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     sidebar-stuck-relaunch)
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
+    media-merge-relaunch)   # MediaMergeRelaunchE2ESuites: the engine notes camera / microphone origins with an account open
+      PHASES=("media-merge-seed:1" "media-merge-verify:0")
+      PHASE_EXTRA=(media-merge-seed "--account-data" media-merge-verify "--account-data") ;;
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
       [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;

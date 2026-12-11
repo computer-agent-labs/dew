@@ -77,6 +77,9 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
   /// A screen share's picker (`AppEffects.screenSharePicker`): the card shows it instead of Allow / Don't allow. Made
   /// again when its page shows again with other pages to offer (`PageCards.refreshPicker`), and the card with it.
   var picker: ScreenSharePicker?
+  /// A lasting camera / microphone answer (`remember`: "Always allow", "Never allow"; not Allow once or Don't allow, not
+  /// screen sharing), for the kinds asked: the app keeps it as the site's row (`TabRuntime.keepMediaAnswer`).
+  @ObservationIgnored var lasting: ((_ allowed: Bool, _ kinds: Set<MediaCaptureKind>) -> Void)?
   @ObservationIgnored private let answer = PromptAnswer()
 
   init(_ base: any MediaCaptureRequest) { self.base = base }
@@ -92,7 +95,11 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
 
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
     guard outcome == nil else { return }
+    let all = kinds, asked = kinds.intersection([.camera, .microphone]), share = screenShare
     base.respond(allowed: allowed, remember: remember)
+    if remember, share == nil, !asked.isEmpty, all == asked {
+      lasting?(asked.isSubset(of: allowed), asked)
+    }
     // Don't allow and a click beside it are the same answer here.
     answer.answered(allowed.isEmpty ? .denied : .allowed)
   }

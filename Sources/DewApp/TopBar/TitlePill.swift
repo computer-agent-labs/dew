@@ -2282,11 +2282,15 @@ final class TitlePill: NSView {
     guard let tab else { return nil }
     let host = tab.url?.host()
     let app = self.app
+    // An extension's own page: the extension's settings, by its name (not on a private page).
+    let extensionSettings = WebsitePreferences.extensionSettings(for: tab.url, app: app)
+    let settingsTitle = extensionSettings?.title ?? "Settings for \(host ?? "this website")"
+    let settingsEnabled = host != nil && app.commandSystem?.sitePreferences != nil && (extensionSettings == nil || app.privateProfile(of: tab) == nil)
     return Menus.menu([
       .button("Copy link" + (side ? " (side)" : "")) { [weak self] in self?.copyLinkNow() },
       .button("Edit link" + (side ? " (side)" : "")) { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
       .divider,
-      .button("Settings for \(host ?? "this website")", enabled: host != nil && app.commandSystem?.sitePreferences != nil) { [weak self] in
+      .button(settingsTitle, enabled: settingsEnabled) { [weak self] in
         self?.showSitePreferences()
       },
       .divider,
@@ -2307,6 +2311,11 @@ final class TitlePill: NSView {
   /// its page tweaks and Website data, 350 pt wide, under the pill (`arrowEdge: .bottom`).
   private func showSitePreferences() {
     guard let tab, let host = tab.url?.host(), let commands = app.commandSystem, let sites = commands.sitePreferences, window != nil else { return }
+    // An extension's own page: its camera and microphone in Website settings, by its name.
+    if let extensionSettings = WebsitePreferences.extensionSettings(for: tab.url, app: app) {
+      if app.privateProfile(of: tab) == nil { commands.env.modals.present(.preferencesList(host: extensionSettings.key)) }
+      return
+    }
     // `sitePreferenceEditor(host:privateProfile:pageProfile:pageURL:)`: a private page's edits stay in memory for the
     // session, in its off-the-record context; a "separate cookies" workspace's page gets its own profile's.
     let editor: SitePreferenceEditor

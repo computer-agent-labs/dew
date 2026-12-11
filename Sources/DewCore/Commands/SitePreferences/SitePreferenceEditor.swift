@@ -74,6 +74,13 @@ public final class LibrarySitePreferenceStore: SitePreferenceStore {
   public func add(_ preference: PagePreference) { library.addPagePreference(preference) }
   public func remove(_ preference: PagePreference) { library.removePagePreference(preference) }
   public func didChange(_ preference: PagePreference?) { onChange(preference) }
+  /// An edit's content settings (`didChange(_:contentSettings:)`): the camera / microphone a person chose for a site,
+  /// before `onChange`.
+  public var onContentSettings: (PagePreference?, [ContentSettingWrite]) -> Void = { _, _ in }
+  public func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite]) {
+    onContentSettings(preference, contentSettings)
+    onChange(preference)
+  }
 }
 
 /// Site settings edited on a private page (nothing of private browsing is kept). The saved rows are read, but an
@@ -330,9 +337,25 @@ public enum SitePreferenceRules {
   /// over https, and the origin of a page on that site when it differs (http, a port): a prompt's answer is kept for the
   /// page's own origin.
   public nonisolated static func origins(host: String, pageURL: URL?) -> [URL] {
+    // An extension's row: its own origin (its pages, popup and offscreen documents ask as it).
+    if isExtensionHost(host) { return [URL(string: "chrome-extension://\(host)/")].compactMap { $0 } }
     let https = ["https://\(host)", "https://www.\(host)"].compactMap { URL(string: $0) }
     guard let page = pageOrigin(of: pageURL, host: host), !https.contains(page) else { return https }
     return https + [page]
+  }
+
+  /// A row of an extension's camera and microphone (`chrome-extension://<id>/`, keyed by the id): Chrome's extension ids
+  /// are 32 letters a to p, a name no web host has (no dot).
+  public nonisolated static func isExtensionHost(_ host: String?) -> Bool {
+    guard let host, host.count == 32 else { return false }
+    return host.unicodeScalars.allSatisfy { $0.value >= 97 && $0.value <= 112 }
+  }
+
+  /// The row a camera / microphone answer for `site` (a page's origin, or an extension's) belongs to: its host without
+  /// "www.", or the extension's id. Nil for one without a host.
+  public nonisolated static func mediaRowHost(of site: URL?) -> String? {
+    guard let host = site?.host()?.lowercased(), !host.isEmpty else { return nil }
+    return PagePreference.normalizedHost(host)
   }
 
   /// scheme://host[:port] of an http(s) page on `host`'s site (nil otherwise).
@@ -340,6 +363,71 @@ public enum SitePreferenceRules {
     guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
           let pageHost = url.host()?.lowercased(), PagePreference.normalizedHost(pageHost) == host else { return nil }
     return URL(string: "\(scheme)://\(pageHost)\(url.port.map { ":\($0)" } ?? "")")
+  }
+
+  /// A row's camera / microphone answer for a page asking. A private page keeps apart, as Chrome's incognito does: a
+  /// saved row's Never applies there, its Allow doesn't (`savedRowOnPrivatePage`; a private page's own row, edited on a
+  /// private page, applies whole). Every other saved setting still reaches private pages as before.
+  @MainActor
+  public static func mediaAnswer(_ kind: SitePermissionKind, of row: PagePreference, savedRowOnPrivatePage: Bool) -> PagePreference.Permission? {
+    let value = permission(kind, of: row)
+    return savedRowOnPrivatePage && value == .always ? nil : value
+  }
+
+  /// A card's lasting camera / microphone answer ("Always allow" / "Never allow") as its site's row (an extension's:
+  /// keyed by its id), so it's shared by every workspace's profile and synced, as every row is. It replaces the row's
+  /// value. No row is made for what the Default row gives anyway, and a row left matching the default goes. True when a
+  /// row changed.
+  @MainActor @discardableResult
+  public static func keepMediaAnswer(_ value: PagePreference.Permission, kind: SitePermissionKind, host: String,
+                                     store: any SitePreferenceStore) -> Bool {
+    guard kind == .camera || kind == .microphone, !host.isEmpty else { return false }
+    let existing = store.sitePreferences.first { PagePreference.normalizedHost($0.host) == host }
+    guard existing.flatMap({ permission(kind, of: $0) }) != value else { return false }
+    if existing == nil, value == defaultMediaValue(kind, store.defaultPreference) { return false }
+    let row = existing ?? PagePreference(host: host)
+    if existing == nil { store.add(row) }
+    setPermission(kind, value, on: row)
+    if matchesDefault(row, defaultPreference: store.defaultPreference) { store.remove(row) }
+    return true
+  }
+
+  /// The one-time merge of a profile's camera / microphone answers kept before they were rows
+  /// (`SavedSiteContentSettings`). Answers that are what the Default row gives are no answers (Chromium reads the
+  /// default for an origin with nothing of its own). It fills only a row with no value of its own for that kind; among
+  /// the old answers, Never wins: a Never replaces what an earlier merge filled (`filled`, "host|kind") and the row still
+  /// holds. A row's own value (made in Settings, on a card, or by another Mac) always decides. True when a row changed.
+  @MainActor @discardableResult
+  public static func mergeMediaAnswers(_ answers: [SavedSiteContentSettings.MediaAnswer], store: any SitePreferenceStore,
+                                       filled: inout [String: PagePreference.Permission]) -> Bool {
+    var combined: [String: (host: String, kind: SitePermissionKind, value: PagePreference.Permission)] = [:]
+    for answer in answers where answer.kind == .camera || answer.kind == .microphone {
+      let key = "\(answer.host)|\(answer.kind.rawValue)"
+      if combined[key]?.value == .deny { continue }
+      combined[key] = (answer.host, answer.kind, answer.value)
+    }
+    var changed = false
+    for (key, answer) in combined.sorted(by: { $0.key < $1.key }) {
+      guard answer.value != defaultMediaValue(answer.kind, store.defaultPreference) else { continue }
+      let existing = store.sitePreferences.first { PagePreference.normalizedHost($0.host) == answer.host }
+      let current = existing.flatMap { permission(answer.kind, of: $0) }
+      if let current {
+        // Only what a merge filled and the row still holds, and only by a Never.
+        guard answer.value == .deny, current != .deny, filled[key] == current else { continue }
+      }
+      let row = existing ?? PagePreference(host: answer.host)
+      if existing == nil { store.add(row) }
+      setPermission(answer.kind, answer.value, on: row)
+      filled[key] = answer.value
+      changed = true
+    }
+    return changed
+  }
+
+  /// What the Default row gives a site for camera / microphone, as it acts (its "Allow" from an older build is Ask).
+  @MainActor
+  static func defaultMediaValue(_ kind: SitePermissionKind, _ defaultPreference: PagePreference) -> PagePreference.Permission {
+    kind.defaultRowValue(permission(kind, of: defaultPreference)) ?? .ask
   }
 
   /// Content settings Chrome should hold for a site row (inherit → `.default`).

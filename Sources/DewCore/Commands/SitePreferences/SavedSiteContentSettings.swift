@@ -1,11 +1,18 @@
 import Foundation
 
-/// Saved site rows' Location, Notifications and Auto-Play in every persistent Chromium profile.
+/// Saved site rows' Location, Notifications, Auto-Play, Camera and Microphone in every persistent Chromium profile.
 ///
-/// Chromium decides those from its own store (camera and microphone are answered at request time from the row,
-/// `TabRuntime.answerFromSiteRow`), and an edit in Settings writes only the shared profile and the page's. So a row that
-/// came from another Mac or an import, and every "separate cookies" workspace profile, never reached it: Settings said
-/// Never and the site still asked.
+/// Chromium decides those from its own store, and an edit in Settings writes only the shared profile and the page's. So
+/// a row that came from another Mac or an import, and every "separate cookies" workspace profile, never reached it:
+/// Settings said Never and the site still asked. Camera and microphone too: a profile's own kept Allow is granted before
+/// the row is read (`TabRuntime.answerFromSiteRow` only answers what Chromium would ask or block), and an extension's
+/// offscreen document never asks at all. Their answers are rows now (a card's, `SitePreferenceRules.keepMediaAnswer`):
+/// site settings are shared by every workspace's profile.
+///
+/// Camera and microphone answers kept in a profile before they became rows are merged into rows once per profile, the
+/// first time it's used and once it has loaded (`whenProfileReady`: Chromium reads its settings only then). The merge
+/// fills only what no row has a value of its own for; among the old answers it collects, Never wins
+/// (`SitePreferenceRules.mergeMediaAnswers`).
 ///
 /// Each profile keeps what was last written to it (`written`, saved across launches). The first time a profile is used
 /// in a run, a row's choice the record doesn't hold yet is written (Chromium reads back its default for a site with no
@@ -29,24 +36,71 @@ public final class SavedSiteContentSettings {
     public let writesAsk: Bool
   }
 
+  /// Camera and microphone write "Ask me first" too: a card's lasting answer is the row now, so there's none to undo.
   public static let kinds: [Kind] = [Kind(permission: .location, writesAsk: false), Kind(permission: .notifications, writesAsk: false),
-                                     Kind(permission: .autoPlay, writesAsk: true)]
+                                     Kind(permission: .autoPlay, writesAsk: true), Kind(permission: .camera, writesAsk: true),
+                                     Kind(permission: .microphone, writesAsk: true)]
   static let defaultsKey = "savedSiteContentSettings"
+  static let mergedKey = "savedSiteContentSettings.mediaMerged"
+  static let filledKey = "savedSiteContentSettings.mediaFilled"
+
+  /// A camera / microphone answer kept in a profile: the row's host (an extension's id), the kind, the answer.
+  public struct MediaAnswer: Equatable, Sendable {
+    public let host: String
+    public let kind: SitePermissionKind
+    public let value: PagePreference.Permission
+    public init(host: String, kind: SitePermissionKind, value: PagePreference.Permission) {
+      self.host = host
+      self.kind = kind
+      self.value = value
+    }
+  }
 
   private let engine: any BrowserEngine
   private let defaults: UserDefaults?
   private let rows: () -> [PagePreference]
+  /// The one-time merge of a profile's kept camera / microphone answers into rows (`filled`: what earlier merges
+  /// filled); true when a row changed.
+  private let mergeMedia: ((_ answers: [MediaAnswer], _ filled: inout [String: PagePreference.Permission]) -> Bool)?
+  /// The profiles (`Self.key`) whose kept answers were merged (saved across launches).
+  private var mediaMerged: Set<String>
+  /// The profiles waiting to load for theirs.
+  private var mediaMergeWaiting: Set<String> = []
+  /// The merge's state, for diagnostics: the profiles merged, and those waiting to load.
+  public var mediaMergeState: (merged: Set<String>, waiting: Set<String>) { (mediaMerged, mediaMergeWaiting) }
+  /// What merges filled ("host|kind"): a later profile's old Never may still replace it (saved across launches).
+  private var mediaFilled: [String: PagePreference.Permission]
   /// The profiles used in this run (their rows checked; they get every change).
   public private(set) var profiles: Set<ProfileKind> = []
   /// Per profile (`Self.key`), each host's choices as last written there.
   private var written: [String: [String: Choices]]
 
   /// `defaults` nil keeps what was written in memory only (tests).
-  public init(engine: any BrowserEngine, defaults: UserDefaults?, rows: @escaping () -> [PagePreference]) {
+  public init(engine: any BrowserEngine, defaults: UserDefaults?, rows: @escaping () -> [PagePreference],
+              mergeMedia: ((_ answers: [MediaAnswer], _ filled: inout [String: PagePreference.Permission]) -> Bool)? = nil) {
     self.engine = engine
     self.defaults = defaults
     self.rows = rows
+    self.mergeMedia = mergeMedia
     written = defaults.map(Self.load) ?? [:]
+    mediaMerged = Set(defaults?.stringArray(forKey: Self.mergedKey) ?? [])
+    let filled = defaults?.dictionary(forKey: Self.filledKey) as? [String: String] ?? [:]
+    mediaFilled = filled.compactMapValues { $0 == "always" ? .always : $0 == "deny" ? .deny : nil }
+  }
+
+  /// The camera / microphone answers `profile` keeps (Allow, Never; not "Allow this time"), for the origins it knows.
+  public static func keptMediaAnswers(engine: any BrowserEngine, profile: ProfileKind) -> [MediaAnswer] {
+    engine.mediaOrigins(profile: profile).flatMap { origin -> [MediaAnswer] in
+      guard let host = SitePreferenceRules.mediaRowHost(of: origin) else { return [] }
+      return [SitePermissionKind.camera, .microphone].compactMap { kind in
+        switch engine.contentSetting(kind.contentSetting, origin: origin, profile: profile) {
+        case .allow where engine.contentSettingIsAllowedOnce(kind.contentSetting, origin: origin, profile: profile): return nil
+        case .allow: return MediaAnswer(host: host, kind: kind, value: .always)
+        case .block: return MediaAnswer(host: host, kind: kind, value: .deny)
+        default: return nil
+        }
+      }
+    }
   }
 
   /// A row's written choice per kind; a kind it leaves to Chromium's default is absent.
@@ -74,7 +128,12 @@ public final class SavedSiteContentSettings {
   public func profileWillLoad(_ profile: ProfileKind) {
     guard let key = Self.key(profile), !profiles.contains(profile) else { return }
     profiles.insert(profile)
-    let current = Self.current(rows())
+    // Its kept camera / microphone answers into rows, once, when it has loaded.
+    if mergeMedia != nil, !mediaMerged.contains(key), !mediaMergeWaiting.contains(key) {
+      mediaMergeWaiting.insert(key)
+      engine.whenProfileReady(profile) { [weak self] in self?.mergeMedia(profile, key: key) }
+    }
+    let current = target(Self.current(rows()), for: key)
     let before = written[key] ?? [:]
     for host in Set(before.keys).union(current.keys) {
       let now = current[host] ?? [:], was = before[host] ?? [:]
@@ -97,13 +156,57 @@ public final class SavedSiteContentSettings {
     }
   }
 
+  /// `profile` has loaded: its kept answers into rows (marked merged only now: read before, they all read as the
+  /// default); every profile used gets what changed.
+  private func mergeMedia(_ profile: ProfileKind, key: String) {
+    mediaMergeWaiting.remove(key)
+    guard let mergeMedia, !mediaMerged.contains(key) else { refresh(); return }
+    _ = mergeMedia(Self.keptMediaAnswers(engine: engine, profile: profile), &mediaFilled)
+    mediaMerged.insert(key)
+    defaults?.set(mediaMerged.sorted(), forKey: Self.mergedKey)
+    saveFilled()
+    // Its camera and microphone, held back until now, and what the merge changed, to every profile used.
+    refresh()
+  }
+
+  /// The person chose `kinds` for `host` (a card's answer, an edit in Settings): theirs now, not what a merge filled, so
+  /// a later profile's old Never doesn't replace it.
+  public func mediaChosen(host: String, kinds: [SitePermissionKind]) {
+    var changed = false
+    for kind in kinds where kind == .camera || kind == .microphone {
+      changed = mediaFilled.removeValue(forKey: "\(host)|\(kind.rawValue)") != nil || changed
+    }
+    if changed { saveFilled() }
+  }
+
+  private func saveFilled() {
+    defaults?.set(mediaFilled.mapValues { $0 == .deny ? "deny" : "always" }, forKey: Self.filledKey)
+  }
+
+  /// The rows' choices for a profile: while its merge waits for it to load, its camera and microphone stay as last
+  /// written there. Written before the merge reads the profile, the rows' values would be read back as its own old
+  /// answers (an Allow over its Never).
+  private func target(_ current: [String: Choices], for key: String) -> [String: Choices] {
+    guard mediaMergeWaiting.contains(key) else { return current }
+    let media: Set<ContentSettingKind> = [.camera, .microphone]
+    let before = written[key] ?? [:]
+    var out: [String: Choices] = [:]
+    for host in Set(current.keys).union(before.keys) {
+      var choices = (current[host] ?? [:]).filter { !media.contains($0.key) }
+      for (kind, value) in before[host] ?? [:] where media.contains(kind) { choices[kind] = value }
+      if !choices.isEmpty { out[host] = choices }
+    }
+    return out
+  }
+
   /// Rows may have changed (an edit, another Mac's, an import): what differs from the last write goes to every profile
   /// used in this run.
   public func refresh() {
-    let current = Self.current(rows())
+    let all = Self.current(rows())
     var changed = false
     for profile in profiles {
       guard let key = Self.key(profile) else { continue }
+      let current = target(all, for: key)
       let before = written[key] ?? [:]
       guard before != current else { continue }
       for host in Set(before.keys).union(current.keys) {

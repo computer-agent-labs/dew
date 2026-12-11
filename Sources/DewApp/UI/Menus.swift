@@ -348,9 +348,11 @@ enum TabRowMenu {
     // Website settings with the page's site chosen. Not for a private page: its site's settings live in its own session
     // (the title pill's site menu edits them there), and the list would keep the site.
     if let host = tab.url?.host(), app.privateProfile(of: tab) == nil, app.commandSystem?.sitePreferences != nil {
+      // An extension's own page: the extension's settings, by its name, not a site's for its id.
+      let extensionSettings = WebsitePreferences.extensionSettings(for: tab.url, app: app)
       items.append(.divider)
-      items.append(.button("Settings for \(host)", systemImage: "doc.badge.gearshape") {
-        app.commandSystem?.env.modals.present(.preferencesList(host: host))
+      items.append(.button(extensionSettings?.title ?? "Settings for \(host)", systemImage: "doc.badge.gearshape") {
+        app.commandSystem?.env.modals.present(.preferencesList(host: extensionSettings?.key ?? host))
       })
     }
     return items

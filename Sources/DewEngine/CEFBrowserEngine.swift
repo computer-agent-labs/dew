@@ -355,6 +355,16 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     return core.thirdPartyCookiesAllowed(onSite: site, profile: pk, profileID: id)
   }
 
+  func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) {
+    let (pk, id) = Self.coreProfile(profile)
+    core.whenProfileReady(pk, profileID: id) { MainActor.assumeIsolated { block() } }
+  }
+
+  func mediaOrigins(profile: ProfileKind) -> [URL] {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.mediaOriginURLs(for: pk, profileID: id)
+  }
+
   func thirdPartyCookieSites(profile: ProfileKind) -> [String] {
     let (pk, id) = Self.coreProfile(profile)
     return core.thirdPartyCookieSites(for: pk, profileID: id)

@@ -119,7 +119,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   /// The scroll view's document: the editor 4 pt down in it (it was at the top, 4 px high, in the Website settings
   /// modal and Settings › Websites alike).
   private let editorHost = SettingsPage.Flipped()
-  private var editorView: SitePreferencesView?
+  private var editorView: (NSView & SiteSettingsEditorView)?
   /// Selected host ("" = Default).
   private var selected: String?
   private var kept: (host: String, index: Int)?
@@ -202,8 +202,12 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   // Pointer action: none — the rows' hover look
   override func mouseExited(with event: NSEvent) { hover.clear() }
 
+  /// The sites, then the installed extensions with a kept camera or microphone answer, by name (each by its origin,
+  /// `ExtensionMediaEditor.listKey`, which no host matches).
   private var hosts: [String] {
-    sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
+    let extensions = ExtensionMediaEditor.listed(app.extensions?.model.installed ?? [], store: sites.store, engine: sites.engine)
+    return sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
+      + extensions.map { ExtensionMediaEditor.listKey($0.id) }
   }
 
   /// `hosts`, with the chosen site kept in its place once its row went away (`SitePreferencesListView.listedHosts`).
@@ -234,7 +238,17 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     rebuildList()
     editorView?.removeFromSuperview()
     editorView = nil
-    if let selected {
+    if let selected, let id = ExtensionMediaEditor.extensionID(ofListKey: selected) {
+      // An extension: its camera and microphone, nothing else of a site's.
+      if let engine = sites.engine {
+        let store = SitePreferenceStoreObserver(sites.store) { [weak self] in self?.edited() }
+        let editor = ExtensionMediaEditor(extensionID: id, name: SitePreferenceRow.extensionName(id, app: app), store: store, engine: engine,
+                                          isInstalled: { [weak app] in app?.extensions?.model.info(id) != nil })
+        let view = ExtensionMediaPreferencesView(editor: editor, app: app) { [weak self] in self?.edited() }
+        editorHost.addSubview(view)
+        editorView = view
+      }
+    } else if let selected {
       let store = SitePreferenceStoreObserver(sites.store) { [weak self] in self?.edited() }
       let editor = SitePreferenceEditor(host: selected.isEmpty ? nil : selected, store: store, engine: sites.engine)
       let view = SitePreferencesView(editor: editor, env: env, app: app)
@@ -417,6 +431,11 @@ final class SitePreferenceRow: NSView {
   private let colorFeed = PaletteFeed()
   /// `.dewToolTipReveal(name, side: .trailing)`: the whole name while it's cut off; made on the first hover.
   private var nameTip: ToolTip?
+  /// An extension's row (`ExtensionMediaEditor.listKey`): its own icon, where a site's favicon goes.
+  private var extensionIcon: ExtensionIcon?
+
+  /// An extension by its name, never its id.
+  static func extensionName(_ id: String, app: AppState) -> String { app.extensions?.model.info(id)?.name ?? "An extension" }
 
   init(app: AppState, host: String, selected: Bool, select: @escaping () -> Void) {
     self.app = app
@@ -431,7 +450,17 @@ final class SitePreferenceRow: NSView {
     layer?.addSublayer(icon)
     label.font = Settings.titleFont
     label.lineBreakMode = .byTruncatingTail
-    label.stringValue = host.isEmpty ? "Default" : PagePreference.normalizedHost(host) ?? host
+    if let id = ExtensionMediaEditor.extensionID(ofListKey: host) {
+      label.stringValue = Self.extensionName(id, app: app)
+      if let system = app.extensions {
+        let icon = ExtensionIcon(system: system, id: id, size: 15)
+        addSubview(icon)
+        extensionIcon = icon
+      }
+      ViewAnchors.tag(self, "sitePreferences.extension.\(id)")
+    } else {
+      label.stringValue = host.isEmpty ? "Default" : PagePreference.normalizedHost(host) ?? host
+    }
     addSubview(label)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -453,7 +482,9 @@ final class SitePreferenceRow: NSView {
     key.state = selected ? .chosen : hovering ? .hovered : .rest
     key.pressed = pressed
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
-    if let drawn = IconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
+    if let extensionIcon {
+      extensionIcon.frame = CGRect(x: 10, y: box.minY + (box.height - 15) / 2, width: 15, height: 15)
+    } else if let drawn = IconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.contentsScale = scale
@@ -532,6 +563,11 @@ final class SitePreferenceStoreObserver: SitePreferenceStore {
   func row(forEditing current: PagePreference, host: String) -> PagePreference { base.row(forEditing: current, host: host) }
   func didChange(_ preference: PagePreference?) {
     base.didChange(preference)
+    changed()
+  }
+  /// With what the edit wrote (the camera / microphone chosen), as the store's own edits report it.
+  func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite]) {
+    base.didChange(preference, contentSettings: contentSettings)
     changed()
   }
 }
@@ -1145,6 +1181,153 @@ final class SitePreferencesView: NSView {
         }
         y += h
       }
+    }
+  }
+}
+
+extension WebsitePreferences {
+  /// An extension's own page (`chrome-extension://<id>/…`): its settings are its camera and microphone in Website
+  /// settings, by its name (`ExtensionMediaEditor`), never a site's settings for its id: those would make a synced row
+  /// named by the id, and their camera and microphone would reach the extension's origin too.
+  static func extensionSettings(for url: URL?, app: AppState) -> (key: String, title: String)? {
+    guard let url, let id = ExtensionFrames.extensionID(of: url.absoluteString) else { return nil }
+    return (ExtensionMediaEditor.listKey(id), "Settings for \(SitePreferenceRow.extensionName(id, app: app))")
+  }
+}
+
+/// What Site settings shows beside its list: a site's settings or an extension's.
+@MainActor
+protocol SiteSettingsEditorView: AnyObject {
+  func height(width: CGFloat) -> CGFloat
+}
+
+extension SitePreferencesView: SiteSettingsEditorView {}
+
+/// An extension's settings beside Site settings' list (`ExtensionMediaEditor`): as a site's (`SitePreferencesView`), its
+/// icon and "Settings for <name>" with Reset, then Permissions with Camera and Microphone only. A site's other settings
+/// would go to the wrong origin (`https://<id>`), make a synced site row of an extension's id, or clear its own storage.
+@MainActor
+final class ExtensionMediaPreferencesView: NSView, SiteSettingsEditorView {
+  private let editor: ExtensionMediaEditor
+  private let app: AppState
+  /// An edit: the list's row may go (both back to what Default gives) or stay.
+  private let edited: () -> Void
+  private let icon: ExtensionIcon?
+  private let title = Label(labelWithString: "")
+  private let reset = StandardButton()
+  private let resetLabel = Label(labelWithString: "Reset")
+  private let section = Label(labelWithString: "Permissions")
+  private var rows: [(kind: SitePermissionKind, label: NSTextField, popup: LazyPopUp)] = []
+  private var observation: StateObservation?
+  private var canReset = false
+
+  init(editor: ExtensionMediaEditor, app: AppState, edited: @escaping () -> Void) {
+    self.editor = editor
+    self.app = app
+    self.edited = edited
+    icon = app.extensions.map { ExtensionIcon(system: $0, id: editor.extensionID, size: 15) }
+    super.init(frame: .zero)
+    wantsLayer = true
+    if let icon { addSubview(icon) }
+    DewType.track(title, 13, weight: .semibold)
+    title.stringValue = editor.title
+    title.lineBreakMode = .byTruncatingTail
+    addSubview(title)
+    DewType.track(resetLabel, 12)
+    reset.content.addSubview(resetLabel)
+    reset.action = { [weak self] in
+      guard let self, self.editor.canReset else { return }
+      self.editor.reset()
+      self.edited()
+    }
+    reset.setAccessibilityLabel("Reset")
+    ViewAnchors.tag(reset, "sitePreferences.extension.reset")
+    addSubview(reset)
+    DewType.track(section, 11, weight: .semibold)
+    addSubview(section)
+    for kind in ExtensionMediaEditor.kinds {
+      let label = Label(labelWithString: kind.rawValue)
+      label.font = Settings.titleFont
+      addSubview(label)
+      let popup = LazyPopUp()
+      let options = editor.options(kind)
+      popup.set(options.map { LazyPopUp.Choice($0.text) }, selected: options.firstIndex(of: editor.permission(kind)) ?? 0)
+      popup.picked = { [weak self] index in
+        guard let self else { return }
+        self.editor.setPermission(kind, options[index])
+        // Refused (the extension was uninstalled meanwhile): the picker shows what holds again.
+        self.refresh()
+        self.edited()
+      }
+      AccessibilityFixes.setLabel(kind.rawValue, on: popup)
+      ViewAnchors.tag(popup, "sitePreferences.extension.\(kind == .camera ? "camera" : "microphone")")
+      addSubview(popup)
+      rows.append((kind, label, popup))
+    }
+    ViewAnchors.tag(self, "sitePreferences.extensionSettings")
+    observation = StateObservation(read: { [weak self] in _ = self?.editor.revision }, changed: { [weak self] _ in self?.refresh() })
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func refresh() {
+    canReset = editor.canReset
+    for row in rows {
+      let options = editor.options(row.kind)
+      row.popup.show(selected: options.firstIndex(of: editor.permission(row.kind)) ?? 0)
+    }
+    needsLayout = true
+  }
+
+  /// As `SitePreferencesView.height(width:)`: the header, Permissions' title, its two rows.
+  func height(width: CGFloat) -> CGFloat {
+    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), resetLabel.intrinsicContentSize.height + 4, 15)
+    h += 10 + 10 + ceil(section.intrinsicContentSize.height)
+    for row in rows { h += 10 + max(26, row.popup.intrinsicContentSize.height) }
+    return h + 12
+  }
+
+  override func layout() {
+    super.layout()
+    let inner = bounds.width - 28
+    var y: CGFloat = 12
+    var x: CGFloat = 14
+    if let icon {
+      icon.frame = CGRect(x: x, y: y, width: 15, height: 15)
+      x += 15 + 6
+    }
+    let rl = resetLabel.intrinsicContentSize
+    let rs = CGSize(width: rl.width - 4 + 20, height: rl.height + 4)
+    reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
+    resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
+    resetLabel.textColor = .secondaryLabelColor
+    reset.color = NSColor.secondaryLabelColor.opacity(0.3)
+    reset.hoveredColor = (canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
+    reset.alphaValue = canReset ? 1 : 0.5
+    reset.isEnabled = canReset
+    title.textColor = .labelColor
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)
+    y += max(ts.height, rs.height, 15)
+    section.textColor = NSColor.labelColor.opacity(0.4)
+    let ss = section.intrinsicContentSize
+    y += 10 + 10
+    section.frame = CGRect(x: 14 - 2, y: y, width: ss.width, height: ss.height)
+    y += ss.height
+    for row in rows {
+      y += 10
+      let ch = row.popup.intrinsicContentSize.height
+      let h = max(26, ch)
+      let slotX = 14 + inner - 120
+      LazyPopUp.place(row.popup, alignment: CGRect(x: slotX, y: y + (h - ch) / 2, width: 120, height: ch))
+      row.label.textColor = .labelColor
+      let ls = row.label.intrinsicContentSize
+      row.label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)
+      y += h
     }
   }
 }

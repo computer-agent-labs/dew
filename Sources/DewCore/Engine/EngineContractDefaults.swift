@@ -85,6 +85,8 @@ public extension BrowserEngine {
   func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool { false }
   func thirdPartyCookieSites(profile: ProfileKind) -> [String] { [] }
+  func mediaOrigins(profile: ProfileKind) -> [URL] { [] }
+  func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) { block() }
   func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] { [] }
   @discardableResult
   func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool { false }

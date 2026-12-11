@@ -361,6 +361,13 @@ NS_SWIFT_UI_ACTOR
                              origin:(NSURL*)origin
                             profile:(DewProfileKind)kind
                           profileID:(nullable NSString*)profileID;
+/// The origins in the profile that asked for the camera / microphone or had either set (kept across launches for a
+/// persistent profile): where a kept answer may be.
+- (NSArray<NSURL*>*)mediaOriginURLsForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(mediaOriginURLs(for:profileID:));
+/// Runs `block` (on the main thread) once the profile has loaded: at once when it has. Nothing without an open account.
+- (void)whenProfileReady:(DewProfileKind)kind profileID:(nullable NSString*)profileID run:(void (^)(void))block
+    NS_SWIFT_NAME(whenProfileReady(_:profileID:run:));
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)

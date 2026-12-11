@@ -263,6 +263,16 @@ std::string dew::MediaSiteURL(NSURL* url) {
   context->SetContentSetting(url, url, type, DewCefContentSettingValue(value));
 }
 
+- (NSArray<NSURL*>*)mediaOriginURLsForProfile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+  for (NSString* site in [[self mediaOrigins][MediaProfileKey(kind, profileID)] allObjects]) {
+    if (NSURL* url = [NSURL URLWithString:site]) {
+      [urls addObject:url];
+    }
+  }
+  return urls;
+}
+
 - (BOOL)contentSettingIsAllowedOnce:(DewContentSetting)setting
                              origin:(NSURL*)origin
                             profile:(DewProfileKind)kind
