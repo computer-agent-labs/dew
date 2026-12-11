@@ -20,6 +20,11 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
+- `0077-extension-bridge-for-other-engines.patch`: one extension, Chromium's, for pages in another engine: ports opened
+  as a stand-in tab's content script or frame, stand-ins free of content scripts, their scripting calls and captures to
+  the embedder, and chrome.storage for the embedder. Exports `dew_extension_bridge_*_v1` and
+  `dew_extension_storage_v1`; engine self-test `extbridge`. Without its exports (`DewExtensionBridge.available`) WebKit
+  pages run no extensions.
 - `0104-security-warnings-ask-embedder.patch`: Chrome's full-page security warnings for a form sent from a secure page
   to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows. Where
   the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with

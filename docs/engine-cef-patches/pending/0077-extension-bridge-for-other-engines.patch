@@ -1,0 +1,4063 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index aba7766..7299bbc 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -657,6 +657,8 @@ source_set("libcef_static") {
+     "libcef/browser/devtools/devtools_protocol_manager.h",
+     "libcef/browser/devtools/devtools_window_runner.cc",
+     "libcef/browser/devtools/devtools_window_runner.h",
++    "libcef/browser/chrome/extensions/dew_extension_bridge.cc",
++    "libcef/browser/chrome/extensions/dew_extension_bridge.h",
+     "libcef/browser/chrome/extensions/dew_extension_debugger.cc",
+     "libcef/browser/chrome/extensions/dew_extension_debugger.h",
+     "libcef/browser/download_item_impl.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc
+new file mode 100644
+index 0000000..a2a1a0c
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc
+@@ -0,0 +1,2123 @@
++// Dew: one extension, Chromium's, for pages Dew shows in another engine
++// (patch 0077: ports, quiet stand-ins, storage). See the header.
++//
++// A page in another engine (WebKit) runs only an extension's page side: its
++// content scripts, and its own frames inside the page (inline menus). What they
++// say to the extension comes here, and goes in as from the page's stand-in, a
++// hidden Chrome tab at the page's address: a channel opened from the embedder's
++// port as the extension's content script in the stand-in's frame (so the
++// extension sees `sender.tab` and the frame as for any page), with a frame the
++// stand-in doesn't have (a subframe) named by the embedder. What the extension
++// sends the stand-in (tabs.sendMessage, tabs.connect) comes back to the
++// embedder through the same kind of port. The stand-in runs no content scripts
++// itself (0077), so the extension never sees it as a page of its own.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_bridge.h"
++
++#include <string.h>
++
++#include <atomic>
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <utility>
++#include <variant>
++#include <vector>
++
++#include "base/byte_size.h"
++#include "base/barrier_callback.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/supports_user_data.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/unguessable_token.h"
++#include "base/values.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "extensions/browser/api/declarative_net_request/composite_matcher.h"
++#include "extensions/common/api/declarative_net_request/dnr_manifest_data.h"
++#include "extensions/browser/api/declarative_net_request/file_backed_ruleset_source.h"
++#include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
++#include "extensions/browser/api/declarative_net_request/ruleset_manager.h"
++#include "extensions/browser/api/declarative_net_request/utils.h"
++#include "extensions/browser/extension_file_task_runner.h"
++#include "extensions/common/api/declarative_net_request/constants.h"
++#include "chrome/browser/extensions/api/tabs/tabs_api.h"
++#include "chrome/browser/extensions/api/web_navigation/web_navigation_api.h"
++#include "extensions/browser/event_router.h"
++#include "extensions/browser/extension_event_histogram_value.h"
++#include "extensions/common/mojom/event_dispatcher.mojom.h"
++#include "base/time/time.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/browser_task_traits.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/dew_stand_in.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/url_loader_request_interceptor.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "mojo/public/cpp/system/data_pipe.h"
++#include "net/http/http_response_headers.h"
++#include "net/http/http_util.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/url_loader_completion_status.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_process_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "extensions/browser/api/messaging/channel_endpoint.h"
++#include "extensions/browser/api/messaging/message_port.h"
++#include "extensions/browser/api/messaging/message_service.h"
++#include "extensions/browser/api/scripting/scripting_api.h"
++#include "extensions/browser/api/storage/storage_area_namespace.h"
++#include "extensions/browser/api/storage/storage_frontend.h"
++#include "extensions/browser/api/storage/storage_utils.h"
++#include "extensions/browser/extension_api_frame_id_map.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_util.h"
++#include "extensions/browser/extension_web_contents_observer.h"
++#include "extensions/browser/script_executor.h"
++#include "extensions/common/api/extension_types.h"
++#include "extensions/common/api/messaging/message.h"
++#include "extensions/common/api/messaging/messaging_endpoint.h"
++#include "extensions/common/api/messaging/port_context.h"
++#include "extensions/common/api/messaging/port_id.h"
++#include "extensions/common/api/storage.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/mojom/frame.mojom.h"
++#include "extensions/common/mojom/message_port.mojom-shared.h"
++#include "extensions/common/mojom/api_permission_id.mojom-shared.h"
++#include "extensions/common/permissions/permissions_data.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++using content::BrowserThread;
++using extensions::ExtensionApiFrameIdMap;
++using extensions::MessagePort;
++using extensions::MessageService;
++using extensions::PortId;
++using extensions::StorageAreaNamespace;
++using extensions::StorageFrontend;
++
++namespace {
++
++// Atomic: events are told from a sequence of their own (`Tell`); it's set on
++// the UI thread.
++std::atomic<dew_extension_bridge_handler_v1> g_handler = nullptr;
++
++// Events reach the app on a sequence of their own, in the order they were
++// told, never on the UI thread (the embedder's main thread: a message or a
++// storage change can be megabytes, written and read there) and never on
++// Chromium's messaging stack (the app may close a port or answer at once,
++// which would free the channel under the call that told it).
++// The sequence events and answers reach the app on (`Tell`, `Report`).
++scoped_refptr<base::SequencedTaskRunner> EventSequence() {
++  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
++      base::ThreadPool::CreateSequencedTaskRunner(
++          {base::TaskPriority::USER_BLOCKING,
++           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
++  return *runner;
++}
++
++void Tell(base::DictValue event) {
++  if (!g_handler) {
++    return;
++  }
++  EventSequence()->PostTask(FROM_HERE, base::BindOnce(
++                                     [](base::DictValue event) {
++                                       std::string json;
++                                       base::JSONWriter::Write(event, &json);
++                                       if (auto handler = g_handler.load()) {
++                                         handler(json.c_str());
++                                       }
++                                     },
++                                     std::move(event)));
++}
++
++
++std::string PortKey(const PortId& id) {
++  return base::StringPrintf("%s.%d.%d", id.context_id.ToString().c_str(),
++                            id.port_number, id.is_opener ? 1 : 0);
++}
++
++const char* ChannelTypeName(extensions::mojom::ChannelType type) {
++  return type == extensions::mojom::ChannelType::kConnect ? "connect"
++                                                          : "sendMessage";
++}
++
++// --- Stand-ins ---
++
++const char kStandInKey[] = "dew-extension-stand-in";
++
++// `new_document`: only the document's work ends (its channels, scripts and
++// captures); the tab's calls stay (they end in that very commit).
++void EndStandInWork(int browser_id,
++                    const std::string& error,
++                    bool new_document = false);
++
++// The CEF browsers marked as stand-ins; defined below.
++std::set<int>& StandInBrowsers();
++
++// The document the embedder named for a stand-in's subframe |frame_id| (for
++// |extension_id|'s content scripts), or "" if it named none.
++std::string StandInFrameDocument(content::WebContents* contents,
++                                 const std::string& extension_id,
++                                 int frame_id);
++// The documents the embedder named for all of a stand-in's subframes (for
++// |extension_id|'s content scripts).
++std::vector<std::string> StandInFrameDocuments(
++    content::WebContents* contents,
++    const std::string& extension_id);
++
++// Stand-ins by browser context: a storage change is told only where a stand-in
++// is (`TellStorageChange`).
++std::map<content::BrowserContext*, int>& StandInsByContext() {
++  static base::NoDestructor<std::map<content::BrowserContext*, int>> counts;
++  return *counts;
++}
++
++void TellFrame(content::WebContents* contents,
++               content::RenderFrameHost* frame,
++               bool stand_in) {
++  auto* observer =
++      extensions::ExtensionWebContentsObserver::GetForWebContents(contents);
++  if (!observer || !frame->IsRenderFrameLive()) {
++    return;
++  }
++  if (extensions::mojom::LocalFrame* local = observer->GetLocalFrame(frame)) {
++    local->SetDewStandIn(stand_in);
++  }
++}
++
++// A subframe event the embedder told for a stand-in (`frame`), applied to its
++// frames and sent to the extension; defined below.
++bool ApplyFrameEvent(content::WebContents* contents,
++                     const std::string& extension_id,
++                     const base::DictValue& event);
++
++// On a stand-in's WebContents: each frame is told, as it's made, that it's a
++// stand-in's, before its first document asks for content scripts. The order
++// holds because the mark and the commit both go on the frame's channel-
++// associated interfaces (GetRemoteAssociatedInterfaces), which the renderer
++// dispatches in the order they were sent (ipc_mojo_bootstrap.cc), as long as
++// two things stay true: the renderer binds its extensions LocalFrame receiver
++// on its own sequence (not off-sequence), and the embedder loads no document
++// in a stand-in until marking it succeeded (set_stand_in_v1 returned true).
++// It also ends the stand-in's channels and pending scripts and captures when
++// it goes or commits another document. The mark is one way (lifting it would
++// lift a stand-in's restrictions while its page is still in the stand-ins'
++// process), so its going does all of the bridge's own cleanup: the rest is
++// user data, freed with the page.
++class StandInMark : public base::SupportsUserData::Data,
++                    public content::WebContentsObserver {
++ public:
++  StandInMark(content::WebContents* contents, int browser_id)
++      : content::WebContentsObserver(contents),
++        browser_id_(browser_id),
++        // By the original profile: storage changes are told for it (a private
++        // profile's storage is its original's, as StorageFrontend has it).
++        context_(Profile::FromBrowserContext(contents->GetBrowserContext())
++                     ->GetOriginalProfile()) {
++    ++StandInsByContext()[context_];
++  }
++
++  ~StandInMark() override {
++    if (--StandInsByContext()[context_] <= 0) {
++      StandInsByContext().erase(context_);
++    }
++  }
++
++  void RenderFrameCreated(content::RenderFrameHost* frame) override {
++    TellFrame(web_contents(), frame, true);
++  }
++
++  void PrimaryPageChanged(content::Page& page) override {
++    EndStandInWork(BrowserId(), "The page went to another document.",
++                   /*new_document=*/true);
++  }
++
++  // The placeholder is in once the stand-in's top frame commits a document
++  // (the stand-in navigates only to placeholders): told by the tab's
++  // webNavigation observer right after its onCommitted (`TopCommitted`), and
++  // the subframe events held for the document go then, in that task, so they
++  // reach extensions after the top frame's commit. Its own navigation ending
++  // without a commit isn't that: Chromium can restart it under another
++  // navigation, or the next placeholder replaced it. It stays pending until a
++  // document is in, or until loading stops.
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (!placeholder_navigation_ || !handle->IsInPrimaryMainFrame() ||
++        handle->IsSameDocument()) {
++      return;
++    }
++    if (handle->HasCommitted()) {
++      placeholder_committed_ = handle->GetURL();
++    } else if (handle->GetNavigationId() == placeholder_navigation_) {
++      placeholder_unfinished_ = handle->GetURL();
++    }
++  }
++
++  void TopCommitted() {
++    if (placeholder_navigation_) {
++      PlaceholderReady(web_contents()->GetLastCommittedURL(), true);
++    }
++  }
++
++  void DidStopLoading() override {
++    if (!placeholder_navigation_) {
++      return;
++    }
++    if (placeholder_committed_.is_valid()) {
++      PlaceholderReady(placeholder_committed_, true);
++    } else if (placeholder_unfinished_.is_valid()) {
++      PlaceholderReady(placeholder_unfinished_, false);
++    }
++  }
++
++  // A subframe event told while the placeholder is pending: it goes once the
++  // document is in.
++  void HoldFrameEvent(const std::string& extension_id, base::DictValue event) {
++    held_frame_events_.emplace_back(extension_id, std::move(event));
++  }
++
++  void WebContentsDestroyed() override {
++    StandInBrowsers().erase(BrowserId());
++    EndStandInWork(BrowserId(), "The page went away.");
++  }
++
++  // A placeholder load started (`load_placeholder`): until it finishes, no
++  // channel opens (a page's script would get the old document's address and
++  // access, and be ended at the commit).
++  void PlaceholderStarted(int64_t navigation_id) {
++    placeholder_navigation_ = navigation_id;
++    placeholder_committed_ = GURL();
++    placeholder_unfinished_ = GURL();
++    // Held for a document the next one replaced: its frames are gone with it.
++    held_frame_events_.clear();
++  }
++  bool placeholder_pending() const { return placeholder_navigation_ != 0; }
++
++  // How many placeholders the embedder has loaded (`load_placeholder`), one
++  // for each new document of its page. A channel carries the count it was
++  // opened at ("placeholderLoads"), so the embedder can tell one opened to its
++  // page's previous document from one opened to the current one.
++  void CountPlaceholderLoad() { ++placeholder_loads_; }
++  int placeholder_loads() const { return placeholder_loads_; }
++
++  int BrowserId() const { return browser_id_; }
++
++ private:
++  void PlaceholderReady(GURL url, bool committed) {
++    placeholder_navigation_ = 0;
++    placeholder_committed_ = GURL();
++    placeholder_unfinished_ = GURL();
++    std::vector<std::pair<std::string, base::DictValue>> held;
++    std::swap(held, held_frame_events_);
++    for (const auto& [extension_id, frame_event] : held) {
++      ApplyFrameEvent(web_contents(), extension_id, frame_event);
++    }
++    // Channels open again: the app retries what was refused meanwhile.
++    base::DictValue event;
++    event.Set("event", "placeholderReady");
++    event.Set("browserId", BrowserId());
++    event.Set("url", url.spec());
++    event.Set("committed", committed);
++    Tell(std::move(event));
++  }
++
++  const int browser_id_;
++  int placeholder_loads_ = 0;
++  int64_t placeholder_navigation_ = 0;
++  // The stand-in's top frame committed the placeholder's document (at this
++  // address): in once webNavigation told it, or loading stops.
++  GURL placeholder_committed_;
++  // Subframe events told while the placeholder is pending, in order.
++  std::vector<std::pair<std::string, base::DictValue>> held_frame_events_;
++  // The placeholder's own navigation ended without a commit (at this address):
++  // told as not committed if loading stops with none.
++  GURL placeholder_unfinished_;
++  const raw_ptr<content::BrowserContext> context_;
++};
++
++bool IsStandIn(content::WebContents* contents) {
++  return content::IsDewStandIn(contents);
++}
++
++// The page's title, for the stand-in's placeholder (`load_placeholder`).
++const char kPlaceholderTitleKey[] = "dew-extension-stand-in-title";
++
++class PlaceholderTitle : public base::SupportsUserData::Data {
++ public:
++  explicit PlaceholderTitle(std::string title) : title(std::move(title)) {}
++  std::string title;
++};
++
++std::string PlaceholderHTML(content::WebContents* contents) {
++  auto* data =
++      static_cast<PlaceholderTitle*>(contents->GetUserData(kPlaceholderTitleKey));
++  std::string escaped;
++  for (char c : data ? data->title : std::string()) {
++    switch (c) {
++      case '<': escaped += "&lt;"; break;
++      case '>': escaped += "&gt;"; break;
++      case '&': escaped += "&amp;"; break;
++      default: escaped += c;
++    }
++  }
++  // An icon of its own: Blink would otherwise ask the site for /favicon.ico.
++  return "<!doctype html><meta charset=\"utf-8\"><link rel=\"icon\" "
++         "href=\"data:,\"><title>" +
++         escaped + "</title>";
++}
++
++// A stand-in's document: the placeholder, served here, so nothing of the page
++// is fetched (no request reaches the site or the network; its navigations skip
++// service workers too).
++class PlaceholderInterceptor : public content::URLLoaderRequestInterceptor {
++ public:
++  explicit PlaceholderInterceptor(std::string html) : html_(std::move(html)) {}
++
++  void MaybeCreateLoader(const network::ResourceRequest& request,
++                         content::BrowserContext* browser_context,
++                         LoaderCallback callback) override {
++    std::move(callback).Run(base::BindOnce(&Serve, html_));
++  }
++
++ private:
++  static void Serve(
++      std::string html,
++      const network::ResourceRequest& request,
++      mojo::PendingReceiver<network::mojom::URLLoader> receiver,
++      mojo::PendingRemote<network::mojom::URLLoaderClient> client_remote) {
++    mojo::Remote<network::mojom::URLLoaderClient> client(
++        std::move(client_remote));
++    auto head = network::mojom::URLResponseHead::New();
++    head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
++        net::HttpUtil::AssembleRawHeaders(
++            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
++            "Cache-Control: no-store\r\n\r\n"));
++    head->mime_type = "text/html";
++    head->charset = "utf-8";
++    mojo::ScopedDataPipeProducerHandle producer;
++    mojo::ScopedDataPipeConsumerHandle consumer;
++    if (mojo::CreateDataPipe(html.size(), producer, consumer) !=
++        MOJO_RESULT_OK) {
++      client->OnComplete(network::URLLoaderCompletionStatus(net::ERR_FAILED));
++      return;
++    }
++    size_t written = 0;
++    producer->WriteData(base::as_byte_span(html),
++                        MOJO_WRITE_DATA_FLAG_ALL_OR_NONE, written);
++    client->OnReceiveResponse(std::move(head), std::move(consumer),
++                              std::nullopt);
++    network::URLLoaderCompletionStatus status(net::OK);
++    status.encoded_data_length = base::ByteSize(html.size());
++    status.decoded_body_length = base::ByteSize(html.size());
++    client->OnComplete(status);
++  }
++
++  const std::string html_;
++};
++
++std::unique_ptr<content::URLLoaderRequestInterceptor> MakePlaceholderInterceptor(
++    content::FrameTreeNodeId frame_tree_node_id) {
++  content::WebContents* contents =
++      content::WebContents::FromFrameTreeNodeId(frame_tree_node_id);
++  if (!IsStandIn(contents)) {
++    return nullptr;
++  }
++  return std::make_unique<PlaceholderInterceptor>(PlaceholderHTML(contents));
++}
++
++content::WebContents* Page(int browser_id) {
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return browser ? browser->GetWebContents() : nullptr;
++}
++
++// --- Ports ---
++
++class DewEmbedderPort;
++
++std::map<std::string, base::WeakPtr<DewEmbedderPort>>& Ports() {
++  static base::NoDestructor<std::map<std::string, base::WeakPtr<DewEmbedderPort>>>
++      ports;
++  return *ports;
++}
++
++// The embedder's end of a channel: an opener (a page's content script or
++// extension frame talking to the extension) or a receiver (the extension
++// talking to a stand-in's page). Messages are JSON only, as Chrome's content
++// scripts send them unless the extension opts into structured clone.
++class DewEmbedderPort : public MessagePort {
++ public:
++  DewEmbedderPort(base::WeakPtr<ChannelDelegate> delegate,
++                  const PortId& port_id,
++                  int browser_id,
++                  int frame_id,
++                  std::string document_id,
++                  std::string extension_id,
++                  int placeholder_loads,
++                  std::optional<std::vector<std::string>> frame_documents)
++      : MessagePort(std::move(delegate), port_id),
++        key_(PortKey(port_id)),
++        browser_id_(browser_id),
++        frame_id_(frame_id),
++        document_id_(std::move(document_id)),
++        extension_id_(std::move(extension_id)),
++        placeholder_loads_(placeholder_loads),
++        frame_documents_(std::move(frame_documents)) {
++    Ports()[key_] = weak_factory_.GetWeakPtr();
++  }
++
++  ~DewEmbedderPort() override {
++    Ports().erase(key_);
++    if (!disconnected_) {
++      base::DictValue event;
++      event.Set("event", "disconnect");
++      event.Set("port", key_);
++      event.Set("error", "");
++      Tell(std::move(event));
++    }
++  }
++
++  const std::string& key() const { return key_; }
++  int browser_id() const { return browser_id_; }
++
++  // MessagePort:
++  bool IsValidPort() override { return !disconnected_; }
++
++  void DispatchOnMessage(extensions::Message message) override {
++    if (!std::holds_alternative<std::string>(message.message_data())) {
++      // Ended on a later turn: never inside the channel's own dispatch.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE,
++          base::BindOnce(
++              [](base::WeakPtr<DewEmbedderPort> port) {
++                if (port) {
++                  port->End(
++                      "Structured-clone messages don't reach pages in "
++                      "another engine.");
++                }
++              },
++              weak_factory_.GetWeakPtr()));
++      return;
++    }
++    base::DictValue event;
++    event.Set("event", "message");
++    event.Set("port", key_);
++    event.Set("data", message.data());
++    event.Set("gesture", message.user_gesture());
++    Tell(std::move(event));
++  }
++
++  void DispatchOnDisconnect(const std::string& error_message) override {
++    if (disconnected_) {
++      return;
++    }
++    disconnected_ = true;
++    base::DictValue event;
++    event.Set("event", "disconnect");
++    event.Set("port", key_);
++    event.Set("error", error_message);
++    Tell(std::move(event));
++  }
++
++  void DispatchOnConnect(
++      extensions::mojom::ChannelType channel_type,
++      const std::string& channel_name,
++      std::optional<base::DictValue> source_tab,
++      const ExtensionApiFrameIdMap::FrameData& source_frame,
++      int guest_process_id,
++      int guest_render_frame_routing_id,
++      const extensions::MessagingEndpoint& source_endpoint,
++      const std::string& target_extension_id,
++      const GURL& source_url,
++      std::optional<url::Origin> source_origin,
++      const std::set<base::UnguessableToken>& open_channel_tracking_ids)
++      override {
++    base::DictValue sender;
++    if (source_endpoint.extension_id) {
++      sender.Set("id", *source_endpoint.extension_id);
++    }
++    sender.Set("url", source_url.spec());
++    if (source_origin) {
++      sender.Set("origin", source_origin->Serialize());
++    }
++    // An extension page in a tab: its tab and frame, as Chrome gives them.
++    if (source_tab) {
++      sender.Set("tab", source_tab->Clone());
++      sender.Set("frameId", source_frame.frame_id);
++    }
++    base::DictValue event;
++    event.Set("event", "connect");
++    event.Set("port", key_);
++    event.Set("browserId", browser_id_);
++    event.Set("frameId", frame_id_);
++    event.Set("documentId", document_id_);
++    event.Set("placeholderLoads", placeholder_loads_);
++    if (frame_documents_) {
++      base::ListValue documents;
++      for (const std::string& document : *frame_documents_) {
++        documents.Append(document);
++      }
++      event.Set("frameDocuments", std::move(documents));
++    }
++    event.Set("extensionId", extension_id_);
++    event.Set("channelType", ChannelTypeName(channel_type));
++    event.Set("channelName", channel_name);
++    event.Set("sender", std::move(sender));
++    Tell(std::move(event));
++  }
++
++  // From the embedder. MessagePort's own PostMessage / ClosePort answer a
++  // renderer's call (they read its context); these go to the channel directly.
++  void Post(std::string json, bool user_gesture) {
++    if (weak_channel_delegate_ && !disconnected_) {
++      weak_channel_delegate_->PostMessage(
++          port_id_,
++          extensions::Message(extensions::MessageData(std::move(json)),
++                              user_gesture));
++    }
++  }
++
++  void Close(const std::string& error) {
++    if (weak_channel_delegate_ && !disconnected_) {
++      disconnected_ = true;
++      weak_channel_delegate_->CloseChannel(port_id_, error);
++    }
++  }
++
++  // Ended here (its stand-in went): closed, and the app told.
++  void End(const std::string& error) {
++    if (disconnected_) {
++      return;
++    }
++    // Made first: closing can destroy this port (the channel goes, and this
++    // port with it), so nothing of it is read after.
++    base::DictValue event;
++    event.Set("event", "disconnect");
++    event.Set("port", key_);
++    event.Set("error", error);
++    Close(std::string(error));
++    Tell(std::move(event));
++  }
++
++ private:
++  const std::string key_;
++  const int browser_id_;
++  const int frame_id_;
++  const std::string document_id_;
++  const std::string extension_id_;
++  const int placeholder_loads_;
++  const std::optional<std::vector<std::string>> frame_documents_;
++  bool disconnected_ = false;
++  base::WeakPtrFactory<DewEmbedderPort> weak_factory_{this};
++};
++
++DewEmbedderPort* FindPort(const char* key) {
++  if (!key) {
++    return nullptr;
++  }
++  auto it = Ports().find(key);
++  return it == Ports().end() ? nullptr : it->second.get();
++}
++
++std::unique_ptr<MessagePort> MakeStandInReceiver(
++    base::WeakPtr<MessagePort::ChannelDelegate> delegate,
++    const PortId& receiver_port_id,
++    content::WebContents* contents,
++    const extensions::ExtensionId& extension_id,
++    int frame_id,
++    const std::string& document_id) {
++  if (!IsStandIn(contents)) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  auto* mark = static_cast<StandInMark*>(contents->GetUserData(kStandInKey));
++  // Aimed at the documents there are now, as Chrome routes a tab message: a
++  // subframe by its id is its current document (the one the embedder named),
++  // every frame is the subframes' current documents, and the top is by the
++  // count of placeholders loaded so far.
++  std::string document = document_id;
++  if (document.empty() && frame_id > 0) {
++    document = StandInFrameDocument(contents, extension_id, frame_id);
++  }
++  std::optional<std::vector<std::string>> frame_documents;
++  if (document.empty() && frame_id < 0) {
++    frame_documents = StandInFrameDocuments(contents, extension_id);
++  }
++  return std::make_unique<DewEmbedderPort>(
++      std::move(delegate), receiver_port_id,
++      browser ? browser->GetIdentifier() : 0, frame_id, document, extension_id,
++      mark ? mark->placeholder_loads() : 0, std::move(frame_documents));
++}
++
++// --- Scripts and captures of a stand-in ---
++
++using InjectionDone =
++    base::OnceCallback<void(std::vector<extensions::ScriptExecutor::FrameResult>)>;
++using CaptureDone = base::OnceCallback<void(std::string, std::string)>;
++
++int g_next_request = 0;
++
++// Pending requests, with their stand-in's browser (ended when it goes).
++std::map<int, std::pair<int, InjectionDone>>& Injections() {
++  static base::NoDestructor<std::map<int, std::pair<int, InjectionDone>>>
++      injections;
++  return *injections;
++}
++
++std::map<int, std::pair<int, CaptureDone>>& Captures() {
++  static base::NoDestructor<std::map<int, std::pair<int, CaptureDone>>>
++      captures;
++  return *captures;
++}
++
++std::vector<extensions::ScriptExecutor::FrameResult> FailedInjection(
++    const std::string& error) {
++  std::vector<extensions::ScriptExecutor::FrameResult> results(1);
++  results[0].frame_id = 0;
++  results[0].error = error;
++  return results;
++}
++
++// A failure answered on a later turn, never inside the extension function's
++// own call (it may not have returned RespondLater yet).
++void FailLater(InjectionDone done, const std::string& error) {
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(std::move(done), FailedInjection(error)));
++}
++
++void FailCaptureLater(CaptureDone done, const std::string& error) {
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(std::move(done), std::string(), error));
++}
++
++base::ListValue Strings(const std::vector<std::string>& strings) {
++  base::ListValue list;
++  for (const std::string& s : strings) {
++    list.Append(s);
++  }
++  return list;
++}
++
++// scripting.executeScript / insertCSS / removeCSS aimed at a stand-in: the
++// embedder runs it on the page the stand-in stands for (`inject_done`).
++bool InjectIntoStandIn(content::WebContents* contents,
++                       const extensions::PermissionsData& permissions,
++                       extensions::DewStandInInjection injection,
++                       InjectionDone done) {
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  // As the call does for its top frame: the extension must have the page.
++  std::string error;
++  const GURL url = contents->GetLastCommittedURL();
++  if (!permissions.CanAccessPage(url, injection.tab_id, &error)) {
++    FailLater(std::move(done), error);
++    return true;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (!g_handler || !browser) {
++    FailLater(std::move(done), "The page isn't available.");
++    return true;
++  }
++  const int request = ++g_next_request;
++  Injections()[request] = {browser->GetIdentifier(), std::move(done)};
++  base::ListValue frame_ids;
++  for (int id : injection.frame_ids) {
++    frame_ids.Append(id);
++  }
++  base::DictValue event;
++  event.Set("event", "inject");
++  event.Set("request", request);
++  event.Set("browserId", browser->GetIdentifier());
++  // The address the access was checked for: the app refuses if its page is
++  // elsewhere by now, and checks each subframe itself (`can_access`).
++  event.Set("url", url.spec());
++  event.Set("extensionId", injection.extension_id);
++  event.Set("kind",
++            injection.kind == extensions::DewStandInInjection::Kind::kScript
++                ? "script"
++            : injection.kind == extensions::DewStandInInjection::Kind::kInsertCSS
++                ? "insertCSS"
++                : "removeCSS");
++  event.Set("allFrames", injection.all_frames);
++  event.Set("frameIds", std::move(frame_ids));
++  event.Set("documentIds", Strings(injection.document_ids));
++  event.Set("sources", Strings(injection.sources));
++  event.Set("files", Strings(injection.files));
++  event.Set("mainWorld", injection.main_world);
++  event.Set("injectImmediately", injection.inject_immediately);
++  event.Set("userOrigin", injection.user_origin);
++  Tell(std::move(event));
++  return true;
++}
++
++// tabs.captureVisibleTab of a stand-in: the embedder's picture of the page
++// (`capture_done`).
++bool CaptureStandIn(content::WebContents* contents,
++                    const std::string& format,
++                    int quality,
++                    CaptureDone done) {
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (!g_handler || !browser) {
++    FailCaptureLater(std::move(done), "The page isn't available.");
++    return true;
++  }
++  const int request = ++g_next_request;
++  Captures()[request] = {browser->GetIdentifier(), std::move(done)};
++  base::DictValue event;
++  event.Set("event", "capture");
++  event.Set("request", request);
++  event.Set("browserId", browser->GetIdentifier());
++  // The address the capture was allowed for (the app refuses if elsewhere).
++  event.Set("url", contents->GetLastCommittedURL().spec());
++  event.Set("format", format);
++  event.Set("quality", quality);
++  Tell(std::move(event));
++  return true;
++}
++
++// --- Tab calls on a stand-in ---
++
++std::map<int, std::pair<int, extensions::DewStandInTabCallDone>>& TabCalls() {
++  static base::NoDestructor<
++      std::map<int, std::pair<int, extensions::DewStandInTabCallDone>>>
++      calls;
++  return *calls;
++}
++
++void FailTabCallLater(extensions::DewStandInTabCallDone done,
++                      const std::string& error) {
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE,
++      base::BindOnce(std::move(done), error,
++                     static_cast<content::WebContents*>(nullptr)));
++}
++
++const char* TabCallName(extensions::DewStandInTabCall::Kind kind) {
++  switch (kind) {
++    case extensions::DewStandInTabCall::Kind::kNavigate:
++      return "navigate";
++    case extensions::DewStandInTabCall::Kind::kActivate:
++      return "activate";
++    case extensions::DewStandInTabCall::Kind::kMute:
++      return "mute";
++    case extensions::DewStandInTabCall::Kind::kReload:
++      return "reload";
++    case extensions::DewStandInTabCall::Kind::kGoBack:
++      return "goBack";
++    case extensions::DewStandInTabCall::Kind::kGoForward:
++      return "goForward";
++    case extensions::DewStandInTabCall::Kind::kDuplicate:
++      return "duplicate";
++  }
++  return "";
++}
++
++// tabs.update's url, reload, goBack, goForward and duplicate aimed at a
++// stand-in: the embedder does it to the page the stand-in stands for
++// (`tab_call_done`).
++bool CallStandInTab(content::WebContents* contents,
++                    extensions::DewStandInTabCall call,
++                    extensions::DewStandInTabCallDone done) {
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (!g_handler || !browser) {
++    FailTabCallLater(std::move(done), "The page isn't available.");
++    return true;
++  }
++  base::DictValue event;
++  event.Set("event", "tabCall");
++  // An activation or a mute needs no answer (tabs.update answers as it does).
++  if (call.kind != extensions::DewStandInTabCall::Kind::kActivate &&
++      call.kind != extensions::DewStandInTabCall::Kind::kMute) {
++    const int request = ++g_next_request;
++    TabCalls()[request] = {browser->GetIdentifier(), std::move(done)};
++    event.Set("request", request);
++  }
++  event.Set("browserId", browser->GetIdentifier());
++  event.Set("call", TabCallName(call.kind));
++  if (call.kind == extensions::DewStandInTabCall::Kind::kNavigate) {
++    event.Set("url", call.url);
++  }
++  if (call.kind == extensions::DewStandInTabCall::Kind::kReload) {
++    event.Set("bypassCache", call.bypass_cache);
++  }
++  if (call.kind == extensions::DewStandInTabCall::Kind::kMute) {
++    event.Set("muted", call.muted);
++  }
++  Tell(std::move(event));
++  return true;
++}
++
++// Pending requests of `browser_id` (0: all) end with `error`; a tab's calls
++// too unless `document_only`.
++void FailPending(int browser_id,
++                 const std::string& error,
++                 bool document_only = false) {
++  for (auto it = TabCalls().begin(); it != TabCalls().end();) {
++    if (!document_only && (browser_id == 0 || it->second.first == browser_id)) {
++      FailTabCallLater(std::move(it->second.second), error);
++      it = TabCalls().erase(it);
++    } else {
++      ++it;
++    }
++  }
++  for (auto it = Injections().begin(); it != Injections().end();) {
++    if (browser_id == 0 || it->second.first == browser_id) {
++      FailLater(std::move(it->second.second), error);
++      it = Injections().erase(it);
++    } else {
++      ++it;
++    }
++  }
++  for (auto it = Captures().begin(); it != Captures().end();) {
++    if (browser_id == 0 || it->second.first == browser_id) {
++      FailCaptureLater(std::move(it->second.second), error);
++      it = Captures().erase(it);
++    } else {
++      ++it;
++    }
++  }
++}
++
++// A stand-in that went, or committed another document: its channels close
++// (an extension's tabs.sendMessage settles, a port's keepalive ends) and its
++// pending scripts and captures fail. On a later turn: never inside the
++// navigation or the teardown that told it.
++void EndStandInWork(int browser_id,
++                    const std::string& error,
++                    bool new_document) {
++  if (browser_id == 0) {
++    return;
++  }
++  FailPending(browser_id, error, new_document);
++  // The channels open now (a port opened after this, for the new document,
++  // stays).
++  std::vector<base::WeakPtr<DewEmbedderPort>> ports;
++  for (auto& [key, port] : Ports()) {
++    if (port && port->browser_id() == browser_id) {
++      ports.push_back(port);
++    }
++  }
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](std::vector<base::WeakPtr<DewEmbedderPort>> ports,
++                        std::string error) {
++                       for (auto& port : ports) {
++                         if (port) {
++                           port->End(error);
++                         }
++                       }
++                     },
++                     std::move(ports), error));
++}
++
++// --- Storage ---
++
++// An answer, on the events' sequence (`Tell`), so it keeps its place among
++// them: a storage change is told before the answer to the call that made it,
++// as Chrome dispatches onChanged before the call's callback.
++void Report(void* context,
++            dew_extension_bridge_done_v1 done,
++            int ok,
++            const base::Value& value) {
++  EventSequence()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](void* context, dew_extension_bridge_done_v1 done,
++                        int ok, base::Value value) {
++                       std::string json;
++                       base::JSONWriter::Write(value, &json);
++                       done(context, ok, json.c_str());
++                     },
++                     context, done, ok, value.Clone()));
++}
++
++void ReportError(void* context,
++                 dew_extension_bridge_done_v1 done,
++                 const std::string& error) {
++  Report(context, done, 0, base::Value(error));
++}
++
++void ReportStatus(void* context,
++                  dew_extension_bridge_done_v1 done,
++                  StorageFrontend::ResultStatus status) {
++  if (!status.success) {
++    ReportError(context, done, status.error.value_or("Storage failed."));
++    return;
++  }
++  Report(context, done, 1, base::Value());
++}
++
++std::optional<std::vector<std::string>> Keys(const base::Value& args) {
++  if (args.is_string()) {
++    return std::vector<std::string>{args.GetString()};
++  }
++  if (args.is_list()) {
++    std::vector<std::string> keys;
++    for (const base::Value& key : args.GetList()) {
++      if (!key.is_string()) {
++        return std::nullopt;
++      }
++      keys.push_back(key.GetString());
++    }
++    return keys;
++  }
++  if (args.is_dict()) {
++    std::vector<std::string> keys;
++    for (const auto [key, value] : args.GetDict()) {
++      keys.push_back(key);
++    }
++    return keys;
++  }
++  return std::nullopt;
++}
++
++void TellStorageChange(content::BrowserContext* context,
++                       const extensions::ExtensionId& extension_id,
++                       StorageAreaNamespace storage_area,
++                       extensions::api::storage::AccessLevel access_level,
++                       const base::Value& changes) {
++  // Only where a page of another engine could hear it (a stand-in in this
++  // profile), and only what its content scripts may see: nothing else of an
++  // extension's storage leaves Chromium.
++  if (!g_handler || !StandInsByContext().contains(context) ||
++      access_level !=
++          extensions::api::storage::AccessLevel::kTrustedAndUntrustedContexts) {
++    return;
++  }
++  base::DictValue event;
++  event.Set("event", "storageChanged");
++  event.Set("profile",
++            Profile::FromBrowserContext(context)->GetPath().AsUTF8Unsafe());
++  event.Set("offTheRecord", context->IsOffTheRecord());
++  event.Set("extensionId", extension_id);
++  event.Set("area", extensions::StorageAreaToString(storage_area));
++  event.Set("untrusted",
++            access_level == extensions::api::storage::AccessLevel::
++                                kTrustedAndUntrustedContexts);
++  event.Set("changes", changes.Clone());
++  Tell(std::move(event));
++}
++
++// The CEF browsers marked as stand-ins (dew_extension_bridge_set_stand_in_v1).
++std::set<int>& StandInBrowsers() {
++  static base::NoDestructor<std::set<int>> browsers;
++  return *browsers;
++}
++
++// The subframes of the page a stand-in stands for, as each extension's content
++// scripts named their documents (dew_extension_bridge_frame_v1): by extension,
++// by frame id. Gone with the stand-in's top document.
++const char kStandInFramesKey[] = "dew-extension-stand-in-frames";
++
++class StandInFrames : public base::SupportsUserData::Data {
++ public:
++  std::map<std::string, std::map<int, extensions::DewStandInFrame>> frames;
++};
++
++StandInFrames* FramesOf(content::WebContents* contents, bool make) {
++  if (!contents) {
++    return nullptr;
++  }
++  auto* frames =
++      static_cast<StandInFrames*>(contents->GetUserData(kStandInFramesKey));
++  if (!frames && make) {
++    auto made = std::make_unique<StandInFrames>();
++    frames = made.get();
++    contents->SetUserData(kStandInFramesKey, std::move(made));
++  }
++  return frames;
++}
++
++std::string StandInFrameDocument(content::WebContents* contents,
++                                 const std::string& extension_id,
++                                 int frame_id) {
++  StandInFrames* frames = FramesOf(contents, false);
++  if (!frames) {
++    return std::string();
++  }
++  auto by_extension = frames->frames.find(extension_id);
++  if (by_extension == frames->frames.end()) {
++    return std::string();
++  }
++  auto frame = by_extension->second.find(frame_id);
++  return frame == by_extension->second.end() ? std::string()
++                                             : frame->second.document_id;
++}
++
++std::vector<std::string> StandInFrameDocuments(
++    content::WebContents* contents,
++    const std::string& extension_id) {
++  std::vector<std::string> documents;
++  StandInFrames* frames = FramesOf(contents, false);
++  if (!frames) {
++    return documents;
++  }
++  auto by_extension = frames->frames.find(extension_id);
++  if (by_extension == frames->frames.end()) {
++    return documents;
++  }
++  for (const auto& [frame_id, frame] : by_extension->second) {
++    documents.push_back(frame.document_id);
++  }
++  return documents;
++}
++
++std::vector<extensions::DewStandInFrame> StandInSubframes(
++    content::WebContents* contents,
++    const std::string& extension_id) {
++  std::vector<extensions::DewStandInFrame> result;
++  StandInFrames* frames = FramesOf(contents, false);
++  if (!frames) {
++    return result;
++  }
++  auto it = frames->frames.find(extension_id);
++  if (it == frames->frames.end()) {
++    return result;
++  }
++  for (const auto& [id, frame] : it->second) {
++    result.push_back(frame);
++  }
++  return result;
++}
++
++// webNavigation told a stand-in's new top document (`TopCommitted`).
++void StandInTopCommitted(content::WebContents* contents) {
++  if (auto* mark =
++          static_cast<StandInMark*>(contents->GetUserData(kStandInKey))) {
++    mark->TopCommitted();
++  }
++}
++
++std::optional<extensions::DewStandInFrame> StandInFrameByDocument(
++    const std::string& extension_id,
++    const std::string& document_id,
++    content::WebContents** contents) {
++  for (int browser_id : StandInBrowsers()) {
++    content::WebContents* candidate = Page(browser_id);
++    if (!IsStandIn(candidate)) {
++      continue;
++    }
++    for (const extensions::DewStandInFrame& frame :
++         StandInSubframes(candidate, extension_id)) {
++      if (base::EqualsCaseInsensitiveASCII(frame.document_id, document_id)) {
++        *contents = candidate;
++        return frame;
++      }
++    }
++  }
++  return std::nullopt;
++}
++
++// A webNavigation event about a stand-in page's subframe, to the extension
++// whose content scripts named it.
++void DispatchFrameEvent(content::WebContents* contents,
++                        const std::string& extension_id,
++                        extensions::events::HistogramValue histogram,
++                        const char* name,
++                        const extensions::DewStandInFrame& frame,
++                        bool with_document,
++                        bool committed) {
++  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
++  extensions::EventRouter* router =
++      extensions::EventRouter::Get(contents->GetBrowserContext());
++  if (!main || !router) {
++    return;
++  }
++  base::DictValue details;
++  details.Set("tabId", ExtensionApiFrameIdMap::Get()
++                           ->GetFrameData(main->GetGlobalId())
++                           .tab_id);
++  details.Set("url", frame.url);
++  details.Set("processId", with_document
++                               ? main->GetProcess()->GetDeprecatedID()
++                               : -1);
++  details.Set("frameId", frame.frame_id);
++  details.Set("parentFrameId", frame.parent_frame_id);
++  if (with_document) {
++    details.Set("documentId", frame.document_id);
++  }
++  const std::string parent =
++      frame.parent_frame_id == 0
++          ? ExtensionApiFrameIdMap::GetDocumentId(main).ToString()
++          : frame.parent_document_id;
++  if (!parent.empty()) {
++    details.Set("parentDocumentId", parent);
++  }
++  details.Set("frameType", "sub_frame");
++  details.Set("documentLifecycle", "active");
++  if (committed) {
++    details.Set("transitionType", "auto_subframe");
++    details.Set("transitionQualifiers", base::ListValue());
++  }
++  details.Set("timeStamp", base::Time::Now().InMillisecondsFSinceUnixEpoch());
++  auto args = base::MakeRefCounted<extensions::EventArgs>();
++  args->data.Append(std::move(details));
++  auto event = std::make_unique<extensions::Event>(
++      histogram, name, std::move(args), contents->GetBrowserContext());
++  extensions::mojom::EventFilteringInfoPtr info =
++      extensions::mojom::EventFilteringInfo::New();
++  info->url = GURL(frame.url);
++  event->filter_info = std::move(info);
++  router->DispatchEventToExtension(extension_id, std::move(event));
++}
++
++void TellExtensionStateChange(const char* what,
++                              content::BrowserContext* context,
++                              const extensions::ExtensionId& extension_id) {
++  // Only where a page of another engine could run it (a stand-in in this
++  // profile, a private one's by its original).
++  content::BrowserContext* original =
++      Profile::FromBrowserContext(context)->GetOriginalProfile();
++  if (!g_handler || !StandInsByContext().contains(original)) {
++    return;
++  }
++  base::DictValue event;
++  event.Set("event", "extensionStateChanged");
++  event.Set("profile",
++            Profile::FromBrowserContext(original)->GetPath().AsUTF8Unsafe());
++  event.Set("extensionId", extension_id);
++  event.Set("what", what);
++  Tell(std::move(event));
++}
++
++void TellRulesChange(content::BrowserContext* context,
++                     const extensions::ExtensionId& extension_id) {
++  TellExtensionStateChange("rules", context, extension_id);
++}
++
++void TellScriptsChange(content::BrowserContext* context,
++                       const extensions::ExtensionId& extension_id) {
++  TellExtensionStateChange("scripts", context, extension_id);
++}
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_bridge_set_handler_v1(dew_extension_bridge_handler_v1 handler) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return;
++  }
++  g_handler = handler;
++  if (handler) {
++    MessageService::SetDewStandInReceiverFactory(
++        base::BindRepeating(&MakeStandInReceiver));
++    StorageFrontend::SetDewChangeHook(base::BindRepeating(&TellStorageChange));
++    extensions::SetDewStandInInjector(base::BindRepeating(&InjectIntoStandIn));
++    content::SetDewNavigationInterceptorFactory(
++        base::BindRepeating(&MakePlaceholderInterceptor));
++    extensions::TabsCaptureVisibleTabFunction::SetDewStandInCapturer(
++        base::BindRepeating(&CaptureStandIn));
++    extensions::SetDewStandInTabCaller(base::BindRepeating(&CallStandInTab));
++    extensions::declarative_net_request::RulesMonitorService::
++        SetDewRulesChangedHook(base::BindRepeating(&TellRulesChange));
++    extensions::SetDewContentScriptsChangedHook(
++        base::BindRepeating(&TellScriptsChange));
++    extensions::SetDewStandInFrames(
++        base::BindRepeating(&StandInSubframes),
++        base::BindRepeating(&StandInFrameByDocument));
++    extensions::SetDewStandInTopCommitted(
++        base::BindRepeating(&StandInTopCommitted));
++  } else {
++    MessageService::SetDewStandInReceiverFactory({});
++    StorageFrontend::SetDewChangeHook({});
++    extensions::SetDewStandInInjector({});
++    content::SetDewNavigationInterceptorFactory({});
++    extensions::TabsCaptureVisibleTabFunction::SetDewStandInCapturer({});
++    extensions::SetDewStandInTabCaller({});
++    extensions::declarative_net_request::RulesMonitorService::
++        SetDewRulesChangedHook({});
++    extensions::SetDewContentScriptsChangedHook({});
++    extensions::SetDewStandInFrames({}, {});
++    extensions::SetDewStandInTopCommitted({});
++    FailPending(0, "The page isn't available.");
++  }
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_set_stand_in_v1(int browser_id, bool stand_in) {
++  // One way: see the header.
++  if (!stand_in || !BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!contents) {
++    return false;
++  }
++  StandInBrowsers().insert(browser_id);
++  if (!contents->GetUserData(kStandInKey)) {
++    contents->SetUserData(kStandInKey,
++                          std::make_unique<StandInMark>(contents, browser_id));
++  }
++  // The one mark: no service workers, no history, never discarded.
++  content::SetDewStandIn(contents);
++  contents->ForEachRenderFrameHost(
++      [contents](content::RenderFrameHost* frame) {
++        TellFrame(contents, frame, true);
++      });
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_open_v1(int browser_id,
++                             const char* extension_id,
++                             const char* frame_json,
++                             bool extension_frame,
++                             int channel_type,
++                             const char* channel_name,
++                             char* out,
++                             size_t out_size) {
++  // A port's key is 36 characters: no channel is opened without room for it.
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !extension_id ||
++      !*extension_id || !out || out_size < 64) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
++  if (!main || !main->IsRenderFrameLive()) {
++    return false;
++  }
++  // Its placeholder for the page's new document isn't in yet: refused until it
++  // is (the embedder asks again).
++  auto* mark = static_cast<StandInMark*>(contents->GetUserData(kStandInKey));
++  if (mark && mark->placeholder_pending()) {
++    return false;
++  }
++  content::BrowserContext* context = contents->GetBrowserContext();
++  MessageService* service = MessageService::Get(context);
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
++          extension_id);
++  if (!service || !extension) {
++    return false;
++  }
++  ExtensionApiFrameIdMap::FrameData main_data =
++      ExtensionApiFrameIdMap::Get()->GetFrameData(main->GetGlobalId());
++
++  // The sender: the stand-in's top frame, or a frame of the page it doesn't
++  // have (a subframe, named with its own document id; an extension frame's
++  // address is the extension's own).
++  std::optional<MessageService::DewSourceFrame> frame;
++  GURL source_url = main->GetLastCommittedURL();
++  url::Origin source_origin = main->GetLastCommittedOrigin();
++  if (frame_json && *frame_json) {
++    std::optional<base::Value> value =
++        base::JSONReader::Read(frame_json, base::JSON_PARSE_RFC);
++    if (!value || !value->is_dict()) {
++      return false;
++    }
++    const base::DictValue& dict = value->GetDict();
++    const int frame_id = dict.FindInt("frameId").value_or(0);
++    const std::string* document_text = dict.FindString("documentId");
++    const std::string* url = dict.FindString("url");
++    const std::string* origin = dict.FindString("origin");
++    const ExtensionApiFrameIdMap::DocumentId document_id =
++        document_text
++            ? ExtensionApiFrameIdMap::DocumentIdFromString(*document_text)
++            : ExtensionApiFrameIdMap::DocumentId();
++    // Only a subframe is named, with its own document and address.
++    if (frame_id <= 0 || !document_id || !url || !GURL(*url).is_valid()) {
++      return false;
++    }
++    const std::string* parent_text = dict.FindString("parentDocumentId");
++    MessageService::DewSourceFrame source;
++    source.frame = ExtensionApiFrameIdMap::FrameData(
++        frame_id, dict.FindInt("parentFrameId").value_or(-1), main_data.tab_id,
++        main_data.window_id, document_id,
++        parent_text ? ExtensionApiFrameIdMap::DocumentIdFromString(*parent_text)
++                    : ExtensionApiFrameIdMap::DocumentId(),
++        extensions::api::extension_types::FrameType::kSubFrame,
++        extensions::api::extension_types::DocumentLifecycle::kActive);
++    source.url = GURL(*url);
++    source.origin = origin ? url::Origin::Create(GURL(*origin))
++                           : url::Origin::Create(source.url);
++    source_url = source.url;
++    source_origin = source.origin;
++    frame = std::move(source);
++  }
++  if (extension_frame) {
++    // An extension frame is the extension's own page in the page: its origin
++    // and its address both the extension's.
++    if (!frame || source_origin != extension->origin() ||
++        url::Origin::Create(source_url) != extension->origin()) {
++      return false;
++    }
++  } else {
++    // A content script's frame must be one the extension may run on, as
++    // Chromium runs its content scripts only there: its manifest's content
++    // script matches, or host access (scripts it registers at run time). An
++    // opaque or local document is checked by its origin.
++    const GURL checked = (source_url.SchemeIsHTTPOrHTTPS() ||
++                          source_url.SchemeIsFile())
++                             ? source_url
++                             : source_origin.GetURL();
++    const extensions::PermissionsData* permissions =
++        extension->permissions_data();
++    std::string error;
++    if (permissions->GetContentScriptAccess(checked, main_data.tab_id,
++                                            &error) !=
++            extensions::PermissionsData::PageAccess::kAllowed &&
++        !permissions->CanAccessPage(checked, main_data.tab_id, &error)) {
++      return false;
++    }
++  }
++
++  const PortId port_id(base::UnguessableToken::Create(), 0, /*is_opener=*/true,
++                       extensions::mojom::SerializationFormat::kJson);
++  // The page's own end: it tells no connect, so it carries no document
++  // stamps.
++  auto port = std::make_unique<DewEmbedderPort>(
++      service->GetChannelDelegate(), port_id, browser_id,
++      frame ? frame->frame.frame_id : 0,
++      frame ? frame->frame.document_id.ToString() : std::string(),
++      extension_id, /*placeholder_loads=*/0,
++      /*frame_documents=*/std::nullopt);
++  const std::string key = port->key();
++  if (key.size() + 1 > out_size) {
++    return false;
++  }
++  memcpy(out, key.c_str(), key.size() + 1);
++  extensions::ChannelEndpoint source(
++      context, main->GetProcess()->GetDeprecatedID(),
++      extensions::PortContext::ForFrame(main->GetRoutingID()));
++  service->OpenChannelToExtensionFromDew(
++      source, port_id,
++      extension_frame
++          ? extensions::MessagingEndpoint::ForExtension(extension_id)
++          : extensions::MessagingEndpoint::ForContentScript(extension_id),
++      std::move(port), extension_id, source_url,
++      channel_type == 1 ? extensions::mojom::ChannelType::kConnect
++                        : extensions::mojom::ChannelType::kSendMessage,
++      channel_name ? channel_name : "", std::move(frame));
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_post_v1(const char* port,
++                             const char* json,
++                             bool user_gesture) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !json) {
++    return false;
++  }
++  DewEmbedderPort* found = FindPort(port);
++  if (!found) {
++    return false;
++  }
++  found->Post(json, user_gesture);
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_close_v1(const char* port, const char* error) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  DewEmbedderPort* found = FindPort(port);
++  if (!found) {
++    return false;
++  }
++  found->Close(error ? error : "");
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool dew_extension_storage_v1(
++    int browser_id,
++    const char* extension_id,
++    const char* area,
++    const char* op,
++    const char* args_json,
++    bool from_content_script,
++    void* context,
++    dew_extension_bridge_done_v1 done) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done ||
++      !extension_id || !area || !op) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  content::BrowserContext* browser_context = contents->GetBrowserContext();
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(browser_context)
++          ->enabled_extensions()
++          .GetByID(extension_id);
++  if (!extension) {
++    ReportError(context, done, "No such extension is on in this profile.");
++    return true;
++  }
++  // As Chromium's own storage calls: the extension needs `storage`, and a
++  // private profile's only when it may run in incognito.
++  if (!extension->permissions_data()->HasAPIPermission(
++          extensions::mojom::APIPermissionID::kStorage)) {
++    ReportError(context, done, "The extension has no storage permission.");
++    return true;
++  }
++  if (browser_context->IsOffTheRecord() &&
++      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context)) {
++    ReportError(context, done, "The extension isn't allowed in incognito.");
++    return true;
++  }
++  const StorageAreaNamespace storage_area =
++      extensions::StorageAreaFromString(area);
++  StorageFrontend* frontend = StorageFrontend::Get(browser_context);
++  // Session storage is the frontend's own (not a settings namespace).
++  if (storage_area == StorageAreaNamespace::kInvalid || !frontend ||
++      (storage_area != StorageAreaNamespace::kSession &&
++       !frontend->IsStorageEnabled(
++           extensions::StorageAreaToSettingsNamespace(storage_area)))) {
++    ReportError(context, done, "This storage area isn't available.");
++    return true;
++  }
++  // As StorageStorageAreaFunction::Run checks a content script's call.
++  if (from_content_script &&
++      extensions::storage_utils::GetAccessLevelForArea(
++          extension->id(), *browser_context, storage_area) !=
++          extensions::api::storage::AccessLevel::kTrustedAndUntrustedContexts) {
++    ReportError(context, done,
++                "Access to storage is not allowed from this context.");
++    return true;
++  }
++  std::optional<base::Value> args =
++      args_json && *args_json
++          ? base::JSONReader::Read(args_json, base::JSON_PARSE_RFC)
++          : std::make_optional<base::Value>();
++  if (!args) {
++    ReportError(context, done, "The arguments aren't JSON.");
++    return true;
++  }
++  const std::string operation(op);
++  const bool writes = operation == "set" || operation == "remove" ||
++                      operation == "clear";
++  if (writes && storage_area == StorageAreaNamespace::kManaged) {
++    ReportError(context, done, "This is a read-only store.");
++    return true;
++  }
++  scoped_refptr<const extensions::Extension> target(extension);
++
++  if (operation == "get") {
++    std::optional<std::vector<std::string>> keys;
++    if (!args->is_none()) {
++      keys = Keys(*args);
++      if (!keys) {
++        ReportError(context, done, "Keys must be a string, a list or an object.");
++        return true;
++      }
++    }
++    std::optional<base::DictValue> defaults;
++    if (args->is_dict()) {
++      defaults = args->GetDict().Clone();
++    }
++    frontend->GetValues(
++        target, storage_area, std::move(keys),
++        base::BindOnce(
++            [](void* context, dew_extension_bridge_done_v1 done,
++               std::optional<base::DictValue> defaults,
++               StorageFrontend::GetResult result) {
++              if (!result.status.success) {
++                ReportError(context, done,
++                            result.status.error.value_or("Storage failed."));
++                return;
++              }
++              base::DictValue values =
++                  defaults ? std::move(*defaults) : base::DictValue();
++              if (result.data) {
++                values.Merge(std::move(*result.data));
++              }
++              Report(context, done, 1, base::Value(std::move(values)));
++            },
++            context, done, std::move(defaults)));
++    return true;
++  }
++  if (operation == "getKeys") {
++    frontend->GetKeys(
++        target, storage_area,
++        base::BindOnce(
++            [](void* context, dew_extension_bridge_done_v1 done,
++               StorageFrontend::GetKeysResult result) {
++              if (!result.status.success) {
++                ReportError(context, done,
++                            result.status.error.value_or("Storage failed."));
++                return;
++              }
++              Report(context, done, 1,
++                     base::Value(result.data ? std::move(*result.data)
++                                             : base::ListValue()));
++            },
++            context, done));
++    return true;
++  }
++  if (operation == "getBytesInUse") {
++    std::optional<std::vector<std::string>> keys;
++    if (!args->is_none()) {
++      keys = Keys(*args);
++      if (!keys || args->is_dict()) {
++        ReportError(context, done, "Keys must be a string or a list.");
++        return true;
++      }
++    }
++    frontend->GetBytesInUse(
++        target, storage_area, std::move(keys),
++        base::BindOnce(
++            [](void* context, dew_extension_bridge_done_v1 done, size_t bytes) {
++              Report(context, done, 1,
++                     base::Value(static_cast<double>(bytes)));
++            },
++            context, done));
++    return true;
++  }
++  if (operation == "set") {
++    if (!args->is_dict()) {
++      ReportError(context, done, "set takes an object.");
++      return true;
++    }
++    frontend->Set(target, storage_area, std::move(args->GetDict()),
++                  base::BindOnce(&ReportStatus, context, done));
++    return true;
++  }
++  if (operation == "remove") {
++    std::optional<std::vector<std::string>> keys = Keys(*args);
++    if (!keys || args->is_dict()) {
++      ReportError(context, done, "remove takes a key or a list of keys.");
++      return true;
++    }
++    frontend->Remove(target, storage_area, *keys,
++                     base::BindOnce(&ReportStatus, context, done));
++    return true;
++  }
++  if (operation == "clear") {
++    frontend->Clear(target, storage_area,
++                    base::BindOnce(&ReportStatus, context, done));
++    return true;
++  }
++  ReportError(context, done, "Unknown storage operation.");
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_inject_done_v1(int request, const char* results_json) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  auto it = Injections().find(request);
++  if (it == Injections().end()) {
++    return false;
++  }
++  InjectionDone done = std::move(it->second.second);
++  Injections().erase(it);
++  std::optional<base::Value> value =
++      results_json ? base::JSONReader::Read(results_json, base::JSON_PARSE_RFC)
++                   : std::nullopt;
++  if (!value || (!value->is_list() && !value->is_dict())) {
++    std::move(done).Run(FailedInjection("The page's answer isn't readable."));
++    return true;
++  }
++  if (value->is_dict()) {
++    const std::string* error = value->GetDict().FindString("error");
++    std::move(done).Run(
++        FailedInjection(error ? *error : "The injection failed."));
++    return true;
++  }
++  std::vector<extensions::ScriptExecutor::FrameResult> results;
++  for (base::Value& item : value->GetList()) {
++    if (!item.is_dict()) {
++      continue;
++    }
++    base::DictValue& dict = item.GetDict();
++    extensions::ScriptExecutor::FrameResult result;
++    result.frame_id = dict.FindInt("frameId").value_or(0);
++    if (const std::string* document = dict.FindString("documentId")) {
++      result.document_id = ExtensionApiFrameIdMap::DocumentIdFromString(*document);
++    }
++    if (const std::string* url = dict.FindString("url")) {
++      result.url = GURL(*url);
++    }
++    if (const std::string* error = dict.FindString("error")) {
++      result.error = *error;
++    }
++    if (base::Value* returned = dict.Find("result")) {
++      result.value = std::move(*returned);
++    }
++    result.frame_responded = true;
++    results.push_back(std::move(result));
++  }
++  std::move(done).Run(std::move(results));
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_capture_done_v1(int request,
++                                     const char* data_url,
++                                     const char* error) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  auto it = Captures().find(request);
++  if (it == Captures().end()) {
++    return false;
++  }
++  CaptureDone done = std::move(it->second.second);
++  Captures().erase(it);
++  std::move(done).Run(data_url ? data_url : "",
++                      (error && *error) ? error
++                      : (data_url && *data_url) ? ""
++                                                : "The page couldn't be captured.");
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_tab_call_done_v1(int request,
++                                      const char* error,
++                                      int made_browser_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  auto it = TabCalls().find(request);
++  if (it == TabCalls().end()) {
++    return false;
++  }
++  extensions::DewStandInTabCallDone done = std::move(it->second.second);
++  TabCalls().erase(it);
++  // A duplicate's tab is the stand-in of the page the embedder made.
++  content::WebContents* made =
++      made_browser_id > 0 ? Page(made_browser_id) : nullptr;
++  if (made && !IsStandIn(made)) {
++    made = nullptr;
++  }
++  std::move(done).Run(error ? error : "", made);
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_load_placeholder_v1(int browser_id,
++                                         const char* url,
++                                         const char* title) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !url) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  const GURL address(url);
++  if (!IsStandIn(contents) || !address.is_valid() ||
++      !address.SchemeIsHTTPOrHTTPS()) {
++    return false;
++  }
++  contents->SetUserData(kPlaceholderTitleKey,
++                        std::make_unique<PlaceholderTitle>(title ? title : ""));
++  // A new top document: the old one's subframes are gone with it.
++  contents->RemoveUserData(kStandInFramesKey);
++  // At the page's own address, as a page there is (the tab, the sender and
++  // permission checks see it); its document is the interceptor's.
++  content::NavigationController::LoadURLParams params(address);
++  params.transition_type = ui::PAGE_TRANSITION_LINK;
++  base::WeakPtr<content::NavigationHandle> navigation =
++      contents->GetController().LoadURLWithParams(params);
++  auto* mark = static_cast<StandInMark*>(contents->GetUserData(kStandInKey));
++  if (mark) {
++    // Counted whenever it says true, as the embedder counts it.
++    mark->CountPlaceholderLoad();
++    if (navigation) {
++      mark->PlaceholderStarted(navigation->GetNavigationId());
++    }
++  }
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_frame_v1(int browser_id,
++                              const char* extension_id,
++                              const char* event_json) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !extension_id ||
++      !event_json) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  std::optional<base::Value> value =
++      base::JSONReader::Read(event_json, base::JSON_PARSE_RFC);
++  if (!value || !value->is_dict()) {
++    return false;
++  }
++  const base::DictValue& dict = value->GetDict();
++  const std::string* kind = dict.FindString("event");
++  const std::string* document = dict.FindString("documentId");
++  const int frame_id = dict.FindInt("frameId").value_or(0);
++  // Only a subframe: the top frame is the stand-in's own, which Chromium tells.
++  if (!kind || !document || frame_id <= 0 ||
++      !ExtensionApiFrameIdMap::DocumentIdFromString(*document)) {
++    return false;
++  }
++  if (*kind == "committed") {
++    const std::string* url = dict.FindString("url");
++    if (!url || !GURL(*url).is_valid()) {
++      return false;
++    }
++  } else if (*kind != "domContentLoaded" && *kind != "completed" &&
++             *kind != "removed") {
++    return false;
++  }
++  // A new top document on its way: its subframes go once it's in (after the
++  // top frame's onCommitted).
++  auto* mark = static_cast<StandInMark*>(contents->GetUserData(kStandInKey));
++  if (mark && mark->placeholder_pending()) {
++    mark->HoldFrameEvent(extension_id, dict.Clone());
++    return true;
++  }
++  return ApplyFrameEvent(contents, extension_id, dict);
++}
++
++namespace {
++
++bool ApplyFrameEvent(content::WebContents* contents,
++                     const std::string& extension_id,
++                     const base::DictValue& dict) {
++  const std::string* kind = dict.FindString("event");
++  const std::string* document = dict.FindString("documentId");
++  const int frame_id = dict.FindInt("frameId").value_or(0);
++  if (!contents || !kind || !document || frame_id <= 0) {
++    return false;
++  }
++  auto& frames = FramesOf(contents, true)->frames[extension_id];
++  auto known = frames.find(frame_id);
++  const bool same_document =
++      known != frames.end() &&
++      base::EqualsCaseInsensitiveASCII(known->second.document_id, *document);
++  using extensions::events::HistogramValue;
++  if (*kind == "committed") {
++    const std::string* url = dict.FindString("url");
++    if (!url || !GURL(*url).is_valid()) {
++      return false;
++    }
++    if (same_document) {
++      return true;
++    }
++    extensions::DewStandInFrame frame;
++    frame.frame_id = frame_id;
++    frame.parent_frame_id = dict.FindInt("parentFrameId").value_or(0);
++    frame.url = *url;
++    frame.document_id = *document;
++    if (const std::string* parent = dict.FindString("parentDocumentId")) {
++      frame.parent_document_id = *parent;
++    }
++    frames[frame_id] = frame;
++    DispatchFrameEvent(contents, extension_id,
++                       HistogramValue::WEB_NAVIGATION_ON_BEFORE_NAVIGATE,
++                       "webNavigation.onBeforeNavigate", frame, false, false);
++    DispatchFrameEvent(contents, extension_id,
++                       HistogramValue::WEB_NAVIGATION_ON_COMMITTED,
++                       "webNavigation.onCommitted", frame, true, true);
++    return true;
++  }
++  if (!same_document) {
++    return false;
++  }
++  if (*kind == "domContentLoaded") {
++    DispatchFrameEvent(contents, extension_id,
++                       HistogramValue::WEB_NAVIGATION_ON_DOM_CONTENT_LOADED,
++                       "webNavigation.onDOMContentLoaded", known->second, true,
++                       false);
++  } else if (*kind == "completed") {
++    DispatchFrameEvent(contents, extension_id,
++                       HistogramValue::WEB_NAVIGATION_ON_COMPLETED,
++                       "webNavigation.onCompleted", known->second, true, false);
++  } else if (*kind == "removed") {
++    frames.erase(known);
++  } else {
++    return false;
++  }
++  return true;
++}
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_bridge_tab_id_v1(int browser_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return -1;
++  }
++  content::WebContents* contents = Page(browser_id);
++  content::RenderFrameHost* main =
++      IsStandIn(contents) ? contents->GetPrimaryMainFrame() : nullptr;
++  if (!main) {
++    return -1;
++  }
++  return ExtensionApiFrameIdMap::Get()->GetFrameData(main->GetGlobalId()).tab_id;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_bridge_can_access_v1(int browser_id,
++                                   const char* extension_id,
++                                   const char* url) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !extension_id || !url) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(contents->GetBrowserContext())
++          ->enabled_extensions()
++          .GetByID(extension_id);
++  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
++  if (!extension || !main) {
++    return false;
++  }
++  const int tab_id =
++      ExtensionApiFrameIdMap::Get()->GetFrameData(main->GetGlobalId()).tab_id;
++  std::string error;
++  // activeTab counts, as for a frame of the extension's own tab.
++  return extension->permissions_data()->CanAccessPage(GURL(url), tab_id,
++                                                      &error);
++}
++
++namespace {
++
++// dew_extension_state_v1's answer, given once: the state or an error, on the
++// events' sequence. A step Chromium drops unrun (a call queued for the
++// extension's rulesets is dropped when the extension unloads or its profile
++// goes) destroys the answer, which then gives an error.
++class StateAnswer {
++ public:
++  StateAnswer(void* context, dew_extension_bridge_done_v1 done)
++      : context_(context), done_(done) {}
++  StateAnswer(const StateAnswer&) = delete;
++  StateAnswer& operator=(const StateAnswer&) = delete;
++  ~StateAnswer() { Error("The extension was turned off or removed."); }
++
++  void Give(std::string json) {
++    if (!done_) {
++      return;
++    }
++    EventSequence()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](void* context, dew_extension_bridge_done_v1 done,
++               std::string json) { done(context, 1, json.c_str()); },
++            context_, std::exchange(done_, nullptr), std::move(json)));
++  }
++
++  void Error(const std::string& error) {
++    if (done_) {
++      ReportError(context_, std::exchange(done_, nullptr), error);
++    }
++  }
++
++ private:
++  void* const context_;
++  dew_extension_bridge_done_v1 done_;
++};
++
++// The last step of dew_extension_state_v1: its dynamic rules, read from their
++// file on the extensions' file sequence (as getDynamicRules), added to the
++// state, and the whole answer written as JSON there too: a blocker's state can
++// be megabytes, and the UI thread is the embedder's main thread. Only the
++// finished answer comes back to the UI thread.
++void ReportExtensionState(
++    extensions::declarative_net_request::FileBackedRulesetSource source,
++    base::DictValue state,
++    std::unique_ptr<StateAnswer> answer) {
++  namespace dnr = extensions::declarative_net_request;
++  extensions::GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](const dnr::FileBackedRulesetSource& source,
++             base::DictValue state) -> std::optional<std::string> {
++            dnr::ReadJSONRulesResult result = source.ReadJSONRules();
++            using Status = dnr::ReadJSONRulesResult::Status;
++            if (result.status == Status::kFileReadError ||
++                result.status == Status::kRulesetFileSizeLimitExceeded) {
++              return std::nullopt;
++            }
++            base::ListValue dynamic;
++            for (const auto& rule : result.rules) {
++              dynamic.Append(rule.ToValue());
++            }
++            state.Set("dynamicRules", std::move(dynamic));
++            std::string json;
++            base::JSONWriter::Write(state, &json);
++            return json;
++          },
++          std::move(source), std::move(state)),
++      base::BindOnce(
++          [](std::unique_ptr<StateAnswer> answer,
++             std::optional<std::string> json) {
++            if (!json) {
++              answer->Error("The extension's dynamic rules can't be read.");
++              return;
++            }
++            answer->Give(std::move(*json));
++          },
++          std::move(answer)));
++}
++
++}  // namespace
++
++namespace {
++
++// dew_extension_state_v1's answer, once the extension's rulesets are loaded.
++void ReportExtensionStateNow(content::BrowserContext* browser_context,
++                             const std::string& extension_id,
++                             std::unique_ptr<StateAnswer> answer) {
++  namespace dnr = extensions::declarative_net_request;
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(browser_context)
++          ->enabled_extensions()
++          .GetByID(extension_id);
++  if (!extension) {
++    answer->Error("No such extension is on in this profile.");
++    return;
++  }
++  base::DictValue state;
++  base::ListValue enabled;
++  // The enabled static rulesets' ids: public (as getEnabledRulesets) and
++  // Chromium's own (what their turned-off rules are kept under).
++  std::vector<std::pair<std::string, dnr::RulesetID>> rulesets;
++  dnr::RulesMonitorService* rules =
++      dnr::RulesMonitorService::Get(browser_context);
++  if (rules) {
++    const dnr::CompositeMatcher* matcher =
++        rules->ruleset_manager()->GetMatcherForExtension(extension->id());
++    if (matcher) {
++      for (const std::string& id :
++           dnr::GetPublicRulesetIDs(*extension, *matcher)) {
++        if (id.empty() || id[0] == dnr::kReservedRulesetIDPrefix) {
++          continue;
++        }
++        enabled.Append(id);
++        for (const auto& info :
++             dnr::DNRManifestData::GetRulesets(*extension)) {
++          if (info.manifest_id == id) {
++            rulesets.emplace_back(id, info.id);
++          }
++        }
++      }
++    }
++    state.Set("sessionRules",
++              rules->GetSessionRulesValue(extension->id()).Clone());
++  } else {
++    state.Set("sessionRules", base::ListValue());
++  }
++  state.Set("enabledRulesets", std::move(enabled));
++  state.Set("contentScripts", extensions::DewRegisteredContentScripts(
++                                  browser_context, extension->id()));
++  auto source = dnr::FileBackedRulesetSource::CreateDynamic(
++      browser_context, extension->id());
++  if (rulesets.empty()) {
++    state.Set("disabledRules", base::DictValue());
++    ReportExtensionState(std::move(source), std::move(state),
++                         std::move(answer));
++    return;
++  }
++  // As getDisabledRuleIds, for each enabled ruleset (turned off with
++  // updateStaticRules), then the rest. A call of these Chromium drops unrun
++  // drops the barrier, and the answer with it (an error).
++  using Disabled = std::pair<std::string, std::vector<int>>;
++  auto gathered = base::BarrierCallback<Disabled>(
++      rulesets.size(),
++      base::BindOnce(
++          [](dnr::FileBackedRulesetSource source, base::DictValue state,
++             std::unique_ptr<StateAnswer> answer,
++             std::vector<Disabled> results) {
++            base::DictValue disabled;
++            for (const Disabled& ruleset : results) {
++              if (ruleset.second.empty()) {
++                continue;
++              }
++              base::ListValue ids;
++              for (int id : ruleset.second) {
++                ids.Append(id);
++              }
++              disabled.Set(ruleset.first, std::move(ids));
++            }
++            state.Set("disabledRules", std::move(disabled));
++            ReportExtensionState(std::move(source), std::move(state),
++                                 std::move(answer));
++          },
++          std::move(source), std::move(state), std::move(answer)));
++  for (const auto& [public_id, ruleset_id] : rulesets) {
++    rules->GetDisabledRuleIds(
++        *extension, ruleset_id,
++        base::BindOnce(
++            [](std::string id, base::RepeatingCallback<void(Disabled)> gathered,
++               std::vector<int> ids) {
++              gathered.Run(Disabled(std::move(id), std::move(ids)));
++            },
++            public_id, gathered));
++  }
++}
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) bool dew_extension_state_v1(
++    int browser_id,
++    const char* extension_id,
++    void* context,
++    dew_extension_bridge_done_v1 done) {
++  namespace dnr = extensions::declarative_net_request;
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !done ||
++      !extension_id) {
++    return false;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return false;
++  }
++  // From here `done` is always answered: an error if a step is dropped.
++  auto answer = std::make_unique<StateAnswer>(context, done);
++  content::BrowserContext* browser_context = contents->GetBrowserContext();
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(browser_context)
++          ->enabled_extensions()
++          .GetByID(extension_id);
++  if (!extension) {
++    answer->Error("No such extension is on in this profile.");
++    return true;
++  }
++  if (browser_context->IsOffTheRecord() &&
++      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context)) {
++    answer->Error("The extension isn't allowed in incognito.");
++    return true;
++  }
++  // Read once Chromium has loaded the extension's rulesets: before that it has
++  // no matcher for it, and every static ruleset would read as off (a relay told
++  // so turns them off in the other engine). Read in the queue Chromium's own
++  // ruleset calls wait in for that load (an extension that declares none reads
++  // at once: it has no static ruleset to wait for).
++  const auto& declared = dnr::DNRManifestData::GetRulesets(*extension);
++  dnr::RulesMonitorService* service =
++      dnr::RulesMonitorService::Get(browser_context);
++  if (service && !declared.empty()) {
++    service->RunWhenDewRulesetsReady(
++        *extension,
++        base::BindOnce(&ReportExtensionStateNow, base::Unretained(browser_context),
++                       extension->id(), std::move(answer)));
++    return true;
++  }
++  ReportExtensionStateNow(browser_context, extension->id(), std::move(answer));
++  return true;
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h
+new file mode 100644
+index 0000000..19b510d
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h
+@@ -0,0 +1,226 @@
++// Dew (patch 0077): one extension, Chromium's, for pages Dew shows in another
++// engine (WebKit). The page runs only the extension's page side; its
++// background, storage, popup and grants stay Chromium's. Each such page has a
++// stand-in, a hidden Chrome tab at the page's address, which the extension
++// sees as the page's tab.
++//
++// Contract for the embedder:
++// - Events arrive asynchronously, on a sequence of their own (never the UI
++//   thread, never inside Chromium's own call), one at a time and in the order
++//   they happened, so the embedder may answer or close at once. A storage
++//   change comes before a message the extension sent after making it, as in
++//   Chrome's own renderers.
++// - Frame identity comes from the other engine's own frame objects, never
++//   from what a page's script says.
++// - A "sendMessage" port is closed by the embedder once it has posted the
++//   reply; one nothing on the page listens to is closed with "Could not
++//   establish connection. Receiving end does not exist."
++// - An "inject" or "capture" event carries the address its access was checked
++//   for: the embedder refuses when its page is no longer there, and checks
++//   each subframe it runs in with `can_access`.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_BRIDGE_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_BRIDGE_H_
++
++#include <stddef.h>
++
++extern "C" {
++
++// Everything the extension side sends a page in another engine, as JSON:
++//   {"event":"message","port":P,"data":JSON,"gesture":bool}
++//   {"event":"disconnect","port":P,"error":E}
++//   {"event":"connect","port":P,"browserId":B,"frameId":F,"documentId":D,
++//    "placeholderLoads":L,"extensionId":X,"channelType":"sendMessage"|
++//    "connect","channelName":N,"sender":{"id":X,"url":U,"origin":O,"tab":T,
++//    "frameId":F}}
++//    (tabs.sendMessage / connect; tab and frameId for an extension page in a
++//    tab. Aimed at the documents there were when it opened: a subframe asked
++//    by id is named by the document the embedder gave it (D), every frame
++//    (F -1) by "frameDocuments":[D..], the subframes' documents, and the top
++//    by L, the placeholders loaded by then; the embedder refuses it for a
++//    page that has loaded another since, and skips a subframe whose document
++//    isn't listed.)
++//   {"event":"inject","request":R,"browserId":B,"url":U,"extensionId":X,"kind":
++//    "script"|"insertCSS"|"removeCSS","allFrames":b,"frameIds":[..],
++//    "documentIds":[..],"sources":[..],"files":[..],"mainWorld":b,
++//    "injectImmediately":b,"userOrigin":b}       (answer: inject_done)
++//   {"event":"capture","request":R,"browserId":B,"url":U,"format":"png"|"jpeg",
++//    "quality":Q}                                 (answer: capture_done)
++//   {"event":"storageChanged","profile":PATH,"offTheRecord":b,"extensionId":X,
++//    "area":A,"untrusted":true,"changes":{key:{oldValue,newValue}}}
++//    (only areas content scripts may see, and only in a profile with a
++//    stand-in)
++//   {"event":"tabCall","request":R,"browserId":B,"call":"navigate"|"activate"|
++//    "mute"|"reload"|"goBack"|"goForward"|"duplicate","url":U,
++//    "bypassCache":b,"muted":b}
++//    (tabs.update's url, active and muted, reload, goBack, goForward,
++//    duplicate of a stand-in; answer: tab_call_done, except "activate" and
++//    "mute", which have no request and need none). A tab call outlives the stand-in's documents (its own
++//    navigation commits before the answer); it fails when the stand-in goes or
++//    the handler is cleared.
++//   {"event":"placeholderReady","browserId":B,"url":U,"committed":b}
++//    (a `load_placeholder` is in: the stand-in's top frame committed its
++//    document and its DOM is loaded, or its load stopped; `open` may be asked
++//    again)
++//   {"event":"extensionStateChanged","profile":PATH,"extensionId":X,
++//    "what":"rules"|"scripts"} (its enabled rulesets, static rules turned
++//    off, dynamic or session rules, or its registered content scripts changed:
++//    dew_extension_state_v1 has them now)
++typedef void (*dew_extension_bridge_handler_v1)(const char* event_json);
++
++// Registers the handler (null: none) and the stand-ins' receivers.
++__attribute__((visibility("default"))) void dew_extension_bridge_set_handler_v1(
++    dew_extension_bridge_handler_v1 handler);
++
++// Marks the page |browser_id| (a CefBrowser) as a stand-in: its frames run no
++// extension content scripts, its navigations skip service workers and add no
++// history, and channels to it go to the handler. Mark it before it loads its
++// first document. Its channels close and its pending scripts and captures
++// fail when it goes or commits another document; its tab calls fail when it
++// goes. It's never discarded (no discard reason picks it, tabs.discard
++// refuses it), and a tab call on it goes to the handler ("tabCall"); a close
++// or an activation of it reaches the embedder as for any page. The mark is one
++// way: |stand_in| false is refused (returns false), since lifting it would lift
++// a stand-in's restrictions while its page is still open. Its going ends all
++// of the above.
++__attribute__((visibility("default"))) bool dew_extension_bridge_set_stand_in_v1(
++    int browser_id,
++    bool stand_in);
++
++// Loads the stand-in |browser_id| as the page at |url| (http or https) with
++// |title|: a placeholder document at that address, served by the engine (the
++// site gets no request for it, its icon included; Chromium's own navigation
++// bookkeeping, such as preconnects and site engagement, still sees it). Again
++// on every new document of the page: until that load finishes, `open` is
++// refused, so a script of the page's new document is never sent as the old
++// one. When the stand-in's top frame has committed a document (its own
++// navigation may end without a commit, restarted by Chromium or replaced by
++// the next placeholder, and the commit comes under another) and its DOM is
++// loaded, so extensions were sent webNavigation's events for it first, or when
++// its load stops, a "placeholderReady" event {"browserId","url","committed"}
++// says `open` may be asked again.
++__attribute__((visibility("default"))) bool
++dew_extension_bridge_load_placeholder_v1(int browser_id,
++                                         const char* url,
++                                         const char* title);
++
++// Opens a channel into |extension_id| as its content script (or, with
++// |extension_frame|, one of its own frames) in the stand-in |browser_id|.
++// |frame_json| (null for the page's top frame, which the stand-in has): a
++// subframe, {"frameId" (> 0),"parentFrameId","documentId" (required),
++// "parentDocumentId","url" (required),"origin"}. A content script's frame
++// must be one the extension may run content scripts on (its manifest's
++// matches) or access (its hosts); an extension frame (required for
++// |extension_frame|) must be at the extension's own origin, by its origin and
++// its address. Refused while the stand-in's placeholder is loading.
++// |channel_type|: 0 sendMessage, 1 connect. Writes the port's id (36
++// characters; |out_size| at least 64) to |out|.
++__attribute__((visibility("default"))) bool dew_extension_bridge_open_v1(
++    int browser_id,
++    const char* extension_id,
++    const char* frame_json,
++    bool extension_frame,
++    int channel_type,
++    const char* channel_name,
++    char* out,
++    size_t out_size);
++
++// A message (JSON) on |port|, and its close (|error| null or empty: none).
++__attribute__((visibility("default"))) bool dew_extension_bridge_post_v1(
++    const char* port,
++    const char* json,
++    bool user_gesture);
++__attribute__((visibility("default"))) bool dew_extension_bridge_close_v1(
++    const char* port,
++    const char* error);
++
++// The answer to an "inject" event (scripting.executeScript, insertCSS or
++// removeCSS on a stand-in): |results_json| a list of
++// {"frameId","documentId","url","error","result"} (each frame's), or
++// {"error": E} for the whole call.
++__attribute__((visibility("default"))) bool dew_extension_bridge_inject_done_v1(
++    int request,
++    const char* results_json);
++
++// The answer to a "tabCall" event: |error| (null or empty: done), and for a
++// duplicate the stand-in of the page made (|made_browser_id|, else 0), which is
++// the call's new tab.
++__attribute__((visibility("default"))) bool dew_extension_bridge_tab_call_done_v1(
++    int request,
++    const char* error,
++    int made_browser_id);
++
++// The answer to a "capture" event (tabs.captureVisibleTab of a stand-in): a
++// data: URL, or |error|.
++__attribute__((visibility("default"))) bool dew_extension_bridge_capture_done_v1(
++    int request,
++    const char* data_url,
++    const char* error);
++
++// Whether |extension_id| may access |url| in the stand-in |browser_id|'s tab
++// (host permissions, activeTab): for each subframe an injection runs in.
++// A subframe of the page a stand-in stands for, as `extension_id`'s content
++// scripts there name it: `event_json` {"event": "committed" |
++// "domContentLoaded" | "completed" | "removed", "frameId" (> 0),
++// "parentFrameId", "url", "documentId", "parentDocumentId"}. The extension's
++// webNavigation.getAllFrames and getFrame list it while it's there, and it
++// gets the webNavigation events of its document (onBeforeNavigate and
++// onCommitted at "committed"). The stand-in's next top document clears them.
++__attribute__((visibility("default"))) bool dew_extension_bridge_frame_v1(
++    int browser_id,
++    const char* extension_id,
++    const char* event_json);
++
++// The stand-in's tab id as extensions see it, or -1.
++__attribute__((visibility("default"))) int dew_extension_bridge_tab_id_v1(
++    int browser_id);
++
++__attribute__((visibility("default"))) bool dew_extension_bridge_can_access_v1(
++    int browser_id,
++    const char* extension_id,
++    const char* url);
++
++// chrome.storage for |extension_id| in the stand-in |browser_id|'s profile
++// (as Chromium's own calls: the `storage` permission, a private profile only
++// when the extension may run in incognito):
++// |area| local, sync, session or managed; |op| get, getKeys, getBytesInUse,
++// set, remove or clear; |args_json| as the API takes them. A content script's
++// call (|from_content_script|) is refused for an area it may not reach.
++// |done| gets 1 and the result (JSON) or 0 and the error, on the events'
++// sequence (in order with the events).
++typedef void (*dew_extension_bridge_done_v1)(void* context,
++                                             int ok,
++                                             const char* json);
++__attribute__((visibility("default"))) bool dew_extension_storage_v1(
++    int browser_id,
++    const char* extension_id,
++    const char* area,
++    const char* op,
++    const char* args_json,
++    bool from_content_script,
++    void* context,
++    dew_extension_bridge_done_v1 done);
++
++// What extension |extension_id| set up at run time in the stand-in
++// |browser_id|'s profile, that its copy in another engine needs too (as
++// Chromium's own calls give them):
++//   {"enabledRulesets":[ID...],"disabledRules":{ID:[RULE ID...]},
++//    "dynamicRules":[RULE...],"sessionRules":[RULE...],
++//    "contentScripts":[SCRIPT...]}
++// enabledRulesets: declarativeNetRequest.getEnabledRulesets; disabledRules:
++// getDisabledRuleIds for each of those that has any; dynamicRules and
++// sessionRules: getDynamicRules and getSessionRules; contentScripts:
++// scripting.getRegisteredContentScripts. |done| gets 1 and that JSON or 0 and
++// the error, on the events' sequence, once for every call that returned true:
++// an error too when Chromium drops the call while it waits for the rulesets
++// (the extension is turned off or removed, or its profile goes). A change is
++// told as `extensionStateChanged`.
++__attribute__((visibility("default"))) bool dew_extension_state_v1(
++    int browser_id,
++    const char* extension_id,
++    void* context,
++    dew_extension_bridge_done_v1 done);
++
++}  // extern "C"
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_BRIDGE_H_
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index a513b7e..a28e099 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/chrome_content_browser_client.h"
+ 
++#include "content/public/browser/dew_stand_in.h"
++
+ #include <algorithm>
+ #include <iterator>
+ #include <map>
+@@ -7046,6 +7048,11 @@ ChromeContentBrowserClient::WillCreateURLLoaderRequestInterceptors(
+     scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner) {
+   std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
+       interceptors;
++  // Dew (patch 0077): a stand-in's documents are the embedder's, first.
++  if (std::unique_ptr<content::URLLoaderRequestInterceptor> dew =
++          content::MaybeCreateDewNavigationInterceptor(frame_tree_node_id)) {
++    interceptors.push_back(std::move(dew));
++  }
+ #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
+   interceptors.push_back(
+       std::make_unique<offline_pages::OfflinePageURLLoaderRequestInterceptor>(
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index fa19033..817df33 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/extensions/api/tabs/tabs_api.h"
+ 
++#include "base/no_destructor.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+@@ -58,6 +60,7 @@
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/navigation_handle.h"
+ #include "extensions/browser/api/constants.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "extensions/browser/extension_user_activation_service.h"
+ #include "extensions/browser/extension_zoom_request_client.h"
+ #include "extensions/browser/extensions_browser_client.h"
+@@ -1183,6 +1186,52 @@ void TabsCreateFunction::OpenTabInBrowser(BrowserWindowInterface& browser,
+   Respond(NoArguments());
+ }
+ 
++namespace {
++DewStandInTabCaller& DewStandInTabCallers() {
++  static base::NoDestructor<DewStandInTabCaller> caller;
++  return *caller;
++}
++
++// Dew (patch 0077): `call` on a stand-in's page; false when `contents` isn't a
++// stand-in.
++bool CallDewStandInTab(content::WebContents* contents,
++                       DewStandInTabCall call,
++                       DewStandInTabCallDone done) {
++  return !DewStandInTabCallers().is_null() &&
++         DewStandInTabCallers().Run(contents, std::move(call),
++                                    std::move(done));
++}
++}  // namespace
++
++void SetDewStandInTabCaller(DewStandInTabCaller caller) {
++  DewStandInTabCallers() = std::move(caller);
++}
++
++void TabsDuplicateFunction::DewStandInDone(std::string error,
++                                           content::WebContents* made) {
++  if (!error.empty()) {
++    Respond(Error(std::move(error)));
++    return;
++  }
++  TabListInterface* tab_list = nullptr;
++  int tab_index = -1;
++  if (!made ||
++      !ExtensionTabUtil::GetTabListInterface(*made, &tab_list, &tab_index)) {
++    Respond(has_callback() ? Error(kUnknownErrorDoNotUse) : NoArguments());
++    return;
++  }
++  if (!has_callback()) {
++    Respond(NoArguments());
++    return;
++  }
++  ExtensionTabUtil::ScrubTabBehavior scrub_tab_behavior =
++      ExtensionTabUtil::GetScrubTabBehavior(extension(), source_context_type(),
++                                            made);
++  Respond(ArgumentList(tabs::Get::Results::Create(
++      ExtensionTabUtil::CreateTabObject(made, scrub_tab_behavior, extension(),
++                                        tab_list, tab_index))));
++}
++
+ ExtensionFunction::ResponseAction TabsDuplicateFunction::Run() {
+   std::optional<tabs::Duplicate::Params> params =
+       tabs::Duplicate::Params::Create(args());
+@@ -1198,6 +1247,13 @@ ExtensionFunction::ResponseAction TabsDuplicateFunction::Run() {
+                              &web_contents, &tab_index, &error)) {
+     return RespondNow(Error(std::move(error)));
+   }
++  // Dew (patch 0077): a stand-in's page is duplicated where it is shown; the
++  // duplicate's stand-in is the new tab.
++  if (CallDewStandInTab(
++          web_contents, {DewStandInTabCall::Kind::kDuplicate},
++          base::BindOnce(&TabsDuplicateFunction::DewStandInDone, this))) {
++    return did_respond() ? AlreadyResponded() : RespondLater();
++  }
+   if (!window) {
+     return RespondNow(Error(tabs_constants::kInvalidWindowStateError));
+   }
+@@ -1422,6 +1478,16 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+   // Cache the original web contents.
+   content::WebContents* original_contents = contents;
+ 
++  // Dew (patch 0077): a stand-in made active is its page brought in front (its
++  // own window shows nothing); the call answers as it does.
++  if ((params->update_properties.active.value_or(false) ||
++       params->update_properties.selected.value_or(false) ||
++       params->update_properties.highlighted.value_or(false))) {
++    CallDewStandInTab(original_contents,
++                      {DewStandInTabCall::Kind::kActivate},
++                      base::DoNothing());
++  }
++
+   if (params->update_properties.muted &&
+       !SetTabAudioMuted(contents, *params->update_properties.muted,
+                         TabMutedReason::kExtension, extension()->id())) {
+@@ -1429,6 +1495,16 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+         kCannotUpdateMuteCaptured, base::NumberToString(tab_id))));
+   }
+ 
++  // Dew (patch 0077): a stand-in muted or unmuted, once Chromium took it (a
++  // captured tab refuses), is its page muted or unmuted (the stand-in has no
++  // sound of its own).
++  if (params->update_properties.muted) {
++    CallDewStandInTab(original_contents,
++                      {DewStandInTabCall::Kind::kMute, std::string(), false,
++                       *params->update_properties.muted},
++                      base::DoNothing());
++  }
++
+   if (params->update_properties.opener_tab_id) {
+     if (!target_tab) {
+       return RespondNow(Error(ExtensionTabUtil::kNoCurrentWindowError));
+@@ -1509,6 +1585,15 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+           tabs_constants::kURLsNotAllowedInIncognitoError, updated_url)));
+     }
+ 
++    // Dew (patch 0077): a stand-in's page goes there (it follows); the result
++    // is the tab as it is then.
++    if (CallDewStandInTab(
++            original_contents,
++            {DewStandInTabCall::Kind::kNavigate, updated_url},
++            base::BindOnce(&TabsUpdateFunction::DewStandInDone, this, tab_id))) {
++      return did_respond() ? AlreadyResponded() : RespondLater();
++    }
++
+     // Get last committed or pending URL.
+     std::string current_url = contents->GetVisibleURL().is_valid()
+                                   ? contents->GetVisibleURL().spec()
+@@ -1528,6 +1613,23 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+   return RespondNow(GetResult(original_contents));
+ }
+ 
++void TabsUpdateFunction::DewStandInDone(int tab_id,
++                                        std::string error,
++                                        content::WebContents* made) {
++  if (!error.empty()) {
++    Respond(Error(std::move(error)));
++    return;
++  }
++  content::WebContents* contents = nullptr;
++  if (!ExtensionTabUtil::GetTabById(tab_id, browser_context(),
++                                    include_incognito_information(),
++                                    &contents)) {
++    Respond(NoArguments());
++    return;
++  }
++  Respond(GetResult(contents));
++}
++
+ bool TabsUpdateFunction::ComputeDefaultTabId(int& tab_id,
+                                              content::WebContents*& contents,
+                                              std::string& error) {
+@@ -1986,6 +2088,14 @@ ExtensionFunction::ResponseAction TabsReloadFunction::Run() {
+         Error(tabs_constants::kNotAllowedForPictureInPictureError));
+   }
+ 
++  // Dew (patch 0077): a stand-in's page reloads (its stand-in follows).
++  if (CallDewStandInTab(
++          web_contents,
++          {DewStandInTabCall::Kind::kReload, std::string(), bypass_cache},
++          base::BindOnce(&TabsReloadFunction::DewStandInDone, this))) {
++    return did_respond() ? AlreadyResponded() : RespondLater();
++  }
++
+   web_contents->GetController().Reload(
+       bypass_cache ? content::ReloadType::BYPASSING_CACHE
+                    : content::ReloadType::NORMAL,
+@@ -1994,6 +2104,11 @@ ExtensionFunction::ResponseAction TabsReloadFunction::Run() {
+   return RespondNow(NoArguments());
+ }
+ 
++void TabsReloadFunction::DewStandInDone(std::string error,
++                                        content::WebContents* made) {
++  Respond(error.empty() ? NoArguments() : Error(std::move(error)));
++}
++
+ class TabsRemoveFunction::WebContentsDestroyedObserver
+     : public content::WebContentsObserver {
+  public:
+@@ -2581,6 +2696,26 @@ void TabsDetectLanguageFunction::RespondWithLanguage(
+ // static
+ bool TabsCaptureVisibleTabFunction::disable_throttling_for_test_ = false;
+ 
++namespace {
++TabsCaptureVisibleTabFunction::DewStandInCapturer& DewStandInCapturers() {
++  static base::NoDestructor<TabsCaptureVisibleTabFunction::DewStandInCapturer>
++      capturer;
++  return *capturer;
++}
++}  // namespace
++
++void TabsCaptureVisibleTabFunction::DewCaptureDone(std::string data_url,
++                                                   std::string error) {
++  Respond(error.empty() ? WithArguments(std::move(data_url))
++                        : Error(std::move(error)));
++}
++
++// static
++void TabsCaptureVisibleTabFunction::SetDewStandInCapturer(
++    DewStandInCapturer capturer) {
++  DewStandInCapturers() = std::move(capturer);
++}
++
+ TabsCaptureVisibleTabFunction::TabsCaptureVisibleTabFunction()
+     : chrome_details_(this) {}
+ 
+@@ -2652,6 +2787,20 @@ ExtensionFunction::ResponseAction TabsCaptureVisibleTabFunction::Run() {
+     return RespondNow(Error(std::move(error)));
+   }
+ 
++  // Dew: a stand-in's picture is the embedder's (its access was checked above).
++  if (!DewStandInCapturers().is_null()) {
++    const bool png = image_details && image_details->format ==
++                                          api::extension_types::ImageFormat::kPng;
++    const int quality =
++        image_details && image_details->quality ? *image_details->quality : 90;
++    if (DewStandInCapturers().Run(
++            contents, png ? "png" : "jpeg", quality,
++            base::BindOnce(&TabsCaptureVisibleTabFunction::DewCaptureDone,
++                           this))) {
++      return did_respond() ? AlreadyResponded() : RespondLater();
++    }
++  }
++
+ #if BUILDFLAG(FULL_SAFE_BROWSING)
+   // Get last committed URL.
+   std::string current_url = contents->GetLastCommittedURL().is_valid()
+@@ -3086,6 +3235,12 @@ ExtensionFunction::ResponseAction TabsDiscardFunction::Run() {
+       return RespondNow(Error(tabs_constants::kNotAllowedForDevToolsError));
+     }
+ 
++    // Dew (patch 0077): a stand-in isn't discarded (its page is Dew's).
++    if (content::IsDewStandIn(contents)) {
++      return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++          tabs_constants::kCannotDiscardTab, base::NumberToString(tab_id))));
++    }
++
+     BrowserWindowInterface* browser_window =
+         window->GetBrowserWindowInterface();
+     if (!browser_window ||
+@@ -3135,6 +3290,11 @@ ExtensionFunction::ResponseAction TabsDiscardFunction::Run() {
+ TabsDiscardFunction::TabsDiscardFunction() = default;
+ TabsDiscardFunction::~TabsDiscardFunction() = default;
+ 
++void TabsGoForwardFunction::DewStandInDone(std::string error,
++                                        content::WebContents* made) {
++  Respond(error.empty() ? NoArguments() : Error(std::move(error)));
++}
++
+ ExtensionFunction::ResponseAction TabsGoForwardFunction::Run() {
+   std::optional<tabs::GoForward::Params> params =
+       tabs::GoForward::Params::Create(args());
+@@ -3148,6 +3308,14 @@ ExtensionFunction::ResponseAction TabsGoForwardFunction::Run() {
+     return RespondNow(Error(std::move(error)));
+   }
+ 
++  // Dew (patch 0077): a stand-in's history is its page's (its stand-in has
++  // only placeholders).
++  if (CallDewStandInTab(
++          web_contents, {DewStandInTabCall::Kind::kGoForward},
++          base::BindOnce(&TabsGoForwardFunction::DewStandInDone, this))) {
++    return did_respond() ? AlreadyResponded() : RespondLater();
++  }
++
+   content::NavigationController& controller = web_contents->GetController();
+   if (!controller.CanGoForward()) {
+     return RespondNow(Error(tabs_constants::kNotFoundNextPageError));
+@@ -3157,6 +3325,11 @@ ExtensionFunction::ResponseAction TabsGoForwardFunction::Run() {
+   return RespondNow(NoArguments());
+ }
+ 
++void TabsGoBackFunction::DewStandInDone(std::string error,
++                                        content::WebContents* made) {
++  Respond(error.empty() ? NoArguments() : Error(std::move(error)));
++}
++
+ ExtensionFunction::ResponseAction TabsGoBackFunction::Run() {
+   std::optional<tabs::GoBack::Params> params =
+       tabs::GoBack::Params::Create(args());
+@@ -3170,6 +3343,14 @@ ExtensionFunction::ResponseAction TabsGoBackFunction::Run() {
+     return RespondNow(Error(std::move(error)));
+   }
+ 
++  // Dew (patch 0077): a stand-in's history is its page's (its stand-in has
++  // only placeholders).
++  if (CallDewStandInTab(
++          web_contents, {DewStandInTabCall::Kind::kGoBack},
++          base::BindOnce(&TabsGoBackFunction::DewStandInDone, this))) {
++    return did_respond() ? AlreadyResponded() : RespondLater();
++  }
++
+   content::NavigationController& controller = web_contents->GetController();
+   if (!controller.CanGoBack()) {
+     return RespondNow(Error(tabs_constants::kNotFoundNextPageError));
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.h b/chrome/browser/extensions/api/tabs/tabs_api.h
+index 85f383e..245a6f8 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.h
++++ b/chrome/browser/extensions/api/tabs/tabs_api.h
+@@ -51,6 +51,37 @@ class PrefRegistrySyncable;
+ 
+ namespace extensions {
+ 
++// Dew (patch 0077): a tab call aimed at a stand-in (a hidden tab standing for a
++// page Dew shows in another engine) acts on that page, through the embedder:
++// tabs.update's url, active and muted, tabs.reload, tabs.goBack, tabs.goForward
++// and tabs.duplicate. The caller returns false when `contents` isn't a stand-in;
++// otherwise it answers `done` (on a later turn) with an error, or with none and
++// the tab the call made (a duplicate's stand-in; null for the others). An
++// activation or a mute isn't answered (tabs.update goes on as it does). A
++// stand-in is never discarded (tabs.discard refuses it).
++struct DewStandInTabCall {
++  enum class Kind {
++    kNavigate,
++    kActivate,
++    kMute,
++    kReload,
++    kGoBack,
++    kGoForward,
++    kDuplicate
++  };
++  Kind kind;
++  std::string url;
++  bool bypass_cache = false;
++  bool muted = false;
++};
++using DewStandInTabCallDone =
++    base::OnceCallback<void(std::string error, content::WebContents* made)>;
++using DewStandInTabCaller =
++    base::RepeatingCallback<bool(content::WebContents* contents,
++                                 DewStandInTabCall call,
++                                 DewStandInTabCallDone done)>;
++void SetDewStandInTabCaller(DewStandInTabCaller caller);
++
+ // Converts a ZoomMode to its ZoomSettings representation.
+ void ZoomModeToZoomSettings(zoom::ZoomController::ZoomMode zoom_mode,
+                             api::tabs::ZoomSettings* zoom_settings);
+@@ -137,6 +168,8 @@ class TabsCreateFunction : public ExtensionFunction {
+ class TabsDuplicateFunction : public ExtensionFunction {
+   ~TabsDuplicateFunction() override = default;
+   ResponseAction Run() override;
++  // Dew (patch 0077): the embedder's answer for a stand-in's page.
++  void DewStandInDone(std::string error, content::WebContents* made);
+   DECLARE_EXTENSION_FUNCTION("tabs.duplicate", TABS_DUPLICATE)
+ };
+ class TabsHighlightFunction : public ExtensionFunction {
+@@ -158,6 +191,10 @@ class TabsUpdateFunction : public ExtensionFunction {
+ 
+  private:
+   ResponseAction Run() override;
++  // Dew (patch 0077): the embedder's answer for a stand-in's page (`tab_id`).
++  void DewStandInDone(int tab_id,
++                      std::string error,
++                      content::WebContents* made);
+ 
+   // Returns true on success. Out parameters are the ID of the default tab to
+   // update and its web contents, or an error string.
+@@ -197,6 +234,8 @@ class TabsMoveFunction : public ExtensionFunction {
+ class TabsReloadFunction : public ExtensionFunction {
+   ~TabsReloadFunction() override = default;
+   ResponseAction Run() override;
++  // Dew (patch 0077): the embedder's answer for a stand-in's page.
++  void DewStandInDone(std::string error, content::WebContents* made);
+   DECLARE_EXTENSION_FUNCTION("tabs.reload", TABS_RELOAD)
+ };
+ class TabsRemoveFunction : public ExtensionFunction {
+@@ -278,6 +317,18 @@ class TabsCaptureVisibleTabFunction
+  public:
+   TabsCaptureVisibleTabFunction();
+ 
++  // Dew (patch 0077): a capture of a stand-in (a hidden tab standing for a
++  // page Dew shows in another engine) is the embedder's picture of that page.
++  // The capturer returns false when `contents` isn't a stand-in; otherwise it
++  // answers `done` with a data: URL in `format` ("jpeg" or "png", `quality`
++  // 0-100 for jpeg) or an error.
++  using DewStandInCapturer = base::RepeatingCallback<bool(
++      content::WebContents* contents,
++      const std::string& format,
++      int quality,
++      base::OnceCallback<void(std::string data_url, std::string error)> done)>;
++  static void SetDewStandInCapturer(DewStandInCapturer capturer);
++
+   TabsCaptureVisibleTabFunction(const TabsCaptureVisibleTabFunction&) = delete;
+   TabsCaptureVisibleTabFunction& operator=(
+       const TabsCaptureVisibleTabFunction&) = delete;
+@@ -296,6 +347,9 @@ class TabsCaptureVisibleTabFunction
+   ~TabsCaptureVisibleTabFunction() override = default;
+ 
+  private:
++  // Dew: the embedder's picture of a stand-in.
++  void DewCaptureDone(std::string data_url, std::string error);
++
+   ChromeExtensionFunctionDetails chrome_details_;
+ 
+   content::WebContents* GetWebContentsForID(int window_id, std::string* error);
+@@ -444,6 +498,9 @@ class TabsGoForwardFunction : public ExtensionFunction {
+ 
+   // ExtensionFunction:
+   ExtensionFunction::ResponseAction Run() override;
++
++  // Dew (patch 0077): the embedder's answer for a stand-in's page.
++  void DewStandInDone(std::string error, content::WebContents* made);
+ };
+ 
+ class TabsGoBackFunction : public ExtensionFunction {
+@@ -460,6 +517,9 @@ class TabsGoBackFunction : public ExtensionFunction {
+ 
+   // ExtensionFunction:
+   ExtensionFunction::ResponseAction Run() override;
++
++  // Dew (patch 0077): the embedder's answer for a stand-in's page.
++  void DewStandInDone(std::string error, content::WebContents* made);
+ };
+ 
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/web_navigation/web_navigation_api.cc b/chrome/browser/extensions/api/web_navigation/web_navigation_api.cc
+index c4cb3f2..cd8ed83 100644
+--- a/chrome/browser/extensions/api/web_navigation/web_navigation_api.cc
++++ b/chrome/browser/extensions/api/web_navigation/web_navigation_api.cc
+@@ -9,12 +9,14 @@
+ #include <memory>
+ 
+ #include "base/lazy_instance.h"
++#include "base/no_destructor.h"
+ #include "chrome/browser/extensions/api/web_navigation/frame_navigation_state.h"
+ #include "chrome/browser/extensions/api/web_navigation/web_navigation_api_constants.h"
+ #include "chrome/browser/extensions/api/web_navigation/web_navigation_event_router.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/extensions/api/web_navigation.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "content/public/browser/navigation_details.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+@@ -39,6 +41,60 @@ namespace extensions {
+ 
+ namespace web_navigation = api::web_navigation;
+ 
++namespace {
++
++// Dew (patch 0077): the embedder's stand-in frames.
++struct DewFrameSources {
++  DewStandInFrames frames;
++  DewStandInFrameByDocument by_document;
++  DewStandInTopCommitted top_committed;
++};
++
++DewFrameSources& DewFrames() {
++  static base::NoDestructor<DewFrameSources> sources;
++  return *sources;
++}
++
++// A stand-in's subframes for `extension_id`, or none.
++std::vector<DewStandInFrame> DewSubframes(content::WebContents* contents,
++                                          const std::string& extension_id) {
++  if (!contents || !content::IsDewStandIn(contents) ||
++      DewFrames().frames.is_null()) {
++    return {};
++  }
++  return DewFrames().frames.Run(contents, extension_id);
++}
++
++// The stand-in top frame's document id, a subframe's parent's when it's the top.
++std::string DewParentDocument(content::WebContents* contents,
++                              const DewStandInFrame& frame) {
++  if (frame.parent_frame_id == 0) {
++    return ExtensionApiFrameIdMap::GetDocumentId(
++               contents->GetPrimaryMainFrame())
++        .ToString();
++  }
++  return frame.parent_document_id;
++}
++
++}  // namespace
++
++void SetDewStandInFrames(DewStandInFrames frames,
++                         DewStandInFrameByDocument by_document) {
++  DewFrames().frames = std::move(frames);
++  DewFrames().by_document = std::move(by_document);
++}
++
++void SetDewStandInTopCommitted(DewStandInTopCommitted callback) {
++  DewFrames().top_committed = std::move(callback);
++}
++
++void NotifyDewStandInTopCommitted(content::WebContents* contents) {
++  if (contents && content::IsDewStandIn(contents) &&
++      !DewFrames().top_committed.is_null()) {
++    DewFrames().top_committed.Run(contents);
++  }
++}
++
+ // API functions -----------------------------------------------------
+ 
+ ExtensionFunction::ResponseAction WebNavigationGetFrameFunction::Run() {
+@@ -65,6 +121,22 @@ ExtensionFunction::ResponseAction WebNavigationGetFrameFunction::Run() {
+             document_id);
+ 
+     if (!render_frame_host) {
++      // Dew (patch 0077): a stand-in page's subframe, by its document.
++      content::WebContents* stand_in = nullptr;
++      std::optional<DewStandInFrame> dew_frame;
++      if (!DewFrames().by_document.is_null()) {
++        dew_frame = DewFrames().by_document.Run(
++            extension_id(), *params->details.document_id, &stand_in);
++      }
++      if (dew_frame && stand_in &&
++          util::IsWebContentsInContext(*stand_in, *browser_context(),
++                                       include_incognito_information()) &&
++          (!params->details.tab_id ||
++           *params->details.tab_id == ExtensionTabUtil::GetTabId(stand_in)) &&
++          (!params->details.frame_id ||
++           *params->details.frame_id == dew_frame->frame_id)) {
++        return RespondDewFrame(stand_in, *dew_frame);
++      }
+       return RespondNow(WithArguments(base::Value()));
+     }
+ 
+@@ -107,6 +179,15 @@ ExtensionFunction::ResponseAction WebNavigationGetFrameFunction::Run() {
+ 
+     render_frame_host = ExtensionApiFrameIdMap::Get()->GetRenderFrameHostById(
+         web_contents, frame_id);
++    // Dew (patch 0077): a stand-in page's subframe, by its id.
++    if (frame_id > 0) {
++      for (const DewStandInFrame& frame :
++           DewSubframes(web_contents, extension_id())) {
++        if (frame.frame_id == frame_id) {
++          return RespondDewFrame(web_contents, frame);
++        }
++      }
++    }
+   }
+ 
+   auto* frame_navigation_state =
+@@ -144,6 +225,24 @@ ExtensionFunction::ResponseAction WebNavigationGetFrameFunction::Run() {
+   return RespondNow(ArgumentList(GetFrame::Results::Create(frame_details)));
+ }
+ 
++ExtensionFunction::ResponseAction WebNavigationGetFrameFunction::RespondDewFrame(
++    content::WebContents* contents,
++    const DewStandInFrame& frame) {
++  GetFrame::Results::Details frame_details;
++  frame_details.url = frame.url;
++  frame_details.error_occurred = false;
++  frame_details.parent_frame_id = frame.parent_frame_id;
++  frame_details.document_id = frame.document_id;
++  const std::string parent = DewParentDocument(contents, frame);
++  if (!parent.empty()) {
++    frame_details.parent_document_id = parent;
++  }
++  frame_details.frame_type = api::extension_types::FrameType::kSubFrame;
++  frame_details.document_lifecycle =
++      api::extension_types::DocumentLifecycle::kActive;
++  return RespondNow(ArgumentList(GetFrame::Results::Create(frame_details)));
++}
++
+ ExtensionFunction::ResponseAction WebNavigationGetAllFramesFunction::Run() {
+   std::optional<GetAllFrames::Params> params =
+       GetAllFrames::Params::Create(args());
+@@ -229,6 +328,28 @@ ExtensionFunction::ResponseAction WebNavigationGetAllFramesFunction::Run() {
+             return content::RenderFrameHost::FrameIterationAction::kContinue;
+           });
+ 
++  // Dew (patch 0077): a stand-in page's subframes, after its top frame.
++  if (content::RenderFrameHost* main = web_contents->GetPrimaryMainFrame()) {
++    for (const DewStandInFrame& dew_frame :
++         DewSubframes(web_contents, extension_id())) {
++      GetAllFrames::Results::DetailsType frame;
++      frame.url = dew_frame.url;
++      frame.frame_id = dew_frame.frame_id;
++      frame.parent_frame_id = dew_frame.parent_frame_id;
++      frame.document_id = dew_frame.document_id;
++      const std::string parent = DewParentDocument(web_contents, dew_frame);
++      if (!parent.empty()) {
++        frame.parent_document_id = parent;
++      }
++      frame.frame_type = api::extension_types::FrameType::kSubFrame;
++      frame.document_lifecycle =
++          api::extension_types::DocumentLifecycle::kActive;
++      frame.process_id = main->GetProcess()->GetDeprecatedID();
++      frame.error_occurred = false;
++      result_list.push_back(std::move(frame));
++    }
++  }
++
+   return RespondNow(ArgumentList(GetAllFrames::Results::Create(result_list)));
+ }
+ 
+diff --git a/chrome/browser/extensions/api/web_navigation/web_navigation_api.h b/chrome/browser/extensions/api/web_navigation/web_navigation_api.h
+index 8fc462e..c8e6e10 100644
+--- a/chrome/browser/extensions/api/web_navigation/web_navigation_api.h
++++ b/chrome/browser/extensions/api/web_navigation/web_navigation_api.h
+@@ -9,7 +9,11 @@
+ #define CHROME_BROWSER_EXTENSIONS_API_WEB_NAVIGATION_WEB_NAVIGATION_API_H_
+ 
+ #include <memory>
++#include <optional>
++#include <string>
++#include <vector>
+ 
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "extensions/browser/browser_context_keyed_api_factory.h"
+@@ -19,12 +23,52 @@
+ 
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
++namespace content {
++class WebContents;
++}
++
+ namespace extensions {
+ 
+ class WebNavigationEventRouter;
+ 
++// Dew (patch 0077): a stand-in (a hidden tab standing for a page Dew shows in
++// another engine) has none of that page's subframes; the embedder tells what
++// they are, as each extension knows them (its content scripts name their
++// documents). webNavigation.getAllFrames and getFrame list them with the
++// stand-in's own top frame. `frames` returns a stand-in's subframes for an
++// extension; `by_document` finds one by its document id (its stand-in in
++// `contents`).
++struct DewStandInFrame {
++  int frame_id = 0;
++  int parent_frame_id = -1;
++  std::string url;
++  std::string document_id;
++  std::string parent_document_id;
++};
++using DewStandInFrames = base::RepeatingCallback<std::vector<DewStandInFrame>(
++    content::WebContents* contents,
++    const std::string& extension_id)>;
++using DewStandInFrameByDocument =
++    base::RepeatingCallback<std::optional<DewStandInFrame>(
++        const std::string& extension_id,
++        const std::string& document_id,
++        content::WebContents** contents)>;
++void SetDewStandInFrames(DewStandInFrames frames,
++                         DewStandInFrameByDocument by_document);
++// Dew (patch 0077): a stand-in's top frame committed a new document. Told by
++// the tab's webNavigation observer right after it dispatched that commit's
++// onCommitted, in the same task, so the subframe events the embedder holds for
++// the document go to extensions after it, by the same router and in order.
++using DewStandInTopCommitted =
++    base::RepeatingCallback<void(content::WebContents* contents)>;
++void SetDewStandInTopCommitted(DewStandInTopCommitted callback);
++void NotifyDewStandInTopCommitted(content::WebContents* contents);
++
+ // API function that returns the state of a given frame.
+ class WebNavigationGetFrameFunction : public ExtensionFunction {
++  // Dew (patch 0077): `frame` of the stand-in `contents`, as a frame's details.
++  ResponseAction RespondDewFrame(content::WebContents* contents,
++                                 const DewStandInFrame& frame);
+   ~WebNavigationGetFrameFunction() override = default;
+   ResponseAction Run() override;
+   DECLARE_EXTENSION_FUNCTION("webNavigation.getFrame", WEBNAVIGATION_GETFRAME)
+diff --git a/chrome/browser/extensions/api/web_navigation/web_navigation_tab_observer.cc b/chrome/browser/extensions/api/web_navigation/web_navigation_tab_observer.cc
+index 2884597..0129d2e 100644
+--- a/chrome/browser/extensions/api/web_navigation/web_navigation_tab_observer.cc
++++ b/chrome/browser/extensions/api/web_navigation/web_navigation_tab_observer.cc
+@@ -271,6 +271,12 @@ void WebNavigationTabObserver::HandleCommit(
+   }
+   web_navigation_api_helpers::DispatchOnCommitted(histogram_value, event_name,
+                                                   navigation_handle);
++  // Dew (patch 0077): a stand-in's new top document; the subframe events its
++  // embedder held for it go next, in this task.
++  if (!navigation_handle->IsSameDocument() &&
++      navigation_handle->IsInPrimaryMainFrame()) {
++    NotifyDewStandInTopCommitted(web_contents());
++  }
+ 
+   if (navigation_handle->IsServedFromBackForwardCache()) {
+     web_navigation_api_helpers::DispatchOnCompleted(
+diff --git a/chrome/browser/history/history_tab_helper.cc b/chrome/browser/history/history_tab_helper.cc
+index 1392d58..09b3d48 100644
+--- a/chrome/browser/history/history_tab_helper.cc
++++ b/chrome/browser/history/history_tab_helper.cc
+@@ -28,6 +28,7 @@
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "content/public/browser/page.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
+@@ -499,6 +500,11 @@ void HistoryTabHelper::DidFinishNavigation(
+   if (!navigation_handle->HasCommitted()) {
+     return;
+   }
++  // Dew (patch 0077): a stand-in's placeholder is no visit; the page it
++  // stands for is in another engine.
++  if (content::IsDewStandIn(web_contents())) {
++    return;
++  }
+ 
+   if (navigation_handle->IsInPrimaryMainFrame()) {
+     is_loading_ = true;
+diff --git a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
+index 7d19744..3c08fa1 100644
+--- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
++++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
+@@ -16,6 +16,7 @@
+ #include "components/tabs/public/tab_interface.h"
+ #include "components/url_matcher/url_matcher.h"
+ #include "components/url_matcher/url_util.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "content/public/browser/web_contents.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -246,6 +247,16 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+     return CanDiscardResult::kDisallowed;
+   }
+ 
++  // Dew (patch 0077): a stand-in (a hidden tab standing for a page Dew shows in
++  // another engine) is never discarded, for any reason: extensions' and urgent
++  // discards included.
++  if (base::WeakPtr<content::WebContents> contents =
++          page_node->GetWebContents();
++      contents && content::IsDewStandIn(contents.get())) {
++    add_reason(CannotDiscardReason::kOptedOut);
++    return CanDiscardResult::kDisallowed;
++  }
++
+   bool is_proactive_or_suggested;
+   switch (discard_reason) {
+     case DiscardReason::EXTERNAL:
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index fcdc092..5b8ef0e 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -173,6 +173,7 @@
+ #include "content/public/browser/ssl_status.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents_delegate.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "content/public/browser/web_contents_view_delegate.h"
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/browser/webid/federated_embedder_login_request.h"
+@@ -11314,7 +11315,44 @@ bool WebContentsImpl::IsPrivileged() {
+   return privileged_params_.has_value();
+ }
+ 
++namespace {
++// Dew (patch 0077): a stand-in's mark.
++const char kDewStandInKey[] = "dew-stand-in";
++
++DewNavigationInterceptorFactory& DewNavigationInterceptors() {
++  static base::NoDestructor<DewNavigationInterceptorFactory> factory;
++  return *factory;
++}
++}  // namespace
++
++void SetDewStandIn(WebContents* contents) {
++  if (contents && !contents->GetUserData(kDewStandInKey)) {
++    contents->SetUserData(kDewStandInKey,
++                          std::make_unique<base::SupportsUserData::Data>());
++  }
++}
++
++bool IsDewStandIn(const WebContents* contents) {
++  return contents && contents->GetUserData(kDewStandInKey);
++}
++
++void SetDewNavigationInterceptorFactory(
++    DewNavigationInterceptorFactory factory) {
++  DewNavigationInterceptors() = std::move(factory);
++}
++
++std::unique_ptr<URLLoaderRequestInterceptor>
++MaybeCreateDewNavigationInterceptor(FrameTreeNodeId frame_tree_node_id) {
++  if (DewNavigationInterceptors().is_null()) {
++    return nullptr;
++  }
++  return DewNavigationInterceptors().Run(frame_tree_node_id);
++}
++
+ bool WebContentsImpl::DoesWebContentsDisallowServiceWorkerControl() {
++  if (GetUserData(kDewStandInKey)) {
++    return true;
++  }
+   return privileged_params_ &&
+          privileged_params_->disallow_service_worker_control;
+ }
+diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
+index 12b5c5e..d701f35 100644
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -154,6 +154,7 @@ source_set("browser_sources") {
+     "devtools_manager_delegate.h",
+     "devtools_network_transaction_factory.h",
+     "devtools_socket_factory.h",
++    "dew_stand_in.h",
+     "digital_credentials_cross_device.h",
+     "digital_identity_interstitial_type.h",
+     "digital_identity_provider.cc",
+diff --git a/content/public/browser/dew_stand_in.h b/content/public/browser/dew_stand_in.h
+new file mode 100644
+index 0000000..d3bcfca
+--- /dev/null
++++ b/content/public/browser/dew_stand_in.h
+@@ -0,0 +1,38 @@
++// Dew (patch 0077): a page standing in for one Dew shows in another engine (a
++// stand-in): it never loads from the network or from a service worker. The
++// embedder serves its documents itself (a navigation interceptor), and its
++// navigations skip service workers.
++
++#ifndef CONTENT_PUBLIC_BROWSER_DEW_STAND_IN_H_
++#define CONTENT_PUBLIC_BROWSER_DEW_STAND_IN_H_
++
++#include <memory>
++
++#include "base/functional/callback.h"
++#include "content/common/content_export.h"
++#include "content/public/browser/frame_tree_node_id.h"
++#include "content/public/browser/url_loader_request_interceptor.h"
++
++namespace content {
++
++class WebContents;
++
++// Marks `contents` as a stand-in, for as long as it lives: the one mark the
++// rest reads. Its navigations skip service workers (as a WebContents created
++// to disallow their control does), it adds no history, and it's never
++// discarded (for any reason: performance_manager's eligibility policy).
++CONTENT_EXPORT void SetDewStandIn(WebContents* contents);
++CONTENT_EXPORT bool IsDewStandIn(const WebContents* contents);
++
++// The embedder's interceptor for a navigation of the frame
++// `frame_tree_node_id`, or none (the factory returns null).
++using DewNavigationInterceptorFactory = base::RepeatingCallback<
++    std::unique_ptr<URLLoaderRequestInterceptor>(FrameTreeNodeId)>;
++CONTENT_EXPORT void SetDewNavigationInterceptorFactory(
++    DewNavigationInterceptorFactory factory);
++CONTENT_EXPORT std::unique_ptr<URLLoaderRequestInterceptor>
++MaybeCreateDewNavigationInterceptor(FrameTreeNodeId frame_tree_node_id);
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_DEW_STAND_IN_H_
+diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_service.cc b/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
+index 3c51b72..0714212 100644
+--- a/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
++++ b/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
+@@ -170,6 +170,33 @@ HostPermissionsAlwaysRequired GetHostPermissionsAlwaysRequired(
+ 
+ LoadRulesetThrottleCallback* g_test_throttle_override_ = nullptr;
+ 
++
++RulesMonitorService::DewRulesChangedHook& DewRulesHook() {
++  static base::NoDestructor<RulesMonitorService::DewRulesChangedHook> hook;
++  return *hook;
++}
++
++// `callback`, then the Dew hook when the call made no error.
++RulesMonitorService::ApiCallback TellDewWhenRulesChanged(
++    content::BrowserContext* context,
++    const ExtensionId& extension_id,
++    RulesMonitorService::ApiCallback callback) {
++  if (DewRulesHook().is_null()) {
++    return callback;
++  }
++  return base::BindOnce(
++      [](content::BrowserContext* context, const ExtensionId& extension_id,
++         RulesMonitorService::ApiCallback callback,
++         std::optional<std::string> error) {
++        const bool changed = !error.has_value();
++        std::move(callback).Run(std::move(error));
++        if (changed && !DewRulesHook().is_null()) {
++          DewRulesHook().Run(context, extension_id);
++        }
++      },
++      context, extension_id, std::move(callback));
++}
++
+ }  // namespace
+ 
+ // Helper to bridge tasks to FileSequenceHelper. Lives on the UI thread.
+@@ -384,6 +411,11 @@ RulesMonitorService::CreateInstanceForTesting(
+ }
+ 
+ // static
++void RulesMonitorService::SetDewRulesChangedHook(DewRulesChangedHook hook) {
++  DewRulesHook() = std::move(hook);
++}
++
++// static
+ RulesMonitorService* RulesMonitorService::Get(
+     content::BrowserContext* browser_context) {
+   return BrowserContextKeyedAPIFactory<RulesMonitorService>::Get(
+@@ -405,6 +437,8 @@ void RulesMonitorService::UpdateDynamicRules(
+     ApiCallback callback) {
+   // Sanity check that this is only called for an enabled extension.
+   DCHECK(extension_registry_->enabled_extensions().Contains(extension.id()));
++  callback = TellDewWhenRulesChanged(context_, extension.id(),
++                                     std::move(callback));
+ 
+   update_dynamic_or_session_rules_queue_map_[extension.id()]
+       .ExecuteOrQueueApiCall(
+@@ -422,6 +456,8 @@ void RulesMonitorService::UpdateEnabledStaticRulesets(
+     ApiCallback callback) {
+   // Sanity check that this is only called for an enabled extension.
+   DCHECK(extension_registry_->enabled_extensions().Contains(extension.id()));
++  callback = TellDewWhenRulesChanged(context_, extension.id(),
++                                     std::move(callback));
+ 
+   update_enabled_rulesets_queue_map_[extension.id()].ExecuteOrQueueApiCall(
+       base::BindOnce(&RulesMonitorService::UpdateEnabledStaticRulesetsInternal,
+@@ -436,6 +472,8 @@ void RulesMonitorService::UpdateStaticRules(const Extension& extension,
+                                             ApiCallback callback) {
+   // Sanity check that this is only called for an enabled extension.
+   DCHECK(extension_registry_->enabled_extensions().Contains(extension.id()));
++  callback = TellDewWhenRulesChanged(context_, extension.id(),
++                                     std::move(callback));
+ 
+   update_enabled_rulesets_queue_map_[extension.id()].ExecuteOrQueueApiCall(
+       base::BindOnce(&RulesMonitorService::UpdateStaticRulesInternal,
+@@ -444,6 +482,16 @@ void RulesMonitorService::UpdateStaticRules(const Extension& extension,
+       std::move(callback));
+ }
+ 
++void RulesMonitorService::RunWhenDewRulesetsReady(const Extension& extension,
++                                                  base::OnceClosure done) {
++  DCHECK(extension_registry_->enabled_extensions().Contains(extension.id()));
++  update_enabled_rulesets_queue_map_[extension.id()].ExecuteOrQueueApiCall(
++      base::BindOnce([](base::OnceClosure callback) {
++        std::move(callback).Run();
++      }),
++      std::move(done));
++}
++
+ void RulesMonitorService::GetDisabledRuleIds(
+     const Extension& extension,
+     RulesetID ruleset_id,
+@@ -483,6 +531,8 @@ void RulesMonitorService::UpdateSessionRules(
+     ApiCallback callback) {
+   // Sanity check that this is only called for an enabled extension.
+   DCHECK(extension_registry_->enabled_extensions().Contains(extension.id()));
++  callback = TellDewWhenRulesChanged(context_, extension.id(),
++                                     std::move(callback));
+ 
+   update_dynamic_or_session_rules_queue_map_[extension.id()]
+       .ExecuteOrQueueApiCall(
+diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_service.h b/extensions/browser/api/declarative_net_request/rules_monitor_service.h
+index 47ac25a..6b32d38 100644
+--- a/extensions/browser/api/declarative_net_request/rules_monitor_service.h
++++ b/extensions/browser/api/declarative_net_request/rules_monitor_service.h
+@@ -88,6 +88,15 @@ class RulesMonitorService : public BrowserContextKeyedAPI,
+   // an incognito and a regular context.
+   static RulesMonitorService* Get(content::BrowserContext* browser_context);
+ 
++  // Dew (patch 0077): told when an extension's rules changed (its enabled
++  // static rulesets, static rules turned off, dynamic or session rules: one of
++  // the calls below done without an error), so the embedder can give a page in another engine the
++  // same ones.
++  using DewRulesChangedHook =
++      base::RepeatingCallback<void(content::BrowserContext* context,
++                                   const ExtensionId& extension_id)>;
++  static void SetDewRulesChangedHook(DewRulesChangedHook hook);
++
+   // BrowserContextKeyedAPI implementation.
+   static BrowserContextKeyedAPIFactory<RulesMonitorService>*
+   GetFactoryInstance();
+@@ -127,6 +136,14 @@ class RulesMonitorService : public BrowserContextKeyedAPI,
+   // Get the set of disabled rule ids for the `ruleset_id` of the
+   // `extension`. The disabled rule ids will be passed though the argument of
+   // the `callback`.
++  // Dew (patch 0077): runs `done` once `extension`'s rulesets are loaded, in
++  // turn with its ruleset calls (the queue updateEnabledRulesets,
++  // updateStaticRules and getDisabledRuleIds wait in until the initial load).
++  // Dropped unrun, as those calls are, if the queue goes first (the extension
++  // unloads, or this service shuts down).
++  void RunWhenDewRulesetsReady(const Extension& extension,
++                               base::OnceClosure done);
++
+   void GetDisabledRuleIds(const Extension& extension,
+                           RulesetID ruleset_id,
+                           ApiCallbackToGetDisabledRuleIds callback);
+diff --git a/extensions/browser/api/messaging/message_service.cc b/extensions/browser/api/messaging/message_service.cc
+index 0ead565..d601e25 100644
+--- a/extensions/browser/api/messaging/message_service.cc
++++ b/extensions/browser/api/messaging/message_service.cc
+@@ -16,6 +16,7 @@
+ #include "base/containers/span.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/no_destructor.h"
+ #include "base/functional/callback.h"
+ #include "base/json/json_writer.h"
+ #include "base/lazy_instance.h"
+@@ -446,6 +447,40 @@ MessageService* MessageService::Get(BrowserContext* context) {
+   return BrowserContextKeyedAPIFactory<MessageService>::Get(context);
+ }
+ 
++MessageService::DewSourceFrame::DewSourceFrame() = default;
++MessageService::DewSourceFrame::DewSourceFrame(const DewSourceFrame&) = default;
++MessageService::DewSourceFrame::~DewSourceFrame() = default;
++
++namespace {
++MessageService::DewStandInReceiverFactory& DewStandInReceivers() {
++  static base::NoDestructor<MessageService::DewStandInReceiverFactory> factory;
++  return *factory;
++}
++}  // namespace
++
++// static
++void MessageService::SetDewStandInReceiverFactory(
++    DewStandInReceiverFactory factory) {
++  DewStandInReceivers() = std::move(factory);
++}
++
++void MessageService::OpenChannelToExtensionFromDew(
++    const ChannelEndpoint& source,
++    const PortId& source_port_id,
++    const MessagingEndpoint& source_endpoint,
++    std::unique_ptr<MessagePort> opener_port,
++    const std::string& target_extension_id,
++    const GURL& source_url,
++    mojom::ChannelType channel_type,
++    const std::string& channel_name,
++    std::optional<DewSourceFrame> frame) {
++  dew_source_frame_ = std::move(frame);
++  OpenChannelToExtension(source, source_port_id, source_endpoint,
++                         std::move(opener_port), target_extension_id,
++                         source_url, channel_type, channel_name);
++  dew_source_frame_.reset();
++}
++
+ void MessageService::OpenChannelToExtension(
+     const ChannelEndpoint& source,
+     const PortId& source_port_id,
+@@ -644,6 +679,10 @@ void MessageService::OpenChannelToExtension(
+   if (source_render_frame_host)
+     source_origin = source_render_frame_host->GetLastCommittedOrigin();
+ 
++  // Dew: a frame of a page in another engine, which the stand-in doesn't have.
++  std::optional<DewSourceFrame> dew_source_frame = std::move(dew_source_frame_);
++  dew_source_frame_.reset();
++
+   if (source_tab) {
+     DCHECK(source_render_frame_host);
+     source_frame = ExtensionApiFrameIdMap::Get()->GetFrameData(
+@@ -665,6 +704,11 @@ void MessageService::OpenChannelToExtension(
+ #endif
+   }
+ 
++  if (dew_source_frame) {
++    source_frame = dew_source_frame->frame;
++    source_origin = dew_source_frame->origin;
++  }
++
+   std::unique_ptr<OpenChannelParams> params =
+       std::make_unique<OpenChannelParams>(
+           source, std::move(source_tab), source_frame, nullptr,
+@@ -918,6 +962,16 @@ std::unique_ptr<MessagePort> MessageService::CreateReceiverForTab(
+     content::WebContents* receiver_contents,
+     int receiver_frame_id,
+     const std::string& receiver_document_id) {
++  // Dew: a stand-in's channels are the embedder's.
++  if (DewStandInReceiverFactory& factory = DewStandInReceivers();
++      !factory.is_null()) {
++    if (std::unique_ptr<MessagePort> port = factory.Run(
++            weak_factory_.GetWeakPtr(), receiver_port_id, receiver_contents,
++            extension_id, receiver_frame_id, receiver_document_id)) {
++      return port;
++    }
++  }
++
+   // Frame ID -1 is every frame in the tab.
+   bool include_child_frames =
+       receiver_frame_id == -1 && receiver_document_id.empty();
+diff --git a/extensions/browser/api/messaging/message_service.h b/extensions/browser/api/messaging/message_service.h
+index aa5191f..1adc586 100644
+--- a/extensions/browser/api/messaging/message_service.h
++++ b/extensions/browser/api/messaging/message_service.h
+@@ -13,17 +13,21 @@
+ #include <vector>
+ 
+ #include "base/compiler_specific.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "extensions/browser/api/messaging/message_port.h"
+ #include "extensions/browser/api/messaging/native_message_host.h"
+ #include "extensions/browser/browser_context_keyed_api_factory.h"
++#include "extensions/browser/extension_api_frame_id_map.h"
+ #include "extensions/browser/lazy_context_id.h"
+ #include "extensions/browser/lazy_context_task_queue.h"
+ #include "extensions/common/api/messaging/message.h"
+ #include "extensions/common/api/messaging/port_id.h"
+ #include "extensions/common/api/messaging/signing_certificate.h"
+ #include "extensions/common/extension_id.h"
++#include "url/gurl.h"
++#include "url/origin.h"
+ 
+ class GURL;
+ 
+@@ -167,6 +171,45 @@ class MessageService : public BrowserContextKeyedAPI,
+     return weak_factory_.GetWeakPtr();
+   }
+ 
++  // Dew (patch 0077): channels the embedder opens and receives for a page Dew
++  // shows in another engine, through its stand-in tab (a hidden Chrome tab at
++  // the page's address).
++  //
++  // A frame of that page that has no frame in the stand-in (a subframe):
++  // its ids, address and origin, given to the extension as the sender's.
++  struct DewSourceFrame {
++    DewSourceFrame();
++    DewSourceFrame(const DewSourceFrame&);
++    ~DewSourceFrame();
++    ExtensionApiFrameIdMap::FrameData frame;
++    GURL url;
++    url::Origin origin;
++  };
++  // Opens a channel from `opener_port` (the embedder's) into
++  // `target_extension_id`, as `source_endpoint` (the extension's content
++  // script, or one of its frames) of `source` (the stand-in's main frame). With
++  // `frame`, the sender is that frame instead of the stand-in's.
++  void OpenChannelToExtensionFromDew(const ChannelEndpoint& source,
++                                     const PortId& source_port_id,
++                                     const MessagingEndpoint& source_endpoint,
++                                     std::unique_ptr<MessagePort> opener_port,
++                                     const std::string& target_extension_id,
++                                     const GURL& source_url,
++                                     mojom::ChannelType channel_type,
++                                     const std::string& channel_name,
++                                     std::optional<DewSourceFrame> frame);
++  // A channel to a tab (tabs.sendMessage / tabs.connect) whose contents are a
++  // stand-in goes to the port this makes (the embedder's), or, when it makes
++  // none, to the tab's own frames as usual.
++  using DewStandInReceiverFactory = base::RepeatingCallback<
++      std::unique_ptr<MessagePort>(base::WeakPtr<MessagePort::ChannelDelegate>,
++                                   const PortId& receiver_port_id,
++                                   content::WebContents* receiver_contents,
++                                   const ExtensionId& extension_id,
++                                   int frame_id,
++                                   const std::string& document_id)>;
++  static void SetDewStandInReceiverFactory(DewStandInReceiverFactory factory);
++
+  private:
+   friend class MockMessageService;
+   friend class BrowserContextKeyedAPIFactory<MessageService>;
+@@ -336,6 +379,10 @@ class MessageService : public BrowserContextKeyedAPI,
+   // between an incognito page and an app or extension, and any pending messages
+   // queued to be sent on those channels.
+   PendingChannelMap pending_incognito_channels_;
++
++  // Dew: the sender frame of the channel `OpenChannelToExtensionFromDew` is
++  // opening, used once by `OpenChannelToExtension`.
++  std::optional<DewSourceFrame> dew_source_frame_;
+   PendingLazyContextChannelMap pending_lazy_context_channels_;
+ 
+   base::WeakPtrFactory<MessageService> weak_factory_{this};
+diff --git a/extensions/browser/api/scripting/scripting_api.cc b/extensions/browser/api/scripting/scripting_api.cc
+index 189b9ef..91c1a2e 100644
+--- a/extensions/browser/api/scripting/scripting_api.cc
++++ b/extensions/browser/api/scripting/scripting_api.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/check.h"
+ #include "base/json/json_writer.h"
++#include "base/no_destructor.h"
+ #include "base/strings/escape.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+@@ -19,6 +20,7 @@
+ #include "extensions/browser/extension_system.h"
+ #include "extensions/browser/extension_user_script_loader.h"
+ #include "extensions/browser/extension_util.h"
++#include "extensions/browser/extensions_browser_client.h"
+ #include "extensions/browser/load_and_localize_file.h"
+ #include "extensions/browser/script_executor.h"
+ #include "extensions/browser/scripting_constants.h"
+@@ -73,6 +75,41 @@ mojom::CSSOrigin ConvertStyleOriginToCSSOrigin(
+   return css_origin;
+ }
+ 
++DewStandInInjector& DewInjector() {
++  static base::NoDestructor<DewStandInInjector> injector;
++  return *injector;
++}
++
++// Dew: true when `target` is a stand-in and the embedder took the call.
++bool TryDewStandIn(content::BrowserContext* context,
++                   bool include_incognito,
++                   const Extension& extension,
++                   const scripting::InjectionTarget& target,
++                   DewStandInInjection injection,
++                   base::OnceCallback<void(std::vector<ScriptExecutor::FrameResult>)>
++                       done) {
++  if (DewInjector().is_null()) {
++    return false;
++  }
++  content::WebContents* contents = nullptr;
++  if (!ExtensionsBrowserClient::Get()->IsValidTabId(
++          context, target.tab_id, include_incognito, &contents) ||
++      !contents) {
++    return false;
++  }
++  injection.extension_id = extension.id();
++  injection.tab_id = target.tab_id;
++  injection.all_frames = target.all_frames.value_or(false);
++  if (target.frame_ids) {
++    injection.frame_ids = *target.frame_ids;
++  }
++  if (target.document_ids) {
++    injection.document_ids = *target.document_ids;
++  }
++  return DewInjector().Run(contents, *extension.permissions_data(),
++                           std::move(injection), std::move(done));
++}
++
+ mojom::ExecutionWorld ConvertExecutionWorld(
+     api::scripting::ExecutionWorld world) {
+   mojom::ExecutionWorld execution_world = mojom::ExecutionWorld::kIsolated;
+@@ -262,6 +299,36 @@ api::scripting::RegisteredContentScript CreateRegisteredContentScriptInfo(
+ 
+ }  // namespace
+ 
++DewStandInInjection::DewStandInInjection() = default;
++DewStandInInjection::DewStandInInjection(DewStandInInjection&&) = default;
++DewStandInInjection& DewStandInInjection::operator=(DewStandInInjection&&) =
++    default;
++DewStandInInjection::~DewStandInInjection() = default;
++
++void SetDewStandInInjector(DewStandInInjector injector) {
++  DewInjector() = std::move(injector);
++}
++
++namespace {
++
++DewContentScriptsChangedHook& DewScriptsChangedHook() {
++  static base::NoDestructor<DewContentScriptsChangedHook> hook;
++  return *hook;
++}
++
++void TellDewContentScriptsChanged(content::BrowserContext* context,
++                                  const ExtensionId& extension_id) {
++  if (context && !DewScriptsChangedHook().is_null()) {
++    DewScriptsChangedHook().Run(context, extension_id);
++  }
++}
++
++}  // namespace
++
++void SetDewContentScriptsChangedHook(DewContentScriptsChangedHook hook) {
++  DewScriptsChangedHook() = std::move(hook);
++}
++
+ ScriptingExecuteScriptFunction::ScriptingExecuteScriptFunction() = default;
+ ScriptingExecuteScriptFunction::~ScriptingExecuteScriptFunction() = default;
+ 
+@@ -363,6 +430,23 @@ bool ScriptingExecuteScriptFunction::Execute(
+     std::string* error) {
+   scripting::InjectionTarget internal_injection_target =
+       ConvertToInternalInjectionTarget(std::move(injection_.target));
++  {
++    DewStandInInjection injection;
++    injection.kind = DewStandInInjection::Kind::kScript;
++    for (const auto& source : sources) {
++      injection.sources.push_back(source->code);
++    }
++    injection.main_world =
++        injection_.world == api::scripting::ExecutionWorld::kMain;
++    injection.inject_immediately = injection_.inject_immediately.value_or(false);
++    if (TryDewStandIn(
++            browser_context(), include_incognito_information(), *extension(),
++            internal_injection_target, std::move(injection),
++            base::BindOnce(&ScriptingExecuteScriptFunction::OnScriptExecuted,
++                           this))) {
++      return true;
++    }
++  }
+   ScriptExecutor* script_executor = nullptr;
+   ScriptExecutor::FrameScope frame_scope = ScriptExecutor::SPECIFIED_FRAMES;
+   std::set<int> frame_ids;
+@@ -496,6 +580,21 @@ bool ScriptingInsertCSSFunction::Execute(
+     std::string* error) {
+   scripting::InjectionTarget internal_injection_target =
+       ConvertToInternalInjectionTarget(std::move(injection_.target));
++  {
++    DewStandInInjection injection;
++    injection.kind = DewStandInInjection::Kind::kInsertCSS;
++    for (const auto& source : sources) {
++      injection.sources.push_back(source->code);
++    }
++    injection.user_origin =
++        injection_.origin == api::scripting::StyleOrigin::kUser;
++    if (TryDewStandIn(
++            browser_context(), include_incognito_information(), *extension(),
++            internal_injection_target, std::move(injection),
++            base::BindOnce(&ScriptingInsertCSSFunction::OnCSSInserted, this))) {
++      return true;
++    }
++  }
+   ScriptExecutor* script_executor = nullptr;
+   ScriptExecutor::FrameScope frame_scope = ScriptExecutor::SPECIFIED_FRAMES;
+   std::set<int> frame_ids;
+@@ -549,6 +648,23 @@ ExtensionFunction::ResponseAction ScriptingRemoveCSSFunction::Run() {
+ 
+   scripting::InjectionTarget internal_injection_target =
+       ConvertToInternalInjectionTarget(std::move(injection.target));
++  {
++    DewStandInInjection removal;
++    removal.kind = DewStandInInjection::Kind::kRemoveCSS;
++    if (injection.css) {
++      removal.sources.push_back(*injection.css);
++    }
++    if (injection.files) {
++      removal.files = *injection.files;
++    }
++    removal.user_origin = injection.origin == api::scripting::StyleOrigin::kUser;
++    if (TryDewStandIn(
++            browser_context(), include_incognito_information(), *extension(),
++            internal_injection_target, std::move(removal),
++            base::BindOnce(&ScriptingRemoveCSSFunction::OnCSSRemoved, this))) {
++      return RespondLater();
++    }
++  }
+   ScriptExecutor* script_executor = nullptr;
+   ScriptExecutor::FrameScope frame_scope = ScriptExecutor::SPECIFIED_FRAMES;
+   std::set<int> frame_ids;
+@@ -752,6 +868,7 @@ void ScriptingRegisterContentScriptsFunction::OnContentScriptsRegistered(
+   if (error.has_value()) {
+     Respond(Error(std::move(*error)));
+   } else {
++    TellDewContentScriptsChanged(browser_context(), extension_id());
+     Respond(NoArguments());
+   }
+   Release();  // Matches the `AddRef()` in `Run()`.
+@@ -762,6 +879,31 @@ ScriptingGetRegisteredContentScriptsFunction::
+ ScriptingGetRegisteredContentScriptsFunction::
+     ~ScriptingGetRegisteredContentScriptsFunction() = default;
+ 
++base::ListValue DewRegisteredContentScripts(content::BrowserContext* context,
++                                            const ExtensionId& extension_id) {
++  base::ListValue scripts;
++  ExtensionUserScriptLoader* loader =
++      ExtensionSystem::Get(context)
++          ->user_script_manager()
++          ->GetUserScriptLoaderForExtension(extension_id);
++  if (!loader) {
++    return scripts;
++  }
++  std::set<std::string> persistent_script_ids =
++      loader->GetPersistentDynamicScriptIDs();
++  for (const std::unique_ptr<UserScript>& script :
++       loader->GetLoadedDynamicScripts()) {
++    if (script->GetSource() != UserScript::Source::kDynamicContentScript) {
++      continue;
++    }
++    auto info = CreateRegisteredContentScriptInfo(*script);
++    info.persist_across_sessions = persistent_script_ids.contains(script->id());
++    info.id = script->GetIDWithoutPrefix();
++    scripts.Append(info.ToValue());
++  }
++  return scripts;
++}
++
+ ExtensionFunction::ResponseAction
+ ScriptingGetRegisteredContentScriptsFunction::Run() {
+   std::optional<api::scripting::GetRegisteredContentScripts::Params> params =
+@@ -853,6 +995,7 @@ void ScriptingUnregisterContentScriptsFunction::OnContentScriptsUnregistered(
+   if (error.has_value()) {
+     Respond(Error(std::move(*error)));
+   } else {
++    TellDewContentScriptsChanged(browser_context(), extension_id());
+     Respond(NoArguments());
+   }
+ }
+@@ -1034,6 +1177,7 @@ void ScriptingUpdateContentScriptsFunction::OnContentScriptsUpdated(
+   if (error.has_value()) {
+     Respond(Error(std::move(*error)));
+   } else {
++    TellDewContentScriptsChanged(browser_context(), extension_id());
+     Respond(NoArguments());
+   }
+   Release();  // Matches the `AddRef()` in `Run()`.
+diff --git a/extensions/browser/api/scripting/scripting_api.h b/extensions/browser/api/scripting/scripting_api.h
+index f86a0ce..075a02d 100644
+--- a/extensions/browser/api/scripting/scripting_api.h
++++ b/extensions/browser/api/scripting/scripting_api.h
+@@ -11,18 +11,74 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/functional/callback.h"
++#include "base/values.h"
+ #include "extensions/browser/extension_function.h"
+ #include "extensions/browser/script_executor.h"
+ #include "extensions/browser/scripting_utils.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/api/scripting.h"
++#include "extensions/common/extension_id.h"
+ #include "extensions/common/mojom/code_injection.mojom.h"
+ #include "extensions/common/user_script.h"
+ 
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
++namespace content {
++class BrowserContext;
++class WebContents;
++}
++
+ namespace extensions {
+ 
++class PermissionsData;
++
++// Dew (patch 0077): scripting calls aimed at a stand-in (a hidden tab standing
++// for a page Dew shows in another engine) go to the embedder, which runs them
++// on that page. The injector returns false when `contents` isn't a stand-in
++// (the call goes on as usual); otherwise it answers `done` with each frame's
++// result, a single frame's error being the call's.
++struct DewStandInInjection {
++  DewStandInInjection();
++  DewStandInInjection(DewStandInInjection&&);
++  DewStandInInjection& operator=(DewStandInInjection&&);
++  ~DewStandInInjection();
++
++  enum class Kind { kScript, kInsertCSS, kRemoveCSS };
++  Kind kind = Kind::kScript;
++  ExtensionId extension_id;
++  int tab_id = -1;
++  bool all_frames = false;
++  std::vector<int> frame_ids;
++  std::vector<std::string> document_ids;
++  // The script or style sheets' text, in order (a removal from files: none).
++  std::vector<std::string> sources;
++  // A removal from files: the extension's paths.
++  std::vector<std::string> files;
++  bool main_world = false;
++  bool inject_immediately = false;
++  bool user_origin = false;
++};
++using DewStandInInjector = base::RepeatingCallback<bool(
++    content::WebContents* contents,
++    const PermissionsData& permissions,
++    DewStandInInjection injection,
++    base::OnceCallback<void(std::vector<ScriptExecutor::FrameResult>)> done)>;
++void SetDewStandInInjector(DewStandInInjector injector);
++
++// Dew (patch 0077): told when an extension's registered content scripts
++// changed (registered, updated or unregistered), so the embedder can give a
++// page in another engine the same ones.
++using DewContentScriptsChangedHook =
++    base::RepeatingCallback<void(content::BrowserContext* context,
++                                 const ExtensionId& extension_id)>;
++void SetDewContentScriptsChangedHook(DewContentScriptsChangedHook hook);
++
++// Dew (patch 0077): the extension's registered content scripts, as
++// scripting.getRegisteredContentScripts gives them.
++base::ListValue DewRegisteredContentScripts(content::BrowserContext* context,
++                                            const ExtensionId& extension_id);
++
+ class ScriptingExecuteScriptFunction : public ExtensionFunction {
+  public:
+   DECLARE_EXTENSION_FUNCTION("scripting.executeScript", SCRIPTING_EXECUTESCRIPT)
+diff --git a/extensions/browser/api/storage/storage_frontend.cc b/extensions/browser/api/storage/storage_frontend.cc
+index 635d64e..b5bb4cc 100644
+--- a/extensions/browser/api/storage/storage_frontend.cc
++++ b/extensions/browser/api/storage/storage_frontend.cc
+@@ -18,6 +18,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/no_destructor.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/trace_event/trace_event.h"
+@@ -643,6 +644,18 @@ void StorageFrontend::DisableStorageForTesting(
+ 
+ // Forwards changes on to the extension processes for |browser_context_| and its
+ // incognito partner if it exists.
++namespace {
++StorageFrontend::DewChangeHook& DewStorageChangeHook() {
++  static base::NoDestructor<StorageFrontend::DewChangeHook> hook;
++  return *hook;
++}
++}  // namespace
++
++// static
++void StorageFrontend::SetDewChangeHook(DewChangeHook hook) {
++  DewStorageChangeHook() = std::move(hook);
++}
++
+ void StorageFrontend::OnSettingsChanged(
+     const ExtensionId& extension_id,
+     StorageAreaNamespace storage_area,
+@@ -660,6 +673,17 @@ void StorageFrontend::OnSettingsChanged(
+                 std::size(extension_id_str));
+   base::debug::Alias(extension_id_str);
+ 
++  // Dew: told before the extension's own listeners are looked for.
++  if (DewStorageChangeHook()) {
++    DewStorageChangeHook().Run(
++        browser_context_, extension_id, storage_area,
++        access_level.has_value()
++            ? access_level.value()
++            : storage_utils::GetAccessLevelForArea(
++                  extension_id, *browser_context_, storage_area),
++        changes);
++  }
++
+   const std::string namespace_string = StorageAreaToString(storage_area);
+   EventRouter* event_router = EventRouter::Get(browser_context_);
+ 
+diff --git a/extensions/browser/api/storage/storage_frontend.h b/extensions/browser/api/storage/storage_frontend.h
+index d8d4788..b53fa4b 100644
+--- a/extensions/browser/api/storage/storage_frontend.h
++++ b/extensions/browser/api/storage/storage_frontend.h
+@@ -151,6 +151,17 @@ class StorageFrontend : public BrowserContextKeyedAPI {
+              StorageAreaNamespace storage_area,
+              base::OnceCallback<void(ResultStatus)> callback);
+ 
++  // Dew (patch 0077): every change to an extension's storage, before the
++  // extension's own listeners are looked for, with the area's access level, so
++  // the embedder can tell a page in another engine.
++  using DewChangeHook = base::RepeatingCallback<void(
++      content::BrowserContext* context,
++      const ExtensionId& extension_id,
++      StorageAreaNamespace storage_area,
++      api::storage::AccessLevel access_level,
++      const base::Value& changes)>;
++  static void SetDewChangeHook(DewChangeHook hook);
++
+   // Gets the Settings change callback.
+   SettingsChangedCallback GetObserver();
+ 
+diff --git a/extensions/common/mojom/frame.mojom b/extensions/common/mojom/frame.mojom
+index a2e2ed8..d2170e5 100644
+--- a/extensions/common/mojom/frame.mojom
++++ b/extensions/common/mojom/frame.mojom
+@@ -93,6 +93,11 @@ interface LocalFrame {
+   // Tells the render view what its tab ID is.
+   SetTabId(int32 tab_id);
+ 
++  // Dew (patch 0077): the frame is a stand-in's (a hidden Chrome tab standing
++  // for a page Dew shows in another engine), where extensions' content
++  // scripts don't run.
++  SetDewStandIn(bool stand_in);
++
+   // Notifies the renderer that its window has closed.
+   AppWindowClosed(bool send_onclosed);
+ 
+diff --git a/extensions/renderer/extension_frame_helper.cc b/extensions/renderer/extension_frame_helper.cc
+index 7faa27b..f87b08b 100644
+--- a/extensions/renderer/extension_frame_helper.cc
++++ b/extensions/renderer/extension_frame_helper.cc
+@@ -138,6 +138,16 @@ ExtensionFrameHelper::ExtensionFrameHelper(content::RenderFrame* render_frame,
+       content::RenderFrameObserverTracker<ExtensionFrameHelper>(render_frame),
+       extension_dispatcher_(extension_dispatcher) {
+   g_frame_helpers.Get().insert(this);
++  // Dew (patch 0077): a subframe made in a stand-in's process is the
++  // stand-in's before the browser says so (its initial empty document runs no
++  // scripts).
++  if (blink::WebFrame* parent = render_frame->GetWebFrame()->Parent();
++      parent && parent->IsWebLocalFrame()) {
++    if (ExtensionFrameHelper* parent_helper = Get(
++            content::RenderFrame::FromWebFrame(parent->ToWebLocalFrame()))) {
++      dew_stand_in_ = parent_helper->dew_stand_in_;
++    }
++  }
+   if (render_frame->GetWebFrame()
+           ->GetDocumentLoader()
+           ->HasLoadedNonInitialEmptyDocument()) {
+@@ -465,6 +475,10 @@ void ExtensionFrameHelper::SetTabId(int32_t tab_id) {
+   tab_id_ = tab_id;
+ }
+ 
++void ExtensionFrameHelper::SetDewStandIn(bool stand_in) {
++  dew_stand_in_ = stand_in;
++}
++
+ void ExtensionFrameHelper::NotifyRenderViewType(mojom::ViewType type) {
+   // TODO(devlin): It'd be really nice to be able to
+   // DCHECK_EQ(mojom::ViewType::kInvalid, view_type_) here.
+diff --git a/extensions/renderer/extension_frame_helper.h b/extensions/renderer/extension_frame_helper.h
+index b74b195..b665ac8 100644
+--- a/extensions/renderer/extension_frame_helper.h
++++ b/extensions/renderer/extension_frame_helper.h
+@@ -108,6 +108,8 @@ class ExtensionFrameHelper
+ 
+   mojom::ViewType view_type() const { return view_type_; }
+   int tab_id() const { return tab_id_; }
++  // Dew: the frame is a stand-in's (patch 0077).
++  bool dew_stand_in() const { return dew_stand_in_; }
+   int browser_window_id() const { return browser_window_id_; }
+   bool did_create_current_document_element() const {
+     return did_create_current_document_element_;
+@@ -117,6 +119,7 @@ class ExtensionFrameHelper
+   void SetFrameName(const std::string& name) override;
+   void SetSpatialNavigationEnabled(bool enabled) override;
+   void SetTabId(int32_t id) override;
++  void SetDewStandIn(bool stand_in) override;
+   void AppWindowClosed(bool send_onclosed) override;
+   void NotifyRenderViewType(mojom::ViewType view_type) override;
+   void MessageInvoke(const ExtensionId& extension_id,
+@@ -207,6 +210,7 @@ class ExtensionFrameHelper
+ 
+   // The id of the tab the render frame is attached to.
+   int tab_id_ = -1;
++  bool dew_stand_in_ = false;
+ 
+   // The id of the browser window the render frame is attached to.
+   int browser_window_id_ = -1;
+diff --git a/extensions/renderer/script_injection_manager.cc b/extensions/renderer/script_injection_manager.cc
+index 4630e1d..3088f7b 100644
+--- a/extensions/renderer/script_injection_manager.cc
++++ b/extensions/renderer/script_injection_manager.cc
+@@ -371,10 +371,13 @@ void ScriptInjectionManager::InjectScripts(content::RenderFrame* frame,
+     }
+   }
+ 
+-  // Add any injections for user scripts.
+-  int tab_id = ExtensionFrameHelper::Get(frame)->tab_id();
+-  user_script_set_manager_->GetAllInjections(&frame_injections, frame, tab_id,
+-                                             run_location);
++  // Add any injections for user scripts. Dew: none in a stand-in's frame
++  // (patch 0077): extensions run on the page it stands for, in another engine.
++  ExtensionFrameHelper* frame_helper = ExtensionFrameHelper::Get(frame);
++  if (!frame_helper->dew_stand_in()) {
++    user_script_set_manager_->GetAllInjections(
++        &frame_injections, frame, frame_helper->tab_id(), run_location);
++  }
+ 
+   // Note that we are running in |frame|.
+   active_injection_frames_.insert(frame);
+@@ -439,6 +442,14 @@ void ScriptInjectionManager::HandleExecuteCode(
+     mojom::ExecuteCodeParamsPtr params,
+     mojom::LocalFrame::ExecuteCodeCallback callback,
+     content::RenderFrame* render_frame) {
++  // Dew (patch 0077): a stand-in runs no extension code (its page is in
++  // another engine; scripting there goes to the embedder).
++  if (ExtensionFrameHelper* helper = ExtensionFrameHelper::Get(render_frame);
++      helper && helper->dew_stand_in()) {
++    std::move(callback).Run("This tab's page runs in another engine.", GURL(),
++                            std::nullopt);
++    return;
++  }
+   std::unique_ptr<const InjectionHost> injection_host;
+   switch (params->host_id->type) {
+     case mojom::HostID::HostType::kExtensions:
+@@ -476,6 +487,11 @@ void ScriptInjectionManager::ExecuteDeclarativeScript(
+     const ExtensionId& extension_id,
+     const std::string& script_id,
+     const GURL& url) {
++  // Dew (patch 0077): none in a stand-in.
++  if (ExtensionFrameHelper* helper = ExtensionFrameHelper::Get(render_frame);
++      helper && helper->dew_stand_in()) {
++    return;
++  }
+   std::unique_ptr<ScriptInjection> injection =
+       user_script_set_manager_->GetInjectionForDeclarativeScript(
+           script_id, render_frame, tab_id, url, extension_id);

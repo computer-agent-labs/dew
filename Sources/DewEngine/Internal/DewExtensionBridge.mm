@@ -16,7 +16,6 @@ struct BridgeExports {
   bool (*open)(int, const char*, const char*, bool, int, const char*, char*, size_t) = nullptr;
   bool (*post)(const char*, const char*, bool) = nullptr;
   bool (*close)(const char*, const char*) = nullptr;
-  bool (*pending)(const char*) = nullptr;
   bool (*storage)(int, const char*, const char*, const char*, const char*, bool, void*, DoneFn) = nullptr;
   bool (*injectDone)(int, const char*) = nullptr;
   bool (*captureDone)(int, const char*, const char*) = nullptr;
@@ -27,7 +26,7 @@ struct BridgeExports {
   bool (*frame)(int, const char*, const char*) = nullptr;
   int (*tabID)(int) = nullptr;
   bool complete() const {
-    return setHandler && setStandIn && open && post && close && pending && storage && injectDone && captureDone && placeholder &&
+    return setHandler && setStandIn && open && post && close && storage && injectDone && captureDone && placeholder &&
            canAccess && tabCallDone && state && frame && tabID;
   }
 };
@@ -45,7 +44,6 @@ const BridgeExports& Exports() {
         handle, "extension_bridge_open_v1");
     e.post = (bool (*)(const char*, const char*, bool))EngineExport(handle, "extension_bridge_post_v1");
     e.close = (bool (*)(const char*, const char*))EngineExport(handle, "extension_bridge_close_v1");
-    e.pending = (bool (*)(const char*))EngineExport(handle, "extension_bridge_response_pending_v1");
     e.storage = (bool (*)(int, const char*, const char*, const char*, const char*, bool, void*, DoneFn))EngineExport(
         handle, "extension_storage_v1");
     e.injectDone = (bool (*)(int, const char*))EngineExport(handle, "extension_bridge_inject_done_v1");
@@ -113,11 +111,12 @@ void Done(void* context, int ok, const char* json) {
 }
 
 + (BOOL)setStandIn:(BOOL)standIn browser:(NSInteger)browserIdentifier {
-  if (!Exports().complete() || !Exports().setStandIn((int)browserIdentifier, standIn)) {
+  // One way (the engine refuses NO too).
+  if (!standIn || !Exports().complete() || !Exports().setStandIn((int)browserIdentifier, true)) {
     return NO;
   }
   // Nothing of the site for it from Dew's side either: no icon fetched.
-  [DewBrowser liveBrowserWithCEFIdentifier:browserIdentifier].dewStandIn = standIn;
+  [DewBrowser liveBrowserWithCEFIdentifier:browserIdentifier].dewStandIn = YES;
   return YES;
 }
 
@@ -160,10 +159,6 @@ void Done(void* context, int ok, const char* json) {
 
 + (BOOL)closePort:(NSString*)port error:(NSString*)error {
   return Exports().complete() && Exports().close(port.UTF8String, error.UTF8String);
-}
-
-+ (BOOL)responsePendingOnPort:(NSString*)port {
-  return Exports().complete() && Exports().pending(port.UTF8String);
 }
 
 + (BOOL)answerInjection:(NSInteger)request frames:(NSArray<NSDictionary*>*)frames error:(NSString*)error {

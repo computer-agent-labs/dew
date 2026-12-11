@@ -672,7 +672,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       routes[key] = nil
       if route.pageKey != key { pageKeys[route.pageKey] = nil }
     }
-    if standIn.browserID > 0 { DewExtensionBridge.setStandIn(false, browser: standIn.browserID) }
+    // Closed still marked: un-marking would lift what keeps a stand-in to itself in the stand-ins' shared process while it's
+    // still there. Chromium ends the bridge's work for it as it goes.
     standIn.handle.close(force: true)
   }
 

@@ -721,7 +721,8 @@ NS_SWIFT_UI_ACTOR
 /// Every event as the patch's JSON (`message`, `disconnect`, `connect`, `inject`, `capture`, `storageChanged`), on the
 /// main thread, on a later turn than the engine's own call (so it may answer or close at once). Nil: none.
 + (void)setEventHandler:(nullable void (^)(NSDictionary* event))handler;
-/// Marks the page (its CEF browser identifier) as a stand-in, before its first document.
+/// Marks the page (its CEF browser identifier) as a stand-in, before its first document. The mark is one way: it stays
+/// until the page closes, and `standIn` NO is refused (returns NO).
 + (BOOL)setStandIn:(BOOL)standIn browser:(NSInteger)browserIdentifier;
 /// Loads the stand-in as the page at `url` (http/https) titled `title`: a placeholder document at that address, nothing
 /// fetched. Again on each new document of the page.
@@ -737,7 +738,6 @@ NS_SWIFT_UI_ACTOR
                                    name:(NSString*)name;
 + (BOOL)postOnPort:(NSString*)port json:(NSString*)json userGesture:(BOOL)userGesture;
 + (BOOL)closePort:(NSString*)port error:(nullable NSString*)error;
-+ (BOOL)responsePendingOnPort:(NSString*)port;
 /// Whether the extension may access `url` in the stand-in's tab (host permissions, activeTab): each subframe an `inject`
 /// runs in is checked here first.
 + (BOOL)canAccessInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID url:(NSURL*)url;
