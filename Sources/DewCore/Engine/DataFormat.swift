@@ -68,6 +68,8 @@ public enum DataFormat {
     "app:v36-snooze-column-gone",
     // Adds `tab.keepLoaded` (not null, false by default), which an older build never reads.
     "app:v38-keep-page-loaded",
+    // Adds `workspace.theme` (nullable): an older build never reads it, and its upserts leave it as it is.
+    "app:v39-workspace-theme",
     "hindsight:v1",
   ]
 
