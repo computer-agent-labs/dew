@@ -150,7 +150,9 @@ extension UISuites {
       app.preferences.enableNudges = true
       app.performBackendAction(.resetNudges)
       let (d, _) = try await ctx.shell()
-      let (_, linked, first) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
+      // Not made key: the test runs in the background, where another app is in front (the question and the tip don't
+      // need the keys, and Done is clicked).
+      let (_, linked, first) = try await ctx.externalMiniWindow(d, "/theme/blue.html", makeKey: false)
       ctx.onCleanup { if app.library.allTabs.contains(where: { $0 === linked }) { app.actions.removeTab(linked, canUndo: false) } }
       let tipID = "miniWindow.tip.\(linked.id.uuidString)"
       try await ctx.waitUntil("first link: its tip shows", timeout: 5) { E2EViewFrames.frame(tipID, in: first) != nil }
