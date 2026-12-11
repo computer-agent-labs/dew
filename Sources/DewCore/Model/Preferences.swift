@@ -273,6 +273,9 @@ public final class Preferences {
   public var sidebarSpacing: SidebarSpacing { didSet { defaults.set(sidebarSpacing.rawValue, forKey: Keys.sidebarSpacing) } }
   /// How big Dew's own text is (`TextSize`): app-wide, this Mac's only (live sync doesn't carry it).
   public var textSize: TextSize { didSet { defaults.set(textSize.rawValue, forKey: Keys.textSize) } }
+  /// Settings › Passwords & AutoFill "Ask for your Mac password" (`PasswordsUnlockLimit`): this Mac's only (live sync doesn't
+  /// carry it).
+  public var passwordsUnlock: PasswordsUnlockLimit { didSet { defaults.set(passwordsUnlock.rawValue, forKey: Keys.passwordsUnlock) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// Settings › Advanced › Experimental "Play protected video with WebKit": pages on Dew's
@@ -458,6 +461,7 @@ public final class Preferences {
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     sidebarSpacing = defaults.string(forKey: Keys.sidebarSpacing).flatMap(SidebarSpacing.init(rawValue:)) ?? .default
     textSize = defaults.string(forKey: Keys.textSize).flatMap(TextSize.init(rawValue:)) ?? .default
+    passwordsUnlock = defaults.string(forKey: Keys.passwordsUnlock).flatMap(PasswordsUnlockLimit.init(rawValue:)) ?? .default
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     perPageProfiles = defaults.object(forKey: Keys.perPageProfiles) as? Bool ?? false
@@ -635,6 +639,7 @@ public final class Preferences {
     public static let sidebarPlacement = "sidebarPlacement"
     public static let sidebarSpacing = "sidebarSpacing"
     public static let textSize = "textSize"
+    public static let passwordsUnlock = "passwordsUnlock"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let askBeforeKeepingLoaded = "askBeforeKeepingLoaded"

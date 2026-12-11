@@ -29,9 +29,13 @@ final class PasswordsSystem {
   /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
-  /// Settings › Passwords & AutoFill's one unlock for its passwords and cards lists (5 idle minutes; sleep or a locked
-  /// screen ends it). Fills, copies, export and Dew Agent's sign-ins don't use it: they ask each time.
+  /// Dew Keychain's one unlock (sleep or a locked screen ends it). Settings › Passwords & AutoFill's passwords and cards
+  /// lists share it, for 5 idle minutes in them. Where it's shared with fills and copies (`sharesUnlock`), it lasts the
+  /// chosen `PasswordsUnlockLimit`, idle time on the whole Mac counting (`applyUnlockChoice`). Export and Dew Agent's
+  /// sign-ins never use it.
   @ObservationIgnored let managerUnlock = ManagerUnlock()
+  /// Settings › Passwords & AutoFill "Ask for your Mac password", read at each use (the app sets it: its preference).
+  @ObservationIgnored var unlockChoice: () -> PasswordsUnlockLimit = { .default }
   /// `managerUnlock.isUnlocked`, observable: an open list shows its lock again when it expires.
   private(set) var managerUnlocked = false
   @ObservationIgnored private let settingsURL: URL
@@ -171,7 +175,10 @@ final class PasswordsSystem {
         let active = self.isBuiltInDefault
         if active != self.controller.isActive {
           self.controller.isActive = active
-          if !active { for tabID in self.controller.suggestions.keys { self.controller.hide(tabID: tabID) } }
+          if !active {
+            for tabID in self.controller.suggestions.keys { self.controller.hide(tabID: tabID) }
+            self.applyUnlockChoice()  // a shared unlock ends: Dew Keychain back later asks again
+          }
           self.onUserScriptsChanged()
         }
         self.observeDefaultPasswordManager()
@@ -280,7 +287,7 @@ final class PasswordsSystem {
     }
     Task { @MainActor in
       let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
-      guard await authenticate(reason: reason) else { return }
+      guard await authenticateFillOrCopy(reason: reason) else { return }
       // Before the write: a fill that stops partway has still written to the page.
       onPageFilled(tabID)
       do {
@@ -308,25 +315,80 @@ final class PasswordsSystem {
   /// Mac's password in the system's sheet (`reason` names the list that asked). No toast on a cancel: the list shows
   /// its lock and Unlock.
   func unlockManager(reason: String) async -> Bool {
-    await managerUnlock.unlock { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }
+    applyUnlockChoice()
+    return await managerUnlock.unlock { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }
   }
+
+  /// A list opens unlocked: the unlock as it applies now (Touch ID back or a new choice locks a shared one) is live.
+  func managerOpensUnlocked() -> Bool {
+    applyUnlockChoice()
+    return managerUnlock.isLive
+  }
+
+  /// Activity in an open list (a click, key or scroll): the idle limit counts from now. Under a shared unlock, the unlock
+  /// as it applies now first, at most once a second (Touch ID's check costs a few ms and scrolls come 60 or more a
+  /// second), so a list open under it locks once Touch ID can answer. The lists' own 5 minutes need no check.
+  func managerActivity() {
+    if managerUnlock.countsMacIdle, Date().timeIntervalSince(lastUnlockCheck) >= 1 {
+      lastUnlockCheck = Date()
+      applyUnlockChoice()
+    }
+    managerUnlock.touch()
+  }
+  @ObservationIgnored private var lastUnlockCheck = Date.distantPast
 
   /// The lists' lock recognised a finger in its own Touch ID glyph (`EmbeddedTouchID`): opens them as a sheet's yes does.
   func managerUnlockedByTouchID() async {
+    applyUnlockChoice()
     _ = await managerUnlock.unlock { true }
   }
 
   /// A failure's toast has no "Retry" (the prompt can simply be triggered again).
   func authenticate(reason: String) async -> Bool {
     if await authenticator.authenticate(reason: reason) { return true }
-    context.showToast(ToastRequest(title: "Authentication canceled", icon: "touchid", importance: .critical, sentiment: .negative))
+    showAuthenticationCanceled()
     return false
+  }
+
+  /// Settings offers "Ask for your Mac password": Dew Keychain is the password manager and Touch ID can't answer on this
+  /// Mac now (no sensor, a closed lid, no finger enrolled).
+  var offersUnlockChoice: Bool { isBuiltInDefault && !authenticator.canUseEmbeddedTouchID }
+
+  /// Fills and copies share the lists' unlock: it's offered, and the choice isn't Every time.
+  var sharesUnlock: Bool { offersUnlockChoice && unlockChoice() != .everyTime }
+
+  /// The unlock's length for what holds now: the choice, idle on the whole Mac counting, where it's shared; else the
+  /// lists' 5 idle minutes. A change (a new choice, Touch ID back, another password manager) locks it.
+  func applyUnlockChoice() {
+    if sharesUnlock {
+      managerUnlock.set(limit: unlockChoice().limit, countsMacIdle: true)
+    } else {
+      managerUnlock.set(limit: ManagerUnlock.idleLimit, countsMacIdle: false)
+    }
+  }
+
+  /// Before a fill on a page (a login, a one-time code, a card) or a copy of a password or card number (which leaves the
+  /// clipboard 90 seconds later, `SecretClipboardClear`): `authenticate(reason:)`, or where the unlock is shared, the
+  /// unlock: at once while it's live (the lists' or a fill's yes), else the system's sheet, whose yes opens the lists
+  /// too. Touch ID back (the lid opened) ends it: a touch is asked for each time.
+  func authenticateFillOrCopy(reason: String) async -> Bool {
+    applyUnlockChoice()
+    guard sharesUnlock else { return await authenticate(reason: reason) }
+    if await managerUnlock.unlock(authenticate: { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }) {
+      return true
+    }
+    showAuthenticationCanceled()
+    return false
+  }
+
+  private func showAuthenticationCanceled() {
+    context.showToast(ToastRequest(title: "Authentication canceled", icon: "touchid", importance: .critical, sentiment: .negative))
   }
 
   /// Copies the password to the clipboard.
   func copyPassword(_ credential: SavedCredential) {
     Task { @MainActor in
-      guard await authenticate(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
+      guard await authenticateFillOrCopy(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
             let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
       context.copySecretToPasteboard(password)
       context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))

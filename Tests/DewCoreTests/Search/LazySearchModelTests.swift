@@ -1158,6 +1158,56 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNil(SecretClipboard.offerableTextChangeCount(pasteboard), "another app's concealed copy")
   }
 
+  /// A secret Dew copied leaves the clipboard 90 seconds later, or at quit, only if nothing was copied since; a second
+  /// secret copy replaces the first's clear. A private pasteboard and a controlled timer: no real waits.
+  func testCopiedSecretIsClearedOnlyIfStillThere() {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("dew-tests-\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    var timers: [(after: TimeInterval, fire: @MainActor () -> Void, id: Int)] = []
+    var next = 0
+    let clear = SecretClipboardClear(schedule: { after, fire in
+      next += 1
+      let id = next
+      timers.append((after, fire, id))
+      return { timers.removeAll { $0.id == id } }
+    })
+    func copy(_ secret: String) {
+      SecretClipboard.copy(secret, to: pasteboard)
+      clear.wrote(pasteboard)
+    }
+    func fire() {
+      let due = timers
+      timers.removeAll()
+      due.forEach { $0.fire() }
+    }
+
+    copy("hunter2")
+    XCTAssertEqual(timers.map(\.after), [90])
+    fire()
+    XCTAssertNil(pasteboard.string(forType: .string), "cleared after 90 seconds")
+
+    copy("hunter2")
+    pasteboard.clearContents()
+    pasteboard.setString("a recipe", forType: .string)  // the person copies something else
+    fire()
+    XCTAssertEqual(pasteboard.string(forType: .string), "a recipe", "a later copy stays")
+
+    copy("first")
+    copy("second")
+    XCTAssertEqual(timers.count, 1, "the second copy replaced the first's clear")
+    fire()
+    XCTAssertNil(pasteboard.string(forType: .string), "one clear, for the second")
+    XCTAssertTrue(timers.isEmpty)
+
+    copy("at quit")
+    clear.clearIfUnchanged()
+    XCTAssertNil(pasteboard.string(forType: .string), "quitting clears it")
+    XCTAssertTrue(timers.isEmpty, "and its timer")
+    pasteboard.setString("after quit", forType: .string)
+    clear.clearIfUnchanged()
+    XCTAssertEqual(pasteboard.string(forType: .string), "after quit", "nothing pending: nothing cleared")
+  }
+
   /// ⌘⌥V / "Paste link as new page" opens the copied address; plain words aren't a link.
   func testPasteLinkAsNewPage() {
     context.pasteboard = "example.com/a"

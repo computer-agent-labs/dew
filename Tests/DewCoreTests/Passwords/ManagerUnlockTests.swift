@@ -13,8 +13,12 @@ final class ManagerUnlockTests: XCTestCase {
   private var prompts = 0
   private var answer = true
 
-  private func makeUnlock() -> ManagerUnlock {
-    ManagerUnlock(now: { [unowned self] in now }, schedule: { [unowned self] after, fire in
+  /// When a key or click last came on the whole Mac (the shared unlock's idle source).
+  private var macInput = Date(timeIntervalSinceReferenceDate: 1_000)
+
+  private func makeUnlock(limit: TimeInterval? = ManagerUnlock.idleLimit, macIdle: Bool = false) -> ManagerUnlock {
+    ManagerUnlock(limit: limit, countsMacIdle: macIdle, macIdle: { [unowned self] in now.timeIntervalSince(macInput) },
+                  now: { [unowned self] in now }, schedule: { [unowned self] after, fire in
       nextTimer += 1
       let id = nextTimer
       timers.append((now.addingTimeInterval(after), fire, id))
@@ -69,21 +73,70 @@ final class ManagerUnlockTests: XCTestCase {
     XCTAssertEqual(prompts, 2, "asks again once it has expired")
   }
 
+  /// Shared with fills and copies where Touch ID can't answer: one password answer lasts until the Mac has been idle for
+  /// the chosen time, any app's keys and clicks counting; "When the Mac locks" has no idle limit; a new choice, or back
+  /// to the lists' own 5 minutes (Every time, Touch ID back), asks again; the lists' own doesn't count the Mac's input.
+  func testSharedUnlockCountsIdleOnTheWholeMac() async {
+    let unlock = makeUnlock(limit: PasswordsUnlockLimit.fifteenMinutes.limit, macIdle: true)
+    let first = await open(unlock)
+    XCTAssertTrue(first)
+    advance(14 * 60)
+    macInput = now  // typing in another app
+    advance(14 * 60)
+    let second = await open(unlock)
+    XCTAssertTrue(second)
+    XCTAssertEqual(prompts, 1, "28 minutes in, but never 15 idle")
+    macInput = now
+    advance(15 * 60 - 1)
+    XCTAssertTrue(unlock.isUnlocked)
+    advance(1)
+    XCTAssertFalse(unlock.isUnlocked, "15 idle minutes on the Mac lock it")
+    XCTAssertTrue(timers.isEmpty)
+
+    unlock.set(limit: PasswordsUnlockLimit.untilLock.limit, countsMacIdle: true)
+    let third = await open(unlock)
+    XCTAssertTrue(third)
+    XCTAssertTrue(timers.isEmpty, "no idle limit: no timer")
+    advance(24 * 60 * 60)
+    let fourth = await open(unlock)
+    XCTAssertTrue(fourth && unlock.isLive)
+    XCTAssertEqual(prompts, 2)
+
+    unlock.set(limit: PasswordsUnlockLimit.oneHour.limit, countsMacIdle: true)
+    XCTAssertFalse(unlock.isUnlocked, "a new choice asks again")
+    let fifth = await open(unlock)
+    XCTAssertTrue(fifth)
+    unlock.set(limit: PasswordsUnlockLimit.oneHour.limit, countsMacIdle: true)  // the same choice read again at the next use
+    XCTAssertTrue(unlock.isUnlocked)
+    XCTAssertEqual(prompts, 3)
+
+    unlock.set(limit: ManagerUnlock.idleLimit, countsMacIdle: false)
+    XCTAssertFalse(unlock.isUnlocked, "back to the lists' own (Every time, Touch ID back) asks again")
+    let sixth = await open(unlock)
+    XCTAssertTrue(sixth)
+    advance(4 * 60)
+    macInput = now  // typing in another app doesn't keep the lists open
+    advance(60)
+    XCTAssertFalse(unlock.isUnlocked, "the lists' 5 minutes count only activity in them")
+    XCTAssertEqual(prompts, 4)
+  }
+
   func testSleepOrALockedScreenEndsTheUnlock() async {
     let workspace = NotificationCenter()
     let distributed = NotificationCenter()
-    let unlock = makeUnlock()
-    unlock.observeSystemLocks(workspace: workspace, distributed: distributed)
-
-    for (center, name) in [(workspace, NSWorkspace.willSleepNotification), (workspace, NSWorkspace.screensDidSleepNotification),
-                           (workspace, NSWorkspace.sessionDidResignActiveNotification), (distributed, ManagerUnlock.screenLocked)] {
-      let opened = await open(unlock)
-      XCTAssertTrue(opened && unlock.isUnlocked, name.rawValue)
-      center.post(name: name, object: nil)
-      XCTAssertFalse(unlock.isUnlocked, "\(name.rawValue) locks at once")
-      XCTAssertTrue(timers.isEmpty, name.rawValue)
+    for limit in [ManagerUnlock.idleLimit, nil] {  // the lists', and fills' "When the Mac locks"
+      let unlock = makeUnlock(limit: limit, macIdle: limit == nil)
+      unlock.observeSystemLocks(workspace: workspace, distributed: distributed)
+      for (center, name) in [(workspace, NSWorkspace.willSleepNotification), (workspace, NSWorkspace.screensDidSleepNotification),
+                             (workspace, NSWorkspace.sessionDidResignActiveNotification), (distributed, ManagerUnlock.screenLocked)] {
+        let opened = await open(unlock)
+        XCTAssertTrue(opened && unlock.isUnlocked, name.rawValue)
+        center.post(name: name, object: nil)
+        XCTAssertFalse(unlock.isUnlocked, "\(name.rawValue) locks at once")
+        XCTAssertTrue(timers.isEmpty, name.rawValue)
+      }
     }
-    XCTAssertEqual(prompts, 4, "each reopening asked again")
+    XCTAssertEqual(prompts, 8, "each reopening asked again")
   }
 
   func testAFailedOrCancelledCheckDoesNotUnlock() async {

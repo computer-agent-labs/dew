@@ -153,7 +153,7 @@ final class AutofillSystem {
       return
     }
     Task { @MainActor in
-      guard let passwords, await passwords.authenticate(reason: "fill your \(card.displayName) on this page") else { return }
+      guard let passwords, await passwords.authenticateFillOrCopy(reason: "fill your \(card.displayName) on this page") else { return }
       passwords.onPageFilled(tabID)
       do {
         try await controller.fillAndConfirm(tabID: tabID, card: card, target: target)
@@ -176,7 +176,7 @@ final class AutofillSystem {
   /// Touch ID / password, then the card number on the clipboard.
   func copyNumber(_ card: SavedCard) {
     Task { @MainActor in
-      guard let passwords, await passwords.authenticate(reason: "copy your \(card.displayName) number to your clipboard"),
+      guard let passwords, await passwords.authenticateFillOrCopy(reason: "copy your \(card.displayName) number to your clipboard"),
             let secret = try? controller.store.cardSecret(id: card.id) else { return }
       passwords.context.copySecretToPasteboard(secret.number)
       passwords.context.showToast(ToastRequest(title: "Card number copied", icon: "clipboard.fill", importance: .critical))

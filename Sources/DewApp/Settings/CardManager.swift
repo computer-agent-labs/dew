@@ -114,7 +114,7 @@ final class CardManager: NSView {
       self.detail?.colors = colors
       self.needsLayout = true
     }
-    activityWatch.activity = { [weak system] in system?.passwords?.managerUnlock.touch() }
+    activityWatch.activity = { [weak system] in system?.passwords?.managerActivity() }
     addSubview(activityWatch)
     // The shared unlock expired (5 idle minutes, sleep, a locked screen) or the passwords' opened it: show the lock or
     // the list.
@@ -124,7 +124,7 @@ final class CardManager: NSView {
       self.showLocked()
     })
     rebuildList()
-    locked = system.passwords?.managerUnlock.isLive != true
+    locked = system.passwords?.managerOpensUnlocked() != true
     // Opened locked: Touch ID waits in the lock, or (where it can't) the sheet asks at once.
     if locked { lockView.promptsOnFirstShow = true } else { system.passwords?.managerUnlock.touch() }
     showLocked()

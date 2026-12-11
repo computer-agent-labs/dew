@@ -1700,6 +1700,193 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // A Mac where Touch ID can't answer (no sensor, a closed lid): Settings › Passwords & AutoFill offers "Ask for your
+      // Mac password", and one answer in the sheet opens the saved passwords list and fills and copies for the chosen time,
+      // whichever asked; a lock or Touch ID back ends it, and Every time asks at each fill while the list keeps its 5
+      // minutes. The scripted authenticator stands in for the sheet.
+      s.test("passwords: without Touch ID, one Mac password opens the list, fills and copies for the chosen time; a lock, Touch ID back and Every time ask again",
+             timeout: 120, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let touchID = ScriptedTouchIDAuthenticator()
+        touchID.available = false
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        let choice = app.preferences.passwordsUnlock
+        app.preferences.passwordsUnlock = .fifteenMinutes
+        let scheme = app.colorScheme
+        app.colorScheme = .light
+        passwords.managerUnlock.lock()
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "fixture host")
+        let login = SavedCredential(host: host, username: "e2e-fill-window")
+        try passwords.controller.store.save(host: host, username: login.username, password: "e2e-pass-window", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          if E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" { system.env.modals.dismiss() }
+          passwords.authenticator = original
+          app.preferences.passwordsUnlock = choice
+          app.colorScheme = scheme
+          passwords.managerUnlock.lock()
+          try? passwords.controller.store.delete(host: host, username: login.username)
+          passwords.controller.storeDidChange()
+        }
+        @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+        @MainActor func openSettings() async throws {
+          system.env.autofillSection = .passwords
+          system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+          try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
+          _ = try await ctx.visibleControl("preferences.passwords.manager", in: w, "the Password manager row", timeout: 5)
+        }
+        @MainActor func closeSettings() async throws {
+          system.env.modals.dismiss()
+          try await ctx.waitUntil("Settings closed", timeout: 5) {
+            E2EDrivers.commands?.e2ePresentedModalID == nil && !shown("preferences.passwords.manager")
+          }
+        }
+
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        try await ctx.waitUntil("the login form reported", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+
+        /// A fill from the list, as a pick does: true when the page got the login, after the sheet asked or not.
+        @MainActor func fill() async throws -> Bool {
+          _ = try await ctx.js(browser, "(function(){ document.getElementById('u').value = ''; document.getElementById('p').value = ''; return true; })()")
+          passwords.fill(login, tabID: tab)
+          return await ctx.poll(timeout: 3) {
+            (try? await ctx.js(browser, "document.getElementById('u').value === 'e2e-fill-window' && document.getElementById('p').value === 'e2e-pass-window'").truthy) == true
+          }
+        }
+
+        try await ctx.step("Settings › Passwords & AutoFill offers it without Touch ID, 15 minutes chosen; not with Touch ID") {
+          try await openSettings()
+          _ = try await ctx.visibleControl("preferences.passwords.fillUnlock", in: w, "Ask for your Mac password", timeout: 5)
+          let popup = try ctx.unwrap(UIPasswordAppCardSuites.popUp(in: w.contentView, id: "preferences.picker.passwords.fillUnlock"), "its picker")
+          ctx.expectEqual(popup.titleOfSelectedItem, "After 15 minutes", "the default")
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row (the lists' own unlock)", timeout: 5)
+          await ctx.sleep(0.8)
+          ctx.capture(w, "settings-passwords-fill-unlock")
+          await UIPasswordAppCardSuites.captureOpenMenu(ctx, popup, "settings-passwords-fill-unlock-menu")
+          try await closeSettings()
+          touchID.available = true
+          try await openSettings()
+          await ctx.sleep(0.5)
+          ctx.expect(!shown("preferences.passwords.fillUnlock"), "not offered where Touch ID answers")
+          try await closeSettings()
+          touchID.available = false
+        }
+
+        // Each step counts the sheets it expects from here.
+        var asked = touchID.sheetReasons.count
+
+        try await ctx.step("one unlock: a yes in Settings lets a fill through, and a fill's yes opens the list") {
+          passwords.managerUnlock.lock()
+          asked = touchID.sheetReasons.count
+          try await openSettings()
+          try await ctx.waitUntil("the sheet asked on opening", timeout: 5) { touchID.sheetReasons.count == asked + 1 }
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          try await closeSettings()
+          let first = try await fill()
+          ctx.expect(first, "filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 1, "no sheet for the fill: Settings' yes covers it")
+          passwords.managerUnlock.lock()
+          let second = try await fill()
+          ctx.expect(second, "filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 2, "locked: the fill asked")
+          ctx.expect(passwords.managerUnlocked, "the fill's yes opened the list's unlock")
+          try await openSettings()
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row, no sheet", timeout: 5)
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 2, "Settings opened with no sheet")
+          try await closeSettings()
+          asked = touchID.sheetReasons.count
+        }
+
+        try await ctx.step("copies share it: no sheet while it's open") {
+          let one = await passwords.authenticateFillOrCopy(reason: "copy")
+          let two = await passwords.authenticateFillOrCopy(reason: "copy")
+          ctx.expect(one && two, "both copies allowed")
+          ctx.expectEqual(touchID.sheetReasons.count, asked, "no sheet")
+          ctx.expect(passwords.managerUnlock.isLive, "still open")
+        }
+
+        try await ctx.step("it ends (sleep, a locked screen): the next fill asks again") {
+          passwords.managerUnlock.lock()
+          let filled = try await fill()
+          ctx.expect(filled, "filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 1, "asked again")
+          asked = touchID.sheetReasons.count
+        }
+
+        try await ctx.step("Touch ID back (the lid opened): it locks, and Dew Keychain is as on a Touch ID Mac") {
+          // The list open under the shared unlock: its next click once Touch ID can answer locks it.
+          try await openSettings()
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the list, open under the shared unlock", timeout: 5)
+          ctx.expectEqual(touchID.sheetReasons.count, asked, "no sheet")
+          touchID.available = true
+          @MainActor func watch(_ v: NSView) -> ManagerActivityWatch? {
+            if let watch = v as? ManagerActivityWatch, !watch.isHiddenOrHasHiddenAncestor { return watch }
+            for s in v.subviews { if let found = watch(s) { return found } }
+            return nil
+          }
+          try ctx.unwrap(w.contentView.flatMap(watch), "the list's activity watch").activity()  // what a click in it does
+          try await ctx.waitUntil("the list locked", timeout: 5) { !passwords.managerUnlocked && !shown("passwords.row") }
+          try await closeSettings()
+          let one = try await fill()
+          ctx.expect(one, "filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 1, "the fill asked")
+          ctx.expect(!passwords.managerUnlocked, "the shared unlock ended, and a fill's yes opens nothing")
+          let listed = await passwords.unlockManager(reason: "access your saved passwords")
+          ctx.expect(listed && passwords.managerUnlocked, "the list's own unlock")
+          ctx.expectEqual(passwords.managerUnlock.limit, ManagerUnlock.idleLimit, "the list's 5 minutes")
+          ctx.expect(!passwords.managerUnlock.countsMacIdle, "activity in the list, not the Mac's")
+          let two = try await fill()
+          ctx.expect(two, "filled")
+          let copy = await passwords.authenticateFillOrCopy(reason: "copy")
+          ctx.expect(copy, "copy allowed")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 4, "the list asked, then the fill and the copy each asked")
+          touchID.available = false
+          let three = try await fill()
+          ctx.expect(three, "filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 5, "lid closed again: the shared unlock starts anew")
+          asked = touchID.sheetReasons.count
+        }
+
+        try await ctx.step("a cancelled sheet fills nothing and opens nothing") {
+          passwords.managerUnlock.lock()
+          touchID.passwordAnswer = false
+          let filled = try await fill()
+          ctx.expect(!filled, "nothing filled")
+          ctx.expect(!passwords.managerUnlock.isUnlocked, "nothing open")
+          touchID.passwordAnswer = true
+          asked = touchID.sheetReasons.count
+        }
+
+        try await ctx.step("Every time: the list keeps its 5 minutes, and each fill asks") {
+          app.preferences.passwordsUnlock = .everyTime
+          passwords.applyUnlockChoice()
+          ctx.expect(!passwords.managerUnlock.isUnlocked, "a new choice locks")
+          let listed = await passwords.unlockManager(reason: "access your saved passwords")
+          let again = await passwords.unlockManager(reason: "access your saved passwords")
+          ctx.expect(listed && again, "the list opened")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 1, "one yes for the list")
+          ctx.expectEqual(passwords.managerUnlock.limit, ManagerUnlock.idleLimit, "the list's 5 minutes")
+          let one = try await fill()
+          let two = try await fill()
+          ctx.expect(one && two, "both filled")
+          ctx.expectEqual(touchID.sheetReasons.count, asked + 3, "each fill asked, the list open")
+        }
+      }
+
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 150,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

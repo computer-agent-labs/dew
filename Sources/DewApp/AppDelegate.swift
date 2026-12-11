@@ -1709,10 +1709,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
     passwords.autofill = AutofillSystem(passwords: passwords, account: accountData?.passwordScope)
     passwords.autofill?.setEnabled(app.preferences.fillCardsAndAddresses)
+    passwords.unlockChoice = { [weak app] in app?.preferences.passwordsUnlock ?? .default }
     // Address and card suggestions take their keys first, before Dew's shortcuts (bare ↓ is "Next page").
     commands.monitor.listKeys = { [weak passwords] event in passwords?.autofill?.handleWindowKey(event) ?? false }
     // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.
     accountData?.ownerDidChange = { [weak passwords] in
+      if passwords?.sharesUnlock == true { passwords?.managerUnlock.lock() }  // another account's logins: its own answer
       passwords?.controller.storeDidChange()
       passwords?.autofill?.controller.storeDidChange()
       passwords?.passkeysDidChange()
@@ -2464,6 +2466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // that wait for the tour isn't them going.
     services?.extensionPagesAfterTour?.stopSaving()
     quickSearchHotKey?.stop()
+    // A password or card number Dew copied leaves with Dew, unless something was copied since.
+    SecretClipboardClear.shared.clearIfUnchanged()
     Analytics.client?.suspend()
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()

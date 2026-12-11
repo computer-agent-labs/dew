@@ -20,6 +20,9 @@ final class PasswordsPage: NSView {
   private var built: Settings.Group?
   private var shownShape: String?
   private var groupObservation: StateObservation?
+  /// "Ask for your Mac password" was in the group (`PasswordsSystem.offersUnlockChoice`): a lid opened or closed while
+  /// Settings was away rebuilds it.
+  private var listedFillUnlock = false
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
@@ -74,7 +77,8 @@ final class PasswordsPage: NSView {
 
   /// Only when the managers listed changed (an app came or went): a rebuild drops the picker's keyboard focus.
   @objc private func appBecameActive() {
-    guard let provider = env.extensions as? any ExtensionDefaultsProviding, provider.passwordManagerChoices.map(\.id) != listedIDs else { return }
+    guard let provider = env.extensions as? any ExtensionDefaultsProviding,
+          provider.passwordManagerChoices.map(\.id) != listedIDs || (system?.offersUnlockChoice == true) != listedFillUnlock else { return }
     rebuildGroup()
   }
 
@@ -96,6 +100,21 @@ final class PasswordsPage: NSView {
     guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return nil }
     listedIDs = provider.passwordManagerChoices.map(\.id)
     var rows = [Settings.defaultPicker(.passwordManager, provider: provider)]
+    // Where Touch ID can't answer, how long one Mac password keeps Dew Keychain open.
+    listedFillUnlock = system?.offersUnlockChoice == true
+    if let system, listedFillUnlock {
+      let limits = PasswordsUnlockLimit.allCases
+      var ask = Settings.Row(title: "Ask for your Mac password", subtitle: "When Dew shows, fills or copies a password or card.",
+                             control: .picker(id: "passwords.fillUnlock", titles: limits.map(\.title),
+                                              selected: { [app] in limits.firstIndex(of: app.preferences.passwordsUnlock) ?? 0 },
+                                              pick: { [app] k in
+                                                guard limits.indices.contains(k) else { return }
+                                                app.preferences.passwordsUnlock = limits[k]
+                                                system.applyUnlockChoice()  // a new choice asks again
+                                              }))
+      ask.frameID = "preferences.passwords.fillUnlock"
+      rows.append(ask)
+    }
     // Cards and addresses are Dew's whichever password manager fills logins; this turns them off (an extension that
     // fills them too would otherwise show its own menu beside Dew's).
     if system?.autofill != nil {
@@ -466,7 +485,7 @@ final class PasswordManager: NSView {
       self.passkeyDetail?.colors = colors
       self.needsLayout = true
     }
-    activityWatch.activity = { [weak system] in system?.managerUnlock.touch() }
+    activityWatch.activity = { [weak system] in system?.managerActivity() }
     addSubview(activityWatch)
     // The shared unlock expired (5 idle minutes, sleep, a locked screen) or the cards' opened it: show the lock or the list.
     unlockObservation = StateObservation(value: { [weak system] in system?.managerUnlocked }, changed: { [weak self] _ in
@@ -475,7 +494,7 @@ final class PasswordManager: NSView {
       self.showLocked()
     })
     rebuildList()
-    locked = !system.managerUnlock.isLive
+    locked = !system.managerOpensUnlocked()
     // Opened locked: Touch ID waits in the lock, or (where it can't) the sheet asks at once.
     if locked { lockView.promptsOnFirstShow = true } else { system.managerUnlock.touch() }
     showLocked()
