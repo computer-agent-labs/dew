@@ -219,13 +219,14 @@ extension UISuites {
       await ctx.sleep(0.5)
       ctx.capture(w, "folders-new-page-dragged-down-after-address")
 
-      // 3. A pinned folder's New Page: its first address is its pinned one, in the folder.
+      // 3. A pinned folder's New Page: unpinned while it's a New Page, it takes the folder's pin with its first address,
+      // its pinned one, in the folder.
       guard case .folder(let pinned)? = app.actions.group([pages[2]]) else { try ctx.fail("a second folder") }
       pinned.name = "Kept"
       app.actions.setPinned(true, for: pinned)
       ctx.expect(pinned.isPinned, "pinned")
       let fresh = try ctx.unwrap(app.actions.newPage(in: pinned), "its New Page")
-      ctx.expect(fresh.pinned, "pinned from the start")
+      ctx.expect(!fresh.pinned, "not pinned while it's a New Page")
       let third = try await enterAddress("pinned")
       ctx.expect(third === fresh, "loaded in the New Page itself")
       ctx.expect(FolderLayout.folder(of: third) === pinned, "in the pinned folder")
