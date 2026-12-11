@@ -2698,8 +2698,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
         }
 
-        try await ctx.step("two browsers in an 800 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
-          await resize(800)
+        // The sheet's whole 568 pt needs a window of 808 pt or more under the top bar (54 pt): 820.
+        try await ctx.step("two browsers in an 820 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
+          await resize(820)
           try await show([.safari, .chrome])
           let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
           let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")
@@ -2710,7 +2711,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("sheet height stays constant across Pick, Profiles, What comes over, and All moved in") {
-          await resize(800)
+          await resize(820)
           try await show([.chrome, .arc])
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           let pickHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "pick sheet").height
