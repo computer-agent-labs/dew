@@ -819,6 +819,12 @@ const alt = http.createServer(handler(true));
 for (const s of [primary, alt]) { s.keepAliveTimeout = 5000; s.headersTimeout = 60000; s.requestTimeout = 0; }
 
 const port = await listen(primary, clampInt(args.port, 0, 0, 65535));
+// The primary pages on the IPv6 loopback too (`http://[::1]:<port>`): an address with no name to look up, for a check
+// that needs a host filter lists don't exempt (they exempt localhost and 127.0.0.1) and that WebKit reaches on macOS 15,
+// where its network process finds no name under .localhost. Left out when the Mac has no IPv6 loopback.
+const primary6 = http.createServer(handler(false));
+primary6.keepAliveTimeout = 5000; primary6.headersTimeout = 60000; primary6.requestTimeout = 0;
+await new Promise((resolve) => { primary6.once('error', resolve); primary6.listen(port, '::1', resolve); });
 const altPort = await listen(alt, clampInt(args['alt-port'], 0, 0, 65535));
 const refusedPort = await reservedClosedPort();
 comebackPort = await reservedClosedPort();

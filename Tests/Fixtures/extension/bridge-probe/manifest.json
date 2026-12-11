@@ -5,7 +5,9 @@
   "description": "Engine self-test (extbridge, patch 0077): its worker answers with what it was told about the sender, sends the sender's tab a message, and keeps chrome.storage.",
   "permissions": [
     "storage",
-    "scripting"
+    "scripting",
+    "declarativeNetRequest",
+    "webNavigation"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -23,5 +25,19 @@
       ],
       "run_at": "document_start"
     }
-  ]
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "base",
+        "enabled": true,
+        "path": "base.json"
+      },
+      {
+        "id": "later",
+        "enabled": false,
+        "path": "later.json"
+      }
+    ]
+  }
 }

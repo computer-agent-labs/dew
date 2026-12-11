@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Element hiding</title>
+<!-- Elements common ad-blocking lists hide by class or id (their own generic rules), here and in a same-origin frame:
+     which ones each engine's extension hides is compared. -->
+<body>
+<div class="ad-banner">ad-banner</div>
+<div id="ad_banner">ad_banner</div>
+<ins class="adsbygoogle">adsbygoogle</ins>
+<div class="advertisement">advertisement</div>
+<div class="adsbox">adsbox</div>
+<div id="ad-container">ad-container</div>
+<div class="sponsored-ad">sponsored-ad</div>
+<div class="ad-slot">ad-slot</div>
+<div id="kept">kept</div>
+<iframe id="frame" src="elemhide-frame.html" width="300" height="200"></iframe>
+<script>
+  window.__elemhide = async () => {
+    const look = (doc) => [...doc.body.children].filter((e) => e.tagName !== 'SCRIPT' && e.tagName !== 'IFRAME')
+      .map((e) => e.textContent + ':' + (doc.defaultView.getComputedStyle(e).display === 'none' ? 'hidden' : 'shown'));
+    const frame = document.getElementById('frame');
+    if (!frame.contentDocument || frame.contentDocument.readyState !== 'complete') await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    return JSON.stringify({ top: look(document), frame: look(frame.contentDocument) });
+  };
+</script>

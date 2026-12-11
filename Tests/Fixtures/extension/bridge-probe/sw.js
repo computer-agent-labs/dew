@@ -1,3 +1,11 @@
+// The webNavigation events of the tab's frames, as the worker gets them, in order (`nav`).
+const navEvents = [];
+for (const name of ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted']) {
+  chrome.webNavigation[name].addListener((d) => {
+    navEvents.push({ event: name, frameId: d.frameId, parentFrameId: d.parentFrameId, url: d.url, documentId: d.documentId || null,
+      parentDocumentId: d.parentDocumentId || null });
+  });
+}
 // What the worker was told about the sender, with a storage read; and a message sent back to the sender's tab, its
 // answer kept in storage for the test to read.
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
@@ -7,6 +15,32 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       frameId: sender.frameId, documentId: sender.documentId || null, url: sender.url || null,
       origin: sender.origin || null, id: sender.id || null, k: r.k === undefined ? null : r.k,
     }));
+    return true;
+  }
+  if (m && m.frames) {
+    chrome.webNavigation.getAllFrames({ tabId: sender.tab.id }).then((frames) => reply({ frames }), (e) => reply({ error: String(e) }));
+    return true;
+  }
+  if (m && m.getFrame) {
+    chrome.webNavigation.getFrame(Object.assign({ tabId: sender.tab.id }, m.getFrame)).then((frame) => reply({ frame }), (e) => reply({ error: String(e) }));
+    return true;
+  }
+  if (m && m.nav) { reply({ events: navEvents }); return true; }
+  if (m && m.state) {
+    // What an extension sets up at run time (rules, a ruleset turned on, a static rule turned off, a registered content
+    // script), or takes back.
+    const on = m.state === 'on';
+    const block = (id, what) => ({ id, priority: 1, action: { type: 'block' },
+                                   condition: { urlFilter: 'dew-state=' + what, resourceTypes: ['xmlhttprequest'] } });
+    (async () => {
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1], addRules: on ? [block(1, 'dynamic')] : [] });
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [2], addRules: on ? [block(2, 'session')] : [] });
+      await chrome.declarativeNetRequest.updateEnabledRulesets(on ? { enableRulesetIds: ['later'] } : { disableRulesetIds: ['later'] });
+      await chrome.declarativeNetRequest.updateStaticRules(on ? { rulesetId: 'base', disableRuleIds: [1] } : { rulesetId: 'base', enableRuleIds: [1] });
+      if ((await chrome.scripting.getRegisteredContentScripts()).length) await chrome.scripting.unregisterContentScripts();
+      if (on) await chrome.scripting.registerContentScripts([{ id: 'registered', matches: ['<all_urls>'], js: ['registered.js'] }]);
+      return { ok: true };
+    })().then(reply, (e) => reply({ error: String((e && e.message) || e) }));
     return true;
   }
   if (m && m.tabCall) {

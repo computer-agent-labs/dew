@@ -42,8 +42,14 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var url: String
     var origin: String
     var parentTop: Bool
+    /// Its parent's id (0 for the page's top frame, -1 when the parent isn't known: no extension's scripts named it).
+    var parentFrameID = -1
     /// Extensions whose content scripts said hello in this document.
     var extensions: Set<String> = []
+    /// Extensions this frame's commit was told to (or is held for): each of its calls to one comes after it.
+    var committedFor: Set<String> = []
+    /// Whether a content script here listens to storage changes (`storageListen`): only then are they sent here.
+    var listensToStorage = false
     init(token: String, frameID: Int, webKitFrame: AnyHashable, info: WKFrameInfo, url: String, origin: String, parentTop: Bool) {
       self.token = token
       self.frameID = frameID
@@ -62,9 +68,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var browserID: Int { handle.id.rawValue }
     var ready = false
     var pendingPlaceholder: (URL, String)?
+    /// The tab id extensions see for it (once ready).
+    var tabID = -1
     var frames: [String: Frame] = [:]
     /// Each WebKit frame's id (`frameKey`), the same for every extension's content scripts there.
     var frameIDs: [AnyHashable: Int] = [:]
+    /// Each extension's subframes as told to Chromium (`reportFrame`): their current document's token, by frame id.
+    var reportedFrames: [String: [Int: String]] = [:]
     var nextFrameID = 1
     /// The folder of the Chromium profile whose extensions the page runs (a private page's: its parent's), as Chromium
     /// names it in a storage change; nil until it's known, when no change is told to the page.
@@ -189,9 +199,11 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
         return
       }
       standIn.ready = true
+      standIn.tabID = DewExtensionBridge.tabID(ofBrowser: standIn.browserID)
       // Its page is the one in front (it was shown before its stand-in was made): the stand-in takes its place for
       // extensions as the current window's active tab.
       if let page = standIn.page, PageActivation.last === page { standIn.handle.activateForExtensions() }
+      self.trace(standIn, "ready")
       // The page's document committed before its stand-in was made: its placeholder now, before any of its calls.
       if let (url, title) = standIn.pendingPlaceholder {
         standIn.pendingPlaceholder = nil
@@ -200,7 +212,11 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       let waiting = standIn.waiting
       standIn.waiting = []
       for call in waiting { call.run() }
-      if page.state.isMuted { standIn.handle.setAudioMuted(true) }
+      if let page = standIn.page {
+        if page.state.isMuted { standIn.handle.setAudioMuted(true) }
+        // Its host's relays can read what their extensions set up at run time now.
+        self.host(of: page)?.relayAll()
+      }
       // Storage changes are Chromium's for the profile whose extensions the page runs (a private page's parent's).
       let owner = WebKitBrowserEngine.extensionProfile(of: profile)
       if let folder = await chromium.extensions.profileFolder(for: owner) { standIn.profileFolder = Self.folderKey(folder.path) }
@@ -263,6 +279,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// Extension `id`'s clone folder (what `removeCSS` from a file reads).
   func extensionLoaded(_ id: String, folder: URL) { cloneFolders[id] = folder }
 
+  /// Extension `id`'s handler on `pages`, before it loads into their host (what its content scripts there reach).
+  func prepare(_ id: String, on pages: [WebKitBrowserHandle]) {
+    guard isAvailable else { return }
+    for page in pages { addHandler(id, to: page) }
+  }
+
   private func addHandler(_ id: String, to page: WebKitBrowserHandle) {
     guard handlers[ObjectIdentifier(page), default: []].insert(id).inserted else { return }
     let controller = page.webView.configuration.userContentController
@@ -278,8 +300,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     guard let standIn = standIns[ObjectIdentifier(page)], let url = page.webView.url else { return }
     let title = page.webView.title ?? ""
     if newDocument {
+      trace(standIn, "new document")
       standIn.frames.removeAll()
       standIn.frameIDs.removeAll()
+      standIn.reportedFrames.removeAll()
       standIn.nextFrameID = 1
       placeholder(standIn, url, title)
     } else if standIn.ready {
@@ -302,6 +326,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       && DewExtensionBridge.loadPlaceholder(inBrowser: standIn.browserID, url: url, title: title)
     standIn.unserved = !served
     standIn.placeholderLoading = served
+    trace(standIn, served ? "placeholder loading" : "placeholder not served")
     if served {
       // Chromium always says when it's done; should it not, what waits goes on after the retry window.
       let generation = standIn.documentGeneration + 1
@@ -387,6 +412,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   private func placeholderReady(_ event: [String: Any]) {
     guard let browser = (event["browserId"] as? NSNumber)?.intValue,
           let standIn = standIns.values.first(where: { $0.browserID == browser }) else { return }
+    trace(standIn, "placeholder in (committed \((event["committed"] as? Bool).map(String.init) ?? "-"))")
     standIn.placeholderLoading = false
     let waiters = standIn.placeholderWaiters
     standIn.placeholderWaiters = []
@@ -428,11 +454,56 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     standIn.handle.setAudioMuted(muted)
   }
 
+  /// The extension host whose controller `page` runs.
+  private func host(of page: WebKitBrowserHandle) -> WebKitExtensionHost? {
+    page.engine?.extensionHosts.first { $0.controller === page.webView.configuration.webExtensionController }
+  }
+
+  /// A ready stand-in of a page of `host`'s (what its relays read their extensions' state through), if any.
+  func readyStandInBrowser(of host: WebKitExtensionHost, allowingPrivate: Bool) -> Int? {
+    let ready = standIns.values.filter { standIn in
+      standIn.ready && standIn.browserID > 0 && standIn.page?.webView.configuration.webExtensionController === host.controller
+    }
+    // A private page's stand-in is in Chromium's incognito profile, where an extension not allowed there answers nothing.
+    if let normal = ready.first(where: { $0.page?.profile.isIncognito == false }) { return normal.browserID }
+    return allowingPrivate ? ready.first?.browserID : nil
+  }
+
+  /// An extension set up rules or content scripts at run time in a Chromium profile (patch 0077's
+  /// `extensionStateChanged`): the hosts whose pages run that profile's extensions send it to their relay again.
+  private func extensionStateChanged(_ event: [String: Any]) {
+    guard let extensionID = event["extensionId"] as? String, let path = event["profile"] as? String, !path.isEmpty else { return }
+    let profile = Self.folderKey(path)
+    var hosts: [WebKitExtensionHost] = []
+    for standIn in standIns.values where standIn.profileFolder == profile {
+      if let page = standIn.page, let host = host(of: page), !hosts.contains(where: { $0 === host }) { hosts.append(host) }
+    }
+    for host in hosts { host.stateChanged(extensionID) }
+  }
+
   /// How many pages have a stand-in (a test's count).
   var standInCount: Int { standIns.count }
 
+  /// `host`'s WebKit pages whose stand-ins have tab ids `tabIDs`.
+  func pages(withTabIDs tabIDs: Set<Int>, of host: WebKitExtensionHost) -> [WebKitBrowserHandle] {
+    standIns.values.compactMap { standIn in
+      guard standIn.ready, standIn.browserID > 0, let page = standIn.page, page.webView.configuration.webExtensionController === host.controller,
+            tabIDs.contains(DewExtensionBridge.tabID(ofBrowser: standIn.browserID)) else { return nil }
+      return page
+    }
+  }
+
+  /// The tab ids extensions see for `host`'s WebKit pages (their stand-ins'): what a rule's tab condition names when
+  /// it means one of them.
+  func standInTabIDs(of host: WebKitExtensionHost) -> [Int] {
+    standIns.values.filter { $0.ready && $0.browserID > 0 && $0.page?.webView.configuration.webExtensionController === host.controller }
+      .map { DewExtensionBridge.tabID(ofBrowser: $0.browserID) }.filter { $0 >= 0 }
+  }
+
   /// The stand-in of `page` (the popup's "current tab", the toolbar's state).
   func standIn(for page: WebKitBrowserHandle) -> (any BrowserHandle)? { standIns[ObjectIdentifier(page)]?.handle }
+  /// Whether `page`'s stand-in is ready (its placeholder loaded; what it's read through).
+  func isStandInReady(for page: WebKitBrowserHandle) -> Bool { standIns[ObjectIdentifier(page)]?.ready == true }
 
   /// The Chromium tab extension `id` acts on for `tab`: a WebKit page's stand-in when the bridge serves `id` there (the
   /// toolbar's state and badge for the page, its click, its popup's current tab); nil for any other page.
@@ -441,13 +512,110 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     return standIn(for: page)
   }
 
+  /// Each stand-in's frame events in order, the last 1,000 (a diagnostic's look): the time in ms, the stand-in's tab id,
+  /// and kinds and frame ids only.
+  private(set) var frameTrace: [String] = []
+  /// How many lines `frameTrace` keeps (a diagnostic may keep more).
+  var frameTraceLimit = 1000
+  private func trace(_ standIn: StandIn, _ line: String) {
+    frameTrace.append("\(Int(Date().timeIntervalSince1970 * 1000)) t\(standIn.tabID) \(line)")
+    if frameTrace.count > frameTraceLimit { frameTrace.removeFirst(frameTrace.count - frameTraceLimit) }
+  }
+
+  /// Storage changes sent to pages (a test's look): changes for a page, the frames of that page running the extension,
+  /// and those that listen (the only ones sent it).
+  private(set) var storageSends = (changes: 0, frames: 0, listening: 0)
+  /// Each extension's storage changes of the last 5 s, as Dew got them (ms since 1970), per profile folder: a document's
+  /// first listener is sent those it would have heard in Chrome (`replayStorage`).
+  /// Kept for 5 s, 2,000 changes and about 16 MB at most per extension: a first listener whose start reaches Dew late
+  /// (a busy main thread) still gets the changes made after it. At 400 changes, an extension writing every 2 ms kept
+  /// 0.8 s of them.
+  private var recentStorage: [String: [(at: Double, profile: String, area: String, changes: Any, size: Int)]] = [:]
+  static let storageKept: (ms: Double, count: Int, bytes: Int) = (5000, 2000, 16 << 20)
+
+  private func keepStorageChange(_ extensionID: String, profile: String, area: String, changes: Any, size: Int) {
+    let now = Date().timeIntervalSince1970 * 1000
+    var kept = recentStorage[extensionID, default: []].filter { now - $0.at < Self.storageKept.ms }
+    kept.append((now, profile, area, changes, min(size, Self.storageKept.bytes)))
+    // The oldest go first, past the count or the size (the newest always stays).
+    var bytes = kept.reduce(0) { $0 + $1.size }
+    var drop = 0
+    while drop < kept.count - 1, kept.count - drop > Self.storageKept.count || bytes > Self.storageKept.bytes {
+      bytes -= kept[drop].size
+      drop += 1
+    }
+    if drop > 0 {
+      storageDroppedEarly += drop
+      droppedForSpace[extensionID] = kept[drop - 1].at
+      kept.removeFirst(drop)
+    }
+    recentStorage[extensionID] = kept
+    expireStorageLater(extensionID)
+  }
+
+  /// The pending drop of each extension's changes once they're 5 s old: an extension that goes quiet keeps none past
+  /// that (the next change isn't what ends them).
+  private var storageExpiries: [String: Task<Void, Never>] = [:]
+
+  private func expireStorageLater(_ extensionID: String) {
+    guard storageExpiries[extensionID] == nil, let oldest = recentStorage[extensionID]?.first?.at else { return }
+    let wait = max(0, oldest + Self.storageKept.ms - Date().timeIntervalSince1970 * 1000)
+    storageExpiries[extensionID] = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(Int(wait) + 1))
+      guard let self else { return }
+      self.storageExpiries[extensionID] = nil
+      let now = Date().timeIntervalSince1970 * 1000
+      let kept = self.recentStorage[extensionID]?.filter { now - $0.at < Self.storageKept.ms } ?? []
+      self.recentStorage[extensionID] = kept.isEmpty ? nil : kept
+      self.expireStorageLater(extensionID)
+    }
+  }
+
+  /// A document's first storage listener, added at `since` (ms since 1970, the page's clock, which is this Mac's): the
+  /// changes Dew got from then on, before it heard of the listener, go to that frame now, in order and before any newer
+  /// one (both go through `dispatch`'s chain), as in Chrome a listener hears every change made after addListener.
+  private func replayStorage(_ standIn: StandIn, _ extensionID: String, _ frame: Frame, since: Double) {
+    storageListenLag = max(storageListenLag, Date().timeIntervalSince1970 * 1000 - since)
+    // A change Dew got after the listener's start, dropped for space before this replay: one the listener misses.
+    if let dropped = droppedForSpace[extensionID], dropped >= since { storageReplayShort += 1 }
+    for kept in recentStorage[extensionID] ?? [] where kept.at >= since && kept.profile == standIn.profileFolder {
+      storageReplays += 1
+      dispatch(standIn, extensionID, [frame.token], ["kind": "storage", "area": kept.area, "changes": kept.changes])
+    }
+  }
+  /// Storage changes a first listener was sent on arrival (`replayStorage`; a test's look).
+  private(set) var storageReplays = 0
+  /// Kept changes dropped for the count before 5 s were up; replays whose kept changes may not have reached back to the
+  /// listener's start; the longest a first listener's start took to reach Dew, in ms (a test's look).
+  private(set) var storageDroppedEarly = 0
+  private(set) var storageReplayShort = 0
+  private(set) var storageListenLag: Double = 0
+  /// When Dew got the newest change it dropped for space, per extension.
+  private var droppedForSpace: [String: Double] = [:]
+
+  /// The encoded size of storage changes (a test's look): the largest, and all together. Each change is sized, sent or
+  /// not, only while `sizesStorageChanges` (a measuring test) is on.
+  private(set) var storageBytes = (largest: 0, total: 0)
+  var sizesStorageChanges = false
+  private func noteStorageSize(_ bytes: Int) {
+    storageBytes = (max(storageBytes.largest, bytes), storageBytes.total + bytes)
+  }
+
+  /// Frame reports sent to Chromium (`reportFrame`), counted by kind: event, scheme, parent, taken or refused.
+  var frameReports: [String: Int] = [:]
+  /// How each subframe's parent was found (`register`), counted.
+  var parentLookups: [String: Int] = [:]
+  /// Calls from a subframe whose commit Chromium hadn't been told of for that extension (its report then goes first),
+  /// and calls held for a new document's placeholder, counted by kind.
+  var frameCallOrder: [String: Int] = [:]
+
   /// The stand-in's state for `page`, in a line (a failing test's log): documents, served tops, held calls.
   func debugState(for page: WebKitBrowserHandle) -> String {
     guard let standIn = standIns[ObjectIdentifier(page)] else { return "no stand-in" }
     let tops = standIn.tops.map { "\($0.key.prefix(6)):\($0.value.token.prefix(6))@\($0.value.generation)" }
     return "generation \(standIn.documentGeneration), tops \(tops), held \(standIn.heldForDocument.count), waiting "
       + "\(standIn.waiting.count), placeholder loading \(standIn.placeholderLoading) (\(standIn.placeholderWaiters.count) wait), "
-      + "unserved \(standIn.unserved), at \(standIn.handle.state.url?.absoluteString ?? "-"), tab calls \(tabCallCounts)"
+      + "unserved \(standIn.unserved), at \(standIn.handle.state.url?.absoluteString ?? "-"), tab calls \(tabCallCounts), channels \(routeLog)"
   }
 
   /// The WebKit page `handle` stands in for (`chrome.action.openPopup()` names the stand-in).
@@ -526,8 +694,35 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       standIn.retiredTops.removeAll { $0 == token }
       standIn.tops[extensionID] = (token, standIn.documentGeneration)
     }
+    let registered = standIn.frames[token] != nil
     let frame = register(standIn, token: token, body: body, info: message.frameInfo, extensionID: extensionID)
-    if op == "hello" { return replyHandler(nil, nil) }
+    // A subframe's document starts and goes: told to Chromium as that extension's webNavigation sees frames.
+    if op == "hello" {
+      reportFrame(standIn, extensionID, frame, "committed")
+      return replyHandler(nil, nil)
+    }
+    // Any other call from a subframe whose commit wasn't told to the extension (its hello came before WebKit said its
+    // top document was new, which forgot the frame): its commit goes first, as a Chromium frame's first message comes
+    // after its commit.
+    if frame.frameID > 0, !frame.committedFor.contains(extensionID) {
+      let kind = registered ? "frame known" : "frame not known (forgotten at a new top document)"
+      frameCallOrder["call before its frame's commit was told, \(kind)", default: 0] += 1
+      reportFrame(standIn, extensionID, frame, "committed")
+    }
+    if op == "storageListen" {
+      let listens = body["on"] as? Bool != false
+      if listens, !frame.listensToStorage, let since = (body["since"] as? NSNumber)?.doubleValue {
+        replayStorage(standIn, extensionID, frame, since: since)
+      }
+      frame.listensToStorage = listens
+      return replyHandler(nil, nil)
+    }
+    if op == "frameEvent" {
+      if let event = body["event"] as? String, ["domContentLoaded", "completed", "removed"].contains(event) {
+        reportFrame(standIn, extensionID, frame, event)
+      }
+      return replyHandler(nil, nil)
+    }
     if standIn.unserved { return replyHandler(nil, "This page isn't connected to its extensions.") }
     // Its stand-in isn't made yet (the page's first moments): the call waits for it.
     guard standIn.ready else {
@@ -537,16 +732,31 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       }, fail: { replyHandler(nil, "This page isn't connected to its extensions.") }))
       return
     }
+    // The stand-in's placeholder for the page's new document still loading: the call waits for it, behind the frame
+    // reports held for it, as Chromium's own frames' first messages come after their commits. Sent now, it would reach
+    // the extension before it was told of its frame, and Chromium would close its channel at the placeholder's commit.
+    if standIn.placeholderLoading {
+      frameCallOrder["held for the placeholder, \(frame.frameID > 0 ? "subframe" : "top")", default: 0] += 1
+      standIn.placeholderWaiters.append { [weak self, weak standIn] in
+        guard let self, let standIn, self.standIns.values.contains(where: { $0 === standIn }) else {
+          return replyHandler(nil, "This page isn't connected to its extensions.")
+        }
+        self.handle(op, body, standIn, extensionID, frame, replyHandler)
+      }
+      return
+    }
     handle(op, body, standIn, extensionID, frame, replyHandler)
   }
 
   private func handle(_ op: String, _ body: [String: Any], _ standIn: StandIn, _ extensionID: String, _ frame: Frame,
                       _ replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+    if op == "send" || op == "connect" { trace(standIn, "\(op) from frame \(frame.frameID)") }
     switch op {
     case "send":
       retrying(standIn, attempt: { self.open(standIn, extensionID, frame, connect: false, name: "") }) { [weak self] key in
         guard let self, let key else { return replyHandler(nil, "Could not establish connection. Receiving end does not exist.") }
         let route = Route(standIn: standIn, extensionID: extensionID, pageKey: key, frames: [frame.token])
+        self.noteRoute("send opened \(key.prefix(8))")
         route.reply = replyHandler
         self.routes[key] = route
         DewExtensionBridge.post(onPort: key, json: body["data"] as? String ?? "null", userGesture: false)
@@ -667,7 +877,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   private func register(_ standIn: StandIn, token: String, body: [String: Any], info: WKFrameInfo, extensionID: String) -> Frame {
     // A frame's address and origin are WebKit's (`WKFrameInfo`), never what the script says; its token only names it.
-    let url = info.request.url?.absoluteString ?? ""
+    // A subframe WebKit gives no address (one a page made and wrote itself) is `about:blank`, as Chromium names it.
+    let given = info.request.url?.absoluteString ?? ""
+    let url = given.isEmpty && !info.isMainFrame ? "about:blank" : given
     let origin = Self.origin(info.securityOrigin)
     let frame: Frame
     if let known = standIn.frames[token] {
@@ -690,16 +902,94 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       }
       frame = Frame(token: token, frameID: frameID, webKitFrame: info.isMainFrame ? AnyHashable(0) : key, info: info, url: url,
                     origin: origin, parentTop: body["parentTop"] as? Bool == true)
+      if !info.isMainFrame {
+        // Its parent: the top, or the frame WebKit names as its parent, with the id that frame has or will have (a
+        // parent whose own scripts haven't started yet, or never do, gets its id now).
+        if frame.parentTop {
+          frame.parentFrameID = 0
+          parentLookups["top", default: 0] += 1
+        } else if let parent = Self.parentHandle(info) {
+          if let known = standIn.frameIDs[parent] {
+            frame.parentFrameID = known
+            parentLookups["named, known", default: 0] += 1
+          } else {
+            frame.parentFrameID = standIn.nextFrameID
+            standIn.frameIDs[parent] = standIn.nextFrameID
+            standIn.nextFrameID += 1
+            parentLookups["named, not started", default: 0] += 1
+          }
+        } else {
+          parentLookups["not named", default: 0] += 1
+        }
+      }
+      if !info.isMainFrame {
+        // A WebKit frame has one document at a time: its earlier one in this extension's world (the initial
+        // about:blank before the address it loads, with `match_about_blank`) is gone, and off the channels it was on.
+        for (old, earlier) in standIn.frames where old != token && earlier.webKitFrame == frame.webKitFrame
+          && earlier.extensions.contains(extensionID) {
+          forget(standIn, old)
+        }
+      }
       standIn.frames[token] = frame
     }
     frame.extensions.insert(extensionID)
     return frame
   }
 
+  /// A frame's document that's gone (`token`): off the stand-in and the channels it was on, each closing when it was the
+  /// last frame there.
+  private func forget(_ standIn: StandIn, _ token: String) {
+    standIn.frames[token] = nil
+    for (key, route) in routes where route.standIn === standIn && route.frames.contains(token) {
+      route.frames.removeAll { $0 == token }
+      if route.frames.isEmpty { close(key) }
+    }
+  }
+
+  /// A subframe's document as `extensionID`'s content scripts there name it (`committed` as they start, then
+  /// `domContentLoaded`, `completed`, `removed`), told to Chromium: the extension's webNavigation lists the frame and
+  /// gets its events. In order with the frame's calls; a new top document's subframes, told while its placeholder loads,
+  /// reach extensions after its top frame's commit (patch 0077 holds them till then).
+  private func reportFrame(_ standIn: StandIn, _ extensionID: String, _ frame: Frame, _ event: String) {
+    guard frame.frameID > 0 else { return }
+    if event == "committed" { frame.committedFor.insert(extensionID) }
+    let run: @MainActor () -> Void = { [weak standIn] in
+      guard let standIn else { return }
+      var reported = standIn.reportedFrames[extensionID] ?? [:]
+      if event == "committed" {
+        reported[frame.frameID] = frame.token
+      } else if reported[frame.frameID] != frame.token {
+        return
+      } else if event == "removed" {
+        reported[frame.frameID] = nil
+      }
+      standIn.reportedFrames[extensionID] = reported
+      var body: [String: Any] = ["event": event, "frameId": frame.frameID, "parentFrameId": frame.parentFrameID,
+                                 "url": frame.url, "documentId": frame.token]
+      if frame.parentFrameID > 0, let parent = reported[frame.parentFrameID] { body["parentDocumentId"] = parent }
+      guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+      let taken = DewExtensionBridge.reportFrame(inBrowser: standIn.browserID, extension: extensionID, event: String(decoding: data, as: UTF8.self))
+      self.trace(standIn, "told \(event) frame \(frame.frameID) parent \(frame.parentFrameID)\(taken ? "" : " (refused)")")
+      // Kinds only (a test's count): the event, the address's scheme, whether the parent is known, and whether Chromium
+      // took it.
+      let scheme = frame.url.isEmpty ? "empty" : (URL(string: frame.url)?.scheme ?? "unreadable")
+      let parent = frame.parentFrameID == 0 ? "top" : frame.parentFrameID > 0 ? "frame" : "unknown"
+      self.frameReports["\(event) \(scheme) parent \(parent) \(taken ? "taken" : "refused")", default: 0] += 1
+    }
+    // While a placeholder loads it goes at once: patch 0077 holds it and sends it right after Chromium's onCommitted for
+    // the stand-in's new top document, in that task, so extensions get the top frame's commit first.
+    if !standIn.ready {
+      trace(standIn, "\(event) frame \(frame.frameID) held (not ready)")
+      standIn.waiting.append((run: run, fail: {}))
+    } else {
+      run()
+    }
+  }
+
   /// A channel from `frame` (the stand-in's top frame for the page's own, a named frame otherwise).
   private func open(_ standIn: StandIn, _ extensionID: String, _ frame: Frame, connect: Bool, name: String) -> String? {
     let named: [String: Any]? = frame.frameID == 0 ? nil : [
-      "frameId": frame.frameID, "parentFrameId": frame.parentTop ? 0 : -1, "documentId": frame.token,
+      "frameId": frame.frameID, "parentFrameId": frame.parentFrameID, "documentId": frame.token,
       "url": frame.url, "origin": frame.origin,
     ]
     return DewExtensionBridge.openPort(inBrowser: standIn.browserID, extension: extensionID, frame: named, extensionFrame: false,
@@ -718,12 +1008,24 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     case "capture": capture(event)
     case "placeholderReady": placeholderReady(event)
     case "tabCall": tabCall(event)
+    case "extensionStateChanged": extensionStateChanged(event)
     default: break
     }
   }
 
+  /// The last 40 channel events (a failing test's look): sends opened, answers, messages for no channel, disconnects.
+  private(set) var routeLog: [String] = []
+  private func noteRoute(_ line: String) {
+    routeLog.append(line)
+    if routeLog.count > 40 { routeLog.removeFirst() }
+  }
+
   private func message(_ event: [String: Any]) {
-    guard let key = event["port"] as? String, let route = routes[key] else { return }
+    guard let key = event["port"] as? String, let route = routes[key] else {
+      noteRoute("message for no channel \((event["port"] as? String)?.prefix(8) ?? "-")")
+      return
+    }
+    if route.reply != nil { noteRoute("answer on \(key.prefix(8))") }
     let data = event["data"] as? String ?? "null"
     if let reply = route.reply {
       // The answer to the page's one-time message: the channel's done.
@@ -733,12 +1035,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       DewExtensionBridge.closePort(key, error: nil)
       return
     }
-    let event: [String: Any] = ["kind": "message", "port": route.pageKey, "data": data]
+    let encoded = Self.encode(["kind": "message", "port": route.pageKey, "data": data])
     route.enqueue { [weak self, weak route] in
-      guard let self, let route else { return }
+      guard let self, let route, let json = await encoded.value else { return }
       for token in route.frames {
         // A frame gone meanwhile (its document replaced) is done with the channel.
-        if await self.dispatchAwaiting(route.standIn, route.extensionID, token, event) == nil, self.routes[key] === route {
+        if await self.dispatchAwaiting(route.standIn, route.extensionID, token, json: json) == nil, self.routes[key] === route {
           route.frames.removeAll { $0 == token }
           if route.frames.isEmpty { self.close(key) }
         }
@@ -747,6 +1049,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   private func disconnect(_ event: [String: Any]) {
+    noteRoute("disconnect \((event["port"] as? String)?.prefix(8) ?? "-") \(event["error"] as? String ?? "")")
     guard let key = event["port"] as? String, let route = routes.removeValue(forKey: key) else { return }
     pageKeys[route.pageKey] = nil
     let error = event["error"] as? String ?? ""
@@ -755,10 +1058,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       error.isEmpty ? reply(nil, nil) : reply(nil, error)
       return
     }
-    let event: [String: Any] = ["kind": "disconnect", "port": route.pageKey, "error": error]
+    let encoded = Self.encode(["kind": "disconnect", "port": route.pageKey, "error": error])
     route.enqueue { [weak self, weak route] in
-      guard let self, let route else { return }
-      for token in route.frames { _ = await self.dispatchAwaiting(route.standIn, route.extensionID, token, event) }
+      guard let self, let route, let json = await encoded.value else { return }
+      for token in route.frames { _ = await self.dispatchAwaiting(route.standIn, route.extensionID, token, json: json) }
     }
   }
 
@@ -792,11 +1095,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     ]
     // Told to each frame before any message (`enqueue`). Frames with no listener aren't on the channel (Chrome's
     // receiving end is the frames that listen); none at all: no receiving end.
+    let encoded = Self.encode(connectEvent)
     route.enqueue { [weak self, weak route] in
       guard let self, let route else { return }
+      let json = await encoded.value
       var listening: [String] = []
       for token in route.frames {
-        let answer = await self.dispatchAwaiting(standIn, extensionID, token, connectEvent)
+        let answer = json == nil ? nil : await self.dispatchAwaiting(standIn, extensionID, token, json: json!)
         if ((answer?["listeners"] as? NSNumber)?.intValue ?? 0) > 0 {
           listening.append(token)
         } else {
@@ -819,8 +1124,20 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
           let area = event["area"] as? String, let changes = event["changes"],
           let path = event["profile"] as? String, !path.isEmpty else { return }
     let profile = Self.folderKey(path)
+    // Its size: the engine's, which parsed the change off the main thread (a change can be megabytes).
+    let size = (event["bytes"] as? NSNumber)?.intValue ?? 0
+    keepStorageChange(extensionID, profile: profile, area: area, changes: changes, size: size)
+    if sizesStorageChanges {
+      let encoded = Self.encode(["kind": "storage", "area": area, "changes": changes])
+      Task { @MainActor [weak self] in if let json = await encoded.value { self?.noteStorageSize(json.utf8.count) } }
+    }
     for standIn in standIns.values where standIn.profileFolder == profile {
-      let tokens = standIn.frames.values.filter { $0.extensions.contains(extensionID) }.map(\.token)
+      let all = standIn.frames.values.filter { $0.extensions.contains(extensionID) }
+      let tokens = all.filter(\.listensToStorage).map(\.token)
+      storageSends.changes += 1
+      storageSends.frames += all.count
+      storageSends.listening += tokens.count
+      guard !tokens.isEmpty else { continue }
       dispatch(standIn, extensionID, tokens, ["kind": "storage", "area": area, "changes": changes])
     }
   }
@@ -959,15 +1276,40 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   // MARK: Into pages
 
+  /// The last of `dispatch`'s sends: each waits for the one before, so events reach pages in the order they came.
+  private var dispatchChain: Task<Void, Never>?
+
+  /// `event` to each of `tokens`' frames, encoded once, after what was sent before it.
   private func dispatch(_ standIn: StandIn, _ extensionID: String, _ tokens: [String], _ event: [String: Any]) {
-    Task { @MainActor [weak self] in
-      for token in tokens { _ = await self?.dispatchAwaiting(standIn, extensionID, token, event) }
+    let previous = dispatchChain
+    let encoded = Self.encode(event)
+    dispatchChain = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let json = await encoded.value else { return }
+      for token in tokens { _ = await self?.dispatchAwaiting(standIn, extensionID, token, json: json) }
     }
   }
 
+  /// `event` as the JSON a page's shim reads, made off the main thread: a storage change or a message can be megabytes,
+  /// and the main thread is Chromium's UI thread too (encoding one there held every Chromium page and popup).
+  private static func encode(_ event: [String: Any]) -> Task<String?, Never> {
+    let box = JSONBox(value: event)
+    return Task.detached(priority: .userInitiated) {
+      guard let data = try? JSONSerialization.data(withJSONObject: box.value) else { return nil }
+      return String(decoding: data, as: UTF8.self)
+    }
+  }
+
+  /// A JSON object (made from JSON, so immutable) passed to `encode`'s task.
+  private struct JSONBox: @unchecked Sendable { let value: [String: Any] }
+
   private func dispatchAwaiting(_ standIn: StandIn, _ extensionID: String, _ token: String, _ event: [String: Any]) async -> [String: Any]? {
-    guard let page = standIn.page, let frame = standIn.frames[token],
-          let data = try? JSONSerialization.data(withJSONObject: event), let json = String(data: data, encoding: .utf8) else { return nil }
+    guard let json = await Self.encode(event).value else { return nil }
+    return await dispatchAwaiting(standIn, extensionID, token, json: json)
+  }
+
+  private func dispatchAwaiting(_ standIn: StandIn, _ extensionID: String, _ token: String, json: String) async -> [String: Any]? {
+    guard let page = standIn.page, let frame = standIn.frames[token] else { return nil }
     let answer = try? await page.webView.callAsyncJavaScript("return globalThis.__dewBridge ? globalThis.__dewBridge.dispatch(json) : null;",
                                                              arguments: ["json": json], in: frame.frameID == 0 ? nil : frame.info,
                                                              contentWorld: Self.world(extensionID))
@@ -984,6 +1326,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   /// A WebKit frame's identity, the same in every content world (WebKit's frame handle, `-[WKFrameInfo _handle]`); the
   /// token alone (each world's frame apart) where this WebKit has none.
+  /// The frame's parent as `frameKey` names it, where WebKit says (`_parentFrameHandle`).
+  static func parentHandle(_ info: WKFrameInfo) -> AnyHashable? {
+    let selector = NSSelectorFromString("_parentFrameHandle")
+    guard info.responds(to: selector), let handle = info.perform(selector)?.takeUnretainedValue() as? NSObject else { return nil }
+    return AnyHashable(handle)
+  }
+
   static func frameKey(_ info: WKFrameInfo, token: String) -> AnyHashable {
     let selector = NSSelectorFromString("_handle")
     if info.responds(to: selector), let handle = info.perform(selector)?.takeUnretainedValue() as? NSObject { return AnyHashable(handle) }

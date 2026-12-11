@@ -1,0 +1,4 @@
+[
+  { "id": 1, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "dew-state=static", "resourceTypes": ["xmlhttprequest"] } },
+  { "id": 2, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "dew-state=other", "resourceTypes": ["xmlhttprequest"] } }
+]

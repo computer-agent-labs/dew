@@ -4,6 +4,7 @@
 import AppKit
 import DewCore
 import DewEngine
+import OSLog
 import WebKit
 
 /// The extension compatibility matrix: widely used Chrome Web Store extensions that work without an account, each
@@ -77,13 +78,1205 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
       let parts = stride(from: 0, to: Self.entries.count, by: 9).map { Array(Self.entries[$0..<min($0 + 9, Self.entries.count)]) }
       for (index, part) in parts.enumerated() {
         s.test("live: compatibility matrix \(index + 1) of \(parts.count): \(part.map(\.name).joined(separator: ", "))",
-               timeout: 1500, requires: web) { ctx in
+               timeout: 2700, requires: web) { ctx in
           guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
           guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
           try await Self.run(ctx, part)
         }
       }
+
+      s.test("WebKit's extension engine: the declarativeNetRequest and scripting calls a background has (a probe's background reports them)",
+             timeout: 60, requires: []) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-dnr-calls-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        let manifest: [String: Any] = ["manifest_version": 3, "name": "DNR calls", "version": "1.0",
+                                       "permissions": ["declarativeNetRequest", "scripting", "nativeMessaging"],
+                                       "background": ["service_worker": "bg.js"]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appending(path: "manifest.json"))
+        try Data("""
+          const names = { declarativeNetRequest: ['updateStaticRules', 'getDisabledRuleIds', 'updateDynamicRules', 'getDynamicRules',
+            'updateSessionRules', 'getSessionRules', 'updateEnabledRulesets', 'getEnabledRulesets', 'getAvailableStaticRuleCount',
+            'getMatchedRules', 'isRegexSupported', 'testMatchOutcome', 'setExtensionActionOptions'],
+            scripting: ['registerContentScripts', 'getRegisteredContentScripts', 'updateContentScripts', 'unregisterContentScripts'] };
+          const out = {};
+          for (const [api, calls] of Object.entries(names)) for (const c of calls) out[api + '.' + c] = typeof (chrome[api] || {})[c];
+          chrome.runtime.connectNative('dew').postMessage(out);
+          """.utf8).write(to: folder.appending(path: "bg.js"))
+        let catcher = NativePortCatcher()
+        let controller = WKWebExtensionController(configuration: .nonPersistent())
+        controller.delegate = catcher
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        for permission in [WKWebExtension.Permission.declarativeNetRequest, .scripting, .nativeMessaging] {
+          context.setPermissionStatus(.grantedExplicitly, for: permission)
+        }
+        try controller.load(context)
+        defer { try? controller.unload(context) }
+        try await ctx.waitUntil("the probe's background reports", timeout: 20) { catcher.message != nil }
+        let calls = (catcher.message ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString): \(calls.joined(separator: ", "))")
+      }
+
+      s.test("live: which of the matrix's extensions call updateStaticRules or getDisabledRuleIds (their installed code, read only)",
+             timeout: 1500, requires: [.realEngine]) { ctx in
+        let extensions = ctx.engine.extensions
+        var found: [String] = []
+        for entry in Self.entries {
+          do {
+            try await WebKitExtensionsE2ESuites.installFromStore(ctx, entry.id, entry.name)
+          } catch let skip as E2ESkip where found.isEmpty && entry.id == Self.entries.first?.id {
+            throw skip
+          } catch {
+            ctx.log("\(entry.name): not installed (\(error))")
+            continue
+          }
+          let hits = extensions.installedFolder(of: entry.id).map { Self.scripts(in: $0, calling: ["updateStaticRules", "getDisabledRuleIds", "tabIds", "excludedTabIds"]) } ?? [:]
+          let line = hits.isEmpty ? "none" : hits.sorted { $0.key < $1.key }.map { "\($0.key) in \($0.value.sorted().joined(separator: " "))" }
+            .joined(separator: "; ")
+          ctx.log("STATIC|\(entry.id)|\(entry.name)|\(line)")
+          if !hits.isEmpty { found.append(entry.name) }
+          try? await extensions.uninstall(entry.id)
+          await extensions.refresh()
+        }
+        ctx.log("extensions that call them: \(found.isEmpty ? "none" : found.joined(separator: ", "))")
+      }
+
+      s.test("live: uBlock Origin Lite's popup over a WebKit page reads its tab and turns filtering off and on for the site, as over a Chromium page (activeTab from the toolbar click)",
+             timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "uBlock Origin Lite")
+        try await ctx.waitUntil("it in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        var seen: [String: String] = [:]
+        for alt in [true, false] {
+          let engine = alt ? "Chromium" : "WebKit"
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-\(alt ? "c" : "w")"], alt: alt)
+          let address = try ctx.unwrap(page.state.url, "the page's address")
+          /// Whether uBO Lite may access the page in its tab (activeTab counts): through the stand-in on WebKit.
+          @MainActor func access() -> String {
+            guard !alt, let page = page as? WebKitBrowserHandle, let standIn = WebKitExtensionBridge.shared.chromiumTab(for: page, extension: id) else { return "-" }
+            return DewExtensionBridge.canAccess(inBrowser: standIn.id.rawValue, extension: id, url: address) ? "yes" : "no"
+          }
+          let before = access()
+          let answer = await Self.runInPopup(ctx, system, id, """
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (!tab || !tab.url) return JSON.stringify({ tab: tab ? 'no address' : 'none' });
+            const hostname = new URL(tab.url).hostname;
+            const data = (h) => chrome.runtime.sendMessage({ what: 'popupPanelData', origin: 'https://' + h, hostname: h });
+            const was = (await data(hostname)).level;
+            const off = await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname, level: 0 });
+            const now = (await data(hostname)).level;
+            const back = await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname, level: was });
+            return JSON.stringify({ tab: hostname, was, off, now, back });
+            """)
+          let after = access()
+          ctx.log("UBOL-POPUP|\(engine)|page \(address.host ?? "-")|access before \(before), after the click \(after)|\(answer)")
+          let parsed = (try? JSONSerialization.jsonObject(with: Data(answer.utf8))) as? [String: Any] ?? [:]
+          ctx.expectEqual(parsed["tab"] as? String, address.host, "\(engine): its popup reads its tab")
+          ctx.expectEqual((parsed["now"] as? NSNumber)?.intValue, 0, "\(engine): filtering off for the site")
+          ctx.expectEqual((parsed["back"] as? NSNumber)?.intValue, (parsed["was"] as? NSNumber)?.intValue, "\(engine): and back on")
+          seen[engine] = parsed["tab"] == nil ? "none" : "read"
+        }
+        ctx.expectEqual(seen["WebKit"], seen["Chromium"], "the popup over a WebKit page as over a Chromium page")
+        // A public page, as the pause row opens them: the site on a Chromium page first, then on a WebKit page, and the
+        // popup over the WebKit page. Its tab must be the WebKit page's stand-in (by id), not the Chromium page.
+        let site = "www.timeanddate.com"
+        for round in 1...3 {
+          for alt in [true, false] {
+            let listed = DRMRouteMatcher.e2eHosts
+            DRMRouteMatcher.e2eHosts = alt ? [] : listed.union([site])
+            defer { DRMRouteMatcher.e2eHosts = listed }
+            let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "ubol-site-\(round)-\(alt)"], alt: alt)
+            page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "a public page"))
+            await ctx.sleep(12)
+            guard !alt else { continue }
+            let webkit = page as? WebKitBrowserHandle
+            let standIn = webkit.flatMap { WebKitExtensionBridge.shared.chromiumTab(for: $0, extension: id) }
+            let standInTab = standIn.map { DewExtensionBridge.tabID(ofBrowser: $0.id.rawValue) } ?? -1
+            let answer = await Self.runInPopup(ctx, system, id, """
+              const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+              return JSON.stringify(!tab ? { tab: 'none' } : { id: tab.id, host: tab.url ? new URL(tab.url).hostname : 'no address' });
+              """)
+            let parsed = (try? JSONSerialization.jsonObject(with: Data(answer.utf8))) as? [String: Any] ?? [:]
+            ctx.log("UBOL-SITE|round \(round)|engine \(page.pageEngine)|stand-in tab \(standInTab)|popup's tab \(answer)")
+            ctx.expectEqual((parsed["id"] as? NSNumber)?.intValue, standInTab, "round \(round): its popup's tab is the WebKit page's")
+            ctx.expectEqual(parsed["host"] as? String, site, "round \(round): with its address")
+          }
+        }
+      }
+
+      s.test("live: AdBlock on WebKit pages with each kind of frame: which kinds make its content scripts fail (measured; counts and WebKit's error text only)",
+             timeout: 900, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "kinds-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let id = ProcessInfo.processInfo.environment["DEW_KINDS_ID"] ?? "gighmmpiobklfepjocnamgkkbiglidom"
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, id)
+        try await ctx.waitUntil("it in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        await ctx.sleep(20)
+        let alt = try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/light.html", ["k": "cross"], alt: true).absoluteString
+        let kinds: [(String, String)] = [
+          ("none", ""),
+          ("same-origin", "const f = document.createElement('iframe'); f.src = '/extension-matrix/light.html?k=same'; document.body.appendChild(f);"),
+          ("cross-site", "const f = document.createElement('iframe'); f.src = \(WebKitExtensionBridge.jsonString(alt)).replace('127.0.0.1', 'localhost'); document.body.appendChild(f);"),
+          ("nested", "const f = document.createElement('iframe'); f.src = '/extension-matrix/framed.html?k=nested'; document.body.appendChild(f);"),
+          ("about:blank written", "const f = document.createElement('iframe'); document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write('<p>written</p><div class=ad-banner>x</div>'); f.contentDocument.close();"),
+          ("srcdoc", "const f = document.createElement('iframe'); f.srcdoc = '<p>srcdoc</p>'; document.body.appendChild(f);"),
+          ("navigated", "const f = document.createElement('iframe'); f.src = '/extension-matrix/light.html?k=nav1'; document.body.appendChild(f); setTimeout(() => { f.src = '/extension-matrix/light.html?k=nav2'; }, 1500);"),
+        ]
+        // Its element hiding on a Chromium page at all: elements for its own generic selectors, hidden after 10 and 30 s.
+        let own = ctx.engine.extensions.installedFolder(of: id).map { Self.genericHidingSelectors(in: $0.appending(path: "data/rules/abp")) } ?? []
+        let simple = Array(own.filter { $0.range(of: "^[.#][A-Za-z][A-Za-z0-9_-]*$", options: .regularExpression) != nil }.prefix(300))
+        let list = String(decoding: try JSONSerialization.data(withJSONObject: simple), as: UTF8.self)
+        // On a host EasyList doesn't exempt from generic hiding (it exempts localhost and 127.0.0.1 themselves): the
+        // fixture server at the IPv6 loopback, top document and same-origin frame. An address, not a name under
+        // .localhost: WebKit's network process on macOS 15 finds no name there.
+        let local = try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/elemhide.html", [:], alt: false)
+        let namedURL = try ctx.unwrap(URL(string: "http://[::1]:\(try ctx.unwrap(local.port, "the fixture port"))\(local.path)"), "the IPv6 address")
+        for alt in [true, false] {
+          let listed = DRMRouteMatcher.e2eHosts
+          DRMRouteMatcher.e2eHosts = alt ? [] : listed.union(["::1"])
+          defer { DRMRouteMatcher.e2eHosts = listed }
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "kinds-hide"], alt: alt)
+          page.load(namedURL)
+          await ctx.sleep(4)
+          let loaded = (try? await ctx.js(page, "document.documentElement.dataset.fixture || document.title"))?.string ?? "not loaded"
+          _ = try? await ctx.js(page, """
+            (window.__dewEls = null, (async () => { const frame = document.getElementById('frame');
+              if (!frame.contentDocument || frame.contentDocument.readyState !== 'complete') await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+              const add = (doc) => \(list).map((s) => { const e = doc.createElement('div'); if (s[0] === '.') e.className = s.slice(1); else e.id = s.slice(1);
+                e.textContent = 'x'; doc.body.appendChild(e); return e; });
+              window.__dewEls = { top: add(document), frame: add(frame.contentDocument) }; })(), true)
+            """)
+          let count = "JSON.stringify({ top: window.__dewEls.top.filter((e) => getComputedStyle(e).display === 'none').length, frame: window.__dewEls.frame.filter((e) => e.ownerDocument.defaultView.getComputedStyle(e).display === 'none').length })"
+          await ctx.sleep(10)
+          let early = (try? await ctx.js(page, count))?.string ?? "-"
+          await ctx.sleep(15)
+          let late = (try? await ctx.js(page, count))?.string ?? "-"
+          ctx.log("KINDS-HIDE|\(alt ? "Chromium" : "WebKit")|\(page.pageEngine)|\(loaded)|\(early) at 10 s, \(late) at 25 s of \(simple.count)")
+        }
+        for (name, script) in kinds {
+          let before = (host.context(for: id)?.errors ?? []).map(\.localizedDescription)
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "kinds-\(name.prefix(6))"])
+          if !script.isEmpty { _ = try? await ctx.js(page, "(() => { \(script) return true; })()") }
+          await ctx.sleep(8)
+          let after = (host.context(for: id)?.errors ?? []).map(\.localizedDescription)
+          let new = after.count > before.count ? Array(after[before.count...]) : []
+          ctx.log("KINDS|\(name)|\(new.count) new errors|\(Set(new.map { String($0.prefix(140)) }).sorted().joined(separator: " // "))")
+        }
+        try? await ctx.engine.extensions.uninstall(id)
+      }
+
+      s.test("live: AdBlock's content scripts know their frame over its own pause on a WebKit page (a copy of the store's AdBlock whose worker records each get-filters-config from a frame it doesn't know, with Dew's frame trace around it; frame ids, counts and times only)",
+             timeout: 2400, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "diag-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let store = "gighmmpiobklfepjocnamgkkbiglidom"
+        let extensions = ctx.engine.extensions
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, store, "AdBlock")
+        let installed = try ctx.unwrap(extensions.installedFolder(of: store), "AdBlock's folder")
+        // A copy of it whose worker records, for each get-filters-config from a frame it doesn't know, the frame's id,
+        // whether it knows the tab's top, and the last webNavigation events it had for that tab.
+        let fm = FileManager.default
+        let copy = fm.temporaryDirectory.appending(path: "e2e-adblock-diag-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.copyItem(at: installed, to: copy)
+        ctx.onCleanup { try? fm.removeItem(at: copy) }
+        try? fm.removeItem(at: copy.appending(path: "_metadata"))
+        let manifestURL = copy.appending(path: "manifest.json")
+        var manifest = try ctx.unwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any], "its manifest")
+        manifest["key"] = nil
+        manifest["update_url"] = nil
+        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL)
+        let worker = try ctx.unwrap((manifest["background"] as? [String: Any])?["service_worker"] as? String, "its worker")
+        let workerURL = copy.appending(path: worker)
+        var source = try String(contentsOf: workerURL, encoding: .utf8)
+        let marker = "case \"ewe:get-filters-config\": {"
+        guard source.contains(marker) else { throw E2EFailure(description: "no get-filters-config handler in \(worker)") }
+        source = source.replacingOccurrences(of: marker, with: marker + """
+
+          if (!getFrameInfo(sender.tab.id, sender.frameId)) { (self.__dewMiss = self.__dewMiss || []).push({ tabId: sender.tab.id,
+            frameId: sender.frameId, top: !!getFrameInfo(sender.tab.id, 0), at: Date.now() - self.__dewStart,
+            seen: self.__dewNav.filter((e) => e.tabId === sender.tab.id && (e.frameId === 0 || e.e !== 'BeforeNavigate')).slice(-24) }); }
+          (self.__dewAsks = self.__dewAsks || { known: 0, unknown: 0 })[getFrameInfo(sender.tab.id, sender.frameId) ? 'known' : 'unknown'] += 1;
+        """)
+        source = """
+          self.__dewStart = Date.now(); self.__dewNav = [];
+          for (const n of ['onBeforeNavigate', 'onCommitted', 'onErrorOccurred', 'onHistoryStateUpdated']) chrome.webNavigation[n].addListener((d) => {
+            self.__dewNav.push({ e: n.slice(2), tabId: d.tabId, frameId: d.frameId, parent: d.parentFrameId, at: Date.now() - self.__dewStart,
+              error: d.error || undefined, transition: d.frameId === 0 ? d.transitionType : undefined,
+              qualifiers: d.frameId === 0 && d.transitionQualifiers ? d.transitionQualifiers.join(',') : undefined });
+            if (self.__dewNav.length > 600) self.__dewNav.shift(); });
+          chrome.tabs.onRemoved.addListener((id) => self.__dewNav.push({ e: 'TabRemoved', tabId: id, at: Date.now() - self.__dewStart }));
+          chrome.runtime.onMessage.addListener((m, s, reply) => { if (m && m.dewDiag) {
+            reply({ started: self.__dewStart, asks: self.__dewAsks || null, misses: self.__dewMiss || [] }); return true; } });
+
+          """ + source
+        try source.write(to: workerURL, atomically: true, encoding: .utf8)
+        try await extensions.uninstall(store)
+        let id = try await extensions.loadUnpacked(at: copy)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the copy in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        await ctx.sleep(20)
+        let calls = try ctx.unwrap(Self.pauseCalls[store], "AdBlock's pause calls")
+        let entry = Entry(id: id, name: "AdBlock (diagnostic copy)", feature: .blocksAds)
+        Self.notShown = 0
+        WebKitExtensionBridge.shared.frameTraceLimit = 200_000
+        WebKitExtensionBridge.shared.sizesStorageChanges = true
+        ctx.onCleanup { WebKitExtensionBridge.shared.sizesStorageChanges = false }
+        ctx.onCleanup { WebKitExtensionBridge.shared.frameTraceLimit = 1000 }
+        for round in 1...2 {
+          await Self.pauseOnSite(ctx, app, d, w, entry, calls)
+          let hostnames = (host.context(for: id)?.errors ?? []).filter { $0.localizedDescription.contains("reading 'hostname'") }.count
+          ctx.log("DIAG|round \(round)|hostname errors so far \(hostnames)|call order \(WebKitExtensionBridge.shared.frameCallOrder)")
+        }
+        // A WebKit page that didn't show: watched for 15 minutes, Dew doing nothing about it, for whether the relay's
+        // WebKit call returns and whether a new WebKit page shows again.
+        if Self.notShown > 0 {
+          let watched = Date()
+          let answersAtStart = host.relayAnswerHistory[id]?.count ?? 0
+          var answeredAt: Int?, shownAt: Int?
+          // No apply running (its last step is the scripts step, or nothing): nothing to wait for from the relay.
+          let lastStep = host.relayConnects.last { $0.contains(id) && $0.contains(" step ") } ?? ""
+          if lastStep.isEmpty || lastStep.hasSuffix("step scripts") || lastStep.contains("disconnected") { answeredAt = 0 }
+          while Date().timeIntervalSince(watched) < 900, answeredAt == nil || shownAt == nil {
+            let s = Int(Date().timeIntervalSince(watched))
+            if answeredAt == nil, (host.relayAnswerHistory[id]?.count ?? 0) > answersAtStart { answeredAt = s }
+            if shownAt == nil, (try? await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "diag-recover-\(s)"])) != nil { shownAt = Int(Date().timeIntervalSince(watched)) }
+            let last = host.relayConnects.last { $0.contains(id) }?.replacingOccurrences(of: id, with: "") ?? "-"
+            ctx.log("RECOVERY|\(s) s|relay answered \(answeredAt.map { "at \($0) s" } ?? "not yet") (last step \(last))|a new WebKit page \(shownAt.map { "shown at \($0) s" } ?? "not shown")|\(Self.pressure())")
+            if answeredAt == nil || shownAt == nil { await ctx.sleep(30) }
+          }
+          ctx.log("RECOVERY|after \(Int(Date().timeIntervalSince(watched))) s: the relay's call \(answeredAt.map { "returned at \($0) s" } ?? "never returned") ; WebKit pages \(shownAt.map { "showed again at \($0) s" } ?? "never showed again")")
+        }
+        // What the worker recorded, asked from a WebKit page's content world (Dew's shim sends it to the worker).
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "diag-read"])
+        let webkit = try ctx.unwrap(page as? WebKitBrowserHandle, "a WebKit page")
+        var read: Any?
+        for _ in 0..<15 where (read as? String)?.hasPrefix("{") != true {
+          await ctx.sleep(2)
+          read = try? await webkit.webView.callAsyncJavaScript("return JSON.stringify(await chrome.runtime.sendMessage({ dewDiag: true }));",
+                                                             arguments: [:], in: nil, contentWorld: WebKitExtensionBridge.world(id))
+        }
+        ctx.log("DIAG|worker|\((read as? String) ?? "no answer")")
+        // Dew's own trace around each of the first misses (the same clock: ms since 1970), for that stand-in.
+        let diag = (try? JSONSerialization.jsonObject(with: Data(((read as? String) ?? "{}").utf8))) as? [String: Any] ?? [:]
+        let started = (diag["started"] as? NSNumber)?.intValue ?? 0
+        for miss in ((diag["misses"] as? [[String: Any]]) ?? []).prefix(4) {
+          let at = started + ((miss["at"] as? NSNumber)?.intValue ?? 0)
+          let tab = (miss["tabId"] as? NSNumber)?.intValue ?? -1
+          let lines = WebKitExtensionBridge.shared.frameTrace.filter { line in
+            let parts = line.split(separator: " ", maxSplits: 2)
+            guard parts.count == 3, let ms = Int(parts[0]), parts[1] == "t\(tab)" else { return false }
+            return ms >= at - 2000 && ms <= at + 100
+          }
+          ctx.log("DIAG-TRACE|miss frame \(miss["frameId"] ?? "-") at \(at)|\(lines.joined(separator: " ; "))")
+        }
+        ctx.expect(diag["asks"] != nil, "the worker's record was read", (read as? String) ?? "no answer")
+        ctx.expectEqual((diag["misses"] as? [Any])?.count ?? -1, 0, "every get-filters-config came from a frame AdBlock's worker knew (\(diag["asks"] ?? "-"))")
+        ctx.log("DIAG|stand-in tab ids now \(WebKitExtensionBridge.shared.standInTabIDs(of: host))")
+      }
+
+      s.test("live: two blockers pausing on a site at once (AdBlock and uBlock Origin Lite), measured: the app's main thread while each relay applies its change, alone and both at once (stalls and relay steps only)",
+             timeout: 1500, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "two-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let blockers = [("gighmmpiobklfepjocnamgkkbiglidom", "AdBlock"), ("ddkjiahejlhfcafbddmgiahcphecmpfh", "uBlock Origin Lite")]
+        for (id, name) in blockers {
+          try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, name)
+          try await ctx.waitUntil("\(name) in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        }
+        /// Until neither relay has logged a step for 20 s (their first applies after install done), 6 minutes at most.
+        @MainActor func quiet(_ label: String) async {
+          let started = Date()
+          var count = host.relayConnects.count, still = Date()
+          while Date().timeIntervalSince(started) < 360 {
+            await ctx.sleep(2)
+            if host.relayConnects.count != count { count = host.relayConnects.count; still = Date() }
+            if Date().timeIntervalSince(still) > 20 { break }
+          }
+          ctx.log("TWO-BLOCKERS|\(label): quiet after \(Int(Date().timeIntervalSince(started))) s")
+        }
+        let site = "www.timeanddate.com"
+        @MainActor func front() async throws {
+          let listed = DRMRouteMatcher.e2eHosts
+          DRMRouteMatcher.e2eHosts = listed.union([site])
+          defer { DRMRouteMatcher.e2eHosts = listed }
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "two-blockers"])
+          page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "the site"))
+          await ctx.sleep(12)
+        }
+        /// Extension `id`'s popup over the page in front, running its call `body`.
+        @MainActor func call(_ id: String, _ body: String) async -> String {
+          system.togglePopup(id)
+          defer { if system.popup?.extensionID == id { system.closePopup() } }
+          guard await Self.poll(15, { system.popup?.extensionID == id && system.popup?.handle != nil }), let popup = system.popup?.handle else { return "no popup" }
+          _ = await Self.poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+          _ = try? await ctx.js(popup, """
+            (() => { window.__dewTwo = null; (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+              if (!tab || !tab.url) return 'no tab'; const host = new URL(tab.url).hostname; \(body) })()
+              .then((r) => { window.__dewTwo = String(r); }, (e) => { window.__dewTwo = 'error: ' + e; }); return true; })()
+            """)
+          var answer = ""
+          _ = await Self.poll(20) { answer = (try? await ctx.js(popup, "window.__dewTwo == null ? '' : String(window.__dewTwo)"))?.string ?? ""; return !answer.isEmpty }
+          return answer.isEmpty ? "no answer" : String(answer.prefix(40))
+        }
+        /// The main thread over `seconds` after `act`, and the relays' steps meanwhile.
+        @MainActor func measure(_ label: String, seconds: Double, _ act: () async -> Void) async {
+          let stalls = MainThreadStalls()
+          let logStart = host.relayConnects.count
+          stalls.start()
+          await act()
+          await ctx.sleep(seconds)
+          stalls.stop()
+          let steps = host.relayConnects.dropFirst(logStart).map { line in blockers.reduce(line) { $0.replacingOccurrences(of: $1.0, with: $1.1 + " ") } }
+          ctx.log("TWO-BLOCKERS|\(label)|macOS \(ProcessInfo.processInfo.operatingSystemVersionString)|main thread \(stalls.summary)|relay \(steps.suffix(40).joined(separator: "; "))")
+        }
+        await quiet("after install")
+        try await front()
+        let adblock = try ctx.unwrap(Self.pauseCalls[blockers[0].0], "AdBlock's calls"), ubol = try ctx.unwrap(Self.pauseCalls[blockers[1].0], "uBO Lite's calls")
+        await measure("AdBlock's pause alone", seconds: 60) { ctx.log("TWO-BLOCKERS|AdBlock pause: \(await call(blockers[0].0, adblock.pause))") }
+        await measure("AdBlock's resume alone", seconds: 60) { ctx.log("TWO-BLOCKERS|AdBlock resume: \(await call(blockers[0].0, adblock.resume))") }
+        await quiet("after the single apply")
+        await measure("both pause at once", seconds: 90) {
+          ctx.log("TWO-BLOCKERS|AdBlock pause: \(await call(blockers[0].0, adblock.pause))")
+          ctx.log("TWO-BLOCKERS|uBO Lite pause: \(await call(blockers[1].0, ubol.pause))")
+        }
+        await measure("both resume at once", seconds: 90) {
+          ctx.log("TWO-BLOCKERS|AdBlock resume: \(await call(blockers[0].0, adblock.resume))")
+          ctx.log("TWO-BLOCKERS|uBO Lite resume: \(await call(blockers[1].0, ubol.resume))")
+        }
+      }
+
+      s.test("live: element hiding on public pages, AdBlock and Adblock Plus, Chromium and WebKit (counts of elements their own lists' generic selectors match, and how many are hidden; read only)",
+             timeout: 1500, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "elemhide-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let sites = ["www.timeanddate.com", "www.dictionary.com", "www.wunderground.com"]
+        for (id, name) in [("gighmmpiobklfepjocnamgkkbiglidom", "AdBlock"), ("cfhdojbkjhnklbpkdaibdccddilifddb", "Adblock Plus")] {
+          // The relay's answers outlive an uninstall: this install's are the ones after these.
+          let answersAtInstall = host.relayAnswerHistory[id]?.count ?? 0
+          try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, name)
+          try await ctx.waitUntil("\(name) in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+          // Its rules in WebKit: an apply of this install's that went through, and no compile of its after it (WebKit
+          // compiles its whole list in whichever step changes it first: a minute and a half for these lists).
+          try? await ctx.waitUntil("\(name)'s rules applied in WebKit", timeout: 150, poll: 2) {
+            (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).contains { (a: [String: Any]) -> Bool in
+              (a["applied"] as? NSNumber)?.boolValue == true } && !host.compiling.contains(id)
+          }
+          // The generic element-hiding selectors (no domain) of its biggest bundled list.
+          let selectors = extensions.installedFolder(of: id).map { Self.genericHidingSelectors(in: $0.appending(path: "data/rules/abp")) } ?? []
+          ctx.log("ELEMHIDE|\(name)|\(selectors.count) generic selectors")
+          let list = String(decoding: try JSONSerialization.data(withJSONObject: selectors), as: UTF8.self)
+          for site in sites {
+            for alt in [true, false] {
+              let listed = DRMRouteMatcher.e2eHosts
+              DRMRouteMatcher.e2eHosts = alt ? [] : listed.union([site])
+              defer { DRMRouteMatcher.e2eHosts = listed }
+              guard let (_, page) = try? await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "elemhide-\(site.prefix(8))"], alt: alt) else { continue }
+              page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "a public page"))
+              await ctx.sleep(15)
+              let engine = page.pageEngine == .webkit ? "WebKit" : "Chromium"
+              _ = try? await ctx.js(page, """
+                (window.__dewHide = null, (() => {
+                  const sels = \(list);
+                  const count = (doc) => {
+                    const matched = new Set();
+                    for (const s of sels) { try { doc.querySelectorAll(s).forEach((e) => matched.add(e)); } catch (e) {} }
+                    let hidden = 0;
+                    for (const e of matched) { const st = doc.defaultView.getComputedStyle(e); if (st.display === 'none' || st.visibility === 'hidden') hidden++; }
+                    return { matched: matched.size, hidden };
+                  };
+                  const out = { top: count(document), frames: { matched: 0, hidden: 0 }, unreadableFrames: 0 };
+                  for (const f of document.querySelectorAll('iframe')) {
+                    let doc = null; try { doc = f.contentDocument; } catch (e) {}
+                    if (!doc || !doc.body) { out.unreadableFrames++; continue; }
+                    const c = count(doc); out.frames.matched += c.matched; out.frames.hidden += c.hidden;
+                  }
+                  window.__dewHide = JSON.stringify(out);
+                })(), true)
+                """, timeout: 60)
+              let result = (try? await ctx.waitForJS(page, "window.__dewHide", timeout: 60))?.string ?? "no answer"
+              ctx.log("ELEMHIDE|\(name)|\(site)|\(engine)|\(result)")
+              if !alt { await Self.logFrameKinds(ctx, page, host, id, label: "\(name) \(site)") }
+            }
+          }
+          ctx.log("ELEMHIDE|\(name)|WebKit errors \((host.context(for: id)?.errors ?? []).count)")
+          try? await extensions.uninstall(id)
+          await extensions.refresh()
+        }
+      }
+
+      s.test("live: DuckDuckGo's dynamic rules replayed in WebKit's engine alone and in Chromium: the smallest set that lets a tracker through on WebKit (delta debugging, read-only page loads)",
+             timeout: 2700, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let ddg = "bkdgflcldnnnapblkhphbgpggdiikppg"
+        let site = "www.timeanddate.com"
+        let trackerHosts = "google-analytics|googletagmanager|doubleclick|googlesyndication|scorecardresearch|quantserve|amazon-adsystem|criteo|adnxs"
+        _ = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ddg-replay"])
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, ddg, "DuckDuckGo Privacy Essentials")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("DuckDuckGo's dynamic rules applied in WebKit", timeout: 180, poll: 2) {
+          (host.relayAnswerHistory[ddg] ?? []).contains { ((($0["report"] as? [String: Any])?["ms"] as? [String: Any])?["dynamic"] as? NSNumber)?.intValue ?? 0 > 1000 }
+        }
+        let browser = try ctx.unwrap(WebKitExtensionBridge.shared.readyStandInBrowser(of: host, allowingPrivate: false), "a stand-in")
+        let json: String = await withCheckedContinuation { done in
+          let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: ddg) { _, json in done.resume(returning: json) }
+          if !started { done.resume(returning: "") }
+        }
+        let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let all = state["dynamicRules"] as? [[String: Any]] ?? []
+        let session = state["sessionRules"] as? [[String: Any]] ?? []
+        ctx.log("REPLAY|\(all.count) dynamic rules, \(session.count) session rules, rulesets on \(state["enabledRulesets"] ?? "-")")
+        for rule in session {
+          let body = (try? JSONSerialization.data(withJSONObject: rule, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "\(rule)"
+          ctx.log("REPLAY-SESSION|\(body.prefix(900))")
+        }
+        // Its own static rulesets (its WebKit copy's files), to replay as Dew applies them.
+        let ddgFolder = try ctx.unwrap(host.cloneFolder(of: ddg), "DuckDuckGo's WebKit copy")
+        let ddgManifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: ddgFolder.appending(path: "manifest.json")))) as? [String: Any] ?? [:]
+        let ddgResources = ((ddgManifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [[String: Any]]) ?? []
+        var ddgStatic: [[String: Any]] = []
+        for resource in ddgResources where resource["enabled"] as? Bool == true {
+          if let path = resource["path"] as? String,
+             let rules = (try? JSONSerialization.jsonObject(with: Data(contentsOf: ddgFolder.appending(path: path)))) as? [[String: Any]] { ddgStatic += rules }
+        }
+        ctx.log("REPLAY|its static rules on by default: \(ddgStatic.count)")
+        try? await ctx.engine.extensions.uninstall(ddg)
+        await ctx.engine.extensions.refresh()
+
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appending(path: "e2e-ddg-replay-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: scratch) }
+        var runs = 0
+        /// An extension folder whose one ruleset is `rules`.
+        func folder(_ rules: [[String: Any]]) throws -> URL {
+          runs += 1
+          let root = scratch.appending(path: "probe-\(runs)", directoryHint: .isDirectory)
+          try fm.createDirectory(at: root, withIntermediateDirectories: true)
+          let manifest: [String: Any] = ["manifest_version": 3, "name": "Replay \(runs)", "version": "1.0", "permissions": ["declarativeNetRequest"],
+                                         "host_permissions": ["<all_urls>"],
+                                         "declarative_net_request": ["rule_resources": [["id": "main", "enabled": true, "path": "rules.json"]]]]
+          try JSONSerialization.data(withJSONObject: manifest).write(to: root.appending(path: "manifest.json"))
+          try JSONSerialization.data(withJSONObject: rules).write(to: root.appending(path: "rules.json"))
+          return root
+        }
+        /// The tracker hosts that reached the network on the public page, in WebKit's engine with `rules` alone.
+        @MainActor func webkitHosts(_ rules: [[String: Any]]) async throws -> [String] {
+          let controller = WKWebExtensionController(configuration: .nonPersistent())
+          let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: try folder(rules)))
+          context.hasAccessToPrivateData = true
+          WebKitExtensionHost.grant(.atInstall, to: context)
+          try controller.load(context)
+          defer { try? controller.unload(context) }
+          let configuration = WKWebViewConfiguration()
+          configuration.webExtensionController = controller
+          configuration.websiteDataStore = .nonPersistent()
+          let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 900), configuration: configuration)
+          // Its rules compiled before the page loads (a big set takes a while).
+          await ctx.sleep(rules.count > 500 ? 8 : 2)
+          view.load(URLRequest(url: try ctx.unwrap(URL(string: "https://\(site)/"), "the page")))
+          await ctx.sleep(15)
+          let hosts = (try? await view.evaluateJavaScript("""
+            JSON.stringify(performance.getEntriesByType('resource').map((e) => { try { return new URL(e.name).host; } catch (x) { return ''; } })
+              .filter((h) => /\(trackerHosts)/.test(h)))
+            """) as? String) ?? "[]"
+          return ((try? JSONSerialization.jsonObject(with: Data(hosts.utf8))) as? [String] ?? []).sorted()
+        }
+        let leaking = { (hosts: [String]) in hosts.contains { $0.contains("doubleclick") } }
+        // As Dew's relay applies them: its static rules as a ruleset, the rest through the extension's own calls.
+        @MainActor func webkitHostsLayered(dynamic: [[String: Any]], session: [[String: Any]], statics: [[String: Any]]) async throws -> String {
+          let root = try folder(statics)
+          let manifest: [String: Any] = ["manifest_version": 3, "name": "Replay layered", "version": "1.0",
+                                         "permissions": ["declarativeNetRequest", "nativeMessaging"], "host_permissions": ["<all_urls>"],
+                                         "background": ["service_worker": "bg.js"],
+                                         "declarative_net_request": ["rule_resources": [["id": "main", "enabled": true, "path": "rules.json"]]]]
+          try JSONSerialization.data(withJSONObject: manifest).write(to: root.appending(path: "manifest.json"))
+          try Data("""
+            const port = chrome.runtime.connectNative('dew');
+            port.onMessage.addListener(async (m) => {
+              const out = {};
+              try { await chrome.declarativeNetRequest.updateDynamicRules({ addRules: m.dynamic }); out.dynamic = 'ok'; } catch (e) { out.dynamic = String(e && e.message || e).slice(0, 300); }
+              try { await chrome.declarativeNetRequest.updateSessionRules({ addRules: m.session }); out.session = 'ok'; } catch (e) { out.session = String(e && e.message || e).slice(0, 300); }
+              port.postMessage(out);
+            });
+            port.postMessage({ hello: true });
+            """.utf8).write(to: root.appending(path: "bg.js"))
+          let catcher = NativePortCatcher()
+          let controller = WKWebExtensionController(configuration: .nonPersistent())
+          controller.delegate = catcher
+          let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: root))
+          context.hasAccessToPrivateData = true
+          WebKitExtensionHost.grant(.atInstall, to: context)
+          context.setPermissionStatus(.grantedExplicitly, for: .nativeMessaging)
+          try controller.load(context)
+          defer { try? controller.unload(context) }
+          try await ctx.waitUntil("the replay's background", timeout: 30) { catcher.message?["hello"] as? Bool == true }
+          // Without the regular expressions WebKit refuses (the relay leaves them out too).
+          let usable = dynamic.filter { (($0["condition"] as? [String: Any])?["regexFilter"]) == nil }
+          catcher.port?.sendMessage(["dynamic": usable, "session": session]) { _ in }
+          try await ctx.waitUntil("its rules set", timeout: 120) { catcher.messages.count > 1 }
+          let configuration = WKWebViewConfiguration()
+          configuration.webExtensionController = controller
+          configuration.websiteDataStore = .nonPersistent()
+          let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 900), configuration: configuration)
+          await ctx.sleep(5)
+          view.load(URLRequest(url: try ctx.unwrap(URL(string: "https://\(site)/"), "the page")))
+          await ctx.sleep(15)
+          let hosts = (try? await view.evaluateJavaScript("""
+            JSON.stringify(performance.getEntriesByType('resource').map((e) => { try { return new URL(e.name).host; } catch (x) { return ''; } })
+              .filter((h) => /\(trackerHosts)/.test(h)))
+            """) as? String) ?? "[]"
+          return "\(catcher.messages[1]) \(hosts)"
+        }
+        ctx.log("REPLAY-LAYERED|dynamic only|\(try await webkitHostsLayered(dynamic: all, session: [], statics: []))")
+        ctx.log("REPLAY-LAYERED|dynamic + session|\(try await webkitHostsLayered(dynamic: all, session: session, statics: []))")
+        ctx.log("REPLAY-LAYERED|dynamic + session + its static rules|\(try await webkitHostsLayered(dynamic: all, session: session, statics: ddgStatic))")
+        let full = try await webkitHosts(all)
+        ctx.log("REPLAY|WebKit, all \(all.count) rules|\(full)")
+        var current = all
+        if leaking(full) {
+          // Delta debugging: a chunk, else a complement, that still lets doubleclick through; finer chunks otherwise.
+          var n = 2
+          var tests = 0
+          outer: while current.count >= 2, tests < 40 {
+            let size = Int((Double(current.count) / Double(n)).rounded(.up))
+            let chunks = stride(from: 0, to: current.count, by: size).map { Array(current[$0..<min($0 + size, current.count)]) }
+            for chunk in chunks {
+              tests += 1
+              if leaking(try await webkitHosts(chunk)) { current = chunk; n = 2; ctx.log("REPLAY|chunk of \(chunk.count) still lets it through"); continue outer }
+            }
+            if n > 2 {
+              for index in chunks.indices {
+                let complement = chunks.enumerated().filter { $0.offset != index }.flatMap(\.element)
+                tests += 1
+                if leaking(try await webkitHosts(complement)) { current = complement; n = max(n - 1, 2); ctx.log("REPLAY|complement of \(complement.count) still lets it through"); continue outer }
+              }
+            }
+            if n >= current.count { break }
+            n = min(current.count, n * 2)
+          }
+          ctx.log("REPLAY|smallest set: \(current.count) rules after \(tests) loads")
+          for rule in current.prefix(12) {
+            let body = (try? JSONSerialization.data(withJSONObject: rule, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "\(rule)"
+            ctx.log("REPLAY-RULE|\(body.prefix(900))")
+          }
+          ctx.log("REPLAY|WebKit, the smallest set|\(try await webkitHosts(current))")
+        } else {
+          ctx.log("REPLAY|WebKit's engine alone blocks doubleclick with these rules: the difference is in how Dew applies them")
+        }
+        // Chromium with the same rules (the smallest set, or all), on the same page.
+        let extensions = ctx.engine.extensions
+        let probe = try await extensions.loadUnpacked(at: try folder(current))
+        ctx.onCleanup { try? await extensions.uninstall(probe) }
+        await extensions.refresh()
+        await ctx.sleep(5)
+        let listed = DRMRouteMatcher.e2eHosts
+        DRMRouteMatcher.e2eHosts = []
+        defer { DRMRouteMatcher.e2eHosts = listed }
+        if let (_, page) = try? await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "ddg-replay-c"], alt: true) {
+          page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "the page"))
+          await ctx.sleep(15)
+          let hosts = (try? await ctx.js(page, """
+            JSON.stringify(performance.getEntriesByType('resource').map((e) => { try { return new URL(e.name).host; } catch (x) { return ''; } })
+              .filter((h) => /\(trackerHosts)/.test(h)))
+            """))?.string ?? "[]"
+          ctx.log("REPLAY|Chromium (\(page.pageEngine == .chromium ? "Chromium page" : "not a Chromium page")), \(current.count) rules|\(hosts)")
+        }
+      }
+
+      s.test("live: AdBlock's pause and resume reaching WebKit pages, measured: from the popup's call to WebKit holding the changed rules, 3 of each, AdBlock settled and no apply running (run alone for the time a person's Mac would see)",
+             timeout: 1800, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-reach-first"])
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        try await ctx.waitUntil("AdBlock in WebKit", timeout: 60) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        let calls = try ctx.unwrap(Self.pauseCalls[adblock], "AdBlock's pause calls")
+        let site = "www.timeanddate.com"
+        let listed = DRMRouteMatcher.e2eHosts
+        DRMRouteMatcher.e2eHosts = listed.union([site])
+        defer { DRMRouteMatcher.e2eHosts = listed }
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "pause-reach"])
+        page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "the site"))
+        /// Settled: AdBlock's dynamic rules applied once (they come a few minutes after install), then no relay step for
+        /// 20 s; 10 minutes at most.
+        @MainActor func settled(_ label: String) async {
+          let started = Date()
+          var count = host.relayConnects.count, still = Date()
+          while Date().timeIntervalSince(started) < 600 {
+            await ctx.sleep(2)
+            if host.relayConnects.count != count { count = host.relayConnects.count; still = Date() }
+            let dynamic = (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+            if dynamic, Date().timeIntervalSince(still) > 20 { break }
+          }
+          ctx.log("PAUSE-REACH|\(label): settled after \(Int(Date().timeIntervalSince(started))) s")
+        }
+        /// AdBlock's popup over the site's page running `body`: what it answered.
+        @MainActor func call(_ body: String) async -> String {
+          system.togglePopup(adblock)
+          defer { if system.popup?.extensionID == adblock { system.closePopup() } }
+          guard await Self.poll(15, { system.popup?.extensionID == adblock && system.popup?.handle != nil }), let popup = system.popup?.handle else { return "no popup" }
+          _ = await Self.poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+          _ = try? await ctx.js(popup, """
+            (() => { window.__dewReach = null; (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+              if (!tab || !tab.url) return 'no tab'; const host = new URL(tab.url).hostname; \(body) })()
+              .then((r) => { window.__dewReach = String(r); }, (e) => { window.__dewReach = 'error: ' + e; }); return true; })()
+            """)
+          var answer = ""
+          _ = await Self.poll(20) { answer = (try? await ctx.js(popup, "window.__dewReach == null ? '' : String(window.__dewReach)"))?.string ?? ""; return !answer.isEmpty }
+          return answer.isEmpty ? "no answer" : String(answer.prefix(40))
+        }
+        /// The popup's `body`, then until WebKit holds AdBlock's changed dynamic rules (the relay's answer to a state
+        /// whose rules differ from the last held), 5 minutes at most: the seconds from the call.
+        @MainActor func reach(_ label: String, _ body: String) async -> Double? {
+          let heldBefore = ((host.relayAnswerHistory[adblock]?.last?["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue
+          let answersBefore = host.relayAnswerHistory[adblock]?.count ?? 0
+          let logStart = host.relayConnects.count
+          let started = Date()
+          let answered = await call(body)
+          var reached: Double?
+          while Date().timeIntervalSince(started) < 300, reached == nil {
+            await ctx.sleep(0.25)
+            for answer in (host.relayAnswerHistory[adblock] ?? []).dropFirst(answersBefore) {
+              let report = answer["report"] as? [String: Any] ?? [:]
+              if report["superseded"] as? Bool == true { continue }
+              if let sent = (report["dynamicRules"] as? NSNumber)?.intValue, sent != heldBefore { reached = Date().timeIntervalSince(started) }
+            }
+          }
+          let steps = host.relayConnects.dropFirst(logStart).filter { $0.contains(adblock) }.map { $0.replacingOccurrences(of: adblock, with: "") }
+          let ms = (host.relayAnswerHistory[adblock] ?? []).dropFirst(answersBefore).map { answer in
+            ((answer["report"] as? [String: Any])?["ms"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+          }
+          ctx.log("PAUSE-REACH|\(label)|answered \(answered)|reached WebKit after \(reached.map { String(format: "%.1f s", $0) } ?? "no change in 300 s")"
+                  + "|applies \(ms.joined(separator: " / "))|relay \(steps.suffix(20).joined(separator: "; "))")
+          return reached
+        }
+        await settled("after install")
+        var times: [String: [Double]] = [:]
+        for round in 1...3 {
+          for (kind, body) in [("pause", calls.pause), ("resume", calls.resume)] {
+            if let seconds = await reach("\(kind) \(round)", body) { times[kind, default: []].append(seconds) }
+            await settled("after \(kind) \(round)")
+          }
+        }
+        ctx.log("PAUSE-REACH|macOS \(ProcessInfo.processInfo.operatingSystemVersionString)|pause \(times["pause"] ?? []) s|resume \(times["resume"] ?? []) s")
+        ctx.expect((times["pause"]?.count ?? 0) == 3 && (times["resume"]?.count ?? 0) == 3, "each pause and resume reached WebKit's copy",
+                   "pause \(times["pause"] ?? []), resume \(times["resume"] ?? [])")
+      }
+
+      s.test("live: new WebKit tabs while AdBlock's rules compile (its install, a pause, a resume): whether AdBlock blocks the ad fixture's two ad scripts on each (counts only)",
+             timeout: 2400, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-tabs-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        var tabs = 0
+        let begun = Date()
+        /// A new WebKit tab on the ad fixture: what its two ad scripts did, and what rule lists it had: the copies Dew gave it
+        /// (AdBlock's, with that copy's age) or WebKit's own lists only, and whether AdBlock's rules were compiling.
+        @MainActor func adsOnNewTab() async -> String {
+          tabs += 1
+          let mark = host.copyLog.count
+          let compiling = host.compiling.contains(adblock)
+          let copy = host.listCopies.copies[adblock].map { (c: WebKitRuleListCopies.Copy) -> String in String(format: "copy of %.0f s", c.modified.timeIntervalSince(begun)) } ?? "no copy"
+          let opened = try? await Self.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "compile-tab-\(tabs)"])
+          let given: [String] = host.copyLog.dropFirst(mark).filter { (l: String) -> Bool in l.contains("a new page got") }
+          let lists: String = given.isEmpty ? "WebKit's own lists only" : given.map { (l: String) -> String in
+            l.contains(adblock) ? "AdBlock's copy given" : "copies without AdBlock's" }.joined(separator: ", ")
+          let note = "tab \(tabs): \(compiling ? "compiling" : "not compiling"), \(copy), \(lists)"
+          guard let (_, page) = opened else { ctx.log("COMPILE-TAB-LISTS|\(note)|no page"); return "no page" }
+          guard let ads = try? await ctx.waitForJS(page, "window.__ads", timeout: 30) else { ctx.log("COMPILE-TAB-LISTS|\(note)|no answer"); return "no answer" }
+          let result = "adsense \(ads["adsense"].string ?? "?"), gpt \(ads["gpt"].string ?? "?")"
+          ctx.log("COMPILE-TAB-LISTS|\(note)|\(result)")
+          return result
+        }
+        let applying = { (since: Int) -> Bool in (host.relayAnswerHistory[adblock]?.count ?? 0) <= since }
+        /// New tabs every few seconds while `busy`, 6 minutes at most: each one's ads, with when.
+        @MainActor func during(_ label: String, _ started: Date, while busy: @MainActor () -> Bool) async -> [String] {
+          var seen: [String] = []
+          while busy(), Date().timeIntervalSince(started) < 360 {
+            let result = await adsOnNewTab()
+            seen.append(result)
+            ctx.log("COMPILE-TABS|\(label)|\(String(format: "%.0f", Date().timeIntervalSince(started))) s|\(busy() ? "compiling" : "landed")|\(result)")
+            await ctx.sleep(2)
+          }
+          let through = seen.filter { $0.hasPrefix("adsense loaded") }.count
+          ctx.log("COMPILE-TABS|\(label)|\(seen.count) new tabs while it compiled, \(through) with the adsense script loaded")
+          return seen
+        }
+        // Its install: tabs opened while its first apply runs (rulesets, then its dynamic rules). The relay's answers
+        // outlive an uninstall (an earlier test's in this launch): this install's are the ones after these.
+        let answersAtInstall = host.relayAnswerHistory[adblock]?.count ?? 0
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        try await ctx.waitUntil("AdBlock in WebKit", timeout: 60) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        let installed = Date()
+        let dynamicApplied = { (host.relayAnswerHistory[adblock] ?? []).dropFirst(answersAtInstall).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 } }
+        _ = await during("install", installed) { !dynamicApplied() }
+        // Settled: no relay step for 20 s.
+        var count = host.relayConnects.count, still = Date()
+        while Date().timeIntervalSince(still) < 20, Date().timeIntervalSince(installed) < 900 {
+          await ctx.sleep(2)
+          if host.relayConnects.count != count { count = host.relayConnects.count; still = Date() }
+        }
+        var settled: [String] = []
+        for _ in 1...3 { settled.append(await adsOnNewTab()) }
+        ctx.log("COMPILE-TABS|settled|\(settled.joined(separator: " / "))")
+        let calls = try ctx.unwrap(Self.pauseCalls[adblock], "AdBlock's pause calls")
+        let site = "www.timeanddate.com"
+        let listed = DRMRouteMatcher.e2eHosts
+        DRMRouteMatcher.e2eHosts = listed.union([site])
+        defer { DRMRouteMatcher.e2eHosts = listed }
+        for (kind, body) in [("pause", calls.pause), ("resume", calls.resume)] {
+          // The site's page in front, so the popup's call is for that site (not the fixture's).
+          let (_, sitePage) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "compile-tabs-site"])
+          sitePage.load(try ctx.unwrap(URL(string: "https://\(site)/"), "the site"))
+          await ctx.sleep(10)
+          let answers = host.relayAnswerHistory[adblock]?.count ?? 0
+          system.togglePopup(adblock)
+          guard await Self.poll(15, { system.popup?.extensionID == adblock && system.popup?.handle != nil }), let popup = system.popup?.handle else {
+            ctx.log("COMPILE-TABS|\(kind)|no popup"); continue
+          }
+          _ = await Self.poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+          let started = Date()
+          _ = try? await ctx.js(popup, """
+            (() => { (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+              if (!tab || !tab.url) return 'no tab'; const host = new URL(tab.url).hostname; \(body) })(); return true; })()
+            """)
+          await ctx.sleep(1)
+          system.closePopup()
+          let seen = await during(kind, started) { applying(answers) }
+          var after: [String] = []
+          for _ in 1...2 { after.append(await adsOnNewTab()) }
+          ctx.log("COMPILE-TABS|after the \(kind) landed|\(after.joined(separator: " / "))|copies \(host.copyLog.suffix(8))")
+          // A new tab blocks while the change compiles as an open one does (Dew gives it copies of the lists).
+          let through = seen.filter { $0.hasPrefix("adsense loaded") }.count
+          ctx.expect(through == 0, "no new WebKit tab loads the adsense script AdBlock blocks while its \(kind) compiles", seen.joined(separator: " / "))
+        }
+        ctx.expect(settled.allSatisfy { $0.hasPrefix("adsense blocked") }, "settled, AdBlock blocks the adsense script on new tabs", settled.joined(separator: " / "))
+      }
+
+      s.test("live: AdBlock's pause on a site reaches that site's open and new WebKit pages at once, other sites and another extension's rules untouched, and its resume still lands (requests each page makes; counts only)",
+             timeout: 1800, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let extensions = ctx.engine.extensions
+        // Another extension: one rule blocking `dew-other=b` (a pause of AdBlock's mustn't touch it).
+        let fm = FileManager.default
+        let other = fm.temporaryDirectory.appending(path: "e2e-other-blocker-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: other) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew other blocker", "version": "1.0",
+                                                    "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"],
+                                                    "declarative_net_request": ["rule_resources": [["id": "main", "enabled": true, "path": "rules.json"]]]] as [String: Any])
+          .write(to: other.appending(path: "manifest.json"))
+        try JSONSerialization.data(withJSONObject: [["id": 1, "priority": 1, "action": ["type": "block"],
+                                                     "condition": ["urlFilter": "dew-other=b", "resourceTypes": ["xmlhttprequest"]]]])
+          .write(to: other.appending(path: "rules.json"))
+        let otherID = try await extensions.loadUnpacked(at: other)
+        ctx.onCleanup { try? await extensions.uninstall(otherID) }
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        await extensions.refresh()
+        try await ctx.waitUntil("both in WebKit", timeout: 60) {
+          [adblock, otherID].allSatisfy { id in host.statuses.first { $0.id == id }?.loaded == true }
+        }
+        // Settled: AdBlock's dynamic rules applied, its relay's last apply ended, a copy made (10 minutes at most).
+        let started = Date()
+        while Date().timeIntervalSince(started) < 600 {
+          await ctx.sleep(2)
+          let dynamic = (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+          if dynamic, !host.compiling.contains(adblock), host.listCopies.copies[adblock] != nil { break }
+        }
+        await ctx.sleep(10)
+        let site = "www.timeanddate.com"
+        let listed = DRMRouteMatcher.e2eHosts
+        DRMRouteMatcher.e2eHosts = listed.union([site])
+        defer { DRMRouteMatcher.e2eHosts = listed }
+        /// The public site in a new WebKit tab of its own (in front), opened at the site's address.
+        @MainActor func sitePage(_ n: String) async throws -> any BrowserHandle {
+          let (_, page) = try await Self.open(ctx, app, d, w, "/", query: ["n": n], at: try ctx.unwrap(URL(string: "https://\(site)/?dew-n=\(n)"), "the site"))
+          try await ctx.waitUntil("the site loaded (\(n))", timeout: 30) { page.state.url?.host == site && !page.state.isLoading }
+          return page
+        }
+        /// What a page's own requests meet: AdBlock's (the adsense script, which AdBlock blocks unless the site is
+        /// paused) and the other extension's (`dew-other=b`).
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, """
+            Promise.all([
+              fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?dew=' + Math.random(), { mode: 'no-cors', cache: 'no-store' }).then(() => 'adsense goes', () => 'adsense blocked'),
+              fetch(location.origin + '/?dew-other=b&t=' + Math.random(), { mode: 'no-cors', cache: 'no-store' }).then(() => 'other goes', () => 'other blocked'),
+            ]).then((r) => r.join(', '))
+            """))?.string ?? "no answer"
+        }
+        let (_, elsewhere) = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-elsewhere"])
+        // A tab on another site that goes to the paused site while the pause compiles (a typed address, a link).
+        let (_, wanderer) = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-wanderer"])
+        let open = try await sitePage("open")
+        let before = "\(await meets(open)) / elsewhere \(await meets(elsewhere))"
+        ctx.log("PAUSE-AT-ONCE|before: the site's open page \(before)")
+        ctx.expectEqual(before, "adsense blocked, other blocked / elsewhere adsense blocked, other blocked", "before the pause, both extensions block on both pages")
+        /// AdBlock's popup over the site's page in front, running `body`.
+        @MainActor func call(_ body: String) async -> String {
+          system.togglePopup(adblock)
+          defer { if system.popup?.extensionID == adblock { system.closePopup() } }
+          guard await Self.poll(15, { system.popup?.extensionID == adblock && system.popup?.handle != nil }), let popup = system.popup?.handle else { return "no popup" }
+          _ = await Self.poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+          _ = try? await ctx.js(popup, """
+            (() => { window.__dewAtOnce = null; (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+              if (!tab || !tab.url) return 'no tab'; const host = new URL(tab.url).hostname; \(body) })()
+              .then((r) => { window.__dewAtOnce = String(r); }, (e) => { window.__dewAtOnce = 'error: ' + e; }); return true; })()
+            """)
+          var answer = ""
+          _ = await Self.poll(20) { answer = (try? await ctx.js(popup, "window.__dewAtOnce == null ? '' : String(window.__dewAtOnce)"))?.string ?? ""; return !answer.isEmpty }
+          return String(answer.prefix(80))
+        }
+        let calls = try ctx.unwrap(Self.pauseCalls[adblock], "AdBlock's pause calls")
+        // The pause: within a few seconds, long before WebKit's compile lands.
+        let answers = host.relayAnswerHistory[adblock]?.count ?? 0
+        let paused = await call(calls.pause)
+        let landed = { (host.relayAnswerHistory[adblock]?.count ?? 0) > answers && !host.compiling.contains(adblock) }
+        try await ctx.waitUntil("WebKit compiling the pause", timeout: 20, poll: 0.25) { host.compiling.contains(adblock) || landed() }
+        await ctx.sleep(2)
+        let openNow = await meets(open)
+        let fresh = try await sitePage("new")
+        let freshNow = await meets(fresh)
+        let elsewhereNow = await meets(elsewhere)
+        // A navigation to the site that doesn't happen: a tab of its own on another site starts one to the site's port 1
+        // (nothing answers there, so it can't commit) and it's stopped as soon as Dew took AdBlock's list off for it. The
+        // tab stays where it was and gets AdBlock's list back.
+        let (_, stopper) = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-stopped"])
+        let offBefore = host.copyLog.filter { $0.contains("list off a page loading a site it's pausing") }.count
+        stopper.load(try ctx.unwrap(URL(string: "https://\(site):1/?dew-n=stopped"), "the site"))
+        let tookOff = await Self.poll(10) { host.copyLog.filter { $0.contains("list off a page loading a site it's pausing") }.count > offBefore }
+        stopper.stopLoading()
+        await ctx.sleep(1.5)
+        let stayed = stopper.state.url?.host != site
+        let stoppedNow = await meets(stopper)
+        ctx.log("PAUSE-AT-ONCE|a navigation to the site stopped before it committed: list taken off \(tookOff), stayed \(stayed), then \(stoppedNow)|\(host.copyLog.filter { $0.contains("list back") }.suffix(2))")
+        ctx.expect(tookOff && stayed, "the navigation was stopped after Dew took the list off and before it committed (else this checked nothing)")
+        ctx.expectEqual(stoppedNow, "adsense blocked, other blocked", "a tab whose navigation to the site was stopped gets AdBlock's list back")
+        // Pages that arrive at the site by a navigation: the tab on another site, and a new tab that opens on a page of
+        // its own and then loads the site.
+        let siteURL = try ctx.unwrap(URL(string: "https://\(site)/?dew-n=wanderer"), "the site")
+        wanderer.load(siteURL)
+        try await ctx.waitUntil("the tab went to the site", timeout: 30) { wanderer.state.url?.host == site && !wanderer.state.isLoading }
+        let wandererNow = await meets(wanderer)
+        let (_, blankFirst) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "pause-at-once-blank-first"])
+        blankFirst.load(try ctx.unwrap(URL(string: "https://\(site)/?dew-n=blank-first"), "the site"))
+        try await ctx.waitUntil("the new tab loaded the site", timeout: 30) { blankFirst.state.url?.host == site && !blankFirst.state.isLoading }
+        let blankFirstNow = await meets(blankFirst)
+        let compilingThen = !landed()
+        ctx.log("PAUSE-AT-ONCE|paused (\(paused)), \(compilingThen ? "compiling" : "landed"): the site's open page \(openNow); a new page there \(freshNow); "
+                + "a tab that went there \(wandererNow); a new tab that then loaded it \(blankFirstNow); elsewhere \(elsewhereNow)")
+        ctx.log("PAUSE-AT-ONCE|copies: \(host.copyLog.filter { !$0.contains("no compiled list") }.suffix(25).joined(separator: " ; "))|relay \(host.relayConnects.filter { $0.contains(adblock) }.suffix(12).map { $0.replacingOccurrences(of: adblock, with: "") }.joined(separator: "; "))")
+        ctx.expect(compilingThen, "the checks ran before WebKit's compile of the pause landed")
+        ctx.expectEqual(wandererNow, "adsense goes, other blocked", "at once: a tab that goes to the site is paused, the other extension still blocks")
+        ctx.expectEqual(blankFirstNow, "adsense goes, other blocked", "at once: a new tab that then loads the site is paused, the other extension still blocks")
+        ctx.expectEqual(openNow, "adsense goes, other blocked", "at once: the site's open page is paused, the other extension still blocks")
+        ctx.expectEqual(freshNow, "adsense goes, other blocked", "at once: a new page on the site is paused, the other extension still blocks")
+        ctx.expectEqual(elsewhereNow, "adsense blocked, other blocked", "at once: another site keeps blocking")
+        try await ctx.waitUntil("the pause's compile", timeout: 600, poll: 1) { landed() }
+        await ctx.sleep(2)
+        let afterLanding = "open \(await meets(open)); new \(await meets(fresh)); elsewhere \(await meets(elsewhere))"
+        ctx.log("PAUSE-AT-ONCE|the pause landed: \(afterLanding)")
+        ctx.expectEqual(afterLanding, "open adsense goes, other blocked; new adsense goes, other blocked; elsewhere adsense blocked, other blocked",
+                        "once WebKit's compile lands, the pause holds on the site and nowhere else")
+        // The resume: blocking returns on the site when its compile lands.
+        _ = try await sitePage("resume")
+        let resumeAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
+        let resumed = await call(calls.resume)
+        try await ctx.waitUntil("the resume's compile", timeout: 600, poll: 1) {
+          (host.relayAnswerHistory[adblock]?.count ?? 0) > resumeAnswers && !host.compiling.contains(adblock)
+        }
+        await ctx.sleep(2)
+        let afterResume = try await sitePage("after-resume")
+        open.reload(ignoringCache: false)
+        try await ctx.waitUntil("the open page reloaded", timeout: 30) { !open.state.isLoading }
+        let resumedPages = "new \(await meets(afterResume)); open reloaded \(await meets(open))"
+        ctx.log("PAUSE-AT-ONCE|resumed (\(resumed)), landed: \(resumedPages)")
+        ctx.expectEqual(resumedPages, "new adsense blocked, other blocked; open reloaded adsense blocked, other blocked", "after the resume lands, the site blocks again")
+      }
+
+      s.test("live: a second blocker installed while the first's rules first compile: whether its rules apply on WebKit pages (AdBlock, then uBlock Origin Lite during AdBlock's first apply; the first then removed, the ad fixture's two ad scripts counted)",
+             timeout: 2400, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        try await Self.secondBlocker(ctx, first: ("gighmmpiobklfepjocnamgkkbiglidom", "AdBlock"), second: ("ddkjiahejlhfcafbddmgiahcphecmpfh", "uBlock Origin Lite"))
+      }
+
+      s.test("live: a second blocker installed while the first's rules first compile, the other order: uBlock Origin Lite, then AdBlock during uBlock Origin Lite's first apply (the first then removed, the ad fixture's two ad scripts counted)",
+             timeout: 2400, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        try await Self.secondBlocker(ctx, first: ("ddkjiahejlhfcafbddmgiahcphecmpfh", "uBlock Origin Lite"), second: ("gighmmpiobklfepjocnamgkkbiglidom", "AdBlock"))
+      }
+
+      s.test("live: a WebKit page's load while AdBlock's rules compile, measured: a local page loaded every few seconds from AdBlock's install until its rules are in, next to the same load before (load times and relay steps only)",
+             timeout: 1200, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-load-0"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        /// One load of the local page in the WebKit tab: seconds until it ends at that address, or nil after 90 s.
+        @MainActor func load(_ n: String) async -> Double? {
+          let url = fixtures.url("/extension-matrix/light.html", ["n": n])
+          let started = Date()
+          page.load(url)
+          let done = await Self.poll(90) { !page.state.isLoading && page.state.documentURL?.query?.contains("n=\(n)") == true }
+          return done ? Date().timeIntervalSince(started) : nil
+        }
+        /// Whether a relay apply is running: a step logged after its last answer.
+        @MainActor func applying() -> String {
+          let lines = host.relayConnects.filter { $0.contains(adblock) }
+          return lines.last.map { $0.replacingOccurrences(of: adblock, with: "").trimmingCharacters(in: .whitespaces) } ?? "no relay yet"
+        }
+        var before: [Double] = []
+        for i in 1...3 { if let s = await load("compile-load-before-\(i)") { before.append(s) } }
+        ctx.log("COMPILE-LOAD|before AdBlock: \(before.map { String(format: "%.2f", $0) }) s")
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        try await ctx.waitUntil("AdBlock in WebKit", timeout: 60) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        let started = Date()
+        var still = Date(), count = host.relayConnects.count
+        var during: [(at: Int, seconds: Double?, relay: String)] = []
+        var newTabs: [(at: Int, seconds: Double?, relay: String)] = []
+        var before2: [Double] = []
+        for i in 1...2 {
+          let opened = Date()
+          if (try? await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-new-before-\(i)"])) != nil {
+            before2.append(Date().timeIntervalSince(opened))
+          }
+        }
+        ctx.log("COMPILE-LOAD|new tab before AdBlock's install: \(before2.map { String(format: "%.2f", $0) }) s")
+        var n = 0
+        while Date().timeIntervalSince(started) < 900 {
+          n += 1
+          let relay = applying()
+          let seconds = await load("compile-load-\(n)")
+          during.append((Int(Date().timeIntervalSince(started)), seconds, relay))
+          // The same page in a new WebKit tab of its own (a new web view), as the matrix's steps open theirs.
+          let opened = Date()
+          let fresh = try? await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-new-\(n)"])
+          let newTab: Double? = fresh == nil ? nil : Date().timeIntervalSince(opened)
+          newTabs.append((Int(Date().timeIntervalSince(started)), newTab, relay))
+          ctx.log("COMPILE-LOAD|\(Int(Date().timeIntervalSince(started))) s after install|load \(seconds.map { String(format: "%.2f s", $0) } ?? "not done in 90 s")"
+                  + "|new tab \(newTab.map { String(format: "%.2f s", $0) } ?? "didn't show")|relay last: \(relay)")
+          if seconds == nil {
+            ctx.log("COMPILE-LOAD|held load: loading \(page.state.isLoading) (\(Int(page.state.progress * 100))%), url \(page.state.url?.query ?? "-"), document \(page.state.documentURL?.query ?? "-")")
+          }
+          if host.relayConnects.count != count { count = host.relayConnects.count; still = Date() }
+          let dynamic = (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+          if dynamic, Date().timeIntervalSince(still) > 30 { break }
+          await ctx.sleep(3)
+        }
+        for answer in host.relayAnswerHistory[adblock] ?? [] {
+          let report = answer["report"] as? [String: Any] ?? [:]
+          ctx.log("COMPILE-LOAD|answer: ms \((report["ms"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        }
+        let slow = during.filter { ($0.seconds ?? 999) > max(5, 10 * (before.max() ?? 0.5)) }
+        ctx.log("COMPILE-LOAD|\(during.count) loads over AdBlock's applies, \(slow.count) over 5 s or 10× the load before; longest \(during.compactMap { $0.seconds }.max().map { String(format: "%.1f s", $0) } ?? "-"), not done \(during.filter { $0.seconds == nil }.count)")
+        ctx.log("COMPILE-LOAD|\(newTabs.count) new tabs over AdBlock's applies; longest \(newTabs.compactMap { $0.seconds }.max().map { String(format: "%.1f s", $0) } ?? "-"), didn't show \(newTabs.filter { $0.seconds == nil }.count)")
+      }
+
+      s.test("live: AdBlock installed: its dynamic rules land on WebKit's copy with no state given up, its relay waiting out a busy WebKit (the busy retries counted; relay lines and answers only)",
+             timeout: 1200, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "first-compile-page"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        try await ctx.waitUntil("AdBlock in WebKit", timeout: 60) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        let installed = Date()
+        let dynamic = { (host.relayAnswerHistory[adblock] ?? []).contains { (($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0 > 0 && $0["applied"] as? Bool == true } }
+        try await ctx.waitUntil("AdBlock's dynamic rules applied in WebKit", timeout: 900, poll: 2) { dynamic() }
+        let lines = host.relayConnects.filter { $0.contains(adblock) }.map { $0.replacingOccurrences(of: adblock, with: "") }
+        let answers = (host.relayAnswerHistory[adblock] ?? []).map { answer -> String in
+          let report = answer["report"] as? [String: Any] ?? [:]
+          return "applied \(answer["applied"] ?? "-") busy retries \(report["busyRetries"] ?? 0) ms \((report["ms"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")) errors \(report["errors"] ?? answer["error"] ?? "-")"
+        }
+        let busyRetries = (host.relayAnswerHistory[adblock] ?? []).compactMap { (($0["report"] as? [String: Any])?["busyRetries"] as? NSNumber)?.intValue }.reduce(0, +)
+        ctx.log("FIRST-COMPILE|dynamic rules applied \(Int(Date().timeIntervalSince(installed))) s after the install|busy retries \(busyRetries)|relay \(lines.suffix(40).joined(separator: "; "))|answers \(answers.joined(separator: " / "))|copies \(host.copyLog.filter { $0.contains(adblock) }.suffix(6))")
+        ctx.expect(!lines.contains { $0.contains("gave up") }, "no state given up", lines.filter { $0.contains("gave up") }.joined(separator: "; "))
+      }
+
+      s.test("live: AdBlock's rules reaching a WebKit page: how long each of the relay's applies takes from install on (measured)",
+             timeout: 1200, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "adblock-relay"])
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("AdBlock in WebKit", timeout: 60) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        // A WebKit page of its, so its stand-in reads the state.
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "adblock-relay-page"])
+        let started = Date()
+        var seen = 0
+        var reasons: Set<String> = []
+        /// An apply that set AdBlock's dynamic rules (they come a few minutes after install).
+        @MainActor func dynamicApplied() -> Bool {
+          (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+        }
+        while Date().timeIntervalSince(started) < 600, !dynamicApplied() || Date().timeIntervalSince(started) < 120 {
+          await ctx.sleep(5)
+          let answers = host.relayAnswerHistory[adblock] ?? []
+          for answer in answers.dropFirst(seen) {
+            let report = answer["report"] as? [String: Any] ?? [:]
+            let ms = (report["ms"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+            ctx.log("RELAY|AdBlock|\(Int(Date().timeIntervalSince(started))) s|applied \(answer["applied"] ?? "-")|ms: \(ms)|reloaded rulesets \(report["reloaded"] ?? "-")|ruleset change \(report["rulesetChange"] ?? "-") in \(report["rulesetTries"] ?? "-") tries|rule calls \(report["ruleCalls"] ?? "-")|dynamic \(report["dynamicRules"] ?? "-")|session \(report["sessionRules"] ?? "-")|refused \(report["refused"] ?? [:]) \(report["refusedIds"] ?? []) why \(report["refusals"] ?? [])|errors \(report["errors"] ?? answer["error"] ?? "-")")
+          }
+          seen = answers.count
+          // WebKit's own reasons for rules it refused (the context's errors) and for a list it didn't compile (its log).
+          for error in host.context(for: adblock)?.errors ?? [] where reasons.insert("\(error.localizedDescription)").inserted {
+            ctx.log("WEBKIT-ERROR|\(error.localizedDescription.prefix(400))")
+          }
+          // The refused rules themselves, as Chromium's copy has them.
+          let refused = Set(answers.flatMap { (($0["report"] as? [String: Any])?["refusedIds"] as? [Int]) ?? [] })
+          if !refused.isEmpty, !reasons.contains("refused rules logged"),
+             let browser = WebKitExtensionBridge.shared.readyStandInBrowser(of: host, allowingPrivate: false) {
+            reasons.insert("refused rules logged")
+            let json: String = await withCheckedContinuation { done in
+              let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: adblock) { _, json in done.resume(returning: json) }
+              if !started { done.resume(returning: "") }
+            }
+            let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+            for rule in (state["dynamicRules"] as? [[String: Any]] ?? []) + (state["sessionRules"] as? [[String: Any]] ?? [])
+            where refused.contains((rule["id"] as? NSNumber)?.intValue ?? -1) {
+              let body = (try? JSONSerialization.data(withJSONObject: rule, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "\(rule)"
+              ctx.log("REFUSED-RULE|\(body.prefix(600))")
+            }
+          }
+        }
+        if #available(macOS 15.4, *), let store = try? OSLogStore(scope: .currentProcessIdentifier) {
+          let since = store.position(date: started)
+          let entries = (try? store.getEntries(at: since, matching: NSPredicate(format: "subsystem == 'com.apple.WebKit' AND composedMessage CONTAINS[c] 'declarativeNetRequest'"))) ?? AnySequence([])
+          let logged = Array(entries.compactMap { $0 as? OSLogEntryLog })
+          for entry in logged.prefix(40) {
+            ctx.log("WEBKIT-LOG|\(entry.category)|\(entry.composedMessage.prefix(400))")
+          }
+          // Around each "Failed to apply rules": every WebKit line in this process, any level or category, 10 s before
+          // and 2 s after (WebKit logs the cause, if at all, on another line than the rejection).
+          let failures = logged.filter { $0.composedMessage.contains("Failed to apply rules") }.map(\.date)
+          for (index, failure) in failures.prefix(3).enumerated() {
+            let around = (try? store.getEntries(at: store.position(date: failure.addingTimeInterval(-10)),
+                                                matching: NSPredicate(format: "subsystem BEGINSWITH 'com.apple.WebKit'"))) ?? AnySequence([])
+            for case let entry as OSLogEntryLog in around {
+              if entry.date > failure.addingTimeInterval(2) { break }
+              ctx.log("AROUND-FAILURE-\(index + 1)|\(String(format: "%+.2f", entry.date.timeIntervalSince(failure))) s|\(entry.level.rawValue)|\(entry.category)|\(entry.composedMessage.prefix(300))")
+            }
+          }
+        }
+        // A relaunch, as far as the relay sees one: AdBlock unloaded and loaded again (WebKit keeps its rules and their
+        // compiled list), its relay connecting anew. What WebKit has already isn't applied again: no rules call.
+        let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        ctx.log("BEFORE-RELOAD|relay log \(host.relayConnects.filter { $0.contains(adblock) })")
+        let before = host.relayAnswerHistory[adblock]?.count ?? 0
+        host.unloadAll()
+        await engine.syncExtensions()
+        do {
+          try await ctx.waitUntil("AdBlock's relay answers after the reload", timeout: 120, poll: 1) {
+            (host.relayAnswerHistory[adblock]?.count ?? 0) > before
+          }
+        } catch {
+          ctx.log("after the reload: AdBlock \(host.statuses.first { $0.id == adblock }.map { "\($0)" } ?? "not listed"); relays connected \(host.connectedRelays); a ready stand-in \(WebKitExtensionBridge.shared.readyStandInBrowser(of: host, allowingPrivate: false).map(String.init) ?? "none"); relay starts \(host.relayWakes); relay ports \(host.relayConnects)")
+          throw error
+        }
+        await ctx.sleep(10)
+        for answer in (host.relayAnswerHistory[adblock] ?? []).dropFirst(before) {
+          let report = answer["report"] as? [String: Any] ?? [:]
+          ctx.log("RELAUNCH|AdBlock|applied \(answer["applied"] ?? "-")|ms \(report["ms"] ?? "-")|rule calls \(report["ruleCalls"] ?? "-")|skipped \(report["skipped"] ?? "-")|dynamic \(report["dynamicRules"] ?? "-")")
+          ctx.expectEqual((report["ruleCalls"] as? NSNumber)?.intValue ?? -1, 0, "no rules call after the reload")
+          let rulesetsMS = ((report["ms"] as? [String: Any])?["rulesets"] as? NSNumber)?.intValue ?? 0
+          ctx.expect(rulesetsMS < 1000, "no ruleset compile after the reload", "\(rulesetsMS) ms")
+        }
+        let times = (host.relayAnswerHistory[adblock] ?? []).dropLast((host.relayAnswerHistory[adblock]?.count ?? 0) - before).compactMap {
+          ((($0["report"] as? [String: Any])?["ms"] as? [String: Any])?["all"] as? NSNumber)?.doubleValue
+        }
+        ctx.log("AdBlock's relay: \(times.count) applies, worst \(Int(times.max() ?? 0)) ms, all \(times.map { Int($0) })")
+        if let worst = times.max() { ctx.metric("webkit_extensions.adblock_relay_apply_worst_ms", worst, unit: "ms") }
+        ctx.expect(!times.isEmpty, "the relay applied AdBlock's state")
+      }
     }]
+  }
+
+  /// An extension folder's static rules: on by default and in all, in Chrome's count (one per rule).
+  nonisolated static func ruleCounts(in folder: URL) -> String {
+    guard let data = try? Data(contentsOf: folder.appending(path: "manifest.json")),
+          let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let resources = (manifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [[String: Any]] else { return "no rulesets" }
+    var on = 0, all = 0, onSets = 0
+    for resource in resources {
+      guard let path = resource["path"] as? String,
+            let rules = (try? JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: path)))) as? [Any] else { continue }
+      all += rules.count
+      if resource["enabled"] as? Bool == true { on += rules.count; onSets += 1 }
+    }
+    return "\(resources.count) rulesets, \(all) rules; on by default \(onSets) rulesets, \(on) rules"
+  }
+
+  /// The generic element-hiding selectors (`##…`, no domain) of the biggest filter list under `folder`, the first 4000.
+  /// EasyList's generic element-hiding selectors in an eyeo extension's bundled lists (the list on by default; the
+  /// others are language and annoyance lists a person turns on).
+  nonisolated static func genericHidingSelectors(in folder: URL) -> [String] {
+    guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return [] }
+    for case let file as URL in files {
+      let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+      guard lines.prefix(20).contains(where: { $0.trimmingCharacters(in: .whitespaces) == "! Title: EasyList" }) else { continue }
+      let generic = lines.filter { $0.hasPrefix("##") && !$0.hasPrefix("##+") && !$0.contains(":-abp-") }.map { String($0.dropFirst(2)) }
+      return Array(generic.prefix(4000))
+    }
+    return []
+  }
+
+  /// The scripts under `folder` that mention each of `calls`, by call (paths relative to `folder`).
+  nonisolated static func scripts(in folder: URL, calling calls: [String]) -> [String: Set<String>] {
+    var hits: [String: Set<String>] = [:]
+    guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return hits }
+    for case let file as URL in files where ["js", "mjs"].contains(file.pathExtension) {
+      guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+      for call in calls where text.contains(call) {
+        hits[call, default: []].insert(file.path.replacingOccurrences(of: folder.path + "/", with: ""))
+      }
+    }
+    return hits
   }
 
   /// A page at `path` in a workspace of its own, in front (`WebKitRoutingE2ESuites.open`'s steps). An extension's own
@@ -91,8 +1284,8 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
   /// come in front is logged with where Dew is (`whereDewIs`), and opened once more only when a page opened meanwhile is
   /// in front. Its waits record nothing (`poll`), so a retry that works leaves no failure.
   @MainActor static func open(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow, _ path: String,
-                              query: [String: String] = [:], alt: Bool = false) async throws -> (BrowserTab, any BrowserHandle) {
-    let url = try ctx.unwrap(ctx.fixtures, "fixtures").url(path, query, alt: alt)
+                              query: [String: String] = [:], alt: Bool = false, at address: URL? = nil) async throws -> (BrowserTab, any BrowserHandle) {
+    let url = try address ?? ctx.unwrap(ctx.fixtures, "fixtures").url(path, query, alt: alt)
     for attempt in 1...2 {
       let before = pageIDs(d)
       let tree = try await ctx.workspace(d, "WebKit routing", tree: [("page", [])], urls: [url])
@@ -110,11 +1303,183 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
          let tab = UUID(uuidString: id).flatMap({ app.library.tab(withID: $0) }) {
         return (tab, b)
       }
-      whereDewIs(ctx, app, d, w, "not shown (\(attempt) of 2): \(query["n"] ?? path)")
+      let state = d.e2eBrowser(tabID: id).map { b in
+        "the page: shown \(ctx.isDisplayed(d, w, id)), loading \(b.state.isLoading) (\(Int(b.state.progress * 100))%), "
+          + "url \(b.state.url.map { "\($0.host ?? "")\($0.path)" } ?? "none"), document \(b.state.documentURL.map { "\($0.host ?? "")\($0.path)" } ?? "none")"
+      } ?? "the page: no browser"
+      whereDewIs(ctx, app, d, w, "not shown (\(attempt) of 2): \(query["n"] ?? path); \(state)")
+      notShown += 1
+      ctx.log("PRESSURE|\(query["n"] ?? path)|\(pressure())")
       guard let front = newPageInFront(d, before: before, except: id) else { break }
       ctx.log("a page opened meanwhile is in front (\(front)): once more")
     }
     throw E2EFailure(description: "\(query["n"] ?? path) didn't come in front")
+  }
+
+  /// `second` installed right after `first`, while `first`'s rules first compile; once both settle, `first` removed and
+  /// the ad fixture opened in a new WebKit tab and a Chromium one: whether `second`'s rules apply on WebKit pages. If
+  /// not, a relaunch as the relay sees one (every extension unloaded and loaded again) and the same check.
+  @available(macOS 15.4, *)
+  @MainActor static func secondBlocker(_ ctx: E2EContext, first: (id: String, name: String), second: (id: String, name: String)) async throws {
+    guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "second-blocker-first"])
+    let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+    var n = 0
+    let site = "www.timeanddate.com"
+    /// The public site's page in a new tab of an engine, settled: its ad network requests (what each blocker blocks by
+    /// default there), -1 for no page.
+    @MainActor func ads(alt: Bool) async -> String {
+      n += 1
+      let listed = DRMRouteMatcher.e2eHosts
+      DRMRouteMatcher.e2eHosts = alt ? [] : listed.union([site])
+      defer { DRMRouteMatcher.e2eHosts = listed }
+      guard let (_, page) = try? await open(ctx, app, d, w, "/drm/plain.html", query: ["n": "second-blocker-\(n)"], alt: alt),
+            let url = URL(string: "https://\(site)/") else { return "-1" }
+      page.load(url)
+      await ctx.sleep(15)
+      let count = (try? await ctx.js(page, """
+        performance.getEntriesByType('resource').filter((e) => { try { return /doubleclick|googlesyndication|amazon-adsystem|criteo|rubiconproject|pubmatic|adnxs/.test(new URL(e.name).host); } catch (x) { return false; } }).length
+        """))?.double.map(Int.init) ?? -1
+      return "\(count)"
+    }
+    let extensions = ctx.engine.extensions
+    ctx.onCleanup { for id in [first.id, second.id] { try? await extensions.uninstall(id) } }
+    try await WebKitExtensionsE2ESuites.installFromStore(ctx, first.id, first.name)
+    try await ctx.waitUntil("\(first.name) in WebKit", timeout: 60) { host.statuses.first { $0.id == first.id }?.loaded == true }
+    let firstLoaded = Date()
+    try await WebKitExtensionsE2ESuites.installFromStore(ctx, second.id, second.name)
+    try await ctx.waitUntil("\(second.name) in WebKit", timeout: 60) { host.statuses.first { $0.id == second.id }?.loaded == true }
+    // The relay's last step (not its read trace).
+    let lastStep = { (id: String) in host.relayConnects.last { $0.contains(id) && $0.contains(" step ") }?.replacingOccurrences(of: id, with: "") ?? "-" }
+    ctx.log("SECOND-BLOCKER|macOS \(ProcessInfo.processInfo.operatingSystemVersionString)|\(second.name) loaded \(Int(Date().timeIntervalSince(firstLoaded))) s after \(first.name); \(first.name)'s relay then: \(lastStep(first.id))")
+    // Both settled: each relay's last apply ended (its scripts step, the last), AdBlock's dynamic rules applied (they
+    // come a few minutes after install), then no relay step for 30 s (a compile logs nothing while it runs, so silence
+    // alone isn't settled); 15 minutes at most.
+    var count = host.relayConnects.count, still = Date()
+    let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+    while Date().timeIntervalSince(firstLoaded) < 900 {
+      await ctx.sleep(2)
+      if host.relayConnects.count != count { count = host.relayConnects.count; still = Date() }
+      let ended = [first.id, second.id].allSatisfy { lastStep($0).hasSuffix("step scripts") && !(host.relayAnswerHistory[$0] ?? []).isEmpty }
+      let dynamic = ![first.id, second.id].contains(adblock)
+        || (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+      if ended, dynamic, Date().timeIntervalSince(still) > 30 { break }
+    }
+    for id in [first.id, second.id] {
+      let answers = (host.relayAnswerHistory[id] ?? []).map { answer -> String in
+        let report = answer["report"] as? [String: Any] ?? [:]
+        return "applied \(answer["applied"] ?? "-") ms \((report["ms"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")) errors \(report["errors"] ?? answer["error"] ?? "-")"
+      }
+      ctx.log("SECOND-BLOCKER|\(id == first.id ? first.name : second.name)'s relay answers: \(answers.joined(separator: " / "))")
+    }
+    for error in host.context(for: second.id)?.errors ?? [] { ctx.log("SECOND-BLOCKER|\(second.name)'s WebKit error: \(error.localizedDescription.prefix(300))") }
+    let bothChromium = await ads(alt: true)
+    let both = await ads(alt: false)
+    ctx.log("SECOND-BLOCKER|both installed, settled \(Int(Date().timeIntervalSince(firstLoaded))) s after the first loaded|ad requests: Chromium \(bothChromium), WebKit \(both)|copies \(host.copyLog.suffix(6))")
+    ctx.expect((Int(both) ?? 99) <= (Int(bothChromium) ?? 0) + 2, "both installed: a new WebKit tab's ad requests at Chromium's level", "Chromium \(bothChromium), WebKit \(both)")
+    try await extensions.uninstall(first.id)
+    try await ctx.waitUntil("\(first.name) gone from WebKit", timeout: 60) { host.statuses.first { $0.id == first.id } == nil }
+    await ctx.sleep(5)
+    let chromium = await ads(alt: true)
+    let webkit = await ads(alt: false)
+    ctx.log("SECOND-BLOCKER|\(first.name) removed, \(second.name) alone|ad requests: Chromium \(chromium), WebKit \(webkit)")
+    let through = { (webkit: String) in (Int(webkit) ?? 0) > (Int(chromium) ?? 0) + 2 }
+    ctx.expect(!through(webkit), "\(second.name)'s rules apply on WebKit pages as on Chromium's", "ad requests: Chromium \(chromium), WebKit \(webkit)")
+    do {
+      // A relaunch, as the relay sees one: every extension unloaded and loaded again.
+      let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+      host.unloadAll()
+      await engine.syncExtensions()
+      try await ctx.waitUntil("\(second.name) in WebKit again", timeout: 60) { host.statuses.first { $0.id == second.id }?.loaded == true }
+      await ctx.sleep(60)
+      let relaunched = await ads(alt: false)
+      ctx.log("SECOND-BLOCKER|after a relaunch (as the relay sees one)|ad requests: WebKit \(relaunched)|copies \(host.copyLog.suffix(4))")
+      ctx.expect(!through(relaunched), "after a relaunch, \(second.name)'s rules still apply on WebKit pages", "ad requests: Chromium \(chromium), WebKit \(relaunched)")
+    }
+  }
+
+  /// This app sampled for `seconds` (`/usr/bin/sample`): the main thread's frames by how often they were on top, the
+  /// heaviest 12, function names only (no addresses, no page text).
+  nonisolated static func sampleMainThread(seconds: Int) -> String {
+    let out = FileManager.default.temporaryDirectory.appendingPathComponent("dew-sample-\(UUID().uuidString).txt")
+    defer { try? FileManager.default.removeItem(at: out) }
+    let sample = Process()
+    sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    sample.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "\(seconds)", "-mayDie", "-file", out.path]
+    sample.standardOutput = FileHandle.nullDevice
+    sample.standardError = FileHandle.nullDevice
+    do { try sample.run() } catch { return "sample didn't run: \(error.localizedDescription)" }
+    sample.waitUntilExit()
+    guard let text = try? String(contentsOf: out, encoding: .utf8) else { return "no sample" }
+    // The main thread's call graph: each line "<indent><count> <function>  (in <library>) ..."; a leaf is a line the
+    // next doesn't go deeper than. Leaves' samples summed by function.
+    let all = text.components(separatedBy: "\n")
+    guard let start = all.firstIndex(where: { $0.contains("com.apple.main-thread") }) else { return "no main thread in the sample" }
+    let depth = { (line: String) in line.prefix { $0 == " " || $0 == "+" || $0 == "|" || $0 == ":" || $0 == "!" }.count }
+    let base = depth(all[start])
+    var body: [String] = []
+    for line in all[(start + 1)...] {
+      if line.trimmingCharacters(in: .whitespaces).isEmpty || depth(line) <= base { break }
+      body.append(line)
+    }
+    var leaves: [String: Int] = [:]
+    for (i, line) in body.enumerated() where i + 1 == body.count || depth(body[i + 1]) <= depth(line) {
+      let rest = line.drop { $0 == " " || $0 == "+" || $0 == "|" || $0 == ":" || $0 == "!" }
+      let parts = rest.split(separator: " ", maxSplits: 1)
+      guard parts.count == 2, let count = Int(parts[0]) else { continue }
+      let name = parts[1].components(separatedBy: "  (in ").first?.components(separatedBy: " + ").first ?? String(parts[1])
+      leaves[name, default: 0] += count
+    }
+    // And the app's own frames anywhere on the main thread's stacks, by their samples (where the app's time goes).
+    var own: [String: Int] = [:]
+    for line in body where line.contains("(in Dew") {
+      let rest = line.drop { $0 == " " || $0 == "+" || $0 == "|" || $0 == ":" || $0 == "!" }
+      let parts = rest.split(separator: " ", maxSplits: 1)
+      guard parts.count == 2, let count = Int(parts[0]) else { continue }
+      let name = parts[1].components(separatedBy: "  (in ").first?.components(separatedBy: " + ").first ?? String(parts[1])
+      if name.contains("main") || name.contains("RunLoop") || name.contains("runLoop") { continue }
+      own[name] = max(own[name] ?? 0, count)
+    }
+    let total = leaves.values.reduce(0, +)
+    return "\(total) samples: " + leaves.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key) \($0.value)" }.joined(separator: " ; ")
+      + " || the app's own: " + own.sorted { $0.value > $1.value }.prefix(10).map { "\($0.key) \($0.value)" }.joined(separator: " ; ")
+  }
+
+  /// Pages that didn't come in front (`open`), this launch.
+  @MainActor static var notShown = 0
+
+  /// The Mac's memory pressure and swap, this app's CPU and memory, and WebKit's processes (every app's: they're
+  /// launchd's children) by CPU: a step that stalled under load says how loaded.
+  nonisolated static func pressure() -> String {
+    var level: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+    var swap = xsw_usage()
+    var swapSize = MemoryLayout<xsw_usage>.size
+    sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0)
+    let ps = Process()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-axo", "pid=,%cpu=,rss=,comm="]
+    let pipe = Pipe()
+    ps.standardOutput = pipe
+    try? ps.run()
+    let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    ps.waitUntilExit()
+    let me = ProcessInfo.processInfo.processIdentifier
+    let rows = out.split(separator: "\n").compactMap { line -> (pid: Int32, cpu: Double, mb: Int, name: String)? in
+      let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+      guard parts.count == 4, let pid = Int32(parts[0]), let cpu = Double(parts[1]), let rss = Int(parts[2]) else { return nil }
+      return (pid, cpu, rss / 1024, String(parts[3].split(separator: "/").last ?? ""))
+    }
+    let webkit = rows.filter { $0.name.hasPrefix("com.apple.WebKit") }.sorted { $0.cpu > $1.cpu }
+    let mine = rows.first { $0.pid == me }
+    let levels = [1: "normal", 2: "warn", 4: "critical"]
+    return "pressure \(levels[Int(level)] ?? "\(level)")|swap used \(swap.xsu_used / 1_048_576) MB of \(swap.xsu_total / 1_048_576)"
+      + "|this app \(mine.map { String(format: "%.0f%% CPU, %d MB", $0.cpu, $0.mb) } ?? "-")"
+      + "|WebKit processes \(webkit.count), \(webkit.reduce(0) { $0 + $1.mb }) MB, \(String(format: "%.0f", webkit.reduce(0) { $0 + $1.cpu }))% CPU; busiest "
+      + webkit.prefix(6).map { String(format: "%d %@ %.0f%% %d MB", $0.pid, $0.name.replacingOccurrences(of: "com.apple.WebKit.", with: ""), $0.cpu, $0.mb) }.joined(separator: ", ")
+      + "|Dew apps \(rows.filter { $0.name == "Dew" }.count)"
   }
 
   /// `check` true within `timeout` seconds; nothing is recorded either way (a step tried again).
@@ -171,7 +1536,26 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
     var rows: [String] = []
     // `DEW_MATRIX_ONLY` (ids, comma-separated): only those of the part (a rerun of a few).
     let only = Set((ProcessInfo.processInfo.environment["DEW_MATRIX_ONLY"] ?? "").split(separator: ",").map(String.init))
+    // `DEW_MATRIX_SAMPLE=1`: the app sampled 8 s in every 40 s through each entry, its main thread's heaviest frames
+    // logged (function names only), with the stalls over 100 ms in the entry.
+    let samples = ProcessInfo.processInfo.environment["DEW_MATRIX_SAMPLE"] == "1"
     for entry in part where only.isEmpty || only.contains(entry.id) {
+      let entryStalls = MainThreadStalls()
+      entryStalls.start()
+      let sampler: Task<Void, Never>? = samples ? Task.detached {
+        var round = 0
+        while !Task.isCancelled {
+          round += 1
+          let top = Self.sampleMainThread(seconds: 8)
+          await MainActor.run { ctx.log("SAMPLE|\(entry.name)|\(round)|\(top)") }
+          try? await Task.sleep(for: .seconds(32))
+        }
+      } : nil
+      defer {
+        sampler?.cancel()
+        entryStalls.stop()
+        ctx.log("ENTRY-STALLS|\(entry.name)|\(entryStalls.summary)")
+      }
       var cells = [entry.id, entry.name]
       func cell(_ value: String) { cells.append(value.replacingOccurrences(of: "|", with: "/")) }
       do {
@@ -192,10 +1576,18 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
       let status = host.statuses.first { $0.id == entry.id }
       cell(status?.loaded == true ? "ok" : "no: \(status?.problems.joined(separator: "; ") ?? "not listed")")
       ctx.expect(status?.loaded == true, "\(entry.name) loaded into WebKit", status?.problems.joined(separator: "; "))
+      ctx.log("MATRIX-ERRORS-AT|\(entry.name)|loaded into WebKit: \((host.context(for: entry.id)?.errors ?? []).count)")
+      // Read off the main thread (a big blocker's rulesets are megabytes of JSON).
+      if let clone = host.cloneFolder(of: entry.id) {
+        let counts = await Task.detached(priority: .utility) { Self.ruleCounts(in: clone) }.value
+        ctx.log("MATRIX-RULES|\(entry.name)|\(counts)")
+      }
       let manifest = host.context(for: entry.id)?.webExtension.manifest ?? [:]
       // Its background is Chromium's copy's alone (the bridge): WebKit's clone has none.
-      cell(manifest["background"] == nil ? "Chromium's" : "no: WebKit's copy has one")
-      ctx.expect(manifest["background"] == nil, "\(entry.name)'s WebKit copy has no background")
+      // Its own background runs in Chromium only: WebKit's copy has none, or Dew's relay.
+      let ownBackground = manifest["background"] != nil && !WebKitExtensionClone.hasRelay(manifest)
+      cell(ownBackground ? "no: WebKit's copy has one" : "Chromium's")
+      ctx.expect(!ownBackground, "\(entry.name)'s WebKit copy runs none of its own background")
       // A worker's first run may open a page of its own (a welcome page, in front, as Chrome does): its checks start once
       // no new page has opened for 5 s (else the welcome page takes the front mid-check and closes a popup).
       let settleStart = Date()
@@ -213,8 +1605,20 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
       } else {
         cell("-")
       }
+      ctx.log("MATRIX-ERRORS-AT|\(entry.name)|after settling: \((host.context(for: entry.id)?.errors ?? []).count)")
       cell(await Self.popup(ctx, app, d, w, entry, manifest))
+      ctx.log("MATRIX-ERRORS-AT|\(entry.name)|after its popup: \((host.context(for: entry.id)?.errors ?? []).count)")
+      let installedAt = Date()
       let (chromium, webkit) = await Self.feature(ctx, app, d, w, entry)
+      if case .blocksAds = entry.feature, webkit != chromium {
+        // Measured: whether WebKit's copy blocks later (its rules compiling), and when.
+        for minute in [2, 4] {
+          let wait = Double(minute * 60) - Date().timeIntervalSince(installedAt)
+          if wait > 0 { await ctx.sleep(wait) }
+          let (_, later) = await Self.feature(ctx, app, d, w, entry)
+          ctx.log("MATRIX-LATER|\(entry.name)|\(Int(Date().timeIntervalSince(installedAt))) s after its checks began: WebKit \(later)")
+        }
+      }
       cell(chromium)
       cell(webkit)
       // Its main feature does on a WebKit page what it does on a Chromium page (a feature that shows nothing on Chromium
@@ -234,6 +1638,165 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           }
         }
         ctx.log("MATRIX-LOCAL|\(entry.id)|\(entry.name)|" + local.joined(separator: "|"))
+        // Element hiding (a blocker's cosmetic filters), in the top frame and a same-origin frame, in each engine; and any
+        // frame of the extension's own pages on the WebKit page (measured, not failed yet).
+        for alt in [true, false] {
+          guard let (_, page) = try? await Self.open(ctx, app, d, w, "/extension-matrix/elemhide.html", query: ["n": "matrix-elemhide"], alt: alt)
+          else { continue }
+          await ctx.sleep(5)
+          _ = try? await ctx.js(page, "(window.__dewHidden = null, window.__elemhide().then((v) => { window.__dewHidden = v; }), true)")
+          let hidden = (try? await ctx.waitForJS(page, "window.__dewHidden", timeout: 15))?.string ?? "no answer"
+          let frames = (try? await ctx.js(page, "JSON.stringify([...document.querySelectorAll('iframe')].map((f) => f.src).filter((s) => !s.startsWith('http')))"))?.string ?? "-"
+          ctx.log("MATRIX-ELEMHIDE|\(entry.name)|\(alt ? "Chromium" : "WebKit")|\(hidden)|its own frames \(frames)")
+        }
+        // Element hiding with the blocker's own generic selectors (an eyeo list's plain class and id ones), in the top
+        // document and in a same-origin frame: what each engine's copy hides. The frame's needs its frame known to the
+        // extension's Chromium copy (webNavigation).
+        let own = extensions.installedFolder(of: entry.id).map { Self.genericHidingSelectors(in: $0.appending(path: "data/rules/abp")) } ?? []
+        let simple = own.filter { $0.range(of: "^[.#][A-Za-z][A-Za-z0-9_-]*$", options: .regularExpression) != nil }.prefix(300)
+        if !simple.isEmpty {
+          let list = String(decoding: try JSONSerialization.data(withJSONObject: Array(simple)), as: UTF8.self)
+          var hiddenIn: [String: (top: Int, frame: Int)] = [:]
+          // On a host EasyList doesn't exempt from generic hiding (it exempts localhost and 127.0.0.1 themselves): the
+          // fixture server at the IPv6 loopback, an address rather than a name under .localhost, which WebKit's network
+          // process on macOS 15 doesn't find.
+          let local = try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/elemhide.html", [:], alt: false)
+          let namedURL = try ctx.unwrap(URL(string: "http://[::1]:\(try ctx.unwrap(local.port, "the fixture port"))\(local.path)"), "the IPv6 address")
+          for alt in [true, false] {
+            let listed = DRMRouteMatcher.e2eHosts
+            DRMRouteMatcher.e2eHosts = alt ? [] : listed.union(["::1"])
+            defer { DRMRouteMatcher.e2eHosts = listed }
+            guard let (_, page) = try? await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "matrix-elemhide-own"], alt: alt)
+            else { continue }
+            page.load(namedURL)
+            await ctx.sleep(4)
+            _ = try? await ctx.js(page, """
+              (window.__dewOwn = null, (async () => {
+                const frame = document.getElementById('frame');
+                if (!frame.contentDocument || frame.contentDocument.readyState !== 'complete') await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+                const sels = \(list);
+                const add = (doc) => sels.map((s) => { const e = doc.createElement('div'); if (s[0] === '.') e.className = s.slice(1); else e.id = s.slice(1);
+                  e.textContent = 'x'; doc.body.appendChild(e); return e; });
+                const top = add(document), inFrame = add(frame.contentDocument);
+                await new Promise((r) => setTimeout(r, 8000));
+                const hidden = (els) => els.filter((e) => e.ownerDocument.defaultView.getComputedStyle(e).display === 'none').length;
+                window.__dewOwn = JSON.stringify({ top: hidden(top), frame: hidden(inFrame), of: sels.length });
+              })(), true)
+              """)
+            let result = (try? await ctx.waitForJS(page, "window.__dewOwn", timeout: 30))?.string ?? "no answer"
+            ctx.log("MATRIX-ELEMHIDE-OWN|\(entry.name)|\(alt ? "Chromium" : "WebKit")|\(result)")
+            let parsed = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any]
+            if let top = parsed?["top"] as? Int, let frame = parsed?["frame"] as? Int { hiddenIn[alt ? "Chromium" : "WebKit"] = (top, frame) }
+          }
+          ctx.expect((hiddenIn["Chromium"]?.frame ?? 0) > 0, "\(entry.name) hides something in a frame on Chromium (the check's base)", "\(hiddenIn)")
+          if let chromium = hiddenIn["Chromium"], let webkit = hiddenIn["WebKit"], chromium.frame > 0 {
+            ctx.expect(webkit.frame >= chromium.frame - 2, "\(entry.name) hides in a frame of a WebKit page as in Chromium's",
+                       "Chromium \(chromium.frame), WebKit \(webkit.frame) of \(simple.count) in the frame")
+          }
+        }
+      }
+      if ["gighmmpiobklfepjocnamgkkbiglidom", "cfhdojbkjhnklbpkdaibdccddilifddb"].contains(entry.id) {
+        // Its content scripts in a WebKit page's frames read what the extension knows of their frame: none fails.
+        let hostnames = (host.context(for: entry.id)?.errors ?? []).filter { $0.localizedDescription.contains("reading 'hostname'") }
+        ctx.expect(hostnames.isEmpty, "\(entry.name)'s content scripts know their frame on WebKit pages", "\(hostnames.count) \"reading 'hostname'\" errors")
+      }
+      ctx.log("MATRIX-ERRORS-AT|\(entry.name)|after its checks: \((host.context(for: entry.id)?.errors ?? []).count)|frame call order "
+              + WebKitExtensionBridge.shared.frameCallOrder.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))
+      if entry.id == "bkdgflcldnnnapblkhphbgpggdiikppg" {
+        // DuckDuckGo's tracker blocking on a public page (read only), in each engine: requests to well-known tracker and
+        // ad hosts that reached the network. Its blocklist is dynamic rules: the WebKit check waits for its relay to have
+        // applied them (a compile of half a minute or so after install), and logs when that was.
+        let ddgStart = Date()
+        try? await ctx.waitUntil("DuckDuckGo's dynamic rules applied in WebKit", timeout: 180, poll: 2) {
+          (host.relayAnswerHistory[entry.id] ?? []).contains { ((($0["report"] as? [String: Any])?["ms"] as? [String: Any])?["dynamic"] as? NSNumber)?.intValue ?? 0 > 1000 }
+        }
+        ctx.log("DDG-RULES|applied \(Int(Date().timeIntervalSince(ddgStart))) s into its check|refusals \((host.relayAnswerHistory[entry.id] ?? []).compactMap { ($0["report"] as? [String: Any])?["refusals"] })")
+        var trackers: [String: Int] = [:]
+        for alt in [true, false] {
+          let site = "www.timeanddate.com"
+          let listed = DRMRouteMatcher.e2eHosts
+          DRMRouteMatcher.e2eHosts = alt ? [] : listed.union([site])
+          defer { DRMRouteMatcher.e2eHosts = listed }
+          guard let (_, page) = try? await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "matrix-ddg"], alt: alt) else { continue }
+          page.load(try ctx.unwrap(URL(string: "https://\(site)/"), "a public page"))
+          await ctx.sleep(15)
+          let hosts = (try? await ctx.js(page, """
+            JSON.stringify(performance.getEntriesByType('resource').map((e) => { try { return new URL(e.name).host; } catch (x) { return ''; } })
+              .filter((h) => /google-analytics|googletagmanager|doubleclick|googlesyndication|scorecardresearch|quantserve|amazon-adsystem|criteo|adnxs/.test(h)))
+            """))?.string ?? "[]"
+          let list = (try? JSONSerialization.jsonObject(with: Data(hosts.utf8))) as? [String] ?? []
+          let count = list.count
+          let byHost = Dictionary(grouping: list, by: { $0 }).mapValues(\.count).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+          ctx.log("DDG-HOSTS|\(alt ? "Chromium" : "WebKit")|\(byHost.joined(separator: ", "))")
+          trackers[alt ? "Chromium" : "WebKit"] = count
+          ctx.log("DDG-PROTECTION|\(alt ? "Chromium" : "WebKit")|tracker requests \(count)")
+        }
+        if let chromium = trackers["Chromium"], let webkit = trackers["WebKit"], chromium >= 0, webkit >= 0 {
+          ctx.expect(webkit <= chromium + 2, "DuckDuckGo blocks trackers on a WebKit page as on a Chromium page", "Chromium \(chromium), WebKit \(webkit)")
+        }
+        // Its rules that name those hosts, as its Chromium copy has them (the extension's own data; no page's).
+        if let browser = WebKitExtensionBridge.shared.readyStandInBrowser(of: host, allowingPrivate: false) {
+          let json: String = await withCheckedContinuation { done in
+            let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: entry.id) { _, json in done.resume(returning: json) }
+            if !started { done.resume(returning: "") }
+          }
+          let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+          for kind in ["dynamicRules", "sessionRules"] {
+            let rules = state[kind] as? [[String: Any]] ?? []
+            let naming = rules.filter { rule in
+              let text = (try? JSONSerialization.data(withJSONObject: rule)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+              return ["doubleclick", "amazon-adsystem", "googlesyndication"].contains { text.contains($0) }
+            }
+            let blocking = naming.filter { (($0["action"] as? [String: Any])?["type"] as? String) != "allow" }
+            ctx.log("DDG-RULESET|\(kind)|\(rules.count) rules, \(naming.count) naming those hosts, \(blocking.count) of them not allow")
+            for rule in blocking.prefix(8) {
+              let condition = rule["condition"] as? [String: Any] ?? [:]
+              let shape = condition.map { key, value in "\(key): \((value as? [Any]).map { "\($0.count) items, e.g. \($0.prefix(3))" } ?? "\(value)")" }.sorted()
+              ctx.log("DDG-RULE|\(kind)|id \(rule["id"] ?? "-") priority \(rule["priority"] ?? "-") action \(rule["action"] ?? "-")|\(shape.joined(separator: "; ").prefix(700))")
+            }
+          }
+        }
+      }
+      if let calls = Self.pauseCalls[entry.id] {
+        await Self.pauseOnSite(ctx, app, d, w, entry, calls)
+      }
+      // WebKit's own errors for its copy: a call that reached WebKit's runtime instead of Dew's shim (its messages to the
+      // extension would go nowhere) fails the row; the rest are counted.
+      let nsErrors = (host.context(for: entry.id)?.errors ?? []).map { $0 as NSError }
+      let errors = nsErrors.map(\.localizedDescription)
+      for error in nsErrors where error.localizedDescription.contains("Tab not found") || error.localizedDescription.contains("runtime.") {
+        ctx.log("MATRIX-WEBKIT-ERROR-DETAIL|\(entry.name)|\(error.domain) \(error.code)|\(error.userInfo.map { "\($0.key)=\(String(describing: $0.value).prefix(300))" }.sorted().joined(separator: "; "))")
+      }
+      let missed = errors.filter { $0.contains("runtime.sendMessage") || $0.contains("runtime.connect") || $0.contains("Tab not found") }
+      cell("webkit errors \(errors.count)" + (missed.isEmpty ? "" : ", \(missed.count) past the shim"))
+      for error in Set(errors) { ctx.log("MATRIX-WEBKIT-ERROR|\(entry.id)|\(entry.name)|\(error.prefix(300))") }
+      ctx.expect(missed.isEmpty, "\(entry.name)'s content scripts on a WebKit page talk only through Dew's shim", missed.first)
+      // Its live rules with a tab condition (its Chromium copy's state), which WebKit can't evaluate.
+      if let browser = WebKitExtensionBridge.shared.readyStandInBrowser(of: host, allowingPrivate: false) {
+        let json: String = await withCheckedContinuation { done in
+          let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: entry.id) { _, json in done.resume(returning: json) }
+          if !started { done.resume(returning: "") }
+        }
+        let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        for kind in ["dynamicRules", "sessionRules"] {
+          let tabbed = (state[kind] as? [[String: Any]] ?? []).filter {
+            let condition = $0["condition"] as? [String: Any] ?? [:]
+            return condition["tabIds"] != nil || condition["excludedTabIds"] != nil
+          }
+          if !tabbed.isEmpty {
+            ctx.log("MATRIX-TABBED|\(entry.name)|\(kind)|\(tabbed.count): \(tabbed.prefix(4).map { "id \($0["id"] ?? "-") \(($0["action"] as? [String: Any])?["type"] ?? "-") \(($0["condition"] as? [String: Any])?["tabIds"] ?? "") \(($0["condition"] as? [String: Any])?["excludedTabIds"] ?? "")" })")
+          }
+        }
+      }
+      if let answers = host.relayAnswerHistory[entry.id] {
+        for answer in answers {
+          let report = answer["report"] as? [String: Any] ?? [:]
+          ctx.log("MATRIX-RELAY|\(entry.name)|applied \(answer["applied"] ?? "-")|ms \(report["ms"] ?? "-")|errors \(report["errors"] ?? answer["error"] ?? "-")|refused \(report["refused"] ?? "-")|skipped \(report["skipped"] ?? "-")|busy retries \(report["busyRetries"] ?? "-")")
+          if let kinds = report["refusalKinds"] as? [String: Any], !kinds.isEmpty {
+            ctx.log("MATRIX-REFUSALS|\(entry.name)|" + kinds.map { "\($0.value) × \($0.key)" }.sorted().joined(separator: " // "))
+          }
+        }
+        ctx.log("MATRIX-RELAY|\(entry.name)|connected \(host.connectedRelays.contains(entry.id))")
       }
       rows.append(cells.joined(separator: "|"))
       ctx.log("MATRIX|" + rows.last!)
@@ -253,6 +1816,273 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
   @available(macOS 15.4, *)
   /// The popup check (`popupOnce`), once more only when a page opened during it came in front (an extension's own first
   /// page, a welcome page, closes a popup, as Chrome's does); any other failure is the row's.
+  /// A public WebKit page's frames as kinds and depths (no addresses), the frame reports sent to Chromium so far by
+  /// kind, and the extension's WebKit errors by kind: what the frames its content scripts fail in have in common.
+  @available(macOS 15.4, *)
+  @MainActor static func logFrameKinds(_ ctx: E2EContext, _ page: any BrowserHandle, _ host: WebKitExtensionHost, _ id: String, label: String) async {
+    do {
+      let kinds = (try? await ctx.js(page, """
+        JSON.stringify((() => { const out = {};
+          const walk = (win, depth) => { for (const f of win.document.querySelectorAll('iframe, frame')) {
+            const src = f.getAttribute('src'); let kind = f.hasAttribute('srcdoc') ? 'srcdoc' : !src ? 'no src' : /^about:/i.test(src) ? 'about' : /^javascript:/i.test(src) ? 'javascript' : /^data:/i.test(src) ? 'data' : /^blob:/i.test(src) ? 'blob' : 'address';
+            let inner = null; try { inner = f.contentWindow && f.contentWindow.document; } catch (e) {}
+            kind += inner ? ' readable' : ' other origin';
+            const key = 'depth ' + depth + ' ' + kind; out[key] = (out[key] || 0) + 1;
+            if (inner) walk(f.contentWindow, depth + 1); } };
+          walk(window, 1); return out; })())
+        """))?.string ?? "-"
+      let reports = WebKitExtensionBridge.shared.frameReports.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+        + "|parents " + WebKitExtensionBridge.shared.parentLookups.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+        + "|call order " + WebKitExtensionBridge.shared.frameCallOrder.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+      let errors = Dictionary(grouping: (host.context(for: id)?.errors ?? []).map { String($0.localizedDescription.prefix(60)) }, by: { $0 }).mapValues(\.count)
+      ctx.log("FRAME-KINDS|\(label)|page frames \(kinds)|reports \(reports)|errors \(errors.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: " // "))")
+    }
+  }
+
+  /// Extension `id`'s popup over the page in front (Dew's toolbar click), running `body` (an async function's body that
+  /// returns a string): its answer, or what went wrong.
+  @MainActor static func runInPopup(_ ctx: E2EContext, _ system: ExtensionsSystem, _ id: String, _ body: String) async -> String {
+    try? await ctx.waitUntil("Dew lists \(id)", timeout: 10) { system.model.info(id) != nil }
+    system.togglePopup(id)
+    defer { if system.popup?.extensionID == id { system.closePopup() } }
+    guard await poll(15, { system.popup?.extensionID == id && system.popup?.handle != nil }), let popup = system.popup?.handle else { return "no popup" }
+    _ = await poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+    _ = try? await ctx.js(popup, """
+      (() => { window.__dewRun = null; (async () => { \(body) })().then((r) => { window.__dewRun = String(r); }, (e) => { window.__dewRun = 'error: ' + e; }); return true; })()
+      """)
+    return (try? await ctx.waitForJS(popup, "window.__dewRun", timeout: 20))?.string ?? "no answer"
+  }
+
+  /// Each blocker's own "pause on this site" and its undo, as its popup sends them (from its code): run in its popup over
+  /// the page, with `tab` the popup's active tab and `host` its site. Each returns what the extension answered.
+  static let pauseCalls: [String: (pause: String, resume: String)] = [
+    // uBlock Origin Lite: the site's filtering mode, none to pause, back to what it was.
+    "ddkjiahejlhfcafbddmgiahcphecmpfh": (
+      pause: """
+        const before = await chrome.runtime.sendMessage({ what: 'popupPanelData', origin: 'https://' + host, hostname: host });
+        window.__dewLevel = before && before.level;
+        return JSON.stringify({ was: window.__dewLevel, now: await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: host, level: 0 }) });
+        """,
+      resume: """
+        const level = typeof window.__dewLevel === 'number' ? window.__dewLevel : 2;
+        return JSON.stringify(await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: host, level }));
+        """),
+    // AdBlock: "Pause on this site" (an allowlist rule for the site), then "Resume" for the tab's site.
+    "gighmmpiobklfepjocnamgkkbiglidom": (
+      pause: "return JSON.stringify(await chrome.runtime.sendMessage({ command: 'allowlistTab', url: tab.url }) ?? null);",
+      resume: "return JSON.stringify(await chrome.runtime.sendMessage({ command: 'removeAllAllowlistRulesForTab', tabId: tab.id }) ?? null);"),
+    // Adblock Plus: the popup's switch for the site.
+    "cfhdojbkjhnklbpkdaibdccddilifddb": (
+      pause: "return JSON.stringify(await chrome.runtime.sendMessage({ type: 'filters.allowlist', origin: 'popup', tab: { id: tab.id, url: tab.url } }) ?? null);",
+      resume: "return JSON.stringify(await chrome.runtime.sendMessage({ type: 'filters.unallowlist', origin: 'popup', tab: { id: tab.id, url: tab.url } }) ?? null);"),
+    // Ghostery: "Pause on this site" (always), as its panel saves it in its options, then the pause taken off.
+    "mlomiejdfkolichcflejclcbmpeaniij": (
+      pause: """
+        const { options = {} } = await chrome.storage.local.get('options');
+        options.paused = { ...(options.paused || {}), [host]: { revokeAt: 0 } };
+        await chrome.storage.local.set({ options });
+        await chrome.runtime.sendMessage({ action: 'updateOptions' }).catch(() => {});
+        return JSON.stringify(Object.keys(options.paused));
+        """,
+      resume: """
+        const { options = {} } = await chrome.storage.local.get('options');
+        const paused = { ...(options.paused || {}) };
+        delete paused[host];
+        options.paused = paused;
+        await chrome.storage.local.set({ options });
+        await chrome.runtime.sendMessage({ action: 'updateOptions' }).catch(() => {});
+        return JSON.stringify(Object.keys(options.paused));
+        """),
+    // DuckDuckGo: the popup's protections switch for the site (its allowlist), over the dashboard's port as it sends it.
+    "bkdgflcldnnnapblkhphbgpggdiikppg": (
+      pause: """
+        const port = chrome.runtime.connect({ name: 'privacy-dashboard' });
+        port.postMessage({ messageType: 'setLists', options: { lists: [{ list: 'allowlisted', domain: host, value: true }] } });
+        await new Promise((r) => setTimeout(r, 1500));
+        port.disconnect();
+        return 'sent';
+        """,
+      resume: """
+        const port = chrome.runtime.connect({ name: 'privacy-dashboard' });
+        port.postMessage({ messageType: 'setLists', options: { lists: [{ list: 'allowlisted', domain: host, value: false }] } });
+        await new Promise((r) => setTimeout(r, 1500));
+        port.disconnect();
+        return 'sent';
+        """),
+  ]
+
+  /// A blocker's pause on a public site, through its popup over the site's WebKit page: ad and tracker requests on the
+  /// site in each engine before, paused and resumed (read-only visits; counts only). WebKit's page should go unblocked
+  /// with Chromium's and blocked again with it.
+  @MainActor static func pauseOnSite(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow,
+                                     _ entry: Entry, _ calls: (pause: String, resume: String)) async {
+    let site = "www.timeanddate.com"
+    guard let system = app.extensions else { return }
+    // The main thread's stalls over the same page visits before the pause (the extension settled, no state change
+    // of its own yet): what visits alone cost, against the pause's.
+    let baseline = MainThreadStalls()
+    baseline.start()
+    // Ad networks for the ad blockers, trackers for DuckDuckGo (what each blocks by default).
+    let hosts = entry.id == "bkdgflcldnnnapblkhphbgpggdiikppg"
+      ? "/google-analytics|googletagmanager|doubleclick|googlesyndication|scorecardresearch|quantserve|amazon-adsystem|criteo|adnxs/"
+      : "/doubleclick|googlesyndication|amazon-adsystem|criteo|rubiconproject|pubmatic|adnxs/"
+    /// The site's page in an engine (front), and its ad and tracker requests after it settles.
+    @MainActor func visit(alt: Bool) async -> (page: (any BrowserHandle)?, count: Int) {
+      let listed = DRMRouteMatcher.e2eHosts
+      DRMRouteMatcher.e2eHosts = alt ? [] : listed.union([site])
+      defer { DRMRouteMatcher.e2eHosts = listed }
+      guard let (_, page) = try? await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "matrix-pause"], alt: alt),
+            let url = URL(string: "https://\(site)/") else { return (nil, -1) }
+      page.load(url)
+      await ctx.sleep(15)
+      let count = (try? await ctx.js(page, """
+        performance.getEntriesByType('resource').filter((e) => { try { return \(hosts).test(new URL(e.name).host); } catch (x) { return false; } }).length
+        """))?.double.map(Int.init) ?? -1
+      return (page, count)
+    }
+    // The main thread's stalls while each popup call waits (set for the pause and resume).
+    var callStalls: MainThreadStalls?
+    /// The popup over the page in front, running `body`: what the extension answered.
+    @MainActor func inPopup(_ body: String, changesRules: Bool = false) async -> String {
+      try? await ctx.waitUntil("Dew lists \(entry.name)", timeout: 10) { system.model.info(entry.id) != nil }
+      system.togglePopup(entry.id)
+      defer { if system.popup?.extensionID == entry.id { system.closePopup() } }
+      guard await poll(15, { system.popup?.extensionID == entry.id && system.popup?.handle != nil }), let popup = system.popup?.handle else {
+        return "no popup"
+      }
+      _ = await poll(20) { (try? await ctx.js(popup, "!!(window.chrome && chrome.runtime && chrome.tabs)"))?.truthy == true }
+      let script = """
+        (() => { window.__dewPause = null; window.__dewPauseStep = 'start';
+          (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            window.__dewPauseStep = tab ? (tab.url ? 'tab' : 'tab without its address') : 'no tab';
+            if (!tab || !tab.url) return 'no tab';
+            const host = new URL(tab.url).hostname;
+            window.__dewPauseTab = host;
+            \(body)
+          })().then((r) => { window.__dewPause = String(r); }, (e) => { window.__dewPause = 'error: ' + e; });
+          return true; })()
+        """
+      let asked = Date()
+      // The relay's answers so far: the call's own reach into WebKit is the next applied one, read below whether or not
+      // the popup answers.
+      var relayAnswers: (@MainActor () -> [[String: Any]])?
+      if changesRules, #available(macOS 15.4, *), let host = try? await WebKitExtensionsE2ESuites.host(ctx, app) {
+        let id = entry.id
+        relayAnswers = { host.relayAnswerHistory[id] ?? [] }
+      }
+      let answersBefore = relayAnswers?().count ?? 0
+      ctx.log("PAUSE-TIMING|\(entry.name)|popup call starts at \(MainThreadStalls.stamp())")
+      _ = try? await ctx.js(popup, script)
+      let step = { @MainActor () async -> String in (try? await ctx.js(popup, "window.__dewPauseStep"))?.string ?? "no step" }
+      // An extension may close its popup once it has acted (the pause then shows in the counts, not here): polled, so
+      // a popup gone without answering is "no answer", not a failure.
+      // A popup that loads its page again after the call (DuckDuckGo's does on a resume, on main's Chromium pages too)
+      // loses the call's answer with its document: that is "reloaded", not a wait for an answer that can't come.
+      var answer = ""
+      _ = await poll(20) {
+        answer = (try? await ctx.js(popup, "window.__dewPause == null ? (window.__dewPauseStep === undefined ? 'reloaded' : '') : String(window.__dewPause)"))?.string ?? ""
+        return !answer.isEmpty
+      }
+      if answer == "reloaded" { answer = "its popup loaded again after the call (its own doing): no answer to read" }
+      if answer.isEmpty { answer = "no answer (at \(await step()))" }
+      let took = Int(Date().timeIntervalSince(asked) * 1000)
+      // When WebKit held the change: the relay's first applied answer after the call (up to 20 s).
+      if let relayAnswers {
+        var appliedAfter: Int?
+        _ = await poll(20) {
+          let fresh = relayAnswers().dropFirst(answersBefore)
+          if fresh.contains(where: { $0["applied"] != nil && ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }) {
+            appliedAfter = Int(Date().timeIntervalSince(asked) * 1000)
+          }
+          return appliedAfter != nil
+        }
+        answer += appliedAfter.map { "; WebKit held it about \($0) ms after the call" } ?? "; WebKit's relay applied nothing within 20 s"
+      }
+      let held = callStalls?.within(asked, Date())
+      ctx.log("PAUSE-TIMING|\(entry.name)|popup call took \(took) ms (\(answer.isEmpty ? "-" : String(answer.prefix(120))))"
+              + (held.map { "; main thread stalled \($0.count) times over 100 ms meanwhile, \($0.ms) ms in all" } ?? ""))
+      // The popup is a Chromium page: its answer goes through the app's main thread (Chromium's UI thread), which a
+      // relay's work must not hold (a blocker's storage change sent to every frame held it for seconds).
+      if let held {
+        ctx.expect(held.ms < 1000, "\(entry.name)'s popup call wasn't held by the app's main thread", "\(held.count) stalls, \(held.ms) ms")
+      }
+      let tab = (try? await ctx.js(popup, "window.__dewPauseTab"))?.string ?? "-"
+      return tab == site ? answer : "tab \(tab == "-" ? "none" : "another site"): \(answer)"
+    }
+    /// WebKit's count until it reaches `wanted` (its relay and a compile follow Chromium's change), up to 2 minutes.
+    @MainActor func webkitUntil(_ wanted: (Int) -> Bool) async -> (count: Int, seconds: Int) {
+      let started = Date()
+      var count = await visit(alt: false).count
+      while !wanted(count), Date().timeIntervalSince(started) < 120 { count = await visit(alt: false).count }
+      return (count, Int(Date().timeIntervalSince(started)))
+    }
+    // What its popup reads as its tab over each engine's page (activeTab gives a popup its tab's address).
+    var popupTab: [String] = []
+    for alt in [true, false] {
+      _ = await visit(alt: alt)
+      popupTab.append("\(alt ? "Chromium" : "WebKit") \(await inPopup("return 'read';"))")
+    }
+    ctx.log("MATRIX-POPUP-TAB|\(entry.name)|\(popupTab.joined(separator: "|"))")
+    ctx.expect(!(popupTab[0].hasSuffix("read") && !popupTab[1].hasSuffix("read")), "\(entry.name)'s popup reads its tab over a WebKit page as over a Chromium page",
+               popupTab.joined(separator: "; "))
+    let first = await visit(alt: false)
+    if let page = first.page, #available(macOS 15.4, *), let host = try? await WebKitExtensionsE2ESuites.host(ctx, app) {
+      await Self.logFrameKinds(ctx, page, host, entry.id, label: entry.name)
+    }
+    let before = (chromium: await visit(alt: true).count, webkit: await visit(alt: false).count)
+    _ = await visit(alt: false)
+    // The main thread's stalls over the pause and resume, and the relay's steps meanwhile (when it sent states and began
+    // each apply step): whether a popup's answer can wait behind them.
+    baseline.stop()
+    ctx.log("PAUSE-TIMING|\(entry.name)|before the pause (visits only): main thread \(baseline.summary)")
+    let stalls = MainThreadStalls()
+    stalls.start()
+    callStalls = stalls
+    var relayLogStart = 0
+    var relayAnswerStart = 0
+    if #available(macOS 15.4, *), let host = try? await WebKitExtensionsE2ESuites.host(ctx, app) {
+      relayLogStart = host.relayConnects.count
+      relayAnswerStart = host.relayAnswerHistory[entry.id]?.count ?? 0
+    }
+    let paused = await inPopup(calls.pause, changesRules: true)
+    await ctx.sleep(3)
+    let chromiumPaused = await visit(alt: true).count
+    let webkitPaused = await webkitUntil { $0 > before.webkit + 2 || chromiumPaused <= before.chromium + 2 }
+    _ = await visit(alt: false)
+    let resumed = await inPopup(calls.resume, changesRules: true)
+    await ctx.sleep(3)
+    let chromiumResumed = await visit(alt: true).count
+    let webkitResumed = await webkitUntil { $0 <= chromiumResumed + 2 }
+    stalls.stop()
+    if #available(macOS 15.4, *), let host = try? await WebKitExtensionsE2ESuites.host(ctx, app) {
+      // From a little before the pause: an apply still running then holds the pause's back.
+      let steps = host.relayConnects.dropFirst(max(0, relayLogStart - 12)).filter { $0.contains(entry.id) }.map { $0.replacingOccurrences(of: entry.id, with: "") }
+      let bridge = WebKitExtensionBridge.shared
+      ctx.log("PAUSE-TIMING|\(entry.name)|storage sent so far: \(bridge.storageSends.changes) changes to pages, \(bridge.storageSends.frames) frames running it, \(bridge.storageSends.listening) listening; largest \(bridge.storageBytes.largest) bytes, \(bridge.storageBytes.total) in all; WebKit pages open \(bridge.standInCount)")
+      ctx.log("PAUSE-TIMING|\(entry.name)|main thread \(stalls.summary)|relay \(steps.suffix(45).joined(separator: "; "))|starts \(host.relayWakes.filter { $0.contains(entry.id) }.suffix(10))")
+      // Each answer the relay gave over the pause and resume: each step's time, its calls, and what WebKit then held.
+      for answer in (host.relayAnswerHistory[entry.id] ?? []).suffix(max(0, (host.relayAnswerHistory[entry.id]?.count ?? 0) - relayAnswerStart)) {
+        let report = answer["report"] as? [String: Any] ?? [:]
+        let json = { (value: Any?) in value.flatMap { JSONSerialization.isValidJSONObject($0) ? try? JSONSerialization.data(withJSONObject: $0, options: .sortedKeys) : nil }.map { String(decoding: $0, as: UTF8.self) } ?? "-" }
+        ctx.log("RELAY-ANSWER|\(entry.name)|applied \(answer["applied"] ?? "-")|superseded \(report["superseded"] ?? false)|ms \(json(report["ms"]))"
+                + "|calls \(report["ruleCalls"] ?? "-")|skipped \(json(report["skipped"]))|errors \(json(report["errors"]))|held \(json(report["held"]))"
+                + "|sent dynamic \(report["dynamicRules"] ?? "-"), session \(report["sessionRules"] ?? "-")")
+      }
+    }
+    ctx.log("MATRIX-PAUSE|\(entry.name)|before Chromium \(before.chromium), WebKit \(before.webkit)"
+            + "|paused (\(paused.prefix(160))) Chromium \(chromiumPaused), WebKit \(webkitPaused.count) after \(webkitPaused.seconds) s"
+            + "|resumed (\(resumed.prefix(160))) Chromium \(chromiumResumed), WebKit \(webkitResumed.count) after \(webkitResumed.seconds) s")
+    // What counts is that WebKit's page follows Chromium's: unblocked when Chromium's is, blocked again when it is.
+    if chromiumPaused > before.chromium + 2 {
+      ctx.expect(webkitPaused.count > before.webkit + 2, "\(entry.name)'s pause on the site lets its WebKit page's ads through, as on Chromium",
+                 "Chromium \(before.chromium) → \(chromiumPaused), WebKit \(before.webkit) → \(webkitPaused.count)")
+    } else {
+      ctx.log("MATRIX-PAUSE|\(entry.name)|the pause didn't show on Chromium either (\(paused.prefix(160)))")
+    }
+    ctx.expect(webkitResumed.count <= chromiumResumed + 2, "\(entry.name) resumed: its WebKit page blocked again, as on Chromium",
+               "Chromium \(chromiumResumed), WebKit \(webkitResumed.count)")
+  }
+
   @MainActor static func popup(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow,
                                _ entry: Entry, _ manifest: [String: Any]) async -> String {
     let (first, displacedBy) = await popupOnce(ctx, app, d, w, entry, manifest)
@@ -409,4 +2239,76 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
     return (chromium, webkit)
   }
 
+}
+
+/// A probe background's first native-port message (`connectNative`), as WebKit's extension engine hands it over.
+@available(macOS 15.4, *)
+@MainActor
+final class NativePortCatcher: NSObject, WKWebExtensionControllerDelegate {
+  /// The first message, and every message in order.
+  var message: [String: Any]? { messages.first }
+  private(set) var messages: [[String: Any]] = []
+  private(set) var port: WKWebExtension.MessagePort?
+  func webExtensionController(_ controller: WKWebExtensionController, connectUsing port: WKWebExtension.MessagePort,
+                              for extensionContext: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+    self.port = port
+    port.messageHandler = { [weak self] message, _ in
+      MainActor.assumeIsolated { if let message = message as? [String: Any] { self?.messages.append(message) } }
+    }
+    completionHandler(nil)
+  }
+}
+
+
+/// One `NativePortCatcher` per extension context, for a controller with several extensions.
+@available(macOS 15.4, *)
+@MainActor
+final class NativePortCatchers: NSObject, WKWebExtensionControllerDelegate {
+  var byContext: [ObjectIdentifier: NativePortCatcher] = [:]
+  func webExtensionController(_ controller: WKWebExtensionController, connectUsing port: WKWebExtension.MessagePort,
+                              for extensionContext: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+    guard let catcher = byContext[ObjectIdentifier(extensionContext)] else { return completionHandler(nil) }
+    catcher.webExtensionController(controller, connectUsing: port, for: extensionContext, completionHandler: completionHandler)
+  }
+}
+
+/// Stalls of the app's main thread (which is also Chromium's UI thread, so a stall holds up every Chromium page and
+/// popup): a timer every 20 ms on the main run loop notes each gap over 100 ms, with when it ended (the relay's stamp
+/// clock, `WebKitExtensionHost.stamp`).
+@MainActor final class MainThreadStalls {
+  private var timer: Timer?
+  private var last = Date()
+  private(set) var stalls: [(endedAt: String, ms: Int)] = []
+  /// When each stall ended (seconds since 1970), with its length.
+  private(set) var ends: [(at: Double, ms: Int)] = []
+  /// The stalls that ended in `from...to` (seconds since 1970): their count and total ms.
+  func within(_ from: Date, _ to: Date) -> (count: Int, ms: Int) {
+    let inside = ends.filter { $0.at >= from.timeIntervalSince1970 && $0.at <= to.timeIntervalSince1970 + 0.1 }
+    return (inside.count, inside.map(\.ms).reduce(0, +))
+  }
+  func start() {
+    last = Date()
+    let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let now = Date()
+        let gap = Int(now.timeIntervalSince(self.last) * 1000)
+        if gap > 100 {
+          self.stalls.append((Self.stamp(), gap))
+          self.ends.append((now.timeIntervalSince1970, gap))
+        }
+        self.last = now
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
+  }
+  func stop() { timer?.invalidate(); timer = nil }
+  /// Now on the relay's stamp clock (`WebKitExtensionHost.stamp`).
+  nonisolated static func stamp() -> String { String(format: "%.1f", Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000)) }
+  /// The longest stall and the count over 100 ms, and the five longest with when they ended.
+  var summary: String {
+    let worst = stalls.sorted { $0.ms > $1.ms }.prefix(5).map { "\($0.ms) ms at \($0.endedAt)" }
+    return "longest \(stalls.map(\.ms).max() ?? 0) ms, \(stalls.count) over 100 ms [\(worst.joined(separator: ", "))]"
+  }
 }

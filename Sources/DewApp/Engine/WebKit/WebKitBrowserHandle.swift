@@ -1103,6 +1103,11 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
       if let delegate { applySiteSettings(delegate.browser(self, siteSettingsFor: url), to: preferences) }
       engine?.storageAccess.sweep()  // a grant that ran out: WebKit's own yes goes before the page's frames ask
     }
+    // A site an extension is pausing while WebKit compiles the pause: its list comes off this page before the load, once
+    // WebKit loads it here (not one canceled, moved to Chromium or saved).
+    if #available(macOS 15.4, *), policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url {
+      extensionHost(of: webView)?.pageNavigating(self, to: url)
+    }
     return (policy, preferences)
   }
 
@@ -1118,6 +1123,13 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     if let policy = settings.webKitAutoplayPolicy, preferences.responds(to: NSSelectorFromString("_setAutoplayPolicy:")) {
       preferences.setValue(policy, forKey: "autoplayPolicy")
     }
+  }
+
+  /// The extension host whose controller this page's WebKit view runs, if any.
+  @available(macOS 15.4, *)
+  private func extensionHost(of webView: WKWebView) -> WebKitExtensionHost? {
+    guard let controller = webView.configuration.webExtensionController else { return nil }
+    return engine?.extensionHosts.first { $0.controller === controller }
   }
 
   /// HTTPS-First, as on a Chromium page (`HttpsFirst`): an http address is tried over https first, and a site whose https
@@ -1241,10 +1253,16 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    if #available(macOS 15.4, *), navigationAction.targetFrame?.isMainFrame == true {
+      extensionHost(of: webView)?.pageNavigationEnded(self, committed: false, becameDownload: true)
+    }
     engine?.adopt(download, from: self)
   }
 
   func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    if #available(macOS 15.4, *), navigationResponse.isForMainFrame {
+      extensionHost(of: webView)?.pageNavigationEnded(self, committed: false, becameDownload: true)
+    }
     // The page stays where it was, as a Chromium page does, before the download is reported (WebKit's `url` still says
     // the load's address until its provisional load ends). A new page with no document yet is the download's.
     if navigationResponse.isForMainFrame, let document = committedURL, state.url != document {
@@ -1285,6 +1303,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     provisional = false
+    if #available(macOS 15.4, *) { extensionHost(of: webView)?.pageNavigationEnded(self, committed: true) }
     // A new document: its stand-in loads the placeholder at its address (one extension, Chromium's).
     if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageChanged(self, newDocument: true) }
     var s = state
@@ -1339,6 +1358,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if #available(macOS 15.4, *) { extensionHost(of: webView)?.pageNavigationEnded(self, committed: false) }
     if let tried = httpsTryFailure(error) {
       // A failure that says nothing about the site (offline, a name that doesn't resolve) is its own card, at the http
       // address the person asked for: its Try Again and the retry when the network is back try https first again.

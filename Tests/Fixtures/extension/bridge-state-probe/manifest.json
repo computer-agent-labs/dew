@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge State Probe",
+  "version": "1.0",
+  "description": "C3 E2E: what an extension sets up at run time in Chromium (a dynamic rule, a session rule, a ruleset turned on, a static rule turned off, a registered content script) reaches its copy on WebKit pages, and goes again when it's taken back.",
+  "permissions": ["declarativeNetRequest", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "sw.js" },
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "base", "enabled": true, "path": "base.json" },
+      { "id": "later", "enabled": false, "path": "later.json" }
+    ]
+  },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start" }]
+}

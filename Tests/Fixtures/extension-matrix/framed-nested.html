@@ -1,0 +1,18 @@
+<!doctype html>
+<html data-fixture="extension-matrix.framed-nested">
+<head><meta charset="utf-8"><title>A page with nested frames and a written one</title>
+<script src="/__config.js"></script><script src="/lib/fixture.js"></script></head>
+<body>
+<h1>Nested frames</h1>
+<!-- A same-origin frame, a frame that has a frame of its own (another site's), and a frame the page writes itself (no
+     address: about:blank). -->
+<iframe id="same" src="/extension-matrix/light.html?k=same" style="width:300px;height:150px"></iframe>
+<iframe id="outer" src="/extension-matrix/framed.html?k=outer" style="width:500px;height:300px"></iframe>
+<iframe id="written" style="width:300px;height:150px"></iframe>
+<script>
+const written = document.getElementById('written').contentDocument;
+written.open(); written.write('<!doctype html><p>written</p>'); written.close();
+window.__ready = true;
+</script>
+</body>
+</html>

@@ -23,9 +23,13 @@ struct BridgeExports {
   bool (*placeholder)(int, const char*, const char*) = nullptr;
   bool (*canAccess)(int, const char*, const char*) = nullptr;
   bool (*tabCallDone)(int, const char*, int) = nullptr;
+  bool (*state)(int, const char*, void*, DoneFn) = nullptr;
+  // Optional (an engine from before them has neither): a page's subframes, and a stand-in's tab id.
+  bool (*frame)(int, const char*, const char*) = nullptr;
+  int (*tabID)(int) = nullptr;
   bool complete() const {
     return setHandler && setStandIn && open && post && close && pending && storage && injectDone && captureDone && placeholder &&
-           canAccess && tabCallDone;
+           canAccess && tabCallDone && state;
   }
 };
 
@@ -50,6 +54,9 @@ const BridgeExports& Exports() {
     e.placeholder = (bool (*)(int, const char*, const char*))EngineExport(handle, "extension_bridge_load_placeholder_v1");
     e.canAccess = (bool (*)(int, const char*, const char*))EngineExport(handle, "extension_bridge_can_access_v1");
     e.tabCallDone = (bool (*)(int, const char*, int))EngineExport(handle, "extension_bridge_tab_call_done_v1");
+    e.state = (bool (*)(int, const char*, void*, DoneFn))EngineExport(handle, "extension_state_v1");
+    e.frame = (bool (*)(int, const char*, const char*))EngineExport(handle, "extension_bridge_frame_v1");
+    e.tabID = (int (*)(int))EngineExport(handle, "extension_bridge_tab_id_v1");
     if (!e.complete()) {
       e = BridgeExports();
     }
@@ -193,6 +200,15 @@ void Done(void* context, int ok, const char* json) {
          Exports().canAccess((int)browserIdentifier, extensionID.UTF8String, url.absoluteString.UTF8String);
 }
 
++ (BOOL)reportFrameInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID event:(NSString*)json {
+  return Exports().complete() && Exports().frame && json.UTF8String &&
+         Exports().frame((int)browserIdentifier, extensionID.UTF8String, json.UTF8String);
+}
+
++ (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier {
+  return Exports().complete() && Exports().tabID ? Exports().tabID((int)browserIdentifier) : -1;
+}
+
 + (BOOL)answerCapture:(NSInteger)request dataURL:(NSString*)dataURL error:(NSString*)error {
   return Exports().complete() && Exports().captureDone((int)request, dataURL.UTF8String, error.UTF8String);
 }
@@ -214,6 +230,20 @@ void Done(void* context, int ok, const char* json) {
   void* context = (__bridge_retained void*)[completion copy];
   if (!Exports().storage((int)browserIdentifier, extensionID.UTF8String, area.UTF8String, operation.UTF8String,
                          argumentsJSON.UTF8String, fromContentScript, context, &Done)) {
+    (void)(__bridge_transfer id)context;
+    return NO;
+  }
+  return YES;
+}
+
++ (BOOL)extensionStateInBrowser:(NSInteger)browserIdentifier
+                      extension:(NSString*)extensionID
+                     completion:(void (^)(BOOL, NSString*))completion {
+  if (!Exports().complete() || !completion) {
+    return NO;
+  }
+  void* context = (__bridge_retained void*)[completion copy];
+  if (!Exports().state((int)browserIdentifier, extensionID.UTF8String, context, &Done)) {
     (void)(__bridge_transfer id)context;
     return NO;
   }

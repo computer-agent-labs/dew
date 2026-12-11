@@ -6,7 +6,9 @@
   "permissions": [
     "storage",
     "scripting",
-    "tabs"
+    "tabs",
+    "webNavigation",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -23,7 +25,8 @@
         "cs.js"
       ],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true
     }
   ],
   "action": {

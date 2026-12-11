@@ -212,6 +212,12 @@ final class WebKitBrowserEngine: BrowserEngine {
     // (`WebKitTextChecking`).
     WebKitTextChecking.prepare(configuration)
     WebKitNotifications.shared.prepare(configuration, profile: config.profile)
+    // The extensions' rule lists WebKit won't give this page (one made while an extension's rules compile, or on macOS
+    // 15 any page made after a compile landed): copies of them, before the page exists (`WebKitRuleListCopies`).
+    if #available(macOS 15.4, *), let controller = configuration.webExtensionController,
+       let host = extensionHosts.first(where: { $0.controller === controller }) {
+      host.giveCopies(to: configuration, initialURL: config.initialURL, privatePage: config.profile.isIncognito)
+    }
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    engine: self)
     page.hasOpener = opener != nil
@@ -681,7 +687,7 @@ final class WebKitBrowserEngine: BrowserEngine {
 extension WebKitBrowserEngine {
   /// Chromium's extensions, whose page side WebKit pages run (their grants are kept there).
   var chromiumExtensions: (any ExtensionsController)? { chromium?.extensions }
-  /// This data folder's extension clones (`WebKitExtensionClone.root`).
+  /// This data folder's extension clones (`WebKitExtensionClone.root`), a folder per Chromium profile in it.
   var extensionCloneRoot: URL { WebKitExtensionClone.root(dataRoot: dataRoot) }
 
   /// Chromium, where a WebKit page's stand-in is made (`WebKitExtensionBridge`).
@@ -715,7 +721,7 @@ extension WebKitBrowserEngine {
     let owner = Self.extensionProfile(of: profile)
     let host = WebKitExtensionHost(profile: owner,
                                    identifier: Self.extensionStorageIdentifier(dataRoot: dataRoot, account: account, profileKey: key),
-                                   store: store(for: owner), cloneRoot: extensionCloneRoot)
+                                   store: store(for: owner), cloneRoot: WebKitExtensionClone.root(dataRoot: dataRoot, profileKey: key))
     extensionHostObjects[key] = host
     observeExtensionChanges()
     // Reading Chromium's list and the first sync: what the profile's first page waits for.
@@ -734,7 +740,8 @@ extension WebKitBrowserEngine {
     await host.sync(sources, installed: Set(extensions.installed.map(\.id)))
     // Clones no host loads (an update's old version, an uninstalled or turned-off extension's) go: their hard links
     // would keep files Chromium removed.
-    WebKitExtensionClone.prune(keeping: extensionHosts.reduce(into: Set<URL>()) { $0.formUnion($1.clonesInUse) }, root: extensionCloneRoot)
+    WebKitExtensionClone.pruneProfiles(keeping: extensionHosts.reduce(into: Set<URL>()) { $0.formUnion($1.clonesInUse) },
+                                       base: extensionCloneRoot)
   }
 
   /// A separate profile's host with no page left goes (its extensions unloaded): the next page makes it again. The shared

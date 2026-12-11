@@ -1,5 +1,8 @@
 import AppKit
+import CryptoKit
+import os
 import DewCore
+import DewEngine
 import WebKit
 
 /// One extension a Chromium profile has on, as WebKit pages of that profile load it (`WebKitExtensionHost.sync`).
@@ -39,6 +42,8 @@ struct WebKitExtensionSource: Equatable, Sendable {
 @available(macOS 15.4, *)
 @MainActor
 final class WebKitExtensionHost: NSObject {
+  nonisolated static let log = Logger(subsystem: "com.dewbrowser.macos", category: "webkit-extensions")
+
   /// One extension's state here (the E2E, logs).
   struct Status: Equatable {
     var id: String
@@ -58,6 +63,10 @@ final class WebKitExtensionHost: NSObject {
   /// The pages made with this host's controller (its private pages too), in the order they opened, each with what
   /// follows its title and same-document address (its stand-in follows; a new document is `didCommit`).
   private var pageEntries: [(page: WeakPage, watch: [NSKeyValueObservation])] = []
+  /// The sources of the last sync (a mend loads an extension again from them).
+  private var lastSources: [WebKitExtensionSource]?
+  /// The extensions whose WebKit rules store was mended since they last loaded (once each).
+  private var mended: Set<String> = []
   /// The sync under way: the next waits for it (one extension is never loaded twice).
   private var syncing: Task<Void, Never>?
   /// The first sync has finished: a page made before it waits for it, up to a cap, before its first load
@@ -75,6 +84,54 @@ final class WebKitExtensionHost: NSObject {
   /// Where its clones are made (`WebKitExtensionClone.root`).
   let cloneRoot: URL
 
+  /// Copies of each loaded extension's last compiled rule list, for the new pages WebKit gives none
+  /// (`WebKitRuleListCopies`).
+  let listCopies: WebKitRuleListCopies
+  /// The extensions whose relay is applying a change now (WebKit compiling its rules): from its first rules step to its
+  /// answer.
+  private(set) var compiling: Set<String> = []
+  /// Whether extension `id`'s relay still has work under way (a test's look): a change waiting to be read, a read in
+  /// flight, a state sent and not answered yet, or rules compiling. Log lines can go quiet for seconds while WebKit runs
+  /// one step, so only this says the last change has landed.
+  func relayBusy(_ id: String) -> Bool {
+    relayBursts[id] != nil || relayReads[id] != nil || relaySentDynamic[id]?.isEmpty == false || compiling.contains(id)
+  }
+  /// The extensions Dew just loaded (an install, turned on, a launch), whose rules WebKit compiles as it loads them: until
+  /// WebKit's compiled list file changed (15 minutes at most; one that doesn't change was compiled already). An unload
+  /// starts no compile.
+  private(set) var loadCompiling: Set<String> = []
+  /// The extensions installed this run (no compiled list before their load), until whichever comes first: WebKit wrote
+  /// their first list, their relay's first apply ended (applied or not), or `firstInstallWindow` passed. Their relay
+  /// takes a refused ruleset change for WebKit busy compiling them (and waits it out), not for one it won't take; an
+  /// extension whose first compile writes no list (none of its rulesets on, its ruleset changes refused) mustn't keep the
+  /// long wait.
+  private(set) var firstInstalls: Set<String> = []
+  /// The longest an install counts as one: past the first compiles measured (a big blocker's 44 to 92 s on an M2, about
+  /// 60 s on a macOS 15 VM).
+  static let firstInstallWindow: Duration = .seconds(120)
+  /// Whether WebKit is compiling an extension's rules Dew started: new pages then get no extension's list from WebKit.
+  var anyCompiling: Bool { !compiling.isEmpty || !loadCompiling.isEmpty }
+  /// A site pause each extension sent and WebKit hasn't compiled yet: the sites, whose pages go without its list
+  /// meanwhile.
+  private(set) var pausing: [String: [String]] = [:]
+  /// The site-wide allow rules (`allowAllRequests`) of the state last sent to each relay, and of the last state it
+  /// applied, as sorted JSON: one new against the applied state is a site pause.
+  private var sentAllows: [String: Set<String>] = [:]
+  private var appliedAllows: [String: Set<String>] = [:]
+  /// What happened to the copies, in order (a test's look): copies made, given, lists taken off for a pause.
+  private(set) var copyLog: [String] = []
+
+  /// How many lines `relayConnects`, `relayWakes` and `copyLog` keep each, the newest: 1,000, all in an E2E launch (its
+  /// tests read them by position, and a launch is short). One halving apply can log thousands.
+  nonisolated static let traceLimit = TestLaunch.isE2E() ? Int.max : 1000
+  private static func keep(_ line: String, in log: inout [String]) {
+    log.append(line)
+    if log.count > traceLimit { log.removeFirst(log.count - traceLimit) }
+  }
+  private func noteRelay(_ line: String) { Self.keep(line, in: &relayConnects) }
+  private func noteWake(_ line: String) { Self.keep(line, in: &relayWakes) }
+  private func noteCopy(_ line: String) { Self.keep(line, in: &copyLog) }
+
   /// `identifier`: WebKit's storage for the clones (`WKWebExtensionController.Configuration`); `store`: the website data
   /// their requests use (the profile's); `cloneRoot`: the clones' folder.
   init(profile: ProfileKind, identifier: UUID, store: WKWebsiteDataStore, cloneRoot: URL) {
@@ -83,7 +140,9 @@ final class WebKitExtensionHost: NSObject {
     controller = WKWebExtensionController(configuration: configuration)
     self.profile = profile
     self.cloneRoot = cloneRoot
+    listCopies = WebKitRuleListCopies(folder: cloneRoot.appendingPathComponent(WebKitRuleListCopies.folderName(identifier), isDirectory: true))
     super.init()
+    controller.delegate = self
   }
 
   // MARK: Extensions
@@ -92,6 +151,7 @@ final class WebKitExtensionHost: NSObject {
   /// incognito in place, and unloads what it no longer has. `installed`: Chromium's installed extensions: one unloaded
   /// that isn't among them was uninstalled, and its WebKit data goes too (as Chromium's does).
   func sync(_ sources: [WebKitExtensionSource], installed: Set<String>? = nil) async {
+    lastSources = sources
     let previous = syncing
     let task = Task { @MainActor [weak self] in
       await previous?.value
@@ -113,7 +173,19 @@ final class WebKitExtensionHost: NSObject {
     }
   }
 
-  private func apply(_ sources: [WebKitExtensionSource], installed: Set<String>?) async {
+  private func apply(_ sources: [WebKitExtensionSource], installed given: Set<String>?) async {
+    // A list that says nothing is installed, after one that had extensions this run, deletes nothing: it may be a list
+    // read too early or wrong (the engine passes only a current one; this is the host's own guard). Unloads still follow
+    // the sources; the data of an extension truly uninstalled last goes at the next launch's first sync.
+    var installed = given
+    if let list = given {
+      if list.isEmpty, sawInstalled {
+        installed = nil
+        Self.log.info("an empty installed list after a non-empty one: no WebKit data removed at this sync")
+      } else if !list.isEmpty {
+        sawInstalled = true
+      }
+    }
     // Removals from the last sync end first: an extension installed again loads onto no leftover.
     let pending = removals
     removals = []
@@ -123,15 +195,25 @@ final class WebKitExtensionHost: NSObject {
     let bridge = WebKitExtensionBridge.shared
     var uninstalled = Set<String>()
     for (id, entry) in loaded where wanted[id]?.loadKey != entry.source.loadKey {
+      relays.removeValue(forKey: id)?.disconnect()
       try? controller.unload(entry.context)
       loaded[id] = nil
+      mended.remove(id)
+      listCopies.forget(id)
+      compiling.remove(id)
+      loadCompiling.remove(id)
+      firstInstalls.remove(id)
+      pausing[id] = nil
+      sentAllows[id] = nil
+      appliedAllows[id] = nil
       bridge.extensionUnloaded(id, on: pages)
       if wanted[id] == nil, let installed, !installed.contains(id) { uninstalled.insert(id) }
     }
     if !uninstalled.isEmpty { removeData(of: uninstalled) }
-    // The first sync with Chromium's list: what was uninstalled while no host of this profile was there (no WebKit page
-    // of it this run) goes now.
-    if !hasSynced, let installed { removeData(notIn: installed) }
+    // Every sync with Chromium's list: what it no longer has goes, loaded here or not. One unloaded by a sync that came
+    // while Chromium still listed it (its uninstall not over yet) was left with its folder, which no later sync took; and
+    // what was uninstalled while no host of this profile was there (no WebKit page of it this run) goes at the first.
+    if let installed { removeData(notIn: installed) }
     failures = failures.filter { wanted[$0.key] != nil }
     var allowedInPrivate: [String] = []
     for source in wanted.values {
@@ -169,18 +251,45 @@ final class WebKitExtensionHost: NSObject {
         // Private pages only when Chromium has it allowed in incognito in this profile.
         context.hasAccessToPrivateData = source.incognito
         Self.grant(source.grants, to: context)
+        // WebKit puts its content scripts into the pages already open as it loads: Dew's handler must be there first, or
+        // the shim there finds none and those scripts talk to WebKit's own runtime, which has no tabs.
+        bridge.prepare(source.id, on: pages.filter { !$0.profile.isIncognito || source.incognito })
+        // Its load compiles rules only when it declares rulesets: one without (content scripts only, or dynamic rules alone,
+        // which compile when the relay applies them) gets no list file from WebKit, and counted as compiling it kept new
+        // pages getting copies, and its file looked at every 2 s, for 15 minutes.
+        let compilesAtLoad = Self.declaresRulesets(webExtension.manifest)
+        let compiledBefore = compilesAtLoad ? await compiledListDate(source.id) : nil
+        if compilesAtLoad { loadCompiling.insert(source.id) }
+        if compilesAtLoad, compiledBefore == nil {
+          firstInstalls.insert(source.id)
+          let id = source.id
+          Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.firstInstallWindow)
+            if let self, self.loaded[id]?.context === context { self.firstInstalls.remove(id) }
+          }
+        } else {
+          firstInstalls.remove(source.id)
+        }
         try controller.load(context)
         loaded[source.id] = (source, context, folder)
         failures[source.id] = nil
         bridge.extensionLoaded(source.id, folder: folder)
+        wakeRelay(source.id)
+        if compilesAtLoad { watchForCopy(source.id, changedFrom: compiledBefore) }
       } catch {
         failures[source.id] = String(describing: error)
+        loadCompiling.remove(source.id)
       }
     }
     // Each page runs what applies to it now (an extension loaded while it was open gets it a stand-in); a private page
     // whose click asked for one now allowed there loads again.
     for page in pages { bridge.serve(page, extensions: applicable(to: page)) }
     for id in allowedInPrivate { bridge.accessGranted(id, on: pages) }
+  }
+
+  /// Whether `manifest` declares static rulesets (`declarative_net_request.rule_resources`, one or more).
+  nonisolated static func declaresRulesets(_ manifest: [String: Any]) -> Bool {
+    ((manifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [Any])?.isEmpty == false
   }
 
   /// What Chromium granted, granted here; everything else the extension lists (its required and optional permissions and
@@ -214,6 +323,12 @@ final class WebKitExtensionHost: NSObject {
     if !webExtension.requestedPermissions.union(webExtension.optionalPermissions).contains(.declarativeNetRequestWithHostAccess) {
       context.setPermissionStatus(redirects ? .grantedExplicitly : .unknown, for: .declarativeNetRequestWithHostAccess)
     }
+    // Dew's relay (its background here, `WebKitExtensionClone.rewritten`): its native port is how what the Chromium copy
+    // set up comes over. Dew's, whatever Chromium granted (a change of Chromium's grants mustn't take it).
+    if WebKitExtensionClone.hasRelay(webExtension.manifest) {
+      context.setPermissionStatus(.grantedExplicitly, for: .nativeMessaging)
+      context.setPermissionStatus(.grantedExplicitly, for: .storage)
+    }
   }
 
   /// An uninstalled extension's WebKit data (what WebKit kept for its clone: its compiled rules) goes, as Chromium's does:
@@ -221,6 +336,10 @@ final class WebKitExtensionHost: NSObject {
   private func removeData(of ids: Set<String>) {
     removals.append(Self.removeStorage(in: storageFolder) { ids.contains($0) })
   }
+
+
+  /// Whether a sync this run said an extension was installed (`apply`'s guard against an empty list).
+  private var sawInstalled = false
 
   /// Folder removals under way: the next sync waits for them, so a reinstall right after an uninstall keeps its new data.
   private var removals: [Task<Void, Never>] = []
@@ -263,6 +382,75 @@ final class WebKitExtensionHost: NSObject {
     }
   }
 
+  /// WebKit's store of extension `id`'s dynamic and session rules (`DeclarativeNetRequestRules.db` and its journal) goes.
+  /// An extension turned off while WebKit compiles a change of its rules leaves the store refusing every later change
+  /// ("Failed to add dynamic rule"), through relaunches; cleared once that compile is long over (the mend, when a change
+  /// is refused), its next load starts it anew and the relay sends the Chromium copy's whole state. Cleared right at the
+  /// unload, while WebKit still compiles for it, the next load's relay never connected. Call with the extension unloaded.
+  private func removeRulesStore(_ id: String, why: String) {
+    let fm = FileManager.default
+    if let folder = storageFolder?.appendingPathComponent(id, isDirectory: true),
+       let names = try? fm.contentsOfDirectory(atPath: folder.path) {
+      for name in names where name.hasPrefix("DeclarativeNetRequestRules.db") { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+    }
+    noteRelay(Self.stamp() + "\(id) rules store cleared: \(why)")
+    Self.log.info("\(id, privacy: .public)'s WebKit rules store cleared: \(why, privacy: .public)")
+  }
+
+  /// WebKit's refusals when its rules store can't take a change (adding a rule, deleting rules from it): the store is
+  /// broken, not the rule. macOS 26 words the first as "Failed to add 0 rule." (its count of rules added), later ones
+  /// "Failed to add dynamic rule". A rule WebKit finds invalid says so by its id ("Rule with id N is invalid") or names
+  /// what it can't take, and is no sign.
+  /// Not WebKit's cap ("Failed to add dynamic rules. Maximum number of dynamic and session rules exceeded."): a full
+  /// store is not a broken one, and mending it changes nothing.
+  nonisolated static let brokenStoreRefusals = [#"Failed to add dynamic rule\."#, #"Failed to add \d+ rules?\."#,
+                                                #"Failed to delete rules from dynamic rules storage"#]
+  nonisolated static func isBrokenStore(_ reason: String) -> Bool {
+    brokenStoreRefusals.contains { reason.range(of: $0, options: .regularExpression) != nil }
+  }
+
+  /// A relay answer refused a rule because extension `id`'s rules store is broken (one not cleared at its unload, a quit
+  /// that didn't get to): the copy unloaded, its store cleared, and loaded again, whose relay then applies the whole
+  /// state. Once per load: a store still broken after is logged and left.
+  private func mendRulesStore(_ id: String) {
+    guard let entry = loaded[id], let sources = lastSources else { return }
+    guard mended.insert(id).inserted else {
+      noteRelay(Self.stamp() + "\(id) rules store still refuses rules after its mend: left")
+      Self.log.error("\(id, privacy: .public)'s WebKit rules store still refuses rules after its mend")
+      return
+    }
+    noteRelay(Self.stamp() + "\(id) mending its rules store")
+    relays.removeValue(forKey: id)?.disconnect()
+    try? controller.unload(entry.context)
+    loaded[id] = nil
+    listCopies.forget(id)
+    compiling.remove(id)
+    loadCompiling.remove(id)
+    pausing[id] = nil
+    sentAllows[id] = nil
+    appliedAllows[id] = nil
+    relayed[id] = nil
+    relayFailures[id] = nil
+    WebKitExtensionBridge.shared.extensionUnloaded(id, on: pages)
+    removeRulesStore(id, why: "its store refused a change")
+    reloadAfterMend.insert(id)
+    // And Dew's record of the rules last applied: it's of the broken store (what it held after its refusal), and kept,
+    // the new store's first apply took the same rules as applied already (none held either way) and left them out.
+    try? FileManager.default.removeItem(at: entry.clone.appending(path: Self.relayAppliedFileName))
+    // Noted now, before anything can load it again (the engine's own sync can, before a task here runs): one file stat.
+    if let file = storageFolder?.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName),
+       let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date {
+      staleLists[id] = date
+    }
+    Task { @MainActor [weak self] in await self?.sync(sources) }
+  }
+
+  /// The sources of what's loaded here (a test's look).
+  var loadedSources: [WebKitExtensionSource] { loaded.values.map(\.source) }
+
+  /// Extension `id`'s folder of WebKit data here (a test's look).
+  func storedDataFolder(_ id: String) -> URL? { storageFolder?.appendingPathComponent(id, isDirectory: true) }
+
   /// Whether `id` has WebKit data here (the E2E).
   func hasStoredData(_ id: String) -> Bool {
     storageFolder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(id).path) } ?? false
@@ -283,9 +471,535 @@ final class WebKitExtensionHost: NSObject {
 
   /// Every extension goes (the account closing, its profile's pages all closed or the profile deleted).
   func unloadAll() {
-    for entry in loaded.values { try? controller.unload(entry.context) }
+    for port in relays.values { port.disconnect() }
+    relays.removeAll()
+    for (id, entry) in loaded {
+      try? controller.unload(entry.context)
+      listCopies.forget(id)
+    }
+    mended.removeAll()
+    staleLists.removeAll()
     loaded.removeAll()
     failures.removeAll()
+    compiling.removeAll()
+    loadCompiling.removeAll()
+    firstInstalls.removeAll()
+    pausing.removeAll()
+    sentAllows.removeAll()
+    appliedAllows.removeAll()
+  }
+
+  // MARK: Relays
+
+  /// Each extension's relay (`WebKitExtensionShim.relaySource`, its background here) by id, while connected.
+  private var relays: [String: WKWebExtension.MessagePort] = [:]
+  /// The state last sent to each relay (nothing is sent again while it's the same).
+  private var relayed: [String: String] = [:]
+  /// What each relay last answered (a test's look): applied, and how many rules it refused.
+  private(set) var relayAnswers: [String: [String: Any]] = [:]
+  /// Each relay's answers in order, the last 200 (a test's look: how long each took).
+  private(set) var relayAnswerHistory: [String: [[String: Any]]] = [:]
+  /// The last state on its way to a relay (each waits for the one before).
+  private var relaySends: Task<Void, Never>?
+  /// The read in flight for each extension (one at a time, so a later read never loses to an earlier one), and those
+  /// asked for again meanwhile.
+  private var relayReads: [String: UUID] = [:]
+  private var relayReadAgain: Set<String> = []
+
+  /// What extension `id`'s Chromium copy set up at run time (its rulesets turned on, static rules turned off, dynamic
+  /// and session rules, registered content scripts) goes to its relay, read through a page's stand-in of this host
+  /// (none yet: when one is ready, `WebKitExtensionBridge` asks again). One read at a time per extension; a change told
+  /// meanwhile reads again once it's done.
+  func relayState(_ id: String) {
+    guard let port = relays[id], !port.isDisconnected else { return wakeRelay(id) }
+    _ = port
+    guard let browser = WebKitExtensionBridge.shared.readyStandInBrowser(of: self, allowingPrivate: loaded[id]?.source.incognito == true)
+    else { return noteRelay(Self.stamp() + "\(id) read: no ready stand-in") }
+    if relayReads[id] != nil {
+      relayReadAgain.insert(id)
+      return noteRelay(Self.stamp() + "\(id) read: one in flight, again after it")
+    }
+    let read = UUID()
+    relayReads[id] = read
+    /// This read is over: the next one, if one was asked for.
+    @MainActor func done(_ host: WebKitExtensionHost) {
+      guard host.relayReads[id] == read else { return }
+      host.relayReads[id] = nil
+      if host.relayReadAgain.remove(id) != nil { host.relayState(id) }
+    }
+    let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: id) { [weak self] ok, json in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        guard self.relayReads[id] == read else { return self.noteRelay(Self.stamp() + "\(id) read: answered after its 15 s, dropped") }
+        defer { done(self) }
+        if !ok { self.noteRelay(Self.stamp() + "\(id) read: failed") }
+        if ok, self.relayed[id] == json { self.noteRelay(Self.stamp() + "\(id) read: the same state") }
+        guard ok, let port = self.relays[id], !port.isDisconnected, self.relayed[id] != json,
+              var state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              let entry = self.loaded[id] else { return }
+        self.relayed[id] = json
+        // Static rules Chromium's copy turned off: left out of the clone's ruleset files (a big ruleset is a big file,
+        // so off the main thread), then sent with the rest.
+        let disabled = ((state["disabledRules"] as? [String: [Int]]) ?? [:]).mapValues(Set.init)
+        let clone = entry.clone, original = entry.source.folder
+        // One at a time, in order: a ruleset rewritten for one state is read again with that state, never skipped.
+        let previous = self.relaySends
+        self.relaySends = Task { [weak self] in
+          await previous?.value
+          let (reload, rewriteError) = await Task.detached(priority: .userInitiated) { () -> ([String], String?) in
+            do {
+              return (try WebKitExtensionClone.applyDisabledRules(disabled, clone: clone, original: original), nil)
+            } catch {
+              Self.log.error("static rules turned off in \(id, privacy: .public) not applied to its WebKit copy: \(String(describing: error), privacy: .public)")
+              return ([], String(describing: error))
+            }
+          }.value
+          guard let self, let port = self.relays[id], !port.isDisconnected else { return }
+          // A mended copy: its rulesets turned on again by a call (WebKit says they're on but compiled none after its store
+          // went: no list file, so new pages got none of its rules, static or dynamic), until an apply of it landed.
+          let reloadAll = self.reloadAfterMend.contains(id) ? (state["enabledRulesets"] as? [String] ?? []) : []
+          state["rulesetsToReload"] = Array(Set(reload + reloadAll)).sorted()
+          // Its answer says so (an error: the state goes again, its rewrite tried again), not that all applied.
+          if let rewriteError { state["rewriteError"] = rewriteError }
+          let hash = Self.dynamicHash(state)
+          // The relay leaves WebKit's dynamic rules as they are when they're this state's (the record says so) and nothing
+          // sent before is still unanswered: one that is can change them before this state runs (a pause still applying
+          // when its resume is sent, the record still the state from before the pause).
+          let record = (try? JSONSerialization.jsonObject(with: Data(contentsOf: clone.appending(path: Self.relayAppliedFileName)))) as? [String: Any]
+          if self.relaySentDynamic[id]?.isEmpty != false, record?["hash"] as? String == hash, record?["webkit"] as? String == Self.webKitVersion,
+             let ids = record?["ids"] as? [Int] {
+            state["dynamicApplied"] = ids
+          }
+          state["dynamicHash"] = hash
+          state["webkitTabIds"] = WebKitExtensionBridge.shared.standInTabIDs(of: self)
+          if self.firstInstalls.contains(id) { state["firstInstall"] = true }
+          if let waits = Self.testBusyWaits { state["busyWaits"] = waits }
+          if let fails = Self.testFailCalls { state["failCalls"] = fails }
+          self.notePause(id, state)
+          self.relaySentDynamic[id, default: []].append(hash)
+          self.keepRelayLoaded(id)
+          self.noteRelay(Self.stamp() + "\(id) sent a state")
+          port.sendMessage(state) { [weak self] error in
+            if let error { MainActor.assumeIsolated { self?.noteRelay(Self.stamp() + "\(id) send failed: \(error)") } }
+          }
+        }
+      }
+    }
+    if !started {
+      relayReads[id] = nil
+      relayed[id] = nil
+      return
+    }
+    // A read that never answers (its profile going away) doesn't hold the next ones.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(15))
+      if let self { done(self) }
+    }
+  }
+
+  /// The relay's waits while WebKit is busy, for an E2E run that sets them (`DEW_E2E_RELAY_BUSY_WAITS`: ms, comma
+  /// separated, or `none`), to reach a give-up quickly; nil otherwise (the relay's own), and always outside E2E.
+  nonisolated static let testBusyWaits: [Int]? = {
+    guard TestLaunch.isE2E(), let value = ProcessInfo.processInfo.environment["DEW_E2E_RELAY_BUSY_WAITS"] else { return nil }
+    return value.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+  }()
+
+  /// For an E2E run that sets it (`DEW_E2E_RELAY_FAIL_CALLS`): the relay's first rules calls, this many, come back as
+  /// WebKit's busy refusal without reaching WebKit, through the relay's own retry and Dew's give-up; nil otherwise, and
+  /// always outside E2E.
+  nonisolated static let testFailCalls: Int? = {
+    guard TestLaunch.isE2E(), let value = ProcessInfo.processInfo.environment["DEW_E2E_RELAY_FAIL_CALLS"] else { return nil }
+    return Int(value.trimmingCharacters(in: .whitespaces))
+  }()
+
+  /// The dynamic rules' hash of each state sent to a relay and not answered yet, in order (an answer is for the first).
+  private var relaySentDynamic: [String: [String]] = [:]
+
+  /// The record, in the clone, of the dynamic rules last applied to WebKit's copy (their hash, and the ids WebKit then
+  /// had): WebKit keeps them across launches, and the same rules aren't applied again (each call is a compile).
+  static let relayAppliedFileName = ".dew-relay-applied"
+  /// The WebKit the record (`relayAppliedFileName`) was made with, as the relay's refusal memory keeps its user agent: a
+  /// record from another WebKit isn't trusted (a macOS update can take rules the old one left out, at its cap), so the
+  /// next state applies in full once.
+  nonisolated static let webKitVersion: String = Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    ?? ProcessInfo.processInfo.operatingSystemVersionString
+
+  static func dynamicHash(_ state: [String: Any]) -> String {
+    let rules = state["dynamicRules"] as? [Any] ?? []
+    let data = (try? JSONSerialization.data(withJSONObject: rules, options: .sortedKeys)) ?? Data()
+    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Failed applies in a row, per extension.
+  private var relayFailures: [String: Int] = [:]
+
+  /// A relay's answer: one that didn't apply everything is read and sent again in 10 s (the same state included: Dew
+  /// otherwise sends only a change), at most three times in a row.
+  private func relayAnswered(_ id: String, applied: Bool, answer: [String: Any]) {
+    let hash = relaySentDynamic[id]?.isEmpty == false ? relaySentDynamic[id]?.removeFirst() : nil
+    let report = answer["report"] as? [String: Any] ?? [:]
+    if report["superseded"] as? Bool == true { return }
+    // A pause the extension made for one tab that is a WebKit page: WebKit can't keep it to that tab (the rule is left
+    // out), so Dew says so, once for each extension and page, on that page.
+    for pause in report["tabPauses"] as? [[String: Any]] ?? [] {
+      let tabIDs = Set((pause["tabIds"] as? [NSNumber] ?? []).map(\.intValue))
+      for page in WebKitExtensionBridge.shared.pages(withTabIDs: tabIDs, of: self) {
+        let key = "\(id)|\(ObjectIdentifier(page).hashValue)"
+        guard !tabPausesTold.contains(key) else { continue }
+        Self.log.info("\(id, privacy: .public) paused itself for a WebKit page's tab (rule \(String(describing: pause["id"] ?? "-"), privacy: .public)): left out")
+        if Self.onTabPause?(id, page) == true { tabPausesTold.insert(key) }
+      }
+    }
+    // The state the relay applied says which it was (an answer for a superseded state comes before the one running).
+    // Written only when its dynamic step applied: no error, and no refusal from a broken store (a refusal that names no
+    // rule). Otherwise the next identical state would be taken as applied and its dynamic rules left out.
+    let brokenStore = (report["refusals"] as? [[String: Any]] ?? []).contains { ($0["reason"] as? String).map(Self.isBrokenStore) == true }
+    if !brokenStore, let hash = report["dynamicHash"] as? String ?? hash, let ids = report["dynamicIds"] as? [Int],
+       report["errors"].map({ ($0 as? [String: Any])?["dynamic"] == nil }) ?? true,
+       let clone = loaded[id]?.clone,
+       let data = try? JSONSerialization.data(withJSONObject: ["hash": hash, "ids": ids, "webkit": Self.webKitVersion] as [String: Any]) {
+      try? data.write(to: clone.appending(path: Self.relayAppliedFileName), options: .atomic)
+    }
+    if applied {
+      relayFailures[id] = nil
+      return
+    }
+    let failures = relayFailures[id, default: 0] + 1
+    relayFailures[id] = failures
+    Self.log.error("\(id, privacy: .public)'s WebKit copy didn't apply its state (try \(failures)): \(String(describing: answer["report"] ?? answer["error"] ?? ""), privacy: .public)")
+    guard failures <= 3 else {
+      // Given up for now, never for good: the state goes again at the extension's next change (`stateChanged`) or when
+      // its compiled list is next written (a compile of its landed), whichever comes first.
+      noteRelay(Self.stamp() + "\(id) gave up after \(failures - 1) tries; again at its next change or compile")
+      resendAfterCompile(id)
+      return
+    }
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(10))
+      guard let self else { return }
+      self.relayed[id] = nil
+      self.relayState(id)
+    }
+  }
+
+  /// Extension `id` paused itself for the tab of WebKit page `page` (a rule for that one tab, which WebKit can't keep to
+  /// it): the app tells the person, and returns whether it did (only while the page is in front).
+  static var onTabPause: (@MainActor (_ id: String, _ page: WebKitBrowserHandle) -> Bool)?
+  /// Extension and page pairs already told (`onTabPause`).
+  private var tabPausesTold: Set<String> = []
+
+  /// When each relay was last woken, and for which load of its extension; a wake held back till the 10 s are up.
+  private var relayWoken: [String: (at: Date, context: WKWebExtensionContext)] = [:]
+  private var relayWakeLater: [String: Task<Void, Never>] = [:]
+
+  /// Extension `id`'s relay started, if it has one and it isn't connected: WebKit starts a background by itself only at
+  /// an install (a load of the same version again, as at every launch, waits for an event), and may stop an idle one.
+  /// Once in 10 s at most; the relay connects as it starts (`connectUsing`), and gets the state then.
+  private func wakeRelay(_ id: String, attempt: Int = 1) {
+    guard let context = loaded[id]?.context, WebKitExtensionClone.hasRelay(context.webExtension.manifest),
+          relays[id].map({ $0.isDisconnected }) ?? true else { return }
+    // Once in 10 s at most for the same load of the extension; one held back is done when the 10 s are up.
+    let since = Date().timeIntervalSince(relayWoken[id]?.at ?? .distantPast)
+    if attempt == 1, relayWoken[id]?.context === context, since <= 10 {
+      guard relayWakeLater[id] == nil else { return }
+      relayWakeLater[id] = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(10 - since + 0.1))
+        self?.relayWakeLater[id] = nil
+        self?.wakeRelay(id)
+      }
+      return
+    }
+    relayWoken[id] = (Date(), context)
+    context.loadBackgroundContent { [weak self] error in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.noteWake(Self.stamp() + "\(id) try \(attempt): \(error.map { String(describing: $0) } ?? "started")")
+        if let error {
+          Self.log.error("\(id, privacy: .public)'s relay didn't start (try \(attempt)): \(String(describing: error), privacy: .public)")
+        }
+        // Tried again, 5 s apart, six times in all, until its relay connects: WebKit can refuse while the extension is
+        // still loading, and can answer a start while the background it's ending is still there (no relay then follows).
+        guard attempt < Self.relayWakeTries else { return }
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(5))
+          guard let self, self.loaded[id]?.context === context, self.relays[id].map({ $0.isDisconnected }) ?? true else { return }
+          if error == nil { self.noteWake(Self.stamp() + "\(id) no relay 5 s after try \(attempt)") }
+          self.wakeRelay(id, attempt: attempt + 1)
+        }
+      }
+    }
+  }
+
+  /// The starts of a relay's background, 5 s apart, before Dew waits for the extension's next change.
+  static let relayWakeTries = 6
+
+  /// What each start of a relay returned, in order (a test's look).
+  private(set) var relayWakes: [String] = []
+  /// Each relay port offered, taken or refused, in order (a test's look).
+  private(set) var relayConnects: [String] = []
+  nonisolated static func stamp() -> String { String(format: "%.1f ", Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000)) }
+
+  /// Each relay's keep-alive while a state sent to it waits for its answer.
+  private var relayKeepAlive: [String: Task<Void, Never>] = [:]
+
+  /// Extension `id`'s relay kept loaded while a state sent to it isn't answered: WebKit unloads a background that no
+  /// event woke about 30 s after its last start (a native port doesn't count), and one apply can be several compiles of
+  /// tens of seconds. A start of a running background only restarts that count.
+  private func keepRelayLoaded(_ id: String) {
+    guard relayKeepAlive[id] == nil else { return }
+    relayKeepAlive[id] = Task { @MainActor [weak self] in
+      while true {
+        try? await Task.sleep(for: .seconds(20))
+        guard let self, !Task.isCancelled, let context = self.loaded[id]?.context, let port = self.relays[id], !port.isDisconnected,
+              self.relaySentDynamic[id]?.isEmpty == false else { break }
+        context.loadBackgroundContent { _ in }
+      }
+      self?.relayKeepAlive[id] = nil
+    }
+  }
+
+  /// The extensions whose relay is connected now (a test's look).
+  var connectedRelays: [String] { relays.filter { !$0.value.isDisconnected }.keys.sorted() }
+
+  /// Each extension's wait for its Chromium copy to settle: when the first change of a burst came, and the read due.
+  private var relayBursts: [String: (since: Date, read: Task<Void, Never>)] = [:]
+
+  /// Extension `id`'s Chromium copy changed what it set up at run time: read and sent once it has been quiet for 400 ms
+  /// (2 s after the burst's first change at most), so a burst (an extension turning every ruleset off, then each back on)
+  /// is applied as its end only. Each apply in WebKit can be a compile of tens of seconds.
+  /// Extension `id`'s state again once its compiled list is written again (15 minutes at most; its next change sends
+  /// it anyway).
+  private func resendAfterCompile(_ id: String) {
+    guard let context = loaded[id]?.context else { return }
+    Task { @MainActor [weak self] in
+      let before = await self?.compiledListDate(id)
+      let started = Date()
+      while Date().timeIntervalSince(started) < 900 {
+        try? await Task.sleep(for: .seconds(2))
+        guard let self, self.loaded[id]?.context === context, (self.relayFailures[id] ?? 0) > 3 else { return }
+        if await self.compiledListDate(id) != before {
+          self.relayFailures[id] = nil
+          self.relayed[id] = nil
+          self.noteRelay(Self.stamp() + "\(id) its compile landed: the state again")
+          self.relayState(id)
+          return
+        }
+      }
+    }
+  }
+
+  func stateChanged(_ id: String) {
+    // A change starts the tries afresh (one given up included).
+    relayFailures[id] = nil
+    let since = relayBursts[id]?.since ?? Date()
+    relayBursts[id]?.read.cancel()
+    let wait = max(0, min(0.4, 2 - Date().timeIntervalSince(since)))
+    let read = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled, let self else { return }
+      self.relayBursts[id] = nil
+      self.relayState(id)
+    }
+    relayBursts[id] = (since, read)
+  }
+
+  /// Every connected relay's state again (a stand-in became ready, or its profile's extensions changed).
+  func relayAll() {
+    for id in relays.keys { relayState(id) }
+  }
+
+  // MARK: Rule list copies
+
+  /// Extension `id`'s copy made again from WebKit's file (`listCopies`). After a compile landed (`landed`), WebKit may
+  /// still be writing the file: tried again, up to 5 times a second apart, until it changed. On macOS 15 the new copy
+  /// also goes on every open page (WebKit's own add reaches only the pages open when the extension loaded).
+  private func refreshCopy(_ id: String, landed: Bool = false) {
+    guard let storage = storageFolder, let entry = loaded[id] else { return }
+    let base = entry.context.baseURL
+    let file = storage.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName)
+    let before = listCopies.copies[id]?.modified
+    Task { @MainActor [weak self] in
+      for attempt in 0..<(landed ? 5 : 1) {
+        if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+        guard let self, self.loaded[id]?.context === entry.context else { return }
+        guard await self.mayCopy(id) else { continue }
+        let ok = await self.listCopies.refresh(id, from: file, baseURL: base)
+        let modified = self.listCopies.copies[id]?.modified
+        if ok, !landed || modified != before {
+          self.noteCopy(Self.stamp() + "\(id) copied")
+          if modified != before { self.putCopyOnOpenPages(id) }
+          return
+        }
+        if !ok, attempt == 0 { self.noteCopy(Self.stamp() + "\(id) no copy (no compiled list file, or it didn't open)") }
+      }
+    }
+  }
+
+  /// Mended extensions whose rulesets the next state turns on by a call (`rulesetsToReload`), until an apply of it lands.
+  private var reloadAfterMend: Set<String> = []
+
+  /// The compiled list each mended extension had at its mend (its date): built from the broken store, it's never copied
+  /// (a copy from it would give new pages a list without the rules the store refused). Copies come again from WebKit's
+  /// next write; until then new pages get no copy of that extension.
+  private var staleLists: [String: Date] = [:]
+
+  /// Whether extension `id`'s compiled list may be copied now: not the one from before its mend.
+  private func mayCopy(_ id: String) async -> Bool {
+    guard let stale = staleLists[id] else { return true }
+    guard await compiledListDate(id) == stale else { staleLists[id] = nil; return true }
+    noteCopy(Self.stamp() + "\(id) no copy: its compiled list is from before its mend")
+    return false
+  }
+
+  /// When WebKit last wrote extension `id`'s compiled list (nil: none yet), read off the main thread.
+  private func compiledListDate(_ id: String) async -> Date? {
+    guard let storage = storageFolder else { return nil }
+    return await WebKitRuleListCopies.modificationDate(storage.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName))
+  }
+
+  /// Extension `id` just loaded, its compiled list last written at `before`: a copy of what's there now (the list from
+  /// before, while WebKit compiles), then, once WebKit wrote the file again (its load compile landed; a first install has
+  /// no file until then), a copy of that and the load's compile over (`loadCompiling`). The file is looked at every 2 s,
+  /// 15 minutes at most.
+  private func watchForCopy(_ id: String, changedFrom before: Date?) {
+    guard let storage = storageFolder, let context = loaded[id]?.context else { loadCompiling.remove(id); return }
+    let file = storage.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName)
+    Task { @MainActor [weak self] in
+      let started = Date()
+      defer { if let self, self.loaded[id]?.context === context { self.loadCompiling.remove(id); self.firstInstalls.remove(id) } }
+      if before != nil, let self, await self.mayCopy(id), await self.listCopies.refresh(id, from: file, baseURL: context.baseURL) {
+        self.noteCopy(Self.stamp() + "\(id) copied (the list from before its load)")
+      }
+      while Date().timeIntervalSince(started) < 900 {
+        guard let self, self.loaded[id]?.context === context else { return }
+        let date = await self.compiledListDate(id)
+        if let date, date != before {
+          if await self.mayCopy(id), await self.listCopies.refresh(id, from: file, baseURL: context.baseURL) {
+            self.noteCopy(Self.stamp() + "\(id) copied (its load compile landed)")
+            self.putCopyOnOpenPages(id)
+          } else {
+            self.noteCopy(Self.stamp() + "\(id) no copy (its compiled list didn't open)")
+          }
+          return
+        }
+        try? await Task.sleep(for: .seconds(2))
+      }
+    }
+  }
+
+  /// On macOS 15, extension `id`'s new copy on every open page it applies to (WebKit's own add reaches only the pages open
+  /// when the extension loaded). Not on a page whose site it's pausing, or that is loading one (its list stays off until
+  /// WebKit's compile of the pause lands); a page on a site it's resuming gets its list from before the pause, as
+  /// `resume` gave it.
+  private func putCopyOnOpenPages(_ id: String) {
+    guard WebKitRuleListCopies.givesEveryNewPage, let entry = loaded[id] else { return }
+    let open = pages.filter { !$0.profile.isIncognito || entry.source.incognito }
+    var paused = 0, resumed = 0
+    for page in open {
+      let host = page.webView.url?.host?.lowercased()
+      if listsOffForNavigation[ObjectIdentifier(page)]?.contains(id) == true || host.map({ Self.site($0, isIn: pausing[id] ?? []) }) == true {
+        paused += 1
+        continue
+      }
+      if host.map({ Self.site($0, isIn: resuming[id] ?? []) }) == true, listCopies.hasBeforePause(id) {
+        listCopies.giveBeforePause(to: page.webView.configuration.userContentController, id: id)
+        resumed += 1
+        continue
+      }
+      listCopies.give(to: page.webView.configuration.userContentController, ids: [id])
+    }
+    noteCopy(Self.stamp() + "\(id) copy put on \(open.count - paused - resumed) open pages"
+      + (paused > 0 ? ", not \(paused) on sites it's pausing" : "") + (resumed > 0 ? ", \(resumed) its list from before the pause" : ""))
+  }
+
+  /// The copies a new page gets, on its content controller before its first load: every loaded extension's (on a
+  /// private page, those allowed there) on macOS 15, or while any extension's rules compile; but not an extension pausing
+  /// the site `initialURL` is on (its page goes without that list until WebKit's compile lands, with the pause in it).
+  func giveCopies(to configuration: WKWebViewConfiguration, initialURL: URL?, privatePage: Bool) {
+    guard WebKitRuleListCopies.givesEveryNewPage || anyCompiling, !listCopies.copies.isEmpty else { return }
+    let allowed = Set(loaded.filter { !privatePage || $0.value.source.incognito }.keys)
+    let host = initialURL?.host?.lowercased()
+    let paused = Set(pausing.filter { _, sites in host.map { Self.site($0, isIn: sites) } ?? false }.keys)
+    let given = listCopies.give(to: configuration.userContentController, ids: allowed, except: paused)
+    noteCopy(Self.stamp() + "a new page got \(given.count) copies \(given)" + (paused.isEmpty ? "" : ", not \(paused.sorted()) (pausing its site)"))
+  }
+
+  /// A site pause in the state about to go to extension `id`'s relay (an `allowAllRequests` rule for a site, new since
+  /// the last state): its list comes off that site's open pages at once (WebKit puts it back, with the pause in it, when
+  /// the compile lands), and new pages there go without its copy until then.
+  private func notePause(_ id: String, _ state: [String: Any]) {
+    let rules = ((state["dynamicRules"] as? [[String: Any]]) ?? []) + ((state["sessionRules"] as? [[String: Any]]) ?? [])
+    var allows: [String: [String]] = [:]
+    for rule in rules {
+      let sites = Self.pausedSites(rule)
+      guard !sites.isEmpty, let data = try? JSONSerialization.data(withJSONObject: rule, options: .sortedKeys) else { continue }
+      allows[String(decoding: data, as: UTF8.self)] = sites
+    }
+    sentAllows[id] = Set(allows.keys)
+    // Only against a state WebKit already applied for this extension: before that, the state says what its rules are
+    // (an allowlist arriving with them), not that a site was just paused. An allowlist update counted as a pause only
+    // lifts early what the landed rules allow.
+    guard let applied = appliedAllows[id] else { return }
+    let sites = allows.filter { !applied.contains($0.key) }.values.flatMap { $0 }
+    guard !sites.isEmpty, WebKitRuleListCopies.available, let entry = loaded[id] else { return }
+    pausing[id] = Array(Set((pausing[id] ?? []) + sites))
+    let onSite = pages.filter { page in
+      (!page.profile.isIncognito || entry.source.incognito) && (page.webView.url?.host?.lowercased()).map { Self.site($0, isIn: sites) } == true
+    }
+    for page in onSite { _ = page.webView.configuration.userContentController.perform(WebKitRuleListCopies.removeSelector, with: id) }
+    noteCopy(Self.stamp() + "\(id) pausing \(sites.count) site(s): its list off \(onSite.count) open pages there")
+  }
+
+  /// `page` (of this host) is about to load `url` in its main frame (a typed address, a link, a new tab's first load):
+  /// on a site an extension is pausing, that extension's list comes off it first, as off the site's open pages.
+  func pageNavigating(_ page: WebKitBrowserHandle, to url: URL) {
+    guard !pausing.isEmpty, let host = url.host?.lowercased() else { return }
+    for (id, sites) in pausing where Self.site(host, isIn: sites) {
+      guard let entry = loaded[id], !page.profile.isIncognito || entry.source.incognito else { continue }
+      _ = page.webView.configuration.userContentController.perform(WebKitRuleListCopies.removeSelector, with: id)
+      listsOffForNavigation[ObjectIdentifier(page), default: []].insert(id)
+      noteCopy("\(id) list off a page loading a site it's pausing")
+    }
+  }
+
+  /// The lists taken off each page for a navigation to a paused site, until it commits.
+  private var listsOffForNavigation: [ObjectIdentifier: Set<String>] = [:]
+
+  /// `page`'s main-frame navigation committed, or failed, stopped or became a download before it did: a list taken off
+  /// for it stays off (WebKit puts it back with the pause in it when the compile lands), or goes back on as its copy
+  /// (the page stays where it was). Not while the page is still loading a site that extension pauses: a newer navigation
+  /// there, decided before WebKit failed the one it replaced, keeps it off.
+  /// `becameDownload`: the navigation turned into a download (WebKit still says the load's address then).
+  func pageNavigationEnded(_ page: WebKitBrowserHandle, committed: Bool, becameDownload: Bool = false) {
+    let key = ObjectIdentifier(page)
+    guard let ids = listsOffForNavigation[key] else { return }
+    if committed { listsOffForNavigation[key] = nil; return }
+    let loadingHost = page.webView.isLoading && !becameDownload ? page.webView.url?.host?.lowercased() : nil
+    let stillPaused = ids.filter { id in loadingHost.map { Self.site($0, isIn: pausing[id] ?? []) } ?? false }
+    listsOffForNavigation[key] = stillPaused.isEmpty ? nil : stillPaused
+    let back = ids.subtracting(stillPaused).filter { loaded[$0] != nil }
+    guard !back.isEmpty else { return }
+    let given = listCopies.give(to: page.webView.configuration.userContentController, ids: back)
+    noteCopy("list back on a page whose navigation to a paused site didn't happen: \(given)")
+  }
+
+  /// The sites a rule pauses its extension on: an `allowAllRequests` rule for every tab, by `requestDomains` or a
+  /// `||site^` filter.
+  nonisolated static func pausedSites(_ rule: [String: Any]) -> [String] {
+    guard (rule["action"] as? [String: Any])?["type"] as? String == "allowAllRequests" else { return [] }
+    let condition = rule["condition"] as? [String: Any] ?? [:]
+    guard condition["tabIds"] == nil else { return [] }
+    if let domains = condition["requestDomains"] as? [String], !domains.isEmpty { return domains.map { $0.lowercased() } }
+    if let filter = condition["urlFilter"] as? String, filter.hasPrefix("||") {
+      let site = filter.dropFirst(2).prefix { $0 != "^" && $0 != "/" && $0 != "*" && $0 != "|" }
+      if !site.isEmpty, site.contains(".") || site == "localhost" { return [site.lowercased()] }
+    }
+    return []
+  }
+
+  /// Whether `host` is one of `sites` or under one (as `requestDomains` matches).
+  nonisolated static func site(_ host: String, isIn sites: [String]) -> Bool {
+    sites.contains { host == $0 || host.hasSuffix("." + $0) }
   }
 
   // MARK: Pages
@@ -306,6 +1020,7 @@ final class WebKitExtensionHost: NSObject {
 
   func pageClosed(_ page: WebKitBrowserHandle) {
     pageEntries.removeAll { $0.page.page == nil || $0.page.page === page }
+    listsOffForNavigation[ObjectIdentifier(page)] = nil
   }
 
   /// The live pages made with this host's controller, in the order they opened.
@@ -318,4 +1033,81 @@ final class WebKitExtensionHost: NSObject {
 
   /// The clone folders this host loads or is loading (`WebKitExtensionClone.prune` keeps them).
   var clonesInUse: Set<URL> { Set(loaded.values.map(\.clone)).union(loading) }
+
+  /// Extension `id`'s clone, while loaded here (a test's look).
+  func cloneFolder(of id: String) -> URL? { loaded[id]?.clone }
 }
+
+@available(macOS 15.4, *)
+extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
+  /// A relay's `connectNative` (only Dew's relay runs as a background here): its port, and the state it sets up.
+  func webExtensionController(_ controller: WKWebExtensionController, connectUsing port: WKWebExtension.MessagePort,
+                              for extensionContext: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+    let id = loaded.first(where: { $0.value.context === extensionContext })?.key
+    guard let id, WebKitExtensionClone.hasRelay(extensionContext.webExtension.manifest),
+          port.applicationIdentifier == WebKitExtensionShim.relayApplication else {
+      noteRelay(Self.stamp() + "\(id ?? "unknown context") refused: no relay (\(port.applicationIdentifier ?? "-"))")
+      return completionHandler(WebKitExtensionClone.Failure(description: "no relay"))
+    }
+    // Only the relay's port: the first while it's connected (the extension's own pages can call connectNative too).
+    if let live = relays[id], !live.isDisconnected {
+      noteRelay(Self.stamp() + "\(id) refused: a relay is connected")
+      return completionHandler(WebKitExtensionClone.Failure(description: "the relay is connected"))
+    }
+    noteRelay(Self.stamp() + "\(id) taken")
+    relays[id] = port
+    relayed[id] = nil
+    relaySentDynamic[id] = nil
+    sentAllows[id] = nil
+    relayReads[id] = nil
+    relayReadAgain.remove(id)
+    port.messageHandler = { [weak self] message, _ in
+      MainActor.assumeIsolated {
+        guard let self, let answer = message as? [String: Any] else { return }
+        if let step = answer["progress"] as? String {
+          self.noteRelay(Self.stamp() + "\(id) step \(step)")
+          // WebKit compiles in the rules steps; the scripts step comes after them ("received" is no step: the state's arrival).
+          if step == "scripts" { self.compiling.remove(id) } else if step != "received" { self.compiling.insert(id) }
+          return
+        }
+        if (answer["report"] as? [String: Any])?["superseded"] as? Bool != true {
+          self.compiling.remove(id)
+          // Its first apply ended: no longer an install's (`firstInstalls`).
+          self.firstInstalls.remove(id)
+          self.pausing[id] = nil
+          if answer["applied"] as? Bool == true, let sent = self.sentAllows[id] { self.appliedAllows[id] = sent }
+          if answer["applied"] as? Bool == true { self.reloadAfterMend.remove(id) }
+          self.refreshCopy(id, landed: true)
+        }
+        self.relayAnswers[id] = answer
+        self.relayAnswerHistory[id, default: []].append(answer)
+        if self.relayAnswerHistory[id, default: []].count > 200 { self.relayAnswerHistory[id]?.removeFirst() }
+        self.relayAnswered(id, applied: answer["applied"] as? Bool == true, answer: answer)
+        let refusals = (answer["report"] as? [String: Any])?["refusals"] as? [[String: Any]] ?? []
+        if refusals.contains(where: { ($0["reason"] as? String).map(Self.isBrokenStore) == true }) {
+          self.mendRulesStore(id)
+        }
+      }
+    }
+    port.disconnectHandler = { [weak self, weak port] error in
+      MainActor.assumeIsolated {
+        self?.noteRelay(Self.stamp() + "\(id) disconnected\(error.map { ": \($0)" } ?? "")")
+        guard let self, let port, self.relays[id] === port else { return }
+        self.relays[id] = nil
+        self.relayed[id] = nil
+        self.compiling.remove(id)
+        self.pausing[id] = nil
+        self.sentAllows[id] = nil
+        // WebKit can stop a background it started on request while it still waits on a compile: started again while the
+        // extension is loaded (it finds what WebKit already has, and applies the rest).
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(2))
+          self?.wakeRelay(id)
+        }
+      }
+    }
+    completionHandler(nil)
+    relayState(id)
+  }
+}
+

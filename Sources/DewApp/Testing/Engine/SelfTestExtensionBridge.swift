@@ -15,6 +15,8 @@ import DewEngine
 ///   content script's call to an area it may not reach (session) is refused.
 extension SelfTestRunner {
   var bridgeProbeExtensionURL: URL { probeExtensionURL.deletingLastPathComponent().appendingPathComponent("bridge-probe") }
+  /// The local bridge probe's folder (`bridge-probe-local`).
+  var narrowSourceURL: URL { probeExtensionURL.deletingLastPathComponent().appendingPathComponent("bridge-probe-local") }
 
   func suiteExtensionBridge() async {
     guard DewExtensionBridge.available else {
@@ -126,6 +128,45 @@ extension SelfTestRunner {
       check("extbridge-subframe-sender", false, "open refused")
     }
 
+    // The page's subframes as Dew tells them (`frame`): the extension's webNavigation lists them, finds one by its id
+    // and its document, gets their events, and no longer lists one that went. The stand-in's tab id is the sender's.
+    /// The worker's answer to `message` from the stand-in's top frame.
+    func ask(_ message: String, _ label: String) async -> [String: Any] {
+      guard let port = DewExtensionBridge.openPort(inBrowser: browser, extension: id, frame: nil, extensionFrame: false, connect: false,
+                                                   name: "") else { return ["error": "open refused"] }
+      events.removeAll()
+      DewExtensionBridge.post(onPort: port, json: message, userGesture: false)
+      let reply = await event(label) { $0["event"] as? String == "message" && $0["port"] as? String == port }
+      DewExtensionBridge.closePort(port, error: nil)
+      return json(reply?["data"])
+    }
+    let tabAnswer = await ask(#"{"ping":9}"#, "tab id")
+    let tabID = DewExtensionBridge.tabID(ofBrowser: browser)
+    check("extbridge-tab-id", tabID > 0 && (tabAnswer["tab"] as? NSNumber)?.intValue == tabID, "export \(tabID), sender \(tabAnswer["tab"] ?? "nil")")
+    @MainActor func tell(_ event: String, frameID: Int = 7, document: String = documentID, url: String = subOrigin + "/frame.html") -> Bool {
+      let body: [String: Any] = ["event": event, "frameId": frameID, "parentFrameId": 0, "url": url, "documentId": document]
+      let text = String(decoding: (try? JSONSerialization.data(withJSONObject: body)) ?? Data(), as: UTF8.self)
+      return DewExtensionBridge.reportFrame(inBrowser: browser, extension: id, event: text)
+    }
+    let told = tell("committed") && tell("domContentLoaded") && tell("completed")
+    let listed = (await ask(#"{"frames":true}"#, "frames"))["frames"] as? [[String: Any]] ?? []
+    let sub = listed.first { ($0["frameId"] as? NSNumber)?.intValue == 7 }
+    check("extbridge-frames-listed", told && listed.count == 2 && sub?["url"] as? String == subOrigin + "/frame.html"
+            && (sub?["parentFrameId"] as? NSNumber)?.intValue == 0 && (sub?["documentId"] as? String)?.uppercased() == documentID.uppercased()
+            && sub?["parentDocumentId"] as? String != nil, "told \(told), \(listed)")
+    let byID = (await ask(#"{"getFrame":{"frameId":7}}"#, "frame by id"))["frame"] as? [String: Any]
+    let byDocument = (await ask("{\"getFrame\":{\"documentId\":\"\(documentID)\"}}", "frame by document"))["frame"] as? [String: Any]
+    check("extbridge-frame-found", byID?["url"] as? String == subOrigin + "/frame.html" && byDocument?["url"] as? String == subOrigin + "/frame.html"
+            && (byDocument?["parentFrameId"] as? NSNumber)?.intValue == 0, "by id \(byID ?? [:]), by document \(byDocument ?? [:])")
+    let nav = ((await ask(#"{"nav":true}"#, "events"))["events"] as? [[String: Any]] ?? []).filter { ($0["frameId"] as? NSNumber)?.intValue == 7 }
+    check("extbridge-frame-events", nav.map { $0["event"] as? String ?? "" } == ["onBeforeNavigate", "onCommitted", "onDOMContentLoaded", "onCompleted"]
+            && nav.dropFirst().allSatisfy { ($0["documentId"] as? String)?.uppercased() == documentID.uppercased() }, "\(nav)")
+    // Another extension's view, and a document that isn't the frame's, change nothing; a top frame is refused.
+    let stray = !tell("completed", document: UUID().uuidString.replacingOccurrences(of: "-", with: "")) && !tell("committed", frameID: 0)
+    let removed = tell("removed")
+    let after = (await ask(#"{"frames":true}"#, "frames after"))["frames"] as? [[String: Any]] ?? []
+    check("extbridge-frame-removed", stray && removed && after.count == 1, "stray refused \(stray), removed \(removed), \(after)")
+
     // The worker's tabs.sendMessage to the stand-in comes here; the answer goes back to it.
     events.removeAll()
     if let port = DewExtensionBridge.openPort(inBrowser: browser, extension: id, frame: nil, extensionFrame: false, connect: false, name: "") {
@@ -172,6 +213,85 @@ extension SelfTestRunner {
     check("extbridge-storage-session-for-extension-frames", sessionFrame, sessionFrameResult)
     let (managedSet, managedResult) = await storage(browser, id, "managed", "set", #"{"x":1}"#, contentScript: false)
     check("extbridge-storage-managed-read-only", !managedSet && managedResult.contains("read-only"), managedResult)
+
+    // What the extension sets up at run time (dew_extension_state_v1) and its changes told (extensionStateChanged).
+    func state() async -> [String: Any] {
+      let (ok, text): (Bool, String) = await withCheckedContinuation { c in
+        let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: id) { ok, text in
+          c.resume(returning: (ok, text))
+        }
+        if !started { c.resume(returning: (false, "not started")) }
+      }
+      return ok ? json(text) : ["error": text]
+    }
+    func ids(_ state: [String: Any], _ key: String) -> [String] {
+      (state[key] as? [[String: Any]] ?? []).map { "\($0["id"] ?? "")" }.sorted()
+    }
+    if let port = DewExtensionBridge.openPort(inBrowser: browser, extension: id, frame: nil, extensionFrame: false, connect: false, name: "") {
+      events.removeAll()
+      DewExtensionBridge.post(onPort: port, json: #"{"state":"on"}"#, userGesture: false)
+      let set = await event("state reply") { $0["event"] as? String == "message" && $0["port"] as? String == port }
+      check("extbridge-state-set-by-worker", json(set?["data"])["ok"] as? Bool == true, "\(set ?? [:])")
+      let rules = await event("rules change") {
+        $0["event"] as? String == "extensionStateChanged" && $0["extensionId"] as? String == id && $0["what"] as? String == "rules"
+      }
+      let scripts = await event("scripts change") {
+        $0["event"] as? String == "extensionStateChanged" && $0["extensionId"] as? String == id && $0["what"] as? String == "scripts"
+      }
+      check("extbridge-state-changes-told", rules != nil && scripts != nil && !((rules?["profile"] as? String) ?? "").isEmpty,
+            "rules \(rules ?? [:]), scripts \(scripts ?? [:])")
+      let on = await state()
+      let script = (on["contentScripts"] as? [[String: Any]])?.first
+      check("extbridge-state-export", Set(on["enabledRulesets"] as? [String] ?? []) == ["base", "later"] && ids(on, "dynamicRules") == ["1"]
+              && (on["disabledRules"] as? [String: [Int]]) == ["base": [1]]
+              && ids(on, "sessionRules") == ["2"] && script?["id"] as? String == "registered"
+              && script?["js"] as? [String] == ["registered.js"], "\(on)")
+      let port2 = DewExtensionBridge.openPort(inBrowser: browser, extension: id, frame: nil, extensionFrame: false, connect: false, name: "")
+      if let port2 {
+        events.removeAll()
+        DewExtensionBridge.post(onPort: port2, json: #"{"state":"off"}"#, userGesture: false)
+        _ = await event("state off reply") { $0["event"] as? String == "message" && $0["port"] as? String == port2 }
+      }
+      let off = await state()
+      check("extbridge-state-export-taken-back", off["enabledRulesets"] as? [String] == ["base"] && ids(off, "dynamicRules").isEmpty
+              && (off["disabledRules"] as? [String: Any])?.isEmpty == true
+              && ids(off, "sessionRules").isEmpty && (off["contentScripts"] as? [Any])?.isEmpty == true, "\(off)")
+
+      // Read right as an extension loads, while Chromium may still be loading its rulesets: the ruleset it has on by
+      // default reads as on (the export waits for that load as Chromium's own ruleset calls do), never as off.
+      let fm = FileManager.default
+      let early = fm.temporaryDirectory.appending(path: "extbridge-early-\(UUID().uuidString)", directoryHint: .isDirectory)
+      if (try? fm.copyItem(at: narrowSourceURL, to: early)) != nil,
+         let data = try? Data(contentsOf: early.appending(path: "manifest.json")),
+         var manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        manifest["name"] = "Dew Bridge Probe (rules at load)"
+        manifest["permissions"] = ((manifest["permissions"] as? [String]) ?? []) + ["declarativeNetRequest"]
+        manifest["declarative_net_request"] = ["rule_resources": [["id": "main", "enabled": true, "path": "main.json"]]]
+        let rules: [[String: Any]] = (1...20000).map { i in
+          ["id": i, "priority": 1, "action": ["type": "block"],
+           "condition": ["urlFilter": "||dew-early-\(i).invalid^", "resourceTypes": ["script"]]]
+        }
+        try? JSONSerialization.data(withJSONObject: rules).write(to: early.appending(path: "main.json"))
+        try? JSONSerialization.data(withJSONObject: manifest).write(to: early.appending(path: "manifest.json"))
+        if let earlyID = try? await ext.loadUnpacked(at: early) {
+          let (ok, text): (Bool, String) = await withCheckedContinuation { c in
+            let started = DewExtensionBridge.extensionState(inBrowser: browser, extension: earlyID) { ok, text in
+              c.resume(returning: (ok, text))
+            }
+            if !started { c.resume(returning: (false, "not started")) }
+          }
+          check("extbridge-state-read-at-load", ok && json(text)["enabledRulesets"] as? [String] == ["main"], text.prefix(300).description)
+          try? await ext.uninstall(earlyID)
+        } else {
+          check("extbridge-state-read-at-load", false, "loadUnpacked failed")
+        }
+      } else {
+        check("extbridge-state-read-at-load", false, "the probe copy couldn't be made")
+      }
+      try? fm.removeItem(at: early)
+    } else {
+      check("extbridge-state-export", false, "open refused")
+    }
 
     // scripting.executeScript on the stand-in comes to the app, which runs it on its page (here: answers for frame 0).
     @MainActor func stored(_ key: String) async -> Any? {
@@ -295,7 +415,7 @@ extension SelfTestRunner {
     // A local probe: its content scripts match 127.0.0.1 only and its host access is localhost only. Its content script's
     // port at the page comes from the matches alone (as many store extensions' do); `can_access` is host access; a frame
     // it has neither for is refused (and, below, scripting on a stand-in there).
-    let narrowURL = bridgeProbeExtensionURL.deletingLastPathComponent().appendingPathComponent("bridge-probe-local")
+    let narrowURL = narrowSourceURL
     let narrow = try? await ext.loadUnpacked(at: narrowURL)
     await sleepSeconds(1)
     let elsewhere = URL(string: "https://example.org/")!
@@ -422,6 +542,34 @@ extension SelfTestRunner {
     } else {
       check("extbridge-port-after-placeholder-stays", false, "never opened")
     }
+
+    // A placeholder replaced by the next one before it commits (the page went to a second document at once): its end
+    // isn't the stand-in's document being in. One ready is told, the second's, once it committed; ports wait for it.
+    let replacedURL = URL(string: "http://localhost:\(page.port ?? 80)/standin-probe.html?n=replaced-\(UUID().uuidString)")!
+    // The second at the probe's address again, so the stand-in stays where the checks below expect it.
+    let replacingURL = probeURL
+    events.removeAll()
+    DewExtensionBridge.loadPlaceholder(inBrowser: browser, url: replacedURL, title: "Replaced")
+    DewExtensionBridge.loadPlaceholder(inBrowser: browser, url: replacingURL, title: "Probe")
+    // A subframe of the new document told while its placeholder loads: it reaches the extension after the top frame's
+    // commit (an extension that tracks frames starts its list again at a new top document).
+    let heldDocument = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    let heldTold = tell("committed", frameID: 9, document: heldDocument, url: subOrigin + "/held.html")
+    let firstReady = await event("placeholderReady after a replaced one") {
+      $0["event"] as? String == "placeholderReady" && ($0["browserId"] as? NSNumber)?.intValue == browser
+    }
+    await sleepSeconds(1)
+    let readies = events.filter { $0["event"] as? String == "placeholderReady" && ($0["browserId"] as? NSNumber)?.intValue == browser }
+    check("extbridge-placeholder-replaced-ready-once", firstReady?["url"] as? String == replacingURL.absoluteString
+            && firstReady?["committed"] as? Bool == true && readies.count == 1, "\(readies)")
+    let order = ((await ask(#"{"nav":true}"#, "events in order"))["events"] as? [[String: Any]] ?? []).filter { $0["event"] as? String == "onCommitted" }
+    let topAt = order.lastIndex { ($0["frameId"] as? NSNumber)?.intValue == 0 && $0["url"] as? String == replacingURL.absoluteString }
+    let heldAt = order.firstIndex { ($0["documentId"] as? String)?.uppercased() == heldDocument.uppercased() }
+    let topDocument = topAt.flatMap { order[$0]["documentId"] as? String }
+    let heldParent = heldAt.flatMap { order[$0]["parentDocumentId"] as? String }
+    check("extbridge-held-frame-after-top-commit", heldTold && topAt != nil && heldAt != nil && topAt! < heldAt!
+            && heldParent != nil && heldParent == topDocument, "top at \(topAt.map(String.init) ?? "-"), held at \(heldAt.map(String.init) ?? "-"), \(order.suffix(4))")
+    _ = await waitLoaded(standIn.handle)
 
     // Tab calls on a stand-in go to the app, which does them to its page (here: answers them); a stand-in is never
     // discarded.

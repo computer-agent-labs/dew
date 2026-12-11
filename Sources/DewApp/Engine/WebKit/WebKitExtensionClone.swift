@@ -18,6 +18,16 @@ enum WebKitExtensionClone {
     return caches.appending(path: (Bundle.main.bundleIdentifier ?? "Dew") + "/webkit-extension-clones/\(key)", directoryHint: .isDirectory)
   }
 
+  /// The clones of one Chromium profile's extensions (`profileKey`, `WebKitBrowserEngine.extensionProfileKey`) under
+  /// `root(dataRoot:)`: each profile's own, as each has its own Chromium copy of an extension (its own folder) and its own
+  /// static rules turned off (`applyDisabledRules`).
+  static func root(dataRoot: String, profileKey: String) -> URL {
+    let name = profileKey.map { $0.isLetter || $0.isNumber || $0 == "-" ? String($0) : "-" }.joined()
+    return root(dataRoot: dataRoot).appending(path: profilePrefix + name, directoryHint: .isDirectory)
+  }
+
+  static let profilePrefix = "profile-"
+
   struct Failure: Error, CustomStringConvertible {
     let description: String
   }
@@ -26,7 +36,8 @@ enum WebKitExtensionClone {
   static func make(from folder: URL, id: String, version: String, root: URL) throws -> URL {
     let fm = FileManager.default
     let target = root.appending(path: "\(id)/\(version)", directoryHint: .isDirectory)
-    let shim = SHA256.hash(data: Data(WebKitExtensionShim.source.utf8)).map { String(format: "%02x", $0) }.joined()
+    let shim = SHA256.hash(data: Data((WebKitExtensionShim.source + WebKitExtensionShim.relaySource).utf8))
+      .map { String(format: "%02x", $0) }.joined()
     let stamp = "\(folder.standardizedFileURL.path)|\(shim)"
     let stampURL = target.appending(path: ".dew-clone")
     if (try? String(contentsOf: stampURL, encoding: .utf8)) == stamp, fm.fileExists(atPath: target.appending(path: "manifest.json").path) {
@@ -48,6 +59,9 @@ enum WebKitExtensionClone {
     // it would change Chromium's).
     try out.write(to: target.appending(path: "manifest.json"), options: .atomic)
     try Data(WebKitExtensionShim.source.utf8).write(to: target.appending(path: WebKitExtensionShim.fileName), options: .atomic)
+    if hasRelay(manifest) {
+      try Data(WebKitExtensionShim.relaySource.utf8).write(to: target.appending(path: WebKitExtensionShim.relayFileName), options: .atomic)
+    }
     try Data(stamp.utf8).write(to: stampURL, options: .atomic)
     return target
   }
@@ -75,6 +89,27 @@ enum WebKitExtensionClone {
     }
   }
 
+  /// `prune` in each profile's folder under `base` (`root(dataRoot:)`), keeping `keeping` (every host's clones): a
+  /// profile with no host loses all of its. Anything else there (a clone from before clones were per profile) goes.
+  static func pruneProfiles(keeping: Set<URL>, base: URL) {
+    let fm = FileManager.default
+    guard let entries = try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) else { return }
+    var gone: [URL] = []
+    for entry in entries where !entry.lastPathComponent.hasPrefix(".") {
+      if entry.lastPathComponent.hasPrefix(profilePrefix) {
+        prune(keeping: keeping, root: entry)
+      } else {
+        let aside = base.appending(path: ".gone-\(UUID().uuidString)", directoryHint: .isDirectory)
+        if (try? fm.moveItem(at: entry, to: aside)) != nil { gone.append(aside) }
+      }
+    }
+    gone += entries.filter { $0.lastPathComponent.hasPrefix(".gone-") }
+    guard !gone.isEmpty else { return }
+    Task.detached(priority: .utility) {
+      for folder in gone { try? FileManager.default.removeItem(at: folder) }
+    }
+  }
+
   /// `item` at `destination`: a folder made again, each file a hard link to Chromium's (no space taken; WebKit reads an
   /// extension's files only from inside its folder, so a symbolic link out of it isn't followed), or a copy where a hard
   /// link can't be made (another volume).
@@ -92,11 +127,88 @@ enum WebKitExtensionClone {
     }
   }
 
-  /// The manifest WebKit loads: no background, Dew's shim first in each content-script entry of the extension's world (a
-  /// `MAIN`-world entry is the page's and gets none).
+  /// The clone's own record of the static rules it leaves out (`disabledRules`), by ruleset id.
+  static let disabledRulesFileName = ".dew-disabled-rules"
+
+  /// Leaves out of `clone`'s static ruleset files the rules Chromium's copy turned off (`updateStaticRules`:
+  /// `disabled`, rule ids by ruleset id), from Chromium's files in `original`. WebKit has no call to turn a static rule
+  /// off, so its copy of the ruleset goes without them: a ruleset with rules left out is a file of its own (written new,
+  /// never into the hard link to Chromium's), and one with none again is the hard link again. Returns the ids of the
+  /// rulesets whose file changed, for WebKit to read again (turned off and on: `WebKitExtensionShim.relaySource`).
+  static func applyDisabledRules(_ disabled: [String: Set<Int>], clone: URL, original: URL) throws -> [String] {
+    let fm = FileManager.default
+    let recordURL = clone.appending(path: disabledRulesFileName)
+    let before = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: recordURL))) as? [String: [Int]] ?? [:])
+      .mapValues(Set.init)
+    let wanted = disabled.filter { !$0.value.isEmpty }
+    guard before != wanted else { return [] }
+    guard let data = try? Data(contentsOf: clone.appending(path: "manifest.json")),
+          let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      throw Failure(description: "the clone's manifest can't be read")
+    }
+    let resources = ((manifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [[String: Any]]) ?? []
+    var paths: [String: String] = [:]
+    for resource in resources {
+      if let id = resource["id"] as? String, let path = resource["path"] as? String { paths[id] = path }
+    }
+    var changed: [String] = []
+    var applied: [String: [Int]] = [:]
+    for id in Set(before.keys).union(wanted.keys).sorted() {
+      guard let path = paths[id] else { continue }
+      let rules = wanted[id] ?? []
+      if !rules.isEmpty { applied[id] = rules.sorted() }
+      guard before[id] ?? [] != rules else { continue }
+      let source = original.appending(path: path)
+      let target = clone.appending(path: path)
+      if rules.isEmpty {
+        try? fm.removeItem(at: target)
+        try mirror(source, to: target)
+      } else {
+        guard let all = (try? JSONSerialization.jsonObject(with: Data(contentsOf: source))) as? [Any] else {
+          throw Failure(description: "the ruleset \(id) can't be read")
+        }
+        let kept = all.filter { rule in
+          guard let ruleID = (rule as? [String: Any])?["id"] as? Int else { return true }
+          return !rules.contains(ruleID)
+        }
+        // `atomic`: a new file in the hard link's place, so Chromium's file is untouched.
+        try JSONSerialization.data(withJSONObject: kept).write(to: target, options: .atomic)
+      }
+      changed.append(id)
+    }
+    try JSONSerialization.data(withJSONObject: applied, options: .sortedKeys).write(to: recordURL, options: .atomic)
+    return changed
+  }
+
+  /// What an extension needs for its WebKit copy to get the relay: rules or content scripts it can set up at run time.
+  static let relayPermissions: Set<String> = ["declarativeNetRequest", "declarativeNetRequestWithHostAccess", "scripting"]
+
+  /// Permissions the WebKit copy never uses: an extension's webRequest listeners run in its Chromium copy.
+  static let unusedPermissions: Set<String> = ["webRequest", "webRequestBlocking", "webRequestAuthProvider"]
+
+  /// Whether the manifest WebKit loads (`rewritten`) has the relay as its background.
+  static func hasRelay(_ manifest: [String: Any]) -> Bool {
+    (manifest["background"] as? [String: Any])?["service_worker"] as? String == WebKitExtensionShim.relayFileName
+  }
+
+  /// The manifest WebKit loads: no background of the extension's own (Dew's relay instead for one with
+  /// `relayPermissions`), Dew's shim first in each content-script entry of the extension's world (a `MAIN`-world entry is
+  /// the page's and gets none).
   static func rewritten(_ manifest: [String: Any]) -> [String: Any] {
     var manifest = manifest
     manifest.removeValue(forKey: "background")
+    // No webRequest: the copy's background is Dew's relay or none (the extension's own listeners run in its Chromium
+    // copy), and WebKit reports an error for a non-persistent background that asks for it.
+    let permissions = (manifest["permissions"] as? [String] ?? []).filter { !unusedPermissions.contains($0) }
+    if manifest["permissions"] != nil { manifest["permissions"] = permissions }
+    // An extension that can set up rules or content scripts at run time: Dew's relay as its background, which sets up
+    // here what its Chromium copy did (`WebKitExtensionShim.relaySource`), over a native port.
+    if !Set(permissions).isDisjoint(with: relayPermissions) {
+      manifest["background"] = ["service_worker": WebKitExtensionShim.relayFileName]
+      // Its native port, and storage for what it keeps (rules WebKit refused): the WebKit copy's own storage, which
+      // nothing else uses (the extension's content scripts use its Chromium copy's).
+      manifest["permissions"] = permissions + ["nativeMessaging", "storage"].filter { !permissions.contains($0) }
+    }
     if let entries = manifest["content_scripts"] as? [[String: Any]] {
       manifest["content_scripts"] = entries.map { entry -> [String: Any] in
         var entry = entry

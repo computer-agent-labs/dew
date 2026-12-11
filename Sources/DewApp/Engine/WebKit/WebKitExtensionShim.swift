@@ -15,8 +15,34 @@ enum WebKitExtensionShim {
 (() => {
   if (globalThis.__dewBridge) return;
   const real = globalThis.chrome || globalThis.browser;
-  const handler = globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.dewExtension;
-  if (!real || !real.runtime || !handler) return;
+  if (!real || !real.runtime) return;
+  // Dew's handler, looked up at each call: WebKit runs an extension's content scripts only where Dew serves it, but can
+  // start them a moment before Dew's handler is there (a page the extension opens as it installs). Calls wait for it,
+  // up to 5 s, in order; never WebKit's own runtime, which has no tabs.
+  const handlerNow = () => globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.dewExtension;
+  // A held call's promise is the reply's (Dew's handler answers each call), settled once the call goes.
+  const waiting = [];
+  let waitingSince = 0;
+  const flush = () => {
+    const now = handlerNow();
+    if (now) {
+      while (waiting.length) { const held = waiting.shift(); held.resolve(now.postMessage(held.message)); }
+      return;
+    }
+    if (Date.now() - waitingSince > 5000) {
+      while (waiting.length) waiting.shift().reject(new Error("This page isn't connected to its extensions."));
+      return;
+    }
+    setTimeout(flush, 50);
+  };
+  const handler = { postMessage: (message) => {
+    const now = handlerNow();
+    if (now && !waiting.length) return now.postMessage(message);
+    return new Promise((resolve, reject) => {
+      if (!waiting.length) { waitingSince = Date.now(); setTimeout(flush, 50); }
+      waiting.push({ message, resolve, reject });
+    });
+  } };
   const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
   const frame = hex();
   const top = (() => { try { return window === window.top; } catch (e) { return false; } })();
@@ -37,8 +63,28 @@ enum WebKitExtensionShim {
              hasListeners: () => fs.size > 0 };
   };
   const fire = (target, ...args) => { for (const f of [...target.fs]) { try { f(...args); } catch (e) { console.error(e); } } };
-  const onMessage = event(), onConnect = event(), onChanged = event();
-  const areaChanged = { local: event(), sync: event(), session: event(), managed: event() };
+  // Storage changes: Dew sends them only to documents that listen (a change can be megabytes), so this document says
+  // when its first listener comes (on `storage.onChanged` or an area's) and when its last goes.
+  let storageListeners = 0;
+  // Said at once (before any call the script makes next), with when: changes Dew got from then on reach the listener,
+  // as in Chrome a listener hears every change made after addListener returns.
+  const tellStorage = (on) => { try { Promise.resolve(call('storageListen', { on, since: Date.now() })).catch(() => {}); } catch (e) {} };
+  const storageEvent = () => {
+    const e = event();
+    e.addListener = (f) => {
+      if (typeof f !== 'function' || e.fs.has(f)) return;
+      e.fs.add(f);
+      if (storageListeners++ === 0) tellStorage(true);
+    };
+    e.removeListener = (f) => {
+      if (e.fs.delete(f) && --storageListeners === 0) tellStorage(false);
+    };
+    return e;
+  };
+  // What Dew sent this document, by kind (a test's look).
+  const received = {};
+  const onMessage = event(), onConnect = event(), onChanged = storageEvent();
+  const areaChanged = { local: storageEvent(), sync: storageEvent(), session: storageEvent(), managed: storageEvent() };
 
   // Ports: this page's ends, by key (a key the page makes for its own, Dew's for one the extension opened).
   const ports = new Map();
@@ -112,8 +158,10 @@ enum WebKitExtensionShim {
   globalThis.__dewBridge = {
     frame,
     // From Dew: what Chromium's copy sends this page.
+    received,
     dispatch(json) {
       const d = JSON.parse(json);
+      received[d.kind] = (received[d.kind] || 0) + 1;
       if (d.kind === 'connect') {
         const sender = d.sender || {};
         if (d.channelType === 'sendMessage') {
@@ -180,8 +228,487 @@ enum WebKitExtensionShim {
   }, true);
   globalThis.chrome = shim;
   globalThis.browser = shim;
-  // Dew learns this document's frame (and its world's existence) as it starts.
+  // Dew learns this document's frame (and its world's existence) as it starts; a subframe's document also as it loads and
+  // goes (its extension's webNavigation sees it).
   call('hello', {});
+  if (!top) {
+    const frameEvent = (event) => { try { call('frameEvent', { event }); } catch (e) {} };
+    if (document.readyState !== 'loading') frameEvent('domContentLoaded');
+    else addEventListener('DOMContentLoaded', () => frameEvent('domContentLoaded'), { once: true });
+    if (document.readyState === 'complete') frameEvent('completed');
+    else addEventListener('load', () => frameEvent('completed'), { once: true });
+    addEventListener('pagehide', () => frameEvent('removed'), true);
+  }
+})();
+"""#
+
+  static let relayFileName = "dew-extension-relay.js"
+
+  /// The relay WebKit's copy of an extension gets as its background when the extension can set up rules or content
+  /// scripts at run time (`WebKitExtensionClone.rewritten`): its own background is Chromium's copy's, so what that sets
+  /// up (rulesets turned on, dynamic and session rules, registered content scripts) comes over a native port from Dew
+  /// (`WebKitExtensionHost`) and is set up here as it changes. Rules this copy refuses are left out, one by one, and
+  /// counted in its answer.
+  /// The name the relay's `connectNative` asks for (`WebKitExtensionHost` takes only its port).
+  static let relayApplication = "dew"
+
+  static let relaySource = #"""
+(() => {
+  const shim = 'dew-extension-bridge.js';
+  let calls = 0;
+  let refusedIds = [];
+  let refusals = [];
+  let refusalKinds = {};
+  let tabPauses = [];
+  let notes = [];
+  // Rules WebKit refused, by their whole content (a rule that changes is tried again), with WebKit's reason: left out up
+  // front next time, as each refusal costs a call (uBlock Origin Lite has some 240, 20 s of calls on every change). Kept
+  // in the WebKit copy's own storage, which nothing else uses (the extension's storage is its Chromium copy's), so a
+  // relaunch doesn't pay them again (Dew gives the copy storage with the relay). Kept for this WebKit only (its user
+  // agent): a newer one may take a rule this one refused.
+  const refusedKey = '__dewRelayRefusedRules';
+  const webkit = String(globalThis.navigator && navigator.userAgent || '');
+  const known = new Map();
+  const knownStore = globalThis.chrome && chrome.storage && chrome.storage.local;
+  const knownReady = knownStore
+    ? knownStore.get(refusedKey).then((r) => {
+      const saved = r && r[refusedKey];
+      if (saved && saved.webkit === webkit && saved.keys === 'sorted') for (const [k, why] of saved.rules || []) known.set(k, why);
+      knownState.loaded = known.size;
+    }, () => {})
+    : Promise.resolve();
+  let knownChanged = false;
+  // A rule's content as a key: its keys sorted at every level (a rule comes through dictionaries that keep no order).
+  const canon = (v) => Array.isArray(v) ? v.map(canon)
+    : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v;
+  const ruleKey = (rule) => JSON.stringify(canon(rule));
+  // How the memory went, for the relay's answer: how many it loaded, and its last save.
+  const knownState = { loaded: 0, saved: '' };
+  const remember = (rule, reason) => {
+    const key = ruleKey(rule);
+    if (!known.has(key)) { known.set(key, String(reason || '')); knownChanged = true; }
+  };
+  const saveKnown = async () => {
+    if (!knownChanged || !knownStore) return;
+    knownChanged = false;
+    try {
+      await knownStore.set({ [refusedKey]: { webkit, keys: 'sorted', rules: [...known.entries()].slice(-5000) } });
+      knownState.saved = String(known.size);
+    } catch (e) { knownState.saved = 'failed: ' + String((e && e.message) || e).slice(0, 120); }
+  };
+  // Dew's own session rule ids (`reload` below), apart from the extension's.
+  const reloadRuleIds = [2147483646, 2147483645];
+  // `rules` in place of `remove` (rule ids): when a call refuses them, halves until each refused rule is alone.
+  // A rule WebKit refused and why (its own words; ids only, no page's address), for Dew.
+  // WebKit's cap on an extension's dynamic and session rules together ("… Maximum number of dynamic and session rules
+  // exceeded."), refused for the whole call and naming no rule. WebKit counts the rules it already holds against it
+  // as well as those a call adds (measured: a replace of 20,000 by 20,000 is refused, adding 10,000 to 10,001 too), so
+  // a call over it is tried once as two (all removed, then all added); a list over it even into an empty store keeps the
+  // most it can, highest priority first. Never halved: halving can only find the cap by thousands of compiles.
+  const capped = (e) => /Maximum number of dynamic and session rules exceeded/.test(String((e && e.message) || e));
+  let capLeftOut = 0;
+  const refuse = (rule, reason) => {
+    if (refusedIds.length < 10) refusedIds.push(rule.id);
+    if (refusals.length < 50) refusals.push({ id: rule.id, reason: String(reason || '').slice(0, 200) });
+    // Every refusal counted by its reason (ids and numbers taken out).
+    const kind = String(reason || '').replace(/\d+/g, 'N').slice(0, 160);
+    refusalKinds[kind] = (refusalKinds[kind] || 0) + 1;
+  };
+  // `rules` in place of `remove` (rule ids). WebKit checks the rules before it compiles them and names the first one it
+  // refuses ("rule at index N: Rule with id X is invalid. <why>"): that one is left out and the rest tried again, each
+  // refusal costing no compile. Tried at most once per rule sent; a refusal that doesn't name a rule at that index with
+  // that id falls back to halving.
+  // WebKit turns any rules change away while it's still compiling (an extension's load, the last change): "Failed to
+  // apply rules", naming no rule. Not a refusal: the same call again, after 2, 4, 8, 16, 30, 30 and 30 s (about 2
+  // minutes, longer than a big blocker's load compile; a turned-away call costs no compile), then the apply fails with
+  // nothing remembered and Dew sends the state again (at its next change or compile at the latest).
+  const busy = (e) => /Failed to apply rules/i.test(String((e && e.message) || e));
+  const busyWaits = [2000, 4000, 8000, 16000, 30000, 30000, 30000];
+  // The waits this apply uses: an E2E run can set them in the state (to reach a give-up quickly).
+  let waits = busyWaits;
+  // An E2E run's calls that come back as WebKit's busy refusal without reaching it (`failCalls` in the state), and how
+  // many have.
+  let failCalls = 0;
+  let failed = 0;
+  async function call(update, change) {
+    for (let i = 0; ; i++) {
+      try {
+        if (failed < failCalls) {
+          failed++;
+          throw new Error('Invalid call to declarativeNetRequest.updateDynamicRules(). Failed to apply rules.');
+        }
+        return await update(change);
+      } catch (e) {
+        if (!busy(e) || i >= waits.length) throw e;
+        busyRetries++;
+        progress('rules call busy, again in ' + (waits[i] / 1000) + ' s');
+        await new Promise((r) => setTimeout(r, waits[i]));
+      }
+    }
+  }
+  async function put(update, rules, remove) {
+    let kept = rules.slice();
+    let refused = 0;
+    for (let tries = 0; tries <= rules.length; tries++) {
+      try {
+        calls++;
+        progress('rules call ' + calls + ' (' + kept.length + ' rules' + (remove.length ? ', removing ' + remove.length : '') + ')');
+        await call(update, { removeRuleIds: remove, addRules: kept });
+        return refused;
+      } catch (e) {
+        if (busy(e)) throw e;
+        if (capped(e)) return refused + await fitUnderCap(update, kept, remove);
+        const text = String((e && e.message) || e);
+        const named = /rule at index (\d+): Rule with id (-?\d+) is invalid\.?\s*(.*)$/.exec(text);
+        const index = named ? Number(named[1]) : -1;
+        if (!named || index < 0 || index >= kept.length || kept[index].id !== Number(named[2])) {
+          return refused + await halve(update, kept, remove);
+        }
+        refuse(kept[index], named[3]);
+        remember(kept[index], named[3]);
+        kept.splice(index, 1);
+        refused++;
+      }
+    }
+    return refused + await halve(update, kept, remove);
+  }
+  // `rules` in place of `remove`, after WebKit refused that call for its cap: all removed, then all added; if that too is
+  // over it, the largest count of them, highest priority first (then the extension's order), found by halving the count
+  // (each try into an empty store), and the rest left out (`capLeftOut`). A rule WebKit names as invalid meanwhile is
+  // refused as in `put`. About two calls per halving step: some 30 for 30,000 rules.
+  async function fitUnderCap(update, rules, remove) {
+    const add = async (list, label) => {
+      calls++;
+      progress('rules call ' + calls + ' (' + list.length + ' rules, ' + label + ')');
+      await call(update, { removeRuleIds: [], addRules: list });
+    };
+    const clear = async (ids) => {
+      if (!ids.length) return;
+      calls++;
+      progress('rules call ' + calls + ' (removing ' + ids.length + ', under the cap)');
+      await call(update, { removeRuleIds: ids, addRules: [] });
+    };
+    await clear(remove);
+    let order = rules.slice();
+    let invalid = 0;
+    const named = (e) => {
+      const m = /Rule with id (-?\d+) is invalid\.?\s*(.*)$/.exec(String((e && e.message) || e));
+      const i = m ? order.findIndex((r) => r.id === Number(m[1])) : -1;
+      if (i < 0) return false;
+      refuse(order[i], m[2]);
+      remember(order[i], m[2]);
+      order.splice(i, 1);
+      invalid++;
+      return true;
+    };
+    for (;;) {
+      try { await add(order, 'into an empty store'); return invalid; }
+      catch (e) { if (busy(e)) throw e; if (named(e)) continue; if (!capped(e)) return invalid + await halve(update, order, []); break; }
+    }
+    const indexOf = new Map(order.map((r, i) => [r, i]));
+    order.sort((a, b) => ((b.priority || 1) - (a.priority || 1)) || (indexOf.get(a) - indexOf.get(b)));
+    let lo = 0, hi = order.length, held = [];
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      await clear(held.map((r) => r.id));
+      held = [];
+      try { await add(order.slice(0, mid), 'finding the cap'); held = order.slice(0, mid); lo = mid; }
+      catch (e) { if (busy(e)) throw e; if (named(e)) { hi = Math.min(hi, order.length); continue; } hi = mid; }
+    }
+    if (held.length !== lo) {
+      await clear(held.map((r) => r.id));
+      if (lo) await add(order.slice(0, lo), 'the most under the cap');
+    }
+    const left = order.length - lo;
+    capLeftOut += left;
+    return invalid + left;
+  }
+  // `rules` in place of `remove`: when a call refuses them, halves until each refused rule is alone.
+  async function halve(update, rules, remove) {
+    try {
+      calls++;
+      progress('rules call ' + calls + ' (' + rules.length + ' rules, halving)');
+      await call(update, { removeRuleIds: remove, addRules: rules });
+      return 0;
+    } catch (e) {
+      if (busy(e)) throw e;
+      // Over the cap: halving finds no bad rule there (`fitUnderCap` keeps what fits); these are left out.
+      if (capped(e)) { capLeftOut += rules.length; return rules.length; }
+      if (remove.length) await call(update, { removeRuleIds: remove, addRules: [] }).catch(() => {});
+      if (rules.length <= 1) {
+        if (rules.length) {
+          const text = String((e && e.message) || e);
+          const reason = text.replace(/^.*is invalid\.?\s*/, '');
+          refuse(rules[0], reason);
+          // Remembered only when WebKit's refusal names this rule (its id): any other failure may not be the rule's.
+          if (new RegExp('Rule with id ' + rules[0].id + ' is invalid').test(text)) remember(rules[0], reason);
+        }
+        return rules.length;
+      }
+      const half = Math.ceil(rules.length / 2);
+      return (await halve(update, rules.slice(0, half), [])) + (await halve(update, rules.slice(half), []));
+    }
+  }
+  // A ruleset change, tried again after 2, 4 and 8 s, then left as an error of this apply (the others still run; Dew
+  // sends the state again at the next change or compile). Not the long wait of a rules call: WebKit refuses a ruleset
+  // change with the same "Failed to apply rules" whether it's busy or the change is one it won't take (over its limits,
+  // as an extension's turning on every ruleset can be), and a change it won't take mustn't hold the rules behind it for
+  // minutes. Only while WebKit compiles an extension it's installing (Dew says so, `firstInstall`) is it taken for busy.
+  let rulesetTries = 0;
+  let firstInstall = false;
+  async function rulesets(dnr, change) {
+    if (firstInstall) { rulesetTries++; return call((c) => dnr.updateEnabledRulesets(c), change); }
+    for (let wait = 2000; ; wait *= 2) {
+      rulesetTries++;
+      try { return await dnr.updateEnabledRulesets(change); } catch (e) {
+        if (wait > 8000) throw e;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+  // Rules calls WebKit turned away while busy and tried again, this apply.
+  let busyRetries = 0;
+  // Each step as it starts, to Dew (not an answer): where an apply that doesn't end is.
+  let progress = () => {};
+  // Each step on its own: a step that fails is reported, and the others still run. `report.ms` has each step's time.
+  async function apply(state) {
+    // The hash Dew gave this state's dynamic rules, sent back with its answer (the record of what WebKit holds is of the
+    // state applied, not of the next one waiting).
+    const report = { refused: {}, ms: {}, errors: {}, dynamicHash: state.dynamicHash };
+    // Static rules Chromium's copy turned off that Dew couldn't take out of the copy's ruleset files: they still block
+    // here, so the apply isn't whole (Dew sends the state again).
+    if (state.rewriteError) report.errors.rewrite = String(state.rewriteError);
+    const started = Date.now();
+    calls = 0;
+    capLeftOut = 0;
+    refusedIds = [];
+    refusals = [];
+    refusalKinds = {};
+    tabPauses = [];
+    notes = [];
+    rulesetTries = 0;
+    busyRetries = 0;
+    waits = Array.isArray(state.busyWaits) ? state.busyWaits : busyWaits;
+    failCalls = Number.isInteger(state.failCalls) ? state.failCalls : 0;
+    firstInstall = state.firstInstall === true;
+    const step = async (name, run) => {
+      progress(name);
+      const at = Date.now();
+      try { await run(); } catch (e) { report.errors[name] = String((e && e.message) || e); }
+      report.ms[name] = Date.now() - at;
+    };
+    // What WebKit holds after a kind's call, as it reports it, next to what was sent (refused rules left out): ids
+    // missing or extra, and the rules held that block (or redirect) every address, or that name a local address.
+    const held = (kind, sent, now) => {
+      const ids = new Set(now.map((r) => r.id));
+      const want = new Set(sent.map((r) => r.id));
+      const narrowed = (c) => c && (c.urlFilter || c.regexFilter || (c.requestDomains || []).length || (c.initiatorDomains || []).length);
+      report.held = report.held || {};
+      report.held[kind] = {
+        count: now.length,
+        missing: [...want].filter((id) => !ids.has(id)).slice(0, 20),
+        extra: [...ids].filter((id) => !want.has(id) && !reloadRuleIds.includes(id)).slice(0, 20),
+        everywhere: now.filter((r) => r.action && ['block', 'redirect', 'upgradeScheme'].includes(r.action.type) && !narrowed(r.condition))
+          .map((r) => r.id).slice(0, 20),
+        local: now.filter((r) => /127\.0\.0\.1|localhost/.test(JSON.stringify(r.condition || {}))).map((r) => r.id).slice(0, 20),
+      };
+    };
+    const dnr = chrome.declarativeNetRequest;
+    if (dnr) {
+      const declared = ((chrome.runtime.getManifest().declarative_net_request || {}).rule_resources || []).map((r) => r.id);
+      const want = new Set((state.enabledRulesets || []).filter((id) => declared.includes(id)));
+      let have = new Set();
+      // WebKit compiles all of an extension's rules again on any rules call, reading its ruleset files again (tens of
+      // seconds for a big blocker's lists). A ruleset whose file Dew changed (static rules Chromium's copy turned off)
+      // still gets its own call (`reload`, below), whatever else runs, so that WebKit saves it as turned on.
+      await step('rulesets', async () => {
+        have = new Set(await dnr.getEnabledRulesets());
+        const enableRulesetIds = [...want].filter((id) => !have.has(id));
+        const disableRulesetIds = [...have].filter((id) => !want.has(id));
+        report.rulesetChange = { had: have.size, hadIds: [...have], enable: enableRulesetIds, disable: disableRulesetIds };
+        if (enableRulesetIds.length || disableRulesetIds.length) {
+          await rulesets(dnr, { enableRulesetIds, disableRulesetIds });
+        }
+      });
+      for (const kind of ['dynamic', 'session']) {
+        const get = kind === 'dynamic' ? dnr.getDynamicRules : dnr.getSessionRules;
+        const update = kind === 'dynamic' ? dnr.updateDynamicRules : dnr.updateSessionRules;
+        if (!get || !update) continue;
+        await step(kind, async () => {
+          const rules = state[kind + 'Rules'] || [];
+          const current = (await get.call(dnr)).filter((r) => !reloadRuleIds.includes(r.id));
+          if (!rules.length && !current.length) { if (kind === 'dynamic') report.dynamicIds = []; return; }
+          // What WebKit already has (a relaunch: WebKit keeps the dynamic rules) isn't applied again: Dew says when these
+          // rules are the ones last applied, with the ids WebKit had then. Each call is a compile, and the first after a
+          // load can leave a page unblocked while it runs.
+          const ids = current.map((r) => r.id);
+          if (kind === 'dynamic' && Array.isArray(state.dynamicApplied) && ids.length === state.dynamicApplied.length
+              && ids.every((id) => state.dynamicApplied.includes(id))) {
+            report.skipped = (report.skipped || []).concat(kind);
+            report.dynamicIds = ids;
+            return;
+          }
+          // A redirect to an address that isn't http(s) (a data: URL, say) WebKit refuses, and each refused call is a
+          // compile of every rule: left out first, as WebKit's own check does.
+          let kept = rules.filter((r) => !(r.action && r.action.type === 'redirect' && r.action.redirect && r.action.redirect.url
+                                          && !/^https?:/i.test(r.action.redirect.url)));
+          for (const rule of rules) if (!kept.includes(rule)) refuse(rule, '`redirect` to an address that isn\'t http(s)');
+          // Tab conditions: WebKit takes a rule with one and drops the condition, so the rule would apply to every tab.
+          // A rule for requests outside any tab ([-1]) never applies to a page's requests; one for named tabs can't be
+          // limited to them here: both left out. One for every tab but some is kept (right everywhere but those tabs),
+          // and noted when one of those is a WebKit page's.
+          const webkitTabs = new Set(state.webkitTabIds || []);
+          kept = kept.filter((rule) => {
+            const condition = rule.condition || {};
+            if (Array.isArray(condition.tabIds)) {
+              const outside = condition.tabIds.every((id) => id === -1);
+              const onWebKit = condition.tabIds.some((id) => webkitTabs.has(id));
+              // A pause on a WebKit page's tab: an allow for the whole tab and nothing narrower (allowAllRequests names
+              // the frames it covers). WebKit can't keep one tab's rules apart; Dew tells the person.
+              const type = rule.action && rule.action.type;
+              const keys = Object.keys(condition).filter((k) => k !== 'tabIds');
+              const framesOnly = keys.length === 0 || (type === 'allowAllRequests' && keys.length === 1 && keys[0] === 'resourceTypes'
+                && condition.resourceTypes.every((t) => t === 'main_frame' || t === 'sub_frame'));
+              if (onWebKit && (type === 'allow' || type === 'allowAllRequests') && framesOnly) {
+                tabPauses.push({ id: rule.id, tabIds: condition.tabIds.filter((id) => webkitTabs.has(id)) });
+              }
+              refuse(rule, outside ? 'applies only to requests outside any tab (none from WebKit pages)'
+                : onWebKit ? 'names a WebKit page\'s tab (WebKit can\'t limit a rule to one tab)'
+                : 'names tabs that aren\'t WebKit pages');
+              return false;
+            }
+            if (Array.isArray(condition.excludedTabIds) && condition.excludedTabIds.some((id) => webkitTabs.has(id))) {
+              if (notes.length < 50) notes.push({ id: rule.id, note: 'excludes a WebKit page\'s tab: applies there too' });
+            }
+            return true;
+          });
+          // Rules WebKit refused before, as they are now: left out without a call each.
+          await knownReady;
+          kept = kept.filter((rule) => {
+            const why = known.get(ruleKey(rule));
+            if (why === undefined) return true;
+            refuse(rule, why);
+            report.knownRefused = (report.knownRefused || 0) + 1;
+            return false;
+          });
+          report.refused[kind] = (rules.length - kept.length) + await put((o) => update.call(dnr, o), kept, ids);
+          await saveKnown();
+          held(kind, kept, await get.call(dnr));
+          if (kind === 'dynamic') report.dynamicIds = (await get.call(dnr)).map((r) => r.id);
+        });
+      }
+      // A ruleset whose file Dew rewrote, turned on by a call (already on): WebKit reads the files again as it does, and
+      // saves it as turned on. WebKit saves only what a call turned on or off, and doesn't bring back on its own a
+      // ruleset that was on by default once its file changed: a relaunch would turn it on again (a compile, while pages
+      // run without it).
+      const reload = (state.rulesetsToReload || []).filter((id) => want.has(id));
+      if (reload.length) {
+        await step('reload', () => rulesets(dnr, { enableRulesetIds: reload }));
+      }
+    }
+    const scripting = chrome.scripting;
+    if (scripting && scripting.registerContentScripts) {
+      await step('scripts', async () => {
+        const scripts = (state.contentScripts || []).map((s) => {
+          const script = { id: s.id, matches: s.matches, excludeMatches: s.excludeMatches, js: s.js, css: s.css,
+                           allFrames: s.allFrames, matchOriginAsFallback: s.matchOriginAsFallback, runAt: s.runAt,
+                           world: s.world, persistAcrossSessions: false };
+          if (script.world !== 'MAIN' && script.js && script.js.length && !script.js.includes(shim)) script.js = [shim, ...script.js];
+          for (const key of Object.keys(script)) if (script[key] === undefined || script[key] === null) delete script[key];
+          return script;
+        });
+        // Left alone when WebKit has them already: WebKit puts a newly registered script into the pages already open
+        // (Chrome doesn't), so registering the same ones again would run them twice there.
+        const registered = await scripting.getRegisteredContentScripts();
+        // Compared as WebKit gives them back: its own case for `world` and `runAt` ("isolated" for Chrome's "ISOLATED"),
+        // and a default it leaves out the same as one given (before, no registration ever matched: every apply registered
+        // them all again, into every open page).
+        const norm = (script) => ({
+          id: script.id, matches: script.matches || [], excludeMatches: script.excludeMatches || [], js: script.js || [],
+          css: script.css || [], allFrames: !!script.allFrames, matchOriginAsFallback: !!script.matchOriginAsFallback,
+          runAt: String(script.runAt || 'document_idle').toLowerCase(), world: String(script.world || 'ISOLATED').toLowerCase(),
+        });
+        const same = registered.length === scripts.length && scripts.every((script) => {
+          const now = registered.find((r) => r.id === script.id);
+          return now && JSON.stringify(norm(now)) === JSON.stringify(norm(script));
+        });
+        if (same) { report.skipped = (report.skipped || []).concat('scripts'); return; }
+        const clear = async () => { if ((await scripting.getRegisteredContentScripts()).length) await scripting.unregisterContentScripts(); };
+        await clear();
+        if (!scripts.length) return;
+        // A call registers all or none: on a refusal, one at a time, leaving out each refused script alone.
+        try {
+          await scripting.registerContentScripts(scripts);
+        } catch (e) {
+          await clear();
+          let refused = 0;
+          for (const script of scripts) {
+            try { await scripting.registerContentScripts([script]); } catch (e) { refused++; }
+          }
+          report.refused.scripts = refused;
+        }
+      });
+    }
+    report.ms.all = Date.now() - started;
+    report.ruleCalls = calls;
+    if (capLeftOut) {
+      report.refused.cap = capLeftOut;
+      // One summary for them (not one per rule, and not remembered: a rule over the cap isn't a bad rule).
+      refusals.push({ id: -1, reason: 'over WebKit\'s limit on dynamic and session rules: ' + capLeftOut + ' left out' });
+    }
+    report.refusedMemory = Object.assign({ known: known.size }, knownState);
+    report.rulesetTries = rulesetTries;
+    report.busyRetries = busyRetries;
+    report.refusedIds = refusedIds;
+    report.refusals = refusals;
+    report.refusalKinds = refusalKinds;
+    report.tabPauses = tabPauses;
+    report.notes = notes;
+    report.dynamicRules = (state.dynamicRules || []).length;
+    report.sessionRules = (state.sessionRules || []).length;
+    report.reloaded = (state.rulesetsToReload || []).length;
+    report.ok = Object.keys(report.errors).length === 0;
+    return report;
+  }
+  // Connected again when Dew lets the port go while this copy runs (every 2 s at first, then less often).
+  let wait = 2000;
+  function connect() {
+    const port = chrome.runtime.connectNative('dew');
+    progress = (name) => { try { port.postMessage({ progress: name }); } catch (e) {} };
+    // Dew sends whole states: only the newest waiting one is applied (each apply can be a compile of tens of seconds,
+    // and a burst of changes needs only its end). A state a newer one replaced is answered as such, not applied.
+    let next = null;
+    let busy = false;
+    const run = async () => {
+      busy = true;
+      while (next) {
+        const state = next;
+        next = null;
+        try {
+          const report = await apply(state);
+          port.postMessage({ applied: report.ok, report });
+        } catch (e) {
+          port.postMessage({ applied: false, error: String((e && e.message) || e) });
+        }
+      }
+      busy = false;
+    };
+    port.onMessage.addListener((state) => {
+      wait = 2000;
+      // When a state reached this page (Dew's "sent" to here is the delivery; from here to its first step, this page's
+      // own work ahead of it).
+      progress('received');
+      if (next) port.postMessage({ applied: true, report: { superseded: true } });
+      next = state;
+      if (!busy) run();
+    });
+    port.onDisconnect.addListener(() => {
+      setTimeout(connect, wait);
+      wait = Math.min(wait * 2, 60000);
+    });
+  }
+  connect();
 })();
 """#
 }
+

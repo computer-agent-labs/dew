@@ -741,6 +741,12 @@ NS_SWIFT_UI_ACTOR
 /// Whether the extension may access `url` in the stand-in's tab (host permissions, activeTab): each subframe an `inject`
 /// runs in is checked here first.
 + (BOOL)canAccessInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID url:(NSURL*)url;
+/// A subframe of the stand-in's page as the extension's content scripts there name it (`event` "committed",
+/// "domContentLoaded", "completed" or "removed", `frameId`, `parentFrameId`, `url`, `documentId`, `parentDocumentId`, as
+/// JSON): the extension's webNavigation sees it. NO on an engine without it.
++ (BOOL)reportFrameInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID event:(NSString*)json;
+/// The stand-in's tab id as extensions see it, or -1.
++ (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier;
 /// The answer to an `inject` event (scripting on a stand-in): each frame's `frameId`, `documentId`, `url`, `error`,
 /// `result`; or `error` alone for the whole call.
 + (BOOL)answerInjection:(NSInteger)request frames:(nullable NSArray<NSDictionary*>*)frames error:(nullable NSString*)error;
@@ -759,6 +765,12 @@ NS_SWIFT_UI_ACTOR
            argumentsJSON:(nullable NSString*)argumentsJSON
        fromContentScript:(BOOL)fromContentScript
               completion:(void (^)(BOOL ok, NSString* json))completion;
+/// What `extensionID` set up at run time in the stand-in's profile, as JSON: `enabledRulesets`, `dynamicRules`,
+/// `sessionRules` and `contentScripts`, as Chromium's own calls give them. `completion` gets it or the error, on the main
+/// thread.
++ (BOOL)extensionStateInBrowser:(NSInteger)browserIdentifier
+                      extension:(NSString*)extensionID
+                     completion:(void (^)(BOOL ok, NSString* json))completion;
 @end
 
 NS_ASSUME_NONNULL_END

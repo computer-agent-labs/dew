@@ -1736,6 +1736,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        showsDismissButton: true))
     }
     app.runtime.webKitRouting.log = { line in NSLog("Dew: %@", line) }
+    // An extension paused itself for one tab that is a WebKit page: that doesn't work there; the site's pause does.
+    if #available(macOS 15.4, *) {
+      WebKitExtensionHost.onTabPause = { [weak app] id, page in
+        guard let app, let tab = app.runtime.tab(for: page), app.activeApp.displayedPrimaryTab?.id == tab.id else { return false }
+        let name = app.extensions?.model.info(id)?.name ?? "This extension"
+        app.activeApp.toasts.post(Toast(id: "webkit.tabPause.\(id)", title: "Can't pause just this tab",
+                                        text: "\(name) can't pause one tab on WebKit pages. Pause it for the site instead.",
+                                        icon: "puzzlepiece.extension.fill", sticky: false, showsDismissButton: true))
+        return true
+      }
+    }
     app.runtime.onDocumentLoadStarted = { [weak passwords, weak app] id, url in
       passwords?.tabDidNavigate(id, url: url)
       // Dew Agent's "Always": the tab the person asked from leaving their site ends it for that question. What an agent
