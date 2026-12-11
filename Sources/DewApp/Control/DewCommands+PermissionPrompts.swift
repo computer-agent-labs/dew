@@ -43,7 +43,12 @@ extension DewCommands {
       data["permissions"] = r.kinds.map(\.rawValue).sorted()
     case .mediaCapture(let r, _, _):
       data["kind"] = "permission"
-      data["site"] = orNull((r.site ?? r.origin)?.host)
+      // An extension's own page by the extension's name, as its card says, not its id.
+      if let name = (try? app).flatMap({ ExtensionsSystem.name(asking: r.origin, in: $0.extensions) }) {
+        data["site"] = name
+      } else {
+        data["site"] = orNull((r.site ?? r.origin)?.host)
+      }
       data["wants"] = DewPermissionPrompts.wants(r.kinds)
       data["permissions"] = r.kinds.map(\.rawValue).sorted()
     case .deviceChooser(let r):

@@ -1319,9 +1319,12 @@ enum PromptCards {
       let screen = PromptCopy.isScreenShare(request.kinds)
       let rows = PermissionRows(rows: PromptCopy.rows(for: request.kinds), note: MediaNote.note(for: request, screenShare: screen))
       let buttons = (PageCards.answers(for: modal, done: dismiss) ?? []).map(\.button)
-      return PromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
-                            text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
-                            identifier: "modal.mediaCapture")
+      // An extension's own page (its popup, side panel or a page of its own): the extension by name, not its id.
+      let extensionName = ExtensionsSystem.name(asking: request.origin, in: app.extensions)
+      return PromptCard(app: app, title: extensionName ?? PromptCopy.host(request.origin),
+                            icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
+                            text: extensionName == nil ? "This website would like to:" : "This extension would like to:",
+                            buttons: buttons, content: rows, contentSpacing: 12, identifier: "modal.mediaCapture")
     case .setupPreview(let model):
       // Set up with Dew's preview: the private side's sheet (`ModalsExtras.setupPreview`).
       if let view = AppExtras.modals?.setupPreview(model, app: app) { return view }

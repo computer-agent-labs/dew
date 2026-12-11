@@ -1851,6 +1851,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return app.runtime.browser(for: tab)
     }
     extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
+    // A camera or microphone question from an extension's popup or side panel: Dew's card on the page it acts on, gone
+    // with the extension's page.
+    extensions.askMediaCapture = { [weak self] request, asker, page in
+      guard let app = self?.appState else { request.respond(allowed: [], remember: false); return }
+      app.effects.present(mediaCapture: request, for: page.flatMap { app.runtime.tab(for: $0) }, extensionPage: asker)
+    }
+    extensions.extensionPageClosed = { [weak self] page in
+      if let app = self?.appState { ModalCards.askerGone(page, app: app) }
+    }
     // A workspace title row's buttons show the action state (setIcon, badges) of the page that workspace shows: in the
     // window that shows it (each has its own open favorite and right panel), its focused pane's page; never a
     // mini-window's. A workspace no window shows: its focused pane's page.

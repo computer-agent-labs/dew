@@ -81,6 +81,12 @@ std::string dew::MediaSiteURL(NSURL* url) {
     return MediaSiteURL([NSURL URLWithString:url.resourceSpecifier]);  // blob:https://site/uuid: the site's origin
   }
   NSString* host = url.host.lowercaseString;
+  if (host.length && [scheme isEqualToString:@"chrome-extension"]) {
+    // An extension's own pages (its tab page, popup, side panel): Chrome keeps their camera / microphone for the
+    // extension's origin, which its offscreen document then uses without a prompt of its own. Allowed this time only,
+    // it lasts while a page of the extension is open (Chrome's one-time grants are per origin).
+    return ToStd([NSString stringWithFormat:@"chrome-extension://%@/", host]);
+  }
   if (!host.length || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
     return "";
   }
@@ -183,6 +189,17 @@ std::string dew::MediaSiteURL(NSURL* url) {
                 ifCurrently:@(current)
                     profile:kind
                   profileID:profileID];
+}
+
+- (void)forgetMediaSettingsOfExtension:(NSString*)identifier profile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  NSURL* origin = identifier.length ? [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/", identifier]] : nil;
+  if (!origin || ![self existingRequestContextForKind:kind profileID:profileID]) {
+    return;
+  }
+  Log("extensions: %s uninstalled: its camera / microphone answers cleared", identifier.UTF8String);
+  for (DewContentSetting setting : {DewContentSettingCamera, DewContentSettingMicrophone}) {
+    [self setContentSetting:setting origin:origin value:DewContentSettingValueDefault profile:kind profileID:profileID];
+  }
 }
 
 // The app's settings for a site. Camera / microphone also reach the origins of that site that asked for them or were set

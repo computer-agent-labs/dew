@@ -829,6 +829,9 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                             installed:NO
                              deadline:NowMs() + 10000
                            completion:^(BOOL ok, NSDictionary*) {
+                             if (ok) {
+                               [weakSelf forgetMediaSettingsOfExtension:identifier profile:DewProfileKindIsolated profileID:profileID];
+                             }
                              [report addObject:[NSString stringWithFormat:@"uninstall %@ (%@, gone from the shared profile): %@ (%@)",
                                                                           name, identifier, ok ? @"removed" : @"STILL INSTALLED", result]];
                              next();
@@ -858,6 +861,11 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                                          installed:NO
                                           deadline:NowMs() + 10000
                                         completion:^(BOOL ok, NSDictionary*) {
+                                          if (ok) {
+                                            [weakSelf forgetMediaSettingsOfExtension:identifier
+                                                                             profile:DewProfileKindIsolated
+                                                                           profileID:profileID];
+                                          }
                                           [report addObject:[NSString stringWithFormat:@"uninstall %@ (%@, gone from the shared profile): %@ (%@)",
                                                                                        name, identifier, ok ? @"removed" : @"STILL INSTALLED",
                                                                                        [value isKindOfClass:NSString.class] ? value : (error ?: @"?")]];

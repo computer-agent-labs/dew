@@ -189,7 +189,7 @@ final class ExtensionSidePanels {
                                      opened: false)
     }
     session.handle.delegate = nil
-    session.handle.close(force: true)
+    if let system { system.closeExtensionPage(session.handle) } else { session.handle.close(force: true) }
   }
 
   // MARK: Following the page in front
@@ -371,6 +371,12 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
     guard let panels, let session, session.handle === browser else { return }
     panels.close(session)
     panels.refresh()
+  }
+
+  /// The camera or microphone: Dew's card on the page the panel is beside (the page in front, or the panel's own page).
+  func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
+    guard let system = panels?.system else { request.respond(allowed: [], remember: false); return }
+    system.askMediaCapture(request, browser, system.activeBrowser() ?? session?.page)
   }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures,

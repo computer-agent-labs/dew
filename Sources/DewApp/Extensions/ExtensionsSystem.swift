@@ -126,6 +126,22 @@ final class ExtensionsSystem {
 
   /// The page the extension acts on (active tab's browser).
   @ObservationIgnored var activeBrowser: () -> (any BrowserHandle)? = { nil }
+  /// A camera or microphone question from one of the extension's pages Dew shows itself (its popup, its side panel),
+  /// which no page's list would hear: Dew's card, on `page`, the page it acts on (`AppEffects.present(mediaCapture:)`),
+  /// until it's answered or the extension's page closes (`extensionPageClosed`). Until the app sets it: refused.
+  @ObservationIgnored var askMediaCapture: (_ request: any MediaCaptureRequest, _ asker: any BrowserHandle,
+                                            _ page: (any BrowserHandle)?) -> Void = { request, _, _ in
+    request.respond(allowed: [], remember: false)
+  }
+  /// One of those pages closes: the questions it asked go with it.
+  @ObservationIgnored var extensionPageClosed: (any BrowserHandle) -> Void = { _ in }
+
+  /// Who asks, when an extension's own page asks (its popup, side panel or a page of its own): the extension by name,
+  /// "An extension" for one not listed. Nil for a website.
+  static func name(asking origin: URL?, in system: ExtensionsSystem?) -> String? {
+    guard let id = origin.flatMap({ ExtensionFrames.extensionID(of: $0.absoluteString) }) else { return nil }
+    return system?.model.info(id)?.name ?? "An extension"
+  }
   /// Gives a page the keyboard: the app's waits while an engine switch still covers it (`TabRuntime.focusPage`).
   @ObservationIgnored var focusPage: (any BrowserHandle) -> Void = { $0.focusContent() }
   /// Right panel currently shows a split-screen web page (popups then open centered).
@@ -572,7 +588,7 @@ final class ExtensionsSystem {
       if self.popup != nil { self.closePopup() }
       // A docked popup still going after its ‹ Back: its page closes now, the panel on Extensions.
       self.finishBackClose(showManager: true)
-      let delegate = ExtensionPopupDelegate(system: self, extensionID: id)
+      let delegate = ExtensionPopupDelegate(system: self, extensionID: id, page: tab)
       handle.delegate = delegate
       self.popupDelegate = delegate
       self.applyPopupSizeLimits(to: handle, placement: placement)
@@ -691,7 +707,7 @@ final class ExtensionsSystem {
     backCloser?.stop()
     backCloser = nil
     backClosing = nil
-    session.handle?.close(force: true)
+    closeExtensionPage(session.handle)
     if showManager { _ = sidePopupToManager(true) }
   }
 
@@ -709,7 +725,7 @@ final class ExtensionsSystem {
       startBackClose(session)
       return
     }
-    session.handle?.close(force: true)
+    closeExtensionPage(session.handle)
     switch session.placement {
     case .anchored:
       holdTopBarShown(false)
@@ -1083,7 +1099,14 @@ extension ExtensionsSystem: ExtensionCommandHandling {
     }
     popup = nil
     popupDelegate = nil
-    session.handle?.close(force: true)
+    closeExtensionPage(session.handle)
+  }
+
+  /// An extension's page Dew shows (its popup, its side panel) closes, and the questions it asked with it.
+  func closeExtensionPage(_ handle: (any BrowserHandle)?) {
+    guard let handle else { return }
+    extensionPageClosed(handle)
+    handle.close(force: true)
   }
 }
 
@@ -1092,12 +1115,21 @@ extension ExtensionsSystem: ExtensionCommandHandling {
 final class ExtensionPopupDelegate: BrowserHandleDelegate {
   weak var system: ExtensionsSystem?
   let extensionID: String
+  /// The page the popup acts on (the page in front when it opened).
+  weak var page: (any BrowserHandle)?
   /// Chromium's auto-resize reported a size: it follows the page live, the script measurement isn't needed.
   private var autoSized = false
 
-  init(system: ExtensionsSystem, extensionID: String) {
+  init(system: ExtensionsSystem, extensionID: String, page: any BrowserHandle) {
     self.system = system
     self.extensionID = extensionID
+    self.page = page
+  }
+
+  /// The camera or microphone (a recorder asking from its popup): Dew's card on the page, as Chrome asks over the popup.
+  func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
+    guard let system else { request.respond(allowed: [], remember: false); return }
+    system.askMediaCapture(request, browser, page)
   }
 
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {

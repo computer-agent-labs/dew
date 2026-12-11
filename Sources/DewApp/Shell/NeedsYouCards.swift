@@ -885,11 +885,14 @@ enum CornerAnswers {
         parts.append(CornerBox(view) { [weak view] width in view?.height(width: width) ?? 0 })
       }
       if request.canAllowOnce {
+        // An extension's: Always allow first, Allow once in its ⌄ (`PageCards.alwaysAllowFirst`).
+        let always = PageCards.alwaysAllowFirst(request)
+        let first = always ? "Always allow" : "Allow once", second = always ? "Allow once" : "Always allow"
         parts.append(row([split("Don't allow", role: .cancelAction, { request.respond(allowed: [], remember: false) },
                                 rows: [("Never allow", false, { request.respond(allowed: [], remember: true) })], label: "More ways to refuse"),
-                          split("Allow once", role: .mainAction, { request.respond(allowed: request.kinds, remember: false) },
-                                rows: [("Allow once", true, { request.respond(allowed: request.kinds, remember: false) }), nil,
-                                       ("Always allow", false, { request.respond(allowed: request.kinds, remember: true) })])]))
+                          split(first, role: .mainAction, { request.respond(allowed: request.kinds, remember: always) },
+                                rows: [(first, true, { request.respond(allowed: request.kinds, remember: always) }), nil,
+                                       (second, false, { request.respond(allowed: request.kinds, remember: !always) })])]))
       } else {
         let copy = PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: isPrivate)
         parts.append(row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: false)) },

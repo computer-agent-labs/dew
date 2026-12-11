@@ -2421,6 +2421,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The Extensions panel: +, the empty panel, tiles three a row (UIExtensionsManagerTests.swift)
       addExtensionsManagerTests(s)
       addExtensionPermissionsTests(s)
+      // MARK: An extension's pages asking for the microphone (UIExtensionMediaTests.swift)
+      addExtensionMediaTests(s)
 
       // MARK: Sidebar bottom: no footer, ⌘ in the top bar, the bottom place; title → Workspace Settings (UISidebarBottomTests.swift)
       addSidebarBottomTests(s)

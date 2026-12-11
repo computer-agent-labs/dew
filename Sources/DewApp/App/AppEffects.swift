@@ -296,7 +296,8 @@ final class ModalPresenter {
     gone.forEach(Self.answerDefault)
   }
 
-  /// The Peek, or the pop-up over one, that asked each question it showed over it (`AppEffects.ask`), by question,
+  /// The Peek, or the pop-up over one, that asked each question it showed over it (`AppEffects.ask`), or the extension's
+  /// popup or side panel that asked one shown on its page (`present(mediaCapture:extensionPage:)`), by question,
   /// whichever list holds the question now (a mini-window hands its cards to a browser window). By the handle itself: its
   /// `id` changes once its browser is gone, as its close comes (`TabRuntime.registeredID(of:)`).
   static var askedOverPeek: [String: ObjectIdentifier] = [:]
@@ -1202,7 +1203,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     ask(modal, for: tab, asking: browser)
   }
 
-  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
+  /// - Parameter extensionPage: asked by an extension's page Dew shows itself (its popup, its side panel), not by `tab`'s:
+  ///   the card is on `tab`, the page it acts on, and goes with the extension's page when it closes
+  ///   (`ExtensionsSystem.extensionPageClosed`, `ModalCards.askerGone`).
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil,
+               extensionPage: (any BrowserHandle)? = nil) {
     let watched = WatchedMediaCaptureRequest(mediaCapture)
     watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
     let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow,
@@ -1210,6 +1215,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     ask(modal, for: tab, asking: browser)
+    if let extensionPage { ModalPresenter.askedOverPeek[modal.id] = ObjectIdentifier(extensionPage) }
   }
 
   /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking

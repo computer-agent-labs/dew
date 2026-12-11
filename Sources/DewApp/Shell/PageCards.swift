@@ -199,7 +199,8 @@ enum PageCards {
   /// The answers of a site's permission, camera / microphone or open-app question, main answer first, each one waiting
   /// out the card's answer guard (`answerWaiting`: a row of a list opened before the card moved answers nothing), then
   /// `done`. Don't allow asks again next visit, Never allow (its ⌄) is the lasting block; Allow once, with Always
-  /// allow in its ⌄; an engine that can't grant once: Not now and Always allow, no ⌄. Screen sharing: Don't allow and
+  /// allow in its ⌄ (an extension's camera / microphone: Always allow, with Allow once in its ⌄,
+  /// `alwaysAllowFirst`); an engine that can't grant once: Not now and Always allow, no ⌄. Screen sharing: Don't allow and
   /// Allow, neither kept. Opening another app: Cancel, and Open <App> with Always open <App> in its ⌄. Nil: another kind.
   static func answers(for modal: ModalPresenter.Modal, done: @escaping () -> Void) -> [Answer]? {
     let id = modal.id
@@ -215,12 +216,15 @@ enum PageCards {
     func row(_ title: String, checked: Bool, _ body: @escaping @MainActor () -> Void) -> DewMenuItem {
       DewMenuItem.button(title, image: checked ? nil : NSImage(size: NSSize(width: 16, height: 16)), checked: checked, action: act(body))
     }
-    /// Allow once ⌄ (Always allow) and Don't allow ⌄ (Never allow), for an engine that can grant once.
-    func once(allow: @escaping @MainActor (_ remember: Bool) -> Void, deny: @escaping @MainActor (_ remember: Bool) -> Void) -> [Answer] {
-      [Answer(title: "Allow once", role: .mainAction, action: act { allow(false) },
-              more: [row("Allow once", checked: true) { allow(false) }, .divider, row("Always allow", checked: false) { allow(true) }]),
-       Answer(title: "Don't allow", role: .cancelAction, action: act { deny(false) },
-              more: [row("Never allow", checked: false) { deny(true) }], moreLabel: "More ways to refuse")]
+    /// Allow once ⌄ (Always allow), or Always allow ⌄ (Allow once) when `always`, and Don't allow ⌄ (Never allow), for
+    /// an engine that can grant once.
+    func once(always: Bool = false, allow: @escaping @MainActor (_ remember: Bool) -> Void,
+              deny: @escaping @MainActor (_ remember: Bool) -> Void) -> [Answer] {
+      let first = always ? "Always allow" : "Allow once", second = always ? "Allow once" : "Always allow"
+      return [Answer(title: first, role: .mainAction, action: act { allow(always) },
+                     more: [row(first, checked: true) { allow(always) }, .divider, row(second, checked: false) { allow(!always) }]),
+              Answer(title: "Don't allow", role: .cancelAction, action: act { deny(false) },
+                     more: [row("Never allow", checked: false) { deny(true) }], moreLabel: "More ways to refuse")]
     }
     switch modal {
     case .permission(let request, _):
@@ -237,7 +241,8 @@ enum PageCards {
                 Answer(title: "Don't allow", role: .cancelAction, action: act { request.respond(allowed: [], remember: false) })]
       }
       if request.canAllowOnce {
-        return once(allow: { request.respond(allowed: request.kinds, remember: $0) }, deny: { request.respond(allowed: [], remember: $0) })
+        return once(always: alwaysAllowFirst(request), allow: { request.respond(allowed: request.kinds, remember: $0) },
+                    deny: { request.respond(allowed: [], remember: $0) })
       }
       let copy = PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: isPrivate)
       return [Answer(title: copy.allowTitle, role: .mainAction,
@@ -253,6 +258,13 @@ enum PageCards {
     default:
       return nil
     }
+  }
+
+  /// An extension's own page asking for the camera or microphone: Always allow comes first, Allow once in its ⌄. An
+  /// extension records (a meeting recorder's offscreen document) long after the page that asked has closed, which ends
+  /// a grant for this time; a website keeps Allow once first.
+  static func alwaysAllowFirst(_ request: any MediaCaptureRequest) -> Bool {
+    request.origin.flatMap { ExtensionFrames.extensionID(of: $0.absoluteString) } != nil
   }
 
   /// The screen share picker's answers (Share, Don't allow) wait out its card's answer guard as `answers` do: its id is

@@ -1949,6 +1949,205 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "popup's active tab is the page", r.brief())
       }
 
+      // An extension asks for the microphone from its own pages, as meeting recorders do: its popup (asked like a page),
+      // its page in a tab (allowed there, the extension's origin keeps it, as in Chrome), then its offscreen document,
+      // which can't ask and records only once the extension's origin is allowed.
+      s.test("extensions: an extension's popup, tab page and offscreen document get the microphone it was allowed", requires: web) { ctx in
+        try ctx.requireSystemMedia(["microphone"])
+        let ext = try await ctx.micExtension()
+        let origin = try ctx.unwrap(URL(string: "chrome-extension://\(ext.id)/"), "the extension's origin")
+        ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared)
+        ctx.onCleanup { ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared) }
+        let page = try await ctx.openBrowser(origin.appendingPathComponent("page.html"))
+        try await ctx.waitForJS(page.handle, "window.__result && window.__result.ready === true", timeout: 10)
+        ctx.expectEqual(try await ctx.js(page.handle, "window.__state()").string, "prompt", "not allowed yet")
+
+        // 1. Its popup asks like a page: the question names the extension's origin; refused, the popup hears so.
+        let popupProbe = E2EBrowserProbe(name: "mic-popup")
+        let popup = try ctx.unwrap(try await ctx.engine.extensions.openAction(ext.id, for: page.handle, presentation: .hosted),
+                                   "hosted popup handle")
+        popup.delegate = popupProbe
+        let win = E2EBrowserWindow(title: "ext-mic-popup", size: NSSize(width: 300, height: 200))
+        ctx.env.registerOwnWindow(win.window)
+        ctx.onCleanup { popup.close(force: true); win.close() }
+        win.host(popup)
+        win.window.orderFront(nil)
+        popup.setVisible(true)
+        try await ctx.waitForJS(popup, "window.__result && window.__result.ready === true", timeout: 10)
+        _ = try await ctx.js(popup, "(window.__ask(), true)", userGesture: true)
+        let refused = try await ctx.waitForJS(popup, "window.__result.ask", timeout: 10)
+        ctx.expectEqual(popupProbe.mediaRequests.map(\.kinds), [[.microphone]], "the popup's request is asked")
+        ctx.expectEqual(popupProbe.mediaRequests.first?.origin?.absoluteString, origin.absoluteString, "named by the extension's origin")
+        ctx.expectEqual(refused["error"].string, "NotAllowedError", "refused: the popup hears it")
+
+        // 2. Its page in a tab: allowed, and the extension's origin keeps it (Chrome's permission says granted).
+        page.probe.mediaDecision = { $0 }
+        page.probe.remembers = true
+        _ = try await ctx.js(page.handle, "(window.__ask(), true)", userGesture: true)
+        let allowed = try await ctx.waitForJS(page.handle, "window.__result.ask", timeout: 20)
+        ctx.log("tab page: \(allowed.brief()), requests \(page.probe.mediaRequests.map(\.kinds))")
+        ctx.expect(allowed["ok"].bool == true, "the tab page gets the microphone", allowed.brief())
+        ctx.expectEqual(try await ctx.js(page.handle, "window.__state()").string, "granted", "the extension's origin keeps the Allow")
+        _ = try await ctx.js(page.handle, "(window.__result.ask = null, window.__ask(), true)", userGesture: true)
+        let again = try await ctx.waitForJS(page.handle, "window.__result.ask", timeout: 20)
+        ctx.expect(again["ok"].bool == true, "asked again: allowed", again.brief())
+        ctx.expectEqual(page.probe.mediaRequests.count, 1, "not asked a second time")
+
+        // 3. Its offscreen document records without a prompt of its own.
+        _ = try await ctx.js(page.handle, "(window.__offscreen(), true)")
+        let offscreen = try await ctx.waitForJS(page.handle, "window.__result.offscreen", timeout: 20)
+        ctx.log("offscreen: \(offscreen.brief())")
+        ctx.expect(offscreen["ok"].bool == true, "the offscreen document gets the microphone", offscreen.brief())
+
+        // 4. And its popup, asked again, isn't asked: the origin has it.
+        _ = try await ctx.js(popup, "(window.__result.ask = null, window.__ask(), true)", userGesture: true)
+        let popupAgain = try await ctx.waitForJS(popup, "window.__result.ask", timeout: 20)
+        ctx.expect(popupAgain["ok"].bool == true, "the popup gets it too", popupAgain.brief())
+        ctx.expectEqual(popupProbe.mediaRequests.count, 1, "without asking again")
+
+        // 5. A recorder's live track, taken while the popup was open, keeps recording once the popup and the tab page
+        // have closed: Always allow doesn't end with the extension's pages, as Allow once does.
+        ctx.onCleanup { await ctx.releaseOffscreenMicrophone(origin) }
+        let hold = try await ctx.js(popup, "window.__hold()")
+        ctx.expectEqual(hold["track"].string, "live", "the offscreen recorder holds a live track")
+        popup.close(force: true)
+        win.close()
+        page.handle.close(force: true)
+        let check = try await ctx.openBrowser(origin.appendingPathComponent("page.html"))
+        try await ctx.waitForJS(check.handle, "window.__result && window.__result.ready === true", timeout: 10)
+        for _ in 0..<10 {
+          let track = try await ctx.js(check.handle, "window.__track()").string
+          guard track == "live" else {
+            ctx.expectEqual(track, "live", "the recorder's track stays live with the extension's pages closed")
+            break
+          }
+          try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        check.handle.close(force: true)
+      }
+
+      // Allow this time on an extension's page is Chrome's one-time grant for the extension's origin (patch 0033): its
+      // offscreen recorder uses it while a page of the extension stays open, and it ends when the last one closes
+      // (Chrome tracks one-time grants per origin, not per asking page). The extension's popup is one of its pages too.
+      s.test("extensions: an extension's microphone allowed this time lasts while a page of the extension is open", requires: web) { ctx in
+        try ctx.requireSystemMedia(["microphone"])
+        try ctx.requireChromiumPatch("permission-allow-once", "0033 (Allow this time)")
+        let ext = try await ctx.micExtension()
+        let origin = try ctx.unwrap(URL(string: "chrome-extension://\(ext.id)/"), "the extension's origin")
+        ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared)
+        ctx.onCleanup { ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared) }
+        let pageURL = origin.appendingPathComponent("page.html")
+
+        /// A new page of the extension, in a tab, once it's ready.
+        @MainActor func openPage() async throws -> E2EBrowser {
+          let page = try await ctx.openBrowser(pageURL)
+          try await ctx.waitForJS(page.handle, "window.__result && window.__result.ready === true", timeout: 10)
+          return page
+        }
+        /// The extension's origin has no grant left: a new page of it reads "prompt", and its offscreen recorder is refused
+        /// (a live track it held ends with the grant).
+        @MainActor func expectGone(_ what: String, heldTrack: Bool = false) async throws {
+          let check = try await openPage()
+          try await ctx.waitUntil("\(what): the grant is gone", timeout: 8, poll: 0.3) {
+            try await ctx.js(check.handle, "window.__state()").string == "prompt"
+          }
+          if heldTrack {
+            try await ctx.waitUntil("\(what): the recorder's live track ends", timeout: 8, poll: 0.3) {
+              try await ctx.js(check.handle, "window.__track()").string == "ended"
+            }
+          }
+          _ = try await ctx.js(check.handle, "(window.__result.offscreen = null, window.__offscreen(), true)")
+          let refused = try await ctx.waitForJS(check.handle, "window.__result.offscreen", timeout: 20)
+          ctx.expectEqual(refused["error"].string, "NotAllowedError", "\(what): the offscreen recorder is refused")
+          check.handle.close(force: true)
+        }
+
+        try await ctx.step("from its page in a tab: the offscreen recorder has it while the page is open, not after") {
+          let page = try await openPage()
+          page.probe.mediaDecision = { $0 }
+          page.probe.remembers = false   // Allow this time
+          _ = try await ctx.js(page.handle, "(window.__ask(), true)", userGesture: true)
+          let allowed = try await ctx.waitForJS(page.handle, "window.__result.ask", timeout: 20)
+          ctx.expect(allowed["ok"].bool == true, "the page gets the microphone", allowed.brief())
+          ctx.expectEqual(page.probe.allowOnceOffered, [true], "Allow this time offered, as Chrome offers it")
+          ctx.expectEqual(try await ctx.js(page.handle, "window.__state()").string, "granted", "granted for the extension")
+          _ = try await ctx.js(page.handle, "(window.__offscreen(), true)")
+          let offscreen = try await ctx.waitForJS(page.handle, "window.__result.offscreen", timeout: 20)
+          ctx.expect(offscreen["ok"].bool == true, "the offscreen recorder gets it while the page is open", offscreen.brief())
+          page.handle.close(force: true)
+          try await expectGone("its page closed")
+        }
+
+        try await ctx.step("from its popup: the same, the popup being the page that's open") {
+          let host = try await ctx.openBrowser(try ctx.fixture("/tab", ["n": "host"]))
+          let probe = E2EBrowserProbe(name: "mic-popup-once")
+          probe.mediaDecision = { $0 }
+          probe.remembers = false
+          let popup = try ctx.unwrap(try await ctx.engine.extensions.openAction(ext.id, for: host.handle, presentation: .hosted),
+                                     "hosted popup handle")
+          popup.delegate = probe
+          let win = E2EBrowserWindow(title: "ext-mic-popup-once", size: NSSize(width: 300, height: 200))
+          ctx.env.registerOwnWindow(win.window)
+          ctx.onCleanup { popup.close(force: true); win.close() }
+          win.host(popup)
+          win.window.orderFront(nil)
+          popup.setVisible(true)
+          try await ctx.waitForJS(popup, "window.__result && window.__result.ready === true", timeout: 10)
+          _ = try await ctx.js(popup, "(window.__ask(), true)", userGesture: true)
+          let allowed = try await ctx.waitForJS(popup, "window.__result.ask", timeout: 20)
+          ctx.expect(allowed["ok"].bool == true, "the popup gets the microphone", allowed.brief())
+          ctx.expectEqual(probe.allowOnceOffered, [true], "Allow this time offered")
+          _ = try await ctx.js(popup, "(window.__offscreen(), true)")
+          let offscreen = try await ctx.waitForJS(popup, "window.__result.offscreen", timeout: 20)
+          ctx.expect(offscreen["ok"].bool == true, "the offscreen recorder gets it while the popup is open", offscreen.brief())
+          ctx.onCleanup { await ctx.releaseOffscreenMicrophone(origin) }
+          let hold = try await ctx.js(popup, "window.__hold()")
+          ctx.expectEqual(hold["track"].string, "live", "the offscreen recorder holds a live track")
+          popup.close(force: true)
+          win.close()
+          try await expectGone("its popup closed", heldTrack: true)
+        }
+      }
+
+      // Chrome keeps a site's camera / microphone answers when an extension is uninstalled (its uninstall clears the
+      // extension's storage and cookies only), so the same extension installed again would have them. Dew clears them
+      // for the extension's origin, Allow and Block alike: installed again, it asks again.
+      s.test("extensions: an uninstalled extension's microphone answer goes with it, and installed again it asks again",
+             requires: web) { ctx in
+        try ctx.requireSystemMedia(["microphone"])
+        var ext = try await ctx.micExtension()
+        let origin = try ctx.unwrap(URL(string: "chrome-extension://\(ext.id)/"), "the extension's origin")
+        ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared)
+        ctx.onCleanup { ctx.engine.setContentSetting(.microphone, origin: origin, value: .default, profile: .shared) }
+        for (answer, allowed, state) in [("Always allow", true, "granted"), ("Never allow", false, "denied")] {
+          try await ctx.step("\(answer), then uninstalled and installed again") {
+            let page = try await ctx.openBrowser(origin.appendingPathComponent("page.html"))
+            try await ctx.waitForJS(page.handle, "window.__result && window.__result.ready === true", timeout: 10)
+            page.probe.mediaDecision = { allowed ? $0 : [] }
+            page.probe.remembers = true
+            _ = try await ctx.js(page.handle, "(window.__ask(), true)", userGesture: true)
+            _ = try await ctx.waitForJS(page.handle, "window.__result.ask", timeout: 20)
+            ctx.expectEqual(try await ctx.js(page.handle, "window.__state()").string, state, "\(answer) kept for the extension")
+            page.handle.close(force: true)
+
+            try await ctx.engine.extensions.uninstall(ext.id)
+            ext = try await ctx.micExtension()
+            ctx.expectEqual(URL(string: "chrome-extension://\(ext.id)/"), origin, "installed again with the same id")
+            // Its own setting gone, the profile's default applies (Ask).
+            let now = ctx.engine.contentSetting(.microphone, origin: origin, profile: .shared)
+            ctx.expect(now != .allow && now != .block, "\(answer) cleared", "\(now)")
+            let again = try await ctx.openBrowser(origin.appendingPathComponent("page.html"))
+            try await ctx.waitForJS(again.handle, "window.__result && window.__result.ready === true", timeout: 10)
+            ctx.expectEqual(try await ctx.js(again.handle, "window.__state()").string, "prompt", "not decided any more")
+            again.probe.mediaDecision = { _ in [] }
+            _ = try await ctx.js(again.handle, "(window.__ask(), true)", userGesture: true)
+            _ = try await ctx.waitForJS(again.handle, "window.__result.ask", timeout: 20)
+            ctx.expectEqual(again.probe.mediaRequests.map(\.kinds), [[.microphone]], "asked again")
+            again.handle.close(force: true)
+          }
+        }
+      }
+
       // Chromium patch 0064: CEF makes each Dew page a Chrome "popup" window, so a service worker asking for normal
       // windows (getAll / getLastFocused with windowTypes, tabs.query's windowType) didn't find the person's pages. With
       // it Chrome calls them normal, and an unsized window.open's page too; a site's pop-up window (a window's features)
@@ -2386,6 +2585,23 @@ extension E2EContext {
     let candidates = ([run].compactMap { $0 } + [built, beside.appendingPathComponent("repo"), beside])
       .map { $0.appendingPathComponent(path) }
     return try unwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "\(path) in the checkout")
+  }
+
+  /// The microphone fixture (`Tests/Fixtures/extension/mic`), loaded unpacked once per launch.
+  func micExtension() async throws -> ExtensionInfo {
+    await engine.extensions.refresh()
+    if let e = engine.extensions.installed.first(where: { $0.name == "Dew E2E Microphone" }) { return e }
+    let id = try await engine.extensions.loadUnpacked(at: try checkoutFile("Tests/Fixtures/extension/mic"))
+    await engine.extensions.refresh()
+    return try unwrap(engine.extensions.installed.first { $0.id == id }, "microphone extension loaded (\(id))")
+  }
+
+  /// The microphone fixture's offscreen recorder lets go of a live track it holds (`__hold`), from a page of its own.
+  func releaseOffscreenMicrophone(_ origin: URL) async {
+    guard let page = try? await openBrowser(origin.appendingPathComponent("page.html")) else { return }
+    try? await waitForJS(page.handle, "window.__result && window.__result.ready === true", timeout: 10)
+    _ = try? await js(page.handle, "window.__release()")
+    page.handle.close(force: true)
   }
 
   /// The side panel fixture (`Tests/Fixtures/extension/sidepanel`), loaded unpacked once per launch.

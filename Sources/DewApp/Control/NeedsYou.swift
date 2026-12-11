@@ -348,7 +348,7 @@ final class NeedsYou {
       let id = Self.waitingPageID(modal.id)
       // The page as its sidebar row draws it (`drawnRowTitle`: drawn here only, never sent off the Mac).
       asks.append((Entry(id: id, kind: .waitingPage, created: seen(id), agent: tab.drawnRowTitle,
-                         need: "\(Self.asker(modal, tab: tab)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
+                         need: "\(Self.asker(modal, tab: tab, extensions: services.extensions)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
                    Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
     }
     // Another device asking for the account's key, while this Mac has it: its card is the only place it's answered (the
@@ -589,12 +589,15 @@ final class NeedsYou {
     }
   }
 
-  /// Who asks: the asking request's origin (an embedded frame asks for its own, D), else its page's site.
-  static func asker(_ modal: ModalPresenter.Modal, tab: BrowserTab) -> String {
+  /// Who asks: the asking request's origin (an embedded frame asks for its own, D), else its page's site. An extension's
+  /// own page asking for the camera or microphone: the extension by name, as its card says.
+  static func asker(_ modal: ModalPresenter.Modal, tab: BrowserTab, extensions: ExtensionsSystem?) -> String {
     let origin: URL?
     switch modal {
     case .permission(let request, _): origin = request.origin
-    case .mediaCapture(let request, _, _): origin = request.origin
+    case .mediaCapture(let request, _, _):
+      if let name = ExtensionsSystem.name(asking: request.origin, in: extensions) { return name }
+      origin = request.origin
     default: origin = nil
     }
     if let origin, origin.host() != nil { return PromptCopy.host(origin) }
@@ -608,7 +611,7 @@ final class NeedsYou {
           let job = jobs.runningJobID(of: tab, services: services), jobs.isUnseenJobPage(tab, services: services),
           let wants = modal.promptWants else { return false }
     let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, document: tab.liveState.documentGeneration,
-                    site: Self.asker(modal, tab: tab), wants: wants, task: jobs.jobTask(of: tab, services: services))
+                    site: Self.asker(modal, tab: tab, extensions: services.extensions), wants: wants, task: jobs.jobTask(of: tab, services: services))
     heldInfo[modal.id] = info
     held.present(modal, for: tab.id)
     watch(modal, info)
@@ -778,7 +781,7 @@ final class NeedsYou {
     if heldInfo[modal.id] == nil, let wants = modal.promptWants {
       // Asked while its page showed: the worker wasn't told it was held, and isn't now; its answer still reaches it.
       let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, document: tab.liveState.documentGeneration,
-                      site: Self.asker(modal, tab: tab), wants: wants,
+                      site: Self.asker(modal, tab: tab, extensions: services?.extensions), wants: wants,
                       task: services.flatMap { AppExtras.needsYouAgents?.jobTask(of: tab, services: $0) })
       heldInfo[modal.id] = info
       watch(modal, info)

@@ -583,6 +583,9 @@ void DewForgetProfileExtensionStates(void);
                   profileID:(nullable NSString*)profileID;
 /// `siteURL` asked for the camera / microphone or has them set in the profile: the app's settings for its site reach it.
 - (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// An extension uninstalled from a profile: its camera / microphone answers (Allow and Block) for its origin go with it,
+/// so the same extension installed again asks again. Chrome keeps them (its uninstall clears storage and cookies only).
+- (void)forgetMediaSettingsOfExtension:(NSString*)identifier profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// A private page's context was released: its settings went with it.
 - (void)forgetMediaOriginsOfPrivateProfile:(nullable NSString*)profileID;
 /// Account switch: the media answers read for the last account's profiles go (the next account's are read when asked).

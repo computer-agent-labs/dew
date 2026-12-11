@@ -27,6 +27,9 @@ static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id 
 static NSMutableDictionary<NSString*, NSString*>* g_locations = nil;      // id -> developerPrivate location
 static NSMutableDictionary<NSString*, id>* g_actionDefaultIcons = nil;    // id -> NSData or NSNull (cached default_icon PNG)
 static BOOL g_listValid = NO;                                             // last listing succeeded
+// The ids the last listing gave, while listings succeed in a row (nil after a failed one or an account switch): an id
+// gone from the next is an extension uninstalled from the shared profile.
+static NSSet<NSString*>* g_listedIDs = nil;
 static DewBrowser* g_manager = nil;
 static BOOL g_managerReady = NO;
 // Alloy-style chrome://extensions lacks chrome.developerPrivate (measured on CEF 154), so internal browsers are
@@ -439,6 +442,7 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
   [manager close:YES];
   [self flushWaiters:NO];
   g_extensions = @[];
+  g_listedIDs = nil;
   g_manifests = nil;
   g_paths = nil;
   g_locations = nil;
@@ -879,6 +883,15 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     return [a.name localizedCaseInsensitiveCompare:b.name];
   }];
   g_extensions = list;
+  NSSet<NSString*>* listed = [NSSet setWithArray:[list valueForKey:@"identifier"]];
+  if (g_listValid && g_listedIDs) {
+    for (NSString* gone in g_listedIDs) {
+      if (![listed containsObject:gone]) {
+        [self forgetMediaSettingsOfExtension:gone profile:DewProfileKindShared profileID:nil];
+      }
+    }
+  }
+  g_listedIDs = g_listValid ? listed : nil;
 }
 
 - (BOOL)sharedExtensionListValid {
