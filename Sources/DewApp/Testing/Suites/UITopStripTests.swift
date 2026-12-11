@@ -2953,10 +2953,12 @@ extension UISuites {
       if let focus = E2EViewFrames.frame("topbar.focusMode", in: w),
          let dl = E2EViewFrames.frame("topbar.downloads", in: w),
          let split = E2EViewFrames.frame("topbar.splitScreen", in: w) {
-        ctx.expect(abs(dl.minX - focus.maxX) <= 0.5, "packed strip: Focus and Downloads stay packed with 0 pt gap",
-                   String(format: "gap %.1f pt", dl.minX - focus.maxX))
-        ctx.expect(abs(split.minX - dl.maxX - 1) <= 0.5, "packed strip: Downloads keeps its 1 pt hairline spacing before Side Page",
-                   String(format: "gap %.1f pt", split.minX - dl.maxX))
+        // The strip's buttons keep the top bar's plate gap; Downloads' 1 pt hairline sits in the gap after it.
+        let gap = Metrics.topBarPlateGap
+        ctx.expect(abs(dl.minX - focus.maxX - gap) <= 0.5, "strip: Focus and Downloads keep the plate gap",
+                   String(format: "gap %.1f pt, expected %.1f", dl.minX - focus.maxX, gap))
+        ctx.expect(abs(split.minX - dl.maxX - gap) <= 0.5, "strip: Downloads keeps the plate gap before Side Page, its hairline in it",
+                   String(format: "gap %.1f pt, expected %.1f", split.minX - dl.maxX, gap))
         let dlButton = E2EViewFrames.tagged("topbar.downloads", in: w)?.view.superview
         let divider = (dlButton?.superview as? ButtonCluster).flatMap { cluster in
           Mirror(reflecting: cluster).children.first { $0.label == "downloadsDivider" }?.value as? CALayer
