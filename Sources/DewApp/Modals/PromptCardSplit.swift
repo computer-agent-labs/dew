@@ -6,6 +6,9 @@ import DewCore
 protocol PromptCardButtonView: NSView {
   /// Its width at its ideal size (the row is picked only when every button's fits).
   var idealWidth: CGFloat { get }
+  /// The narrowest it draws its title and keys whole: its words `PromptCard.minimumInset` from its sides (a row at one
+  /// width short of room gives up this padding before it stacks: design rule K3).
+  var minimumWidth: CGFloat { get }
   /// Its key caps (off where there's no room).
   var showsKeys: Bool { get set }
   /// Its width in a card's row of buttons (`ModalButtonRow`).
@@ -60,6 +63,7 @@ extension PromptCard {
     private var id: String { spec.testID ?? "promptModal.button.\(spec.title)" }
 
     var idealWidth: CGFloat { answer.idealWidth + 32 }
+    var minimumWidth: CGFloat { answer.minimumWidth + 32 }
     /// Its ideal size: its parts' words 12 pt above and below, as `ActionButton`'s (`ContentModalSplitPartStyle`).
     override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: ActionButton.height) }
 
@@ -222,6 +226,11 @@ extension PromptCard {
       override var isFlipped: Bool { true }
 
       var idealWidth: CGFloat { titleWidth + 2 * horizontalPadding }
+      var minimumWidth: CGFloat { titleWidth + 2 * min(horizontalPadding, PromptCard.minimumInset) }
+      /// Its words' room from its sides: its padding, down to `PromptCard.minimumInset` where it's narrower than its ideal.
+      private var inset: CGFloat {
+        min(horizontalPadding, max(min(horizontalPadding, PromptCard.minimumInset), (bounds.width - titleWidth) / 2))
+      }
       /// Its title's width, without the field's 2 pt either side.
       var titleWidth: CGFloat { label.isHidden ? 0 : label.intrinsicContentSize.width - 4 }
 
@@ -251,9 +260,9 @@ extension PromptCard {
         let ink = quiet ? NSColor.labelColor : hovering ? c.hoveredInk : c.ink
         label.textColor = ink
         let s = label.intrinsicContentSize
-        let room = bounds.width - 2 * horizontalPadding
+        let room = bounds.width - 2 * inset
         let centre = titleCentre ?? bounds.width / 2
-        label.frame = CGRect(x: max(horizontalPadding, centre - (s.width - 4) / 2) - 2, y: (bounds.height - s.height) / 2,
+        label.frame = CGRect(x: max(inset, centre - (s.width - 4) / 2) - 2, y: (bounds.height - s.height) / 2,
                              width: min(s.width, room + 4), height: s.height)
         if let symbol, let g = SymbolImages.image(symbol, pointSize: 11, weight: .bold, color: ink, appearance: appearance,
                                                  scale: window?.backingScaleFactor ?? 2) {

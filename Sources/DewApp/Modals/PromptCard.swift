@@ -11,8 +11,8 @@ import DewCore
 ///
 /// `fillsWidth` (`ContentModalCard(width: nil)`): as wide as it's given, the title and text across it; `buttonsSideBySide`:
 /// two or more buttons in one row at one width (three or more at least 128 pt each), the way out first and the main one on
-/// the right, while all fit whole with their key caps, else one above another (without key caps where even that is too
-/// narrow).
+/// the right, while all fit whole with their key caps (their padding giving way first), else one above another (without
+/// key caps where even that is too narrow).
 @MainActor
 final class PromptCard: NSView {
   struct Button {
@@ -114,6 +114,10 @@ final class PromptCard: NSView {
   /// `prime`: the symbol at its own size (`symbol`); otherwise `glyph`, placed by its frame.
   private var drawnIcon: (frame: CGRect, prime: Bool, symbol: SymbolImages.Rendered?, glyph: IconGlyph.Drawn?)?
   static let width = Metrics.modalWidthSkinny
+  /// The least room a button's words keep from its sides in a row at one width short of room, before the row stacks
+  /// (design rule K3): its 12 pt above and below, so its words are never tighter at their ends than over and under them,
+  /// and the way out's own padding (`AgentDialogDecline`).
+  static let minimumInset: CGFloat = 12
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   private(set) var cardWidth: CGFloat
   /// Widened from `width` to hold its row and title (`ModalCardWidth`).
@@ -657,12 +661,14 @@ final class PromptCard: NSView {
   }
 
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while all fit whole at one width (three or
-  /// more at least 128 pt each, design rule K3), else stacked, with key caps while the widest fits with them.
+  /// more at least 128 pt each), or, short of that, while the widest fits with its padding down to `minimumInset`
+  /// (design rule K3); else stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
     guard sideBySide else { return (false, true) }
     let widest = buttons.map(\.idealWidth).max() ?? 0
     let n = CGFloat(buttons.count)
     if (buttons.count > 2 ? max(widest, 128) : widest) * n + 8 * (n - 1) <= inner { return (true, true) }
+    if (buttons.map(\.minimumWidth).max() ?? 0) * n + 8 * (n - 1) <= inner { return (true, true) }
     // A shared row stays one row: its key caps make the room.
     if shareRow { return (true, false) }
     return (false, widest <= inner)
@@ -853,7 +859,7 @@ final class PromptCard: NSView {
     }
   }
 
-  /// An action button: 13 pt semibold, 15 × 12 pt in, r8, its role's colours, lighter hovered, 98 % pressed, on
+  /// An action button: 13 pt semibold, 15 × 12 pt in (down to 12 × 12 in a row short of room), r8, its role's colours, lighter hovered, 98 % pressed, on
   /// springs.
   final class ActionButton: NSView {
     static let height: CGFloat = 16 + 24
@@ -919,6 +925,16 @@ final class PromptCard: NSView {
     var idealWidth: CGFloat {
       let capsWidth = layoutCaps(ink: colors().ink)
       return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? capsWidth + 5 : 0)
+    }
+    /// Its title and key caps `minimumInset` from its sides (one with a glyph keeps its 15).
+    var minimumWidth: CGFloat { idealWidth - (hasGlyph ? 0 : 2 * (15 - PromptCard.minimumInset)) }
+    private var hasGlyph: Bool { spec.symbol != nil || spec.icon != nil }
+    /// Its words' and key caps' room from its sides: 15 pt, down to `minimumInset` where a row at one width gives it less
+    /// than its ideal (design rule K3).
+    private func inset(caps: CGFloat) -> CGFloat {
+      guard !hasGlyph else { return 15 }
+      let content = label.intrinsicContentSize.width - 4 + (caps > 0 ? caps + 5 : 0)
+      return min(15, max(PromptCard.minimumInset, (bounds.width - content) / 2))
     }
 
     /// `raised`: a modal's button, the raised key (`ModalKeyFace`); else the flat fill.
@@ -1072,13 +1088,14 @@ final class PromptCard: NSView {
       // `.layoutPriority(-1)`): the title moves right of centre, and is cut only once the mirror is gone (a
       // step card's "Don't allow" read "Don't all…" beside its esc in a row of two).
       let rightCaps = capsWidth > 0 ? capsWidth + 5 : 0
-      let spare = bounds.width - 30 - (s.width - 4) - rightCaps
+      let pad = inset(caps: capsWidth)
+      let spare = bounds.width - 2 * pad - (s.width - 4) - rightCaps
       if glyphWidth == 0, spare < rightCaps {
         // 2 pt short of the mirror's room, as measured (the step card's "Don't allow": its words 2 px left
         // of flush, 2 px more before esc): the key caps' ZStack stretches (its clear plate `.frame(maxWidth: .infinity)`)
         // and the stack's spacers keep a point each.
-        let x = 15 + max(0, spare - 2)
-        label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width - 4, bounds.width - 30 - rightCaps) + 4, height: s.height)
+        let x = pad + max(0, spare - 2)
+        label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width - 4, bounds.width - 2 * pad - rightCaps) + 4, height: s.height)
         return
       }
       let labelX = spec.icon != nil && glyphWidth > 0 ? (bounds.width - 20 - (s.width - 4)) / 2 + 20 - 2
@@ -1088,12 +1105,12 @@ final class PromptCard: NSView {
         // to the caps; what's left goes to the mirror, then to the two spacers alike: centred while the mirror fits
         // whole, else against the caps. Mirrored whole on both sides, "Use DuckDuckGo as default!" was cut ("…as
         // defa…"). 15 pt either side (the caps end 15 pt in: measured, the title against them ends there).
-        let inner = bounds.width - 30
+        let inner = bounds.width - 2 * pad
         let right = capsWidth > 0 ? capsWidth + 5 : 0
         let tw = min(s.width - 4, max(0, inner - right))
         let rest = max(0, inner - right - tw)
         let mirror = min(right, rest)
-        label.frame = CGRect(x: 15 + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
+        label.frame = CGRect(x: pad + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
         return
       }
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
@@ -1156,7 +1173,7 @@ final class PromptCard: NSView {
       }
       let width = caps.frame.width
       caps.isHidden = width == 0 || !shown
-      caps.frame.origin = CGPoint(x: bounds.width - 15 - width, y: (bounds.height - 17) / 2)
+      caps.frame.origin = CGPoint(x: bounds.width - inset(caps: width) - width, y: (bounds.height - 17) / 2)
       return width
     }
 
