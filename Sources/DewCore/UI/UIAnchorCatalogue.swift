@@ -136,6 +136,7 @@ extension UIAnchors {
     "new-page-position": SettingPlace("Open new pages at", .pagesAndLinks),
     "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
     "auto-picture-in-picture": SettingPlace("Automatic Picture in Picture", .pagesAndLinks),
+    "remember-side-page-per-workspace": SettingPlace("Remember Side Page per workspace", .pagesAndLinks),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),

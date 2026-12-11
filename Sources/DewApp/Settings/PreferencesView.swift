@@ -1397,6 +1397,11 @@ enum GeneralPreferences {
                          control: .toggle(id: "Automatic Picture in Picture", disabled: false, disabledValue: false,
                                           get: { ctx.boolPreference(.automaticPictureInPicture) },
                                           set: { ctx.setBoolPreference(.automaticPictureInPicture, $0) })),
+        // Per-workspace loose Side Page memory (`WorkspaceSidePageMemory`): off collapses loose Side Pages on switch.
+        Settings.Row(title: "Remember Side Page per workspace", subtitle: SettingsSearch.rememberSidePagePerWorkspaceLine,
+                         control: .toggle(id: "Remember Side Page per workspace", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.rememberSidePagePerWorkspace) },
+                                          set: { ctx.setBoolPreference(.rememberSidePagePerWorkspace, $0) })),
       ]
       return [
         Settings.Group(title: "Links from other apps", footer: linksFooter, rows: links),

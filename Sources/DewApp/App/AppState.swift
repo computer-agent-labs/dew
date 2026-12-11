@@ -1382,6 +1382,10 @@ final class AppState {
       if preferences.autoCollapseAskDew {
         for app in allWindows { app.anchorAskDewAutoCollapseIfOpen() }
       }
+    case .rememberSidePagePerWorkspace:
+      if preferences.rememberSidePagePerWorkspace {
+        for app in allWindows { app.seedWorkspaceSidePageMemoryIfOpen() }
+      }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,

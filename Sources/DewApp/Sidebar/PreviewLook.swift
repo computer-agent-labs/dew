@@ -44,7 +44,7 @@ struct PreviewLook: Equatable {
       let prediction = RightPanelState.previewDestination(
         in: workspace,
         agentsNewChat: agentsNewChat,
-        looseSideRememberedOpen: app.actions.sidePageMemory.isOpen(workspace),
+        looseSideRememberedOpen: app.preferences.rememberSidePagePerWorkspace && app.actions.sidePageMemory.isOpen(workspace),
         nonSplitPanelStays: nonSplitStays,
         extensionSidePanelShowsOnDestination: extShowsOnDestination
       )

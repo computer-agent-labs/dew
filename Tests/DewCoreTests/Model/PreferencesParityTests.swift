@@ -65,6 +65,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
     XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.automaticPictureInPicture, "Automatic Picture in Picture: on")
+    XCTAssertTrue(prefs.rememberSidePagePerWorkspace, "Remember Side Page per workspace: on")
     XCTAssertEqual(prefs.newPagePosition, .top, "Open new pages at: Top by default")
     XCTAssertEqual(prefs.favoriteRows, 2, "Favorite rows: two by default, six favorites")
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
@@ -130,6 +131,7 @@ final class PreferencesParityTests: XCTestCase {
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .automaticPageWidthFit: K.automaticPageWidthFit, .automaticPictureInPicture: K.automaticPictureInPicture,
+      .rememberSidePagePerWorkspace: K.rememberSidePagePerWorkspace,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews, .missionControlOverlay: K.missionControlOverlay,
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar,

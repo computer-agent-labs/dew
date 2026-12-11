@@ -464,6 +464,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "Remember Side Page per workspace, in Settings › Pages & Links.",
+      "id" : "settings.remember-side-page-per-workspace",
+      "name" : "Remember Side Page per workspace",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Peek links from favorites, in Settings › Pages & Links.",
       "id" : "settings.peek-favorite-links",
       "name" : "Peek links from favorites",

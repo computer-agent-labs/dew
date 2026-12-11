@@ -278,9 +278,13 @@ public final class BrowserActions {
       if leavesPrevious, let previous {
         windowDidLeave(previous)
         // Remember whether the departing workspace had its loose side page open; pairs and non-split panels leave its
-        // loose side-page memory untouched.
+        // loose side-page memory untouched. When "Remember Side Page per workspace" is off, switching away collapses
+        // the loose side page so the departing workspace does not stay remembered as open if the setting is later turned on.
         if !leftPair, !previousPanelWasNonSplit {
-          sidePageMemory.setOpen(previousPanelWasSplit && previous.secondaryTab != nil, for: previous)
+          sidePageMemory.setOpen(
+            preferences.rememberSidePagePerWorkspace && previousPanelWasSplit && previous.secondaryTab != nil,
+            for: previous
+          )
         }
       }
       if leavesPrevious { fx.willSwitchWorkspace(from: previous, to: workspace) }
@@ -298,13 +302,17 @@ public final class BrowserActions {
         followPair(from: nil, to: workspace.primaryTab, in: workspace)
         let paired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
         if !paired {
-          let wantsSideOpen = workspace.secondaryTab != nil && sidePageMemory.isOpen(workspace)
+          let wantsSideOpen = preferences.rememberSidePagePerWorkspace
+            && workspace.secondaryTab != nil
+            && sidePageMemory.isOpen(workspace)
           if rightPanelStaysNonSplit(entering: workspace) {
             fx.updateExtensionSidePanelReturn(wantsSideOpen: wantsSideOpen)
           } else if wantsSideOpen {
             if !isSplitScreenShowingSidePage { fx.setSplitScreen(open: true) }
           } else {
-            if workspace.secondaryTab == nil { sidePageMemory.setOpen(false, for: workspace) }
+            if workspace.secondaryTab == nil || !preferences.rememberSidePagePerWorkspace {
+              sidePageMemory.setOpen(false, for: workspace)
+            }
             let closingAssistantInAgents = workspace.isAgents && fx.rightPanelShown.map { $0.showing && $0.view == .assistant } == true
             if isSplitOrHomeOpen || closingAssistantInAgents || (workspace.secondaryTab == nil && fx.rightPanelShown == nil) {
               fx.setSplitScreen(open: false)

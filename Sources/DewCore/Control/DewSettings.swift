@@ -190,6 +190,8 @@ public enum DewSettings {
           keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("auto-picture-in-picture", section: "Pages & Links", title: "Automatic Picture in Picture", .automaticPictureInPicture,
           keywords: "pip float floating video mini player leave switch tab page"),
+    .bool("remember-side-page-per-workspace", section: "Pages & Links", title: "Remember Side Page per workspace", .rememberSidePagePerWorkspace,
+          keywords: "side page split screen workspace switch remember collapse close hide reopen"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
@@ -613,7 +615,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = [
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "fit-wide-pages", "auto-picture-in-picture",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",

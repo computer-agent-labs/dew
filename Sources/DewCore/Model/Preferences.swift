@@ -64,6 +64,11 @@ public final class Preferences {
   public var automaticPictureInPicture: Bool {
     didSet { defaults.set(automaticPictureInPicture, forKey: Keys.automaticPictureInPicture) }
   }
+  /// Settings › Pages & Links › "Remember Side Page per workspace" (default on): restores each workspace's loose
+  /// Side Page open state on switch (`WorkspaceSidePageMemory`). Off collapses loose Side Pages when switching workspaces.
+  public var rememberSidePagePerWorkspace: Bool {
+    didSet { defaults.set(rememberSidePagePerWorkspace, forKey: Keys.rememberSidePagePerWorkspace) }
+  }
   /// Settings › Pages & Links › "Open new pages at" (`NewPagePosition`; default `.top`): where newly opened pages
   /// appear in their list (top under the hairline or bottom of the list). Synced across Macs.
   public var newPagePosition: NewPagePosition {
@@ -424,6 +429,7 @@ public final class Preferences {
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     automaticPictureInPicture = defaults.object(forKey: Keys.automaticPictureInPicture) as? Bool ?? true
+    rememberSidePagePerWorkspace = defaults.object(forKey: Keys.rememberSidePagePerWorkspace) as? Bool ?? true
     newPagePosition = defaults.string(forKey: Keys.newPagePosition).flatMap(NewPagePosition.init(rawValue:)) ?? .top
     favoriteRows = (defaults.object(forKey: Keys.favoriteRows) as? Int).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
     downloadsFolder = Self.storedDownloadsFolder(defaults)
@@ -483,6 +489,7 @@ public final class Preferences {
     case .showLinksOnHover: return showLinksOnHover
     case .automaticPageWidthFit: return automaticPageWidthFit
     case .automaticPictureInPicture: return automaticPictureInPicture
+    case .rememberSidePagePerWorkspace: return rememberSidePagePerWorkspace
     case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
@@ -521,6 +528,7 @@ public final class Preferences {
     case .showLinksOnHover: showLinksOnHover = value
     case .automaticPageWidthFit: automaticPageWidthFit = value
     case .automaticPictureInPicture: automaticPictureInPicture = value
+    case .rememberSidePagePerWorkspace: rememberSidePagePerWorkspace = value
     case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
@@ -596,6 +604,7 @@ public final class Preferences {
     public static let showLinksOnHover = "showLinksOnHover"
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let automaticPictureInPicture = "automaticPictureInPicture"
+    public static let rememberSidePagePerWorkspace = "rememberSidePagePerWorkspace"
     public static let newPagePosition = "newPagePosition"
     public static let favoriteRows = "favoriteRows"
     public static let downloadsFolder = "downloadsFolder"

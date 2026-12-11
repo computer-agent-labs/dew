@@ -418,4 +418,111 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertTrue(callbackObservedSuppression, "attach suppresses synchronous memory sync while opening the pair")
     XCTAssertFalse(memory.isOpen(a), "attaching the visible main page must not mark loose side-page memory open")
   }
+
+  func testSettingOffCollapsesLooseSidePageOnWorkspaceSwitch() {
+    preferences.rememberSidePagePerWorkspace = false
+    let a = Fixture.workspace("A", in: library)
+    let b = Fixture.workspace("B", in: library)
+    let c = Fixture.workspace("C", in: library)
+    let aSide = page("a-side", in: a, side: true)
+    let bSide = page("b-side", in: b, side: true)
+    actions.setSecondary(aSide, in: a)
+    actions.setSecondary(bSide, in: b)
+    library.currentWorkspace = a
+    effects.setSplitScreen(open: true)
+
+    // A (loose Side Page open) -> B (also has a loose Side Page): collapses instead of staying open.
+    actions.goToWorkspace(b)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+    XCTAssertFalse(memory.isOpen(a))
+    XCTAssertFalse(memory.isOpen(b))
+
+    // B -> A: stays collapsed when returning.
+    actions.goToWorkspace(a)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Open in A again -> C (no Side Page) -> back to A: collapses and stays collapsed.
+    effects.setSplitScreen(open: true)
+    actions.goToWorkspace(c)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+    actions.goToWorkspace(a)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Re-enabling the setting later does not unexpectedly reopen A after it already collapsed.
+    preferences.rememberSidePagePerWorkspace = true
+    actions.goToWorkspace(c)
+    actions.goToWorkspace(a)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+  }
+
+  func testSettingOffKeepsAttachedPairsAndExplicitSideJumpAndUpdatesExtensionReturn() {
+    preferences.rememberSidePagePerWorkspace = false
+    let a = Fixture.workspace("A", in: library)
+    let b = Fixture.workspace("B", in: library)
+    let aSide = page("a-side", in: a, side: true)
+    let bMain = page("b-main", in: b)
+    let bAttached = page("b-attached", in: b, side: true)
+    let bLoose = page("b-loose", in: b, side: true)
+    actions.setSecondary(aSide, in: a)
+    actions.setPrimary(bMain, in: b)
+    XCTAssertTrue(actions.attach(bAttached, to: bMain))
+    library.currentWorkspace = a
+    effects.setSplitScreen(open: true)
+
+    // Attached pair in destination still opens even when per-workspace loose memory is off.
+    actions.goToWorkspace(b)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertTrue(b.secondaryTab === bAttached)
+
+    // Explicit cross-workspace jump to a loose side page still opens it.
+    let c = Fixture.workspace("C", in: library)
+    let cSide = page("c-side", in: c, side: true)
+    actions.setSecondary(cSide, in: c)
+    actions.goToTab(cSide)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertTrue(library.currentWorkspace === c)
+
+    // Extension side panel covering the right panel records closed return state when switching while setting is off.
+    XCTAssertTrue(actions.detach(bAttached))
+    actions.setSecondary(bLoose, in: b)
+    memory.setOpen(true, for: b)
+    effects.panel = nil
+    effects.isRightPanelModal = true
+    actions.goToWorkspace(b)
+    XCTAssertEqual(effects.extensionSidePanelReturnUpdates, [false])
+  }
+
+  func testRememberSidePageSettingWiring() throws {
+    XCTAssertTrue(preferences.rememberSidePagePerWorkspace, "on by default")
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+
+    XCTAssertEqual(try DewSettings.set("remember-side-page-per-workspace", to: "on", env: env), "true")
+    XCTAssertTrue(context.boolPreference(.rememberSidePagePerWorkspace))
+    XCTAssertEqual(DewSettings.setting("remember-side-page-per-workspace")?.get(env), "true")
+    XCTAssertEqual(try DewSettings.set("remember-side-page-per-workspace", to: "off", env: env), "false")
+    XCTAssertFalse(context.boolPreference(.rememberSidePagePerWorkspace))
+    XCTAssertEqual(DewSettings.setting("remember-side-page-per-workspace")?.get(env), "false")
+
+    XCTAssertTrue(DewSettings.syncs("remember-side-page-per-workspace"))
+    XCTAssertTrue(LiveSyncRecords.syncedSwitches.contains(.rememberSidePagePerWorkspace))
+    XCTAssertEqual(DewSettings.helpAccess("remember-side-page-per-workspace"), .card)
+    XCTAssertTrue(UIAnchors.isPointable("settings.remember-side-page-per-workspace"))
+    XCTAssertEqual(UIAnchors.describe("settings.remember-side-page-per-workspace"),
+                   "Remember Side Page per workspace, in Settings › Pages & Links.")
+
+    let entries = SettingsSearch.entries()
+    let entry = try XCTUnwrap(entries.first { $0.anchor == "settings.remember-side-page-per-workspace" })
+    XCTAssertEqual(entry.label, "Remember Side Page per workspace")
+    XCTAssertEqual(entry.tab, .pagesAndLinks)
+    XCTAssertEqual(entry.path, "Pages & Links › Pages")
+    XCTAssertEqual(entry.subtitle, SettingsSearch.rememberSidePagePerWorkspaceLine)
+    XCTAssertEqual(SettingsSearch.search("remember side page", in: entries).first?.anchor,
+                   "settings.remember-side-page-per-workspace")
+
+    let lazy = LazySearchSettings.rows(for: "remember side page on", env: env)
+    XCTAssertEqual(lazy.first?.key, "remember-side-page-per-workspace")
+    XCTAssertEqual(lazy.first?.target, "true")
+    XCTAssertEqual(lazy.first?.verb, "Turn on")
+  }
 }
