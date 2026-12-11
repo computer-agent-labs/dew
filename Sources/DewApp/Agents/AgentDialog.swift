@@ -766,8 +766,42 @@ final class AgentDialogDecline: NSView {
   /// its words): the title and "esc" centred together.
   var stacked = false { didSet { if stacked != oldValue { needsLayout = true } } }
 
+  /// Stacked, a title too long for one line between its padding (and "esc") goes onto two lines, centred on each other,
+  /// and the button grows to hold them (`wrappedHeight`), so no word is cut (design rule K7). Off (the default), and in a
+  /// row, one line as before.
+  var wraps = false { didSet { if wraps != oldValue { needsLayout = true } } }
+
+  /// The words' room on a line, stacked at `width`: between its padding, and 8 pt before "esc" where it shows.
+  private func wordsRoom(_ width: CGFloat) -> CGFloat {
+    let key = esc.isHidden ? 0 : 8 + (esc.intrinsicContentSize.width - 4)
+    return max(0, width - 2 * padding - key)
+  }
+
+  /// The title doesn't fit one line at `width`, so it wraps (`wraps`; stacked, which a card measuring its height
+  /// before it lays out hasn't set yet).
+  private func wrapsTitle(_ width: CGFloat) -> Bool {
+    wraps && ceil(label.attributedStringValue.size().width) > wordsRoom(width)
+  }
+
+  /// The label's own line break, while its title is on two lines.
+  private var oneLineBreak: NSLineBreakMode?
+
+  /// Stacked at `width`: `oneLine` while its title fits one line; wrapped, its two lines with 12 pt above and below
+  /// (a button's padding above and below, K7), never less than `oneLine`.
+  func wrappedHeight(width: CGFloat, oneLine: CGFloat) -> CGFloat {
+    guard wrapsTitle(width) else { return oneLine }
+    let room = wordsRoom(width)
+    let words = label.attributedStringValue.boundingRect(with: NSSize(width: room, height: .greatestFiniteMagnitude),
+                                                         options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+    let line = label.font.map { ceil($0.ascender - $0.descender + $0.leading) } ?? 16
+    return max(oneLine, ceil(min(words, 2 * line)) + 24)
+  }
+
   override var fittingSize: NSSize {
-    let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
+    var ls = label.intrinsicContentSize
+    let es = esc.intrinsicContentSize
+    // On two lines, its one line's width still (a card choosing a row or a stack reads it).
+    if oneLineBreak != nil { ls = NSSize(width: ceil(label.attributedStringValue.size().width) + 4, height: es.height) }
     let key = esc.isHidden ? 0 : 8 + (es.width - 4)
     return NSSize(width: ceil(padding + (ls.width - 4) + key + padding), height: max(compact ? 24 : 28, ls.height))
   }
@@ -786,6 +820,30 @@ final class AgentDialogDecline: NSView {
     fill.backgroundColor = NSColor.labelColor.opacity((dark ? 0.11 : 0.07) + (pressed ? 0.04 : 0)).cgColor(in: appearance)
     label.textColor = .labelColor
     esc.textColor = .secondaryLabelColor
+    if stacked, wrapsTitle(bounds.width) {
+      // Two lines, centred on each other and on the room left of "esc"; "esc" where a stacked button's goes, at its
+      // padding (the title takes the room it needs).
+      let room = wordsRoom(bounds.width)
+      if oneLineBreak == nil { oneLineBreak = label.lineBreakMode }
+      label.maximumNumberOfLines = 2
+      label.lineBreakMode = .byWordWrapping
+      label.cell?.truncatesLastVisibleLine = true
+      label.alignment = .center
+      label.preferredMaxLayoutWidth = room
+      let h = label.sizeThatFits(NSSize(width: room + 4, height: bounds.height)).height
+      label.frame = CGRect(x: padding - 2, y: ((bounds.height - h) / 2).rounded(), width: room + 4, height: h)
+      let es = esc.intrinsicContentSize
+      esc.frame = CGRect(x: bounds.width - padding - (es.width - 4) - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
+      return
+    }
+    if let oneLineBreak {
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = oneLineBreak
+      label.alignment = .natural
+      label.preferredMaxLayoutWidth = 0
+      label.cell?.truncatesLastVisibleLine = false
+      self.oneLineBreak = nil
+    }
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
     // Wider than its words (a row's buttons at one width): they sit in its middle.
     let lead = max(0, (bounds.width - fittingSize.width) / 2)
