@@ -266,9 +266,22 @@ final class DewControlTests: XCTestCase {
     XCTAssertNil(DewSettings.favoriteRowsStepRefusal(now: 2, to: 3))
     XCTAssertNil(DewSettings.favoriteRowsStepRefusal(now: 9, to: 2))
     XCTAssertTrue(DewSettings.favoriteRowsStepRefusal(now: 2, to: 4)?.contains("3 is next") == true, "names the next row")
-    // A line for every step up, and none at the default.
+    // A line for every step up, and none at the default; a card's step up has it (its title), going down none.
     XCTAssertNil(DewSettings.favoriteRowsLine(2))
     for rows in 3...10 { XCTAssertNotNil(DewSettings.favoriteRowsLine(rows), "\(rows)") }
+    // The shrug as written: one backslash, the arm.
+    XCTAssertTrue(DewSettings.favoriteRowsLine(9)?.hasSuffix(" ¯\\_(ツ)_/¯") == true)
+    XCTAssertEqual(DewSettings.favoriteRowsLine(9)?.filter { $0 == "\\" }.count, 1)
+    func step(_ from: Int, _ to: Int) -> HelpSettingChange {
+      HelpSettingChange(key: "favorite-rows", section: "Favorites", title: "Favorite rows", from: String(from), to: String(to))
+    }
+    XCTAssertEqual(step(2, 3).stepLine, DewSettings.favoriteRowsLine(3))
+    XCTAssertNil(step(5, 2).stepLine, "down: no line")
+    // The steps toward a goal: one row at a time, never past it or ten; none once there.
+    XCTAssertEqual(DewSettings.favoriteRowsNext(now: 2, goal: 6), 3)
+    XCTAssertEqual(DewSettings.favoriteRowsNext(now: 5, goal: 6), 6)
+    XCTAssertNil(DewSettings.favoriteRowsNext(now: 6, goal: 6))
+    XCTAssertNil(DewSettings.favoriteRowsNext(now: 10, goal: 12))
     XCTAssertTrue(DewSettings.syncs("favorite-rows"))
     XCTAssertEqual(DewSettings.helpAccess("favorite-rows"), .card)
     XCTAssertEqual(HelpSettingChange.word("3", key: "favorite-rows"), "3 rows (9 favorites)")

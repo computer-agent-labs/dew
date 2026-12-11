@@ -65,6 +65,13 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   public static let personsTextKeys: [String: String] = ["tidy-instructions": "Nothing: Tidy sorts its own way"]
   public var isPersonsText: Bool { Self.personsTextKeys[key] != nil }
 
+  /// A step up in "Favorite rows": its fixed line (`DewSettings.favoriteRowsLine`), which a card shows as its title in place
+  /// of the model's why. Nil for any other change, and for going down.
+  public var stepLine: String? {
+    guard key == "favorite-rows", let from = Int(from), let to = Int(to), to > from else { return nil }
+    return DewSettings.favoriteRowsLine(to)
+  }
+
   /// The setting as the person reads it, a list's item by name ("Site Search › yt"): in a toast that says what changed.
   public var shownName: String { item.map { "\(title) › \($0)" } ?? title }
 

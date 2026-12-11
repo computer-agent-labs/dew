@@ -396,17 +396,23 @@ public enum DewSettings {
     return "favorite-rows goes up one row at a time: \(now + 1) is next (any number below \(now) works too)"
   }
 
-  /// The card's line for a step up to `rows` (Dew Agent's settings card, under the change), fixed words, nil for none.
+  /// The next step from `now` rows toward `goal`: one row up, never past `goal`; nil once there (or past it).
+  public nonisolated static func favoriteRowsNext(now: Int, goal: Int) -> Int? {
+    guard now < goal, let next = BrowserLibrary.favoriteRows(now + 1) else { return nil }
+    return min(next, goal)
+  }
+
+  /// The card's line for a step up to `rows` (Dew Agent's settings card, its title), fixed words, nil for none.
   public nonisolated static func favoriteRowsLine(_ rows: Int) -> String? {
     switch rows {
     case 3: return "Are you sure? Have you tried pinning your pages instead?"
     case 4: return "Pinned pages are right there, you know."
     case 5: return "Five rows. That's a lot of favorites."
     case 6: return "Your sidebar is mostly favorites now."
-    case 7: return "Bold choice."
-    case 8: return "Are you happy now?"
-    case 9: return "Do you really think Dew looks better like this?"
-    case 10: return "That's all of them. There are no more rows."
+    case 7: return "Bold choice. (ಠ_ಠ)"
+    case 8: return "Are you happy now? :/"
+    case 9: return "Do you really think Dew looks better like this? ¯\\_(ツ)_/¯"
+    case 10: return "That's it. No more for you. (╯°□°)╯︵ ┻━┻"
     default: return nil
     }
   }
