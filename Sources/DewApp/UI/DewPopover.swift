@@ -967,6 +967,7 @@ final class DewPopoverFrameView: NSView {
   /// so the next content it shows starts as in a new frame view.
   func forget() {
     light.contents = nil
+    light.sublayers = nil
     placed = nil
     shape = nil
     bubblePath = nil
@@ -998,6 +999,7 @@ final class DewPopoverFrameView: NSView {
           let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
       light.contents = nil
+      light.sublayers = nil
       return
     }
     // Top-down points.
@@ -1016,8 +1018,45 @@ final class DewPopoverFrameView: NSView {
     context.addPath(tip)
     context.setLineWidth(3)
     context.strokePath()
-    light.contents = context.makeImage()
-    light.contentsScale = scale
+    // Only the bands the light lies in, each a picture of its own: the rest of the frame's picture is clear.
+    light.contents = nil
+    guard let picture = context.makeImage() else {
+      light.sublayers = nil
+      return
+    }
+    light.sublayers = Self.lightBands(picture, body: bodyRect, cornerRadius: shape.cornerRadius, scale: scale).map { band in
+      let layer = CALayer()
+      layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull()]
+      layer.frame = CGRect(x: band.rect.minX / scale, y: band.rect.minY / scale, width: band.rect.width / scale,
+                           height: band.rect.height / scale)
+      layer.contentsScale = scale
+      layer.contents = band.image
+      return layer
+    }
+  }
+
+  /// The frame's light picture cut to the two bands the light lies in (`Emboss.lightPath`: up the right side from the
+  /// middle of the bottom-right corner's curve, round the top-right corner, along the top to the middle of the top-left
+  /// one): along the body's top, and down its right side under that, each as deep as half the corner radius and 2 pt more
+  /// (a corner's middle is 0.29 of the radius in), and a pixel more each way. Rects in the picture's pixels, top-down,
+  /// apart from each other; copied out byte for byte, so the whole picture can go (a twentieth of its bytes at the model
+  /// menu's size).
+  private static func lightBands(_ picture: CGImage, body: CGRect, cornerRadius: CGFloat, scale: CGFloat) -> [(rect: CGRect, image: CGImage)] {
+    let w = picture.width, h = picture.height
+    let depth = cornerRadius / 2 + 2
+    let top0 = max(0, Int((body.minY * scale).rounded(.down)) - 1)
+    let top1 = min(h, Int(((body.minY + depth) * scale).rounded(.up)) + 1)
+    let right0 = max(0, Int(((body.maxX - depth) * scale).rounded(.down)) - 1)
+    let rects = [CGRect(x: 0, y: top0, width: w, height: top1 - top0), CGRect(x: right0, y: top1, width: w - right0, height: h - top1)]
+    guard let space = picture.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+    return rects.compactMap { rect in
+      guard rect.width > 0, rect.height > 0, let crop = picture.cropping(to: rect),
+            let context = CGContext(data: nil, width: Int(rect.width), height: Int(rect.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      context.setBlendMode(.copy)
+      context.draw(crop, in: CGRect(origin: .zero, size: rect.size))
+      return context.makeImage().map { (rect, $0) }
+    }
   }
 
   /// Increase Contrast's veil and edge, on our glass (`MaxGlassRim.drawn`), in the look's colours.
@@ -1180,7 +1219,10 @@ final class DewPopoverLayerView: NSView {
 /// only, baked when the bubble's shape, look or scale changes.
 final class DewBubbleShadowWindow: NSPanel {
   private let host = DewPopoverLayerView()
+  /// Black, as much of it as `coverage` (its mask) says.
   private let picture = CALayer()
+  /// The shadow's coverage (`bake`): an alpha-only picture, a quarter of the bytes of a colour one.
+  private let coverage = CALayer()
   private struct Drawn: Equatable {
     var shape: PopoverBubbleShape
     var size: CGSize
@@ -1200,7 +1242,10 @@ final class DewBubbleShadowWindow: NSPanel {
     animationBehavior = .none
     collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
     setAccessibilityElement(false)
-    picture.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull()]
+    picture.actions = ["bounds": NSNull(), "position": NSNull()]
+    picture.backgroundColor = CGColor(gray: 0, alpha: 1)
+    coverage.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull()]
+    picture.mask = coverage
     host.layer?.addSublayer(picture)
     contentView = host
   }
@@ -1211,7 +1256,7 @@ final class DewBubbleShadowWindow: NSPanel {
   /// Its popover closed: its picture let go (baked again as it shows).
   func forget() {
     drawn = nil
-    picture.contents = nil
+    coverage.contents = nil
   }
 
   /// Exactly round the bubble: macOS kept it below the menu bar, 20 pt off the bubble near the screen's top.
@@ -1226,27 +1271,31 @@ final class DewBubbleShadowWindow: NSPanel {
       drawn = now
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      picture.contents = Self.bake(shape: shape, size: bubble.size, margin: margin, dark: dark, scale: scale)
-      picture.contentsScale = scale
+      coverage.contents = Self.bake(shape: shape, size: bubble.size, margin: margin, dark: dark, scale: scale)
+      coverage.contentsScale = scale
       CATransaction.commit()
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     picture.frame = CGRect(origin: .zero, size: frame.size)
+    coverage.frame = picture.bounds
     CATransaction.commit()
   }
 
   /// The bubble at the shadow's black, moved 0.75 pt right and 1.25 pt down, blurred 1.5 pt (a Gaussian, as
-  /// `Emboss`'s), times what's outside the bubble; top-down, `margin` round it. Whole planes at a time (vDSP, vImage):
-  /// alpha = round(clamp(shadow × (1 − inside) × 255)), byte for byte the picture a pixel at a time baked (checked over
-  /// some 600 shapes, sizes, looks and scales, and every pair of bytes).
+  /// `Emboss`'s), times what's outside the bubble; top-down, `margin` round it: as coverage, an alpha-only picture.
+  /// alpha = round(clamp(shadow × (1 − inside) × 255)), worked out in two Float planes in place with vDSP: byte for byte
+  /// the alpha the colour picture had (checked over every tip side, sizes up to 520 × 610 pt, light and dark, 1x and 2x),
+  /// and the same on screen as its mask over black.
   private static func bake(shape: PopoverBubbleShape, size: CGSize, margin: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
     let pixelsW = Int(((size.width + 2 * margin) * scale).rounded(.up))
     let pixelsH = Int(((size.height + 2 * margin) * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0, scale > 0 else { return nil }
     let count = pixelsW * pixelsH
+    let n = vDSP_Length(count)
     let bubble = CGRect(x: margin, y: margin, width: size.width, height: size.height)
-    func coverage(_ path: CGPath, alpha: CGFloat) -> [Float]? {
+    /// `path` filled at `alpha` into an 8-bit plane, then into `floats` as 0…1 (Float(byte) / 255).
+    func coverage(_ path: CGPath, alpha: CGFloat, into floats: inout [Float]) -> Bool {
       var plane = [UInt8](repeating: 0, count: count)
       let drawn = plane.withUnsafeMutableBytes { bytes -> Bool in
         guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
@@ -1259,41 +1308,41 @@ final class DewBubbleShadowWindow: NSPanel {
         context.fillPath()
         return true
       }
-      guard drawn else { return nil }
-      // Float(byte) / 255 (vDSP's division can be an ulp off the scalar one; the baked bytes are the same).
-      return vDSP.divide(vDSP.integerToFloatingPoint(plane, floatingPointType: Float.self), 255)
+      guard drawn else { return false }
+      var d: Float = 255
+      floats.withUnsafeMutableBufferPointer { f in
+        guard let out = f.baseAddress else { return }
+        vDSP_vfltu8(plane, 1, out, 1, n)
+        vDSP_vsdiv(out, 1, &d, out, 1, n)
+      }
+      return true
     }
-    let shifted = shape.path(in: bubble.offsetBy(dx: 0.75, dy: 1.25))
-    guard var plane = coverage(shifted, alpha: dark ? 0.45 : 0.115),
-          let inside = coverage(shape.path(in: bubble), alpha: 1) else { return nil }
-    Emboss.gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(1.5 * scale))
-    // shadow × (1 − inside) × 255, clamped to 0…255, rounded half away from zero (+ 0.5, then toward zero: all ≥ 0).
-    let outside = vDSP.add(1, vDSP.negative(inside))
-    let scaled = vDSP.multiply(255, vDSP.multiply(plane, outside))
-    let rounded = vDSP.add(0.5, vDSP.clip(scaled, to: 0...255))
+    var shadow = [Float](repeating: 0, count: count), outside = [Float](repeating: 0, count: count)
+    guard coverage(shape.path(in: bubble.offsetBy(dx: 0.75, dy: 1.25)), alpha: dark ? 0.45 : 0.115, into: &shadow),
+          coverage(shape.path(in: bubble), alpha: 1, into: &outside) else { return nil }
+    Emboss.gaussianBlur(&shadow, width: pixelsW, height: pixelsH, sigma: Float(1.5 * scale))
     var alpha = [UInt8](repeating: 0, count: count)
-    vDSP.convertElements(of: rounded, to: &alpha, rounding: .towardZero)
-    // Premultiplied black: only the alpha byte carries anything (R, G, B clear, A last).
-    var rgba = [UInt8](repeating: 0, count: count * 4)
-    var clear = [UInt8](repeating: 0, count: count)
-    let ok = alpha.withUnsafeMutableBytes { a in
-      clear.withUnsafeMutableBytes { z in
-        rgba.withUnsafeMutableBytes { out -> Bool in
-          var alphaPlane = vImage_Buffer(data: a.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW)
-          let zero = vImage_Buffer(data: z.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW)
-          var red = zero, green = zero, blue = zero
-          var dest = vImage_Buffer(data: out.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW * 4)
-          // The planes in byte order: R, G, B clear, then the alpha.
-          return vImageConvert_Planar8toARGB8888(&red, &green, &blue, &alphaPlane, &dest, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+    var minus: Float = -1, one: Float = 1, d: Float = 255, lo: Float = 0, hi: Float = 255, half: Float = 0.5
+    outside.withUnsafeMutableBufferPointer { o in
+      guard let outside = o.baseAddress else { return }
+      // 1 − inside: −inside, then + 1.
+      vDSP_vsmul(outside, 1, &minus, outside, 1, n)
+      vDSP_vsadd(outside, 1, &one, outside, 1, n)
+      shadow.withUnsafeMutableBufferPointer { sh in
+        guard let shadow = sh.baseAddress else { return }
+        // × (1 − inside), × 255, clamped to 0…255, + 0.5, then toward zero (all ≥ 0): rounded half away from zero.
+        vDSP_vmul(shadow, 1, outside, 1, shadow, 1, n)
+        vDSP_vsmul(shadow, 1, &d, shadow, 1, n)
+        vDSP_vclip(shadow, 1, &lo, &hi, shadow, 1, n)
+        vDSP_vsadd(shadow, 1, &half, shadow, 1, n)
+        alpha.withUnsafeMutableBufferPointer { a in
+          if let alpha = a.baseAddress { vDSP_vfixu8(shadow, 1, alpha, 1, n) }
         }
       }
     }
-    guard ok else { return nil }
-    return rgba.withUnsafeMutableBytes { bytes in
-      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
-                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-      return context.makeImage()
+    return alpha.withUnsafeMutableBytes { bytes in
+      CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)?.makeImage()
     }
   }
 }
