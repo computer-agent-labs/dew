@@ -26,7 +26,18 @@ final class WorkspaceSwipeView: NSView {
   /// hidden behind the real column unless it stands in for it, `cover`).
   private var previews: [UUID: WorkspaceColumnPreview] = [:]
   private var offsets: [UUID: Int] = [:]
-  private var previewSize: CGSize = .zero
+  /// While the window is live-resized (a drag of its edge, or setup's growth into the browser, which AppKit animates as
+  /// one), the previews keep their size: a new height rebuilds a preview's rows, and on each frame of the motion that was
+  /// most of the frame's work for columns no one sees (a frame missed the display's refresh, so the window moved in steps
+  /// half as many). They take the view's size at idle after it (`viewDidEndLiveResize`), or when a swipe begins first
+  /// (`begin`). Each preview's own size is what's compared: one built during the resize has that moment's, even when the
+  /// window ends at the height it started from.
+  private var previewResize: DispatchWorkItem?
+  /// After a live resize ends, the wait before the previews take its size: past the motion's last frames and what runs as
+  /// it lands.
+  private static let previewResizeDelay: TimeInterval = 0.25
+  /// A preview has another size than the view's (it waits for a live resize to end).
+  private var previewsNeedSize: Bool { previews.values.contains { $0.size != bounds.size } }
   private var warmup: DispatchWorkItem?
   private var handingOff = false
   private var lastFrame: CFTimeInterval = 0
@@ -128,12 +139,38 @@ final class WorkspaceSwipeView: NSView {
     viewport.frame = bounds
     strip.frame = viewport.bounds
     CATransaction.commit()
-    if previewSize != bounds.size {
-      previewSize = bounds.size
+    if !inLiveResize, previewsNeedSize {
+      previewResize?.cancel()
+      previewResize = nil
       // A new height shows a different number of pages.
-      for preview in previews.values { preview.size = bounds.size }
+      for preview in previews.values where preview.size != bounds.size { preview.size = bounds.size }
     }
     if swipe?.isActive != true { placePreviews() }
+  }
+
+  override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    guard previewsNeedSize else { return }
+    previewResize?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.previewResize = nil
+      self.needsLayout = true
+    }
+    previewResize = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.previewResizeDelay, execute: work)
+  }
+
+  /// A swipe begins while the previews wait for a resize's size: they take it now, their rows built again before its first
+  /// frame, so none shows the pages of another height.
+  private func catchUpPreviewSize() {
+    guard !bounds.isEmpty, previewsNeedSize else { return }
+    previewResize?.cancel()
+    previewResize = nil
+    for preview in previews.values where preview.size != bounds.size {
+      preview.size = bounds.size
+      preview.refresh()
+    }
   }
 
   /// Each neighbour at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing ones
@@ -209,7 +246,8 @@ final class WorkspaceSwipeView: NSView {
     guard observation?.pendingForTesting != true else { return false }
     var ids = Set(neighbours.values.map(\.id))
     if let cover { ids.insert(cover.id) }
-    return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting }
+    // A preview waiting for a live resize's size is not settled either.
+    return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting } && !previewsNeedSize
   }
 
 
@@ -279,6 +317,24 @@ final class WorkspaceSwipeView: NSView {
     return found.isEmpty ? nil : found.contains(where: \.startsWithPinForTesting)
   }
 
+  /// Test only: the size the preview `k` columns from the current one has its rows for; nil without that preview.
+  func debugPreviewSize(at k: Int) -> CGSize? {
+    offsets.first(where: { $0.value == k }).flatMap { previews[$0.key]?.size }
+  }
+
+  /// Test only: builds the preview `k` columns from the current one again, now, as warm-up does (`build`), and gives it
+  /// `size`: a preview built during a live resize, at a height on the way. False without a neighbour there.
+  @discardableResult
+  func debugBuildPreview(at k: Int, size: CGSize) -> Bool {
+    guard let workspace = wanted[k] else { return false }
+    if let old = previews[workspace.id] { Slot.remove(old) }
+    previews[workspace.id] = nil
+    guard let preview = build(workspace, at: k) else { return false }
+    preview.size = size
+    preview.refresh()
+    return true
+  }
+
   /// Test only: the rows of the preview `k` columns from the current one, top to bottom, as it built them
   /// (`WorkspaceColumnPreview.rowKindForTesting`); nil without that preview.
   func debugPreviewRows(at k: Int) -> [String]? {
@@ -309,6 +365,7 @@ final class WorkspaceSwipeView: NSView {
 
   func begin(previous: Workspace?, next: Workspace?) {
     warmup?.cancel()
+    catchUpPreviewSize()
     layoutSubtreeIfNeeded()
     // The neighbours as of now: a swipe caught on its way switches workspace and begins again in the same turn, before
     // the observation (`sync`) has caught up, which placed the old workspace's neighbours (Home where Reading belonged).

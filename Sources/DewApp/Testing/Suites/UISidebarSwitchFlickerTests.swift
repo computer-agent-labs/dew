@@ -341,6 +341,127 @@ extension UISuites {
       try await swipeCase("the page left the folder") { app.actions.takeOutOfFolder([after]) }
     }
 
+    // The previews keep their size while the window is live-resized (setup's growth animates the window's frame, which
+    // AppKit counts as one): a new height rebuilt every preview's rows on each frame. A swipe begun as the resize ends,
+    // before the previews would take its size at idle, still shows the rows of the new height; with no swipe, they take
+    // it at idle.
+    s.test("sidebar: a swipe begun as the window ends growing shows previews with the rows of its new height, and the previews wait out the resize",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row: WorkspaceRowController = app.workspaceRow
+      let frame = w.frame
+      ctx.onCleanup { if w.frame != frame { w.setFrame(frame, display: true) } }
+      // Shorter by 240 pt, so growing back shows more of Projects' pages (it has more than either height shows).
+      let short = NSRect(x: frame.minX, y: frame.minY + 240, width: frame.width, height: frame.height - 240)
+      let h = try await ctx.workspace(d, "Resize Home", tree: (1...3).map { ("rh\($0)", []) })
+      let p = try await ctx.workspace(d, "Resize Projects", tree: (1...60).map { ("rp\($0)", []) })
+      let home = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: h.ws)!), "Home")
+      let projects = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: p.ws)!), "Projects")
+      app.actions.goToWorkspace(home)
+      let view = try ctx.unwrap(row.swipe.view, "the swipe view")
+      @MainActor func expected() -> [String] {
+        let rows = SidebarRowsBuilder.rows(for: projects, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
+        return Array(rows.prefix(max(1, Int(view.bounds.height / RowSize.pitch) + 1))).map { WorkspaceColumnPreview.rowKindForTesting($0) }
+      }
+      /// Animates the window to `to` as setup's growth does (AppKit counts it as a live resize), watching the previews'
+      /// size, then runs `then` as the resize ends: before the idle wait (`previewResizeDelay`) is over.
+      @MainActor func grow(_ to: NSRect, then: @MainActor () -> Void) async throws -> (sawResize: Bool, heldThrough: Bool) {
+        let held = view.debugPreviewSize(at: 1)
+        var sawResize = false, heldThrough = true
+        NSAnimationContext.runAnimationGroup({ context in
+          context.duration = 0.4
+          w.animator().setFrame(to, display: true)
+        }, completionHandler: nil)
+        let deadline = CACurrentMediaTime() + 3
+        while CACurrentMediaTime() < deadline, w.frame != to || w.inLiveResize {
+          if view.inLiveResize {
+            sawResize = true
+            if view.debugPreviewSize(at: 1) != held { heldThrough = false }
+          }
+          await ctx.sleep(0.008)
+        }
+        then()
+        return (sawResize, heldThrough)
+      }
+
+      // Short, the previews built for it (a frame set at once, not a live resize: they take it at once).
+      w.setFrame(short, display: true)
+      try await ctx.waitUntil("short, the previews built for its height", timeout: 5) {
+        view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id && view.debugPreviewSize(at: 1) == view.bounds.size
+      }
+      let shortRows = view.debugPreviewRows(at: 1) ?? []
+
+      // 1. Grown, and a swipe begun as the resize ends: inside the wait before idle.
+      var atBegin: (size: CGSize?, bounds: CGSize, rows: [String], expected: [String])?
+      var token: UUID?
+      var waitingAtBegin = false
+      let first = try await grow(frame) {
+        waitingAtBegin = view.debugPreviewSize(at: 1) != view.bounds.size
+        token = row.debugBeginSwipe()
+        atBegin = (view.debugPreviewSize(at: 1), view.bounds.size, view.debugPreviewRows(at: 1) ?? [], expected())
+      }
+      try ctx.require(first.sawResize, "the growth ran as a live resize", "no frame of it had inLiveResize")
+      ctx.expect(first.heldThrough, "the previews kept their size through the growth")
+      ctx.expect(waitingAtBegin, "the swipe began while the previews still waited for the grown height (inside the idle wait)")
+      let begun = try ctx.unwrap(atBegin, "the swipe's start was read")
+      try ctx.require(token != nil, "the swipe began")
+      ctx.expect(begun.size == begun.bounds, "at the swipe's start, Projects' preview has the grown height",
+                 "preview \(String(describing: begun.size)), view \(begun.bounds)")
+      ctx.expect(begun.rows == begun.expected && begun.rows.count > shortRows.count,
+                 "at the swipe's start, Projects' preview shows the rows the grown height shows",
+                 "preview \(begun.rows.count) rows, expected \(begun.expected.count), short \(shortRows.count)")
+      if let token {
+        row.debugSwipe(token, amount: 0, ended: true)
+        row.debugSwipe(token, amount: 0, complete: true)
+      }
+      try await ctx.waitUntil("the swipe over, back on Home", timeout: 5) {
+        !row.swipe.isActive && app.currentWorkspace === home && view.previewsSettledForTesting
+      }
+
+      // 2. Short again at once, then grown with no swipe: the previews take the new height at idle after it.
+      w.setFrame(short, display: true)
+      try await ctx.waitUntil("short again, the previews built for it", timeout: 5) {
+        view.previewsSettledForTesting && view.debugPreviewSize(at: 1) == view.bounds.size
+      }
+      let second = try await grow(frame) {}
+      try ctx.require(second.sawResize, "the second growth ran as a live resize", "no frame of it had inLiveResize")
+      ctx.expect(second.heldThrough, "the previews kept their size through the second growth")
+      try await ctx.waitUntil("at idle after it, the previews took the grown height", timeout: 3) {
+        view.previewsSettledForTesting && view.debugPreviewSize(at: 1) == view.bounds.size
+      }
+      ctx.expect(view.debugPreviewRows(at: 1) == expected(), "at idle, Projects' preview shows the rows the grown height shows",
+                 "preview \(view.debugPreviewRows(at: 1)?.count ?? 0) rows, expected \(expected().count)")
+
+      // 3. A live resize that ends at the height it started from, with a preview built during it at a height on the way
+      // (warm-up building a missing one): the window shrinks, Projects' preview is built midway, and the window grows back
+      // before the idle wait is over. Each preview then takes the window's height at idle, though the window ends at the
+      // height it started from.
+      try await ctx.waitUntil("back at full height, the previews built for it", timeout: 5) {
+        view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id && view.debugPreviewSize(at: 1) == view.bounds.size
+      }
+      let full = view.bounds.size
+      NSAnimationContext.runAnimationGroup({ context in
+        context.duration = 0.8
+        w.animator().setFrame(short, display: true)
+      }, completionHandler: nil)
+      try await ctx.waitUntil("midway through the shrink", timeout: 3, poll: 0.008) {
+        w.inLiveResize && view.inLiveResize && view.bounds.height < full.height - 60
+      }
+      let midway = view.bounds.size
+      try ctx.require(view.debugBuildPreview(at: 1, size: midway), "Projects' preview built midway")
+      try await ctx.waitUntil("the shrink over", timeout: 3, poll: 0.008) { w.frame == short && !w.inLiveResize }
+      let back = try await grow(frame) {}
+      ctx.log("Projects' preview built at \(Int(midway.height)) pt; full \(Int(full.height)), short \(Int(short.height)) (window)")
+      try ctx.require(back.sawResize, "the growth back ran as a live resize", "no frame of it had inLiveResize")
+      try await ctx.waitUntil("at idle, every preview built for the window's height", timeout: 3) {
+        view.previewsSettledForTesting && (-2...2).allSatisfy { view.debugPreviewSize(at: $0).map { $0 == view.bounds.size } ?? true }
+      }
+      let sizes = (-2...2).compactMap { k in view.debugPreviewSize(at: k).map { "\(k): \(Int($0.height))" } }
+      ctx.log("previews after the round trip (view \(Int(view.bounds.height)) pt): \(sizes.joined(separator: ", "))")
+    }
+
     // A swipe's preview lights Main and Side as the list will once the workspace lands: the Side page only while the split
     // screen will show it, the pane with the keyboard as it will be (a Side page hands it to Main when the split won't
     // show), a page in a folder's card as its own. What's lit (pills and section titles) is read mid-swipe and while the
