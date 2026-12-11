@@ -1739,8 +1739,13 @@ extension UISuites {
   /// in a table, not the anchored copy's (the same id), without asking accessibility (which wants the app in front).
   @MainActor static func newPageFrame(in w: NSWindow) -> NSRect? {
     var found: NSView?
+    // While a row is dragged the New Page row is Main's drag strip, under that id.
+    func isNewPage(_ v: NSView) -> Bool {
+      let id = v.accessibilityIdentifier()
+      return id == "sidebar.newPage" || (id == "sidebar.mainDragStrip" && v.accessibilityLabel() != "Top of Side")
+    }
     func walk(_ v: NSView) {
-      if v.accessibilityIdentifier() == "sidebar.newPage", !v.isHiddenOrHasHiddenAncestor,
+      if isNewPage(v), !v.isHiddenOrHasHiddenAncestor,
          sequence(first: v, next: \.superview).contains(where: { $0 is NSTableView }) {
         found = v
         return
