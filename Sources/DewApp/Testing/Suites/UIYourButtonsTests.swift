@@ -1659,14 +1659,15 @@ extension UISuites {
       env.run(.toggleRightPanel)
       try await ctx.waitUntil("Ask Dew at rest again", timeout: 4) { !app.rightPanel.showing }
 
-      // What it says when it can't; an agent through dew mcp can't change it.
+      // What it says when it can't; an agent through dew mcp changes it as the person's change is made.
       let typo = await dew("buttons", "icon", "Pin", "page", "flame.filll")
       ctx.expect(typo.status == 1 && typo.stderr.contains("There's no icon called flame.filll on this Mac. Close ones:") && typo.stderr.contains("flame.fill"),
                  "a name this Mac doesn't have, with close ones", typo.stderr)
       let arrows = await dew("buttons", "icon", "back", "and", "forward", "arrow.left")
       ctx.expect(arrows.status == 1 && arrows.stderr.contains("Back and forward keep their arrows."), "back and forward keep theirs", arrows.stderr)
       let agent = await dew("buttons", "icon", "Pin", "page", "lock.fill", mcp: true)
-      ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's icon change is refused", agent.stderr)
+      ctx.expect(agent.status == 0 && app.preferences.buttonLayout.icons[pin] == .symbol("lock.fill"), "an agent's icon change is made",
+                 agent.stdout + agent.stderr)
 
       // A drawn icon (`dew symbol draw`): an agent may draw one through dew mcp (its picture comes back
       // in the call); the person puts it on Pin page with its custom:<id>, and the draft is kept.
