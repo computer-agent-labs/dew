@@ -326,6 +326,7 @@ public final class LiveSyncService: LiveSyncTap {
         LiveSyncRecords.takeButtonsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeUsageStatsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeNewPagePositionAnOlderBuildKept(loaded.state, into: p)
+        LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept(loaded.state, into: p)
       }
       self.mirrorKeys()
       self.session?.liveTap = self

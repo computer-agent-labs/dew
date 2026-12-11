@@ -1,6 +1,6 @@
 import Foundation
 
-/// Favorites: up to six pages kept above a workspace's pages. The workspaces on a profile
+/// Favorites: up to `BrowserLibrary.favoriteLimit` pages kept above a workspace's pages. The workspaces on a profile
 /// share its set (`FavoriteScope`). A favorite is one live page for every workspace of its set (like a desktop app):
 /// opening it shows it in the main pane of the current workspace, whose own page waits underneath until the user goes to
 /// a page or another workspace.
@@ -19,7 +19,7 @@ extension BrowserActions {
 
   public func favoritePlacesLeft(in workspace: Workspace?) -> Int {
     guard let scope = workspace?.editableFavoriteScope else { return 0 }
-    return BrowserLibrary.maxFavorites - library.favorites(in: scope).count
+    return library.favoritePlacesLeft(in: scope)
   }
 
   /// In the current workspace's set.

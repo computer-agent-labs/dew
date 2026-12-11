@@ -39,7 +39,7 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(spec.title, "Personal")
     XCTAssertEqual(spec.titleIcon, "🌿")
     XCTAssertEqual(spec.workspaces, ["🌿", "💼", "paintbrush"], "the current workspace first, lit")
-    XCTAssertEqual(spec.favorites.count, BrowserLibrary.maxFavorites, "six places")
+    XCTAssertEqual(spec.favorites.count, BrowserLibrary.defaultFavoriteLimit, "six places")
     XCTAssertEqual(spec.favorites.compactMap { $0 }.count, 4, "the four applets, then two empty places")
     XCTAssertEqual(spec.favorites.first, .asset("gmail"), "a well-known site that never loaded: its bundled icon")
     XCTAssertEqual(spec.page, .newPage, "Dew's new page in the page area")

@@ -173,8 +173,11 @@ extension UIAnchors {
 
   /// Whether the setting `key` is changed in the Settings window, so Help's Show me where can open it there: not Expert
   /// Mode, whose switch is in the shortcuts cheat sheet.
+  /// Nor one with no control anywhere (`DewSettings.noControlKeys`).
   public static func isInSettings(_ key: String) -> Bool {
-    guard let setting = DewSettings.setting(key), let place = place(for: setting) else { return true }
+    guard let setting = DewSettings.setting(key) else { return true }
+    guard !DewSettings.noControlKeys.contains(setting.key) else { return false }
+    guard let place = place(for: setting) else { return true }
     return place.category != nil
   }
 
@@ -204,6 +207,8 @@ extension UIAnchors {
     // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
     "site-search": "Settings › General › Site Search",
     "site-search-built-in": "Settings › General › Site Search, under Built in",
+    // No control anywhere (`DewSettings.noControlKeys`): asked of Dew Agent.
+    "favorite-rows": "Not in Settings: Dew Agent changes it when asked",
   ]
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).

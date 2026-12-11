@@ -133,7 +133,7 @@ extension UISuites {
       ctx.expect(ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(oneKey) again keeps it open, like a click on its tile")
 
       let count = app.library.favorites(for: app.currentWorkspace).count
-      if count < BrowserLibrary.maxFavorites {
+      if count < DefaultShortcuts.favoriteDigitKeys {
         await E2EInput.press(Character("\(count + 1)"), modifiers: .option, in: w)
         await E2EInput.settle(0.3)
         ctx.expect(app.library.activeFavorite === one && ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(count + 1): no applet there, nothing happens")
@@ -165,7 +165,7 @@ extension UISuites {
       try await ctx.waitUntil("every applet has its tile", timeout: 3) {
         (0..<count).allSatisfy { E2EViewFrames.frame("applets.tile.\($0)", in: w) != nil }
       }
-      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxFavorites).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      @MainActor func badges() -> [Int] { (1...DefaultShortcuts.favoriteDigitKeys).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
       ctx.expectEqual(badges(), [], "no numbers before ⌥ is held")
 
       E2EInput.modifierTransitions(.option, down: true, in: w)
@@ -197,6 +197,87 @@ extension UISuites {
       E2EInput.modifierTransitions([.option, .shift], down: false, in: w)
     }
 
+    // Posted modifier events, no clicks: it doesn't need the app in front. Captures each grid in light and dark.
+    s.test("applets: more Favorite rows (Dew Agent's setting) give every set room past six, in rows of three, with ⌥7–⌥9; fewer rows keep every applet and take away the \"+\"",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      let rowsBefore = app.preferences.favoriteRows
+      ctx.onCleanup {
+        E2EInput.modifierTransitions(.option, down: false, in: w)
+        Self.removeFavorites(app, except: before)
+        app.preferences.favoriteRows = rowsBefore
+      }
+      app.preferences.favoriteRows = BrowserLibrary.defaultFavoriteRows
+      let tree = try await ctx.workspace(d, "Favorite rows", tree: [("a", [])])
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      var n = 90
+      @MainActor func fill() throws {
+        while app.actions.favoritePlacesLeft > 0 {
+          n += 1
+          _ = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "\(n)"]), open: false), "applet \(n)")
+        }
+      }
+      @MainActor func tiles() -> [NSRect] {
+        (0..<app.library.favorites(for: app.currentWorkspace).count).compactMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+      }
+      @MainActor func rows() -> Int { Set(tiles().map { Int($0.minY.rounded()) }).count }
+      @MainActor func plus() -> NSRect? { E2EViewFrames.frame("applets.add", in: w) }
+      @MainActor func badges() -> [Int] { (1...DefaultShortcuts.favoriteDigitKeys).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      @MainActor func shows(_ count: Int, _ rowCount: Int, _ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 5) { tiles().count == count && rows() == rowCount }
+      }
+
+      try fill()
+      try await shows(6, 2, "six applets in two rows of three, as before")
+      ctx.expect(plus() == nil, "a full set has no \"+\"")
+      let page = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
+      ctx.expect(!app.actions.canMakeFavorite(page), "six is full with two rows")
+      await Self.captureLightAndDark(ctx, app, w, "favorite-rows-six")
+
+      // Dew Agent's card changes it through this path (`DewSettings.apply`, then `set`).
+      _ = try DewSettings.set("favorite-rows", to: "3", env: env)
+      ctx.expectEqual(app.actions.favoritePlacesLeft, 3, "three more places")
+      ctx.expect(app.actions.canMakeFavorite(page), "a page can be pinned again")
+      try fill()
+      try await shows(9, 3, "nine applets in three rows")
+      let grid = tiles()
+      ctx.expect(abs(grid[6].minX - grid[0].minX) < 0.5 && grid[6].maxY < grid[3].minY, "the seventh starts the third row, under the fourth",
+                 "\(grid)")
+      // ⌥ held: every place through ⌥9 has its number, and ⌥9 opens the ninth.
+      E2EInput.modifierTransitions(.option, down: true, in: w)
+      try await ctx.waitUntil("held: ⌥1 to ⌥9", timeout: 3) { badges() == Array(1...9) }
+      let ninth = app.library.favorites(for: app.currentWorkspace)[8]
+      let key = try ctx.unwrap(E2EInput.Key.character("9"), "key")
+      for type in [NSEvent.EventType.keyDown, .keyUp] {
+        if let e = E2EInput.keyEvent(type, key: key, modifiers: .option, in: w) { E2EInput.dispatch(e) }
+      }
+      try await ctx.waitUntil("⌥9 opens the ninth", timeout: 10) { ctx.isDisplayed(d, w, ninth.id.uuidString) }
+      E2EInput.modifierTransitions(.option, down: false, in: w)
+      try await ctx.waitUntil("⌥ let go: the numbers go", timeout: 2) { badges().isEmpty }
+      app.actions.goToTab(page)
+      try await ctx.waitUntil("a is shown again", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      await Self.captureLightAndDark(ctx, app, w, "favorite-rows-nine")
+
+      _ = try DewSettings.set("favorite-rows", to: "4", env: env)
+      try fill()
+      try await shows(12, 4, "twelve applets in four rows")
+      await Self.captureLightAndDark(ctx, app, w, "favorite-rows-twelve")
+
+      // Back to two rows: all twelve stay, with no "+" and no room, until there are fewer than six.
+      _ = try DewSettings.set("favorite-rows", to: "2", env: env)
+      await ctx.sleep(0.3)
+      try await shows(12, 4, "fewer rows keep every applet")
+      ctx.expect(plus() == nil, "no \"+\" past the rows")
+      ctx.expectEqual(app.actions.favoritePlacesLeft, 0, "no room")
+      ctx.expect(!app.actions.canMakeFavorite(page), "nothing more fits")
+    }
+
     // Found (10-01): on a favorite whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
     // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
     // tests cover it); the keys go through the pipeline with the main window's real focus.
@@ -218,7 +299,7 @@ extension UISuites {
       let other = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "91"]), open: false), "other applet")
       let chat = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/focus/editable.html"), open: false), "chat applet")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
-      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxFavorites).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      @MainActor func badges() -> [Int] { (1...DefaultShortcuts.favoriteDigitKeys).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
       let place = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).firstIndex(of: other), "its place") + 1
       let key = try ctx.unwrap(E2EInput.Key.character(Character("\(place)")), "key")
 

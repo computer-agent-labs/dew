@@ -893,6 +893,11 @@ extension AppState: CommandContext {
     set { preferences.newPagePosition = newValue }
   }
 
+  var favoriteRows: Int {
+    get { preferences.favoriteRows }
+    set { preferences.favoriteRows = newValue }
+  }
+
   @discardableResult
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     preferences.highRefreshRate = mode

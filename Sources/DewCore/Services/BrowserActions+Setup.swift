@@ -66,13 +66,13 @@ extension BrowserActions {
             touch(source)
           }
         case .site(let host, let url):
-          guard library.favorites(in: set.scope).count < BrowserLibrary.maxFavorites else { continue }
+          guard library.favoritePlacesLeft(in: set.scope) > 0 else { continue }
           let tab = BrowserTab(url: url, title: host)
           library.insertFavorite(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
         case .bookmark(let tab):
-          guard library.favorites(in: set.scope).count < BrowserLibrary.maxFavorites, tab.workspace == nil, !tab.isFavorite else { continue }
+          guard library.favoritePlacesLeft(in: set.scope) > 0, tab.workspace == nil, !tab.isFavorite else { continue }
           library.insertFavorite(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
@@ -315,7 +315,7 @@ extension BrowserActions {
       for id in set.removed {
         guard let tab = library.tab(withID: id), !tab.isFavorite, !tab.pinned, tab.folderID == nil, let ws = tab.workspace,
               set.removedTo[id].map({ $0 == ws.id }) ?? true,
-              ws.editableFavoriteScope == scope, library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { continue }
+              ws.editableFavoriteScope == scope, library.favorites(in: scope).count < BrowserLibrary.favoriteCeiling else { continue }
         touch(ws)
         if ws.primaryTab === tab { ws.primaryTab = nil }
         for child in tab.childTabs where child.parent === tab { child.parent = nil }

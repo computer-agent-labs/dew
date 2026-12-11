@@ -533,7 +533,7 @@ extension Commands {
                                          icon: "plus.magnifyingglass", category: .webNavigation, keywords: "text font size bigger larger"))
     entries.append(ShortcutSettingsEntry(id: .zoomTextOut, title: "Zoom text out", subtitle: nil,
                                          icon: "minus.magnifyingglass", category: .webNavigation, keywords: "text font size smaller"))
-    for index in 0..<BrowserLibrary.maxFavorites {
+    for index in 0..<BrowserLibrary.favoriteCeiling {
       entries.append(ShortcutSettingsEntry(id: .goToFavorite(index), title: "Go to favorite \(index + 1)", subtitle: nil,
                                            icon: "star", category: .pages, keywords: "favorite favourite star applet app dock \(index + 1)"))
     }

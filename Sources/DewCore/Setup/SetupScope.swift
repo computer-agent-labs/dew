@@ -123,6 +123,8 @@ public struct SetupScope {
   public internal(set) var pages: [PageEntry] = []
   public internal(set) var groups: [Group] = []
   public internal(set) var favoriteSets: [FavoriteSet] = []
+  /// How many favorites a set takes ("Favorite rows", `BrowserLibrary.favoriteLimit`), as the library said when read.
+  public internal(set) var favoriteLimit = BrowserLibrary.defaultFavoriteLimit
   public internal(set) var favorites: [FavoriteEntry] = []
   /// The link rules there are (the plan's rules are new ones; a rule for the same text replaces it).
   public internal(set) var linkRules: [LinkRule] = []
@@ -219,6 +221,7 @@ public struct SetupScope {
     }
     scopes.sort { ($0 == .shared ? 0 : 1) < ($1 == .shared ? 0 : 1) }
     var a = 0
+    favoriteLimit = library.favoriteLimit
     for (i, scope) in scopes.enumerated() {
       let sid = "s\(i + 1)"
       var ids: [String] = []

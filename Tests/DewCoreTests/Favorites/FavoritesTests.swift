@@ -80,6 +80,18 @@ final class FavoriteActionsTests: XCTestCase {
     separate.profileID = separate.id
     XCTAssertTrue(actions.canMakeFavorite(tab("s", in: separate)), "a workspace with its own profile has its own six places")
     XCTAssertEqual(actions.favoritePlacesLeft(in: separate), 6)
+    // More "Favorite rows": room for three more in every set.
+    actions.preferences.favoriteRows = 3
+    XCTAssertEqual(actions.favoritePlacesLeft, 3)
+    XCTAssertTrue(actions.makeFavorite(seventh))
+    XCTAssertNotNil(actions.addFavorite(url: URL(string: "https://x.com")!, open: false))
+    XCTAssertEqual(actions.favoritePlacesLeft(in: separate), 9)
+    // Fewer again: the eight stay, and nothing more fits until there are fewer than six.
+    actions.preferences.favoriteRows = 2
+    XCTAssertEqual(library.favorites(in: .shared).count, 8)
+    XCTAssertEqual(actions.favoritePlacesLeft, 0)
+    XCTAssertFalse(actions.canMakeFavorite(tab("ninth")))
+    XCTAssertNil(actions.addFavorite(url: URL(string: "https://y.com")!))
   }
 
   func testAWorkspaceWithItsOwnProfileHasItsOwnSet() {
@@ -720,6 +732,13 @@ final class FavoritePersistenceTests: XCTestCase {
     XCTAssertNil(favorites[2].favoriteOrigin)
     XCTAssertEqual(loaded.workspaces.first?.tabs.map(\.title), ["C"])
     XCTAssertNil(loaded.activeFavorite, "the open applet isn't restored: launch shows the workspace's page")
+
+    // A set kept with more rows comes back whole, whatever the rows are when it loads (past six, up to the ceiling).
+    actions.preferences.favoriteRows = 4
+    for i in 0..<(BrowserLibrary.favoriteCeiling - 3) { actions.addFavorite(url: URL(string: "https://app\(i).com")!, open: false) }
+    XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.favoriteCeiling)
+    store.flushSynchronously()
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).favorites(in: .shared).count, BrowserLibrary.favoriteCeiling)
   }
 
   func testAReorderedSetIsStoredInItsNewOrder() async throws {

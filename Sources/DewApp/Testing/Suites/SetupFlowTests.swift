@@ -724,7 +724,7 @@ extension DewAccountSuites {
       }
       try ctx.require(setup.favoritePlaces >= 4, "four places for the picks", "\(setup.favoritePlaces)")
       let places = setup.favoritePlaces
-      let first = BrowserLibrary.maxFavorites - places
+      let first = BrowserLibrary.defaultFavoriteLimit - places
       // The preview zooms in on the favorites as the page comes.
       try await ctx.waitUntil("the applets' places on the preview", timeout: 3) { E2EViewFrames.frame("setup.slot.5", in: w) != nil }
       try await Task.sleep(for: .milliseconds(400))
@@ -789,7 +789,7 @@ extension DewAccountSuites {
       }
       ctx.expectEqual(setup.pickedApps, ["linear", "github"], "Linear in GitHub's place, GitHub after it")
       // Notion onto the last place: after the picks (no gap), the first free place.
-      try await drag("notion", toSlot: BrowserLibrary.maxFavorites - 1) {
+      try await drag("notion", toSlot: BrowserLibrary.defaultFavoriteLimit - 1) {
         ctx.expectEqual(setup.previewSpec.dropSlot, first + 2, "over the last place: it lands after the picks")
         copyFills(first + 2, "over the last place: the copy fills the place it lands in, not the one under the pointer")
       }

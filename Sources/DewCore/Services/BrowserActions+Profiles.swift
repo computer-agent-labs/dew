@@ -97,7 +97,9 @@ extension BrowserActions {
       if library.activeFavorite === tab { leaveFavorite() }
       fx.unload(tab)
       library.removeFavorite(tab)
-      if library.favorites(in: targetScope).count < BrowserLibrary.maxFavorites { library.insertFavorite(tab, in: targetScope) }
+      // The set taking them over keeps them up to the ceiling, not "Favorite rows": a deleted profile loses no favorite
+      // a set can still hold.
+      library.insertFavorite(tab, in: targetScope)
     }
     library.removeProfile(id)
     // Threads started on it keep their pages in Agents, now without sign-ins, as a missing profile would block browsing

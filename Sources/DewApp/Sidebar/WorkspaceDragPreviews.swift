@@ -23,7 +23,7 @@ enum SidebarDragPreviews {
     let favorites = tab.favoriteScope.map { app.library.favorites(in: $0) } ?? []
     let place = favorites.firstIndex(of: tab) ?? 0
     let width = app.sidebar.dropFrames.favorites.map { section -> CGFloat in
-      let places = FavoriteGrid.places(favorites: favorites.count, width: section.width)
+      let places = FavoriteGrid.places(favorites: favorites.count, limit: app.library.favoriteLimit, width: section.width)
       return FavoriteGrid.frames(places: places, width: section.width).dropFirst(place).first?.width ?? 72
     } ?? 72
     let size = CGSize(width: width + 40, height: FavoriteGrid.tileHeight + 40)

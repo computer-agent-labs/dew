@@ -243,9 +243,9 @@ public enum DefaultShortcuts {
       (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
       (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
     ]
-    // ⌥1–⌥6: the current workspace's favorites, in tile order. Last, so they give way to any other command on those keys
-    // (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
-    for index in 0..<BrowserLibrary.maxFavorites {
+    // ⌥1–⌥9: the current workspace's favorites, in tile order (`favoriteDigitKeys`). Last, so they give way to any other
+    // command on those keys (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
+    for index in 0..<favoriteDigitKeys {
       pairs.append((.goToFavorite(index), Shortcut(Character("\(index + 1)"), .option)))
     }
     return pairs
@@ -404,15 +404,20 @@ public enum DefaultShortcuts {
       (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
       (.keepPopupAsPage, Shortcut("o", .command)),
     ]
-    for index in 0..<BrowserLibrary.maxFavorites {
+    for index in 0..<favoriteDigitKeys {
       pairs.append((.goToFavorite(index), Shortcut(Character("\(index + 1)"), .option)))
     }
     return pairs
   }()
 
+  /// The favorites ⌥ and a digit opens by default (⌥1–⌥9): one digit a place, so places past the ninth (with more
+  /// "Favorite rows") have Go to favorite but no default key.
+  public static let favoriteDigitKeys = 9
+
   /// Commands whose default shortcuts give way to every other command's (dispatch is first match): kept at the end of a
   /// mapping unless remapped (`ShortcutStore.rebuild`).
-  public static let yielding: [CommandID] = (0..<BrowserLibrary.maxFavorites).map(CommandID.goToFavorite)
+  /// The favorites' ⌥ + digit keys (`favoriteDigitKeys`): Go to favorite past the ninth has no default key to give way.
+  public static let yielding: [CommandID] = (0..<favoriteDigitKeys).map(CommandID.goToFavorite)
 
   /// `mapping` with the `yielding` commands (not in `except`) moved to its end, in their order.
   static func yieldingLast(_ mapping: ShortcutMapping, except: Set<CommandID> = []) -> ShortcutMapping {
@@ -606,7 +611,7 @@ public enum DefaultShortcuts {
     ]
     ids.formUnion((0..<9).map(CommandID.goToPage))
     ids.formUnion((0..<9).map(CommandID.goToWorkspace))
-    ids.formUnion((0..<BrowserLibrary.maxFavorites).map(CommandID.goToFavorite))
+    ids.formUnion((0..<BrowserLibrary.favoriteCeiling).map(CommandID.goToFavorite))
     return ids
   }()
 

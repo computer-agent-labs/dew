@@ -431,6 +431,8 @@ final class Sidebar: NSView {
     /// Compact folder-tab above the workspace title when 0 favorites exist at rest during an eligible drag.
     var showsFavoritesTab = false
     var favoriteCount = 0
+    /// How many favorites the set takes (`BrowserLibrary.favoriteLimit`): whether a "+" adds a place to the grid.
+    var favoriteLimit = BrowserLibrary.defaultFavoriteLimit
     /// The Pinned section (Classic sidebar off), and then the room under the title to the list.
     var pinnedSection = false
     var titleToList: CGFloat = 10  // `titleToActions`
@@ -452,6 +454,7 @@ final class Sidebar: NSView {
     shown.favoriteScope = workspace?.favoriteScope
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
+      shown.favoriteLimit = app.library.favoriteLimit
       if shown.favoriteCount > 0 {
         shown.showsFavorites = true
       } else if Favorites.showsEmptyDropTab(app, in: workspace) {
@@ -1291,7 +1294,7 @@ final class Sidebar: NSView {
       favoritesTab.isHidden = true
       favoritesTab.syncDropFrame(visible: false)
       y += row ? 0 : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
-      let h = Favorites.height(width: columnWidth, count: shown.favoriteCount)
+      let h = Favorites.height(width: columnWidth, count: shown.favoriteCount, limit: shown.favoriteLimit)
       LayerMotion.set(favorites, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
       y += h + Self.favoritesToTitle
     } else {

@@ -103,6 +103,8 @@ final class Favorites: NSView {
     var editsFavorites = false
     /// The person hid "Add favorites" (`ButtonLayout.Part.addFavorites`): no "+" after the tiles.
     var hidesAdd = false
+    /// How many favorites the set takes ("Favorite rows", `BrowserLibrary.favoriteLimit`).
+    var limit = BrowserLibrary.defaultFavoriteLimit
     /// ⌥-hold's numbered places (the current workspace's set only).
     var numbered: [Int] = []
     /// The open favorite's tile, when it's this window's current workspace's.
@@ -123,6 +125,7 @@ final class Favorites: NSView {
       shown.plain = Tile.Plain(open: app.palette.neutralSelection?.tile, hover: app.palette.frameHighlight)
     }
     shown.sidebarDragging = app.sidebar.isDragging
+    shown.limit = app.library.favoriteLimit
     guard let workspace else { return shown }
     shown.workspace = workspace.id
     shown.favoriteScope = workspace.favoriteScope
@@ -253,13 +256,14 @@ final class Favorites: NSView {
   /// The grid's height at `width`.
   func height(width: CGFloat) -> CGFloat {
     guard let workspace else { return 0 }
-    return Self.height(width: width, count: app.library.favorites(for: workspace).count)
+    return Self.height(width: width, count: app.library.favorites(for: workspace).count, limit: app.library.favoriteLimit)
   }
 
-  /// The grid's height for `count` favorites at `width` (the drop area's with none, shown only while a page is dragged).
-  static func height(width: CGFloat, count: Int) -> CGFloat {
+  /// The grid's height for `count` favorites at `width` (the drop area's with none, shown only while a page is dragged),
+  /// with a "+" while they're under `limit`.
+  static func height(width: CGFloat, count: Int, limit: Int) -> CGFloat {
     if count == 0 { return FavoriteGrid.tileHeight }
-    let places = FavoriteGrid.places(favorites: count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+    let places = FavoriteGrid.places(favorites: count, limit: limit, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
     return FavoriteGrid.height(places: places, width: width)
   }
 
@@ -278,7 +282,7 @@ final class Favorites: NSView {
     let favorites = self.favorites
     let isDropTarget = shown.isDropTarget
     let dragging = shown.dragging
-    let room = favorites.count < BrowserLibrary.maxFavorites
+    let room = favorites.count < shown.limit
     let order = shown.order
     let sameScope = shown.favoriteScope == lastScope
     let reorder = sameScope && order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
@@ -309,7 +313,7 @@ final class Favorites: NSView {
     dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: shown.accent, lit: isDropTarget,
                        cornerRadius: Metrics.tabRowCornerRadius + 3, appearance: effectiveAppearance)
     let fitsFour = FavoriteGrid.fitsFourInARow(width: width)
-    let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: fitsFour)
+    let places = FavoriteGrid.places(favorites: favorites.count, limit: shown.limit, fitsFour: fitsFour)
     let showPlus = places > favorites.count && !shown.sidebarDragging && shown.editsFavorites && !shown.hidesAdd
     let shownColumns = FavoriteGrid.shownColumns(width: width)
     let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)

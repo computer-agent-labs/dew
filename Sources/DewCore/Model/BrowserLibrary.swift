@@ -161,11 +161,29 @@ public final class BrowserLibrary {
   /// ("Your buttons", `ButtonLayout.removeCommand`).
   @ObservationIgnored public var tweakRemoved: [@MainActor (UUID) -> Void] = []
 
-  /// Favorites: up to `maxFavorites` pages pinned above a workspace's pages, one set per
-  /// `FavoriteScope` (Personal's, the shared set, and each other profile's). Ordered; each favorite belongs to no workspace
-  /// (`BrowserTab.favoriteLibrary`).
+  /// Favorites: pages pinned above a workspace's pages, one set per `FavoriteScope` (Personal's, the shared set, and each
+  /// other profile's). Ordered; each favorite belongs to no workspace (`BrowserTab.favoriteLibrary`). What the person
+  /// adds stops at `favoriteLimit`; what a set keeps (restored, synced) stops at `favoriteCeiling`.
   public private(set) var favoriteSets: [FavoriteScope: [BrowserTab]] = [:]
-  public nonisolated static let maxFavorites = 6
+  /// The favorites' grid is rows of this many (`FavoriteGrid`).
+  public nonisolated static let favoritesPerRow = 3
+  /// "Favorite rows": the choices Dew Agent offers, and the default (two rows of three, as before the choice).
+  public nonisolated static let favoriteRowChoices = 2...4
+  public nonisolated static let defaultFavoriteRows = 2
+  /// The favorites a set takes with the default rows: also what the first-launch intro shows, which stays as it is.
+  public nonisolated static let defaultFavoriteLimit = defaultFavoriteRows * favoritesPerRow
+  /// The most favorites a set keeps whatever "Favorite rows" says here: the most rows Dew Agent offers. Restored and
+  /// synced sets stop here, never at `favoriteLimit`, so fewer rows here or on another Mac never drop a favorite.
+  public nonisolated static let favoriteCeiling = favoriteRowChoices.upperBound * favoritesPerRow
+  /// The rows `value` stands for, nil when it isn't one of `favoriteRowChoices`.
+  public nonisolated static func favoriteRows(_ value: Int) -> Int? { favoriteRowChoices.contains(value) ? value : nil }
+  /// "Favorite rows" (`Preferences.favoriteRows`), read through `BrowserActions`; the default without one (tests, previews).
+  @ObservationIgnored public var favoriteRowsSetting: @MainActor () -> Int = { BrowserLibrary.defaultFavoriteRows }
+  /// How many favorites the person can have in a set: adding one (a drop, Add to favorites, the picker, setup, an import)
+  /// stops here. A set can hold more (up to `favoriteCeiling`) after the rows went down, or from another Mac: those stay.
+  public var favoriteLimit: Int { min(Self.favoriteCeiling, max(1, favoriteRowsSetting()) * Self.favoritesPerRow) }
+  /// The places left to add to `scope`'s set (none when it's at or past `favoriteLimit`).
+  public func favoritePlacesLeft(in scope: FavoriteScope) -> Int { max(0, favoriteLimit - favorites(in: scope).count) }
   /// The favorite shown in the main pane instead of the current workspace's main page (not persisted; a workspace
   /// switch or going to a page ends it). The active browser window's.
   public var activeFavorite: BrowserTab? {
@@ -366,10 +384,11 @@ public final class BrowserLibrary {
   /// Every favorite of every set.
   public var allFavorites: [BrowserTab] { favoriteSets.values.flatMap { $0 } }
 
-  /// Inserts `tab` (out of any workspace) into `scope`'s set at `index` (clamped). No-op when full or already a favorite.
+  /// Inserts `tab` (out of any workspace) into `scope`'s set at `index` (clamped). No-op at `favoriteCeiling` or when
+  /// already a favorite. The person's adds check `favoritePlacesLeft` first; sync and moves between sets only the ceiling.
   public func insertFavorite(_ tab: BrowserTab, in scope: FavoriteScope, at index: Int? = nil) {
     var set = favorites(in: scope)
-    guard set.count < Self.maxFavorites, !tab.isFavorite, tab.workspace == nil else { return }
+    guard set.count < Self.favoriteCeiling, !tab.isFavorite, tab.workspace == nil else { return }
     let i = min(max(0, index ?? set.count), set.count)
     set.insert(tab, at: i)
     favoriteSets[scope] = set
@@ -417,12 +436,13 @@ public final class BrowserLibrary {
     }
   }
 
-  /// Restores the favorites without recording changes (session restore).
+  /// Restores the favorites without recording changes (session restore): up to `favoriteCeiling` a set, never cut to
+  /// `favoriteLimit`, so a set kept with more rows (here before they went down, or from another Mac) comes back whole.
   public func restoreFavorites(_ sets: [FavoriteScope: [BrowserTab]]) {
     for tab in allFavorites { tab.favoriteLibrary = nil; tab.favoriteScope = nil }
     favoriteSets = [:]
     for (scope, tabs) in sets where !tabs.isEmpty {
-      let kept = Array(tabs.prefix(Self.maxFavorites))
+      let kept = Array(tabs.prefix(Self.favoriteCeiling))
       favoriteSets[scope] = kept
       for tab in kept { tab.favoriteScope = scope; tab.favoriteLibrary = self }
     }

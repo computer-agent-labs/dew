@@ -268,6 +268,21 @@ final class SetupTests: XCTestCase {
     XCTAssertNotNil(change(#"{"workspaces": [], "rules": [{"contains": "linear.app", "to": "w1"}]}"#, s))
   }
 
+  /// A plan's favorites fit "Favorite rows": six by default, nine with three rows; the digest says how many places.
+  func testAPlansFavoritesFitTheFavoriteRows() {
+    for n in 0..<9 { page("p\(n)", "https://p\(n).example/", in: w1) }
+    func plan(_ s: SetupScope) -> String {
+      let items = s.pages.prefix(9).map { "\"\($0.id)\"" }.joined(separator: ",")
+      return #"{"workspaces": [], "applets": [{"set": "s1", "items": [\#(items)]}]}"#
+    }
+    let six = scope()
+    XCTAssertTrue(problems(plan(six), six).contains("s1 can hold 6 favorites; the plan gives it 9."))
+    actions.preferences.favoriteRows = 3
+    let nine = scope()
+    XCTAssertEqual(change(plan(nine), nine)?.favorites.first?.items.count, 9)
+    XCTAssertTrue(SetupDigest.extras(nine).contains("Favorites (applets, 9 places a set):"))
+  }
+
   func testOnlyAWorkspaceLeftEmptyIsArchived() {
     let a = page("a", "https://a.com", in: w2)
     page("b", "https://b.com", in: w2)

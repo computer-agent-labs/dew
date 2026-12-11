@@ -320,6 +320,8 @@ public protocol CommandContext: AnyObject {
   var pageUnloadDelay: PageUnloadDelay { get set }
   /// Settings › Pages & Links "Open new pages at" (`NewPagePosition`): top or bottom of the list.
   var newPagePosition: NewPagePosition { get set }
+  /// "Favorite rows" (`Preferences.favoriteRows`): how many rows of favorites a set may fill. Only Dew Agent changes it.
+  var favoriteRows: Int { get set }
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.

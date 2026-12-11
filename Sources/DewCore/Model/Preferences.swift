@@ -72,6 +72,16 @@ public final class Preferences {
   /// Whether "Open new pages at" was ever set in this data (by the person, or by sync); never set, it reads `.top`
   /// (`LiveSyncRecords.takeNewPagePositionAnOlderBuildKept`).
   public var newPagePositionIsSet: Bool { defaults.object(forKey: Keys.newPagePosition) != nil }
+  /// How many rows of favorites a set may fill (`BrowserLibrary.favoriteRowChoices`; default
+  /// `BrowserLibrary.defaultFavoriteRows`): what the person adds stops at `favoriteRows` rows of
+  /// `BrowserLibrary.favoritesPerRow`. Fewer rows never take a favorite away (`BrowserLibrary.favoriteLimit`). Changed only
+  /// by asking Dew Agent; synced across Macs.
+  public var favoriteRows: Int {
+    didSet { defaults.set(favoriteRows, forKey: Keys.favoriteRows) }
+  }
+  /// Whether "Favorite rows" was ever set in this data (by Dew Agent, or by sync); never set, it reads the default
+  /// (`LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept`).
+  public var favoriteRowsIsSet: Bool { defaults.object(forKey: Keys.favoriteRows) != nil }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -409,6 +419,7 @@ public final class Preferences {
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     automaticPictureInPicture = defaults.object(forKey: Keys.automaticPictureInPicture) as? Bool ?? true
     newPagePosition = defaults.string(forKey: Keys.newPagePosition).flatMap(NewPagePosition.init(rawValue:)) ?? .top
+    favoriteRows = (defaults.object(forKey: Keys.favoriteRows) as? Int).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
@@ -580,6 +591,7 @@ public final class Preferences {
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let automaticPictureInPicture = "automaticPictureInPicture"
     public static let newPagePosition = "newPagePosition"
+    public static let favoriteRows = "favoriteRows"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"

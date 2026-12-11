@@ -100,7 +100,7 @@ public enum SetupDigest {
   static func extras(_ scope: SetupScope) -> [String] {
     var out: [String] = []
     if !scope.favoriteSets.isEmpty {
-      out.append("Favorites (applets, \(BrowserLibrary.maxFavorites) places a set):")
+      out.append("Favorites (applets, \(scope.favoriteLimit) places a set):")
       for set in scope.favoriteSets {
         let items = set.favorites.compactMap { id in scope.favorite(id).map { "\($0.id) \(clip($0.title, 30)) — \($0.host)\(used($0.tab))" } }
         out.append("  \(set.id) \(set.name): " + (items.isEmpty ? "none" : items.joined(separator: "; ")))

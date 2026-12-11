@@ -572,7 +572,8 @@ final class DragController {
     // gaps between tiles leave it where it is; so does the "+"'s place, kept empty meanwhile).
     let count = tab.favoriteScope.map { app.library.favorites(in: $0).count } ?? 0
     if let section, let place = FavoriteGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY),
-                                                 places: FavoriteGrid.places(favorites: count, width: section.width),
+                                                 places: FavoriteGrid.places(favorites: count, limit: app.library.favoriteLimit,
+                                                                             width: section.width),
                                                  width: section.width),
        place < count, session.update(overPlace: place) {
       performHaptic()

@@ -994,7 +994,8 @@ final class WorkspaceColumnPreview: NSView {
       guard shownOnce else { return 0 }
       let favorites = self.favorites
       if favorites.isEmpty { return 0 }
-      let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+      let places = FavoriteGrid.places(favorites: favorites.count, limit: app.library.favoriteLimit,
+                                          fitsFour: FavoriteGrid.fitsFourInARow(width: width))
       return FavoriteGrid.height(places: places, width: width)
     }
 
@@ -1011,7 +1012,8 @@ final class WorkspaceColumnPreview: NSView {
       let favorites = self.favorites
       let ink = NSColor.labelColor
       let width = bounds.width
-      let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+      let places = FavoriteGrid.places(favorites: favorites.count, limit: app.library.favoriteLimit,
+                                          fitsFour: FavoriteGrid.fitsFourInARow(width: width))
       let shownColumns = FavoriteGrid.shownColumns(width: width)
       let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius

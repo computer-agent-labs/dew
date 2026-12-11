@@ -113,21 +113,36 @@ final class FavoriteGridTests: XCTestCase {
   /// The "+" takes a free place in the favorites' last row, with five too:
   /// never a new row, nor a fourth that would squeeze three into a row of four.
   func testThePlusTakesAFreePlaceInTheLastRow() {
-    XCTAssertEqual((0...6).map { FavoriteGrid.places(favorites: $0, width: wide) }, [0, 2, 3, 3, 4, 6, 6],
+    let six = BrowserLibrary.defaultFavoriteLimit
+    XCTAssertEqual((0...6).map { FavoriteGrid.places(favorites: $0, limit: six, width: wide) }, [0, 2, 3, 3, 4, 6, 6],
                    "wide: four in a row of four have none")
-    XCTAssertEqual((0...6).map { FavoriteGrid.places(favorites: $0, width: narrow) }, [0, 2, 3, 3, 5, 6, 6],
+    XCTAssertEqual((0...6).map { FavoriteGrid.places(favorites: $0, limit: six, width: narrow) }, [0, 2, 3, 3, 5, 6, 6],
                    "narrow: three and one, and the \"+\" beside that one")
     for width in [wide, narrow] {
-      for favorites in 1...6 {
-        let places = FavoriteGrid.places(favorites: favorites, width: width)
+      for favorites in 1...BrowserLibrary.favoriteCeiling {
+        let places = FavoriteGrid.places(favorites: favorites, limit: BrowserLibrary.favoriteCeiling, width: width)
         XCTAssertEqual(FavoriteGrid.rows(places: places, width: width), FavoriteGrid.rows(places: favorites, width: width),
                        "\(favorites) at \(width)")
         XCTAssertEqual(FavoriteGrid.columns(places: places, width: width), FavoriteGrid.columns(places: favorites, width: width),
                        "\(favorites) at \(width)")
       }
     }
-    let plus = FavoriteGrid.frames(places: FavoriteGrid.places(favorites: 5, width: wide), width: wide)[5]
+    let plus = FavoriteGrid.frames(places: FavoriteGrid.places(favorites: 5, limit: six, width: wide), width: wide)[5]
     XCTAssertEqual(plus.minY, FavoriteGrid.tileHeight + FavoriteGrid.rowSpacing, "five: the \"+\" in the second row")
     XCTAssertEqual(plus.maxX, wide, accuracy: 0.001, "at its end")
+  }
+
+  /// More "Favorite rows": the "+" past six in the last row's free place, never starting a row (six with room for nine
+  /// have none, as three with room for six); at the limit none. A set past its limit (the rows went down) keeps every
+  /// favorite, in rows of three, with no "+".
+  func testMoreRowsGrowTheGridAndFewerKeepEveryFavorite() {
+    XCTAssertEqual((6...9).map { FavoriteGrid.places(favorites: $0, limit: 9, width: wide) }, [6, 8, 9, 9])
+    XCTAssertEqual((9...12).map { FavoriteGrid.places(favorites: $0, limit: 12, width: wide) }, [9, 11, 12, 12])
+    XCTAssertEqual(FavoriteGrid.rows(places: 12, width: wide), 4)
+    XCTAssertEqual(FavoriteGrid.height(places: 12, width: wide), 4 * FavoriteGrid.tileHeight + 3 * FavoriteGrid.rowSpacing)
+    for favorites in 7...BrowserLibrary.favoriteCeiling {
+      XCTAssertEqual(FavoriteGrid.places(favorites: favorites, limit: 6, width: wide), favorites, "\(favorites) past six: all, no \"+\"")
+    }
+    XCTAssertEqual(FavoriteGrid.rows(places: FavoriteGrid.places(favorites: 8, limit: 6, width: narrow), width: narrow), 3)
   }
 }

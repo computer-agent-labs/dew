@@ -56,6 +56,7 @@ public final class PreviewCommandContext: CommandContext {
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   public var pageUnloadDelay: PageUnloadDelay = .standard
   public var newPagePosition: NewPagePosition = .top
+  public var favoriteRows = BrowserLibrary.defaultFavoriteRows
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
   /// Developer mode (tests turn it on).

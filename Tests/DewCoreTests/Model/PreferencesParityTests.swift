@@ -66,6 +66,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.automaticPictureInPicture, "Automatic Picture in Picture: on")
     XCTAssertEqual(prefs.newPagePosition, .top, "Open new pages at: Top by default")
+    XCTAssertEqual(prefs.favoriteRows, 2, "Favorite rows: two by default, six favorites")
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
@@ -380,6 +381,7 @@ final class PreferencesParityTests: XCTestCase {
     prefs.sidebarSpacing = .spacious
     prefs.textSize = .larger
     prefs.newPagePosition = .bottom
+    prefs.favoriteRows = 4
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
@@ -392,6 +394,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(reloaded.sidebarSpacing, .spacious)
     XCTAssertEqual(reloaded.textSize, .larger)
     XCTAssertEqual(reloaded.newPagePosition, .bottom)
+    XCTAssertEqual(reloaded.favoriteRows, 4)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {

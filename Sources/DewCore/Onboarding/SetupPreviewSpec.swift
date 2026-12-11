@@ -293,7 +293,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     // The current one first (it's the lit tile), then the others in order: at most the column's four.
     let ordered = (current.map { [$0] } ?? []) + shown.filter { $0 !== current }
     let workspaces = ordered.prefix(4).map { workspaceIcon($0) }
-    let favorites = library.favorites(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxFavorites)
+    let favorites = library.favorites(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.defaultFavoriteLimit)
       .map { Icon?.some(icon(of: $0)) }
     // The Pinned section (pinned pages and pinned folders), New Page, then the rest, as the list shows them
     // (`PinnedSection`).
@@ -315,7 +315,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     // What fits above the window's bottom edge (the rows start at 198.5 of 860, 40 each; a folder's card adds a little).
     // (With Classic sidebar on, as before the Pinned section: the list's own order, New Page last.)
     let items = PinnedSection.isEnabled ? fitting(pinned + [.newPage] + rest, height: 640) : fitting(pinned + rest, height: 600) + [.newPage]
-    return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - favorites.count)),
+    return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.defaultFavoriteLimit - favorites.count)),
                             workspaces: workspaces.isEmpty ? ["🏠"] : Array(workspaces),
                             title: current?.displayTitle ?? "Home",
                             titleIcon: current.map { workspaceIcon($0) },
@@ -427,8 +427,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public func withFavorites(adding picks: [Icon]) -> SetupPreviewSpec {
     var spec = self
     let existing = favorites.compactMap { $0 }
-    let all = (existing + picks).prefix(BrowserLibrary.maxFavorites).map { Icon?.some($0) }
-    spec.favorites = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - all.count))
+    let all = (existing + picks).prefix(BrowserLibrary.defaultFavoriteLimit).map { Icon?.some($0) }
+    spec.favorites = all + Array(repeating: nil, count: max(0, BrowserLibrary.defaultFavoriteLimit - all.count))
     return spec
   }
 }
@@ -441,7 +441,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 public enum SetupPickDrop {
   /// The picks with `id` dropped on `slot`, and the place it lands in; `places` is how many places the picks have.
   public static func place(_ id: String, onSlot slot: Int, picks: [String], places: Int,
-                           slots: Int = BrowserLibrary.maxFavorites) -> (picks: [String], slot: Int)? {
+                           slots: Int = BrowserLibrary.defaultFavoriteLimit) -> (picks: [String], slot: Int)? {
     let existing = max(0, slots - places)
     guard slot >= existing, slot < slots else { return nil }
     var rest = picks.filter { $0 != id }

@@ -411,8 +411,10 @@ public enum SetupPlanCheck {
           problems.append("\(id) in \(set.id) isn't a favorite, a page, a bookmark or host:<site>.")
         }
       }
-      if items.count > BrowserLibrary.maxFavorites {
-        problems.append("\(set.id) can hold \(BrowserLibrary.maxFavorites) favorites; the plan gives it \(items.count).")
+      // "Favorite rows" here; a set that already has more (its rows went down, or another Mac's) keeps them.
+      let holds = min(BrowserLibrary.favoriteCeiling, max(library.favoriteLimit, set.favorites.count))
+      if items.count > holds {
+        problems.append("\(set.id) can hold \(holds) favorites; the plan gives it \(items.count).")
       }
       let removed = set.favorites.compactMap { scope.favorite($0)?.tab }.filter { $0.isFavorite && !kept.contains(ObjectIdentifier($0)) }
       // Favorites in use stay: setup doesn't replace a favorite the person is using.

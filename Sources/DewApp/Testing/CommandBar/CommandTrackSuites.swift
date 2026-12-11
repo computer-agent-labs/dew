@@ -3477,7 +3477,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         for browser in [ImportBrowser.arc, .zen] {
           try await ctx.step("import \(browser.displayName)'s sidebar") {
-            let free = BrowserLibrary.maxFavorites - app.library.favorites(in: .shared).count
+            let free = app.library.favoritePlacesLeft(in: .shared)
             importer.presentImport(browser: browser)
             try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")

@@ -148,6 +148,7 @@ public enum DewSettings {
                keywords: "sidebar page row spacing compact spacious density height vertical tabs",
                get: { $0.context.sidebarSpacing.rawValue },
                set: { env, value in env.context.sidebarSpacing = SidebarSpacing(rawValue: value) ?? .default }),
+    favoriteRows,
     // This Mac's only, as the sidebar's side (`syncs`: no preference behind it): screens differ.
     DewSetting("text-size", section: "Appearance", title: "Text size", kind: .choice(TextSize.allCases.map(\.rawValue)),
                keywords: "font text size bigger smaller larger zoom readable accessibility",
@@ -349,6 +350,38 @@ public enum DewSettings {
     for word in ["false", "no", "0", "disable", "disabled"] { aliases[word] = "off" }
     return aliases
   }()
+
+  /// "Favorite rows" (`Preferences.favoriteRows`): how many rows of three favorites a set takes, 2 (six, the default) to
+  /// 4. No control of its own (`noControlKeys`): Dew Agent's card and `dew settings` change it. Fewer rows never take a
+  /// favorite away (`BrowserLibrary.favoriteLimit`). Synced (`syncs`): the favorites themselves are. A count of favorites
+  /// ("9") or the number in words sets the rows that hold it.
+  static var favoriteRows: DewSetting {
+    var setting = DewSetting("favorite-rows", section: "Appearance", title: "Favorite rows",
+                             kind: .choice(BrowserLibrary.favoriteRowChoices.map(String.init)),
+                             keywords: "favorites favourites more rows applets tiles grid limit how many add six nine twelve",
+                             get: { String($0.context.favoriteRows) },
+                             set: { env, value in
+                               env.context.favoriteRows = Int(value).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
+                             })
+    setting.choiceAliases = favoriteRowsAliases
+    return setting
+  }
+
+  nonisolated static let favoriteRowsAliases: [String: String] = {
+    let words = [2: "two", 3: "three", 4: "four"], counts = [2: "six", 3: "nine", 4: "twelve"]
+    var aliases: [String: String] = [:]
+    for rows in BrowserLibrary.favoriteRowChoices {
+      let favorites = rows * BrowserLibrary.favoritesPerRow
+      for word in [words[rows], "\(rows) rows", counts[rows], "\(favorites)", "\(favorites) favorites"].compactMap({ $0 }) {
+        aliases[word] = String(rows)
+      }
+    }
+    return aliases
+  }()
+
+  /// Settings with no control anywhere: Dew Agent's card (with no Show me where) and `dew settings` change them, never
+  /// the Settings window or Lazy Search.
+  public static let noControlKeys: Set<String> = ["favorite-rows"]
 
   /// Settings › Advanced "Unload after" (`PageUnloadDelay`), under "Unload unused pages": how long a page you left stays
   /// loaded. This Mac's own, as the switch is (`syncs`). Its words are "3m" … "12h"; Settings' own titles ("3 minutes",
@@ -563,6 +596,7 @@ public enum DewSettings {
     "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
     "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels", "auto-collapse-ask-dew",
+    "favorite-rows",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
@@ -657,7 +691,8 @@ public enum DewSettings {
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
     // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
-    if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position"].contains(key) { return true }
+    if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position",
+        "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }

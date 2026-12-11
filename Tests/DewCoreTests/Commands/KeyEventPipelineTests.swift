@@ -1204,7 +1204,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeFavoriteID, favorites[1])
   }
 
-  /// ⌥1–⌥6 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
+  /// ⌥1–⌥9 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
   func testARemappedCommandOnOptionTwoKeepsItAndItsPlaceGetsNoBadge() {
     context.favoriteIDs = (0..<3).map { _ in UUID() }
     XCTAssertTrue(env.shortcuts.isDefaultMapping, "no remaps: the defaults")
@@ -1213,7 +1213,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
     XCTAssertNil(context.activeFavoriteID)
     XCTAssertEqual(env.favoriteShortcutPlaces(), [0, 2])
-    XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(6), DefaultShortcuts.yielding[...], "after the remapped command")
+    XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(DefaultShortcuts.favoriteDigitKeys), DefaultShortcuts.yielding[...], "after the remapped command")
   }
 
   func testGermanBadgesLeaveOptionFiveToTheLastAccessedPages() {

@@ -123,7 +123,8 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .goToWorkspace(8)), [Shortcut("9", .command)])
     XCTAssertEqual(store.shortcuts(for: .goToFavorite(0)), [Shortcut("1", .option)])
     XCTAssertEqual(store.shortcuts(for: .goToFavorite(5)), [Shortcut("6", .option)])
-    XCTAssertEqual(store.shortcuts(for: .goToFavorite(6)), [], "six applets at most")
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(8)), [Shortcut("9", .option)], "⌥7–⌥9 for more Favorite rows")
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(9)), [], "one digit a place: none past the ninth")
     XCTAssertEqual(store.shortcuts(for: .reloadPage), [Shortcut("r", .command)])
     XCTAssertEqual(store.shortcuts(for: .toggleLeftPanel), [Shortcut(.leftArrow, .command)])
     XCTAssertEqual(store.shortcuts(for: .windowFullscreen), [Shortcut("f", [.command, .control])])
@@ -463,7 +464,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
     let ids = store.standardMapping.ids
     XCTAssertEqual(ids.dropLast(DefaultShortcuts.yielding.count).last, .undoLastAction,
-                   "remapped commands move to the end of the priority order (before ⌥1–⌥6, which give way to everything)")
+                   "remapped commands move to the end of the priority order (before ⌥1–⌥9, which give way to everything)")
     XCTAssertEqual(ids.suffix(DefaultShortcuts.yielding.count), DefaultShortcuts.yielding[...])
     XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"], [Shortcut("u"), Shortcut("z", .command)])
     XCTAssertFalse(store.isDefault(.undoLastAction))

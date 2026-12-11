@@ -232,7 +232,7 @@ public struct BrowserImportApplier {
     var overflow: [ImportedSessionTab] = []
     var known = Set(library.favorites(in: scope).compactMap { $0.url.map(Self.pageKey) })
     for source in sources where known.insert(Self.pageKey(source.url)).inserted {
-      guard library.favorites(in: scope).count < BrowserLibrary.maxFavorites else {
+      guard library.favoritePlacesLeft(in: scope) > 0 else {
         overflow.append(source)
         continue
       }

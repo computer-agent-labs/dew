@@ -481,7 +481,8 @@ public struct LiveSyncApplier {
         }
         var tab = library.allFavorites.first { $0.id == id }
         if tab == nil {
-          guard page(id) == nil, library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { fail(key); continue }
+          // Up to the ceiling, never "Favorite rows": a set another Mac filled with more rows stays whole here.
+          guard page(id) == nil, library.favorites(in: scope).count < BrowserLibrary.favoriteCeiling else { fail(key); continue }
           let made = BrowserTab(id: id, url: f["url"]?.url)
           library.insertFavorite(made, in: scope)
           tab = made
@@ -489,7 +490,7 @@ public struct LiveSyncApplier {
         } else {
           summary.changed += 1
           if tab!.favoriteScope != scope {
-            guard library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { fail(key); continue }
+            guard library.favorites(in: scope).count < BrowserLibrary.favoriteCeiling else { fail(key); continue }
             library.removeFavorite(tab!)
             library.insertFavorite(tab!, in: scope)
           }
@@ -790,6 +791,7 @@ public struct LiveSyncApplier {
            v != p.newPagePosition || !p.newPagePositionIsSet {
           p.newPagePosition = v
         }
+        if let v = LiveSyncRecords.favoriteRows(f["favoriteRows"]), v != p.favoriteRows || !p.favoriteRowsIsSet { p.favoriteRows = v }
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }

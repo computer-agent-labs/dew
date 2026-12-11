@@ -33,10 +33,11 @@ extension Commands {
     ]
   }
 
-  /// ⌥1–⌥6: opens the current workspace's favorite at that place, like a click on its tile. No command-bar row (like
-  /// ⌘1–⌘9 for workspaces).
+  /// ⌥1–⌥9: opens the current workspace's favorite at that place, like a click on its tile; one for every place a set
+  /// keeps (`BrowserLibrary.favoriteCeiling`), past the ninth with no default key. No command-bar row (like ⌘1–⌘9 for
+  /// workspaces).
   static var goToFavorites: [CommandDefinition] {
-    (0..<BrowserLibrary.maxFavorites).map { index in
+    (0..<BrowserLibrary.favoriteCeiling).map { index in
       CommandDefinition(.goToFavorite(index)) { inv in
         let favorites = inv.context.favoriteIDs
         guard index < favorites.count else { return }
@@ -54,7 +55,8 @@ public extension CommandEnvironment {
   /// modal, in another window or while the website's shortcuts win; none for a place whose shortcut an earlier command
   /// takes (⌥5 / ⌥6 on a German layout: the last-accessed pages).
   func favoriteShortcutPlaces() -> Set<Int> {
-    let count = min(context.favoriteIDs.count, BrowserLibrary.maxFavorites)
+    // A badge is the place's digit: the first nine places at most (`DefaultShortcuts.favoriteDigitKeys`).
+    let count = min(context.favoriteIDs.count, DefaultShortcuts.favoriteDigitKeys)
     guard count > 0, favoriteShortcutsAllowed(focusSnapshot) else { return [] }
     let mapping = shortcuts.appMapping
     let pairs = mapping.pairs

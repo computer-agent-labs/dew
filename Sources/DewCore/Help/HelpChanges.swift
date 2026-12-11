@@ -161,6 +161,8 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       return PageUnloadDelay(name: value)?.title ?? word(value)
     case "new-page-position":
       return NewPagePosition(rawValue: value)?.title ?? word(value)
+    case "favorite-rows":
+      return Int(value).flatMap(BrowserLibrary.favoriteRows(_:)).map { "\($0) rows (\($0 * BrowserLibrary.favoritesPerRow) favorites)" } ?? word(value)
     case "theme":
       return ColorSchemeSetting(rawValue: value)?.title ?? word(value)
     case "search-engine":

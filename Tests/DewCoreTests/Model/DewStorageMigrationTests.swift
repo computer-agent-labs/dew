@@ -444,7 +444,7 @@ final class ItemRowEdgeTests: XCTestCase {
       try LinkRuleRecord(id: UUID().uuidString, sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
       try LinkRuleRecord(id: UUID().uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
       try LinkRuleRecord(id: UUID().uuidString, sortKey: 3, match: "contains", text: " ", workspaceId: ws.uuidString).insert(db)
-      for i in 0..<8 {
+      for i in 0..<(BrowserLibrary.favoriteCeiling + 2) {
         try FavoriteRecord(id: UUID().uuidString, sortKey: Double(i), url: "https://\(i).example", title: "\(i)", createdAt: Date()).insert(db)
       }
       try FavoriteRecord(id: UUID().uuidString, scope: gone.uuidString, url: "https://gone.example", title: "Gone", createdAt: Date()).insert(db)
@@ -453,10 +453,10 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(try db.writer.read { try LinkRuleRecord.fetchCount($0) }, 3, "loading only reads")
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db)
     XCTAssertEqual(loaded.linkRules.map(\.text), ["a.example"])
-    XCTAssertEqual(loaded.allFavorites.count, 6)
+    XCTAssertEqual(loaded.allFavorites.count, BrowserLibrary.favoriteCeiling)
     let left = try db.writer.read { db in (try LinkRuleRecord.fetchCount(db), try FavoriteRecord.fetchCount(db)) }
     XCTAssertEqual(left.0, 1, "the repeated and the empty rule are gone from disk")
-    XCTAssertEqual(left.1, 6, "the applets past six and the gone profile's")
+    XCTAssertEqual(left.1, BrowserLibrary.favoriteCeiling, "the applets past the ceiling and the gone profile's")
   }
 
   // More edge-case probes of the item tables.

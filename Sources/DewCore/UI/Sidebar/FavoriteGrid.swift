@@ -3,7 +3,7 @@ import CoreGraphics
 /// The favorites' grid above the pages (`FavoritesSectionView`): places (the favorites, then a "+" while their last row has a
 /// free place: `places`) in rows of three, row by row. Four places share one row of four instead of three and one on a
 /// row of its own, while each tile stays at least as wide as it is tall; a narrower sidebar keeps
-/// three and one. Five or six go back to rows of three. The outer tiles sit on a selected page's edges: `width` is the
+/// three and one. Five and more go back to rows of three, as many rows as they take (`BrowserLibrary.favoriteLimit`). The outer tiles sit on a selected page's edges: `width` is the
 /// grid's, and the tiles share what's left after the 8 pt gaps (`columnSpacing`). One favorite spans two columns, the "+"
 /// the third (`columnRange`).
 /// A resize drag past the narrowest sidebar (letting go there hides it) hides the columns that no longer fit and the rest
@@ -49,17 +49,18 @@ public enum FavoriteGrid {
     return CGFloat(rows) * tileHeight + CGFloat(rows - 1) * rowSpacing
   }
 
-  /// The places of `favorites` favorites: one more after them for the "+" while their last row has a free place (five have
-  /// it), not when it would start a row or turn three into a row of four
-  /// (empty while a page or a tile is dragged, so the tiles keep their places). `fitsFour`: `fitsFourInARow` for the
-  /// grid's width, so four in a row of four have none.
-  public static func places(favorites: Int, fitsFour: Bool) -> Int {
-    guard favorites < BrowserLibrary.maxFavorites, favorites % 3 != 0, !(favorites == 4 && fitsFour) else { return favorites }
+  /// The places of `favorites` favorites: one more after them for the "+" while the set is under `limit`
+  /// (`BrowserLibrary.favoriteLimit`) and their last row has a free place (five have it), not when it would start a row
+  /// or turn three into a row of four (empty while a page or a tile is dragged, so the tiles keep their places).
+  /// `fitsFour`: `fitsFourInARow` for the grid's width, so four in a row of four have none. A set past `limit` (its rows
+  /// went down) keeps every favorite, in as many rows as they take, with no "+".
+  public static func places(favorites: Int, limit: Int, fitsFour: Bool) -> Int {
+    guard favorites < limit, favorites % 3 != 0, !(favorites == 4 && fitsFour) else { return favorites }
     return favorites + 1
   }
 
-  public static func places(favorites: Int, width: CGFloat) -> Int {
-    places(favorites: favorites, fitsFour: fitsFourInARow(width: width))
+  public static func places(favorites: Int, limit: Int, width: CGFloat) -> Int {
+    places(favorites: favorites, limit: limit, fitsFour: fitsFourInARow(width: width))
   }
 
   /// The columns `place` takes: one each, row by row. When the places don't fill the first row (one favorite and the

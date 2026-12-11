@@ -703,7 +703,7 @@ final class OnboardingSystem {
   var favoritePlaces: Int {
     let setupAdded = Set(addedFavorites.values)
     let existing = app.map { $0.library.favorites(for: $0.library.currentWorkspace).filter { !setupAdded.contains($0.id) }.count } ?? 0
-    return max(0, BrowserLibrary.maxFavorites - existing)
+    return max(0, BrowserLibrary.defaultFavoriteLimit - existing)
   }
 
   func togglePick(_ id: String) {

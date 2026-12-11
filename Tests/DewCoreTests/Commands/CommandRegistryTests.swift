@@ -1183,7 +1183,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.activeFavoriteID, favorites[0])
     env.run(.goToFavorite(5))
     XCTAssertEqual(context.activeFavoriteID, favorites[0], "out of range is a no-op")
-    XCTAssertNil(CommandRegistry.standard[.goToFavorite(BrowserLibrary.maxFavorites)], "one per place")
+    XCTAssertNil(CommandRegistry.standard[.goToFavorite(BrowserLibrary.favoriteCeiling)], "one per place a set keeps")
   }
 
   func testMuteAllPagesPlayingAudio() {

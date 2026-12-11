@@ -157,7 +157,8 @@ public enum LiveSyncRecords {
   /// and switches, Dew Agent's model, its effort for each model (levels by model id) and switches. Its words and choices of
   /// content are in `sealedFields`.
   public static var readableSettingsFields: Set<String> {
-    Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "newPagePosition", "model", "efforts", AIControls.enabledKey])
+    Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "newPagePosition", "favoriteRows", "model", "efforts",
+         AIControls.enabledKey])
       .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
       // The switches' names before format 1 (`LiveSyncNames.wire`).
       .union(EarlierNames.settingFields.keys)
@@ -602,6 +603,9 @@ public enum LiveSyncRecords {
     // until set (or pulled from sync) so an upgrading Mac with a stale snapshot doesn't push its implicit Top.
     let newPagePosition = p.newPagePosition
     if p.newPagePositionIsSet { out["newPagePosition"] = .string(newPagePosition.rawValue) }
+    // "Favorite rows" the same way: a Mac that never set it doesn't send its default over the account's choice.
+    let favoriteRows = p.favoriteRows
+    if p.favoriteRowsIsSet { out["favoriteRows"] = .number(Double(favoriteRows)) }
     for key in syncedSwitches { out[key.rawValue] = .bool(p.syncedBool(key)) }
     return out
   }
@@ -650,6 +654,22 @@ public enum LiveSyncRecords {
           let base = state.base[k], !base.isDeleted,
           let position = base.fields[field]?.string.flatMap(NewPagePosition.init(rawValue:)) else { return }
     p.newPagePosition = position
+  }
+
+  /// "Favorite rows" the same way: a build from before the choice kept another Mac's rows in its copy of the
+  /// `preferences` row without applying it. Take them first while this Mac never set it and has no pending edit, so its
+  /// default doesn't go up as a change and take the account's rows back down.
+  static func takeFavoriteRowsAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    let k = LiveRecordKey(settings, preferencesID).string, field = "favoriteRows"
+    guard !p.favoriteRowsIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
+          let base = state.base[k], !base.isDeleted, let rows = favoriteRows(base.fields[field]) else { return }
+    p.favoriteRows = rows
+  }
+
+  /// A record's "Favorite rows": one of the choices, else nil (left as it is).
+  static func favoriteRows(_ value: LiveValue?) -> Int? {
+    guard let number = value?.number, number == number.rounded(), abs(number) <= 100 else { return nil }
+    return BrowserLibrary.favoriteRows(Int(number))
   }
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):

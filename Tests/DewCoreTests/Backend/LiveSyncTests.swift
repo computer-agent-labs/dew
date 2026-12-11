@@ -928,6 +928,33 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  /// "Favorite rows" syncs as "Open new pages at" does (an older build's kept copy wins over this Mac's never-set
+  /// default), and a set filled with more rows comes whole to a Mac whose rows (here or not yet synced) take fewer.
+  func testFavoriteRowsSyncAndASetPastThisMacsRowsComesWhole() async throws {
+    for i in 0..<9 { a.library.insertFavorite(BrowserTab(url: URL(string: "https://app\(i).example")!, title: "App \(i)"), in: .shared) }
+    XCTAssertEqual(b.library.favoriteLimit, BrowserLibrary.defaultFavoriteLimit)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.library.favorites(in: .shared).map(\.title), (0..<9).map { "App \($0)" }, "past six, all nine")
+    XCTAssertFalse(b.live.state.hasPending, "nothing of them sent back")
+    b.sync.setAutoSync([], showNotification: false)
+    a.preferences.favoriteRows = 3
+    try await Task.sleep(for: .milliseconds(50))
+    try await a.round()
+    // B was an older build that pulled A's rows into its copy without applying them: its first sync in this build takes
+    // them and sends nothing back.
+    b.live.refresh()
+    b.defaults.removeObject(forKey: Preferences.Keys.favoriteRows)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.favoriteRows, 3)
+    XCTAssertEqual(a.preferences.favoriteRows, 3, "A's rows aren't taken back down to the default")
+    XCTAssertFalse(b.live.state.hasPending)
+    XCTAssertEqual(b.library.favorites(in: .shared).count, 9)
+  }
+
   func testNewPagePositionSyncsAndSurvivesAnOlderBuildsUpdate() async throws {
     try await a.start()
     try await b.start()

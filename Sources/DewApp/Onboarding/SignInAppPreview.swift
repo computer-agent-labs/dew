@@ -113,7 +113,7 @@ class SetupAppPreview: NSView {
   /// The six favorite places as drawn, in this view's points (Pick your apps' drop targets), where the zoom ends.
   var favoritePlaceFrames: [CGRect] {
     layoutSubtreeIfNeeded()
-    return (0..<BrowserLibrary.maxFavorites).map { windowView.convert(windowView.favoritePlaceFrame($0), to: self) }
+    return (0..<BrowserLibrary.defaultFavoriteLimit).map { windowView.convert(windowView.favoritePlaceFrame($0), to: self) }
   }
 
   /// The window's points to this view's, where the zoom ends: a pinned page drawn over a place at its size.
@@ -399,7 +399,7 @@ final class PreviewWindow: NSView {
   private var blurScale: CGFloat = 0
   private var ghosts: [PreviewGhost] = []
   /// Probes over the favorite places while they wait for picks (`setup.slot.<n>`, E2E only), never hit.
-  private let slotProbes = (0..<BrowserLibrary.maxFavorites).map { _ in PreviewFlipped() }
+  private let slotProbes = (0..<BrowserLibrary.defaultFavoriteLimit).map { _ in PreviewFlipped() }
 
   private let layers = PreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []

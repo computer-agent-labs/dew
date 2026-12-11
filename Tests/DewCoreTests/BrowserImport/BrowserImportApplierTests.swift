@@ -193,11 +193,11 @@ final class BrowserImportApplierTests: XCTestCase {
   func testAnotherProfilesExtraFavoritesArentTakenForPersonals() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
-    for index in 0..<BrowserLibrary.maxFavorites {
+    for index in 0..<BrowserLibrary.defaultFavoriteLimit {
       library.insertFavorite(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared)
     }
     var payload = read(.arc, [.session])
-    payload.favorites += (0..<BrowserLibrary.maxFavorites).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, pinned: true) }
+    payload.favorites += (0..<BrowserLibrary.defaultFavoriteLimit).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, pinned: true) }
     let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
     _ = try await applier.apply(payload)
     XCTAssertTrue(library.workspaces.contains { $0.folders.contains { $0.name == "More favorites" } }, "Personal's extra favorites")
@@ -207,7 +207,7 @@ final class BrowserImportApplierTests: XCTestCase {
       .filter { FolderLayout.folder(of: $0)?.name == "More favorites" }.compactMap { $0.url?.host }
     // Its first six favorites are its favorites; the last two, pinned in Personal's folder too, go in its own.
     XCTAssertEqual(Set(workPages), ["work4.example.com", "work5.example.com"], "\(workPages)")
-    XCTAssertEqual(library.favorites(in: .profile(work.id)).count, BrowserLibrary.maxFavorites)
+    XCTAssertEqual(library.favorites(in: .profile(work.id)).count, BrowserLibrary.defaultFavoriteLimit)
   }
 
   /// A source profile named like Dew's Personal (not the browser's default) lands in "Personal (Chrome)", found again by
@@ -465,7 +465,7 @@ final class BrowserImportApplierTests: XCTestCase {
     var payload = read(.arc, [.session])
     payload.favorites.append(ImportedSessionTab(url: URL(string: "https://extra.example.com/")!, title: "Extra", pinned: true))
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(payload)
-    XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.maxFavorites)
+    XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.defaultFavoriteLimit)
     XCTAssertEqual(library.favorites(in: .shared).last?.url?.host, "calendar.example.com")
     XCTAssertEqual(summary.favorites, 1, "mail.example.com was already an applet")
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })

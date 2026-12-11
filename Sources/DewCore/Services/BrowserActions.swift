@@ -134,6 +134,8 @@ public final class BrowserActions {
     self.sidePageMemory = sidePageMemory
     // A page refiled in Agents opens again in its new thread's sign-ins.
     library.onAgentPagesRefiled = { [weak self] pages in _ = self?.fx.reopenInWorkspaceProfile(pages) }
+    // "Favorite rows" is a preference; how many favorites a set takes is the library's (`favoriteLimit`).
+    library.favoriteRowsSetting = { [weak preferences] in preferences?.favoriteRows ?? BrowserLibrary.defaultFavoriteRows }
   }
 
   /// Whether `workspace`'s current main page is showing its attached side page (`attachedSide(of:)`).

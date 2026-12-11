@@ -72,8 +72,9 @@ public enum LazySearchSettings {
   }
 
   private static let indexedSettings: [IndexedSetting] = DewSettings.all.enumerated().compactMap { order, setting in
-    // A list (Site Search's keywords) has its own command, Site Search settings, and no value to switch to.
-    guard setting.key != "theme-colors", setting.list == nil else { return nil }
+    // A list (Site Search's keywords) has its own command, Site Search settings, and no value to switch to. One with no
+    // control (`DewSettings.noControlKeys`) has no row here either.
+    guard setting.key != "theme-colors", setting.list == nil, !DewSettings.noControlKeys.contains(setting.key) else { return nil }
     var values: [String] = []
     if case .choice(let choices) = setting.kind { values = choices }
     let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
