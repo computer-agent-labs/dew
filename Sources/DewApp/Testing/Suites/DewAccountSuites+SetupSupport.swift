@@ -103,7 +103,13 @@ extension DewAccountSuites {
     // Its extension installs for pretend (no store, nothing installed).
     importer.webStore = E2EScriptedWebStore()
     let directory = existing ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
+    // The fixture's login, once imported, would stay saved, and a later import keeps what's saved: it would count none.
+    let passwordStore = app.passwords?.controller.store
+    let loginsBefore = Set(((try? passwordStore?.credentials()) ?? []).map(\.id))
     ctx.onCleanup {
+      for login in (try? passwordStore?.credentials()) ?? [] where !loginsBefore.contains(login.id) {
+        try? passwordStore?.delete(host: login.host, username: login.username)
+      }
       importer.locator = locator
       importer.keyProvider = keys
       importer.webStore = nil
