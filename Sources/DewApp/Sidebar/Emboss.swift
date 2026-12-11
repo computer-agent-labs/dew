@@ -249,10 +249,13 @@ final class Emboss {
   /// top-left one with the diagonal stops, and the 1.2 pt arc around the top-right corner with SwiftUI's
   /// `RadialGradient(startRadius: 4, endRadius: 12)` there; the gradient layers and stroke masks of before, drawn once.
   /// `peak`: another brightest white than the page rows' (`EmbossedEdges.peak`).
-  static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil) -> CGImage? {
+  /// `cached`: kept for the next ask of the same size (the page rows', the same few sizes again and again); off for a
+  /// one-off size (a popover's body), which would only fill the cache.
+  static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
+                         cached: Bool = true) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak)
-    if let cached = lightImages[key] { return cached }
+    if cached, let kept = lightImages[key] { return kept }
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -288,6 +291,7 @@ final class Emboss {
       context.restoreGState()
     }
     guard let image = context.makeImage() else { return nil }
+    guard cached else { return image }
     if lightImages.count >= 64 { lightImages.removeAll() }
     lightImages[key] = image
     return image

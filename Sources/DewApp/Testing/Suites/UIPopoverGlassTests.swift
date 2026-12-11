@@ -13,6 +13,72 @@ import Observation
 /// lines under it and round it, then closed. The captures are the proof; nothing reads them.
 extension UISuites {
   func addPopoverGlassTests(_ s: E2ESuite) {
+    // A closed popover's windows show the next popover that opens (`DewPopover.spares`): in another window, at that
+    // window's light or dark, with only the new popover's content, owned by it, listed for agents though the last one's
+    // list wasn't (`DewMenuList`'s hidden mark), its search field with the keyboard as in a new window; and the first,
+    // shown again while the second is up, gets windows of its own.
+    s.test("popover reuse: a closed popover's windows show the next one, in another window, at its light or dark, with only its own content, owner, listing and keyboard",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let other = NSWindow(contentRect: NSRect(x: w.frame.minX + 80, y: w.frame.minY + 80, width: 420, height: 300),
+                           styleMask: [.titled], backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      other.appearance = NSAppearance(named: w.effectiveAppearance.isDark ? .aqua : .darkAqua)
+      other.orderFront(nil)
+      ctx.onCleanup { other.orderOut(nil) }
+      let anchorA = NSView(frame: NSRect(x: 120, y: 120, width: 20, height: 20))
+      let anchorB = NSView(frame: NSRect(x: 120, y: 120, width: 20, height: 20))
+      w.contentView?.addSubview(anchorA)
+      other.contentView?.addSubview(anchorB)
+      ctx.onCleanup { anchorA.removeFromSuperview() }
+      @MainActor func make(_ id: String, field: NSTextField? = nil) -> (DewPopover, NSView) {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 60))
+        ViewAnchors.tag(view, id)
+        if let field {
+          field.frame = NSRect(x: 10, y: 19, width: 140, height: 22)
+          view.addSubview(field)
+        }
+        let controller = NSViewController()
+        controller.view = view
+        let popover = DewPopover()
+        popover.contentViewController = controller
+        popover.contentSize = view.frame.size
+        popover.animates = false
+        return (popover, view)
+      }
+      let (first, firstView) = make("reuse.first")
+      first.show(relativeTo: anchorA.bounds, of: anchorA, side: .top)
+      try await ctx.waitUntil("the first shows", timeout: 3) { first.window?.isVisible == true }
+      let windowA = try ctx.unwrap(first.window, "its window")
+      // As a list only the person answers marks its window (`DewMenuList.present`).
+      windowA.identifier = DewMenuList.hiddenWindow
+      ctx.expect(DewCommands.windowKind(windowA) == nil, "the first, hidden from agents")
+      first.closeNow()
+      try await ctx.waitUntil("the first closed", timeout: 3) { !windowA.isVisible && first.window == nil }
+
+      let search = NSTextField(string: "")
+      let (second, _) = make("reuse.second", field: search)
+      second.show(relativeTo: anchorB.bounds, of: anchorB, side: .top)
+      try await ctx.waitUntil("the second shows", timeout: 3) { second.window?.isVisible == true }
+      let windowB = try ctx.unwrap(second.window, "its window")
+      ctx.expect(windowB === windowA, "the closed popover's window, again")
+      ctx.expect(windowB.parent === other, "a child of the other window")
+      ctx.expectEqual(windowB.effectiveAppearance.isDark, other.effectiveAppearance.isDark, "the other window's light or dark")
+      ctx.expect(E2EViewFrames.taggedView("reuse.second", in: windowB) != nil, "the second's content")
+      ctx.expect(E2EViewFrames.taggedView("reuse.first", in: windowB) == nil && firstView.window == nil, "none of the first's")
+      ctx.expect((windowB as? DewPopoverWindow)?.owner === second, "owned by the second")
+      ctx.expectEqual(DewCommands.windowKind(windowB), "popover", "the second listed for agents")
+      ctx.expect(windowB.isKeyWindow && search.currentEditor() != nil && windowB.firstResponder === search.currentEditor(),
+                 "the second's search field has the keyboard: \(String(describing: windowB.firstResponder))")
+
+      first.show(relativeTo: anchorA.bounds, of: anchorA, side: .top)
+      try await ctx.waitUntil("the first shows again", timeout: 3) { first.window?.isVisible == true }
+      ctx.expect(first.window !== windowB && first.window?.parent === w, "windows of its own, in its own window, while the second is up")
+      ctx.expect(windowB.isVisible && windowB.parent === other, "the second still up where it was")
+      first.closeNow()
+      second.closeNow()
+    }
+
     s.test("popover glass: Workspace Settings, the create menu and the agents panel over dense text, light and dark; a click outside or Esc closes each",
            timeout: 900, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }

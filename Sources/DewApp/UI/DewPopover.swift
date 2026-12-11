@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import DewCore
 import QuartzCore
@@ -375,6 +376,14 @@ final class DewPopover: NSObject {
     panel.fading = false
     // Key: PanelKeyboard decided. Without the keyboard it's already ordered in, as its parent's child.
     if keyboard == .take { panel.makeKeyAndOrderFront(nil) }
+    // A window's first order-in makes the content's first key view its first responder (a picker's search field),
+    // with the keyboard or without; one shown before (a spare, or this popover's own again) gets that only here, so every
+    // open is as a first one.
+    if panel.shownBefore, panel.firstResponder === panel, let frameView {
+      panel.recalculateKeyViewLoop()
+      if let first = frameView.nextValidKeyView, first !== frameView, first.isDescendant(of: frameView) { panel.makeFirstResponder(first) }
+    }
+    panel.shownBefore = true
     watch()
     parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
                                                             queue: nil) { [weak self] _ in
@@ -468,11 +477,26 @@ final class DewPopover: NSObject {
       if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
       for window in [panel, shadow].compactMap({ $0 }) as [NSWindow] {
         window.contentView?.layer?.removeAnimation(forKey: "dew.popover.fade")
-        parent?.removeChildWindow(window)
+        parent?.removeChildPanel(window)
         window.orderOut(nil)
       }
-      // Its content leaves the window, as it leaves AppKit's popover's.
+      // Its content leaves the window, as it leaves AppKit's popover's, and its pictures and look go with it: nothing
+      // kept for a shape it no longer shows, nothing rebaked for one on a change of light or dark while it's out.
       frameView?.setContent(nil)
+      frameView?.forget()
+      shadow?.forget()
+      // The windows, out and empty, for the next popover to show: this one takes a pair again if it shows again. Not
+      // with a window of its own still on it (a popover from inside it, fading out), which would show with the next.
+      if let frameView, let shadow, Self.spares.count < Self.sparesKept, (panel.childWindows ?? []).isEmpty {
+        panel.owner = nil
+        panel.onCancel = nil
+        // Marks its content put on the window go with the content (`DewMenuList`'s hidden from agents).
+        panel.identifier = nil
+        Self.spares.append(Spare(panel: panel, frameView: frameView, shadow: shadow))
+        self.panel = nil
+        self.frameView = nil
+        self.shadow = nil
+      }
     }
     sizeObservation = nil
     if let watch = anchorWatch {
@@ -570,11 +594,30 @@ final class DewPopover: NSObject {
 
   // MARK: The window
 
+  /// Windows a closed popover gave back, ordered out and empty, for the next one that shows: making a new pair and ordering
+  /// it in for the first time cost every open 9–21 ms of the click in a Release build, when each popover made its own.
+  /// Two pairs at most: the popovers that show at once are one and the one closing as it opens.
+  private struct Spare {
+    let panel: DewPopoverWindow
+    let frameView: DewPopoverFrameView
+    let shadow: DewBubbleShadowWindow
+  }
+  private static var spares: [Spare] = []
+  private static let sparesKept = 2
+
   private func makePanel() -> DewPopoverWindow {
-    let panel = DewPopoverWindow()
+    if shadow == nil, let spare = Self.spares.popLast() {
+      shadow = spare.shadow
+      return adopt(spare.panel, frameView: spare.frameView)
+    }
+    return adopt(DewPopoverWindow(), frameView: DewPopoverFrameView(frame: .zero))
+  }
+
+  /// `panel` this popover's, with `frameView` its content: a new pair, or a spare one.
+  private func adopt(_ panel: DewPopoverWindow, frameView: DewPopoverFrameView) -> DewPopoverWindow {
     panel.owner = self
-    let frameView = DewPopoverFrameView(frame: .zero)
-    panel.contentView = frameView
+    panel.fading = false
+    if panel.contentView !== frameView { panel.contentView = frameView }
     panel.onCancel = { [weak self] in
       guard let self, self.behavior != .applicationDefined else { return }
       self.close()
@@ -612,7 +655,7 @@ final class DewPopover: NSObject {
                                         cornerRadius: Self.cornerRadius, lowest: lowestBelowAnchor.map { anchor.minY - $0 })
     let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
     let dark = ColorMath.isDark(panel.appearance ?? view.effectiveAppearance)
-    frameView.apply(layout, shape: shape, body: body, dark: dark)
+    frameView.apply(layout, shape: shape, body: body, dark: dark, scale: parent.backingScaleFactor)
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
     // The window's view at the window's size, whatever AppKit did with the frame.
     let windowSize = panel.contentRect(forFrameRect: panel.frame).size
@@ -752,6 +795,8 @@ final class DewPopoverWindow: NSPanel {
   var onCancel: (() -> Void)?
   /// The popover it's the window of (`DewPopover.owning`).
   weak var owner: DewPopover?
+  /// It has been on screen: AppKit gave its first key view the keyboard then, and won't again (`DewPopover.show`).
+  var shownBefore = false
 
   init() {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -836,6 +881,8 @@ final class DewPopoverFrameView: NSView {
   private var dark = false
   /// The bubble's outline in this view's (flipped) bounds.
   private var bubblePath: CGPath?
+  /// The scale its light is baked at (`apply`).
+  private var scale: CGFloat?
   /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (layout reads only these).
   private var increaseContrast = false
   private var reduceTransparency = false
@@ -887,9 +934,11 @@ final class DewPopoverFrameView: NSView {
     needsLayout = true
   }
 
-  func apply(_ layout: DewPopoverLayout, shape: PopoverBubbleShape, body: CGSize, dark: Bool) {
-    guard layout != placed || body != self.body || shape != self.shape || dark != self.dark else { return }
-    let reshaped = layout.frame.size != placed?.frame.size || shape != self.shape || dark != self.dark
+  /// `scale`: the screen it's going to show on (its parent's): a window last on another screen still has that one's.
+  func apply(_ layout: DewPopoverLayout, shape: PopoverBubbleShape, body: CGSize, dark: Bool, scale: CGFloat) {
+    guard layout != placed || body != self.body || shape != self.shape || dark != self.dark || scale != self.scale else { return }
+    let reshaped = layout.frame.size != placed?.frame.size || shape != self.shape || dark != self.dark || scale != self.scale
+    self.scale = scale
     placed = layout
     self.body = body
     self.shape = shape
@@ -908,7 +957,21 @@ final class DewPopoverFrameView: NSView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    // Baked at its window's scale already (`apply`): not again.
+    guard let window, window.backingScaleFactor != scale else { return }
+    scale = window.backingScaleFactor
     if let shape, let placed { bakeLight(shape: shape, size: drawnSize(placed.frame.size)) }
+  }
+
+  /// Out of use (its popover closed): its light's picture let go, and the shape, look and colour it showed forgotten,
+  /// so the next content it shows starts as in a new frame view.
+  func forget() {
+    light.contents = nil
+    placed = nil
+    shape = nil
+    bubblePath = nil
+    scale = nil
+    paint(nil)
   }
 
   /// The size the bubble's glass and rim are drawn at: on whole pixels (a half going up). The bubble is the body plus
@@ -916,7 +979,7 @@ final class DewPopoverFrameView: NSView {
   /// at the exact size they stopped 0.25 pt short and drew the right edge's line over two pixels (the password
   /// generator's and the extension ghosts' popovers). The content's cut stays at the exact shape (`bubblePath`).
   private func drawnSize(_ size: CGSize) -> CGSize {
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let scale = self.scale ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     return CGSize(width: Pixel.round(size.width, scale: scale), height: Pixel.round(size.height, scale: scale))
   }
 
@@ -924,12 +987,13 @@ final class DewPopoverFrameView: NSView {
   /// joins it: the tip's area and a 3 pt line round it taken out (a line across the tip's base, or a corner arc inside a
   /// corner tail's glass). A picture, drawn when the bubble's shape changes.
   private func bakeLight(shape: PopoverBubbleShape, size: CGSize) {
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let scale = self.scale ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let rect = CGRect(origin: .zero, size: size)
     let bodyRect = PopoverBubbleShape.body(of: shape, in: rect)
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0,
-          let image = Emboss.lightImage(size: bodyRect.size, cornerRadius: shape.cornerRadius, dark: dark, scale: scale),
+          // Not kept by Emboss: a popover's size is its own, and this picture is drawn into the frame's own below.
+          let image = Emboss.lightImage(size: bodyRect.size, cornerRadius: shape.cornerRadius, dark: dark, scale: scale, cached: false),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -977,7 +1041,7 @@ final class DewPopoverFrameView: NSView {
     super.viewDidChangeEffectiveAppearance()
     let now = ColorMath.isDark(effectiveAppearance)
     guard now != dark, let placed, let shape else { return }
-    apply(placed, shape: shape, body: body, dark: now)
+    apply(placed, shape: shape, body: body, dark: now, scale: scale ?? window?.backingScaleFactor ?? 2)
   }
 
   override func layout() {
@@ -1143,6 +1207,13 @@ final class DewBubbleShadowWindow: NSPanel {
 
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
+
+  /// Its popover closed: its picture let go (baked again as it shows).
+  func forget() {
+    drawn = nil
+    picture.contents = nil
+  }
+
   /// Exactly round the bubble: macOS kept it below the menu bar, 20 pt off the bubble near the screen's top.
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
@@ -1166,7 +1237,9 @@ final class DewBubbleShadowWindow: NSPanel {
   }
 
   /// The bubble at the shadow's black, moved 0.75 pt right and 1.25 pt down, blurred 1.5 pt (a Gaussian, as
-  /// `Emboss`'s), times what's outside the bubble; top-down, `margin` round it.
+  /// `Emboss`'s), times what's outside the bubble; top-down, `margin` round it. Whole planes at a time (vDSP, vImage):
+  /// alpha = round(clamp(shadow × (1 − inside) × 255)), byte for byte the picture a pixel at a time baked (checked over
+  /// some 600 shapes, sizes, looks and scales, and every pair of bytes).
   private static func bake(shape: PopoverBubbleShape, size: CGSize, margin: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
     let pixelsW = Int(((size.width + 2 * margin) * scale).rounded(.up))
     let pixelsH = Int(((size.height + 2 * margin) * scale).rounded(.up))
@@ -1186,14 +1259,36 @@ final class DewBubbleShadowWindow: NSPanel {
         context.fillPath()
         return true
       }
-      return drawn ? plane.map { Float($0) / 255 } : nil
+      guard drawn else { return nil }
+      // Float(byte) / 255 (vDSP's division can be an ulp off the scalar one; the baked bytes are the same).
+      return vDSP.divide(vDSP.integerToFloatingPoint(plane, floatingPointType: Float.self), 255)
     }
     let shifted = shape.path(in: bubble.offsetBy(dx: 0.75, dy: 1.25))
     guard var plane = coverage(shifted, alpha: dark ? 0.45 : 0.115),
           let inside = coverage(shape.path(in: bubble), alpha: 1) else { return nil }
     Emboss.gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(1.5 * scale))
+    // shadow × (1 − inside) × 255, clamped to 0…255, rounded half away from zero (+ 0.5, then toward zero: all ≥ 0).
+    let outside = vDSP.add(1, vDSP.negative(inside))
+    let scaled = vDSP.multiply(255, vDSP.multiply(plane, outside))
+    let rounded = vDSP.add(0.5, vDSP.clip(scaled, to: 0...255))
+    var alpha = [UInt8](repeating: 0, count: count)
+    vDSP.convertElements(of: rounded, to: &alpha, rounding: .towardZero)
+    // Premultiplied black: only the alpha byte carries anything (R, G, B clear, A last).
     var rgba = [UInt8](repeating: 0, count: count * 4)
-    for i in 0..<count { rgba[i * 4 + 3] = UInt8(max(0, min(255, (plane[i] * (1 - inside[i]) * 255).rounded()))) }
+    var clear = [UInt8](repeating: 0, count: count)
+    let ok = alpha.withUnsafeMutableBytes { a in
+      clear.withUnsafeMutableBytes { z in
+        rgba.withUnsafeMutableBytes { out -> Bool in
+          var alphaPlane = vImage_Buffer(data: a.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW)
+          let zero = vImage_Buffer(data: z.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW)
+          var red = zero, green = zero, blue = zero
+          var dest = vImage_Buffer(data: out.baseAddress, height: vImagePixelCount(pixelsH), width: vImagePixelCount(pixelsW), rowBytes: pixelsW * 4)
+          // The planes in byte order: R, G, B clear, then the alpha.
+          return vImageConvert_Planar8toARGB8888(&red, &green, &blue, &alphaPlane, &dest, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        }
+      }
+    }
+    guard ok else { return nil }
     return rgba.withUnsafeMutableBytes { bytes in
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,

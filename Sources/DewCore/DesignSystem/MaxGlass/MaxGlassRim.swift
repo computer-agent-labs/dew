@@ -9,6 +9,13 @@ public extension NSWindow {
     addChildWindow(child, ordered: place)
     NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
   }
+
+  /// `removeChildWindow`, then tells the child's glass it has no owner now, so it stops following this window's key and
+  /// main changes (a popover's window kept for the next one).
+  func removeChildPanel(_ child: NSWindow) {
+    removeChildWindow(child)
+    NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
+  }
 }
 
 /// The thin edge line on a small glass, as Apple's has (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
