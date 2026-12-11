@@ -355,6 +355,114 @@ final class KeyEventPipelineTests: XCTestCase {
     flags([])
   }
 
+  // MARK: Extensions' "Activate the extension" shortcuts (step 15)
+
+  private final class FakeExtensions: ExtensionCommandHandling {
+    var shortcuts: [ExtensionActionShortcut] = []
+    var toggled: [String] = []
+    var activeExtensionSummaries: [ExtensionSummary] { [] }
+    var actionShortcuts: [ExtensionActionShortcut] { shortcuts }
+    func toggleExtensionPopup(_ extensionID: String) { toggled.append(extensionID) }
+    func importUnpackedExtension() {}
+    func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {}
+    var defaultPasswordManagerExtensionID: String? { nil }
+  }
+
+  /// Chrome runs an extension's action key from its toolbar, which Dew's pages don't have: Dew runs it where Chrome's
+  /// window would have it: the page, its field (Chrome's window keys run before the page), the extension's popup, or the
+  /// window itself (an open popup leaves the window focused), toggling the popup once per press. Dew's own fields and
+  /// DevTools keep their keys.
+  func testAnExtensionsActionShortcutTogglesItsPopupFromAPage() {
+    let extensions = FakeExtensions()
+    extensions.shortcuts = [ExtensionActionShortcut(extensionID: "ext.pm", shortcut: Shortcut("y", [.command, .shift])),
+                            ExtensionActionShortcut(extensionID: "ext.other", shortcut: Shortcut("9", [.option, .shift]))]
+    env.extensions = extensions
+    for snapshot in [page, typingInPage, popup(editable: false), popup(editable: true), appChrome] {
+      extensions.toggled = []
+      let result = press("y", [.command, .shift], snapshot)
+      XCTAssertEqual(result.down, .consume, "\(snapshot.responder)")
+      XCTAssertEqual(result.up, .consume, "its key-up doesn't reach the page either")
+      XCTAssertEqual(extensions.toggled, ["ext.pm"], "\(snapshot.responder)")
+    }
+    extensions.toggled = []
+    XCTAssertEqual(pipeline.handleKeyDown(down("y", [.command, .shift]), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyDown(down("y", [.command, .shift], repeat: true), snapshot: page), .consume)
+    XCTAssertEqual(extensions.toggled, ["ext.pm"], "held, it toggles once")
+    _ = pipeline.handleKeyUp(up("y", [.command, .shift]), snapshot: page)
+    XCTAssertEqual(press("9", [.option, .shift], page).down, .consume)
+    XCTAssertEqual(extensions.toggled, ["ext.pm", "ext.other"], "another extension's key opens its own")
+    extensions.toggled = []
+    _ = press("y", [.command, .option], page)
+    XCTAssertEqual(extensions.toggled, [], "⌥⌘Y isn't the extension's ⇧⌘Y")
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    let devTools = KeyboardFocusSnapshot(window: .main, responder: .devTools)
+    for snapshot in [field, devTools] { _ = press("y", [.command, .shift], snapshot) }
+    XCTAssertEqual(extensions.toggled, [], "Dew's own fields and DevTools keep the key")
+    extensions.shortcuts = []
+    XCTAssertEqual(press("y", [.command, .shift], page).down, .passThrough, "a key cleared at dew://extensions/shortcuts is the page's again")
+  }
+
+  /// Where Dew's own shortcuts are off, so is an extension's action key (its button can't be clicked there): a modal, a
+  /// page's prompt, a Peek or sign-in pop-up over the page, a mini-window asking something. The centred pop-up (a
+  /// mini-window's, a modal itself) is the exception: its own key closes it; another extension's doesn't open over it.
+  func testAnExtensionsActionShortcutIsOffWhereDewsShortcutsAreOff() {
+    let extensions = FakeExtensions()
+    extensions.shortcuts = [ExtensionActionShortcut(extensionID: "ext.pm", shortcut: Shortcut("y", [.command, .shift])),
+                            ExtensionActionShortcut(extensionID: "ext.other", shortcut: Shortcut("9", [.option, .shift]))]
+    env.extensions = extensions
+    func blocked(_ what: String, _ snapshots: [KeyboardFocusSnapshot]) {
+      for snapshot in snapshots {
+        XCTAssertEqual(press("y", [.command, .shift], snapshot).down, .passThrough, "\(what), \(snapshot.responder)")
+      }
+      XCTAssertEqual(extensions.toggled, [], what)
+    }
+    for modal: Modal in [.help, .accountPreferences(nil), .archivedWorkspaces] {
+      env.modals.present(modal)
+      blocked("\(modal)", [page, typingInPage, appChrome])
+      env.modals.dismiss()
+    }
+    context.isShowingUIModal = true
+    blocked("a page's prompt", [page, appChrome])
+    context.isShowingUIModal = false
+    context.popupModalTabID = UUID()
+    blocked("a pop-up over the page", [page, appChrome])
+    context.popupModalTabID = nil
+    let mini = context.tabs[1].id
+    context.promptingMiniWindowTabID = mini
+    blocked("a mini-window asking something", [KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))])
+    context.promptingMiniWindowTabID = nil
+    // The centred pop-up: its key closes it; another's stays the page's.
+    env.modals.present(.extensionPopup(extensionID: "ext.pm"))
+    XCTAssertEqual(press("y", [.command, .shift], popup(editable: false)).down, .consume)
+    XCTAssertEqual(press("9", [.option, .shift], popup(editable: false)).down, .passThrough)
+    XCTAssertEqual(extensions.toggled, ["ext.pm"], "only the centred pop-up's own key")
+    env.modals.dismiss()
+    // Centred in a mini-window: there only its own key; the main window's keys all work as before.
+    context.miniWindowTabID = mini
+    env.modals.present(.extensionPopup(extensionID: "ext.pm"))
+    context.miniWindowTabID = nil
+    XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini)
+    let miniPopup = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .extensionPopup)
+    XCTAssertEqual(press("9", [.option, .shift], miniPopup).down, .passThrough, "another's key over the mini-window's pop-up")
+    XCTAssertEqual(press("9", [.option, .shift], page).down, .consume, "another's key in the main window")
+    XCTAssertEqual(extensions.toggled, ["ext.pm", "ext.other"])
+    env.modals.dismiss()
+    extensions.toggled = []
+    XCTAssertEqual(press("y", [.command, .shift], page).down, .consume, "with nothing up, the key works again")
+    XCTAssertEqual(extensions.toggled, ["ext.pm"])
+  }
+
+  /// A key that is both one of Dew's shortcuts and an extension's action key runs Dew's, as every extension key does
+  /// (Dew's shortcuts run before the key reaches Chromium).
+  func testDewsShortcutWinsOverAnExtensionsActionShortcutOnTheSameKey() {
+    let extensions = FakeExtensions()
+    env.extensions = extensions
+    extensions.shortcuts = [ExtensionActionShortcut(extensionID: "ext.pm", shortcut: Shortcut("a", [.command, .shift]))]
+    XCTAssertEqual(press("a", [.command, .shift], page).down, .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .showAllWorkspaces, "Dew's ⇧⌘A")
+    XCTAssertEqual(extensions.toggled, [])
+  }
+
   func testTypingInAPopOutPageIsTyping() {
     let tab = context.tabs[1].id
     let typing = KeyboardFocusSnapshot(window: .miniWindow(tabID: tab), responder: .webContent(.primary), editableFocused: true)

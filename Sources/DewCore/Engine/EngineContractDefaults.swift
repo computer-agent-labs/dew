@@ -104,6 +104,8 @@ public extension ExtensionsController {
   /// Whatever version it is now (self-tests and scenarios, where no prompt showed a version).
   func acceptNewPermissions(_ id: String) async throws { try await acceptNewPermissions(id, version: nil) }
   var isInstalledListCurrent: Bool { true }
+  func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] { [] }
+  var keyBindingsRevision: Int { 0 }
   var passwordSavingControllers: Set<String> { [] }
   var onPasswordSavingControllersChange: (@MainActor () -> Void)? {
     get { nil }

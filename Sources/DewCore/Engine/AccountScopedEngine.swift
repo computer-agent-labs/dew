@@ -333,6 +333,12 @@ final class AccountScopedExtensions: ExtensionsController {
     isOpen ? wrapped.actionState(id, for: tab) : nil
   }
 
+  func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] {
+    isOpen ? wrapped.actionShortcuts(for: tab) : []
+  }
+
+  var keyBindingsRevision: Int { wrapped.keyBindingsRevision }
+
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
     try open()
     return try await wrapped.openAction(id, for: tab, presentation: presentation)

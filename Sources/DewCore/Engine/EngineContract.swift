@@ -1473,6 +1473,12 @@ public struct ExtensionDebuggerSession: Hashable, Sendable {
   func loadUnpacked(at url: URL) async throws -> String
   /// Current action state of an extension for a tab (nil if the extension has no action).
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState?
+  /// The extensions' "Activate the extension" shortcuts in `tab`'s profile, as Chrome has them now (a key set or cleared
+  /// at dew://extensions/shortcuts counts at once). Empty when the engine has none to read.
+  func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut]
+  /// Goes up whenever `actionShortcuts` may answer differently for the same page (a key set, cleared or assigned at
+  /// install, in any profile): an unchanged value means a read made before is still current.
+  var keyBindingsRevision: Int { get }
   /// Whether `actionState` is the extension's live state (setIcon, setBadgeText, …) and `onActionChange` reports its
   /// changes. False: the manifest's title and icon, no badge.
   var reportsActionChanges: Bool { get }

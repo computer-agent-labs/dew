@@ -67,7 +67,10 @@ public struct ExtensionPillLayout: Equatable, Sendable {
 public final class ExtensionsModel {
   @ObservationIgnored public let controller: any ExtensionsController
   @ObservationIgnored private let persistence: any ExtensionSettingsPersistence
-  public private(set) var installed: [ExtensionInfo] = []
+  public private(set) var installed: [ExtensionInfo] = [] { didSet { revision &+= 1 } }
+  /// Goes up with every change to `installed` or `settings` (an install, an update, Chrome turning one off, a scope or
+  /// pin change, a synced change): what was worked out from them before is current while it's unchanged.
+  @ObservationIgnored public private(set) var revision = 0
   /// `controller.isInstalledListCurrent` as of the last `reloadInstalled()`, observable: until the engine's first listing
   /// after launch (and after a failed one) `installed` is empty, not "nothing installed", so views say nothing about it.
   public private(set) var isInstalledListCurrent = false
@@ -80,7 +83,7 @@ public final class ExtensionsModel {
       return info
     }
   }
-  public private(set) var settings: ExtensionSettings
+  public private(set) var settings: ExtensionSettings { didSet { revision &+= 1 } }
   /// Extension just installed through Dew: drives the "New extension!" pin popover.
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.

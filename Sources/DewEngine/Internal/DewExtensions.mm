@@ -1461,6 +1461,41 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
   return ExtensionAction().state != nullptr;
 }
 
+// Chrome registers an action's key ("Activate the extension", `_execute_action`) only from its toolbar's extensions
+// container (`ExtensionActionDelegateDesktop::RegisterCommand`); Dew's pages have no Chrome toolbar, so the app matches
+// those keys itself and reads them here. Named commands are registered per window by Chrome
+// (`ExtensionKeybindingRegistryViews`) and never need this.
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsForTab:(DewBrowser*)tab {
+  static const char* kPref = "extensions.commands";
+  if (tab.isClosed || !tab.cefBrowser) {
+    return @[];
+  }
+  CefRefPtr<CefRequestContext> context = tab.cefBrowser->GetHost()->GetRequestContext();
+  if (!context || !context->HasPreference(kPref)) {
+    return @[];
+  }
+  CefRefPtr<CefValue> value = context->GetPreference(kPref);
+  if (!value || value->GetType() != VTYPE_DICTIONARY) {
+    return @[];
+  }
+  CefRefPtr<CefDictionaryValue> bindings = value->GetDictionary();
+  CefDictionaryValue::KeyList keys;
+  bindings->GetKeys(keys);
+  NSMutableArray* out = [NSMutableArray arrayWithCapacity:keys.size()];
+  for (const auto& key : keys) {
+    CefRefPtr<CefDictionaryValue> binding = bindings->GetDictionary(key);
+    if (!binding || binding->GetType("extension") != VTYPE_STRING || binding->GetType("command_name") != VTYPE_STRING) {
+      continue;
+    }
+    [out addObject:@{
+      @"key" : dew::ToNS(key),
+      @"extension" : dew::ToNS(binding->GetString("extension")),
+      @"command" : dew::ToNS(binding->GetString("command_name")),
+    }];
+  }
+  return out;
+}
+
 - (DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab {
   DewExtensionInfo* info = [self extensionWithIdentifier:identifier];
   NSDictionary* manifest = g_manifests[identifier];

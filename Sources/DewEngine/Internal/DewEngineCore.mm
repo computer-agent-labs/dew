@@ -2325,6 +2325,20 @@ class ChromiumUIObserver : public CefPreferenceObserver {
   IMPLEMENT_REFCOUNTING(ChromiumUIObserver);
 };
 
+// Extensions' key bindings (`extensions.commands`) changed in a watched profile: a key set at
+// chrome://extensions/shortcuts, a suggested key Chrome assigned at install, keys removed with an uninstall. Counted on
+// the spot (this runs on the main thread, as every CEF UI callback here), so the app's cached action keys are never
+// served for a change already made (`extensionKeyBindingsRevision`).
+static NSUInteger g_extensionKeyBindingsRevision = 0;
+
+class ExtensionKeyBindingsObserver : public CefPreferenceObserver {
+ public:
+  void OnPreferenceChanged(const CefString&) override { ++g_extensionKeyBindingsRevision; }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ExtensionKeyBindingsObserver);
+};
+
 // Every Chromium page fails like a page that doesn't exist, but the few Dew keeps (`DewBlockedPages.h`): the profile's
 // URL blocklist and allow-list, plain preferences (no policy: chrome://management still says the browser isn't
 // managed). Saved with the profile, so they're there before the next launch's first page; written again only when a
@@ -2482,8 +2496,18 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
       regs->registrations.push_back(r);
     }
   }
+  // The profile's extension key bindings too (any watched profile: the account's, a separate-cookies workspace's, a
+  // private page's), and once more for the change that loading this profile may have missed.
+  if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver("extensions.commands", new ExtensionKeyBindingsObserver())) {
+    regs->registrations.push_back(r);
+  }
+  ++g_extensionKeyBindingsRevision;
   _chromiumUIWatches[key] = regs;
   [self schedulePasswordSavingCheck];
+}
+
+- (NSUInteger)extensionKeyBindingsRevision {
+  return g_extensionKeyBindingsRevision;
 }
 
 - (void)forgetChromiumUIWatch:(nullable NSString*)key {

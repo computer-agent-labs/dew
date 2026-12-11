@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Action Key Click",
+  "version": "1.0",
+  "description": "E2E fixture: an action without a popup (action.onClicked) and an \"Activate the extension\" key.",
+  "action": {"default_title": "Dew E2E Action Key Click", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png"},
+  "background": {"service_worker": "sw.js"},
+  "commands": {
+    "_execute_action": {"suggested_key": {"default": "Alt+Shift+G"}}
+  }
+}

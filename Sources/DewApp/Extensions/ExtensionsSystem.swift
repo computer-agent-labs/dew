@@ -71,6 +71,8 @@ final class ExtensionsSystem {
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
   /// The latest popup being created (an older one finishing later is dropped).
   @ObservationIgnored private var pendingOpen: UUID?
+  /// The page in front's action keys between key presses (`actionShortcuts`).
+  @ObservationIgnored private let actionShortcutCache = ExtensionActionShortcutCache()
   /// Largest size the anchored popup's page may take in the window (it scrolls past it).
   @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
@@ -1056,6 +1058,21 @@ extension ExtensionsSystem: ExtensionCommandHandling {
   }
 
   func toggleExtensionPopup(_ extensionID: String) { togglePopup(extensionID) }
+
+  /// The page in front's profile has the keys (a separate-cookies workspace has its own); an extension off in this
+  /// workspace is off in Chrome too, so its key does nothing, as there. Kept between key presses until something they're
+  /// made from changes (`ExtensionActionShortcutCache`).
+  var actionShortcuts: [ExtensionActionShortcut] {
+    guard let tab = activeBrowser() else { return [] }
+    let workspace = currentWorkspaceID
+    let inputs = ExtensionActionShortcutCache.Inputs(workspace: workspace, modelRevision: model.revision,
+                                                     keyBindingsRevision: controller.keyBindingsRevision)
+    return actionShortcutCache.shortcuts(page: tab, inputs: inputs) { [model, controller] in
+      let shortcuts = controller.actionShortcuts(for: tab)
+      guard !shortcuts.isEmpty else { return [] }
+      return shortcuts.filter { model.isActive($0.extensionID, in: workspace) }
+    }
+  }
 
   func importUnpackedExtension() { loadUnpacked() }
 

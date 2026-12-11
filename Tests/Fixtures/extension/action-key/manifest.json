@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Action Key",
+  "version": "1.0",
+  "description": "E2E fixture: an action popup with an \"Activate the extension\" key (_execute_action), and a named command beside it.",
+  "action": {"default_popup": "popup.html", "default_title": "Dew E2E Action Key", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png"},
+  "background": {"service_worker": "sw.js"},
+  "commands": {
+    "_execute_action": {"suggested_key": {"default": "Alt+Shift+Y"}},
+    "ping": {"suggested_key": {"default": "Alt+Shift+P"}, "description": "Ping"}
+  }
+}

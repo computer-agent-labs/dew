@@ -307,6 +307,17 @@ final class CEFExtensionsController: ExtensionsController {
                                 hasPopup: s.hasPopup, isEnabled: s.enabled)
   }
 
+  var keyBindingsRevision: Int { Int(engine?.core.extensionKeyBindingsRevision ?? 0) }
+
+  func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] {
+    guard let core = engine?.core, let h = tab as? CEFBrowserHandle else { return [] }
+    let entries = core.extensionKeyBindings(forTab: h.core).compactMap { binding -> ExtensionActionShortcut.BindingEntry? in
+      guard let key = binding["key"], let id = binding["extension"], let command = binding["command"] else { return nil }
+      return ExtensionActionShortcut.BindingEntry(key: key, extensionID: id, commandName: command)
+    }
+    return ExtensionActionShortcut.actionShortcuts(from: entries)
+  }
+
   /// Patch 0013: an extension's action state changed on a page (its CEF browser id) or for every page (0).
   func actionDidChange(_ id: String, browser: Int) {
     onActionChange?(id, browser == 0 ? nil : BrowserID(browser))

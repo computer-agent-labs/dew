@@ -428,7 +428,13 @@ public final class KeyEventPipeline {
       return dispatch
     }
 
-    // 15. Extension `chrome.commands` shortcuts are dispatched by Chromium itself once the key reaches the page.
+    // 15. Extension shortcuts, after Dew's own: the key would reach the page here, where Chromium runs an extension's
+    // `chrome.commands` shortcuts before the page. Not its "Activate the extension" key, which Chrome runs from its
+    // toolbar and Dew's pages have none: Dew runs that one, toggling the extension's popup as a click on its button
+    // (also with only the window focused, as an open popup leaves it).
+    if let dispatch = extensionActionDispatch(event, keys: keys, snapshot: snapshot) {
+      return dispatch
+    }
 
     // 16. (Old override pass-through, gone: the override key held never gives a key to the page now,
     // `ShortcutModePreference.mode`.)
@@ -641,6 +647,44 @@ public final class KeyEventPipeline {
       // (a custom table moving ⌘, to the key typing "d": that key waits for the page, it isn't ⌘D). Dew's own keys are
       // left as they were.
       if waitsForPage && env.shortcuts.mappingMode == .classic { return nil }
+    }
+    return nil
+  }
+
+  // MARK: - Extensions' action shortcuts (step 15)
+
+  /// An extension's "Activate the extension" shortcut (`ExtensionActionShortcut`) on a key going to a page, an
+  /// extension's popup or the window itself (Chrome registers it with the whole browser window): its popup opens, or
+  /// closes when it's open (a held key toggles it once). Not in Dew's own fields or DevTools, which keep their keys.
+  /// Matched as Dew's own shortcuts are (`matchTiers`), but for fn and the override key, which Chrome's keys don't have.
+  private func extensionActionDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
+    switch snapshot.responder {
+    case .webContent, .extensionPopup, .window: break
+    case .textField, .findField, .devTools: return nil
+    }
+    let flags = event.relevantModifiers.subtracting(.function)
+    // Chrome's action keys all have ⌘, ⌃ or ⌥: other keys don't ask the extensions system.
+    guard !flags.isDisjoint(with: [.command, .control, .option]), let extensions = env.extensions else { return nil }
+    // Where Dew's own shortcuts are off (a modal, a page's prompt over the window or the page in front, a Peek or a
+    // sign-in pop-up over the page, a mini-window's question), so is this key: a click on the extension's button can't
+    // happen there either. The rule is Dew's own, as if nothing were typed in. The centred pop-up, itself a modal, is the
+    // exception where it's in front: its extension's key closes it. In another window (the main window, the pop-up in a
+    // mini-window) every key works as there.
+    var centred: String?
+    if case .extensionPopup(let id) = env.modals.modal { centred = id }
+    let appKeys = env.strictMappingState(KeyboardFocusSnapshot(window: snapshot.window, responder: .window))
+    let open = appKeys == .app || appKeys == .popout
+    guard open || centred != nil else { return nil }
+    let shortcuts = extensions.actionShortcuts.filter { open || $0.extensionID == centred }
+    guard !shortcuts.isEmpty else { return nil }
+    for tier in matchTiers(event, keys: keys) {
+      guard let hit = shortcuts.first(where: { tier.matches($0.shortcut, shortcutFlags: $0.shortcut.modifiers, eventFlags: flags) }) else {
+        continue
+      }
+      if !event.isARepeat { env.toggleExtensionPopup(hit.extensionID) }
+      // The extension took it, not the page: no "Shortcuts disabled" / "<Site> is using…" for a Dew shortcut it holds.
+      processShortcutOnKeyUp = nil
+      return consumed(event)
     }
     return nil
   }

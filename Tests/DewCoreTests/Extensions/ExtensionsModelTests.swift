@@ -25,6 +25,35 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.activeExtensions(in: work).map(\.name), ["1Password", "uBlock Origin Lite"])
   }
 
+  /// Every change to what's installed or where it's active moves `revision`, which keeps the action keys worked out
+  /// from them (`ExtensionActionShortcutCache`) current: an install or update, Chrome turning one off, a scope, a pin.
+  func testEveryInstallOrScopeChangeMovesTheRevision() {
+    let rows: [(String, () -> Void)] = [
+      ("an install", {
+        self.controller.installed.append(ExtensionInfo(id: "new.one", name: "New", version: "1", description: "", isEnabled: true,
+                                                       iconPNG: nil, hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: true,
+                                                       permissions: []))
+        self.model.reloadInstalled()
+      }),
+      ("an update", {
+        self.controller.installed[0].version = "2"
+        self.model.reloadInstalled()
+      }),
+      ("Chrome turning one off", {
+        self.controller.installed[0].isEnabled = false
+        self.model.reloadInstalled()
+      }),
+      ("a scope change", { self.model.move(self.onePassword, to: .workspace(self.work), from: self.work) }),
+      ("off in a workspace", { self.model.move(self.onePassword, to: .disabled, from: self.work) }),
+      ("a pin", { self.model.setPinned(self.ubol, in: self.work, pinned: true) }),
+    ]
+    for (what, change) in rows {
+      let before = model.revision
+      change()
+      XCTAssertNotEqual(model.revision, before, what)
+    }
+  }
+
   func testKnownExtensionsShowTheCatalogueNameOthersTheirOwn() {
     // Dew's catalogue name ("1Password", not the store's "1Password – Password Manager").
     XCTAssertEqual(controller.installed.first { $0.id == onePassword }?.name, "1Password – Password Manager")

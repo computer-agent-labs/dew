@@ -443,6 +443,14 @@ NS_SWIFT_UI_ACTOR
                              completion:(void (^)(NSString* _Nullable error))completion;
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
+/// The key bindings of `tab`'s profile as Chrome has them now (its `extensions.commands` preference, which holds every
+/// extension command's key: the manifest's suggested key Chrome assigned at install, or the one set at
+/// chrome://extensions/shortcuts): each `{key: "mac:Command+Shift+X", extension: <id>, command: <name>}`. Empty when the
+/// page is closed or the profile has none.
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsForTab:(DewBrowser*)tab;
+/// Goes up on every change to those key bindings in any loaded profile (and when a profile loads), at the change: what
+/// was read before is current while it's unchanged.
+@property(nonatomic, readonly) NSUInteger extensionKeyBindingsRevision;
 /// The engine reads extensions' live action state and reports its changes (Chromium patch 0013). NO: the action state is
 /// the manifest's title and icon, with no badge.
 @property(nonatomic, readonly) BOOL extensionActionChangesSupported;
