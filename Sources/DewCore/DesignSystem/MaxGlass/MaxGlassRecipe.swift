@@ -411,3 +411,15 @@ enum MaxGlassRim {
     #endif
   }
 }
+
+public extension MaxGlass {
+  /// A Core Animation gaussian blur named `name`, `radius` points (its `inputRadius`, in the layer's points), for a
+  /// layer's `filters`, its radius animatable at `filters.<name>.inputRadius`. Nil without the private classes
+  /// (`MaxGlassRecipe.isSupported`).
+  static func blurFilter(named name: String, radius: CGFloat) -> NSObject? {
+    guard MaxGlassRecipe.isSupported, let blur = MaxGlassRecipe.filter("gaussianBlur") else { return nil }
+    blur.setValue(name, forKey: "name")
+    blur.setValue(radius, forKey: "inputRadius")
+    return blur
+  }
+}
