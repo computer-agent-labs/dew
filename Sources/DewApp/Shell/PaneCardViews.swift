@@ -512,6 +512,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// The last `show` came with an animation: a direct change (a divider step) needs no hold.
   private var holdsThroughAnimation = false
   private var settleTimer: Timer?
+  /// True while the current `inLiveResize` came from pointer tracking (dragging a window edge/corner), false for
+  /// system-animated window tiling (`Window → Fill` / `Center` / `Move & Resize`), where AppKit drives `setFrameSize`
+  /// in the default run-loop mode and delays `viewDidEndLiveResize` by ~300–370 ms after the final frame.
+  private var pointerLiveResize = false
   /// A page blocked on its alert, confirm or prompt keeps its size (`keepPageSize`): that page, its size, and whether
   /// it's still blocked (let go, it keeps the size until its pane has moved back).
   private weak var keptPage: NSView?
@@ -520,6 +524,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   private var keptRightGap: CGFloat = 0
   private var keepsKeptSize = false
   static let liveResizeInterval: TimeInterval = 0.1
+  /// How long a system-animated live resize (Fill / Center / tile) waits after the last frame step before snapping the
+  /// held page to the container's exact size (steps arrive every ~8–21 ms; 65 ms absorbs multiple dropped frames on a
+  /// busy 60 Hz Mac while still avoiding AppKit's ~300–370 ms delayed `viewDidEndLiveResize`).
+  static let systemLiveResizeSettleInterval: TimeInterval = 0.065
   /// How far ahead of the window the page grows during a live resize (points).
   static let liveResizeSlack: CGFloat = 120
   /// `DEW_PANE_ATTACH_OLD=1` (read once at launch): a page from elsewhere joins the container first and is framed after,
@@ -628,8 +636,31 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     if let framedBeforeAttach { addSubview(framedBeforeAttach) }
   }
 
+  /// True when the active live resize is driven by pointer tracking on this window (real corner/edge drag or synthetic
+  /// mouse-drag events targeted at this window), false for system-animated tiling (`Window → Fill` / `Center` / tile)
+  /// or unrelated/stale events from menu tracking or another window.
+  private func isPointerLiveResizeNow() -> Bool {
+    guard let window else { return false }
+    if RunLoop.current.currentMode == .eventTracking {
+      return NSApp.currentEvent?.window === window
+    }
+    if let event = NSApp.currentEvent, event.window === window,
+       event.type == .leftMouseDown || event.type == .leftMouseDragged {
+      return NSEvent.pressedMouseButtons != 0 || abs(ProcessInfo.processInfo.systemUptime - event.timestamp) < 0.05
+    }
+    return false
+  }
+
+  static func settleDelay(inLiveResize: Bool, usesLongLiveResizeSettle: Bool) -> TimeInterval {
+    guard inLiveResize else { return 0.4 }
+    return usesLongLiveResizeSettle ? 0.6 : systemLiveResizeSettleInterval
+  }
+
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    if inLiveResize, !pointerLiveResize, isPointerLiveResizeNow() {
+      pointerLiveResize = true
+    }
     placePage()
     if let layer { cutBackMask.place(on: layer) }
   }
@@ -643,8 +674,14 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer)
   }
 
+  override func viewWillStartLiveResize() {
+    super.viewWillStartLiveResize()
+    pointerLiveResize = isPointerLiveResizeNow()
+  }
+
   override func viewDidEndLiveResize() {
     super.viewDidEndLiveResize()
+    pointerLiveResize = false
     placePage()
   }
 
@@ -769,9 +806,12 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     } else {
       heldSize = size
       // An animation's last frame can stop short of the layout's size (rounding) and a live resize can pause: the page
-      // fits once its container has stood still (0.4 s, a live resize 0.6 s: a busy Mac's frames and steps come slower).
+      // fits once its container has stood still (0.4 s for shell animations, 0.6 s for a pointer drag live resize or
+      // sign-in window growth, 0.065 s for a system-animated window tile whose `viewDidEndLiveResize` lags ~350 ms).
       settleTimer?.invalidate()
-      let timer = Timer(timeInterval: inLiveResize ? 0.6 : 0.4, repeats: false) { [weak self] _ in
+      let longLiveResize = pointerLiveResize || (window as? MainWindow)?.growthContentSize != nil
+      let delay = Self.settleDelay(inLiveResize: inLiveResize, usesLongLiveResizeSettle: longLiveResize)
+      let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
         MainActor.assumeIsolated { self?.placePage(settled: true) }
       }
       RunLoop.main.add(timer, forMode: .common)   // live resize runs the event-tracking mode

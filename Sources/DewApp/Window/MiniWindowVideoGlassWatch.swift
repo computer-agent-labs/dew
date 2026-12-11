@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Which mini-windows lie on the desktop picture because a video plays under them (`MiniWindowVideoGlass`): asked
+/// Which mini-windows lie on the desktop picture because a video plays inside or under them (`MiniWindowVideoGlass`): asked
 /// again only when something it reads changed, on the next turn of the main loop, never per frame. A shown page's video
 /// starting or stopping, or a page with one shown or hidden (`TabRuntime.shownVideoDidChange`); a page attached to or
 /// taken from a window (`BrowserContainerView.attachmentDidChange`); one of Dew's windows moved, resized, moved display,

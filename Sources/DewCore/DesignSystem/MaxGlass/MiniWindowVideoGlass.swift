@@ -1,11 +1,12 @@
 import AppKit
 
-/// A mini-window over a video playing in another of Dew's windows lies on the desktop picture while the video plays
-/// (`MaxGlassWallpaperView` under its glass, the window opaque, its glass clear), as the main window always does: its live
-/// backdrop would otherwise be sampled and blurred again by WindowServer at every video frame (VID-4, M4 Pro at 120 Hz, a
-/// 600×600 mini-window over a 1080p video: 101.6 ms/s of WindowServer GPU, 0.207 W, against Chrome's 24.6 ms/s). Live
-/// glass again once the video stops or the windows stop overlapping, after `exitDelay` (a seek or a stall reports a
-/// stop for a moment); at once for full screen and the switch off.
+/// A mini-window showing a playing video or lying over a video playing in another of Dew's windows lies on the desktop
+/// picture while the video plays (`MaxGlassWallpaperView` under its glass, the window opaque, its glass clear), as the
+/// main window always does: its live backdrop would otherwise be sampled and blurred again by WindowServer at every
+/// video frame (measured on M4 Pro at 120 Hz: a 600×600 mini-window over a 1080p video burned 101.6 ms/s of
+/// WindowServer GPU / 0.207 W, and a 1080p video inside a 600×600 mini-window burned 98.8 ms/s / 0.255 W, against
+/// Chrome's 23.5 ms/s). Live glass again once the video stops or the windows stop overlapping, after `exitDelay` (a
+/// seek or a stall reports a stop for a moment); at once for full screen and the switch off.
 ///
 /// What it can't show meanwhile, as the main window: what lies behind the mini-window (the video window, other apps);
 /// the picture is the desktop's. `DEW_NO_MINI_VIDEO_WALLPAPER_GLASS=1` keeps live glass (the A/B), and so do every
@@ -77,13 +78,15 @@ public enum MiniWindowVideoGlass {
 
   /// Whether the mini-window `mini` should lie on the picture: not in full screen, no other glass of ours showing in it
   /// (`holdsLive`: a question, a toast, the find bar keep their own live glass, so the window stays as it is), and
-  /// another window with a video playing in view lies behind it and overlaps it on its display, with no intervening
-  /// opaque Dew window (`opaques`) wholly covering that overlap. A video window in front of it is nothing under its glass.
+  /// either the mini-window itself has a video playing in view or another window with a video playing in view lies
+  /// behind it and overlaps it on its display, with no intervening opaque Dew window (`opaques`) wholly covering that
+  /// overlap. A video window in front of it is nothing under its glass.
   public static func wantsPicture(mini: Surface, fullScreen: Bool, holdsLive: Bool = false, videos: [Surface],
                                   opaques: [Surface] = []) -> Bool {
     guard !fullScreen, !holdsLive else { return false }
     return videos.contains { video in
-      guard video.number != mini.number, video.screen == mini.screen, video.order > mini.order else { return false }
+      if video.number == mini.number { return true }
+      guard video.screen == mini.screen, video.order > mini.order else { return false }
       let overlap = video.frame.intersection(mini.frame)
       guard !overlap.isNull && overlap.width > 0 && overlap.height > 0 else { return false }
       let covered = opaques.contains { blocker in

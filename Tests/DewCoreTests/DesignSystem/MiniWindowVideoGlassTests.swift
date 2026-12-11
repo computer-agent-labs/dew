@@ -2,15 +2,16 @@ import AppKit
 import XCTest
 @testable import DewCore
 
-/// A mini-window over a video playing in another of Dew's windows lies on the desktop picture (`MiniWindowVideoGlass`):
-/// when it does (the overlap, full screen, the A/B switch and the lab's), the hold that keeps it there through a seek,
-/// the runtime telling of a shown video only as it starts, stops, shows or hides, and no live backdrop left on the
-/// picture, restored when the picture goes. No real waits: the hold's clock is the test's.
+/// A mini-window showing a playing video or lying over a video playing in another of Dew's windows lies on the desktop
+/// picture (`MiniWindowVideoGlass`): when it does (own video, overlap, full screen, the A/B switch and the lab's), the
+/// hold that keeps it there through a seek, the runtime telling of a shown video only as it starts, stops, shows or
+/// hides, and no live backdrop left on the picture, restored when the picture goes. No real waits: the hold's clock is
+/// the test's.
 @MainActor
 final class MiniWindowVideoGlassTests: XCTestCase {
   // MARK: When a mini-window lies on the picture
 
-  func testOnlyAnotherWindowsVideoBehindItAndOverlappingItOnItsDisplayPutsItOnThePicture() {
+  func testOwnVideoOrAnotherWindowsVideoBehindAndOverlappingPutsItOnThePicture() {
     let mini = MiniWindowVideoGlass.Surface(frame: CGRect(x: 100, y: 100, width: 600, height: 600), screen: 1, number: 7, order: 1)
     func video(_ frame: CGRect, screen: UInt32? = 1, number: Int = 3, order: Int = 2) -> MiniWindowVideoGlass.Surface {
       .init(frame: frame, screen: screen, number: number, order: order)
@@ -22,7 +23,9 @@ final class MiniWindowVideoGlassTests: XCTestCase {
       ("beside it", [video(CGRect(x: 800, y: 0, width: 600, height: 600))], false, false, false),
       ("edge to edge only", [video(CGRect(x: 700, y: 100, width: 600, height: 600))], false, false, false),
       ("on another display", [video(whole, screen: 2)], false, false, false),
-      ("its own video", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7)], false, false, false),
+      ("its own video", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7, order: 1)], false, false, true),
+      ("its own video in full screen", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7, order: 1)], true, false, false),
+      ("its own video with a question or toast showing its own glass", [video(CGRect(x: 100, y: 100, width: 600, height: 600), number: 7, order: 1)], false, true, false),
       ("the video window in front of it", [video(whole, order: 0)], false, false, false),
       ("in full screen", [video(whole)], true, false, false),
       ("a question or a toast showing its own glass in it", [video(whole)], false, true, false),

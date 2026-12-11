@@ -350,6 +350,29 @@ extension UISuites {
       _ = try await ctx.js(player, "(document.getElementById('main').remove(), true)")
       try await ctx.waitUntil("a playing video taken out of the page no longer plays", timeout: 3) { !videoTab.liveState.isPlayingVideo }
       try await ctx.waitUntil("live glass again once it's gone", timeout: 3) { !window.isOpaque }
+
+      // A video playing inside the mini-window itself also puts it on the desktop picture (no 30 fps live-glass blur).
+      let selfVideo = try await ctx.workspace(d, "Mini own video glass", tree: [("own", [])],
+                                              urls: [try ctx.fixture("/media/video.html", ["src": "webm"])])
+      let own = selfVideo["own"]
+      let ownID = try ctx.unwrap(UUID(uuidString: own), "own video id")
+      let ownTab = try ctx.unwrap(app.library.tab(withID: ownID), "own video tab")
+      try await ctx.clickRow(d, w, own)
+      let ownPlayer = try await ctx.readyBrowser(d, w, own)
+      try await ctx.waitUntil("own video plays", timeout: 10) { ownTab.liveState.isPlayingVideo }
+      await d.e2eOpenMiniWindow(tabID: own)
+      try await ctx.waitUntil("own mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: own) != nil }
+      let ownWindow = try ctx.unwrap(d.e2eMiniWindow(tabID: own), "own mini-window")
+      ctx.env.registerOwnWindow(ownWindow)
+      ctx.onCleanup { if d.e2eMiniWindow(tabID: own) != nil { app.effects.miniWindows.close(tabID: ownID) } }
+      ownWindow.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("own-video mini-window lies on the desktop picture with no live backdrop", timeout: 5) {
+        ownWindow.isOpaque && MaxGlassWindows.clearsOverDesktop(ownWindow) && MiniWindowVideoGlass.liveBackdrops(in: ownWindow) == 0
+      }
+      _ = try await ctx.js(ownPlayer, "(document.getElementById('main').pause(), true)")
+      try await ctx.waitUntil("own-video mini-window returns to live glass once paused", timeout: 3) {
+        !ownWindow.isOpaque && MiniWindowVideoGlass.liveBackdrops(in: ownWindow) > 0
+      }
     }
 
     // Dew's glass is ours alone. No layer in the window runs Apple's glass filter (`glassBackground`, what

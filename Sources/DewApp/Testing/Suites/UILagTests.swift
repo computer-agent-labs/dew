@@ -849,6 +849,73 @@ extension UISuites {
       ctx.expect(probe.worstGap <= 0.5, "back and forth: the page covers its card throughout", String(format: "%.1f pt", probe.worstGap))
       ctx.expect(LagPage.fits(page), "back and forth: settled, the page is its card's size", LagPage.describe(page))
     }
+
+    s.test("lag: a system window tile (Fill) settles the page right after the last frame without waiting for delayed live-resize end",
+           timeout: 90, requires: shell.union([.foreground, .realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let page = try await LagPage.red(ctx, d, w, "TileFill")
+      let savedFrame = w.frame
+      defer { w.setFrame(savedFrame, display: true) }
+      guard let visible = w.screen?.visibleFrame else { try ctx.skip("no screen visible frame") }
+      let small = NSRect(x: visible.minX + 80, y: visible.minY + 80,
+                         width: min(960, visible.width - 200), height: min(640, visible.height - 160))
+      w.setFrame(small, display: true)
+      await ctx.sleep(0.2)
+      let fillSelector = NSSelectorFromString("_zoomFill:")
+      guard w.responds(to: fillSelector) else { try ctx.skip("macOS _zoomFill: unavailable") }
+      var lastStepAt: TimeInterval?
+      var liveEndAt: TimeInterval?
+      var fitAt: TimeInterval?
+      let resizeObs = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { _ in
+        MainActor.assumeIsolated {
+          let now = ProcessInfo.processInfo.systemUptime
+          lastStepAt = now
+          fitAt = LagPage.fits(page) ? now : nil
+        }
+      }
+      let endObs = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: w, queue: .main) { _ in
+        MainActor.assumeIsolated { liveEndAt = ProcessInfo.processInfo.systemUptime }
+      }
+      let probe = PageFrameProbe(page: page)
+      probe.start()
+      let fitObs = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: page, queue: nil) { _ in
+        MainActor.assumeIsolated {
+          if lastStepAt != nil, LagPage.fits(page), fitAt == nil {
+            fitAt = ProcessInfo.processInfo.systemUptime
+          }
+        }
+      }
+      defer {
+        NotificationCenter.default.removeObserver(fitObs)
+        NotificationCenter.default.removeObserver(resizeObs)
+        NotificationCenter.default.removeObserver(endObs)
+        probe.stop()
+      }
+      let t0 = ProcessInfo.processInfo.systemUptime
+      // Direct `_zoomFill:` triggers the same system tile animation as Window → Move & Resize → Fill / ⌃fn F.
+      w.perform(fillSelector, with: nil)
+      try await ctx.waitUntil("window finished tiling and page fitted its card", timeout: 3) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let grew = w.frame.width > small.width + 40
+        let stopped = lastStepAt.map { now - $0 >= BrowserContainerView.systemLiveResizeSettleInterval } ?? false
+        return grew && stopped && fitAt != nil && LagPage.fits(page)
+      }
+      try await ctx.waitUntil("system live resize ended", timeout: 3) { liveEndAt != nil }
+      let lastMs = ((lastStepAt ?? t0) - t0) * 1000
+      let fitMs = ((fitAt ?? t0) - t0) * 1000
+      let endMs = ((liveEndAt ?? t0) - t0) * 1000
+      let tailAfterLastStep = fitMs - lastMs
+      ctx.log(String(format: "Fill: lastStep=%.0f ms, page fitted at %.0f ms (+%.0f ms after last step), didEndLiveResize at %.0f ms (saved %.0f ms), resizes=%d, worstGap=%.1f pt",
+                     lastMs, fitMs, tailAfterLastStep, endMs, endMs - fitMs, probe.resizes, probe.worstGap))
+      ctx.expect(probe.worstGap <= 0.5, "Fill: the page covers its card throughout", String(format: "%.1f pt", probe.worstGap))
+      ctx.expect(LagPage.fits(page), "Fill: settled, the page is its card's size", LagPage.describe(page))
+      ctx.expect(tailAfterLastStep >= 0 && tailAfterLastStep < 200, "Fill: page fitted right after the last window frame step",
+                 String(format: "lastStep=%.0f ms, fit=%.0f ms, end=%.0f ms", lastMs, fitMs, endMs))
+      if endMs - lastMs > 200 {
+        ctx.expect(fitMs < endMs, "Fill: page fitted before AppKit's delayed didEndLiveResize",
+                   String(format: "fit=%.0f ms, end=%.0f ms", fitMs, endMs))
+      }
+    }
   }
 }
 
