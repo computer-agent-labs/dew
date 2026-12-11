@@ -168,7 +168,7 @@ public final class BrowserLibrary {
   /// The favorites' grid is rows of this many (`FavoriteGrid`).
   public nonisolated static let favoritesPerRow = 3
   /// "Favorite rows": the choices Dew Agent offers, and the default (two rows of three, as before the choice).
-  public nonisolated static let favoriteRowChoices = 2...4
+  public nonisolated static let favoriteRowChoices = 2...10
   public nonisolated static let defaultFavoriteRows = 2
   /// The favorites a set takes with the default rows: also what the first-launch intro shows, which stays as it is.
   public nonisolated static let defaultFavoriteLimit = defaultFavoriteRows * favoritesPerRow

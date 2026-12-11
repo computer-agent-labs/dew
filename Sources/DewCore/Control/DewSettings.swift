@@ -352,14 +352,15 @@ public enum DewSettings {
   }()
 
   /// "Favorite rows" (`Preferences.favoriteRows`): how many rows of three favorites a set takes, 2 (six, the default) to
-  /// 4. No control of its own (`noControlKeys`): Dew Agent's card and `dew settings` change it. Fewer rows never take a
-  /// favorite away (`BrowserLibrary.favoriteLimit`). Synced (`syncs`): the favorites themselves are. A count of favorites
-  /// ("9") or the number in words sets the rows that hold it.
+  /// 10. No control of its own (`noControlKeys`): Dew Agent's card and `dew settings` change it, up one row at a time
+  /// (`favoriteRowsStepRefusal`), each step with its line (`favoriteRowsLine`), down any number at once. Fewer rows never
+  /// take a favorite away (`BrowserLibrary.favoriteLimit`). Synced (`syncs`): the favorites themselves are. A count of
+  /// favorites ("12 favorites") sets the rows that hold it; a number alone, or in words, is rows.
   static var favoriteRows: DewSetting {
     // Its own section: the card reads "Favorites › Favorite rows", not a Settings page it isn't on.
     var setting = DewSetting("favorite-rows", section: "Favorites", title: "Favorite rows",
                              kind: .choice(BrowserLibrary.favoriteRowChoices.map(String.init)),
-                             keywords: "favorites favourites more rows applets tiles grid limit how many add six nine twelve",
+                             keywords: "favorites favourites more rows applets tiles grid limit how many add six nine twelve thirty ten",
                              get: { String($0.context.favoriteRows) },
                              set: { env, value in
                                env.context.favoriteRows = Int(value).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
@@ -369,16 +370,37 @@ public enum DewSettings {
   }
 
   nonisolated static let favoriteRowsAliases: [String: String] = {
-    let words = [2: "two", 3: "three", 4: "four"], counts = [2: "six", 3: "nine", 4: "twelve"]
+    let words = [2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"]
     var aliases: [String: String] = [:]
     for rows in BrowserLibrary.favoriteRowChoices {
       let favorites = rows * BrowserLibrary.favoritesPerRow
-      for word in [words[rows], "\(rows) rows", counts[rows], "\(favorites)", "\(favorites) favorites"].compactMap({ $0 }) {
-        aliases[word] = String(rows)
-      }
+      // Rows by their number or its word, favorites only said as such ("12 favorites"): a bare "12" is no number of rows.
+      for word in [words[rows], "\(rows) rows", "\(favorites) favorites"].compactMap({ $0 }) { aliases[word] = String(rows) }
     }
     return aliases
   }()
+
+  /// Why "Favorite rows" can't go from `now` to `to` in one change, nil when it can: up only to the next row (any number
+  /// fewer at once). Dew Agent's card offers the next row whatever was asked; `dew settings set` says this.
+  public nonisolated static func favoriteRowsStepRefusal(now: Int, to: Int) -> String? {
+    guard to > now + 1 else { return nil }
+    return "favorite-rows goes up one row at a time: \(now + 1) is next (any number below \(now) works too)"
+  }
+
+  /// The card's line for a step up to `rows` (Dew Agent's settings card, under the change), fixed words, nil for none.
+  public nonisolated static func favoriteRowsLine(_ rows: Int) -> String? {
+    switch rows {
+    case 3: return "Are you sure? Have you tried pinning your pages instead?"
+    case 4: return "Pinned pages are right there, you know."
+    case 5: return "Five rows. That's a lot of favorites."
+    case 6: return "Your sidebar is mostly favorites now."
+    case 7: return "Bold choice."
+    case 8: return "Are you happy now?"
+    case 9: return "Do you really think Dew looks better like this?"
+    case 10: return "That's all of them. There are no more rows."
+    default: return nil
+    }
+  }
 
   /// Settings with no control anywhere: Dew Agent's card (with no Show me where) and `dew settings` change them, never
   /// the Settings window or Lazy Search.

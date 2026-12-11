@@ -1698,6 +1698,11 @@ extension DewCommands {
         var given = rest.dropFirst().joined(separator: " ")
         // A folder means what it means in the shell (the app's own working directory is /).
         if DewSettings.setting(rest[0])?.key == "downloads-folder", given != "ask" { given = path(given).path }
+        // Favorite rows go up one row at a time (`DewSettings.favoriteRowsStepRefusal`), down any number at once.
+        if DewSettings.setting(rest[0])?.key == "favorite-rows", let to = Int(try DewSettings.check("favorite-rows", given).1),
+           let why = DewSettings.favoriteRowsStepRefusal(now: env.context.favoriteRows, to: to) {
+          throw Failure(why, code: 2)
+        }
         let value = try DewSettings.set(rest[0], to: given, env: env)
         let kind = DewSettings.setting(rest[0])?.kind ?? .text
         return Output("\(rest[0]) = \(Self.displayValue(value, kind))", data: ["key": rest[0], "value": value])

@@ -247,21 +247,32 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(HelpSettingChange.word("30m", key: "unload-after"), "30 minutes", "a card says it as Settings does")
   }
 
-  /// "Favorite rows" takes 2 to 4 (a count of favorites or the number in words too), defaults to 2, syncs, says rows and
-  /// favorites on a card, and has no control: no Show me where, no Lazy Search row.
+  /// "Favorite rows" takes 2 to 10 (a count of favorites or the number in words too), defaults to 2, syncs, says rows and
+  /// favorites on a card, goes up one row at a time with a line a step, and has no control: no Show me where, no Lazy
+  /// Search row.
   func testFavoriteRowsSettingChoicesSyncAndOnlyDewAgent() throws {
     let (env, context) = environment()
-    XCTAssertEqual(DewSettings.setting("favorite-rows")?.kind, .choice(["2", "3", "4"]))
+    XCTAssertEqual(DewSettings.setting("favorite-rows")?.kind, .choice((2...10).map(String.init)))
     XCTAssertEqual(DewSettings.setting("favorite-rows")?.get(env), "2")
-    for (said, rows) in [("3", 3), ("12", 4), ("nine", 3), ("four", 4), ("2 rows", 2)] {
+    for (said, rows) in [("3", 3), ("nine", 9), ("12 favorites", 4), ("30 favorites", 10), ("ten", 10), ("2 rows", 2), ("6", 6)] {
       XCTAssertEqual(try DewSettings.set("favorite-rows", to: said, env: env), String(rows), said)
       XCTAssertEqual(context.favoriteRows, rows, said)
     }
-    XCTAssertThrowsError(try DewSettings.set("favorite-rows", to: "5", env: env), "at most four rows")
+    XCTAssertThrowsError(try DewSettings.set("favorite-rows", to: "11", env: env), "at most ten rows")
+    XCTAssertThrowsError(try DewSettings.set("favorite-rows", to: "12", env: env), "a bare count isn't rows")
     XCTAssertThrowsError(try DewSettings.set("favorite-rows", to: "1", env: env), "never fewer than today's two")
+    XCTAssertEqual(BrowserLibrary.favoriteCeiling, 30)
+    // Up one row at a time, down any number at once (what `dew` refuses; Dew Agent's card offers the next row).
+    XCTAssertNil(DewSettings.favoriteRowsStepRefusal(now: 2, to: 3))
+    XCTAssertNil(DewSettings.favoriteRowsStepRefusal(now: 9, to: 2))
+    XCTAssertTrue(DewSettings.favoriteRowsStepRefusal(now: 2, to: 4)?.contains("3 is next") == true, "names the next row")
+    // A line for every step up, and none at the default.
+    XCTAssertNil(DewSettings.favoriteRowsLine(2))
+    for rows in 3...10 { XCTAssertNotNil(DewSettings.favoriteRowsLine(rows), "\(rows)") }
     XCTAssertTrue(DewSettings.syncs("favorite-rows"))
     XCTAssertEqual(DewSettings.helpAccess("favorite-rows"), .card)
     XCTAssertEqual(HelpSettingChange.word("3", key: "favorite-rows"), "3 rows (9 favorites)")
+    XCTAssertEqual(HelpSettingChange.word("10", key: "favorite-rows"), "10 rows (30 favorites)")
     XCTAssertFalse(UIAnchors.isInSettings("favorite-rows"), "no Show me where")
     XCTAssertTrue(LazySearchSettings.rows(for: "favorite rows", env: env, limit: 5).isEmpty, "no Lazy Search row")
     // Settings › Shortcuts lists Go to favorite up to the rows (the context's: here 2, then 3).

@@ -116,6 +116,8 @@ public enum ShortcutPreset {
                              remappableOrder: store.remappableOrder, layoutID: store.layoutID)
     copy.customLayoutTables = store.customLayoutTables
     copy.extraRemappableOrder = store.extraRemappableOrder
+    // The places "Favorite rows" holds: a key the person saved on Go to favorite 8 is theirs there too.
+    copy.favoritePlaces = store.favoritePlaces
     let singleKeysOff = start.shortcutMappingMode == .classic && !start.enableSingleKeyShortcuts
     func title(_ id: CommandID) -> String { env.commandTitle(for: id) ?? id.rawValue }
 

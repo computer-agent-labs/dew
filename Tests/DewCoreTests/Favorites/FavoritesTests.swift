@@ -739,7 +739,7 @@ final class FavoritePersistenceTests: XCTestCase {
     XCTAssertNil(loaded.activeFavorite, "the open applet isn't restored: launch shows the workspace's page")
 
     // A set kept with more rows comes back whole, whatever the rows are when it loads (past six, up to the ceiling).
-    actions.preferences.favoriteRows = 4
+    actions.preferences.favoriteRows = BrowserLibrary.favoriteRowChoices.upperBound
     for i in 0..<(BrowserLibrary.favoriteCeiling - 3) { actions.addFavorite(url: URL(string: "https://app\(i).com")!, open: false) }
     XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.favoriteCeiling)
     store.flushSynchronously()

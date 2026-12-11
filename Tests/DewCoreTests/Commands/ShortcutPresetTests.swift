@@ -183,6 +183,14 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
     XCTAssertEqual(env.settings.settings.remappedCommands, before.remappedCommands)
     XCTAssertEqual(env.shortcuts.mappingMode, .modern)
+
+    // With three Favorite rows a key of theirs on Go to favorite 8 is theirs too: the key moves from it, said so.
+    var favorites = CommandSettings()
+    favorites.remappedCommands[CommandID.goToFavorite(7).rawValue] = [DewKeys.parse("cmd+d")!]
+    let rows = makeEnv(favorites)
+    rows.shortcuts.favoritePlaces = 9
+    let moved = try XCTUnwrap(ShortcutPreset.plan(.arc, env: rows).keys.first { $0.keys == "cmd+d" })
+    XCTAssertEqual(moved.from, CommandID.goToFavorite(7).rawValue)
   }
 
   /// A key changed after the card stays the person's; the rest comes back, and Undo again finds it back already.
