@@ -946,6 +946,16 @@ final class ButtonCluster: NSView {
 
   /// The width `fit` last chose.
   var fittedWidth: CGFloat { fitted?.width ?? 0 }
+
+  /// The width it takes with nothing folded (its first variant), measured as `fit` measures it, changing nothing: the
+  /// strip keeps this for its buttons before favorites past six take room (`StripRow`, `FavoriteStripFit`).
+  var unfoldedWidth: CGFloat {
+    let variants = ButtonFold.variants(state.items, dewAgentWords: place == .sidebar)
+    guard let first = variants.first else { return state.editing ? 44 : 0 }
+    if place == .topBar { return width(first, { self.fullWidth($0) }, overflowWidth: Metrics.topBarButtonMaxWidth) }
+    let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
+    return width(first, { self.idealWidth($0, compact: first.compactDewAgent) }, overflowWidth: overflowIdeal)
+  }
   /// The top bar's last `fit` changed its fold: the next layout places everything at once (`fit`).
   private var foldAtOnce = false
 

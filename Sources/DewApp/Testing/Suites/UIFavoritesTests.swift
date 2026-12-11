@@ -278,6 +278,85 @@ extension UISuites {
       ctx.expect(!app.actions.canMakeFavorite(page), "nothing more fits")
     }
 
+    // The top strip's well with more Favorite rows: six always, "+N" for the rest when the window is narrow, its drawer
+    // opening one. Captures 9 and 12 at the narrowest window (600 pt) and a laptop's (1512 pt), and 12 and 18 at 1000 pt
+    // (the strip's own buttons keep their room: favorites past six go behind "+N" first), light.
+    s.test("applets: the top strip's well shows six favorites always and +N for the ones that don't fit; +N opens them in a drawer",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      let (rowsBefore, placement, scheme, frame) = (app.preferences.favoriteRows, app.sidebarPlacement, app.colorScheme, w.frame)
+      ctx.onCleanup {
+        Self.removeFavorites(app, except: before)
+        app.preferences.favoriteRows = rowsBefore
+        app.sidebarPlacement = placement
+        app.colorScheme = scheme
+        w.setFrame(frame, display: true)
+      }
+      app.preferences.favoriteRows = 6
+      app.colorScheme = .light
+      let tree = try await ctx.workspace(d, "Strip favorites", tree: [("a", [])])
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      app.sidebarPlacement = .top
+      var n = 120
+      @MainActor func fill(to count: Int) throws {
+        while app.library.favorites(for: app.currentWorkspace).count < count {
+          n += 1
+          _ = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "\(n)"]), open: false), "applet \(n)")
+        }
+      }
+      @MainActor func shownTiles() -> Int {
+        app.library.favorites(for: app.currentWorkspace).filter { tab in
+          E2EViewFrames.frame("strip.favorite.\(tab.id.uuidString)", in: w).map { $0.width > 0 } ?? false
+        }.count
+      }
+      @MainActor func width(_ width: CGFloat) async {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+      }
+      for count in [9, 12] {
+        try fill(to: count)
+        await width(600)
+        try await ctx.waitUntil("\(count) at 600 pt: six tiles and +\(count - 6)", timeout: 5) {
+          shownTiles() == 6 && E2EViewFrames.frame("strip.moreFavorites", in: w) != nil
+        }
+        ctx.capture(w, "strip-favorites-\(count)-600-light")
+        await width(1512)
+        try await ctx.waitUntil("\(count) at 1512 pt: all of them, no +N", timeout: 5) {
+          shownTiles() == count && E2EViewFrames.frame("strip.moreFavorites", in: w) == nil
+        }
+        ctx.capture(w, "strip-favorites-\(count)-1512-light")
+      }
+      // 1000 pt: the buttons keep their room; past six, what fits and "+N" for the rest.
+      for count in [12, 18] {
+        try fill(to: count)
+        await width(1000)
+        try await ctx.waitUntil("\(count) at 1000 pt: six or more tiles, the rest behind +N", timeout: 5) {
+          shownTiles() >= 6 && (shownTiles() == count) == (E2EViewFrames.frame("strip.moreFavorites", in: w) == nil)
+        }
+        ctx.capture(w, "strip-favorites-\(count)-1000-light")
+      }
+      try await ctx.waitUntil("eighteen, not all at 1000 pt", timeout: 5) { E2EViewFrames.frame("strip.moreFavorites", in: w) != nil }
+      // Narrow again: +12 opens the other twelve in a drawer; one opens and the drawer closes.
+      await width(600)
+      try await ctx.waitUntil("the +N tile", timeout: 5) { E2EViewFrames.frame("strip.moreFavorites", in: w) != nil }
+      let more = try ctx.unwrap(E2EViewFrames.frame("strip.moreFavorites", in: w), "the +N tile")
+      await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+      try await ctx.waitUntil("its drawer", timeout: 3) { E2EViewFrames.frame("strip.favoritesDrawer", in: w) != nil }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "strip-favorites-18-600-drawer-light")
+      let last = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).last, "the last")
+      let row = try ctx.unwrap(E2EViewFrames.frame("strip.favoritesDrawer.row.\(last.id.uuidString)", in: w), "its row")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the last opens and the drawer closes", timeout: 5) {
+        app.library.activeFavorite === last && E2EViewFrames.frame("strip.favoritesDrawer", in: w) == nil
+      }
+    }
+
     // Found (10-01): on a favorite whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
     // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
     // tests cover it); the keys go through the pipeline with the main window's real focus.

@@ -145,4 +145,47 @@ final class FavoriteGridTests: XCTestCase {
     }
     XCTAssertEqual(FavoriteGrid.rows(places: FavoriteGrid.places(favorites: 8, limit: 6, width: narrow), width: narrow), 3)
   }
+
+  /// The strip's well with more Favorite rows (`FavoriteStripFit`): the first six always; past them as many as fit while
+  /// the pages keep two pills' room, the last place "+N" when some don't. A 600 pt window (the narrowest) and a 1512 pt
+  /// laptop one, the well starting 170 pt in (the stoplights and the workspace chip), ☰ and + after the pills.
+  func testTheStripWellShowsSixAlwaysAndPlusNForTheRest() {
+    let tile = StripTile.width, gap = StripTile.gap, pad = StripTile.pad
+    // The strip's own buttons, unfolded (Ask Dew and Lazy Search: about 120 pt with the 4 pt gap), are kept before favorites
+    // past six take room: those go behind "+N" first.
+    func room(window: CGFloat, favorites: Int, buttons: CGFloat = 0) -> CGFloat {
+      let six = FavoriteStripFit.wellWidth(places: min(favorites, 6), tile: tile, gap: gap, pad: pad)
+      return window - (12 + 2 * 35 + 2 * 6) - buttons - 170 - six - 12
+    }
+    func shown(_ favorites: Int, at window: CGFloat, buttons: CGFloat = 0) -> FavoriteStripFit.Shown {
+      FavoriteStripFit.shown(favorites: favorites, room: room(window: window, favorites: favorites, buttons: buttons), tile: tile, gap: gap)
+    }
+    XCTAssertEqual(shown(9, at: 600), .init(tiles: 6, more: 3), "narrowest: six and +3")
+    XCTAssertEqual(shown(12, at: 600), .init(tiles: 6, more: 6), "narrowest: six and +6")
+    XCTAssertEqual(shown(9, at: 1512), .init(tiles: 9, more: 0))
+    XCTAssertEqual(shown(12, at: 1512), .init(tiles: 12, more: 0))
+    // A 1000 pt window with the buttons kept: three more and "+N", where without them the buttons would fold.
+    XCTAssertEqual(shown(12, at: 1000, buttons: 124), .init(tiles: 9, more: 3))
+    XCTAssertEqual(shown(18, at: 1000, buttons: 124), .init(tiles: 9, more: 9))
+    XCTAssertEqual(shown(12, at: 1000), .init(tiles: 12, more: 0), "the room the buttons keep is theirs")
+    for favorites in 0...6 {
+      XCTAssertEqual(shown(favorites, at: 600), .init(tiles: favorites, more: 0), "\(favorites): as before")
+    }
+    // Room for two places past six with twelve: a seventh, then +5 in the eighth place.
+    let two = FavoriteStripFit.pagesRoom + 2 * (tile + gap)
+    XCTAssertEqual(FavoriteStripFit.shown(favorites: 12, room: two, tile: tile, gap: gap), .init(tiles: 7, more: 5))
+    XCTAssertEqual(FavoriteStripFit.shown(favorites: 8, room: two, tile: tile, gap: gap), .init(tiles: 8, more: 0), "both fit")
+    for width in stride(from: CGFloat(300), through: 2000, by: 37) {
+      for favorites in 7...BrowserLibrary.favoriteCeiling {
+        let s = shown(favorites, at: width)
+        XCTAssertGreaterThanOrEqual(s.tiles, 6, "never under six")
+        XCTAssertEqual(s.tiles + s.more, favorites)
+      }
+    }
+  }
+
+  /// The strip well's sizes (`StripFavoriteTile.wellSize`, the well's 4 pt padding and 6 pt gaps).
+  private enum StripTile {
+    static let width: CGFloat = 30, gap: CGFloat = 6, pad: CGFloat = 4
+  }
 }

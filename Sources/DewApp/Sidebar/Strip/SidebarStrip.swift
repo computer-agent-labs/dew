@@ -32,6 +32,11 @@ final class SidebarStrip: NSView {
   /// The open drawer (Drawer), hanging from its pill over the page, clipped where the pills' row starts.
   private let drawerClip = StripPagesList.Flipped()
   private let drawer: StripDrawer
+  /// The favorites the well has no room for, open from its "+N" tile (`StripFavoritesDrawer`), and where it hangs from.
+  private let favoritesDrawer: StripFavoritesDrawer
+  private var favoritesDrawerOpen = false
+  private var moreFavoritesAnchor: CGRect?
+  private var moreFavorites: [BrowserTab] = []
   private var windowSize: CGSize = .zero
   /// The bottom strip: its drawer hangs above its pill.
   private var atBottom = false
@@ -48,6 +53,7 @@ final class SidebarStrip: NSView {
     rail.isHidden = true
     dropDown = StripDropDown(app: app)
     drawer = StripDrawer(app: app, drag: row.drag)
+    favoritesDrawer = StripFavoritesDrawer(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(rail)
@@ -61,6 +67,14 @@ final class SidebarStrip: NSView {
     addSubview(drawerClip, positioned: .below, relativeTo: panel)
     drawer.space = row
     drawer.heightChanged = { [weak self] in self?.placeDrawer() }
+    // Under the strip's panel, as a folder's drawer.
+    favoritesDrawer.isHidden = true
+    addSubview(favoritesDrawer, positioned: .below, relativeTo: panel)
+    favoritesDrawer.close = { [weak self] in self?.setFavoritesDrawer(open: false) }
+    favoritesDrawer.keepsClicks = { [weak self] in
+      guard let self, let anchor = self.moreFavoritesAnchor else { return nil }
+      return self.row.convert(anchor, to: nil)
+    }
     panel.wantsLayer = true
     panel.addSubview(panelShadow)
     panel.addSubview(panelBackground)
@@ -326,9 +340,51 @@ final class SidebarStrip: NSView {
 
   private func drawerKey() -> DrawerKey { DrawerKey(item: app.stripDrawerItem?.id, anchor: row.drag.drawerAnchor) }
 
+  /// The well's "+N" tile pressed: its drawer opens (a folder's drawer or ☰'s list closes), or closes.
+  func toggleFavoritesDrawer() {
+    setFavoritesDrawer(open: !favoritesDrawerOpen)
+  }
+
+  private func setFavoritesDrawer(open: Bool) {
+    guard open != favoritesDrawerOpen else { return }
+    favoritesDrawerOpen = open
+    if open, app.sidebar.stripDropDown != nil { app.sidebar.stripDropDown = nil }
+    placeFavoritesDrawer()
+  }
+
+  /// The row's well, laid out: where its "+N" tile is (row space) and the favorites it left off; nil and none when they
+  /// all fit (an open drawer closes then).
+  func favoritesOverflow(anchor: CGRect?, tabs: [BrowserTab]) {
+    moreFavoritesAnchor = anchor
+    moreFavorites = tabs
+    if anchor == nil, favoritesDrawerOpen { favoritesDrawerOpen = false }
+    placeFavoritesDrawer()
+  }
+
+  /// The favorites' drawer under its "+N" tile (above it at the bottom), as a folder's under its pill (`placeDrawer`),
+  /// kept inside the window.
+  private func placeFavoritesDrawer() {
+    let open = favoritesDrawerOpen && isShownOnScreen && moreFavoritesAnchor != nil && app.sidebar.stripDropDown == nil
+    if !open, favoritesDrawerOpen, app.sidebar.stripDropDown != nil { favoritesDrawerOpen = false }
+    row.setMoreFavoritesOpen(open)
+    favoritesDrawer.setShown(open)
+    guard open, let anchor = moreFavoritesAnchor else { return }
+    favoritesDrawer.favorites = moreFavorites
+    let tile = convert(anchor, from: row)
+    let room = StripFavoritesDrawer.room
+    let width = StripFavoritesDrawer.width + 2 * room
+    favoritesDrawer.maxHeight = (windowSize.height * 0.6).rounded()
+    let height = favoritesDrawer.panelHeight + 2 * room
+    let x = max(8, min(tile.minX, windowSize.width - StripFavoritesDrawer.width - 8)) - room
+    let y = atBottom ? tile.minY - 6 + room - height : tile.maxY + 6 - room
+    favoritesDrawer.frame = CGRect(x: x, y: y, width: width, height: height)
+    favoritesDrawer.needsLayout = true
+  }
+
   /// The open drawer under its pill: as far along as its pill (kept inside the window), clipped where the pills' row
   /// starts, so it follows its pill off that end as the row scrolls; gone with a pill scrolled past the row's end.
   private func placeDrawer() {
+    placeFavoritesDrawer()
     let drag = row.drag
     guard isShownOnScreen, app.stripDrawerItem != nil, let anchor = drag.drawerAnchor, anchor.minX < drag.pillsRect.maxX - 4 else {
       if !drawerClip.isHidden { drawer.forget() }
@@ -380,6 +436,15 @@ final class StripRow: NSView {
   private let chip: StripWorkspaceChip
   private var favoriteTiles: [StripFavoriteTile] = []
   private var placedFavoriteTiles: Set<UUID> = []
+  /// More favorites than the well has room for (more "Favorite rows"): its last place, "+N", opens the rest in a drawer
+  /// (`StripFavoritesDrawer`, `FavoriteStripFit`). Hidden with six or fewer.
+  private lazy var moreFavorites: StripMoreFavoritesTile = {
+    let tile = StripMoreFavoritesTile(app: app)
+    tile.isHidden = true
+    tile.pressed = { [weak self] in self?.owner?.toggleFavoritesDrawer() }
+    addSubview(tile)
+    return tile
+  }()
   /// The favorites' well: the folder card's carved-in glass (`CardSlice`, recipe 4), 4 pt round their tiles,
   /// concentric with them (r14 round r10).
   private let favoritesWell = CardSlice()
@@ -953,6 +1018,11 @@ final class StripRow: NSView {
     if holdsBarButtons && !state.dewAgentInRow { ViewAnchors.tag(barDewAgent, "topbar.dewAgent") } else { ViewAnchors.untag(barDewAgent) }
   }
 
+  /// The "+N" tile lit while its drawer is open (`SidebarStrip.placeFavoritesDrawer`).
+  func setMoreFavoritesOpen(_ open: Bool) {
+    if moreFavorites.open != open { moreFavorites.open = open }
+  }
+
   /// The favorites' tiles for the workspace's favorites (made here, outside layout).
   private func syncFavorites() {
     let tabs = app.currentWorkspace.map { app.library.favorites(for: $0) } ?? []
@@ -1066,6 +1136,8 @@ final class StripRow: NSView {
     favoritesWell.isHidden = !favorites
     for tile in favoriteTiles { tile.isHidden = !workspaces }
     if !favorites {
+      if !moreFavorites.isHidden { moreFavorites.isHidden = true }
+      owner?.favoritesOverflow(anchor: nil, tabs: [])
       placedFavoriteTiles.removeAll()
       drag.favoritesWell = nil
       drag.favoriteTileFrames = []
@@ -1105,7 +1177,21 @@ final class StripRow: NSView {
       // pills and on their band (30, r10), so the row keeps one centre line.
       let pad: CGFloat = 4, gap: CGFloat = 6
       let tile = StripFavoriteTile.wellSize
-      let count = CGFloat(favoriteTiles.count)
+      // Past six, as many as fit while the pages keep their room, the last place "+N" when some don't
+      // (`FavoriteStripFit`): the row less what's before the well, six tiles' well, ☰ and + after the pills, and the
+      // strip's own buttons unfolded, so they never fold for favorites past six (those go behind "+N" first).
+      let sixWell = FavoriteStripFit.wellWidth(places: min(favoriteTiles.count, FavoriteStripFit.alwaysShown), tile: tile.width,
+                                               gap: gap, pad: pad)
+      let groups = [(holdsBarButtons && (!barButtons.state.items.isEmpty || barButtons.state.editing), barButtons),
+                    (!buttons.state.items.isEmpty || buttons.state.editing, buttons)]
+      let buttonsWidth = groups.reduce(CGFloat(0)) { sum, group in
+        group.0 ? sum + Metrics.topBarPlateGap + group.1.unfoldedWidth : sum
+      }
+      let trailing = (floating ? ShellGeometry.margin - ShellGeometry.floatingSidebarInset : ShellGeometry.margin)
+        + 2 * Metrics.topBarButtonMaxWidth + 2 * spacing + buttonsWidth
+      let fit = FavoriteStripFit.shown(favorites: favoriteTiles.count, room: bounds.width - trailing - x - sixWell - 12,
+                                       tile: tile.width, gap: gap)
+      let count = CGFloat(fit.places)
       let well = CGSize(width: 2 * pad + count * tile.width + (count - 1) * gap, height: tile.height + 2 * pad)
       let wellRect = CGRect(x: x, y: centred(well), width: well.width, height: well.height)
       favoritesWell.cornerRadius = Metrics.tabRowCornerRadius
@@ -1115,11 +1201,23 @@ final class StripRow: NSView {
                          colors: s.wellColors)
       // The tiles' places, in order; mid-drag a favorite stands at its place (`StripDrag.favoriteOrder`), faded to 35 %
       // as the column's set shows it, the others making room on fastSnap.
-      let places = favoriteTiles.indices.map { i in
+      let allPlaces = (0..<fit.places).map { i in
         CGRect(x: wellRect.minX + pad + CGFloat(i) * (tile.width + gap), y: wellRect.minY + pad, width: tile.width, height: tile.height)
       }
+      // The favorites' places; "+N" takes the last one when some are left off.
+      let places = Array(allPlaces.prefix(fit.tiles))
       let order = s.favoriteOrder.map { ids in ids.compactMap { id in favoriteTiles.first { $0.tab.id == id } } } ?? favoriteTiles
       let shownTiles = order.count == favoriteTiles.count ? order : favoriteTiles
+      for view in shownTiles.dropFirst(fit.tiles) where !view.isHidden { view.isHidden = true }
+      moreFavorites.isHidden = fit.more == 0
+      if fit.more > 0, let last = allPlaces.last {
+        moreFavorites.count = fit.more
+        moreFavorites.cornerRadius = Metrics.tabRowCornerRadius - pad
+        LayerMotion.set(moreFavorites, frame: last, animation: layoutMotion)
+        owner?.favoritesOverflow(anchor: last, tabs: favoriteTiles.dropFirst(fit.tiles).map(\.tab))
+      } else {
+        owner?.favoritesOverflow(anchor: nil, tabs: [])
+      }
       let moving = s.favoriteOrder != nil ? AnimationPolicy.app(.fastSnap) : layoutMotion
       var seenFavorites: Set<UUID> = []
       for (view, place) in zip(shownTiles, places) {
