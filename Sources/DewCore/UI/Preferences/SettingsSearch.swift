@@ -210,7 +210,7 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.apps-without-asking", label: appsWithoutAskingTitle, tab: .pagesAndLinks,
                         group: appsWithoutAskingGroup, keywords: "zoom slack app links external protocol always open"),
     SettingsSearchEntry(anchor: "preferences.waypoints", label: "Waypoints", tab: .pagesAndLinks, group: "Links from other apps",
-                        subtitle: "Send matching links from other apps to the workspace you pick.", keywords: "rules open links in workspace"),
+                        subtitle: "Send matching links from other apps to the workspace you pick.", keywords: "rules open links in workspace other links current workspace junk drawer"),
     SettingsSearchEntry(anchor: "preferences.find.ad-blocker", label: "Ad blocker", tab: .websiteSettings(.settings), group: "Across all websites",
                         subtitle: "Turn it off for one site from its popup.", keywords: "ublock adblock trackers privacy"),
     // A sheet of the sites and each one's settings (zoom, permissions).

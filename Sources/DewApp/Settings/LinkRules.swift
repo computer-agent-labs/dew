@@ -582,14 +582,16 @@ enum Waypoints {
   static func sheet(app: AppState, env: CommandEnvironment, editor: SitePreferenceEditor?, state: LinkRulesState, routes: Bool,
                     setDefault: @escaping () -> Void) -> SettingsSheet {
     let ctx = env.context
-    // "Other links open in" (was Pages & Links' "Preferred workspace"): no incognito workspace, then Junk drawer, the
-    // default. A workspace that's gone shows Junk drawer (last), where its links go (`externalLinkPlan`).
+    // "Other links open in" (was Pages & Links' "Preferred workspace"): Current workspace, a divider, no incognito
+    // workspace, then Junk drawer, the default. A workspace that's gone shows Junk drawer (last), where its links go
+    // (`externalLinkPlan`).
     let places = WorkspaceSummary.linkFallbackChoices(ctx.workspaces)
-    let fallback = Settings.Row(title: "Other links open in", subtitle: "Links that match no waypoint.",
+    var fallback = Settings.Row(title: "Other links open in", subtitle: "Links that match no waypoint.",
                                     control: .picker(id: "Preferred workspace", titles: places.map(\.0),
                                                      selected: { WorkspaceSummary.selectedLinkFallback(editor?.openIn ?? .junkDrawer, in: places) ?? places.count - 1 },
                                                      pick: { editor?.setOpenIn(places[$0].1) }),
                                     unavailable: !routes)
+    fallback.pickerDividersBefore = [1]
     // Pages & Links' mini-window row here too, over where the other links go: Never sends every link straight to its
     // workspace.
     let modes = LinkPreviewMode.allCases

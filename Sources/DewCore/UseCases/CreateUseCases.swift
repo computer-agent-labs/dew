@@ -360,8 +360,9 @@ public enum WorkspaceArchivalUseCase {
 }
 
 /// Where a link from another app opens (Air Traffic): the workspace of the rule it follows (`BrowserLibrary.linkRule(for:)`),
-/// else Waypoints' "Other links open in" (the default row's; Junk drawer by default and when its workspace is gone),
-/// and whether it previews in the mini-window first (`BrowserLibrary.linkPreviewMode`).
+/// else Waypoints' "Other links open in" (the default row's; Junk drawer by default and when its workspace is gone; with
+/// "Current workspace", the active window's, `currentWorkspaceTarget`), and whether it previews in the mini-window first
+/// (`BrowserLibrary.linkPreviewMode`).
 @MainActor
 public enum OpenInWorkspaceUseCase {
   public struct Plan {
@@ -379,9 +380,22 @@ public enum OpenInWorkspaceUseCase {
     }
     let defaultRow = library?.defaultPagePreference ?? PagePreference.makeBaseDefault()
     var target = library?.workspacesArray.first { $0.isQuick }
-    if let uuid = defaultRow.openInWorkspace?.workspaceID, let existing = library?.workspacesArray.first(where: { $0.id == uuid }) {
+    if defaultRow.openInWorkspace == .currentWorkspace, let current = library.flatMap({ currentWorkspaceTarget(in: $0) }) {
+      target = current
+    } else if let uuid = defaultRow.openInWorkspace?.workspaceID, let existing = library?.workspacesArray.first(where: { $0.id == uuid }) {
       target = existing
     }
     return Plan(closePopOut: !mode.previews(hasRule: false), targetWorkspace: target)
+  }
+
+  /// "Current workspace"'s workspace: the one the active window (the one last made key) shows, which is still the one
+  /// the last window showed once every window is closed (a new window opens on it). Only a workspace "Other links open
+  /// in" could name itself, or Junk drawer: an incognito one, Agents (the agents' hub) and the tour's Playground give
+  /// nil, as does no workspace at all, and the link goes to Junk drawer. A workspace on another profile is fine: the
+  /// link opens there, in that profile, as a waypoint's link would.
+  static func currentWorkspaceTarget(in library: BrowserLibrary) -> Workspace? {
+    guard let current = library.currentWorkspace, library.workspacesArray.contains(where: { $0 === current }),
+          !current.isPrivate, current.isQuick || !current.isBuiltIn else { return nil }
+    return current
   }
 }

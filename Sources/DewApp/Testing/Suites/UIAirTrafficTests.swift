@@ -281,7 +281,7 @@ extension UISuites {
       _ = try await site.preview(d, back, in: rulesWS)
     }
 
-    s.test("air traffic: Waypoints' footer: Other links open in names Junk drawer, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow; an unmatched link lands in Junk drawer",
+    s.test("air traffic: Waypoints' footer: Other links open in names Junk drawer, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow; an unmatched link lands in Junk drawer; Current workspace sends it to the window's workspace",
            timeout: 60, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -306,6 +306,8 @@ extension UISuites {
                  "Junk drawer is last (the default) in Other links open in", "\(fallbackTitles)")
       ctx.expect(!fallbackTitles.contains { $0.hasPrefix(Workspace.agentsTitle) },
                  "Agent hub is not offered in Other links open in", "\(fallbackTitles)")
+      ctx.expectEqual(fallbackTitles.first, WorkspaceSummary.currentWorkspaceLinkFallbackTitle, "Current workspace comes first")
+      if let lazy = fallback as? LazyPopUp { await UIPasswordAppCardSuites.captureOpenMenu(ctx, lazy, "waypoints-other-links-open") }
       let preview = try await site.popUp("preferences.picker.waypoints.previewMode", in: w, "the sheet's mini-window row")
       ctx.expectEqual(preview.titleOfSelectedItem, LinkPreviewMode.always.title, "every link previews, as set")
       _ = ctx.capture(w, "waypoints-footer")
@@ -336,6 +338,76 @@ extension UISuites {
         delegate.open(unmatched)
         let landed = try await site.preview(d, unmatched, in: quick)
         ctx.expect(landed.workspace === quick && quick.tabs.contains(landed), "the unmatched link landed in Junk drawer")
+        if let mini = d.e2eMiniWindow(tabID: landed.id.uuidString) {
+          await ctx.sleep(0.5)
+          _ = ctx.capture(mini, "link-mini-window-junk-drawer")
+        }
+      }
+
+      try await ctx.step("Current workspace: picked, still picked when the sheet opens again, and an unmatched link previews over the window's workspace") {
+        let reading = app.actions.createWorkspace(title: "Reading \(site.tag)", icon: "📚", goTo: true)
+        ctx.onCleanup { [app, ctx] in
+          for tab in reading.tabs { if let window = d.e2eMiniWindow(tabID: tab.id.uuidString) { ctx.env.registerOwnWindow(window) } }
+          if app.library.currentWorkspace === reading { app.actions.goToWorkspace(quick, userInitiated: false) }
+          await d.e2eDeleteWorkspace(id: reading.id.uuidString)
+        }
+        try await ctx.waitUntil("the window shows the new workspace", timeout: 3) { app.library.currentWorkspace === reading }
+        env.modals.present(.accountPreferences(.pagesAndLinks))
+        try await site.openWaypoints(w)
+        let picker = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in")
+        try site.pick(WorkspaceSummary.currentWorkspaceLinkFallbackTitle, in: picker)
+        try await ctx.waitUntil("saved", timeout: 3) { app.library.defaultPagePreference.openInWorkspace == .currentWorkspace }
+        await ctx.sleep(0.3)
+        _ = ctx.capture(w, "waypoints-footer-current-workspace")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("the sheet closed", timeout: 3) { E2EViewFrames.frame("preferences.sheet", in: w) == nil }
+        try await site.openWaypoints(w)
+        let again = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in, opened again")
+        ctx.expectEqual(again.titleOfSelectedItem, WorkspaceSummary.currentWorkspaceLinkFallbackTitle, "shown as picked")
+        env.modals.dismiss()
+
+        let link = try ctx.fixture("/nav/b.html", ["via": "current-\(site.tag)"])
+        let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library)
+        ctx.expect(plan.rule == nil && plan.targetWorkspace === reading && !plan.closePopOut, "plans for the window's workspace, in a mini-window")
+        delegate.open(link)
+        let page = try await site.preview(d, link, in: reading)
+        ctx.expect(reading.tabs.contains(page), "the link landed in the window's workspace")
+        if let mini = d.e2eMiniWindow(tabID: page.id.uuidString) {
+          await ctx.sleep(0.5)
+          _ = ctx.capture(mini, "link-mini-window-current-workspace")
+        }
+
+        // Two windows on two workspaces: the one made key last decides. Made key as a click does it
+        // (`windowDidBecomeKey` → `BrowserWindows.activate`), behind the first window, so no foreground is needed.
+        let windows = try ctx.unwrap(app.services.windows, "windows")
+        let desk = app.actions.createWorkspace(title: "Desk \(site.tag)", icon: "🗂️", goTo: false)
+        ctx.onCleanup { [ctx] in
+          for tab in desk.tabs { if let window = d.e2eMiniWindow(tabID: tab.id.uuidString) { ctx.env.registerOwnWindow(window) } }
+          await d.e2eDeleteWorkspace(id: desk.id.uuidString)
+        }
+        let second = windows.openWindow(showing: desk, frame: nil, makeKey: false)
+        let w2 = try ctx.unwrap(second.window, "second window")
+        ctx.env.registerOwnWindow(w2)
+        ctx.onCleanup { [app] in
+          if !second.isClosed { w2.close() }
+          windows.activate(app)
+        }
+        windows.activate(second)
+        try await ctx.waitUntil("the second window is the active one, on its workspace", timeout: 3) {
+          windows.active === second && app.library.currentWorkspace === desk
+        }
+        let other = try ctx.fixture("/nav/c.html", ["via": "second-window-\(site.tag)"])
+        ctx.expect(OpenInWorkspaceUseCase.externalLinkPlan(for: other, in: app.library).targetWorkspace === desk,
+                   "plans for the second window's workspace")
+        delegate.open(other)
+        let otherPage = try await site.preview(d, other, in: desk)
+        ctx.expect(desk.tabs.contains(otherPage) && !reading.tabs.contains(otherPage), "the link landed in the key window's workspace")
+        windows.activate(app)
+        try await ctx.waitUntil("the first window is active again", timeout: 3) {
+          windows.active === app && app.library.currentWorkspace === reading
+        }
+        ctx.expect(OpenInWorkspaceUseCase.externalLinkPlan(for: other, in: app.library).targetWorkspace === reading,
+                   "back on the first window: its workspace")
       }
     }
 

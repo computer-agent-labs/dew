@@ -11,28 +11,40 @@ public final class PagePreference: Identifiable {
   /// drawer itself stores its id, as it always did. Both are kept as stored, so an older Mac still tells them apart (it
   /// reads the word as its own External links). The word, Junk drawer's id and External links' old id all open in Junk
   /// drawer here (`workspaceID`).
+  ///
+  /// `.currentWorkspace` (Waypoints' "Current workspace"): links go to the workspace the active window shows when they
+  /// arrive (`OpenInWorkspaceUseCase.externalLinkPlan`). Stored and synced as "current": not a workspace id, so a Mac on
+  /// an older Dew reads it as a workspace that's gone and sends those links to Junk drawer.
   public enum OpenInWorkspace: Hashable, Sendable {
     case workspace(workspaceId: String)
     case junkDrawer
+    case currentWorkspace
 
     public var stringValue: String {
       switch self {
       case .workspace(let id): return id
       case .junkDrawer: return "sharedWithMe"
+      case .currentWorkspace: return "current"
       }
     }
     public init?(stringValue: String?) {
       guard let stringValue, !stringValue.isEmpty else { return nil }
-      self = stringValue == "sharedWithMe" ? .junkDrawer : .workspace(workspaceId: stringValue)
+      switch stringValue {
+      case "sharedWithMe": self = .junkDrawer
+      case "current": self = .currentWorkspace
+      default: self = .workspace(workspaceId: stringValue)
+      }
     }
 
     public init(workspaceID id: UUID) { self = .workspace(workspaceId: id.uuidString) }
 
-    /// The workspace links open in: Junk drawer's id for `.junkDrawer` and for External links' old id.
+    /// The workspace links open in: Junk drawer's id for `.junkDrawer` and for External links' old id. Nil for
+    /// `.currentWorkspace`, which names none until a link arrives.
     public var workspaceID: UUID? {
       switch self {
       case .workspace(let id): UUID(uuidString: id).map(LinkRule.target)
       case .junkDrawer: Workspace.quickWorkspaceId
+      case .currentWorkspace: nil
       }
     }
   }
