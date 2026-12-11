@@ -24,6 +24,8 @@ final class AutoPictureInPictureCoverageWatch: @unchecked Sendable {
   private struct Seen: Equatable {
     var covered = false
     var overlapped = false
+    /// Other apps' windows over the page.
+    var over: [CGRect] = []
   }
 
   private let queue = DispatchQueue(label: "dew.autoPictureInPicture.coverage", qos: .utility)
@@ -67,11 +69,14 @@ final class AutoPictureInPictureCoverageWatch: @unchecked Sendable {
       lists[target.window] = covers
       let over = covers.filter { $0.intersects(target.view) }
       let now = Seen(covered: AutoPictureInPicture.coveredFraction(of: target.area, by: over) >= AutoPictureInPicture.coveredShare,
-                     overlapped: !over.isEmpty)
+                     overlapped: !over.isEmpty, over: over)
       let before = seen[target.id] ?? Seen()
       seen[target.id] = now
-      // The covered state flipped, or another app's window first lies over a page whose video's place isn't known.
-      if now.covered != before.covered || (now.overlapped && !before.overlapped && !target.hasPlace) { changed = true }
+      // The covered state flipped, another app's window first lies over a page whose video's place isn't known, or the
+      // windows over the page changed (moved, came, went): the page is asked where its video is again then, as its layout
+      // may have moved meanwhile.
+      if now.covered != before.covered || (now.overlapped && !before.overlapped && !target.hasPlace)
+        || (now.overlapped && now.over != before.over) { changed = true }
     }
     if changed { DispatchQueue.main.async(execute: onChange) }
   }

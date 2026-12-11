@@ -38,8 +38,10 @@ final class AutoPictureInPictureController {
   /// Pages Dew put in Picture in Picture whose window has been seen open: one closed after that is no longer Dew's.
   private var seenFloating: Set<UUID> = []
   /// Where each playing page's video is in its view, read from the page the first time another app's window overlaps
-  /// the page, and kept while the page's document, size and scrolling stay as they were (`VideoPlace.Key`); until then,
-  /// the page's own view stands in for it.
+  /// the page, and kept while the page's document, size and scrolling stay as they were (`VideoPlace.Key`) and the same
+  /// windows lie over it; until then, the page's own view stands in for it. Asked again when the windows over the page
+  /// change (the page may have moved its video meanwhile, as content above it loads), and forgotten when Dew goes to the
+  /// back (it may have moved while the person was in Dew).
   private var videoPlaces: [UUID: VideoPlace] = [:]
   /// Pages being asked for their video's place.
   private var videoPlacesAsked: Set<UUID> = []
@@ -53,6 +55,8 @@ final class AutoPictureInPictureController {
     var key: Key
     /// In the page's view; nil: no video heard there when asked.
     var inView: NSRect?
+    /// Other apps' windows over the page when it was asked.
+    var covers: [CGRect]
   }
   /// The windows on screen, front to back, as last read (off the main thread: the window server can take tens of
   /// milliseconds to answer while another app comes forward); nil until a read after Dew went to the back.
@@ -200,6 +204,7 @@ final class AutoPictureInPictureController {
   private func wentToTheBack() {
     activeThroughFloat = false
     frontOnly = nil
+    videoPlaces = [:]
     refresh()
     settle?.cancel()
     settle = Task { @MainActor [weak self] in
@@ -474,8 +479,9 @@ final class AutoPictureInPictureController {
       guard let key = placeKey(of: tab), let place = videoPlaces[id], place.key == key else {
         return .init(id: id, window: CGWindowID(window.windowNumber), view: view, area: view, hasPlace: false)
       }
-      // Asked, and no video heard there: nothing to watch.
-      guard let inView = place.inView, let area = screenRect(of: tab, inView: inView) else { return nil }
+      // Asked, and no video heard there, or none of it in the page's view: nothing to watch.
+      guard let inView = place.inView, let area = screenRect(of: tab, inView: inView)?.intersection(view),
+            !area.isEmpty else { return nil }
       return .init(id: id, window: CGWindowID(window.windowNumber), view: view, area: area, hasPlace: true)
     }.sorted { $0.id.uuidString < $1.id.uuidString }
   }
@@ -536,10 +542,15 @@ final class AutoPictureInPictureController {
     guard !covers.isEmpty else { return false }
     let area: CGRect
     if let key = placeKey(of: tab), let place = videoPlaces[id], place.key == key {
-      guard let inView = place.inView, let rect = screenRect(of: tab, inView: inView) else { return false }
+      // Other windows over it now: ask again, and judge by the last answer meanwhile.
+      if place.covers != covers { askWhereTheVideoIs(tab, covers: covers) }
+      // Only the part of the video in the page's view (scrolled partly out of it, the rest can't be covered).
+      guard let inView = place.inView, let rect = screenRect(of: tab, inView: inView)?.intersection(view), !rect.isEmpty else {
+        return false
+      }
       area = rect
     } else {
-      askWhereTheVideoIs(tab)
+      askWhereTheVideoIs(tab, covers: covers)
       area = view
     }
     return AutoPictureInPicture.coveredFraction(of: area, by: covers) >= AutoPictureInPicture.coveredShare
@@ -585,7 +596,7 @@ final class AutoPictureInPictureController {
   }
 
   /// Asks the page where its heard video is (one script call), keeps the answer, and looks again with it.
-  private func askWhereTheVideoIs(_ tab: BrowserTab) {
+  private func askWhereTheVideoIs(_ tab: BrowserTab, covers: [CGRect]) {
     let runtime = services.runtime
     guard !videoPlacesAsked.contains(tab.id), let browser = runtime.browser(for: tab), let key = placeKey(of: tab) else { return }
     videoPlacesAsked.insert(tab.id)
@@ -603,7 +614,7 @@ final class AutoPictureInPictureController {
         inView = NSRect(x: b.minX + x * scale, y: view.isFlipped ? b.minY + top : b.maxY - top - height, width: w * scale,
                         height: height)
       }
-      self.videoPlaces[id] = VideoPlace(key: key, inView: inView)
+      self.videoPlaces[id] = VideoPlace(key: key, inView: inView, covers: covers)
       self.refresh()
     }
   }

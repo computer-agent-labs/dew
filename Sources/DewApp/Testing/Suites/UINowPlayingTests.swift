@@ -790,11 +790,13 @@ extension UISuites {
       await pips.expectNone(p.tab, "a glance away floats nothing", wait: 2)
 
       // Another app in front with the video uncovered, then its window moved over the video: the read once a second finds
-      // it, and the video floats.
-      cover = try await CoverWindow(ctx, NSRect(x: p.w.frame.maxX + 40, y: video.minY - 20, width: video.width + 40,
-                                                height: video.height + 40))
+      // it, and the video floats. Where the video is now: the test page's log above it has grown, and the page is asked
+      // again when the window over it changes.
+      let later = try await pips.videoOnScreen(p.browser, id: "a")
+      cover = try await CoverWindow(ctx, NSRect(x: p.w.frame.maxX + 40, y: later.minY - 20, width: later.width + 40,
+                                                height: later.height + 40))
       await pips.expectNone(p.tab, "the video still in sight floats nothing", wait: 1.5)
-      cover.move(to: NSPoint(x: video.minX - 20, y: video.minY - 20))
+      cover.move(to: NSPoint(x: later.minX - 20, y: later.minY - 20))
       try await ctx.waitUntil("a window moved over the video later floats it", timeout: 5) { p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
       try await backToDew()
