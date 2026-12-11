@@ -242,7 +242,7 @@ extension UISuites {
       try await ctx.waitUntil("the slot is directly before the exposed Side pill", timeout: 3) {
         guard let slot = E2EViewFrames.frame("strip.dropSlot", in: t.w),
               let frame = E2EViewFrames.frame("strip.pill.\(first.id.uuidString)", in: t.w) else { return false }
-        return abs(frame.minX - slot.maxX - RowSize.gap) < 1
+        return abs(frame.minX - slot.maxX - StripPills.cellSpacing) < 1  // the strip's cells, not the column's row gap
       }
       await drag.release(hold: 0)
       try await ctx.waitUntil("the released page precedes that Side pill", timeout: 3) {
