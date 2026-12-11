@@ -1,0 +1,33 @@
+<!doctype html>
+<html data-fixture="extension-matrix.redirects">
+<head>
+<meta charset="utf-8">
+<title>Redirects</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Scripts an extension's rules swap</h1>
+<p>Each script is on a host that doesn't resolve: it runs only when a rule sends it elsewhere. `window.__redirects`
+says what each did (ran, error), and `window.__ran` which stand-ins ran.</p>
+<script>
+(function () {
+  var names = ['path', 'url', 'regex', 'blocked'];
+  var result = {}, left = names.length;
+  window.__redirects = null;
+  window.__ran = [];
+  names.forEach(function (name) {
+    var s = document.createElement('script');
+    s.src = 'https://dew-redirect-test.invalid/' + name + '.js?n=' + Date.now();
+    s.onload = function () { done(name, 'loaded'); };
+    s.onerror = function () { done(name, 'error'); };
+    document.head.appendChild(s);
+  });
+  function done(name, how) {
+    result[name] = how;
+    if (--left === 0) { window.__redirects = result; F.ready(); }
+  }
+})();
+</script>
+</body>
+</html>

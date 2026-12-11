@@ -208,6 +208,12 @@ final class WebKitExtensionHost: NSObject {
     let granted = Set(grantedPatterns.map(\.string))
     for pattern in patterns where !granted.contains(pattern.string) { context.setPermissionStatus(.unknown, for: pattern) }
     for pattern in grantedPatterns { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+    // Redirect rules (a blocker's stand-in scripts) need declarativeNetRequest and access to the request's host in Chrome;
+    // WebKit applies them only with declarativeNetRequestWithHostAccess: given to WebKit's copy with those two.
+    let redirects = grantedPermissions.contains(WKWebExtension.Permission.declarativeNetRequest.rawValue) && !grantedPatterns.isEmpty
+    if !webExtension.requestedPermissions.union(webExtension.optionalPermissions).contains(.declarativeNetRequestWithHostAccess) {
+      context.setPermissionStatus(redirects ? .grantedExplicitly : .unknown, for: .declarativeNetRequestWithHostAccess)
+    }
   }
 
   /// An uninstalled extension's WebKit data (what WebKit kept for its clone: its compiled rules) goes, as Chromium's does:

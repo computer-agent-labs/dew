@@ -230,6 +230,53 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("a rule that swaps a page's script for the extension's own stand-in (as uBlock Origin Lite's do) works on a WebKit page as on a Chromium page, a dynamic-URL stand-in too",
+             timeout: 90, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/dnr-redirect-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "dnr-redirect-first"])
+        let host = try await Self.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let context = host.context(for: id)
+        ctx.expectEqual(context?.permissionStatus(for: .declarativeNetRequestWithHostAccess), .grantedExplicitly,
+                        "WebKit's copy may redirect (declarativeNetRequest and host access in Chromium)")
+        ctx.log("WebKit's copy: problems \(host.statuses.first { $0.id == id }?.problems ?? []); declarativeNetRequest "
+                + "\(context.map { "\($0.permissionStatus(for: .declarativeNetRequest).rawValue)" } ?? "-"), all hosts "
+                + "\(context.map { "\($0.permissionStatus(for: URL(string: "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js")!).rawValue)" } ?? "-")")
+        // The fixture's two ad scripts: swapped, each says so (no request leaves; nothing needs the network).
+        var seen: [String: [String]] = [:]
+        for alt in [true, false] {
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "dnr-redirect-\(alt ? "c" : "w")"], alt: alt)
+          ctx.expectEqual(page.pageEngine, alt ? .chromium : .webkit, "the page in its engine")
+          let ads = try await ctx.waitForJS(page, "window.__ads", timeout: 30)
+          let swapped = (try await ctx.js(page, "JSON.stringify((window.__dnrStandIns || []).slice().sort())").string) ?? "[]"
+          let name = alt ? "Chromium" : "WebKit"
+          ctx.log("\(name): scripts \(ads.brief()), stand-ins that ran \(swapped)")
+          seen[name] = (try? JSONSerialization.jsonObject(with: Data(swapped.utf8))) as? [String] ?? []
+        }
+        // Each kind of redirect (to an extension path, to a data: URL, by a regex substitution) and a block, on scripts
+        // from a host that doesn't resolve: both engines run the extension's own stand-in (WebKit doesn't follow a
+        // redirect to a data: URL, and logs it).
+        var kinds: [String: [String]] = [:]
+        for alt in [true, false] {
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/redirects.html",
+                                                                query: ["n": "dnr-kinds-\(alt ? "c" : "w")"], alt: alt)
+          let outcome = try await ctx.waitForJS(page, "window.__redirects", timeout: 30)
+          let ran = (try await ctx.js(page, "JSON.stringify(window.__ran.slice().sort())").string) ?? "[]"
+          ctx.log("\(alt ? "Chromium" : "WebKit") redirect kinds: \(outcome.brief()), ran \(ran)")
+          kinds[alt ? "Chromium" : "WebKit"] = (try? JSONSerialization.jsonObject(with: Data(ran.utf8))) as? [String] ?? []
+        }
+        ctx.expect(kinds["Chromium"]?.contains("path") == true && kinds["WebKit"]?.contains("path") == true,
+                   "a redirect to the extension's own file runs in both engines", "\(kinds)")
+        ctx.expectEqual(seen["Chromium"] ?? [], ["adsense", "gpt"], "on a Chromium page both stand-ins ran")
+        ctx.expectEqual(seen["WebKit"] ?? [], seen["Chromium"] ?? [], "on a WebKit page the same stand-ins ran")
+      }
+
       s.test("clones: an update's old version and an uninstalled extension's clone go, the extension's own files stay, and a file of the clone's own names in its folder is never written through",
              timeout: 30, requires: []) { ctx in
         let fm = FileManager.default

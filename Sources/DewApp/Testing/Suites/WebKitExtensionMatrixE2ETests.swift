@@ -224,8 +224,8 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(webkit, chromium, "\(entry.name)'s main feature works on a WebKit page as on a Chromium page")
       }
       if case .blocksAds = entry.feature {
-        // A local page (the fixture at 127.0.0.1): uBlock Origin Lite and Ghostery spare it on Chromium, WebKit's compiled
-        // rules don't. Logged, not failed, until C3 carries those rule conditions over.
+        // The local ad fixture in each engine: logged, not failed (a blocker's stand-in script, its redirect rules, loads
+        // and reads as an ad that loaded).
         var local: [String] = []
         for alt in [true, false] {
           if let (_, page) = try? await Self.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "matrix-local"], alt: alt),
@@ -329,8 +329,8 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           return "-"
         case .blocksAds:
           // A public page that loads ad networks' requests (read-only visit): what of them loaded. Not the local fixture:
-          // uBlock Origin Lite and Ghostery let a 127.0.0.1 page's ad requests through on Chromium (their rules spare
-          // local pages), while WebKit's compiled rules don't.
+          // a blocker's stand-in script for an ad network (its redirect rules) loads there, and reads as an ad that
+          // loaded.
           func adRequests() async throws -> Int {
             // The page stays in its engine: on WebKit's list for the WebKit check, off every list for Chromium's.
             let listed = DRMRouteMatcher.e2eHosts

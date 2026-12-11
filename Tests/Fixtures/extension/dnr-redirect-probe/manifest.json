@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Dew DNR Redirect Probe",
+  "version": "1.0",
+  "description": "C3 E2E: static rules that swap an ad network's script for the extension's own stand-in (as uBlock Origin Lite does), one a plain web-accessible resource and one with a dynamic URL.",
+  "permissions": [
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "stand-ins",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "stand-in.js",
+        "stand-in-path.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    },
+    {
+      "resources": [
+        "stand-in-dynamic.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+[
+  {
+    "id": 1,
+    "priority": 16,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "extensionPath": "/stand-in.js"
+      }
+    },
+    "condition": {
+      "urlFilter": "||pagead2.googlesyndication.com/pagead/js/adsbygoogle",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 16,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "extensionPath": "/stand-in-dynamic.js"
+      }
+    },
+    "condition": {
+      "urlFilter": "||securepubads.g.doubleclick.net/tag/js/gpt",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 16,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "extensionPath": "/stand-in-path.js"
+      }
+    },
+    "condition": {
+      "urlFilter": "||dew-redirect-test.invalid/path.js",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 16,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "url": "data:text/javascript,window.__ran.push('url')"
+      }
+    },
+    "condition": {
+      "urlFilter": "||dew-redirect-test.invalid/url.js",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 16,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "regexSubstitution": "data:text/javascript,window.__ran.push('\\1')"
+      }
+    },
+    "condition": {
+      "regexFilter": "^https://dew-redirect-test\\.invalid/(regex)\\.js",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 16,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||dew-redirect-test.invalid/blocked.js",
+      "resourceTypes": [
+        "script"
+      ]
+    }
+  }
+]
