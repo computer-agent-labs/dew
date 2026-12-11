@@ -10,8 +10,9 @@ import DewCore
 /// **Bold** and *italic* in the text; key caps under the title for a command dialog.
 ///
 /// `fillsWidth` (`ContentModalCard(width: nil)`): as wide as it's given, the title and text across it; `buttonsSideBySide`:
-/// two buttons in one row at one width, the main one on the right, while both fit whole with their key caps, else one above
-/// another (without key caps where even that is too narrow).
+/// two or more buttons in one row at one width (three or more at least 128 pt each), the way out first and the main one on
+/// the right, while all fit whole with their key caps, else one above another (without key caps where even that is too
+/// narrow).
 @MainActor
 final class PromptCard: NSView {
   struct Button {
@@ -120,7 +121,7 @@ final class PromptCard: NSView {
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
-  /// `ContentModalCard.buttonsSideBySide` (with two buttons).
+  /// `ContentModalCard.buttonsSideBySide` (with two or more buttons).
   private let sideBySide: Bool
   /// Two buttons that share the row equally, the main one on the right (design rules K3, K8's opt-in row), rather than
   /// the leading card's row at their own widths (`ModalButtonRow`).
@@ -146,7 +147,7 @@ final class PromptCard: NSView {
     widenedWidth = width
     self.fillsWidth = fillsWidth
     shareRow = buttonsShareRow && buttons.count == 2
-    sideBySide = (buttonsSideBySide || buttonsShareRow) && buttons.count == 2
+    sideBySide = buttonsSideBySide && buttons.count >= 2 || buttonsShareRow && buttons.count == 2
     glass = PanelGlass(app: app)
     self.content = content
     self.contentSpacing = contentSpacing
@@ -655,12 +656,13 @@ final class PromptCard: NSView {
     return frames
   }
 
-  /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
-  /// stacked, with key caps while the widest fits with them.
+  /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while all fit whole at one width (three or
+  /// more at least 128 pt each, design rule K3), else stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
     guard sideBySide else { return (false, true) }
     let widest = buttons.map(\.idealWidth).max() ?? 0
-    if widest * 2 + 8 <= inner { return (true, true) }
+    let n = CGFloat(buttons.count)
+    if (buttons.count > 2 ? max(widest, 128) : widest) * n + 8 * (n - 1) <= inner { return (true, true) }
     // A shared row stays one row: its key caps make the room.
     if shareRow { return (true, false) }
     return (false, widest <= inner)
@@ -835,9 +837,11 @@ final class PromptCard: NSView {
       let arrangement = buttonRow(inner)
       if sideBySide { for button in buttons { button.showsKeys = arrangement.caps } }
       if arrangement.row {
-        // The main one on the right (macOS order), both at one width.
-        let ordered = zip(buttons, specs).sorted { ($0.1.role == .mainAction ? 1 : 0) < ($1.1.role == .mainAction ? 1 : 0) }.map(\.0)
-        let w = (inner - 8) / 2
+        // macOS order, all at one width: the main one on the right; of three or more, the way out on the left.
+        func rank(_ role: ActionButtonRole) -> Int { role == .mainAction ? 2 : role == .cancelAction && buttons.count > 2 ? 0 : 1 }
+        let ordered = zip(buttons, specs).sorted { rank($0.1.role) < rank($1.1.role) }.map(\.0)
+        let n = CGFloat(buttons.count)
+        let w = (inner - 8 * (n - 1)) / n
         for (k, button) in ordered.enumerated() { button.frame = CGRect(x: 20 + CGFloat(k) * (w + 8), y: y, width: w, height: ActionButton.height) }
         return
       }
