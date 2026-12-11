@@ -1254,12 +1254,13 @@ final class StripRow: NSView {
     // Use the shared 4 pt plate gap (`Metrics.topBarPlateGap`) so every trailing button (Ask Dew, Focus, Downloads,
     // Side Page, All Pages) shares one uniform 32 pt pitch in both fitting and placement.
     let buttonGap = Metrics.topBarPlateGap
-    func placeCluster(_ cluster: ButtonCluster) -> CGRect {
+    func placeCluster(_ cluster: ButtonCluster, overflow: Bool = true) -> CGRect {
       cluster.layoutMotion = layoutMotion
-      cluster.showsOverflow = true
+      cluster.showsOverflow = overflow
       let rowHeight = Metrics.topBarRowHeight
       let width = cluster.fit(room: max(0, end - buttonGap - x - 2 * 112))
-      end -= buttonGap + width
+      // Nothing to show (all its buttons in the next row's "…"): no gap kept for it either.
+      if width > 0 { end -= buttonGap + width }
       let frame = CGRect(x: end, y: ((height - rowHeight) / 2).rounded(), width: width, height: rowHeight)
       let resized = abs(cluster.frame.width - frame.width) > 0.5 || abs(cluster.frame.height - frame.height) > 0.5
       put(cluster, frame)
@@ -1285,12 +1286,18 @@ final class StripRow: NSView {
       DewAgentButton.show(barDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
       _ = placeCluster(barButtons)
     }
+    // With every one of the title row's buttons folded, its "…" would sit right after the sidebar's: one "…" then, the
+    // title row's, listing the sidebar's folded buttons first (as the rows read) and its own after; the sidebar's row
+    // draws none, and its buttons get that room. While customizing each row keeps its own "…": each is its own drop area,
+    // in its own outline, and its list holds that row's buttons to edit.
+    let joins = showsBar && barButtons.showsOnlyOverflow && !barButtons.state.editing && !buttons.state.editing
     let showsButtons = !buttons.state.items.isEmpty || buttons.state.editing
     buttons.isHidden = !showsButtons
     if showsButtons {
       DewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
-      buttonsProbe.frame = placeCluster(buttons)
+      buttonsProbe.frame = placeCluster(buttons, overflow: !joins)
     }
+    barButtons.joined = joins && showsButtons && !buttons.folded.isEmpty ? .init(place: buttons.place, items: buttons.folded) : nil
     // The pills take what's between, leaving + its room; + follows the last pill (2 pt on: its own 35 pt box centres its
     // glyph), at the row's end once the pills fill it.
     var plusSize = newPage.intrinsicContentSize

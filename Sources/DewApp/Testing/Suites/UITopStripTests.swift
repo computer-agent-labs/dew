@@ -453,6 +453,148 @@ extension UISuites {
       ctx.expect(app.preferences.enableAutoHideTopBar, "the stored setting is as it was")
     }
 
+    // The strip holds two rows of buttons side by side: the sidebar's, then the title row's, each folding into its own
+    // "…". With every one of the title row's folded, its "…" would sit right after the sidebar's: one shows then, listing
+    // both rows' folded buttons, the sidebar's first. While customizing each row keeps its own.
+    s.test("sidebar at the top and bottom: a narrow strip shows one \"…\" for both rows, its list holds both rows' folded buttons and runs each; customizing gives each row its own",
+           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let layout = app.layout
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      let placement = app.sidebarPlacement
+      let savedButtons = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
+      let frame = w.frame
+      ctx.onCleanup {
+        app.buttonEditing.done()
+        app.preferences.buttonLayout = savedButtons
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        w.setFrame(frame, display: true)
+        app.setLeftPanel(showing: shown, floating: floating)
+        app.sidebarPlacement = placement
+      }
+      let ids = try await ctx.workspace(d, "Strip overflow", tree: [("a", []), ("b", [])],
+                                        urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let page = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == ids["a"] }, "page a")
+      app.actions.goToTab(page)
+      _ = try await ctx.readyBrowser(d, w, ids["a"])
+      ctx.onCleanup { if page.pinned { page.pinned = false } }
+      // Three favorites in their well, as a person's strip often has: the rows run short of room sooner (at the bottom,
+      // with no window buttons in the strip, the title row keeps a button at the least width without them).
+      var favorites: [BrowserTab] = []
+      ctx.onCleanup { for tab in favorites { app.library.removeFavorite(tab) } }
+      for (path, title) in [("/nav/a.html", "Nav A"), ("/nav/b.html", "Nav B"), ("/nav/c.html", "Nav C")] {
+        if let tab = app.actions.addFavorite(url: try ctx.fixture(path), title: title, open: false) { favorites.append(tab) }
+      }
+      ctx.expect(favorites.count == 3, "three favorites", "\(favorites.count)")
+      // Dew's own layout (Ask Dew in the sidebar's row; focus mode and the side page's in the title row's) and two of the
+      // person's own in each row.
+      var buttons = ButtonLayout.standard
+      let sidebarOwn: [CommandID] = [.moveMainPage, .copyLinkMainPage], barOwn: [CommandID] = [.pinMainPage, .zoomReset]
+      for id in sidebarOwn { buttons.add(id, to: .sidebar) }
+      for id in barOwn { buttons.add(id, to: .topBar) }
+      app.preferences.buttonLayout = buttons
+      let sidebarIDs = ["topbar.dewAgent"] + sidebarOwn.map { "topbar.own.\($0.rawValue)" }
+      let barIDs = [ButtonLayout.BuiltIn.focusMode, .splitScreen].map { "topbar.\($0.anchorName)" } + barOwn.map { "topbar.own.\($0.rawValue)" }
+      // Its own button: a folded built-in's guide anchor rides on the "…" (a probe in an `AnchorHost`), which isn't it.
+      @MainActor func visible(_ id: String) -> Bool {
+        E2EViewFrames.tagged(id, in: w).map { found in !sequence(first: found.view, next: \.superview).contains { $0 is AnchorHost } } ?? false
+      }
+      @MainActor func strip() -> NSRect? { E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true) }
+      let (sideMore, barMore) = ("topbar.overflow.sidebar", "topbar.overflow.topBar")
+      /// `w` (and the list, when open) in light and in dark, then the theme as it was.
+      @MainActor func captureBoth(_ name: String, list: NSWindow? = nil) async {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.5)
+          ctx.capture(w, "\(name)-\(scheme.rawValue)")
+          if let list { ctx.capture(list, "\(name)-list-\(scheme.rawValue)") }
+        }
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+      // A 2x run (`DEW_E2E_PIXEL_2X`): on the host's Retina screen, for 2x captures; nothing otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let home = w.frame
+
+      for edge in [SidebarPlacement.top, .bottom] {
+        w.setFrame(NSRect(x: home.minX, y: home.minY, width: 1300, height: frame.height), display: true)
+        app.setLeftPanel(showing: true, floating: false)
+        app.sidebarPlacement = edge
+        try await ctx.waitUntil("the strip is docked at the \(edge.rawValue)", timeout: 3) { strip() != nil && layout.showLeftPanel }
+        await ctx.sleep(0.6)
+        ctx.expect(barIDs.allSatisfy(visible) && sidebarIDs.allSatisfy(visible) && !visible(sideMore) && !visible(barMore),
+                   "at 1300 pt every button shows, no \"…\" (\(edge.rawValue))")
+        // Narrower step by step: whenever none of the title row's buttons shows, its "…" is the strip's one.
+        var both: CGFloat?
+        for width in stride(from: CGFloat(1300), through: Metrics.windowMinSize.width, by: -20) {
+          w.setFrame(NSRect(x: home.minX, y: home.minY, width: width, height: frame.height), display: true)
+          await ctx.sleep(0.25)
+          let barShows = barIDs.contains(where: visible)
+          ctx.log("\(edge.rawValue) \(Int(width)) pt: sidebar \(sidebarIDs.filter(visible).count)/\(sidebarIDs.count)\(visible(sideMore) ? " …" : ""), title row \(barIDs.filter(visible).count)/\(barIDs.count)\(visible(barMore) ? " …" : "")")
+          if visible(sideMore), visible(barMore), let a = E2EViewFrames.frame(sideMore, in: w), let b = E2EViewFrames.frame(barMore, in: w) {
+            ctx.expect(barShows, "at \(Int(width)) pt (\(edge.rawValue)) the two \"…\" have the title row's buttons between them",
+                       "\(NSStringFromRect(a)), \(NSStringFromRect(b))")
+          }
+          if !barShows, visible(barMore), !sidebarIDs.allSatisfy(visible), both == nil { both = width }
+        }
+        let narrow = try ctx.unwrap(both, "a width where both rows fold (\(edge.rawValue))")
+        w.setFrame(NSRect(x: home.minX, y: home.minY, width: narrow, height: frame.height), display: true)
+        await ctx.sleep(0.5)
+        await captureBoth("strip-one-overflow-\(edge.rawValue)")
+        ctx.expect(!visible(sideMore), "at \(Int(narrow)) pt (\(edge.rawValue)) the sidebar's row has no \"…\" of its own")
+
+        // Its list: the sidebar's folded first (they read first), then the title row's; each row runs its own command.
+        let more = try await ctx.visibleControl(barMore, in: w, "the strip's \"…\"")
+        await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+        let foldedSidebar = sidebarOwn.filter { !visible("topbar.own.\($0.rawValue)") }
+        // The last-placed folds first: Copy link.
+        let side = try ctx.unwrap(foldedSidebar.last, "a folded button of the sidebar's row")
+        let (list, sideRow) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(side.rawValue)", timeout: 3)
+        let barRow = try ctx.unwrap(E2EViewFrames.frame("buttonOverflow.command:\(CommandID.pinMainPage.rawValue)", in: list),
+                                    "the title row's Pin page in the list")
+        // Window points, from the bottom up: higher is first.
+        ctx.expect(sideRow.minY > barRow.minY, "the sidebar's folded buttons come first",
+                   "\(NSStringFromRect(sideRow)), \(NSStringFromRect(barRow))")
+        await E2EInput.click(at: NSPoint(x: sideRow.midX, y: sideRow.midY), in: list, via: .send)
+        try await ctx.waitUntil("the sidebar's \(side.rawValue) ran from the list", timeout: 3) { env.lastExecutedCommandID == side }
+        if env.modals.modal != nil { env.modals.dismiss() }
+        await ctx.sleep(0.3)
+        let again = try await ctx.visibleControl(barMore, in: w, "the strip's \"…\"")
+        await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
+        let (list2, pinRow) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(CommandID.pinMainPage.rawValue)", timeout: 3)
+        await E2EInput.click(at: NSPoint(x: pinRow.midX, y: pinRow.midY), in: list2, via: .send)
+        try await ctx.waitUntil("the title row's Pin page ran from the list", timeout: 3) {
+          env.lastExecutedCommandID == .pinMainPage && page.pinned
+        }
+        page.pinned = false
+        await ctx.sleep(0.4)
+        // The strip with its list open, light and dark (a list of its own: a theme change makes its rows again).
+        let third = try await ctx.visibleControl(barMore, in: w, "the strip's \"…\"")
+        await E2EInput.click(at: NSPoint(x: third.midX, y: third.midY), in: w)
+        let (list3, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(side.rawValue)", timeout: 3)
+        await captureBoth("strip-one-overflow-open-\(edge.rawValue)", list: list3)
+        list3.orderOut(nil)
+        await ctx.sleep(0.3)
+
+        // Customizing: each row its own "…" again (its drop area, its list that row's buttons to edit).
+        env.run(.editButtons)
+        try await ctx.waitUntil("customizing (\(edge.rawValue))", timeout: 3) { app.buttonEditing.isEditing }
+        try await ctx.waitUntil("each row's own \"…\" while customizing (\(edge.rawValue))", timeout: 3) { visible(sideMore) && visible(barMore) }
+        await ctx.sleep(0.6)
+        ctx.capture(w, "strip-one-overflow-customize-\(edge.rawValue)")
+        app.buttonEditing.done()
+        try await ctx.waitUntil("one \"…\" again once customizing ends (\(edge.rawValue))", timeout: 3) {
+          !app.buttonEditing.isEditing && !visible(sideMore) && visible(barMore)
+        }
+      }
+    }
+
     // The AppKit app drew the floating strip's shadow at the window's width on the first show after a hide by the
     // toggle: a 3 s main-thread stall (a plane the width squared, blurred on the CPU; `CardShadow`).
     s.test("sidebar at the top: the first show after a hide by its shortcut has no long main-thread stretch",

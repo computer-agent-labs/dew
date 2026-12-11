@@ -494,7 +494,14 @@ final class ButtonCluster: NSView {
   /// Set from the owner's layout: it reads again and lays itself out, without asking the owner for another layout.
   var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
   /// Narrower than `TopBar.wholeRowWidth`, the sidebar's row hides what has no room, with no "…".
-  var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
+  /// Off, its list goes too if open: it hung from a "…" that's gone.
+  var showsOverflow = true {
+    didSet {
+      guard showsOverflow != oldValue else { return }
+      if !showsOverflow { overflowPopover?.close() }
+      needsLayout = true
+    }
+  }
 
   /// Items of its place it doesn't show here (the strip's row leaves out Lazy Search: its + opens a new page in it);
   /// all of them while customizing, so a drop lands where the layout says. Empty by default.
@@ -510,6 +517,26 @@ final class ButtonCluster: NSView {
     }
   }
   var openProject: ((NSView) -> Void)?
+  /// The folded buttons of the row just before this one, whose own "…" would sit right beside this one's
+  /// (`SidebarStrip`: the sidebar's buttons before the title row's, with every one of the title row's folded). That row
+  /// draws no "…", and its folded buttons are listed here first, as the rows read. Nil: none. Set after this row's `fit`:
+  /// it only adds to a "…" that shows for this row's own folded buttons.
+  var joined: ButtonOverflowList.Joined? {
+    didSet {
+      guard joined != oldValue else { return }
+      overflowList?.joined = joined
+      needsLayout = true
+    }
+  }
+
+  /// Every one of its buttons folded into its "…": only the "…" shows (`fit`'s last choice).
+  var showsOnlyOverflow: Bool {
+    guard let fold = fitted?.fold else { return false }
+    return fold.shown.isEmpty && !fold.folded.isEmpty
+  }
+
+  /// The buttons its last `fit` (or `show`) folded.
+  var folded: [ButtonLayout.Item] { fitted?.fold.folded ?? [] }
 
   /// The "…" shows for `fold`: something folded, or the project (`overflowProject`).
   private func hasMore(_ fold: ButtonFold) -> Bool { !fold.folded.isEmpty || overflowProject != nil }
@@ -1052,8 +1079,8 @@ final class ButtonCluster: NSView {
       if !fold.shown.isEmpty { x += gap }
       layOverflow()
     }
-    // Folded into the "…", a built-in's guide anchor is on the "…".
-    let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
+    // Folded into the "…", a built-in's guide anchor is on the "…" (the row before's too, when its folded are listed here).
+    let anchors = ButtonLayout.anchorIDs(showsMore ? (joined?.items ?? []) + fold.folded : [])
     if anchors != taggedAnchors {
       // Each id's host is made once and kept, hidden while its button is out (a hidden view isn't found by its anchor):
       // a row folding and unfolding with each toggle of a right sidebar made and dropped them every time.
@@ -1155,6 +1182,7 @@ final class ButtonCluster: NSView {
       return
     }
     let list = ButtonOverflowList(app: app, place: place, items: fitted?.fold.folded ?? [])
+    list.joined = joined
     list.project = overflowProject
     list.openProject = { [weak self] in if let self { self.openProject?(self.overflow) } }
     overflowList = list

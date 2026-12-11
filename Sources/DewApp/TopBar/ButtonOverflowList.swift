@@ -299,6 +299,18 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
   }
   var extraRows: [ExtraRow] = [] { didSet { if extraRows != oldValue { rebuild() } } }
   var items: [ButtonLayout.Item] { didSet { if items != oldValue { rebuild() } } }
+  /// Another row's folded buttons, listed before this place's (`ButtonCluster.joined`): its "…" isn't drawn, as it would
+  /// sit right beside this one. Each keeps its own place, to edit. With none joined the list is as it always was (design
+  /// rule K1: the same list, extended).
+  struct Joined: Equatable {
+    var place: ButtonLayout.Place
+    var items: [ButtonLayout.Item]
+  }
+  var joined: Joined? { didSet { if joined != oldValue { rebuild() } } }
+  /// What it lists, in order, each with its place: the joined row's, then this place's.
+  private var listed: [(item: ButtonLayout.Item, place: ButtonLayout.Place)] {
+    (joined.map { j in j.items.map { ($0, j.place) } } ?? []) + items.map { ($0, place) }
+  }
   /// A local page whose project button folded into this "…" (`ProjectFold.folded`): its row first, opening its card
   /// (`openProject`) from the "…" (`ButtonOverflowList.project`).
   var project: BrowserTab? { didSet { if project !== oldValue { rebuild() } } }
@@ -346,7 +358,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
 
   /// Its height for what it lists.
   var fittingHeight: CGFloat {
-    let n = CGFloat(items.count) + (editing ? 0 : 1 + CGFloat(extraRows.count)) + (projectRow ? 1 : 0)
+    let n = CGFloat(listed.count) + (editing ? 0 : 1 + CGFloat(extraRows.count)) + (projectRow ? 1 : 0)
     let gaps = CGFloat(max(0, rows.count - 1)) * 2 + (editing ? 0 : 9 + 2)
     return 6 + n * ButtonListRow.height + gaps + 6
   }
@@ -441,7 +453,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       }
       rows.append(row)
     }
-    for item in items {
+    for (item, place) in listed {
       let info = BarButtons.describe(item, env: env, library: app.library)
       if editing {
         rows.append(EditableRow(app: app, item: item, place: place, title: info.title, icon: info.icon) { [weak self] in self?.close() })
