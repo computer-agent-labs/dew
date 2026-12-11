@@ -453,11 +453,35 @@ extension UISuites {
 
       // Projects' Side page has the keyboard, and the split screen closes as it lands from Home (no Side page there):
       // Main is lit, as the Side page hands Main the keyboard.
-      let (p0, p2) = (try page(p, 0), try page(p, 2))
+      let (p0, p2, t1) = (try page(p, 0), try page(p, 2), try page(t, 1))
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.toggleTabInSideView(p2)
       try await sideHasKeys(projects, p2, "side-closed")
       try await swipeCase("side-closed")
+
+      // A quick chain from Home, Third's Side page with the keyboard too: the swipe to Projects is caught still
+      // settling, Projects lands at once with the panes held for the chain, and the chain goes on to Third. At each
+      // landing the preview standing in lights what the list does, and the list still does once the chain settles
+      // (the keyboard moved as each landed, not once the panes show).
+      await d.e2eSelectWorkspace(id: t.ws)
+      app.actions.toggleTabInSideView(t1)
+      try await sideHasKeys(third, t1, "chain")
+      try await sideHasKeys(projects, p2, "chain")
+      app.actions.goToWorkspace(home)
+      try await ready("chain", next: projects)
+      let first = try ctx.unwrap(row.debugBeginSwipe(), "chain: the first swipe began")
+      await drag(first, release: -0.75)
+      let second = try ctx.unwrap(row.debugBeginSwipe(), "chain: the second swipe began")
+      try ctx.require(app.currentWorkspace === projects && app.presentationHold != nil, "chain: Projects landed mid-chain, the panes held")
+      _ = await handedOff("chain, Projects mid-chain", projects) { row.swipe.view?.isCovered == true }
+      await drag(second)
+      let atThird = await handedOff("chain, Third", third) { row.swipe.isActive || row.swipe.view?.isCovered == true }
+      try ctx.require(app.currentWorkspace === third, "chain: landed on Third")
+      try await ctx.waitUntil("chain: the chain settles", timeout: 5) { app.presentationHold == nil }
+      await ctx.sleep(0.6)
+      let settled = lit(third, preview: false)
+      ctx.expect(settled == atThird, "chain: once the chain settles the list lights what it did as Third landed",
+                 "landed: \(readable(atThird)); settled: \(readable(settled))")
 
       // Projects' page in front is in a folder (its rows on a card): lit as its own, not drawn as another workspace's.
       let folder = try ctx.unwrap(app.actions.createFolder(in: projects, name: "Reading"), "folder")

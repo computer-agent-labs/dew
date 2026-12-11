@@ -1015,7 +1015,7 @@ final class WorkspaceRowController {
     app.swipeLanding()
     let left = app.currentWorkspace
     SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
-    app.holdLanded()
+    app.swipeLanded()
     swipe.view?.prepareLive()
     let listed = app.dragController.tabList?.listedWorkspaceID == target.id
     if !listed { swipe.view?.coverLive(with: target) }
@@ -1178,7 +1178,7 @@ final class WorkspaceRowController {
       holdPanesForChain()
       app.swipeLanding()
       SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
-      app.holdLanded()
+      app.swipeLanded()
     } else if handoffToken != nil, let landing = swipe.handoff, app.currentWorkspace?.id == landing.id {
       target = landing
       handoffToken = nil
@@ -1230,7 +1230,7 @@ final class WorkspaceRowController {
     swipe.land(on: target)
     app.swipeLanding()
     SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
-    app.holdLanded()
+    app.swipeLanded()
     let token = UUID()
     handoffToken = token
     Task { @MainActor [weak self] in

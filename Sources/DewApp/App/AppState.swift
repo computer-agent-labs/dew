@@ -553,6 +553,16 @@ final class AppState {
     presentationHold = hold
   }
 
+  /// A swipe landed on the current workspace (each landing of a chain too): a Side page with the keyboard that the split
+  /// screen won't show hands it to Main now, as the swipe's preview showed (`PreviewLook`). The engine would move it only
+  /// once Main's page shows (`focusDisplayedPage`), which waits for a chain to settle or the window to be key.
+  func swipeLanded() {
+    if let ws = currentWorkspace, ws.liveState.focusedOn == .secondary, !splitScreenShowsSideTab {
+      ws.liveState.focusedOn = .primary
+    }
+    holdLanded()
+  }
+
   /// A landing during the hold: the cover takes that workspace's colour. (The pages passed through keep their cards:
   /// a page's cards are its own, `PageCards`.)
   func holdLanded() {
