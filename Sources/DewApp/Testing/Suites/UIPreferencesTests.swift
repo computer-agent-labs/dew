@@ -607,6 +607,48 @@ extension UISuites {
       ctx.capture(w, "preferences-sign-in-prompts")
     }
 
+    // A question's Cancel takes a click on its grey "esc" as on the rest of it: the key's word is part of the button, not
+    // a text of its own that keeps the click (it did, selectable). The card's question and the wide one, over Settings.
+    s.test("settings: a question's Cancel takes a click on its esc, in the card and in the wide dialog",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.onCleanup { env.modals.dismiss() }
+      env.modals.present(.accountPreferences(.profiles))
+      try await ctx.waitUntil("Settings on Profiles", timeout: 5) {
+        PreferencesView.sheets(for: env).map { $0.bounds.width > 100 } ?? false
+      }
+      let prefs = try ctx.unwrap(PreferencesView.sheets(for: env), "Settings")
+      @MainActor func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+      for large in [false, true] {
+        let what = large ? "the wide dialog" : "the card"
+        var cancelled = false
+        let operation = SensitiveOperation(title: "Delete “Sample”?", message: "Its pages, history and website data are deleted.",
+                                           icon: .symbol("trash.fill"),
+                                           buttons: [ModalButton(title: "Delete", style: .mildDanger, action: {}),
+                                                     ModalButton(title: "Cancel", style: .cancelAction, action: { cancelled = true })],
+                                           large: large)
+        prefs.ask("e2e.escHint", operation)
+        // Its "esc": the word in the Cancel button's key caps, where it shows in the window.
+        @MainActor func esc() -> NSRect? {
+          guard let cancel = descendants(of: prefs).first(where: {
+            $0 is PromptCard.ActionButton && $0.accessibilityLabel() == "Cancel" && AccessibilityFixes.isDrawn($0)
+          }) else { return nil }
+          return descendants(of: cancel).compactMap { $0 as? NSTextField }.first { $0.stringValue == "esc" }
+            .map { $0.convert($0.bounds, to: nil) }
+        }
+        try await ctx.waitUntil("\(what): Cancel's esc on screen", timeout: 3) { esc().map { $0.width > 2 } ?? false }
+        await ctx.sleep(0.4)  // the question in place (its motion over)
+        let hint = try ctx.unwrap(esc(), "\(what): Cancel's esc")
+        await E2EInput.click(at: NSPoint(x: hint.midX, y: hint.midY), in: w)
+        try await ctx.waitUntil("\(what): a click on esc cancelled it", timeout: 2) {
+          cancelled && PreferencesView.sheets(for: env)?.shownSheet == nil
+        }
+        await ctx.sleep(0.4)
+      }
+    }
+
     // The pinned-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
     // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Advanced (the
     // switch is in its Experimental group) throughout.

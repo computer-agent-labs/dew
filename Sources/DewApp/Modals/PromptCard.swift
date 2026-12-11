@@ -1137,6 +1137,8 @@ final class PromptCard: NSView {
             let field = Label(labelWithAttributedString: NSAttributedString(string: text, attributes: [
               .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
             ]))
+            // A label from an attributed string is selectable: it showed a text cursor over the key's word.
+            field.isSelectable = false
             let fs = field.intrinsicContentSize
             field.frame = CGRect(x: x - 2, y: (17 - fs.height) / 2, width: fs.width, height: fs.height)
             caps.addSubview(field)
@@ -1178,6 +1180,9 @@ final class PromptCard: NSView {
     override func mouseExited(with event: NSEvent) { pointerInside = false; needsLayout = true }
     // The first click in a window that isn't key presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// One target: a click on its title or its key caps is the button's. A key cap's word (Cancel's "esc") took the
+    /// click itself, so the button did nothing.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {
       // Off (its spec's, or its owner's `isEnabled`): no press, as a `.disabled` SwiftUI button.
