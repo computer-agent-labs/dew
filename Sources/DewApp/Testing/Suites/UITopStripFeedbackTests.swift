@@ -1368,12 +1368,12 @@ extension UISuites {
           frame("strip.drawer") != nil && frame("strip.pill.\(a1.id.uuidString)") != nil
         }
         await ctx.sleep(0.5)
-        // The page's own row is the drawer's top (the list's 6 pt and the row's 2 under the panel's edge), its name
-        // said once: no title row repeats it (2026-12-07).
+        // The page's own row is the drawer's top (the list's 6 pt and the row's pill inset under the panel's edge), its
+        // name said once: no title row repeats it (2026-12-07).
         let drawer = try ctx.unwrap(frame("strip.drawer"), "the drawer")
         let (parent, sub) = (try ctx.unwrap(pill(a.id), "a's row"), try ctx.unwrap(pill(a1.id), "a1's row"))
-        ctx.expect(abs(drawer.maxY - parent.maxY - 8) < 1, "\(edge): a's row is the drawer's top",
-                   "\(drawer.maxY - parent.maxY) pt under its top edge")
+        ctx.expect(abs(drawer.maxY - parent.maxY - (6 + RowSize.pillInset)) < 1, "\(edge): a's row is the drawer's top",
+                   "\(drawer.maxY - parent.maxY) pt under its top edge, expected \(6 + RowSize.pillInset)")
         let named = [a, a1, try t.page("a2"), try t.page("a3")].filter { $0.titleForTabRow == a.titleForTabRow }.count
         try ctx.require(!a.titleForTabRow.isEmpty, "a has a name")
         ctx.expectEqual(drawerLabels(a.titleForTabRow).count, named, "\(edge): a's name shows on its row only (and on rows named alike)")
@@ -1493,7 +1493,8 @@ extension UISuites {
       let drawer = try ctx.unwrap(frame("strip.drawer"), "the folder's drawer")
       let row = try ctx.unwrap(pill(c.id), "c's row")
       ctx.expectEqual(drawerLabels("Launch plan").count, 1, "the folder's name on its title row")
-      ctx.expect(abs(drawer.maxY - row.maxY - 38) < 1, "its pages start under the title row", "\(drawer.maxY - row.maxY) pt under the top edge")
+      ctx.expect(abs(drawer.maxY - row.maxY - (36 + RowSize.pillInset)) < 1, "its pages start under the title row",
+                 "\(drawer.maxY - row.maxY) pt under the top edge, expected \(36 + RowSize.pillInset)")
       ctx.expect(E2EViewFrames.visibleFrame("strip.drawer.done", in: w) == nil, "no ✓ on the title row at rest")
       let name = try ctx.unwrap(drawerLabels("Launch plan").first.map { $0.convert($0.bounds, to: nil) }, "the folder's name")
       await E2EInput.hover(to: NSPoint(x: name.minX + 20, y: name.midY), in: w)
