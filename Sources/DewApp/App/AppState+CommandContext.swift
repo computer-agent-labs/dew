@@ -320,6 +320,7 @@ extension AppState: CommandContext {
   var favoriteURLs: [URL] { library.favorites(for: currentWorkspace).compactMap(\.url) }
   var favoriteIDs: [UUID] { library.favorites(for: currentWorkspace).map(\.id) }
   func goToFavorite(_ tabID: UUID) { library.allFavorites.first { $0.id == tabID }.map(actions.goToFavorite) }
+  func favoriteRowsRaised(from: Int, to: Int) { revealFavoriteRows(upTo: to) }
   func isFavorite(_ tabID: UUID) -> Bool { library.allFavorites.contains { $0.id == tabID } }
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { findTab(tabID).map(effects.miniWindows.showsAlreadyOpenPage) ?? false }
   func canMakeFavorite(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canMakeFavorite) ?? false }
@@ -1467,5 +1468,37 @@ extension AppState: CommandContext {
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone
     }
     return snapshot
+  }
+}
+
+extension AppState {
+  /// The reveal's rows as the grid shows them: none once the rows went below what the raises reached.
+  var favoriteRowsRevealShown: Int {
+    preferences.favoriteRows >= sidebar.favoriteRowsRevealTop ? sidebar.favoriteRowsReveal : 0
+  }
+
+  /// How long the new rows' room stays open before it settles back (the open and close moves are on top of it).
+  static let favoriteRowsRevealHold: TimeInterval = 1.6
+
+  /// "Favorite rows" raised here to `rows`: the sidebar's grid opens for a moment by all the room the rows now have,
+  /// every row past the favorites' own up to `rows`, their places as the empty places a dragged page shows, then
+  /// settles back (`Favorites`, `Sidebar`). A raise while one shows opens it further and holds again, so steps toward a
+  /// goal grow it a row at a time. Only where the grid is on screen: the sidebar's column, shown; not the top or bottom
+  /// strip, nor a hidden sidebar. None with "Allow animations" off (design rule M1).
+  func revealFavoriteRows(upTo rows: Int) {
+    guard rows > 0, AnimationPolicy.app.enabled, layout.showLeftPanel, !sidebarPlacement.isHorizontal,
+          actions.showsFavorites(in: currentWorkspace) else { return }
+    sidebar.favoriteRowsRevealEnd?.cancel()
+    sidebar.favoriteRowsReveal = rows
+    sidebar.favoriteRowsRevealTop = rows
+    let end = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.sidebar.favoriteRowsRevealEnd = nil
+      self.sidebar.favoriteRowsReveal = 0
+    }
+    sidebar.favoriteRowsRevealEnd = end
+    // Held once it has opened: the open move's length, then the hold.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.response(Animation.slowSmoothResponse) + Self.favoriteRowsRevealHold,
+                                  execute: end)
   }
 }

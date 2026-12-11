@@ -357,6 +357,124 @@ extension UISuites {
       }
     }
 
+    // Raised here, the grid opens by all the room the rows now have, every row past the favorites' own empty, for a moment
+    // and settles back; a run of steps opens it further, a row a step. Not from sync (the preference set directly), not
+    // going down (a decrease while it shows closes it), not with animations off; in a short window, no taller than the
+    // column has room for. Frames in light and dark through a 2 → 6 run, and frames for a short video, sampled in real time
+    // (the hold is a timer).
+    s.test("applets: a new Favorite row shows its empty places for a moment, then the grid settles back",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      let (rowsBefore, scheme, policy, reduce, frame) = (app.preferences.favoriteRows, app.colorScheme, AnimationPolicy.app,
+                                                         Motion.reduceMotionOverride, w.frame)
+      ctx.onCleanup {
+        Self.removeFavorites(app, except: before)
+        app.preferences.favoriteRows = rowsBefore
+        app.colorScheme = scheme
+        AnimationPolicy.app = policy
+        Motion.reduceMotionOverride = reduce
+        w.setFrame(frame, display: true)
+      }
+      AnimationPolicy.app = .enabled
+      Motion.reduceMotionOverride = false
+      app.preferences.favoriteRows = BrowserLibrary.defaultFavoriteRows
+      let tree = try await ctx.workspace(d, "Favorite reveal", tree: [("a", [])])
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      var n = 150
+      while app.actions.favoritePlacesLeft > 0 {
+        n += 1
+        _ = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "\(n)"]), open: false), "applet \(n)")
+      }
+      @MainActor func height() -> CGFloat { E2EViewFrames.frame("applets", in: w)?.height ?? 0 }
+      try await ctx.waitUntil("six favorites in two rows", timeout: 5) { abs(height() - FavoriteGrid.height(places: 6, width: 200)) < 1 }
+      let rest = height(), row = FavoriteGrid.tileHeight + FavoriteGrid.rowSpacing
+      @MainActor func backToTwo() async throws {
+        app.preferences.favoriteRows = 2   // as sync sets it: no reveal
+        try await ctx.waitUntil("two rows, nothing shown", timeout: 4) { app.favoriteRowsRevealShown == 0 && abs(height() - rest) < 1 }
+      }
+      @MainActor func raise() throws { _ = try DewSettings.set("favorite-rows", to: String(app.preferences.favoriteRows + 1), env: env) }
+      // One step up (2 → 3): the third row's places.
+      try raise()
+      ctx.expectEqual(app.favoriteRowsRevealShown, 3, "the room up to three rows")
+      try await ctx.waitUntil("open by a row", timeout: 2) { abs(height() - (rest + row)) < 1 }
+      try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 && abs(height() - rest) < 1 }
+      // Straight to six (2 → 6, one change): rows three to six at once.
+      try await backToTwo()
+      _ = try DewSettings.set("favorite-rows", to: "6", env: env)
+      try await ctx.waitUntil("open by four rows", timeout: 2) { abs(height() - (rest + 4 * row)) < 1 }
+      try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 && abs(height() - rest) < 1 }
+      // A 2 → 6 run of steps, a Change every 0.35 s, in each look: it opens a row further each step.
+      for look in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = look
+        try await backToTwo()
+        await ctx.sleep(0.4)
+        for step in 3...6 {
+          try raise()
+          await ctx.sleep(0.35)
+          ctx.capture(w, "favorite-rows-reveal-\(look.rawValue)-\(step)")
+        }
+        try await ctx.waitUntil("open by four rows", timeout: 2) { abs(height() - (rest + 4 * row)) < 1 }
+        await ctx.sleep(0.8)
+        ctx.capture(w, "favorite-rows-reveal-\(look.rawValue)-hold")
+        try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 && abs(height() - rest) < 1 }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "favorite-rows-reveal-\(look.rawValue)-settled")
+      }
+      // Frames for a short video: the same run, 10 frames a second for 3.6 s.
+      app.colorScheme = .light
+      try await backToTwo()
+      let videoStart = Date()
+      var raised = 2
+      for i in 0..<36 {
+        let wait = Double(i) / 10 - Date().timeIntervalSince(videoStart)
+        if wait > 0 { await ctx.sleep(wait) }
+        if raised < 6, Double(i) >= Double(raised - 2) * 3.5 { try raise(); raised += 1 }
+        ctx.capture(w, String(format: "favorite-rows-reveal-video-%02d", i))
+      }
+      try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 }
+      // Rows going down while it shows (an Undo, a card going down) close it at once.
+      try await backToTwo()
+      try raise()
+      try await ctx.waitUntil("open", timeout: 2) { abs(height() - (rest + row)) < 1 }
+      _ = try DewSettings.set("favorite-rows", to: "2", env: env)
+      ctx.expectEqual(app.favoriteRowsRevealShown, 0, "gone with the row")
+      try await ctx.waitUntil("closed at once, before its hold ends", timeout: 1) { abs(height() - rest) < 1 }
+      try await ctx.waitUntil("its timer ends it", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 }
+      // A short window: up to ten rows (eight empty) is no taller than the column has room for; the title stays on screen.
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: 520), display: true)
+      await ctx.sleep(0.6)
+      _ = try DewSettings.set("favorite-rows", to: "10", env: env)
+      await ctx.sleep(0.8)
+      let content = try ctx.unwrap(w.contentView?.bounds, "content")
+      ctx.expect(height() < rest + 8 * row && height() < content.height - 120, "capped to the column's room", "\(height())")
+      w.setFrame(frame, display: true)
+      try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 }
+      // None: from sync (the preference set directly), going down, or with animations off.
+      try await backToTwo()
+      app.preferences.favoriteRows = 3
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.favoriteRowsReveal, 0, "sync's change shows nothing")
+      _ = try DewSettings.set("favorite-rows", to: "2", env: env)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.favoriteRowsReveal, 0, "going down shows nothing")
+      AnimationPolicy.app = .disabled
+      _ = try DewSettings.set("favorite-rows", to: "3", env: env)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.favoriteRowsReveal, 0, "animations off: nothing")
+      // Reduce Motion: it still shows (the room at once, its places crossfading).
+      AnimationPolicy.app = .enabled
+      Motion.reduceMotionOverride = true
+      _ = try DewSettings.set("favorite-rows", to: "4", env: env)
+      ctx.expectEqual(app.favoriteRowsRevealShown, 4, "Reduce Motion: shown, without the glide")
+      try await ctx.waitUntil("settled back", timeout: 4) { app.sidebar.favoriteRowsReveal == 0 }
+    }
+
     // Found (10-01): on a favorite whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
     // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
     // tests cover it); the keys go through the pipeline with the main window's real focus.

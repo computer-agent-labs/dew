@@ -1515,6 +1515,14 @@ struct CommandBarRequest: Sendable, Equatable {
 @MainActor
 @Observable
 final class SidebarUIState {
+  /// The rows the favorites' grid shows the room up to for a moment after the person raised "Favorite rows" here
+  /// (`AppState.revealFavoriteRows`): the new rows' places empty. 0 the rest of the time.
+  var favoriteRowsReveal = 0
+  /// The rows the reveal's raises reached: rows below that (an Undo, a card going down, sync) end it at once, so no
+  /// empty place shows for a row that's gone (`AppState.favoriteRowsRevealShown`).
+  var favoriteRowsRevealTop = 0
+  /// Ends the reveal once its hold is over; another raise meanwhile starts the hold again.
+  @ObservationIgnored var favoriteRowsRevealEnd: DispatchWorkItem?
   /// The sidebar's frame (window top-left coordinates), registered by the sidebar view; past the window's left edge
   /// while the sidebar is hidden, nil while it isn't shown at all (HTML fullscreen).
   @ObservationIgnored var frameInWindow: CGRect?

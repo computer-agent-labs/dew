@@ -327,6 +327,9 @@ public protocol CommandContext: AnyObject {
   var favoriteRows: Int { get set }
   /// Settings › Pages & Links "When switching workspaces" (`WorkspaceSwitchLanding`): last visited page or new page.
   var workspaceSwitchLanding: WorkspaceSwitchLanding { get set }
+  /// The person raised "Favorite rows" here (Dew Agent's card, `dew settings`; never sync): the sidebar's grid shows the
+  /// new rows' room for a moment.
+  func favoriteRowsRaised(from: Int, to: Int)
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.
@@ -662,6 +665,7 @@ public extension CommandContext {
   var favoriteURLs: [URL] { [] }
   var favoriteIDs: [UUID] { [] }
   func goToFavorite(_ tabID: UUID) {}
+  func favoriteRowsRaised(from: Int, to: Int) {}
   func isFavorite(_ tabID: UUID) -> Bool { false }
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { false }
   func canMakeFavorite(_ tabID: UUID) -> Bool { false }

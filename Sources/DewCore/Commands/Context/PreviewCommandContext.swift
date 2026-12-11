@@ -346,6 +346,7 @@ public final class PreviewCommandContext: CommandContext {
   public func makeFavorite(_ tabID: UUID) { madeFavorites.append(tabID); record("pinAsApplet(\(tabID))") }
   public func unfavorite(_ tabID: UUID) { madeFavorites.removeAll { $0 == tabID }; record("unfavorite(\(tabID))") }
   public func goToFavorite(_ tabID: UUID) { activeFavoriteID = tabID; record("goToFavorite(\(tabID))") }
+  public func favoriteRowsRaised(from: Int, to: Int) { record("favoriteRowsRaised(\(from), \(to))") }
   public func goToNextWorkspace() { goToNextWorkspace(opensNewPage: true) }
   public func goToNextWorkspace(opensNewPage: Bool) {
     lastWorkspaceSwitchOpensNewPage = opensNewPage

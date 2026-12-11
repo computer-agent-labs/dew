@@ -26,6 +26,12 @@ final class Favorites: NSView {
   private var observation: StateObservation?
   /// A page dragged that this set can take: one outline around the set (r13, 3 pt out), lit while the page is over it.
   private let dropOutline = DropOutline()
+  /// The empty places of the rows "Favorite rows" just added, shown for a moment under the grid
+  /// (`AppState.revealFavoriteRows`): the dashed outline a dragged page's places show, unlit.
+  private var revealOutlines: [DropOutline] = []
+  /// Rows of empty places shown under the grid for a moment (`AppState.revealFavoriteRows`), as many as the sidebar
+  /// gives them room for (`Sidebar`, which lays the section out that much taller).
+  var revealRows = 0 { didSet { if revealRows != oldValue { needsLayout = true } } }
   private var wasDragging = false
   /// The tiles' order and favorite scope last laid out: only a reorder within the same scope moves tiles on fastSnap.
   private var lastScope: FavoriteScope?
@@ -105,6 +111,7 @@ final class Favorites: NSView {
     var hidesAdd = false
     /// How many favorites the set takes ("Favorite rows", `BrowserLibrary.favoriteLimit`).
     var limit = BrowserLibrary.defaultFavoriteLimit
+
     /// ⌥-hold's numbered places (the current workspace's set only).
     var numbered: [Int] = []
     /// The open favorite's tile, when it's this window's current workspace's.
@@ -267,6 +274,31 @@ final class Favorites: NSView {
     return FavoriteGrid.height(places: places, width: width)
   }
 
+  /// The new rows' empty places under the grid's last row (`top`), three a row at the grid's columns, fading in as the
+  /// grid opens and out as it settles back (with Reduce Motion, the crossfade alone: design rule M7).
+  private func layoutReveal(rows: Int, below top: CGFloat, width: CGFloat) {
+    let columns = FavoriteGrid.frames(places: BrowserLibrary.favoritesPerRow, width: width)
+    let wanted = rows * columns.count
+    while revealOutlines.count < wanted {
+      let outline = DropOutline()
+      outline.layer.opacity = 0
+      outline.layer.zPosition = 4
+      layer?.addSublayer(outline.layer)
+      revealOutlines.append(outline)
+    }
+    let fade = AnimationPolicy.app(.easeInOut(duration: Motion.reduceMotion ? 0.15 : 0.25))
+    for (i, outline) in revealOutlines.enumerated() {
+      let on = i < wanted
+      if on {
+        let column = columns[i % columns.count]
+        let y = top + FavoriteGrid.rowSpacing + CGFloat(i / columns.count) * (FavoriteGrid.tileHeight + FavoriteGrid.rowSpacing)
+        outline.update(CGRect(x: column.minX, y: y, width: column.width, height: FavoriteGrid.tileHeight), in: bounds,
+                       color: shown.accent, lit: false, appearance: effectiveAppearance)
+      }
+      if (outline.layer.opacity > 0.5) != on { LayerMotion.set(outline.layer, "opacity", to: on ? 1 : 0, animation: fade) }
+    }
+  }
+
   private func openPicker() {
     guard let workspace, app.actions.favoritePlacesLeft(in: workspace) > 0 else { return }
     app.commandSystem?.env.modals.present(.favoritePicker)
@@ -308,6 +340,7 @@ final class Favorites: NSView {
       dropArea.frame = CGRect(x: 0, y: 0, width: width, height: FavoriteGrid.tileHeight)
       dropArea.accent = shown.accent
       dropOutline.update(dropArea.frame, in: bounds, color: shown.accent, lit: isDropTarget, appearance: effectiveAppearance)
+      layoutReveal(rows: 0, below: 0, width: width)
       return
     }
     dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: shown.accent, lit: isDropTarget,
@@ -317,6 +350,7 @@ final class Favorites: NSView {
     let showPlus = places > favorites.count && !shown.sidebarDragging && shown.editsFavorites && !shown.hidesAdd
     let shownColumns = FavoriteGrid.shownColumns(width: width)
     let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
+    layoutReveal(rows: revealRows, below: FavoriteGrid.height(places: places, width: width), width: width)
     var seen = Set<UUID>()
     for (index, tab) in favorites.enumerated() {
       guard let tile = tiles[tab.id] else { continue }

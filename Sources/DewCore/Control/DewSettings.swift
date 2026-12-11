@@ -372,7 +372,10 @@ public enum DewSettings {
                              keywords: "favorites favourites more rows applets tiles grid limit how many add six nine twelve thirty ten",
                              get: { String($0.context.favoriteRows) },
                              set: { env, value in
+                               let before = env.context.favoriteRows
                                env.context.favoriteRows = Int(value).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
+                               // Raised here (not by sync, which sets the preference itself): the grid shows the new room.
+                               if env.context.favoriteRows > before { env.context.favoriteRowsRaised(from: before, to: env.context.favoriteRows) }
                              })
     setting.choiceAliases = favoriteRowsAliases
     return setting

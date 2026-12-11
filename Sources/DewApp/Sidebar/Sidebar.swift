@@ -286,6 +286,12 @@ final class Sidebar: NSView {
       guard let self else { return }
       let was = self.shown
       self.shown = self.readShown()
+      // The new rows' room opens and settles back on the big reveal's spring (design rule M1); with Reduce Motion at once,
+      // its places crossfading (design rule M7, `Favorites`).
+      if was.favoriteRevealRows != self.shown.favoriteRevealRows, was.workspace == self.shown.workspace, self.window != nil {
+        self.relayout(Motion.reduceMotion ? nil : AnimationPolicy.app(.slowSmooth))
+        return
+      }
       // The favorites coming in for a drag (none yet), or going after it: the title and list slide, the set fades in.
       // Not on a workspace or profile switch (one with favorites and one with none): that swaps in place.
       if was.showsFavorites != self.shown.showsFavorites, was.workspace == self.shown.workspace,
@@ -433,6 +439,9 @@ final class Sidebar: NSView {
     var favoriteCount = 0
     /// How many favorites the set takes (`BrowserLibrary.favoriteLimit`): whether a "+" adds a place to the grid.
     var favoriteLimit = BrowserLibrary.defaultFavoriteLimit
+    /// The rows the grid shows the room up to for a moment after "Favorite rows" went up here
+    /// (`AppState.revealFavoriteRows`): their places past the favorites' rows empty. 0 the rest of the time.
+    var favoriteRevealRows = 0
     /// The Pinned section (Classic sidebar off), and then the room under the title to the list.
     var pinnedSection = false
     var titleToList: CGFloat = 10  // `titleToActions`
@@ -455,6 +464,7 @@ final class Sidebar: NSView {
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
       shown.favoriteLimit = app.library.favoriteLimit
+      if shown.favoriteCount > 0 { shown.favoriteRevealRows = app.favoriteRowsRevealShown }
       if shown.favoriteCount > 0 {
         shown.showsFavorites = true
       } else if Favorites.showsEmptyDropTab(app, in: workspace) {
@@ -1294,7 +1304,16 @@ final class Sidebar: NSView {
       favoritesTab.isHidden = true
       favoritesTab.syncDropFrame(visible: false)
       y += row ? 0 : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
-      let h = Favorites.height(width: columnWidth, count: shown.favoriteCount, limit: shown.favoriteLimit)
+      let grid = Favorites.height(width: columnWidth, count: shown.favoriteCount, limit: shown.favoriteLimit)
+      // The reveal: the rows past the grid's up to the rows the raise reached, all their places empty; no more than the
+      // column has room for, keeping the workspace's title and two page rows under it (the list never scrolls under it).
+      let pitch = FavoriteGrid.tileHeight + FavoriteGrid.rowSpacing
+      let gridRows = FavoriteGrid.rows(places: FavoriteGrid.places(favorites: shown.favoriteCount, limit: shown.favoriteLimit,
+                                                                  width: columnWidth), width: columnWidth)
+      let room = c.maxY - y - grid - Self.favoritesToTitle - RowSize.title - 2 * RowSize.pitch - SidebarCornerButton.cell - 16
+      let revealRows = min(max(0, shown.favoriteRevealRows - gridRows), max(0, Int((room / pitch).rounded(.down))))
+      favorites.revealRows = revealRows
+      let h = grid + CGFloat(revealRows) * pitch
       LayerMotion.set(favorites, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
       y += h + Self.favoritesToTitle
     } else {
