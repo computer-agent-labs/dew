@@ -112,7 +112,8 @@ extension UISuites {
       }
       await ctx.sleep(0.3)
 
-      // A built-in dragged from the top bar into the title bar, before copy link.
+      // A built-in dragged from the top bar into the title bar, dropped on copy link's leading edge: copy link starts the
+      // title bar's right-hand side, so it lands right after it.
       let focusAt = try await center("topbar.focusMode", "focus mode")
       let link = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
       let gesture = await E2EDragGesture.begin(at: focusAt, in: w)
@@ -121,10 +122,10 @@ extension UISuites {
       ctx.expect(shown("buttonEditor.dragging"), "the button follows the pointer")
       ctx.capture(w, "buttons-customize-dragging")
       await gesture.release()
-      try await ctx.waitUntil("focus mode is in the title bar, before copy link", timeout: 3) {
+      try await ctx.waitUntil("focus mode is in the title bar, right after copy link", timeout: 3) {
         let title = layout().titleBar
         guard let f = title.firstIndex(of: .builtIn(.focusMode)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
-        return f < l && !layout().topBar.contains(.builtIn(.focusMode))
+        return f == l + 1 && !layout().topBar.contains(.builtIn(.focusMode))
       }
       try await ctx.waitUntil("drawn in the title bar", timeout: 3) { shown("topbar.button.focusMode") && !shown("topbar.focusMode") }
 
@@ -155,10 +156,10 @@ extension UISuites {
       let result = try await ctx.visibleControl("buttonEditor.result.\(rename.rawValue)", in: w, "Rename page's result")
       let linkNow = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
       await E2EInput.drag(from: NSPoint(x: result.midX, y: result.midY), to: NSPoint(x: linkNow.minX + 3, y: linkNow.midY), in: w)
-      try await ctx.waitUntil("Rename page dragged into the title bar, before copy link", timeout: 3) {
+      try await ctx.waitUntil("Rename page dragged into the title bar, right after copy link", timeout: 3) {
         let title = layout().titleBar
         guard let r = title.firstIndex(of: .command(rename)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
-        return r < l && !layout().topBar.contains(.command(rename))
+        return r == l + 1 && !layout().topBar.contains(.command(rename))
       }
 
       // The − hides split screen, with Undo (the toast's, and ⌘Z) putting it back where it was; the panel's Hidden lists it.
@@ -187,15 +188,16 @@ extension UISuites {
         !layout().contains(.splitScreen) && shown("buttonEditor.hidden.splitScreen")
       }
 
-      // Downloads (none, so hidden: its chip under Shown when needed) dragged from its chip into the title bar, before copy
-      // link: it moves there, still hidden, and shows there once a download starts. Its chip's − hides it.
+      // Downloads (none, so hidden: its chip under Shown when needed) dragged from its chip onto copy link's leading edge:
+      // it moves into the title bar right after copy link, still hidden, and shows there once a download starts. Its
+      // chip's − hides it.
       let chip = try await ctx.visibleControl("buttonEditor.whenNeeded.downloads", in: w, "Downloads' chip")
       let linkThen = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
       await E2EInput.drag(from: NSPoint(x: chip.midX + 20, y: chip.midY), to: NSPoint(x: linkThen.minX + 3, y: linkThen.midY), in: w)
-      try await ctx.waitUntil("Downloads moved into the title bar, before copy link", timeout: 3) {
+      try await ctx.waitUntil("Downloads moved into the title bar, right after copy link", timeout: 3) {
         let title = layout().titleBar
         guard let dl = title.firstIndex(of: .builtIn(.downloads)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
-        return dl < l && !layout().topBar.contains(.builtIn(.downloads))
+        return dl == l + 1 && !layout().topBar.contains(.builtIn(.downloads))
       }
       ctx.expect(shown("buttonEditor.whenNeeded.downloads") && !shown("topbar.button.downloads"), "still hidden there, its chip listed")
       let download = app.downloads.start(AccountDataSuites.RunningDownload())
@@ -206,7 +208,7 @@ extension UISuites {
         }
         try await ctx.waitUntil("a download: Downloads shows where it was put, its chip gone", timeout: 3) {
           guard let dl = E2EViewFrames.frame("topbar.button.downloads", in: w), let l = E2EViewFrames.frame("topbar.button.link", in: w) else { return false }
-          return dl.maxX <= l.minX + 1 && !shown("buttonEditor.whenNeeded.downloads")
+          return dl.minX >= l.maxX - 1 && !shown("buttonEditor.whenNeeded.downloads")
         }
       }
       try await ctx.waitUntil("no downloads: hidden again, its chip back", timeout: 3) {
