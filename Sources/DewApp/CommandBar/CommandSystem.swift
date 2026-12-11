@@ -436,6 +436,7 @@ final class CommandSystem {
     if let session = lazySearchSession, session.modalID == modalID { return session.model }
     // The New Page's own search coming back from under another bar or a dialog keeps its model, its text with it.
     if let kept = NewPageSearchHost.keptModel(for: request, env: env) {
+      kept.ignoreHeldModifiers()   // Opened again: the modifiers of the keys that brought it back don't count.
       lazySearchSession = (modalID, kept)
       return kept
     }

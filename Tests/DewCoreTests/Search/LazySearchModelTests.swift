@@ -1430,6 +1430,41 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(second.activeModifiers.isEmpty)
   }
 
+  func testModifiersHeldFromTheOpeningShortcutDontCount() {
+    // ⌘⇧K: ⇧ is still down as Command line opens. It stays the plain bar while ⇧ is held and when it's let go.
+    env.keyboard.currentModifiers = [.command]
+    env.keyboard.currentModifiers = [.command, .shift]
+    let model = makeModel(LazySearchRequest(filter: .command))
+    XCTAssertTrue(model.pressedModifiers.isEmpty)
+    XCTAssertFalse(model.openInSide)
+    env.keyboard.currentModifiers = [.shift]
+    XCTAssertFalse(model.openInSide, "⌘ let go first, ⇧ still held")
+    model.applyLockGesture([.shift])
+    XCTAssertTrue(model.lockedModifiers.isEmpty, "⇧ held on past the long-press doesn't lock Side Page")
+    env.keyboard.currentModifiers = []
+    XCTAssertFalse(model.openInSide)
+    // ⇧ pressed again: Side Page, as any ⇧ pressed in the bar.
+    env.keyboard.currentModifiers = [.shift]
+    XCTAssertTrue(model.openInSide)
+    model.applyLockGesture([.shift])
+    XCTAssertEqual(model.lockedModifiers, .side)
+    env.keyboard.currentModifiers = []
+
+    // ⌥ the same: one held from the opening keys isn't Here, one pressed while it's up is, beside the held ⇧.
+    env.keyboard.currentModifiers = [.option, .shift]
+    let held = makeModel()
+    XCTAssertTrue(held.activeModifiers.isEmpty)
+    env.keyboard.currentModifiers = [.shift]
+    env.keyboard.currentModifiers = [.option, .shift]
+    XCTAssertEqual(held.pressedModifiers, .here)
+    env.keyboard.currentModifiers = []
+
+    // A bar opened for a Side Page keeps it: it's locked by the request, not held.
+    env.keyboard.currentModifiers = [.shift]
+    XCTAssertTrue(makeModel(LazySearchRequest(modifiers: .side)).openInSide)
+    env.keyboard.currentModifiers = []
+  }
+
   func testJumpingToATabInAnotherWorkspace() {
     let model = makeModel()
     model.searchText = "verge"

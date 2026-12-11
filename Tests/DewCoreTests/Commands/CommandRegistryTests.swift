@@ -719,6 +719,15 @@ final class CommandRegistryTests: XCTestCase {
       XCTAssertEqual(context.primaryTabID, page, "\(name): the New Page stays")
       XCTAssertFalse(context.log.contains("closeTab(\(page))"), "\(name)")
     }
+    // ⇧⌘K (Command line under "Always the website") with its ⇧ still down, the search up: Command line, not Side Page.
+    func heldShiftCommandLine(_ style: String) {
+      env.keyboard.currentModifiers = [.command]
+      env.keyboard.currentModifiers = [.command, .shift]
+      env.run(.lazySearchCommands, keyboardShortcut: true)
+      XCTAssertEqual(model.filter, .command, "\(style) ⇧⌘K: Command line in the page's own search")
+      XCTAssertFalse(model.openInSide, "\(style) ⇧⌘K: the ⇧ held from it isn't Side Page")
+      env.keyboard.currentModifiers = []
+    }
     let plain: [(String, () -> Void)] = [
       ("Space, ⌘J", { self.env.run(.lazySearch, keyboardShortcut: true) }),
       ("⌥⌘N in the window", { self.env.run(.searchFromAnyApp, keyboardShortcut: true) }),
@@ -753,6 +762,7 @@ final class CommandRegistryTests: XCTestCase {
       XCTAssertEqual(env.modals.modal, newPageBar(), "\(name), left: brings it back")
       XCTAssertEqual(model.filter, filter, "\(name), left: in its mode")
     }
+    heldShiftCommandLine("Modern")
 
     model.clearForLeaving()
     env.run(.lazySearchInSide, keyboardShortcut: true)
@@ -851,6 +861,10 @@ final class CommandRegistryTests: XCTestCase {
       XCTAssertNil(model.filter, "Classic \(name), then ⌘J: back to the plain search")
       carets = model.fieldCaretRequests
     }
+    heldShiftCommandLine("Classic")
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertNil(model.filter, "Classic ⇧⌘K, then ⌘J: back to the plain search")
+    carets = model.fieldCaretRequests
     env.run(.lazySearchInSide, keyboardShortcut: true)
     classicStays("⇧Space")
     caret("⇧Space")

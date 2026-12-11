@@ -575,6 +575,8 @@ public final class CommandEnvironment {
         if key == .plain, !classic { leaveNewPagesOwnSearch(page) }
         return true
       }
+      // The modifiers of the key that got here (⇧⌘K's ⇧) don't count in the search that's up.
+      model.ignoreHeldModifiers()
       if classic {
         switch key {
         case .plain:

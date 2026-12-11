@@ -11,7 +11,28 @@ public final class KeyboardModeState {
 
   /// Currently held modifiers (∩ flagsThatMatter).
   public internal(set) var currentModifiers: ShortcutModifiers = [] {
-    didSet { if currentModifiers != oldValue { onCommandPreloadModifiersChanged?() } }
+    didSet {
+      guard currentModifiers != oldValue else { return }
+      let pressed = currentModifiers.subtracting(oldValue)
+      if !pressed.isEmpty {
+        modifierPresses += 1
+        for flag in Self.trackedFlags where pressed.contains(flag) { lastPress[flag] = modifierPresses }
+      }
+      onCommandPreloadModifiersChanged?()
+    }
+  }
+  /// Counts modifier presses (a key going down): read when something opens, `modifiers(pressedAfter:)` then tells a
+  /// modifier pressed since from one still held from before (⌘⇧K's ⇧ as Command line opens).
+  @ObservationIgnored public private(set) var modifierPresses = 0
+  /// Each modifier's last press, as `modifierPresses` counted it then. Kept after its release.
+  @ObservationIgnored private var lastPress: [ShortcutModifiers: Int] = [:]
+  private static let trackedFlags: [ShortcutModifiers] = [.command, .control, .option, .shift, .function]
+
+  /// The modifiers of `flags` (by default the ones held now) less those last pressed at or before `presses`, an earlier
+  /// `modifierPresses`: one held down since then doesn't count until it's let go and pressed again.
+  public func modifiers(_ flags: ShortcutModifiers? = nil, pressedAfter presses: Int) -> ShortcutModifiers {
+    let flags = flags ?? currentModifiers
+    return flags.subtracting(ShortcutModifiers(Self.trackedFlags.filter { (lastPress[$0] ?? .max) <= presses }))
   }
   /// Invoked when `currentModifiers` changes (owned exclusively by `CommandSystem` to re-evaluate speculative
   /// preloading when `⌥` / `⌘` / `⇧` changes while Lazy Search is open). Never observed by views.

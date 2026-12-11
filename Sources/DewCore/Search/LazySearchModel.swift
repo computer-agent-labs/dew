@@ -268,6 +268,7 @@ public final class LazySearchModel {
     self.textAsOpened = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
     self.lockedModifiers = request.modifiers ?? []
+    self.modifierPressesAtOpen = env.keyboard.modifierPresses
     self.createLastTab = request.createLastTab
     self.requestIsPrivate = request.isPrivate
     self.targetTabID = request.tabID
@@ -394,9 +395,10 @@ public final class LazySearchModel {
   }
 
   /// Double-tap / long-press gesture (from `KeyboardModeState.modifierLockGestureCount`): toggles the lock of every
-  /// pressed modifier.
+  /// pressed modifier. Not one held down since the bar opened (⌘⇧K's ⇧ kept down past the long-press).
   public func applyLockGesture(_ flags: ShortcutModifiers) {
-    for modifier in LazySearchModifiers.allCases where LazySearchModifiers.pressed(flags).contains(modifier) {
+    let pressed = LazySearchModifiers.pressed(env.keyboard.modifiers(flags, pressedAfter: modifierPressesAtOpen))
+    for modifier in LazySearchModifiers.allCases where pressed.contains(modifier) {
       togglePin(modifier)
     }
   }
@@ -486,7 +488,18 @@ public final class LazySearchModel {
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
   public func sectionTitle(ofOptionAt index: Int) -> String { flatSectionTitles[safe: index] ?? "" }
 
-  public var pressedModifiers: LazySearchModifiers { .pressed(env.keyboard.currentModifiers) }
+  /// The modifiers held, less any held down since the bar opened: ⇧ still down from ⌘⇧K (or ⌥ from a shortcut with ⌥)
+  /// doesn't turn on Side Page (or Here). Let go and pressed again, it does. A bar that asks for Side Page opens with it
+  /// locked (`LazySearchRequest.modifiers`), not held.
+  public var pressedModifiers: LazySearchModifiers {
+    .pressed(env.keyboard.modifiers(pressedAfter: modifierPressesAtOpen))
+  }
+  /// `KeyboardModeState.modifierPresses` as the bar opened, or took a key again (`ignoreHeldModifiers`).
+  @ObservationIgnored private var modifierPressesAtOpen: Int
+
+  /// The bar opened again with this model (the New Page's own search coming back) or its keys pressed while it's up
+  /// (Lazy Search's keys on the New Page's own search, in either style): the modifiers held for them don't count either.
+  public func ignoreHeldModifiers() { modifierPressesAtOpen = env.keyboard.modifierPresses }
 
   public func allowedModifiers(for option: LazySearchOption) -> LazySearchModifiers {
     let side = pressedModifiers.union(lockedModifiers).contains(.side)

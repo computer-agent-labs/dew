@@ -345,5 +345,45 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, two.ws), [two["d"]], "no copy of it opened in the workspace that was in front")
       try await ctx.waitUntil("the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
     }
+
+    // ⇧⌘K (Command line under "Always the website"): ⇧ is still down as the bar opens. The bar is the plain one while it's
+    // held, held on past the long-press, and let go; ⇧ pressed again turns on Side Page. Modifier changes go through the
+    // keyboard pipeline as a real flagsChanged does; the key itself is the command it runs.
+    s.test("lazy search: ⇧ held from ⇧⌘K doesn't turn on Side Page; pressed again it does",
+           timeout: 30, requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      @MainActor func flags(_ flags: ShortcutModifiers) {
+        system.pipeline.handleFlagsChanged(flags, timestamp: ProcessInfo.processInfo.systemUptime)
+      }
+      ctx.onCleanup {
+        flags([])
+        system.env.modals.dismiss()
+      }
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+      flags(.command)
+      flags([.command, .shift])
+      system.env.run(.lazySearchCommands)
+      try await ctx.waitUntil("Command line open", timeout: 3) { system.currentLazySearchModel?.filter == .command }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      await ctx.sleep(0.3)
+      ctx.capture(w, "lazy-search-command-line-shift-held")
+      ctx.expect(!model.openInSide, "⇧ held from ⇧⌘K: not Side Page")
+      flags(.shift)
+      await ctx.sleep(system.env.timing.modifierLongPress + 0.3)
+      ctx.expect(!model.openInSide, "⌘ let go, ⇧ held on: still not Side Page")
+      ctx.expect(model.lockedModifiers.isEmpty, "⇧ held past the long-press locks nothing: \(model.lockedModifiers.rawValue)")
+      flags([])
+      await ctx.sleep(system.env.timing.modifierDoubleTap + 0.1)
+      ctx.expect(!model.openInSide, "⇧ let go: nothing changes")
+      flags(.shift)
+      try await ctx.waitUntil("⇧ pressed again: Side Page", timeout: 2) { model.openInSide }
+      await ctx.sleep(0.2)
+      ctx.capture(w, "lazy-search-command-line-shift-pressed-again")
+      flags([])
+      ctx.expect(model.lockedModifiers.isEmpty, "a plain press locks nothing")
+    }
   }
 }
