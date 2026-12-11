@@ -6,7 +6,7 @@ import DewCore
 /// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
 /// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito and the workspace's
-/// own colours (Theme: "Default" or the colours' names, over a strip: Default, the colour presets, 🎨 for the picker).
+/// own colours (Theme: the app theme it follows or the colours' names, over tiles: App, three colours, + for the picker).
 /// Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
@@ -32,7 +32,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognito = NSSwitch()
   private let themeLabel = Label(labelWithString: "Theme")
   private let themeHelp = HelpIcon()
-  /// The workspace's colours in words (`Workspace.theme`): "Default", or their names ("Blue and pink").
+  /// The workspace's colours in words (`Workspace.theme`): the app theme it follows ("Magic"), or their names ("Lilac",
+  /// "Teal and pink").
   private let themeValue = Label(labelWithString: "Default")
   private let themeStrip: ThemeStrip
   /// The switch at 80 % (`scaleEffect(0.8, anchor: .trailing)`): laid out at its full size, drawn smaller toward its
@@ -67,6 +68,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var hasPages = false
     /// Its own colours (`Workspace.theme`); nil: the app's theme.
     var theme: CustomTheme?
+    /// The app's theme, which it follows without colours of its own: the Theme row names it.
+    var appTheme = ColorSchemeSetting.magic
     var accent = NSColor.clear
     var background = NSColor.clear
     /// The name being typed (`WorkspaceLiveState.typedTitle`): the field follows it, so a write from elsewhere shows in
@@ -86,6 +89,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       profile = app.library.profile(of: workspace)
       hasPages = !workspace.tabs.isEmpty
       theme = workspace.theme
+      appTheme = app.preferences.colorScheme
       accent = app.palette.accent
       background = app.palette.background
       typedTitle = workspace.liveState.typedTitle
@@ -351,8 +355,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     profileButton.isEnabledButton = !shown.isPrivate && !shown.playground
     incognito.isEnabled = !shown.playground
     // Incognito keeps Ink glass: the row stays, dimmed and taking no click, as Profile's does.
-    themeValue.stringValue = shown.theme?.colourNames ?? "Default"
-    themeStrip.show(shown.theme, enabled: !shown.isPrivate)
+    themeValue.stringValue = shown.theme?.colourNames ?? shown.appTheme.title
+    themeStrip.show(shown.theme, appTheme: shown.appTheme, enabled: !shown.isPrivate)
     for view in [themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { view.isHidden = !showsThemeRow }
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
@@ -574,7 +578,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       row(themeLabel, themeHelp, dimmed: shown.isPrivate, themeValue, CGSize(width: min(ceil(vs.width), 150), height: ceil(vs.height)),
           height: themeLineHeight)
       // `row` went on 12 below the line: the strip sits 8 below it.
-      themeStrip.frame = CGRect(x: 15 - 4, y: y - 12 + 8, width: Self.width - 30 + 8, height: ThemeStrip.height)
+      themeStrip.frame = CGRect(x: 15, y: y - 12 + 8, width: Self.width - 30, height: ThemeStrip.height)
       y += 8 + ThemeStrip.height
     }
     // 80 % about the trailing edge's middle. The sublayer transform turns about the layer's anchor point `a`: a point p
@@ -591,66 +595,62 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// The Theme row's strip, 26 pt tall: "Default" (a pill, ringed while it's in use), the seven colour presets
-  /// (`CustomTheme.colourPresets`) as swatches the picker draws (`CustomTheme.swatch`, 18 pt in a 24 pt button, ringed
-  /// when they're the workspace's colours), and 🎨 for the full picker (on its chip for colours no swatch has), 4 pt
-  /// apart. A click saves at once (`AppState.setWorkspaceTheme`): the window behind the popover is the preview. A swatch
-  /// keeps the workspace's strength and grain, or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
+  /// The Theme row's tiles, in the Extensions tiles' size and grid (`PinnedExtensionsSection`: 48 × 32, r8, five columns
+  /// in the width less the badges' 5 pt), so the two rows line up: App (the app's theme, "App" on the plate), Blush, Sage
+  /// and Sky, and + for the full picker, filled with the workspace's colours when they're none of the three. The chosen
+  /// one carries a check (design rule G6: no ring). A click saves at once (`AppState.setWorkspaceTheme`): the window behind
+  /// the popover is the preview. A colour keeps the workspace's strength and grain, or the app's Personal ones when it
+  /// has none (`WorkspaceTheme.seed`).
+  // Design exception K6: colours are picked by sight, one click each, with the window behind as the preview; a menu
+  // hides them and closes on each pick (2026-12-10).
   final class ThemeStrip: NSView {
-    static let height: CGFloat = 26
+    static let height: CGFloat = PinnedExtensionsSection.tile.height
+    /// The row's three colours, about a third of the hue circle apart and calm; the picker has the rest.
+    static let quickColours = [CustomTheme.colourPresets[0], CustomTheme.colourPresets[3], CustomTheme.colourPresets[5]]
     private let app: AppState
     private let workspace: Workspace
-    /// 🎨: the full picker for this workspace.
+    /// +: the full picker for this workspace.
     var openPicker: (() -> Void)?
-    private let defaultButton = StandardButton()
-    private let defaultLabel = Label(labelWithString: "Default")
-    private var swatches: [StandardButton] = []
-    private var dots: [CALayer] = []
-    private let more = ThemePickerContent.IconButton(symbol: "paintpalette", pointSize: 13, weight: .medium)
-    private var theme: CustomTheme?
-    private var enabled = true
+    /// App and the three colours: one choice, read as a radio group; + is a button beside it.
+    private let choices = Choices()
+    private let appTile: ThemeTile
+    private let colourTiles: [ThemeTile]
+    private let moreTile: ThemeTile
+    private var tiles: [ThemeTile] { [appTile] + colourTiles + [moreTile] }
+
+    private final class Choices: NSView {
+      override var isFlipped: Bool { true }
+    }
 
     init(app: AppState, workspace: Workspace) {
       self.app = app
       self.workspace = workspace
+      appTile = ThemeTile(app: app, kind: .app)
+      colourTiles = Self.quickColours.map { ThemeTile(app: app, kind: .colour($0)) }
+      moreTile = ThemeTile(app: app, kind: .more)
       super.init(frame: .zero)
-      wantsLayer = true
-      DewType.track(defaultLabel, 12, weight: .medium)
-      defaultButton.content.addSubview(defaultLabel)
-      defaultButton.radius = 12
-      defaultButton.hoveredColor = NSColor.labelColor.opacity(0.08)
-      defaultButton.setAccessibilityRole(.button)
-      defaultButton.setAccessibilityIdentifier("workspaceSettings.theme.default")
-      defaultButton.action = { [weak self] in
+      choices.setAccessibilityElement(true)
+      choices.setAccessibilityRole(.radioGroup)
+      choices.setAccessibilityLabel("Theme")
+      addSubview(choices)
+      for tile in [appTile] + colourTiles { choices.addSubview(tile) }
+      addSubview(moreTile)
+      appTile.setAccessibilityIdentifier("workspaceSettings.theme.app")
+      appTile.action = { [weak self] in
         guard let self else { return }
         self.app.setWorkspaceTheme(nil, for: self.workspace.id)
       }
-      addSubview(defaultButton)
-      for preset in CustomTheme.colourPresets {
-        let button = StandardButton()
-        button.radius = 12
-        button.hoveredColor = NSColor.labelColor.opacity(0.08)
-        let dot = StillLayer()
-        dot.cornerRadius = 9
-        button.content.layer?.addSublayer(dot)
-        button.setAccessibilityRole(.button)
-        button.setAccessibilityLabel(preset.name)
-        button.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
-        button.action = { [weak self] in
+      for (tile, preset) in zip(colourTiles, Self.quickColours) {
+        tile.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
+        tile.action = { [weak self] in
           guard let self else { return }
           let base = self.workspace.theme ?? WorkspaceTheme.seed(from: self.app.preferences.customTheme)
           self.app.setWorkspaceTheme(base.taking(preset), for: self.workspace.id)
         }
-        addSubview(button)
-        swatches.append(button)
-        dots.append(dot)
       }
-      more.chipRadius = 12
-      more.setAccessibilityLabel("More colours")
-      more.setAccessibilityIdentifier("workspaceSettings.theme.picker")
-      more.action = { [weak self] in self?.openPicker?() }
-      addSubview(more)
-      ViewAnchors.tag(more, "workspaceSettings.theme.picker")
+      moreTile.setAccessibilityIdentifier("workspaceSettings.theme.picker")
+      moreTile.action = { [weak self] in self?.openPicker?() }
+      ViewAnchors.tag(moreTile, "workspaceSettings.theme.picker")
     }
 
     @available(*, unavailable)
@@ -658,55 +658,191 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
-    /// The workspace's colours (nil: Default) and whether they can change here (not while it's incognito).
-    func show(_ theme: CustomTheme?, enabled: Bool) {
-      self.theme = theme
-      self.enabled = enabled
-      defaultButton.isEnabled = enabled
-      for button in swatches { button.isEnabled = enabled }
-      more.isEnabled = enabled
+    /// The workspace's colours (nil: the app's theme, `appTheme`) and whether they can change here (not while it's
+    /// incognito).
+    func show(_ theme: CustomTheme?, appTheme: ColorSchemeSetting, enabled: Bool) {
+      let quick = Self.quickColours.firstIndex { theme?.uses($0) == true }
+      appTile.show(selected: theme == nil, tip: "App theme, \(appTheme.title)")
+      for (k, tile) in colourTiles.enumerated() {
+        let preset = Self.quickColours[k]
+        tile.show(selected: quick == k, fills: [CustomTheme.swatch(preset.theme.main)], tip: preset.name)
+      }
+      // Colours none of the three are: + wears them, its + kept, so the way to the picker never changes.
+      let own = quick == nil ? theme : nil
+      moreTile.show(selected: false, fills: own?.dots.map(CustomTheme.swatch) ?? [], tip: "More colours",
+                    spoken: own.map { "More colours, now \($0.colourNames)" } ?? "More colours")
+      for tile in tiles { tile.isEnabled = enabled }
       needsLayout = true
     }
 
     override func layout() {
       super.layout()
+      // `PinnedExtensionsSection.layout()`'s grid: five columns at equal widths in the width less the badges' 5 pt, each
+      // tile at its column's leading edge.
+      let size = PinnedExtensionsSection.tile
+      let pitch = (bounds.width - 5 - 4 * 8) / 5 + 8
+      choices.frame = bounds
+      for (k, tile) in tiles.enumerated() {
+        tile.frame = CGRect(x: (CGFloat(k) * pitch).rounded(), y: 0, width: size.width, height: size.height)
+      }
+    }
+  }
+
+  /// One of the Theme row's tiles (`ThemeStrip`): `StandardButton`'s hover and 0.97 press on an r8 continuous plate (the
+  /// Extensions tile's: primary 6 %, 10 % hovered), or on its colours (hard-edged bands, never a blend: design rule C1)
+  /// under a light veil while hovered, with a neutral edge where the colour alone doesn't reach 3:1 on the popover (C10);
+  /// "App" (11 pt medium) and a check beside it, a centred check on a colour, or + (14 pt medium) at primary 75 % or the
+  /// colours' readable ink. The Extensions tile's keyboard stop: with Full Keyboard Access, while drawn, an r8 focus ring,
+  /// Space or Return.
+  final class ThemeTile: StandardButton {
+    enum Kind {
+      case app
+      case colour(CustomTheme.Preset)
+      case more
+    }
+
+    private let app: AppState
+    let kind: Kind
+    private let label = Label(labelWithString: "App")
+    private let check = StillLayer()
+    private let plus = StillLayer()
+    private let veil = StillLayer()
+    private var bands: [StillLayer] = []
+    private var fills: [RGBA] = []
+    private var selected = false
+    private var tipText = ""
+    private var tip: ToolTip?
+
+    init(app: AppState, kind: Kind) {
+      self.app = app
+      self.kind = kind
+      super.init(frame: .zero)
+      radius = 8
+      for sublayer in [veil, check, plus] {
+        sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+      }
+      veil.opacity = 0
+      content.layer?.addSublayer(veil)
+      content.layer?.addSublayer(check)
+      content.layer?.addSublayer(plus)
+      switch kind {
+      case .app:
+        DewType.track(label, 11, weight: .medium)
+        label.textColor = .labelColor
+        content.addSubview(label)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel("App theme")
+      case .colour(let preset):
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(preset.name)
+      case .more:
+        setAccessibilityRole(.button)
+      }
+      tip = ToolTip(on: self, app: app) { [weak self] in self.map { [DewToolTip($0.tipText)] } ?? [] }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Whether it's the workspace's choice, its colours (none: the plate), its tooltip and what VoiceOver says for +.
+    func show(selected: Bool, fills: [RGBA] = [], tip: String, spoken: String? = nil) {
+      self.selected = selected
+      self.fills = fills
+      tipText = tip
+      if case .more = kind { setAccessibilityLabel(spoken ?? tip) } else { setAccessibilityValue(NSNumber(value: selected)) }
+      if fills.isEmpty {
+        color = NSColor.labelColor.opacity(0.06)
+        hoveredColor = NSColor.labelColor.opacity(0.1)
+        pressedColor = nil
+      } else {
+        color = .clear
+        hoveredColor = .clear
+        pressedColor = .clear
+      }
+      needsLayout = true
+    }
+
+    override func hoverChanged() {
+      LayerMotion.replace(veil, "opacity", to: NSNumber(value: hovering && !fills.isEmpty ? 1 : 0),
+                          animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    }
+
+    override func layout() {
+      super.layout()
       let appearance = effectiveAppearance
-      let ring = NSColor.labelColor.opacity(0.85).cgColor(in: appearance)
+      let scale = window?.backingScaleFactor ?? 2
+      let size = bounds.size
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      let ls = defaultLabel.intrinsicContentSize
-      let pill = ceil(ls.width) + 16
-      defaultButton.frame = CGRect(x: 0, y: 1, width: pill, height: 24)
-      defaultLabel.frame = CGRect(x: 8, y: (24 - ls.height) / 2, width: ceil(ls.width), height: ls.height)
-      defaultLabel.textColor = NSColor.labelColor.opacity(theme == nil ? 0.9 : 0.6)
-      defaultButton.layer?.borderWidth = 1.5
-      defaultButton.layer?.borderColor = theme == nil ? ring : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
-      defaultButton.setAccessibilityLabel("Default")
-      defaultButton.setAccessibilityValue(theme == nil ? "selected" : nil)
-      var x = pill + 6
-      var matched = false
-      for (k, preset) in CustomTheme.colourPresets.enumerated() {
-        let button = swatches[k]
-        button.frame = CGRect(x: x, y: 1, width: 24, height: 24)
-        dots[k].frame = CGRect(x: 3, y: 3, width: 18, height: 18)
-        dots[k].backgroundColor = NSColor.theme(CustomTheme.swatch(preset.theme.main)).cgColor(in: appearance)
-        let on = theme?.uses(preset) == true
-        matched = matched || on
-        button.layer?.borderWidth = on ? 2 : 0
-        button.layer?.borderColor = ring
-        button.setAccessibilityValue(on ? "selected" : nil)
-        x += 24 + 4
+      while bands.count < fills.count {
+        let band = StillLayer()
+        band.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        content.layer?.insertSublayer(band, below: veil)
+        bands.append(band)
       }
-      more.frame = CGRect(x: x + 2, y: 1, width: 24, height: 24)
-      more.color = NSColor.labelColor.opacity(enabled ? 0.75 : 0.4)
-      more.chip = theme != nil && !matched ? NSColor.labelColor.opacity(0.1) : nil
-      more.needsLayout = true
+      for (k, band) in bands.enumerated() {
+        band.isHidden = k >= fills.count
+        guard k < fills.count else { continue }
+        let x0 = (size.width * CGFloat(k) / CGFloat(fills.count)).rounded(), x1 = (size.width * CGFloat(k + 1) / CGFloat(fills.count)).rounded()
+        band.frame = CGRect(x: x0, y: 0, width: x1 - x0, height: size.height)
+        band.backgroundColor = NSColor.theme(fills[k]).cgColor(in: appearance)
+      }
+      veil.frame = CGRect(origin: .zero, size: size)
+      // On colours: whichever of near-black and white reads best over every band.
+      let inks = [RGBA(r: 0.1, g: 0.1, b: 0.1), RGBA(r: 1, g: 1, b: 1)]
+      let ink = inks.max { $0.minimumContrast(over: fills) < $1.minimumContrast(over: fills) } ?? inks[0]
+      // Hovered, a step lighter, as `StandardButton`'s own colour goes.
+      veil.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+      // The colour's own edge where it doesn't reach 3:1 against the popover: a grey that does, the same chosen or not.
+      let popover = app.palette.background.rgba(for: appearance)
+      if !fills.isEmpty, fills.contains(where: { $0.contrastRatio(with: popover) < 3 }),
+         let edge = RGBA(r: 0.5, g: 0.5, b: 0.5).adjustedForContrast(over: [popover], minimum: 3) {
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.theme(edge).cgColor(in: appearance)
+      } else {
+        layer?.borderWidth = 0
+      }
+      let inkColor = fills.isEmpty ? NSColor.labelColor : NSColor.theme(ink)
+      var checkSize = CGSize.zero
+      if selected, let g = SymbolImages.image("checkmark", pointSize: 11, weight: .bold, color: inkColor, appearance: appearance, scale: scale) {
+        g.apply(to: check)
+        checkSize = g.size
+      }
+      check.isHidden = !selected
+      switch kind {
+      case .app:
+        let ls = label.intrinsicContentSize
+        let width = ceil(ls.width) + (selected ? 2 + checkSize.width : 0)
+        let x = ((size.width - width) / 2).rounded()
+        label.frame = CGRect(x: x, y: ((size.height - ls.height) / 2).rounded(), width: ceil(ls.width), height: ls.height)
+        check.frame = CGRect(x: label.frame.maxX + 2, y: ((size.height - checkSize.height) / 2).rounded(),
+                             width: checkSize.width, height: checkSize.height)
+        plus.isHidden = true
+      case .colour:
+        check.frame = CGRect(x: ((size.width - checkSize.width) / 2).rounded(), y: ((size.height - checkSize.height) / 2).rounded(),
+                             width: checkSize.width, height: checkSize.height)
+        plus.isHidden = true
+      case .more:
+        plus.isHidden = false
+        let plusColor = fills.isEmpty ? NSColor.labelColor.opacity(0.75) : inkColor
+        if let g = SymbolImages.image("plus", pointSize: 14, weight: .medium, color: plusColor, appearance: appearance, scale: scale) {
+          g.apply(to: plus)
+          plus.frame = CGRect(x: ((size.width - g.size.width) / 2).rounded(), y: ((size.height - g.size.height) / 2).rounded(),
+                              width: g.size.width, height: g.size.height)
+        }
+      }
       CATransaction.commit()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-      super.viewDidChangeEffectiveAppearance()
-      needsLayout = true
+    // With Full Keyboard Access a Tab stop, as an Extensions tile is: not while it's faded under the icon picker, an r8
+    // ring round it, Space or Return press it.
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && isEnabled }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && AccessibilityFixes.isDrawn(self) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
+    override func keyDown(with event: NSEvent) {
+      guard isEnabled, ExtensionSettingsTile.isPress(event) else { return super.keyDown(with: event) }
+      action?()
     }
   }
 

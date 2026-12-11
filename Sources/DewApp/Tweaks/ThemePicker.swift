@@ -337,7 +337,7 @@ final class ThemePickerIncognitoMessage: NSView {
 /// applies as it moves (`app.customTheme`); the window around it is the preview.
 ///
 /// For one workspace's own colours (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
-/// icon and name, "Use default") takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
+/// icon and name, "Follow app") takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
 /// and it saves to that workspace (`AppState.setWorkspaceTheme`). On the Personal theme, over a workspace that can have
 /// colours of its own, a row above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that
 /// workspace), 40 pt more.
@@ -603,12 +603,13 @@ final class ThemePickerContent: NSView {
 
   /// In ◐ ☀️ 🌙's place for a workspace's own colours: its icon (15 pt, in an 18 pt box) and name (13 pt medium, one line,
   /// cut short with an ellipsis), 8 pt apart, or under the scope row that names it, what it shows ("Its own colours", in
-  /// the secondary colour); and at the trailing edge "Use default" (`.tabText`) while it has colours of its own, which
-  /// puts it back on the app's theme and puts the picker away.
+  /// the secondary colour); and at the trailing edge "Follow app" (`.tabText`) while it has colours of its own, which
+  /// puts it back on the app's theme (and on any it changes to later) and puts the picker away.
   final class WorkspaceHeader: NSView {
     private let iconLayer = StillLayer()
     private let title = Label(labelWithString: "")
-    private let reset = TabActionIconButton(title: "Use default")
+    private let reset = TabActionIconButton(title: "Follow app")
+    private var resetTip: ToolTip?
     private var icon: WorkspaceIcon?
     private var drawn: (key: String, drawn: WorkspaceIconImage.Drawn)?
 
@@ -621,6 +622,7 @@ final class ThemePickerContent: NSView {
       title.textColor = .labelColor
       addSubview(title)
       reset.action = useAppTheme
+      resetTip = ToolTip(on: reset, app: app) { [weak app] in [DewToolTip("Follow the app theme, now \(app?.preferences.colorScheme.title ?? "")")] }
       reset.setAccessibilityIdentifier("themePicker.useAppTheme")
       ViewAnchors.tag(reset, "themePicker.useAppTheme")
       addSubview(reset)
@@ -636,7 +638,7 @@ final class ThemePickerContent: NSView {
     /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above).
     @MainActor func show(_ workspace: Workspace?, named: Bool) {
       icon = named ? workspace?.workspaceIcon : nil
-      title.stringValue = named ? workspace?.displayTitle ?? "" : workspace?.theme == nil ? "Default until you pick" : "Its own colours"
+      title.stringValue = named ? workspace?.displayTitle ?? "" : workspace?.theme == nil ? "Same as All workspaces" : "Its own colours"
       title.textColor = named ? .labelColor : .secondaryLabelColor
       reset.isHidden = workspace?.theme == nil
       needsLayout = true

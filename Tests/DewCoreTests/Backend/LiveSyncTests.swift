@@ -200,7 +200,7 @@ final class LiveSyncEngineTests: XCTestCase {
   }
 
   /// A workspace's own colours (`theme`): null over a row that never had the field isn't sent (`absentIsNull`), so a Mac
-  /// just updated doesn't clear colours another Mac set before it pulled them; colours, and "Use default" over published
+  /// just updated doesn't clear colours another Mac set before it pulled them; colours, and "Follow app" over published
   /// ones, go up.
   func testANullWorkspaceThemeOverARowWithoutOneIsNotSent() {
     var state = LiveSyncState()
@@ -214,7 +214,7 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertNil(state.pending[w.string]?.fields["theme"], "back on the default before they went up: nothing")
     _ = receive([row(w, seq: 2, fields: ["title": .string("Home"), "theme": .string("{}")], at: 50)], state: &state)
     LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 60)
-    XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .null, "Use default clears published colours")
+    XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .null, "Follow app clears published colours")
   }
 
   /// A workspace whose colours an older build kept sealed waits for the key: applied now, they'd be lost and the "no
