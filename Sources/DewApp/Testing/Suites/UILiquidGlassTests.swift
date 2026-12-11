@@ -246,8 +246,10 @@ extension UISuites {
     // first, then the app's first mini-window opens over it (one already playing counts). Captured light and dark on the
     // picture (its corners rounded, its shadow on); a question over its page keeps it live (the card's own glass), and
     // so does the video pausing, or taken out of the page (a muted one, with nothing else to say it stopped).
+    // In front: it raises the video's window over the mini-window and reads what the window server shows, which a
+    // background run's windows, off the desktop in use, never are.
     s.test("liquid glass: a mini-window over a playing video lies on the desktop picture with no live backdrop, live again once it pauses",
-           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here: no live glass to spare") }
       if MaxGlassBackdrop.shared.backdrop != .wallpaper { try ctx.skip("the desktop-picture backdrop only") }
