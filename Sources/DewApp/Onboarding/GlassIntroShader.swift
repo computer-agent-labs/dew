@@ -1,53 +1,139 @@
-// Generated Metal source for the first-launch intro (6 s). Its generator isn't part of this repository: edit the
-// source here.
+// Multi-pass Metal source and uniform builder for the first-launch intro (6 s). Its generator isn't part of this
+// repository: edit the shader and uniform math here.
+// Design exception P4 (X22): multi-pass light LUT (and pre-baked fields off Apple GPUs) rather than byte-identical single-pass (2026-12-10).
+import Foundation
+import simd
 
-/// The first-launch intro's Metal source (`GlassIntro`), compiled when it plays.
+/// The first-launch intro's Metal source and uniform math (`GlassIntro`), compiled when it plays.
 enum GlassIntroShader {
   /// When the screen starts to darken (seconds since the first frame).
   static let asideAt: Double = 0.1
   /// When the glow behind the window is gone (seconds); 0: it goes with the sheet.
   static let glowEnd: Double = 0
+
+  /// Parameters for the one-time static bake passes (`bakeWave`, `bakeDew`).
+  struct BakeParams {
+    var paneHalf: SIMD2<Float>
+    var paneCenter: SIMD2<Float>
+    var screenSize: SIMD2<Float>   // W, H
+    var dewOrigin: SIMD2<Float>    // pixel offset (ix0, iy0) of dewTex (0,0) in screen pixels
+  }
+
+  /// Per-frame constants computed on the CPU and passed in buffer(2).
+  struct Uniforms {
+    var paneGeom: SIMD4<Float>     // center.xy, half.xy
+    var paneState: SIMD4<Float>    // scale, invScale, alpha, radius
+    var screenAlpha: SIMD4<Float>  // sheet, W, deskDark, keepOutAlpha
+    var spillDawn: SIMD4<Float>    // keepInAlpha, spillFactor, dawn, elev
+    var sunPos: SIMD4<Float>       // sun.xy, t, H
+    var sunCol: SIMD4<Float>       // sunCol.rgb, ditherSeed ((frame % 977) * 17)
+    var rippleA: SIMD4<Float>      // tau, ringR, rippleK, rippleInvFollow
+    var rippleB: SIMD4<Float>      // rippleAmp, rippleMaxFront, rippleMaxBack, domeK
+    var glintA: SIMD4<Float>       // hvz, gl0, 0, 0
+    var spans: SIMD4<Float>        // lutInvSpan.xy, paneInvSpan.xy
+    var dewUV: SIMD4<Float>        // dewScale.xy, dewBias.xy (duv = dp * dewScale + dewBias)
+    var outerNDC: SIMD4<Float>     // outerMinNDC.xy, outerMaxNDC.xy
+    var innerNDC: SIMD4<Float>     // innerMinNDC.xy, innerMaxNDC.xy
+  }
+
+  static func uniforms(t: Float, sheet: Float, width W: Float, height H: Float, frame: Int,
+                       paneHalf pHalf: SIMD2<Float>, paneCenter pCenter0: SIMD2<Float>, paneRadius: Float,
+                       dewOrigin: SIMD2<Float>, dewSize: SIMD2<Float>) -> Uniforms {
+    let aspect = W / max(H, 1)
+    let spk = spring(t - 0.35, omega: 9.0, zeta: 0.75)
+    let paneScale = mix(0.94, 1.0, spk)
+    let paneCenter = pCenter0 + SIMD2<Float>(0, mix(-0.04, 0, spk))
+    let paneAlpha = ease((t - 0.35) / 0.6)
+
+    let lift = ease((t - 3.8) / 2.2)
+    let dk = ease((t - 0.1) / 0.8) * (1 - lift)
+    let deskDark = mix(1, 1 - 0.93, dk)
+    let keepOutAlpha = 1 - pow(max(deskDark, 1e-6), 1 / 2.2)
+    let keepInAlpha = 1 - pow(max(deskDark * (1 - paneAlpha), 1e-6), 1 / 2.2)
+    let spillFactor = 0.06 * paneAlpha * (1 - 0.93) / deskDark
+
+    let dawn = ease((t - 0.6) / 1.8)
+    var sk = sat((t - 0.7) / 3.2)
+    sk = 1 - (1 - sk) * (1 - sk)
+    let sun = mix2(SIMD2<Float>(0, -0.45), SIMD2<Float>(0, -0.291), sk)
+    let elev = sat((sun.y - (-0.305)) / 0.25)
+    let sunCol = mix3(SIMD3<Float>(0.7949, 0.7949, 0.0401), SIMD3<Float>(1.0, 0.9, 0.72), elev)
+
+    let tau = t - 2.4
+    var ringR: Float = 0, rippleK: Float = 0, rippleInvFollow: Float = 0, rippleAmp: Float = 0
+    var rippleMaxFront: Float = 0, rippleMaxBack: Float = 0, domeK: Float = 0
+    if tau > 0 {
+      ringR = 0.26 * tau
+      let len = 0.075 * (1 + 0.15 * tau)
+      rippleK = 6.2831853 / len
+      let followLen = 0.9 * len
+      rippleInvFollow = 1 / followLen
+      rippleAmp = 0.0016 * exp(-tau / 2.2) / sqrt(1 + ringR / 0.12) * smoothstep(0, 0.12, tau)
+      rippleMaxFront = 4.6 * 0.014 + 0.004
+      rippleMaxBack = 4.6 * followLen + 0.004
+      domeK = 0.006 * smoothstep(0, 0.12, tau) * exp(-tau / 0.35)
+    }
+
+    let hvz: Float = 1 / sqrt(1 + 0.06 * 0.06)
+    let gl0 = pow(hvz, 3000)
+    let lutInvSpan = 0.5 / SIMD2<Float>(0.5 * aspect + 0.25, 0.5 + 0.25)
+    let paneInvSpan = 0.5 / (pHalf + SIMD2<Float>(repeating: 0.015))
+    let dewScale = SIMD2<Float>(H / max(dewSize.x, 1), -H / max(dewSize.y, 1))
+    let dewBias = SIMD2<Float>((pCenter0.x * H + 0.5 * W - dewOrigin.x) / max(dewSize.x, 1),
+                               (0.5 * H - pCenter0.y * H - dewOrigin.y) / max(dewSize.y, 1))
+
+    let padQ = SIMD2<Float>(2.0 / max(H, 1), 2.0 / max(H, 1))
+    let outerMinQ = paneCenter - pHalf * paneScale - padQ
+    let outerMaxQ = paneCenter + pHalf * paneScale + padQ
+    let outerMinNDC = simd_clamp(SIMD2<Float>(outerMinQ.x / (0.5 * aspect), outerMinQ.y / 0.5),
+                                 SIMD2<Float>(repeating: -1), SIMD2<Float>(repeating: 1))
+    let outerMaxNDC = simd_clamp(SIMD2<Float>(outerMaxQ.x / (0.5 * aspect), outerMaxQ.y / 0.5),
+                                 SIMD2<Float>(repeating: -1), SIMD2<Float>(repeating: 1))
+
+    let inset = max(paneRadius + 0.004, 0.014)
+    let innerHalf = simd_max(pHalf - SIMD2<Float>(repeating: inset), SIMD2<Float>(repeating: 0)) * paneScale
+    let innerMinQ = paneCenter - innerHalf
+    let innerMaxQ = paneCenter + innerHalf
+    let innerMinNDC = simd_clamp(SIMD2<Float>(innerMinQ.x / (0.5 * aspect), innerMinQ.y / 0.5), outerMinNDC, outerMaxNDC)
+    let innerMaxNDC = simd_clamp(SIMD2<Float>(innerMaxQ.x / (0.5 * aspect), innerMaxQ.y / 0.5), outerMinNDC, outerMaxNDC)
+
+    return Uniforms(
+      paneGeom: SIMD4(paneCenter.x, paneCenter.y, pHalf.x, pHalf.y),
+      paneState: SIMD4(paneScale, 1 / paneScale, paneAlpha, paneRadius),
+      screenAlpha: SIMD4(sheet, W, deskDark, keepOutAlpha),
+      spillDawn: SIMD4(keepInAlpha, spillFactor, dawn, elev),
+      sunPos: SIMD4(sun.x, sun.y, t, H),
+      sunCol: SIMD4(sunCol.x, sunCol.y, sunCol.z, Float((frame % 977) * 17)),
+      rippleA: SIMD4(tau, ringR, rippleK, rippleInvFollow),
+      rippleB: SIMD4(rippleAmp, rippleMaxFront, rippleMaxBack, domeK),
+      glintA: SIMD4(hvz, gl0, 0, 0),
+      spans: SIMD4(lutInvSpan.x, lutInvSpan.y, paneInvSpan.x, paneInvSpan.y),
+      dewUV: SIMD4(dewScale.x, dewScale.y, dewBias.x, dewBias.y),
+      outerNDC: SIMD4(outerMinNDC.x, outerMinNDC.y, outerMaxNDC.x, outerMaxNDC.y),
+      innerNDC: SIMD4(innerMinNDC.x, innerMinNDC.y, innerMaxNDC.x, innerMaxNDC.y)
+    )
+  }
+
+  private static func sat(_ x: Float) -> Float { min(max(x, 0), 1) }
+  private static func ease(_ x: Float) -> Float { let c = sat(x); return c * c * (3 - 2 * c) }
+  private static func smoothstep(_ a: Float, _ b: Float, _ x: Float) -> Float { ease((x - a) / (b - a)) }
+  private static func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
+  private static func mix2(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ t: Float) -> SIMD2<Float> { a + (b - a) * t }
+  private static func mix3(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ t: Float) -> SIMD3<Float> { a + (b - a) * t }
+  private static func spring(_ t: Float, omega: Float, zeta: Float) -> Float {
+    if t <= 0 { return 0 }
+    let wd = omega * sqrt(max(1 - zeta * zeta, 1e-4))
+    return 1 - exp(-zeta * omega * t) * (cos(wd * t) + zeta * omega / wd * sin(wd * t))
+  }
+
   static let source = #"""
-// The look's settings are constants; P holds what the app passes for the window about to open, in order:
-// paneHalfX, paneHalfY, paneCenterX, paneCenterY, paneRadius, sheet.
+// First-launch intro look: static bakes (wave, dew, dither), per-frame LUTs (sunrise, ripple), and a three-region
+// zero-overdraw render pass (outside, bevel, interior). FrameUniforms carries window geometry and per-frame animation.
 
 #include <metal_stdlib>
 using namespace metal;
 
 #define P_exposure 0.9f
-#define P_roomFromR 0.2f
-#define P_roomFromG 0.2f
-#define P_roomFromB 0.21f
-#define P_roomToR 0.004f
-#define P_roomToG 0.004f
-#define P_roomToB 0.005f
-#define P_darkStart 0.1f
-#define P_darkDur 0.8f
-#define P_undimStart 3.8f
-#define P_undimDur 2.2f
-#define P_vignette 0.4f
-#define P_undimMid 0.0f
-#define P_undimMidLevel 0.45f
-#define P_undimEnd 8.95f
-#define P_paneHalfX P[0]
-#define P_paneHalfY P[1]
-#define P_paneRadius P[4]
-#define P_paneCenterX P[2]
-#define P_paneCenterY P[3]
-#define P_paneStart 0.35f
-#define P_paneFade 0.6f
-#define P_paneOmega 9.0f
-#define P_paneZeta 0.75f
-#define P_paneScaleFrom 0.94f
-#define P_paneRiseFrom -0.04f
-#define P_dawnStart 0.6f
-#define P_dawnDur 1.8f
-#define P_sunRiseStart 0.7f
-#define P_sunRiseDur 3.2f
-#define P_sunFromX 0.0f
-#define P_sunFromY -0.45f
-#define P_sunToX 0.0f
-#define P_sunToY -0.291f
 #define P_horizonY -0.305f
 #define P_horizonSoft 0.02f
 #define P_groundFade 0.03f
@@ -72,14 +158,7 @@ using namespace metal;
 #define P_glowHighG 0.62f
 #define P_glowHighB 0.3f
 #define P_sunR 0.035f
-#define P_sunEdge 2.0f
 #define P_sunI 0.7728f
-#define P_sunLowR 0.7949f
-#define P_sunLowG 0.7949f
-#define P_sunLowB 0.0401f
-#define P_sunHighR 1.0f
-#define P_sunHighG 0.9f
-#define P_sunHighB 0.72f
 #define P_sunLowI 0.8348f
 #define P_sunHighY 0.25f
 #define P_sunSquash 0.7171f
@@ -87,36 +166,12 @@ using namespace metal;
 #define P_haloI 1.1808f
 #define P_bloomR 0.1689f
 #define P_bloomI 0.2761f
-#define P_roseI 0.0f
-#define P_roseR 0.5f
-#define P_roseColR 0.9967f
-#define P_roseColG 0.3643f
-#define P_roseColB 1.0164f
 #define P_scatterI 0.2272f
 #define P_scatterR 0.3585f
 #define P_discWhite 0.2808f
 #define P_horizonDark 0.3628f
 #define P_horizonDarkH 0.0787f
 #define P_horizonDarkW 0.3369f
-#define P_swellI 0.0f
-#define P_swellStart 5.5f
-#define P_swellDur 4.0f
-#define P_hillX 0.12f
-#define P_hillW 0.32f
-#define P_hillH 0.0f
-#define P_hill2X -0.3f
-#define P_hill2W 0.25f
-#define P_hill2H 0.0f
-#define P_crestI 0.0f
-#define P_crestW 0.012f
-#define P_crestReach 0.22f
-#define P_beamsI 0.0f
-#define P_beamsSharp 2.5f
-#define P_beamsReach 0.35f
-#define P_sweepSoft 0.0f
-#define P_sweepFrom -0.45f
-#define P_sweepTo 0.6f
-#define P_sweepDur 5.0f
 #define P_waviness 0.005f
 #define P_wavinessScale 20.0f
 #define P_transmit 0.5f
@@ -133,7 +188,6 @@ using namespace metal;
 #define P_refract 0.9f
 #define P_dispersion 0.4f
 #define P_caustic 0.05f
-#define P_causticDark 1.0f
 #define P_glint 1.2f
 #define P_glintTilt 0.06f
 #define P_glintPower 3000.0f
@@ -143,11 +197,6 @@ using namespace metal;
 #define P_reflColorR 0.75f
 #define P_reflColorG 0.85f
 #define P_reflColorB 1.0f
-#define P_sheen 0.0f
-#define P_sheenDirX 1.0f
-#define P_sheenDirY 0.6f
-#define P_sheenOffset 0.1f
-#define P_sheenWidth 0.05f
 #define P_topBox 0.02f
 #define P_topBoxLow 0.15f
 #define P_topBoxHigh 0.5f
@@ -158,73 +207,13 @@ using namespace metal;
 #define P_rimColorB 0.65f
 #define P_bevelWidth 0.008f
 #define P_bevelSlope 0.08f
-#define P_edgeDark 0.0f
 #define P_edgeFade 0.006f
-#define P_spill 0.06f
 #define P_spillWidth 0.05f
-#define P_edgeGlow 0.0f
-#define P_edgeGlowWidth 0.01f
-#define P_auraI 0.0f
-#define P_auraWidth 0.03f
-#define P_auraWide 0.12f
-#define P_auraWideI 0.35f
-#define P_auraPower 1.0f
-#define P_auraLowR 1.0f
-#define P_auraLowG 0.55f
-#define P_auraLowB 0.25f
-#define P_auraMidR 0.95f
-#define P_auraMidG 0.4f
-#define P_auraMidB 0.55f
-#define P_auraHighR 0.45f
-#define P_auraHighG 0.45f
-#define P_auraHighB 1.0f
-#define P_auraMidAt 0.5f
-#define P_auraSides 1.0f
-#define P_auraTop 1.0f
-#define P_auraStart 1.0f
-#define P_auraDur 2.5f
-#define P_auraRest 0.5f
-#define P_auraDrift 0.0f
-#define P_auraDriftAmt 0.15f
-#define P_auraRing 0.0f
-#define P_auraRingWidth 0.04f
-#define P_auraBreath 0.0f
-#define P_auraBreathRate 1.2f
-#define P_auraCover 0.0f
-#define P_auraRestShift 0.0f
-#define P_auraOut 0.0f
-#define P_auraOutDur 1.0f
-#define P_auraRestLow 1.0f
-#define P_auraRestCover -1.0f
-#define P_sheet P[5]
-#define P_sheetFadeStart 0.0f
-#define P_sheetFadeDur 0.0f
-#define P_studyCardR 0.0f
-#define P_studyCardG 0.0f
-#define P_studyCardB 0.0f
-#define P_dropTime 2.4f
 #define P_dropX 0.0f
 #define P_dropY 0.0f
-#define P_domeAmp 0.006f
 #define P_domeR 0.05f
-#define P_domeRise 0.12f
-#define P_domeDecay 0.35f
-#define P_ringAmp 0.0016f
-#define P_ringSpeed 0.26f
-#define P_ringLength 0.075f
-#define P_ringSpread 0.15f
 #define P_ringFront 0.014f
-#define P_ringFollow 0.9f
-#define P_ringDecay 2.2f
-#define P_ringFalloff 0.12f
 #define P_reflect 0.12f
-#define P_ringLine 0.0f
-#define P_ringLineWidth 0.0025f
-#define P_ringLineDecay 2.5f
-#define P_ringLineColorR 1.0f
-#define P_ringLineColorG 0.93f
-#define P_ringLineColorB 0.86f
-#define P_dew 1.0f
 #define P_dewCell 0.0055f
 #define P_dewCellGrow 1.8f
 #define P_dewDensity 0.6f
@@ -236,704 +225,783 @@ using namespace metal;
 #define P_dewEdge 0.6f
 #define P_dewPatch 0.5f
 #define P_dewPatchScale 9.0f
-#define P_dewLow 0.0f
-#define P_dewLowFrom -0.25f
-#define P_dewLowTo 0.2f
 #define P_dewLens 0.35f
 #define P_dewClear 0.5f
 #define P_dewTransmit 0.6f
 #define P_dewSparkle 0.25f
-#define P_dewRim 0.0f
-#define P_dewRimStart 0.68f
-#define P_dewGlint 0.0f
 #define P_dewGlintTilt 0.15f
 #define P_dewShake 0.05f
-#define P_dewStart 0.0f
-#define P_dewGrow 0.0f
-#define P_dewSpread 0.0f
-#define P_dewWhite 0.0f
-#define P_dewPop 0.0f
-#define P_dewFlat 0.0f
-#define P_mist 0.0f
-#define P_mistColorR 1.0f
-#define P_mistColorG 0.96f
-#define P_mistColorB 0.92f
-#define P_mistBase 0.02f
-#define P_mistGlow 0.9f
-#define P_mistPatch 0.35f
-#define P_mistScale 3.0f
-#define P_mistStart 0.0f
-#define P_mistGrow 0.01f
-#define P_mistWipe 0.0f
-#define P_mistWipeSoft 0.12f
-#define P_mistBeadClear 1.0f
-#define P_mistWhite 0.0f
-#define P_mistEdge 0.0f
-#define P_mistEdgeWidth 0.1f
-#define P_mistCenter 0.2f
-#define P_mistEdgeWarp 0.03f
-#define P_mistBottom 0.6f
-#define P_dewWipe 1.0f
 #define P_dewWipeSoft 0.06f
 #define P_dewWipeClear 0.5f
-#define P_dewWipeBig 1.0f
-#define P_desktop 0.0f
-#define P_desktopDim 0.93f
-#define P_desktopThrough 0.45f
-#define P_desktopBlur 6.0f
-#define P_desktopRefract 0.6f
-#define P_overlay 1.0f
 #define P_tonemapHue 0.8483f
-#define P_tonemapSoft 1.0f
-#define P_supersample 1.0f
 
-#define V(name) (P_##name)
-#define V2(name) float2(P_##name##X, P_##name##Y)
-#define V3(name) float3(P_##name##R, P_##name##G, P_##name##B)
+constant float LUT_MARGIN = 0.25f;
+constant float PANE_MARGIN = 0.015f;
 
-// MARK: Helpers
+struct BakeParams {
+  float2 paneHalf;
+  float2 paneCenter;
+  float2 screenSize;
+  float2 dewOrigin;
+};
 
-static float ease(float x) { x = saturate(x); return x * x * (3.0 - 2.0 * x); }
+struct FrameUniforms {
+  float4 paneGeom;      // center.xy, half.xy
+  float4 paneState;     // scale, invScale, alpha, radius
+  float4 screenAlpha;   // sheet, W, deskDark, keepOutAlpha
+  float4 spillDawn;     // keepInAlpha, spillFactor, dawn, elev
+  float4 sunPos;        // sun.xy, t, H
+  float4 sunCol;        // sunCol.rgb, ditherSeed
+  float4 rippleA;       // tau, ringR, rippleK, rippleInvFollow
+  float4 rippleB;       // rippleAmp, rippleMaxFront, rippleMaxBack, domeK
+  float4 glintA;        // hvz, gl0, 0, 0
+  float4 spans;         // lutInvSpan.xy, paneInvSpan.xy
+  float4 dewUV;         // dewScale.xy, dewBias.xy
+  float4 outerNDC;      // outerMinNDC.xy, outerMaxNDC.xy
+  float4 innerNDC;      // innerMinNDC.xy, innerMaxNDC.xy
+};
 
-/// 0 → 1 damped spring (overshoots when zeta < 1).
-static float spring(float t, float omega, float zeta) {
-  if (t <= 0.0) return 0.0;
-  float wd = omega * sqrt(max(1.0 - zeta * zeta, 1e-4));
-  return 1.0 - exp(-zeta * omega * t) * (cos(wd * t) + zeta * omega / wd * sin(wd * t));
-}
-
-static float sdRoundRect(float2 p, float2 b, float r) {
+static inline float sdRoundRect(float2 p, float2 b, float r) {
   float2 q = abs(p) - b + r;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - r;
 }
 
-static float hash12(float2 p) {
-  float3 p3 = fract(float3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
+static inline float2 sdRoundRectGrad(float2 p, float2 b, float r) {
+  float2 s = select(float2(1.0f), float2(-1.0f), p < 0.0f);
+  float2 q = abs(p) - b + r;
+  if (q.x > 0.0f && q.y > 0.0f) return normalize(q) * s;
+  return q.x > q.y ? float2(s.x, 0.0f) : float2(0.0f, s.y);
+}
+
+static inline float hash12(float2 p) {
+  float3 p3 = fract(float3(p.xyx) * 0.1031f);
+  p3 += dot(p3, p3.yzx + 33.33f);
   return fract((p3.x + p3.y) * p3.z);
 }
 
-static float3 aces(float3 x) {
-  return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
-}
 
-/// ACES per channel washes bright warm light out to cream; `tonemapHue` blends towards ACES on the luminance alone,
-/// which keeps the hue (so bright amber stays amber), kept in gamut by scaling the color down rather than clipping it.
-static float3 toneMap(float3 x, float hue, float soft) {
-  float3 a = aces(x);
-  if (hue <= 0.0) return a;
-  float L = dot(x, float3(0.2126, 0.7152, 0.0722));
-  float3 h = x * (aces(float3(L)).x / max(L, 1e-6));
-  float m = max(h.r, max(h.g, h.b));
-  if (soft > 0.0) {
-    // Out of gamut: fade towards white at the same lightness, only as far as needed, as film does. Scaling down
-    // instead flattens the brightest area into a plateau with a hard edge.
-    float Lh = dot(h, float3(0.2126, 0.7152, 0.0722));
-    float3 w = mix(h, float3(Lh), saturate((m - 1.0) / max(m - Lh, 1e-4)));
-    h = mix(h / max(1.0, m), w, soft);
-  } else {
-    h /= max(1.0, m);
-  }
-  return mix(a, h, hue);
-}
-
-// MARK: Sunrise far behind the glass
-
-static float dawnLevel(float t, constant float* P) {
-  return ease((t - V(dawnStart)) / V(dawnDur));
-}
-
-/// The sun keeps climbing slowly for the whole intro, quickest as it clears the horizon.
-static float2 sunPosition(float t, constant float* P) {
-  float k = saturate((t - V(sunRiseStart)) / V(sunRiseDur));
-  k = 1.0 - (1.0 - k) * (1.0 - k);
-  return mix(V2(sunFrom), V2(sunTo), k);
-}
-
-/// 0 at the horizon → 1 once the sun is `sunHighY` above it: drives its color (deep orange → gold → white) and
-/// strength, and how flattened its halo is.
-static float sunElevation(float2 sun, constant float* P) {
-  return saturate((sun.y - V(horizonY)) / V(sunHighY));
-}
-
-/// The skyline: the horizon, raised by up to two soft hills (both flat when their heights are 0).
-static float skyline(float x, constant float* P) {
-  float u = (x - V(hillX)) / V(hillW);
-  float v = (x - V(hill2X)) / V(hill2W);
-  return V(horizonY) + V(hillH) * exp(-u * u) + V(hill2H) * exp(-v * v);
-}
-
-/// The light seen straight through the glass at `q`.
-static float3 sunrise(float2 q, float t, constant float* P) {
-  float dawn = dawnLevel(t, P);
-  if (dawn <= 0.0) return 0.0;
-  float2 sun = sunPosition(t, P);
-  float elev = sunElevation(sun, P);
-  float above = q.y - skyline(q.x, P);
-
-  // Sky: night blue high up, warming towards the horizon; darker below it.
-  float sk = saturate(above / V(skyHeight));
-  float3 sky = mix(V3(skyHorizon), V3(skyTop), pow(sk, V(skyCurve)));
-  sky *= mix(1.0, 1.0 - V(groundDark), smoothstep(0.0, -V(groundFade), above));
-
-  // The flat horizon glow: wide, low, centered under the sun; it spreads and lifts as the sun clears the horizon.
-  float bx = (q.x - sun.x) / (V(bandWidth) * (1.0 + 0.6 * elev));
-  float by = above / (V(bandHeight) * (1.0 + elev));
-  float band = exp(-bx * bx - by * by);
-
-  // Sun disc (round), halo and bloom; near the horizon the halo is squashed (wider than tall).
-  float squash = mix(V(sunSquash), 1.0, elev);
-  float2 v = q - sun;
-  float d = length(float2(v.x * squash, v.y));
-  float rr = length(v) / V(sunR);
-  float disc = exp(-pow(rr, V(sunEdge))) * smoothstep(-V(horizonSoft), V(horizonSoft), above);
-  float hr = d / V(haloR);
-  float halo = 1.0 / pow(1.0 + hr * hr, 1.5);
-  float bloom = exp(-d / V(bloomR));
-
-  float3 sunCol = mix(V3(sunLow), V3(sunHigh), elev);
-  float3 glowCol = mix(V3(glowLow), V3(glowHigh), elev);
-  float strength = mix(V(sunLowI), 1.0, elev) * dawn;
-  // The ground (or the hill) blocks the light behind it.
-  float hide = 1.0 - V(groundBlock) * smoothstep(0.0, -V(groundFade), above);
-
-  // A wide rose wash beyond the glow, so the light fades out through pink towards the night sky, as at dawn, rather
-  // than through brown.
-  float rose = exp(-d / V(roseR));
-  // Light scattered far through the frosting: a long, soft tail around the sun that still reaches the top of the
-  // glass, as real light would, rather than leaving it black.
-  float sr = d / V(scatterR);
-  float scatter = 1.0 / (1.0 + sr * sr);
-
-  float3 c = sky * V(skyI) * dawn
-           + glowCol * V(bandI) * band * dawn * (0.6 + 0.4 * elev) * hide
-           + (glowCol * V(bloomI) * bloom + sunCol * V(haloI) * halo + V3(roseCol) * V(roseI) * rose
-              + mix(glowCol, sunCol, 0.5) * V(scatterI) * scatter) * strength * hide
-           + mix(sunCol, float3(1.0, 0.95, 0.85), V(discWhite)) * V(sunI) * disc * strength;
-  // Low down, light crosses far more air, so the sky along the horizon is dimmer and redder, except right at the sun:
-  // the sides of the horizon go dark while the glow above the sun stays bright.
-  if (V(horizonDark) > 0.0) {
-    float low = exp(-max(above, 0.0) / V(horizonDarkH));
-    float aside = smoothstep(0.0, V(horizonDarkW), abs(q.x - sun.x));
-    c *= 1.0 - V(horizonDark) * low * aside;
-  }
-  // Optionally the light swells at the end, as the room fills with morning light.
-  c *= 1.0 + V(swellI) * ease((t - V(swellStart)) / V(swellDur));
-
-  // With the sun still behind the hill: the crest lit from behind, brightest right above the sun, a thin bright line
-  // on the sky side fading fast into the hill.
-  if (V(crestI) > 0.0) {
-    float cw = above > 0.0 ? V(crestW) : V(crestW) * 0.35;
-    float cy = above / cw;
-    float cx = (q.x - sun.x) / V(crestReach);
-    c += sunCol * V(crestI) * exp(-cy * cy - cx * cx) * strength;
-  }
-
-  // Soft beams fanning up from behind the hill, only over the sky.
-  if (V(beamsI) > 0.0) {
-    float a = atan2(v.y, v.x);
-    float drift = t * 0.03;
-    float n = 0.45 * sin(a * 23.0 + 1.3 + drift) + 0.30 * sin(a * 41.0 + 0.7 - drift * 1.3) + 0.25 * sin(a * 67.0 + 2.1 + drift * 0.6);
-    float beam = pow(saturate(0.5 + 0.5 * n), V(beamsSharp));
-    float reach = exp(-length(v) / V(beamsReach)) * smoothstep(0.0, 0.03, above) * smoothstep(0.0, 0.12, v.y);
-    c += glowCol * V(beamsI) * beam * reach * strength;
-  }
-
-  // Optionally the light washes up over the glass: lit below a soft front that climbs as dawn comes.
-  if (V(sweepSoft) > 0.0) {
-    float front = mix(V(sweepFrom), V(sweepTo), ease((t - V(dawnStart)) / V(sweepDur)));
-    c *= smoothstep(front + V(sweepSoft), front - V(sweepSoft), q.y);
-  }
-  return c;
-}
-
-// MARK: The drop
-
-/// Height of the drop's wave at distance `r`, `tau` seconds after it lands. The crest sits at R = speed·tau, with a
-/// sharp outer edge and, behind it, a trough and one faint follower. At tau ≈ 0, R ≈ 0, so the same profile is a
-/// lens-like dome at the drop, which then opens into the ring.
-static float pulse(float r, float tau, constant float* P) {
-  if (tau <= 0.0) return 0.0;
-  float R = V(ringSpeed) * tau;
-  float x = r - R;
-  float k = 6.2831853 / (V(ringLength) * (1.0 + V(ringSpread) * tau));
-  float h;
-  if (x > 0.0) {
-    float u = x / V(ringFront);
-    h = exp(-u * u);
-  } else {
-    float u = x / (V(ringFollow) * 6.2831853 / k);
-    h = cos(k * x) * exp(-u * u);
-  }
-  float amp = V(ringAmp) * exp(-tau / V(ringDecay)) / sqrt(1.0 + R / V(ringFalloff)) * smoothstep(0.0, V(domeRise), tau);
-  return amp * h;
-}
-
-/// Height field over the pane (pane-local units) with its gradient and Laplacian. Edge reflections, when on, come from
-/// mirror images of the drop across the four edges.
-static float rippleField(float2 p, float tau, float2 size, constant float* P, thread float2& grad, thread float& lap) {
-  grad = 0.0;
-  lap = 0.0;
-  if (tau <= 0.0) return 0.0;
-  float2 c = V2(drop);
-  float R = V(reflect);
-  float2 srcs[5] = {
-    c,
-    float2(2.0 * size.x - c.x, c.y), float2(-2.0 * size.x - c.x, c.y),
-    float2(c.x, 2.0 * size.y - c.y), float2(c.x, -2.0 * size.y - c.y),
-  };
-  float gains[5] = {1.0, R, R, R, R};
-  const float e = 0.0016;
-  int count = R > 0.0 ? 5 : 1;
-  float h = 0.0;
-  for (int i = 0; i < count; i++) {
-    float2 v = p - srcs[i];
-    float r = max(length(v), 2.0 * e);
-    float f0 = pulse(r - e, tau, P);
-    float f1 = pulse(r, tau, P);
-    float f2 = pulse(r + e, tau, P);
-    float df = (f2 - f0) / (2.0 * e);
-    float d2f = (f2 - 2.0 * f1 + f0) / (e * e);
-    h += gains[i] * f1;
-    grad += gains[i] * df * v / r;
-    lap += gains[i] * (d2f + df / r);
-  }
-
-  // The lens: a clear dome swells at the drop, magnifying the light behind it, then sinks as the ring leaves.
-  {
-    float2 v = p - c;
-    float r2 = dot(v, v);
-    float s2 = V(domeR) * V(domeR);
-    float k = V(domeAmp) * smoothstep(0.0, V(domeRise), tau) * exp(-tau / V(domeDecay));
-    float gd = exp(-r2 / s2);
-    h += k * gd;
-    grad += -k * gd * 2.0 * v / s2;
-    lap += k * gd * (4.0 * r2 / (s2 * s2) - 4.0 / s2);
-  }
-  return h;
-}
-
-// MARK: Shading
-
-/// Old-window waviness: a faint, static, smooth unevenness in the glass (a few long waves in fixed directions). It
-/// bends the light behind just enough to read as glass, and sparkles near the sun.
-static float2 glassWaviness(float2 p, constant float* P) {
-  if (V(waviness) <= 0.0) return 0.0;
-  const float2 dirs[6] = {float2(0.96, 0.28), float2(-0.42, 0.91), float2(0.71, -0.70),
-                          float2(-0.88, -0.47), float2(0.17, 0.99), float2(0.55, 0.83)};
-  const float freqs[6] = {1.0, 1.37, 1.91, 2.63, 3.71, 5.17};
-  const float phases[6] = {0.3, 1.7, 4.1, 2.2, 5.3, 0.9};
-  float2 g = 0.0;
-  for (int i = 0; i < 6; i++) {
-    float k = V(wavinessScale) * freqs[i];
-    g += dirs[i] * cos(dot(dirs[i], p) * k + phases[i]) / freqs[i];
-  }
-  return g * V(waviness);
-}
-
-/// Smooth value noise (0...1), for soft patches.
 static float valueNoise(float2 p) {
   float2 i = floor(p);
   float2 f = p - i;
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash12(i), hash12(i + float2(1.0, 0.0)), f.x),
-             mix(hash12(i + float2(0.0, 1.0)), hash12(i + float2(1.0, 1.0)), f.x), f.y);
+  f = f * f * (3.0f - 2.0f * f);
+  return mix(mix(hash12(i), hash12(i + float2(1.0f, 0.0f)), f.x),
+             mix(hash12(i + float2(0.0f, 1.0f)), hash12(i + float2(1.0f, 1.0f)), f.x), f.y);
 }
 
-/// Dew on the glass: beads in three sizes, each size from its own turned, jittered grid with at most one bead per cell.
-/// A bead is at most half a cell across, so a point only checks the four cells nearest it. On frosted glass the water
-/// spreads, so a bead is a low, soft lens: its surface rises smoothly from its edge (no hard rim) and tilts only a
-/// little. Returns how much of the point the bead covers (soft towards its edge) and writes the tilt (`n`) and the
-/// point's place in the bead (`w`, unit radius). The dew is patchy (`dewPatch`), can thin out upwards (`dewLow`), and
-/// `wipe` (0...1) clears the two smaller sizes (and the big one too with `dewWipeBig`). With `dewGrow` > 0 the beads condense over time, each starting at its own
-/// moment within `dewSpread`.
-static float dewBeads(float2 p, float t, float px, float wipe, constant float* P, thread float2& n, thread float2& w) {
-  n = 0.0;
-  w = 0.0;
-  float cover = 0.0;
-  float cell = V(dewCell);
-  float amount = mix(1.0 - V(dewPatch), 1.0, valueNoise(p * V(dewPatchScale) + 17.0));
-  amount *= 1.0 - V(dewLow) * smoothstep(V(dewLowFrom), V(dewLowTo), p.y);
-  const float angles[3] = {0.0, 0.61, 1.27};
+static inline float3 acesF(float3 x) {
+  return saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+}
+
+static inline float3 toneMapF(float3 x) {
+  float3 a = acesF(x);
+  float L = dot(x, float3(0.2126f, 0.7152f, 0.0722f));
+  float acL = saturate((L * (2.51f * L + 0.03f)) / (L * (2.43f * L + 0.59f) + 0.14f));
+  float3 h = x * (acL / max(L, 1e-6f));
+  float m = max(h.r, max(h.g, h.b));
+  if (m > 1.0f) {
+    float Lh = dot(h, float3(0.2126f, 0.7152f, 0.0722f));
+    h = mix(h, float3(Lh), saturate((m - 1.0f) / max(m - Lh, 1e-4f)));
+  }
+  return mix(a, h, P_tonemapHue);
+}
+
+// MARK: Static bake (once per drawable size)
+
+kernel void bakeWave(texture2d<half, access::write> out [[texture(0)]],
+                     constant BakeParams& B [[buffer(0)]],
+                     uint2 gid [[thread_position_in_grid]]) {
+  uint W = out.get_width(), H = out.get_height();
+  if (gid.x >= W || gid.y >= H) return;
+  float2 uv = (float2(gid) + 0.5f) / float2(W, H);
+  float2 pl = (uv * 2.0f - 1.0f) * (B.paneHalf + PANE_MARGIN);
+  const float2 dirs[6] = {float2(0.96f, 0.28f), float2(-0.42f, 0.91f), float2(0.71f, -0.70f),
+                          float2(-0.88f, -0.47f), float2(0.17f, 0.99f), float2(0.55f, 0.83f)};
+  const float freqs[6] = {1.0f, 1.37f, 1.91f, 2.63f, 3.71f, 5.17f};
+  const float phases[6] = {0.3f, 1.7f, 4.1f, 2.2f, 5.3f, 0.9f};
+  float2 g = 0.0f;
+  for (int i = 0; i < 6; i++) {
+    float k = P_wavinessScale * freqs[i];
+    g += dirs[i] * cos(dot(dirs[i], pl) * k + phases[i]) / freqs[i];
+  }
+  g *= P_waviness;
+  out.write(half4(half(g.x), half(g.y), 0.0h, 0.0h), gid);
+}
+
+kernel void bakeDither(texture2d<half, access::write> out [[texture(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
+  float2 s = float2(gid);
+  float n = hash12(s) + hash12(s + 71.3f) - 1.0f;
+  out.write(half4(half(n), 0.0h, 0.0h, 0.0h), gid);
+}
+
+// out0 (.rgba8Snorm): (cover, n.x*cover*4, n.y*cover*4, focus^2*cover) — exact 0 on empty pixels.
+// out1 (.rg8Unorm): (winA / 8, winB / 8) for the ripple wipe ramp (winA, winB <= 7.5).
+kernel void bakeDew(texture2d<half, access::write> out0 [[texture(0)]],
+                    texture2d<half, access::write> out1 [[texture(1)]],
+                    constant BakeParams& B [[buffer(0)]],
+                    uint2 gid [[thread_position_in_grid]]) {
+  uint DW = out0.get_width(), DH = out0.get_height();
+  if (gid.x >= DW || gid.y >= DH) return;
+  float screenH = B.screenSize.y;
+  float px = 1.0f / screenH;
+  float2 pix = B.dewOrigin + float2(gid) + 0.5f;
+  float2 p = float2(pix.x - 0.5f * B.screenSize.x, 0.5f * screenH - pix.y) / screenH - B.paneCenter;
+
+  float2 n = 0.0f, w = 0.0f;
+  float cover = 0.0f;
+  float winA = 0.0f, winB = 0.0f;
+  float cell = P_dewCell;
+  float amount = mix(1.0f - P_dewPatch, 1.0f, valueNoise(p * P_dewPatchScale + 17.0f));
+  const float angles[3] = {0.0f, 0.61f, 1.27f};
   for (int layer = 0; layer < 3; layer++) {
     float cs = cos(angles[layer]), sn = sin(angles[layer]);
     float2 pp = float2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / cell;
-    float2 first = floor(pp - 0.5);
-    float salt = float(layer) * 41.7;
-    float density = mix(V(dewDensity), V(dewDensityBig), float(layer) * 0.5) * amount;
-    float keep = 1.0 - wipe * (layer == 0 ? 1.0 : (layer == 1 ? max(0.7, V(dewWipeBig)) : V(dewWipeBig)));
-    float best = 1.0;
+    float2 first = floor(pp - 0.5f);
+    float salt = float(layer) * 41.7f;
+    float density = mix(P_dewDensity, P_dewDensityBig, float(layer) * 0.5f) * amount;
+    float best = 1.0f;
     for (int k = 0; k < 4; k++) {
       float2 id = first + float2(k & 1, k >> 1);
-      // Fades out rather than being cut where the amount changes across it.
-      float present = saturate((density * keep - hash12(id + salt)) / mix(0.08, 0.012, V(dewPop)));
-      if (present <= 0.0) continue;
-      float size = mix(V(dewSizeMin), V(dewSize), hash12(id * 1.37 + salt + 3.1));
-      float when = hash12(id * 2.13 + salt + 1.3);
-      float grow = V(dewGrow) > 0.0 ? ease((t - V(dewStart) - when * V(dewSpread)) / V(dewGrow)) : 1.0;
-      if (grow <= 0.0) continue;
-      float R = size * mix(0.25, 1.0, grow);
-      float2 c = id + float2(hash12(id * 0.71 + salt + 7.7), hash12(id * 1.91 + salt + 5.3));
+      float h = hash12(id + salt);
+      float present = saturate((density - h) / 0.08f);
+      if (present <= 0.0f) continue;
+      float R = mix(P_dewSizeMin, P_dewSize, hash12(id * 1.37f + salt + 3.1f));
+      float2 c = id + float2(hash12(id * 0.71f + salt + 7.7f), hash12(id * 1.91f + salt + 5.3f));
       float2 d = pp - c;
-      // Back to screen directions, then heavier at the bottom: the bead sags a little, reaching further down than up.
       float2 v = float2(cs * d.x + sn * d.y, -sn * d.x + cs * d.y) / R;
-      v.y *= v.y > 0.0 ? 1.0 + V(dewSag) : 1.0 - V(dewSag);
+      v.y *= v.y > 0.0f ? (1.0f + P_dewSag) : (1.0f - P_dewSag);
       float r = length(v);
       if (r >= best) continue;
-      // Soft towards the edge, and fainter when smaller than a pixel.
-      float cov = smoothstep(1.0, 1.0 - V(dewEdge), r) * saturate(cell * R / px) * present * mix(grow, saturate(grow * 5.0), V(dewPop));
-      if (cov <= 0.0) continue;
+      float cov = smoothstep(1.0f, 1.0f - P_dewEdge, r) * saturate(cell * R / px) * present;
+      if (cov <= 0.0f) continue;
       best = r;
-      // A bigger bead lies over the smaller ones it touches.
+      if (cov >= cover) {
+        winA = (density - h) / 0.08f;
+        winB = density / 0.08f;
+      }
       cover = max(cover, cov);
       w = v;
-      n = v * (1.0 - r * r) * V(dewSteep);
+      n = v * (1.0f - r * r) * P_dewSteep;
     }
-    cell *= V(dewCellGrow);
+    cell *= P_dewCellGrow;
+  }
+  float focus = 1.0f - dot(w, w);
+  out0.write(half4(half(cover), half(clamp(n.x * cover * 4.0f, -1.0f, 1.0f)),
+                   half(clamp(n.y * cover * 4.0f, -1.0f, 1.0f)), half(focus * focus * cover)), gid);
+  out1.write(half4(half(saturate(winA * 0.125f)), half(saturate(winB * 0.125f)), 0.0h, 0.0h), gid);
+}
+
+// MARK: Per-frame pre-passes
+
+kernel void buildSunriseLUT(texture2d<half, access::write> out [[texture(0)]],
+                            constant FrameUniforms& U [[buffer(2)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+  uint LW = out.get_width(), LH = out.get_height();
+  if (gid.x >= LW || gid.y >= LH) return;
+  float dawn = U.spillDawn.z;
+  if (dawn <= 0.0f) { out.write(half4(0.0h), gid); return; }
+  float aspect = U.screenAlpha.y / U.sunPos.w;
+  float2 halfSpan = float2(0.5f * aspect + LUT_MARGIN, 0.5f + LUT_MARGIN);
+  float2 uv = (float2(gid) + 0.5f) / float2(LW, LH);
+  float2 q = (uv * 2.0f - 1.0f) * halfSpan;
+
+  float2 sun = U.sunPos.xy;
+  float elev = U.spillDawn.w;
+  float above = q.y - P_horizonY;
+
+  float sk = saturate(above / P_skyHeight);
+  float3 sky = mix(float3(P_skyHorizonR, P_skyHorizonG, P_skyHorizonB),
+                   float3(P_skyTopR, P_skyTopG, P_skyTopB), pow(sk, P_skyCurve));
+  float gSmooth = smoothstep(0.0f, -P_groundFade, above);
+  sky *= mix(1.0f, 1.0f - P_groundDark, gSmooth);
+
+  float bx = (q.x - sun.x) / (P_bandWidth * (1.0f + 0.6f * elev));
+  float by = above / (P_bandHeight * (1.0f + elev));
+  float band = exp(-bx * bx - by * by);
+
+  float squash = mix(P_sunSquash, 1.0f, elev);
+  float2 v = q - sun;
+  float d = length(float2(v.x * squash, v.y));
+  float rr2 = dot(v, v) / (P_sunR * P_sunR);
+  float disc = exp(-rr2) * smoothstep(-P_horizonSoft, P_horizonSoft, above);
+  float hr = d / P_haloR;
+  float h1 = 1.0f + hr * hr;
+  float halo = 1.0f / (h1 * sqrt(h1));
+  float bloom = exp(-d / P_bloomR);
+
+  float3 sunCol = U.sunCol.rgb;
+  float3 glowCol = mix(float3(P_glowLowR, P_glowLowG, P_glowLowB),
+                       float3(P_glowHighR, P_glowHighG, P_glowHighB), elev);
+  float strength = mix(P_sunLowI, 1.0f, elev) * dawn;
+  float hide = 1.0f - P_groundBlock * gSmooth;
+  float sr = d / P_scatterR;
+  float scatter = 1.0f / (1.0f + sr * sr);
+
+  float3 c = sky * (P_skyI * dawn)
+           + glowCol * (P_bandI * band * dawn * (0.6f + 0.4f * elev) * hide)
+           + (glowCol * (P_bloomI * bloom) + sunCol * (P_haloI * halo)
+              + mix(glowCol, sunCol, 0.5f) * (P_scatterI * scatter)) * (strength * hide)
+           + mix(sunCol, float3(1.0f, 0.95f, 0.85f), P_discWhite) * (P_sunI * disc * strength);
+
+  float low = exp(-max(above, 0.0f) / P_horizonDarkH);
+  float aside = smoothstep(0.0f, P_horizonDarkW, abs(q.x - sun.x));
+  c *= 1.0f - P_horizonDark * low * aside;
+
+  out.write(half4(half3(c), 0.0h), gid);
+}
+
+static inline float pulseFast(float r, float R, float k, float invFollowLen, float amp) {
+  float x = r - R;
+  float h;
+  if (x > 0.0f) { float u = x / P_ringFront; h = exp(-u * u); }
+  else { float u = x * invFollowLen; h = cos(k * x) * exp(-u * u); }
+  return amp * h;
+}
+
+kernel void buildRippleTex(texture2d<half, access::write> out [[texture(0)]],
+                           constant FrameUniforms& U [[buffer(2)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+  uint RW = out.get_width(), RH = out.get_height();
+  if (gid.x >= RW || gid.y >= RH) return;
+  if (U.rippleA.x <= 0.0f) { out.write(half4(0.0h), gid); return; }
+  float2 uv = (float2(gid) + 0.5f) / float2(RW, RH);
+  float2 size = U.paneGeom.zw;
+  float2 pl = (uv * 2.0f - 1.0f) * (size + PANE_MARGIN);
+  float2 c = float2(P_dropX, P_dropY);
+  const float e = 0.0016f;
+  float R = U.rippleA.y;
+  float lo = R - U.rippleB.z, hi = R + U.rippleB.y;
+  float2 srcs[5] = {
+    c,
+    float2(2.0f * size.x - c.x, c.y), float2(-2.0f * size.x - c.x, c.y),
+    float2(c.x, 2.0f * size.y - c.y), float2(c.x, -2.0f * size.y - c.y),
+  };
+  float gains[5] = {1.0f, P_reflect, P_reflect, P_reflect, P_reflect};
+  float2 g = 0.0f; float lap = 0.0f;
+  for (int i = 0; i < 5; i++) {
+    float2 v = pl - srcs[i];
+    float r2 = dot(v, v);
+    if (r2 > hi * hi) continue;
+    float r = max(sqrt(r2), 2.0f * e);
+    if (r < lo) continue;
+    float f0 = pulseFast(r - e, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float f1 = pulseFast(r, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float f2 = pulseFast(r + e, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float df = (f2 - f0) * (0.5f / e);
+    float d2f = (f2 - 2.0f * f1 + f0) * (1.0f / (e * e));
+    g += gains[i] * df * (v / r);
+    lap += gains[i] * (d2f + df / r);
+  }
+  if (U.rippleB.w > 1e-7f) {
+    float2 v = pl - c; float r2 = dot(v, v); float s2 = P_domeR * P_domeR;
+    if (r2 < 20.0f * s2) {
+      float gd = exp(-r2 / s2);
+      g += -U.rippleB.w * gd * 2.0f * v / s2;
+      lap += U.rippleB.w * gd * (4.0f * r2 / (s2 * s2) - 4.0f / s2);
+    }
+  }
+  out.write(half4(half(g.x), half(g.y), half(lap), 0.0h), gid);
+}
+
+// MARK: 3-region zero-overdraw render pass
+
+struct VOut {
+  float4 pos [[position]];
+  float2 q;
+};
+
+static inline VOut makeV(float2 ndc, constant FrameUniforms& U) {
+  VOut o;
+  o.pos = float4(ndc, 0.0f, 1.0f);
+  o.q = float2(ndc.x * 0.5f * (U.screenAlpha.y / U.sunPos.w), ndc.y * 0.5f);
+  return o;
+}
+
+static inline float2 quadCorner(float2 b0, float2 b1, uint v) {
+  const bool2 hi[6] = {bool2(false, false), bool2(true, false), bool2(true, true),
+                       bool2(false, false), bool2(true, true), bool2(false, true)};
+  return select(b0, b1, hi[v]);
+}
+
+vertex VOut outerStripsVert(uint vid [[vertex_id]], constant FrameUniforms& U [[buffer(2)]]) {
+  uint quad = vid / 6, v = vid % 6;
+  float2 mn = U.outerNDC.xy, mx = U.outerNDC.zw;
+  float2 b0, b1;
+  if (quad == 0) { b0 = float2(-1.0f, mx.y); b1 = float2(1.0f, 1.0f); }
+  else if (quad == 1) { b0 = float2(-1.0f, -1.0f); b1 = float2(1.0f, mn.y); }
+  else if (quad == 2) { b0 = float2(-1.0f, mn.y); b1 = float2(mn.x, mx.y); }
+  else { b0 = float2(mx.x, mn.y); b1 = float2(1.0f, mx.y); }
+  return makeV(quadCorner(b0, b1, v), U);
+}
+
+vertex VOut bevelStripsVert(uint vid [[vertex_id]], constant FrameUniforms& U [[buffer(2)]]) {
+  uint quad = vid / 6, v = vid % 6;
+  float2 omn = U.outerNDC.xy, omx = U.outerNDC.zw;
+  float2 imn = U.innerNDC.xy, imx = U.innerNDC.zw;
+  float2 b0, b1;
+  if (quad == 0) { b0 = float2(omn.x, imx.y); b1 = float2(omx.x, omx.y); }
+  else if (quad == 1) { b0 = float2(omn.x, omn.y); b1 = float2(omx.x, imn.y); }
+  else if (quad == 2) { b0 = float2(omn.x, imn.y); b1 = float2(imn.x, imx.y); }
+  else { b0 = float2(imx.x, imn.y); b1 = float2(omx.x, imx.y); }
+  return makeV(quadCorner(b0, b1, v), U);
+}
+
+vertex VOut interiorRectVert(uint vid [[vertex_id]], constant FrameUniforms& U [[buffer(2)]]) {
+  return makeV(quadCorner(U.innerNDC.xy, U.innerNDC.zw, vid), U);
+}
+
+static inline float sampleDither(
+#ifndef DEW_APPLE_TIER
+    texture2d<half> ditherTex,
+#endif
+    float2 pos, float seed) {
+#ifdef DEW_APPLE_TIER
+  float2 s = floor(pos) + seed;
+  return (hash12(s) + hash12(s + 71.3f) - 1.0f) * (1.0f / 255.0f);
+#else
+  uint s = uint(seed);
+  uint2 p = (uint2(pos) + uint2(s, s * 3u)) & 127u;
+  return float(ditherTex.read(p).r) * (1.0f / 255.0f);
+#endif
+}
+
+#ifdef DEW_APPLE_TIER
+static inline float2 glassWavinessLive(float2 pl) {
+  const float2 dirs[6] = {float2(0.96f, 0.28f), float2(-0.42f, 0.91f), float2(0.71f, -0.70f),
+                          float2(-0.88f, -0.47f), float2(0.17f, 0.99f), float2(0.55f, 0.83f)};
+  const float freqs[6] = {1.0f, 1.37f, 1.91f, 2.63f, 3.71f, 5.17f};
+  const float phases[6] = {0.3f, 1.7f, 4.1f, 2.2f, 5.3f, 0.9f};
+  float2 g = 0.0f;
+  for (int i = 0; i < 6; i++) {
+    float k = P_wavinessScale * freqs[i];
+    g += dirs[i] * cos(dot(dirs[i], pl) * k + phases[i]) / freqs[i];
+  }
+  return g * P_waviness;
+}
+
+static inline void rippleFieldLive(float2 pl, constant FrameUniforms& U, thread float2& grad, thread float& lap) {
+  grad = 0.0f;
+  lap = 0.0f;
+  if (U.rippleA.x <= 0.0f) return;
+  float2 size = U.paneGeom.zw;
+  float2 c = float2(P_dropX, P_dropY);
+  const float e = 0.0016f;
+  float R = U.rippleA.y;
+  float lo = R - U.rippleB.z, hi = R + U.rippleB.y;
+  float hi2 = hi * hi;
+  int nSrc = (hi > min(size.x, size.y)) ? 5 : 1;
+  float2 srcs[5] = {
+    c,
+    float2(2.0f * size.x - c.x, c.y), float2(-2.0f * size.x - c.x, c.y),
+    float2(c.x, 2.0f * size.y - c.y), float2(c.x, -2.0f * size.y - c.y),
+  };
+  float gains[5] = {1.0f, P_reflect, P_reflect, P_reflect, P_reflect};
+  for (int i = 0; i < nSrc; i++) {
+    float2 v = pl - srcs[i];
+    float r2 = dot(v, v);
+    if (r2 > hi2) continue;
+    float r = max(sqrt(r2), 2.0f * e);
+    if (r < lo) continue;
+    float f0 = pulseFast(r - e, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float f1 = pulseFast(r, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float f2 = pulseFast(r + e, R, U.rippleA.z, U.rippleA.w, U.rippleB.x);
+    float df = (f2 - f0) * (0.5f / e);
+    float d2f = (f2 - 2.0f * f1 + f0) * (1.0f / (e * e));
+    grad += gains[i] * df * (v / r);
+    lap += gains[i] * (d2f + df / r);
+  }
+  if (U.rippleB.w > 1e-7f) {
+    float2 v = pl - c; float r2 = dot(v, v); float s2 = P_domeR * P_domeR;
+    if (r2 < 20.0f * s2) {
+      float gd = exp(-r2 / s2);
+      grad += -U.rippleB.w * gd * 2.0f * v / s2;
+      lap += U.rippleB.w * gd * (4.0f * r2 / (s2 * s2) - 4.0f / s2);
+    }
+  }
+}
+
+static inline float dewBeadsLive(float2 p, float px, float wipe, thread float2& n, thread float2& w) {
+  n = 0.0f;
+  w = 0.0f;
+  float cover = 0.0f;
+  float cell = P_dewCell;
+  float amount = mix(1.0f - P_dewPatch, 1.0f, valueNoise(p * P_dewPatchScale + 17.0f));
+  float keep = 1.0f - wipe;
+  if (amount * keep <= 0.0f) return 0.0f;
+  const float angles[3] = {0.0f, 0.61f, 1.27f};
+  // Exact conservative bound: |v| >= (1 - P_dewSag) * |d| / P_dewSize, so |d| >= P_dewSize / (1 - P_dewSag) implies r >= 1.
+  constexpr float maxReach = P_dewSize / (1.0f - P_dewSag) + 1e-4f;
+  constexpr float maxReach2 = maxReach * maxReach;
+  constexpr float invMinSag = 1.0f / (1.0f - P_dewSag);
+  for (int layer = 0; layer < 3; layer++) {
+    float cs = cos(angles[layer]), sn = sin(angles[layer]);
+    float2 pp = float2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / cell;
+    float2 first = floor(pp - 0.5f);
+    float salt = float(layer) * 41.7f;
+    float density = mix(P_dewDensity, P_dewDensityBig, float(layer) * 0.5f) * amount * keep;
+    float best = 1.0f;
+    for (int k = 0; k < 4; k++) {
+      float2 id = first + float2(k & 1, k >> 1);
+      float present = saturate((density - hash12(id + salt)) / 0.08f);
+      if (present <= 0.0f) continue;
+      float dx = pp.x - (id.x + hash12(id * 0.71f + salt + 7.7f));
+      if (abs(dx) >= maxReach) continue;
+      float dy = pp.y - (id.y + hash12(id * 1.91f + salt + 5.3f));
+      float d2 = dx * dx + dy * dy;
+      if (d2 >= maxReach2) continue;
+      float R = mix(P_dewSizeMin, P_dewSize, hash12(id * 1.37f + salt + 3.1f));
+      float boundR = R * invMinSag * best;
+      if (d2 >= boundR * boundR + 1e-6f) continue;
+      float2 v = float2(cs * dx + sn * dy, -sn * dx + cs * dy) / R;
+      v.y *= v.y > 0.0f ? (1.0f + P_dewSag) : (1.0f - P_dewSag);
+      float r = length(v);
+      if (r >= best) continue;
+      float cov = smoothstep(1.0f, 1.0f - P_dewEdge, r) * saturate(cell * R / px) * present;
+      if (cov <= 0.0f) continue;
+      best = r;
+      cover = max(cover, cov);
+      w = v;
+      n = v * (1.0f - r * r) * P_dewSteep;
+    }
+    cell *= P_dewCellGrow;
   }
   return cover;
 }
+#endif
 
-/// Faint cool front reflections (a soft box above the screen and a diagonal sheen). Ripples bend them, which shows
-/// the waves even where the sunlight is dim.
-static float3 frontReflection(float2 q, constant float* P) {
-  float2 dir = normalize(V2(sheenDir));
-  float u = (dot(q, dir) - V(sheenOffset)) / V(sheenWidth);
-  float band = exp(-u * u);
-  float top = smoothstep(V(topBoxLow), V(topBoxHigh), q.y);
-  return V3(reflColor) * (V(sheen) * band + V(topBox) * top);
-}
+fragment float4 firstOutsideFrag(VOut in [[stage_in]],
+                                 constant FrameUniforms& U [[buffer(2)]],
+                                 texture2d<half> sunriseLUT [[texture(0)]]
+#ifndef DEW_APPLE_TIER
+                                 , texture2d<half> ditherTex [[texture(5)]]
+#endif
+                                 ) {
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
+  if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
-struct PaneState {
-  float2 center;
-  float scale;
-  float alpha;
-};
-
-static PaneState paneState(float t, constant float* P) {
-  float k = spring(t - V(paneStart), V(paneOmega), V(paneZeta));
-  PaneState s;
-  s.scale = mix(V(paneScaleFrom), 1.0, k);
-  s.center = V2(paneCenter) + float2(0.0, mix(V(paneRiseFrom), 0.0, k));
-  s.alpha = ease((t - V(paneStart)) / V(paneFade));
-  return s;
-}
-
-// MARK: The desktop (live demo)
-
-/// The real desktop behind the intro (a screenshot taken just before it starts), in linear light. `lod` blurs it.
-static float3 desktop(texture2d<float> desk, float2 q, float W, float H, float lod) {
-  constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
-  float2 uv = float2(q.x * H + 0.5 * W, 0.5 * H - q.y * H) / float2(W, H);
-  return pow(desk.sample(s, uv, level(lod)).rgb, float3(2.2));
-}
-
-/// 0 → 1 as the screen darkens at the start, and back to 0 as the darkening lifts at the end, while the ripple's last
-/// bounces die out.
-static float darkLevel(float t, constant float* P) {
-  // A two-stage lift when undimMid is set: linearly to undimMidLevel by undimMid, then the rest eased by undimEnd.
-  float lift = ease((t - V(undimStart)) / V(undimDur));
-  if (V(undimMid) > 0.0) {
-    float a = saturate((t - V(undimStart)) / max(0.01, V(undimMid) - V(undimStart))) * V(undimMidLevel);
-    float b = ease((t - V(undimMid)) / max(0.01, V(undimEnd) - V(undimMid))) * (1.0 - V(undimMidLevel));
-    lift = a + b;
-  }
-  return ease((t - V(darkStart)) / V(darkDur)) * (1.0 - lift);
-}
-
-static float desktopDarkening(float t, constant float* P) {
-  return mix(1.0, 1.0 - V(desktopDim), darkLevel(t, P));
-}
-
-static float3 roomColor(float2 q, float t, constant float* P) {
-  float dk = darkLevel(t, P);
-  float3 room = mix(V3(roomFrom), V3(roomTo), dk);
-  return room * (1.0 - V(vignette) * dot(q, q));
-}
-
-/// Light from the sunrise leaking past the frame onto the dark room: the light at the nearest point of the glass,
-/// fading with the distance from the frame.
-static float3 spillColor(float2 pl, float d, float t, PaneState ps, constant float* P) {
-  if (V(spill) <= 0.0) return 0.0;
-  float2 edge = clamp(pl, -V2(paneHalf), V2(paneHalf)) * ps.scale + ps.center;
-  // Seen against the room, so it fades as the room gets brighter again when the darkening lifts.
-  float against = (1.0 - V(desktopDim)) / desktopDarkening(t, P);
-  return sunrise(edge, t, P) * V(spill) * exp(-max(d, 0.0) * ps.scale / V(spillWidth)) * ps.alpha * against;
-}
-
-static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, constant float* P,
-                         texture2d<float> desk, float W, float H, thread float3& base) {
-  float2 size = V2(paneHalf);
-  float rad = V(paneRadius);
-  float tau = t - V(dropTime);
-
-  float2 g;
-  float lap;
-  rippleField(pl, tau, size, P, g, lap);
-  float wave = length(g);
-  float edgeIn = smoothstep(0.0, V(edgeFade), -d);
-  g *= edgeIn;
-  lap *= edgeIn;
-
-  // Rounded glass edge: the surface falls away over `bevelWidth`, so the normals tilt outwards there.
-  const float eps = 0.0008;
-  float2 outward = normalize(float2(sdRoundRect(pl + float2(eps, 0), size, rad) - sdRoundRect(pl - float2(eps, 0), size, rad),
-                                    sdRoundRect(pl + float2(0, eps), size, rad) - sdRoundRect(pl - float2(0, eps), size, rad)) + 1e-6);
-  float bt = saturate(1.0 + d / V(bevelWidth));
-  float2 slope = g - outward * V(bevelSlope) * bt * bt + glassWaviness(pl, P);
-
-  // Dew: the passing ring shakes the beads, and can wipe the finer ones (and the mist they make) away as it goes.
-  float2 dn = 0.0, dw = 0.0;
-  float dew = 0.0, wiped = 0.0;
-  if (V(dew) > 0.0) {
-    if (tau > 0.0 && V(dewWipe) > 0.0) {
-      float ringR = V(ringSpeed) * tau;
-      wiped = V(dewWipe) * smoothstep(ringR, ringR - V(dewWipeSoft), length(pl - V2(drop)));
+#ifdef DEW_APPLE_TIER
+  float dither = sampleDither(in.pos.xy, U.sunCol.w);
+  float2 q = float2(in.pos.x - 0.5f * U.screenAlpha.y, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
+  float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
+#else
+  float dither = sampleDither(ditherTex, in.pos.xy, U.sunCol.w);
+  float2 pl = (in.q - U.paneGeom.xy) * U.paneState.y;
+#endif
+  float3 c = float3(dither);
+  if (U.spillDawn.z > 0.0f && U.spillDawn.y > 0.0f) {
+    float dScaled = sdRoundRect(pl, U.paneGeom.zw, U.paneState.w) * U.paneState.x;
+    if (dScaled < 0.35f) {
+      float2 edge = clamp(pl, -U.paneGeom.zw, U.paneGeom.zw) * U.paneState.x + U.paneGeom.xy;
+      float3 edgeLight = float3(sunriseLUT.sample(lin, edge * U.spans.xy + 0.5f).rgb);
+      float3 outside = edgeLight * (U.spillDawn.y * exp(-max(dScaled, 0.0f) / P_spillWidth));
+      c = pow(toneMapF(outside * P_exposure), float3(1.0f / 2.2f)) + dither;
     }
-    dew = V(dew) * dewBeads(pl + g * V(dewShake), t, 1.0 / (H * ps.scale), wiped, P, dn, dw);
   }
-  // Water fills the frosting's roughness, so the glass is clear under a bead (and where the ring wiped the mist).
-  float clear = max(V(dewClear) * dew, V(dewWipeClear) * wiped);
-  float3 n = normalize(float3(-(slope + dn * dew * V(dewGlintTilt)), 1.0));
+  return float4(saturate(c) * U.screenAlpha.x, U.screenAlpha.w * U.screenAlpha.x);
+}
 
-  // Transmitted sunrise, bent by the surface (the dome and crests magnify), split into colors on steep slopes. A bead
-  // is a strong little lens: it shows the light behind it upside down, so the glow below lights its top.
-  float2 off = slope * V(refract) - dn * V(dewLens) * dew;
-  float disp = V(dispersion);
-  float3 through = float3(sunrise(q + off * (1.0 - disp), t, P).r,
-                          sunrise(q + off, t, P).g,
-                          sunrise(q + off * (1.0 + disp), t, P).b);
-  // Crests focus the light into bright lines; `causticDark` sets how much the troughs darken in turn.
-  through *= clamp(1.0 - V(caustic) * (lap > 0.0 ? lap * V(causticDark) : lap), 0.25, 3.0);
-  float3 c = through * V3(glassTint) * mix(V(transmit), V(dewTransmit), clear);
+fragment float4 firstInteriorFrag(VOut in [[stage_in]],
+                                  constant FrameUniforms& U [[buffer(2)]],
+                                  texture2d<half> sunriseLUT [[texture(0)]]
+#ifndef DEW_APPLE_TIER
+                                  , texture2d<half> waveTex [[texture(1)]],
+                                  texture2d<half> dewTex0 [[texture(2)]],
+                                  texture2d<half> dewTex1 [[texture(3)]],
+                                  texture2d<half> rippleTex [[texture(4)]],
+                                  texture2d<half> ditherTex [[texture(5)]]
+#endif
+                                  ) {
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
+  if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
-  // The darkened desktop right behind the glass: blurred, bent by the same surface (it's nearer, so less), and split
-  // into colors where the ripple is steep.
-  base = 0.0;
-  if (V(desktop) > 0.0) {
-    float2 doff = off * V(desktopRefract);
-    float lod = V(desktopBlur) * (1.0 - clear);
-    base = float3(desktop(desk, q + doff * (1.0 - disp), W, H, lod).r,
-                  desktop(desk, q + doff, W, H, lod).g,
-                  desktop(desk, q + doff * (1.0 + disp), W, H, lod).b);
-    base *= desktopDarkening(t, P) * V(desktopThrough) * clamp(1.0 - V(caustic) * lap, 0.25, 3.0);
+#ifdef DEW_APPLE_TIER
+  float dither = sampleDither(in.pos.xy, U.sunCol.w);
+  if (U.paneState.z <= 0.0f) {
+    return float4(saturate(float3(dither)) * U.screenAlpha.x, U.spillDawn.x * U.screenAlpha.x);
   }
+  float2 q = float2(in.pos.x - 0.5f * U.screenAlpha.y, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
+  float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
+  float2 g = 0.0f;
+  float lap = 0.0f;
+  rippleFieldLive(pl, U, g, lap);
+  float2 slope = g + glassWavinessLive(pl);
 
-  // Light scattered in the glass itself: the sheet glows around the sun and along the horizon, not everywhere.
-  float3 here = sunrise(q, t, P);
-  c += here * V(haze) * V3(hazeTint) * (1.0 - clear);
-
-  // Glints where a slope bends the sun's light straight at the viewer.
-  float2 sun = sunPosition(t, P);
-  float2 toSun = normalize(sun - q + 1e-6);
-  float3 hv = normalize(float3(toSun * V(glintTilt), 1.0));
-  float gl = pow(saturate(dot(n, hv)), V(glintPower));
-  float gl0 = pow(saturate(hv.z), V(glintPower));
-  float sunNear = exp(-length(sun - q) / V(glintReach));
-  float elev = sunElevation(sun, P);
-  c += mix(V3(sunLow), V3(sunHigh), elev) * V(glint) * max(gl - gl0, 0.0) * (sunNear + V(glintFloor)) * dawnLevel(t, P);
-
-  // Cool front reflections, bent harder than the transmitted light.
-  c += frontReflection(q - slope * V(reflDistort), P);
-
-  // A thin lit edge, brightest where it faces the sun, and a darker line just inside it for thickness.
-  float facing = saturate(dot(outward, toSun) * 0.5 + 0.5);
-  float rd = d / V(rimWidth);
-  c += V3(rimColor) * V(rim) * exp(-rd * rd) * mix(0.25, 1.0, facing * facing) * (0.3 + here.r);
-  float ew = d / V(edgeGlowWidth);
-  c += V3(rimColor) * V(edgeGlow) * wave * exp(-ew * ew) * (0.25 + here.r);
-  if (V(ringLine) > 0.0 && tau > 0.0) {
-    float x = (length(pl - V2(drop)) - V(ringSpeed) * tau) / V(ringLineWidth);
-    c += V3(ringLineColor) * V(ringLine) * exp(-x * x) * exp(-tau / V(ringLineDecay)) * edgeIn * (0.35 + here.r);
-  }
-  float ed = (d + V(bevelWidth) * 0.7) / (V(bevelWidth) * 0.35);
-  c *= 1.0 - V(edgeDark) * exp(-ed * ed);
-
-  // Light passes a bead straight instead of scattering in the frosting, so beads catch the light softly where it is
-  // bright and all but vanish where it is dark. Optional: a dark outline and a small highlight near the top.
-  float focus = 1.0 - dot(dw, dw);
-  c += here * V(dewSparkle) * focus * focus * dew;
-  float rimDark = V(dewRim) * dew * smoothstep(V(dewRimStart), 1.0, length(dw));
-  c *= 1.0 - rimDark;
-  base *= 1.0 - rimDark;
-  float2 hl = dw - float2(-0.3, 0.4);
-  c += V(dewGlint) * dew * exp(-dot(hl, hl) / 0.03) * (V3(reflColor) * 0.15 + here);
-
-  c += here * V(dewFlat) * dew;
-  if (V(mist) > 0.0) {
-    float wipedM = 0.0;
-    if (tau > 0.0 && V(mistWipe) > 0.0) {
-      float ringR = V(ringSpeed) * tau;
-      wipedM = V(mistWipe) * smoothstep(ringR, ringR - V(mistWipeSoft), length(pl - V2(drop)));
+  float3 glass = float3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
+  if (U.spillDawn.z > 0.0f) {
+    float dew = 0.0f;
+    float2 dnDew = 0.0f;
+    float dewSparkle = 0.0f;
+    float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
+    if (wiped < 1.0f) {
+      float2 dp = pl + g * P_dewShake;
+      float2 nDew = 0.0f, wDew = 0.0f;
+      dew = dewBeadsLive(dp, 1.0f / (U.sunPos.w * U.paneState.x), wiped, nDew, wDew);
+      dnDew = nDew * dew;
+      float focus = 1.0f - dot(wDew, wDew);
+      dewSparkle = focus * focus * dew;
     }
-    float2 mp = pl * V(mistScale);
-    float patch = 0.6 * valueNoise(mp + 3.1) + 0.4 * valueNoise(mp * 2.3 + 7.7);
-    float m = V(mist) * mix(1.0 - V(mistPatch), 1.0, patch) * (1.0 - wipedM) * ease((t - V(mistStart)) / V(mistGrow));
-    // As on a real pane: thickest along the (colder) edges and corners, creeping in as it forms, thinner in the middle,
-    // with a soft, uneven line between the two (and further up from the bottom edge).
-    if (V(mistEdge) > 0.0) {
-      float grown = ease((t - V(mistStart)) / V(mistGrow));
-      float warp = V(mistEdgeWarp) * (1.2 * valueNoise(pl * 2.6 + 11.0) + 0.55 * valueNoise(pl * 7.0 + 5.0) + 0.25 * valueNoise(pl * 19.0 + 2.0) - 1.0);
-      float reach = V(mistEdgeWidth) * mix(0.35, 1.0, grown) * (1.0 + V(mistBottom) * smoothstep(0.0, -size.y, pl.y));
-      float edge = 1.0 - smoothstep(0.2 * reach, reach, -d + warp);
-      m *= mix(1.0, mix(V(mistCenter), 1.0, edge), V(mistEdge));
+
+    float clear = max(P_dewClear * dew, P_dewWipeClear * wiped);
+    float2 off = slope * P_refract - dnDew * P_dewLens;
+    float2 qBase = q * U.spans.xy + 0.5f;
+    float2 oUv = off * U.spans.xy;
+    float3 through = float3(sunriseLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
+                            sunriseLUT.sample(lin, qBase + oUv).g,
+                            sunriseLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
+    float3 here = float3(sunriseLUT.sample(lin, qBase).rgb);
+    through *= clamp(1.0f - P_caustic * lap, 0.25f, 3.0f);
+    glass += through * float3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(P_transmit, P_dewTransmit, clear);
+    glass += here * (float3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (P_haze * (1.0f - clear)) + P_dewSparkle * dewSparkle);
+
+    float2 s = slope + dnDew * P_dewGlintTilt;
+    float2 vSun = U.sunPos.xy - q;
+    float dSun = length(vSun);
+    float2 toSun = vSun / max(dSun, 1e-6f);
+    float proj = dot(s, toSun);
+    if (proj < 0.0f) {
+      float s2 = dot(s, s);
+      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
+        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.x;
+        float gl = pow(ndh, P_glintPower);
+        float sunNear = exp(-dSun / P_glintReach);
+        glass += U.sunCol.rgb * (P_glint * (gl - U.glintA.y) * (sunNear + P_glintFloor) * U.spillDawn.z);
+      }
     }
-    float3 lit = here * V(mistGlow);
-    lit = mix(lit, dot(lit, float3(0.2126, 0.7152, 0.0722)) * float3(1.0, 0.99, 0.97), V(mistWhite));
-    c = mix(c, lit + V3(mistColor) * V(mistBase), saturate(m) * (1.0 - dew * V(mistBeadClear)));
-  }
-  if (V(dewWhite) > 0.0 && dew > 0.0) {
-    float L = dot(c, float3(0.2126, 0.7152, 0.0722));
-    c = mix(c, L * float3(1.04, 0.97, 0.9), V(dewWhite) * dew * saturate(focus));
   }
 
-  c += V3(glassBase);
-  return c;
+  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
+  glass += float3(P_reflColorR, P_reflColorG, P_reflColorB) * (P_topBox * top);
+
+  float3 inside = glass * U.paneState.z;
+#else
+  float dither = sampleDither(ditherTex, in.pos.xy, U.sunCol.w);
+  if (U.paneState.z <= 0.0f) {
+    return float4(saturate(float3(dither)) * U.screenAlpha.x, U.spillDawn.x * U.screenAlpha.x);
+  }
+  float2 q = in.q;
+  float2 pl = (q - U.paneGeom.xy) * U.paneState.y;
+  float2 puv = pl * U.spans.zw + 0.5f;
+  float2 g = 0.0f;
+  float lap = 0.0f;
+  if (U.rippleA.x > 0.0f) {
+    half3 rp = rippleTex.sample(lin, puv).rgb;
+    g = float2(rp.xy);
+    lap = float(rp.z);
+  }
+  float2 slope = g + float2(waveTex.sample(lin, puv).rg);
+
+  half3 glass = half3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
+  if (U.spillDawn.z > 0.0f) {
+    half dew = 0.0h;
+    float2 dnDew = 0.0f;
+    half dewSparkle = 0.0h;
+    float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
+    if (wiped < 1.0f) {
+      float2 dp = pl + g * P_dewShake;
+      float2 duv = dp * U.dewUV.xy + U.dewUV.zw;
+      half4 dd = dewTex0.sample(lin, duv);
+      half wf = 1.0h;
+      if (wiped > 0.0f && dd.r > 0.0h) {
+        half2 ab = dewTex1.sample(lin, duv).rg * 8.0h;
+        wf = saturate(ab.x - ab.y * half(wiped)) / max(min(ab.x, 1.0h), 1e-3h);
+      }
+      dew = dd.r * wf;
+      dnDew = float2(dd.gb) * (0.25f * float(wf));
+      dewSparkle = dd.a * wf;
+    }
+
+    half clear = max(half(P_dewClear) * dew, half(P_dewWipeClear * wiped));
+    float2 off = slope * P_refract - dnDew * P_dewLens;
+    float2 qBase = q * U.spans.xy + 0.5f;
+    float2 oUv = off * U.spans.xy;
+    half3 through = half3(sunriseLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
+                          sunriseLUT.sample(lin, qBase + oUv).g,
+                          sunriseLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
+    half3 here = sunriseLUT.sample(lin, qBase).rgb;
+    through *= half(clamp(1.0f - P_caustic * lap, 0.25f, 3.0f));
+    glass += through * half3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(half(P_transmit), half(P_dewTransmit), clear);
+    glass += here * (half3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (half(P_haze) * (1.0h - clear)) + half(P_dewSparkle) * dewSparkle);
+
+    float2 s = slope + dnDew * P_dewGlintTilt;
+    float2 vSun = U.sunPos.xy - q;
+    float dSun = length(vSun);
+    float2 toSun = vSun / max(dSun, 1e-6f);
+    float proj = dot(s, toSun);
+    if (proj < 0.0f) {
+      float s2 = dot(s, s);
+      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
+        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.x;
+        float gl = pow(ndh, P_glintPower);
+        float sunNear = exp(-dSun / P_glintReach);
+        glass += half3(U.sunCol.rgb) * half(P_glint * (gl - U.glintA.y) * (sunNear + P_glintFloor) * U.spillDawn.z);
+      }
+    }
+  }
+
+  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
+  glass += half3(P_reflColorR, P_reflColorG, P_reflColorB) * half(P_topBox * top);
+
+  float3 inside = float3(glass) * U.paneState.z;
+#endif
+  float3 c = pow(toneMapF(inside * P_exposure), float3(1.0f / 2.2f)) + dither;
+  return float4(saturate(c) * U.screenAlpha.x, U.spillDawn.x * U.screenAlpha.x);
 }
 
-// MARK: The glow behind the window
+fragment float4 firstBevelFrag(VOut in [[stage_in]],
+                               constant FrameUniforms& U [[buffer(2)]],
+                               texture2d<half> sunriseLUT [[texture(0)]]
+#ifndef DEW_APPLE_TIER
+                               , texture2d<half> waveTex [[texture(1)]],
+                               texture2d<half> dewTex0 [[texture(2)]],
+                               texture2d<half> dewTex1 [[texture(3)]],
+                               texture2d<half> rippleTex [[texture(4)]],
+                               texture2d<half> ditherTex [[texture(5)]]
+#endif
+                               ) {
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
+  if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
-/// 0 → 1 as the darkening lifts: the glow settles.
-static float auraResting(float t, constant float* P) {
-  float undimEnd = V(undimMid) > 0.0 ? V(undimEnd) : V(undimStart) + V(undimDur);
-  return ease((t - V(undimStart)) / max(0.01, undimEnd - V(undimStart)));
-}
+#ifdef DEW_APPLE_TIER
+  float2 q = float2(in.pos.x - 0.5f * U.screenAlpha.y, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
+  float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
+  float dither = sampleDither(in.pos.xy, U.sunCol.w);
+#else
+  float2 q = in.q;
+  float2 pl = (q - U.paneGeom.xy) * U.paneState.y;
+  float dither = sampleDither(ditherTex, in.pos.xy, U.sunCol.w);
+#endif
+  float d = sdRoundRect(pl, U.paneGeom.zw, U.paneState.w);
+  float cover = saturate(0.5f - d * U.paneState.x * U.sunPos.w);
 
-/// The glow around the sheet at `q`, in display units, added over whatever is behind (0 on the sheet itself).
-static float3 aura(float2 q, float t, float px, constant float* P) {
-  if (V(auraI) <= 0.0) return 0.0;
-  PaneState ps = paneState(t, P);
-  float2 size = V2(paneHalf);
-  float2 pl = (q - ps.center) / ps.scale;
-  float d = sdRoundRect(pl, size, V(paneRadius)) * ps.scale;
-  if (d <= 0.0) return 0.0;
-
-  // Up with the dawn, settling once the darkening lifts.
-  float rest = auraResting(t, P);
-  float level = V(auraI) * ease((t - V(auraStart)) / V(auraDur)) * mix(1.0, V(auraRest), rest) * ps.alpha;
-  if (V(auraOut) > 0.0) level *= 1.0 - ease((t - V(auraOut)) / V(auraOutDur));
-  if (level <= 0.0) return 0.0;
-  if (V(auraBreath) > 0.0) level *= 1.0 + V(auraBreath) * sin(t * V(auraBreathRate) * 6.2831853);
-
-  // Its hue by where round the sheet it is: low (bottom) → mid → high (top), drifting slowly round the edge.
-  float2 u = clamp(pl / size, -1.0, 1.0);
-  float k = 0.5 + 0.5 * u.y;
-  if (V(auraDriftAmt) > 0.0 && V(auraDrift) != 0.0) k += V(auraDriftAmt) * sin(atan2(u.y, u.x) * 2.0 + t * V(auraDrift));
-  k = saturate(k + V(auraRestShift) * rest);
-  float m = V(auraMidAt);
-  float3 col = k < m ? mix(V3(auraLow), V3(auraMid), ease(k / m)) : mix(V3(auraMid), V3(auraHigh), ease((k - m) / (1.0 - m)));
-  // Less at the sides and the top than at the bottom, where the sunrise is.
-  float side = mix(1.0, V(auraSides), smoothstep(0.6, 1.0, abs(u.x)) * (1.0 - smoothstep(0.2, 1.0, -u.y)));
-  float top = mix(1.0, V(auraTop), smoothstep(-0.2, 1.0, u.y));
-  top *= mix(1.0, V(auraRestLow), rest * smoothstep(0.6, -1.0, u.y));
-
-  float glow = exp(-pow(d / V(auraWidth), V(auraPower))) + V(auraWideI) * exp(-pow(d / V(auraWide), V(auraPower)));
-  // The ring flares it as it reaches the edge.
-  float tau = t - V(dropTime);
-  if (V(auraRing) > 0.0 && tau > 0.0) {
-    float2 edge = clamp(pl, -size, size);
-    float reach = length(edge - V2(drop)) - V(ringSpeed) * tau;
-    float fr = reach / V(auraRingWidth);
-    glow *= 1.0 + V(auraRing) * exp(-fr * fr) * exp(-tau / V(ringDecay));
-  }
-  // Off the sheet's antialiased edge.
-  return col * glow * level * side * top * saturate(d / px - 0.5);
-}
-
-/// How much of the sheet (and its darkening) shows: the app's, or the study's fade.
-static float sheetLevel(float t, constant float* P) {
-  if (V(sheet) >= 0.0) return V(sheet);
-  if (V(sheetFadeDur) <= 0.0) return 1.0;
-  return 1.0 - ease((t - V(sheetFadeStart)) / V(sheetFadeDur));
-}
-
-/// Light (tone-mapped later) for one sample; `base` gets the desktop seen at that sample, which is composited
-/// untouched so the first frame matches the real desktop exactly. `keep` gets how much of the desktop stays (for the
-/// overlay, which lets the real desktop show through instead of drawing a screenshot of it).
-static float3 shade(float2 pix, float W, float H, float t, constant float* P, texture2d<float> desk,
-                    thread float3& base, thread float& keep) {
-  float2 q = float2(pix.x - 0.5 * W, 0.5 * H - pix.y) / H;
-  float px = 1.0 / H;
-
-  PaneState ps = paneState(t, P);
-  float2 pl = (q - ps.center) / ps.scale;
-  float d = sdRoundRect(pl, V2(paneHalf), V(paneRadius));
-
-  bool live = V(desktop) > 0.0 || V(overlay) > 0.0;
-  float3 roomBase = V(desktop) > 0.0 ? desktop(desk, q, W, H, 0.0) * desktopDarkening(t, P) : 0.0;
-  float3 roomLight = live ? 0.0 : roomColor(q, t, P);
-
-  float3 outside = roomLight + spillColor(pl, d, t, ps, P);
-  float cover = saturate(0.5 - d * ps.scale / px);
-  base = roomBase;
-  keep = desktopDarkening(t, P);
-  if (cover <= 0.0) return outside;
-  float3 glassBaseColor;
-  float3 glass = glassColor(q, pl, min(d, 0.0), t, ps, P, desk, W, H, glassBaseColor);
-  float3 inside = mix(roomLight, glass, ps.alpha);
-  base = mix(roomBase, mix(roomBase, glassBaseColor, ps.alpha), cover);
-  // The overlay's glass is opaque: the desktop seen through frosted glass is too dim and blurred to matter.
-  keep = mix(keep, keep * (1.0 - ps.alpha), cover);
-  return mix(outside, inside, cover);
-}
-
-kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
-                       texture2d<float> desk [[texture(1)]],
-                       constant float* P [[buffer(0)]],
-                       constant float4& frame [[buffer(1)]],
-                       uint2 gid [[thread_position_in_grid]]) {
-  float W = frame.y, H = frame.z;
-  if (gid.x >= uint(W) || gid.y >= uint(H)) return;
-  float t = frame.x;
-
-  float2 q0 = float2(float(gid.x) + 0.5 - 0.5 * W, 0.5 * H - float(gid.y) - 0.5) / H;
-  float3 glow = aura(q0, t, 1.0 / H, P);
-  float sheet = sheetLevel(t, P);
-  float2 seed = float2(gid) + frame.w * 17.0;
-  float n = hash12(seed) + hash12(seed + 71.3) - 1.0;
-  // The study's stand-in for the app's card, over everything, as the sheet leaves.
-  float card = 0.0;
-  if (any(V3(studyCard) > 0.0)) {
-    PaneState cs = paneState(t, P);
-    float cd = sdRoundRect((q0 - cs.center) / cs.scale, V2(paneHalf), V(paneRadius)) * cs.scale;
-    card = saturate(0.5 - cd * H) * (1.0 - sheet);
-  }
-  // The sheet gone, only the glow is left (and nothing else to work out).
-  // Premultiplied, over what's behind: in its own color by `auraCover`, else added as light.
-  float cover = V(auraRestCover) >= 0.0 ? mix(V(auraCover), V(auraRestCover), auraResting(t, P)) : V(auraCover);
-  float glowAlpha = saturate(cover * max(glow.r, max(glow.g, glow.b)));
-  if (sheet <= 0.0) {
-    float3 g = glow + (any(glow > 0.0) ? n / 255.0 : 0.0);
-    float a = V(overlay) > 0.0 ? glowAlpha : 1.0;
-    out.write(mix(float4(saturate(g), a), float4(V3(studyCard), 1.0), card), gid);
-    return;
+  if (cover <= 0.0f || U.paneState.z <= 0.0f) {
+    float3 c = float3(dither);
+    if (U.spillDawn.z > 0.0f && U.spillDawn.y > 0.0f) {
+      float dScaled = max(d, 0.0f) * U.paneState.x;
+      if (dScaled < 0.35f) {
+        float2 edge = clamp(pl, -U.paneGeom.zw, U.paneGeom.zw) * U.paneState.x + U.paneGeom.xy;
+        float3 edgeLight = float3(sunriseLUT.sample(lin, edge * U.spans.xy + 0.5f).rgb);
+        float3 outside = edgeLight * (U.spillDawn.y * exp(-dScaled / P_spillWidth)) * (1.0f - cover);
+        c = pow(toneMapF(outside * P_exposure), float3(1.0f / 2.2f)) + dither;
+      }
+    }
+    return float4(saturate(c) * U.screenAlpha.x, U.screenAlpha.w * U.screenAlpha.x);
   }
 
-  // 4× rotated-grid supersampling for the videos; one sample live, at full Retina resolution.
-  const float2 offs[4] = {float2(0.125, 0.375), float2(0.375, -0.125), float2(-0.125, -0.375), float2(-0.375, 0.125)};
-  int samples = V(supersample) > 1.5 ? 4 : 1;
-  float3 acc = 0.0, base = 0.0;
-  float keep = 0.0;
-  for (int i = 0; i < samples; i++) {
-    float3 b;
-    float k;
-    acc += shade(float2(gid) + 0.5 + (samples > 1 ? offs[i] : float2(0.0)), W, H, t, P, desk, b, k);
-    base += b;
-    keep += k;
+  float dIn = min(d, 0.0f);
+  float2 g = 0.0f;
+  float lap = 0.0f;
+#ifdef DEW_APPLE_TIER
+  if (U.rippleA.x > 0.0f) {
+    rippleFieldLive(pl, U, g, lap);
+    float edgeIn = smoothstep(0.0f, P_edgeFade, -dIn);
+    g *= edgeIn;
+    lap *= edgeIn;
   }
-  float3 c = pow(base / samples + toneMap(acc / samples * V(exposure), V(tonemapHue), V(tonemapSoft)), float3(1.0 / 2.2));
+  float2 waveSlope = glassWavinessLive(pl);
+#else
+  float2 puv = pl * U.spans.zw + 0.5f;
+  if (U.rippleA.x > 0.0f) {
+    half3 rp = rippleTex.sample(lin, puv).rgb;
+    float edgeIn = smoothstep(0.0f, P_edgeFade, -dIn);
+    g = float2(rp.xy) * edgeIn;
+    lap = float(rp.z) * edgeIn;
+  }
+  float2 waveSlope = float2(waveTex.sample(lin, puv).rg);
+#endif
 
-  // Triangular dither so the dark gradients don't band after encoding.
-  c += n / 255.0;
-  if (V(overlay) > 0.0) {
-    // Premultiplied over the real desktop: it stays at `keep` (darkened, as it would be in gamma space) and the light
-    // adds on top; the sheet's share of both fades with it, and the glow adds over everything.
-    float4 o = float4(saturate(c), 1.0 - pow(keep / samples, 1.0 / 2.2)) * sheet;
-    o = float4(saturate(glow + o.rgb * (1.0 - glowAlpha)), glowAlpha + o.a * (1.0 - glowAlpha));
-    out.write(mix(o, float4(V3(studyCard), 1.0), card), gid);
-    return;
+  float2 outward = (dIn > -0.012f) ? sdRoundRectGrad(pl, U.paneGeom.zw, U.paneState.w) : float2(0.0f);
+  float bt = saturate(1.0f + dIn / P_bevelWidth);
+  float2 slope = g - outward * (P_bevelSlope * bt * bt) + waveSlope;
+
+  float3 here = 0.0f;
+  float3 glass = float3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
+  if (U.spillDawn.z > 0.0f) {
+    float dew = 0.0f;
+    float2 dnDew = 0.0f;
+    float dewSparkle = 0.0f;
+    float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
+    if (wiped < 1.0f) {
+      float2 dp = pl + g * P_dewShake;
+#ifdef DEW_APPLE_TIER
+      float2 nDew = 0.0f, wDew = 0.0f;
+      dew = dewBeadsLive(dp, 1.0f / (U.sunPos.w * U.paneState.x), wiped, nDew, wDew);
+      dnDew = nDew * dew;
+      float focus = 1.0f - dot(wDew, wDew);
+      dewSparkle = focus * focus * dew;
+#else
+      float2 duv = dp * U.dewUV.xy + U.dewUV.zw;
+      half4 dd = dewTex0.sample(lin, duv);
+      half wf = 1.0h;
+      if (wiped > 0.0f && dd.r > 0.0h) {
+        half2 ab = dewTex1.sample(lin, duv).rg * 8.0h;
+        wf = saturate(ab.x - ab.y * half(wiped)) / max(min(ab.x, 1.0h), 1e-3h);
+      }
+      dew = float(dd.r * wf);
+      dnDew = float2(dd.gb) * (0.25f * float(wf));
+      dewSparkle = float(dd.a * wf);
+#endif
+    }
+
+    float clear = max(P_dewClear * dew, P_dewWipeClear * wiped);
+    float2 off = slope * P_refract - dnDew * P_dewLens;
+    float2 qBase = q * U.spans.xy + 0.5f;
+    float2 oUv = off * U.spans.xy;
+    float3 through = float3(sunriseLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
+                            sunriseLUT.sample(lin, qBase + oUv).g,
+                            sunriseLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
+    here = float3(sunriseLUT.sample(lin, qBase).rgb);
+    through *= clamp(1.0f - P_caustic * lap, 0.25f, 3.0f);
+    glass += through * float3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(P_transmit, P_dewTransmit, clear);
+    glass += here * (float3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (P_haze * (1.0f - clear)) + P_dewSparkle * dewSparkle);
+
+    float2 s = slope + dnDew * P_dewGlintTilt;
+    float2 vSun = U.sunPos.xy - q;
+    float dSun = length(vSun);
+    float2 toSun = vSun / max(dSun, 1e-6f);
+    float proj = dot(s, toSun);
+    if (proj < 0.0f) {
+      float s2 = dot(s, s);
+      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
+        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.x;
+        float gl = pow(ndh, P_glintPower);
+        float sunNear = exp(-dSun / P_glintReach);
+        glass += U.sunCol.rgb * (P_glint * (gl - U.glintA.y) * (sunNear + P_glintFloor) * U.spillDawn.z);
+      }
+    }
   }
-  out.write(float4(saturate(c + glow), 1.0), gid);
+
+  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
+  glass += float3(P_reflColorR, P_reflColorG, P_reflColorB) * (P_topBox * top);
+
+  if (dIn > -0.012f) {
+    float2 toSun = normalize(U.sunPos.xy - q + 1e-6f);
+    float facing = saturate(dot(outward, toSun) * 0.5f + 0.5f);
+    float rd = dIn / P_rimWidth;
+    glass += float3(P_rimColorR, P_rimColorG, P_rimColorB)
+             * (P_rim * exp(-rd * rd) * mix(0.25f, 1.0f, facing * facing) * (0.3f + here.r));
+  }
+
+  float3 inside = glass * U.paneState.z;
+  float3 acc;
+  float outAlpha;
+  if (cover >= 1.0f) {
+    acc = inside;
+    outAlpha = U.spillDawn.x;
+  } else {
+    float3 outside = 0.0f;
+    if (U.spillDawn.z > 0.0f && U.spillDawn.y > 0.0f) {
+      float2 edge = clamp(pl, -U.paneGeom.zw, U.paneGeom.zw) * U.paneState.x + U.paneGeom.xy;
+      float3 edgeLight = float3(sunriseLUT.sample(lin, edge * U.spans.xy + 0.5f).rgb);
+      outside = edgeLight * (U.spillDawn.y * exp(-max(d, 0.0f) * U.paneState.x / P_spillWidth));
+    }
+    acc = mix(outside, inside, cover);
+    float keep = mix(U.screenAlpha.z, U.screenAlpha.z * (1.0f - U.paneState.z), cover);
+    outAlpha = 1.0f - pow(max(keep, 1e-6f), 1.0f / 2.2f);
+  }
+
+  float3 c = pow(toneMapF(acc * P_exposure), float3(1.0f / 2.2f)) + dither;
+  return float4(saturate(c) * U.screenAlpha.x, outAlpha * U.screenAlpha.x);
 }
 """#
 }
