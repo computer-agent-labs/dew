@@ -1336,6 +1336,93 @@ extension UISuites {
       await capture("tpc-storage-access-prompt", w)
       app.modals.remove(id: prompt.id)
     }
+
+    // Settings › Pages & Links › Pages › "Open new pages at": picks Top or Bottom, updates the row, and places new pages
+    // at the chosen edge of Main and Side (capturing Light & Dark stills of the row in Settings).
+    s.test("settings: Open new pages at switches between Top and Bottom and places new pages in Main and Side",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = (position: app.preferences.newPagePosition, scheme: app.colorScheme)
+      let tree = try await ctx.workspace(d, "New Page Pos", tree: [("p", []), ("a", []), ("b", [])],
+                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.preferences.newPagePosition = saved.position
+        app.colorScheme = saved.scheme
+        await d.e2eDeleteWorkspace(id: tree.ws)
+      }
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "workspace")
+      let p = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tree["p"] }, "p")
+      let a = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tree["a"] }, "a")
+      let b = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == tree["b"] }, "b")
+      app.actions.togglePin(p, notify: false)
+
+      @MainActor func findPopUp(in view: NSView?) -> LazyPopUp? {
+        guard let view else { return nil }
+        if let popup = view as? LazyPopUp, popup.accessibilityIdentifier() == "preferences.picker.Open new pages at" { return popup }
+        for sub in view.subviews { if let found = findPopUp(in: sub) { return found } }
+        return nil
+      }
+
+      app.preferences.newPagePosition = .top
+      app.colorScheme = .light
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      _ = try await ctx.visibleControl("preferences.picker.Open new pages at", in: w, "Open new pages at picker",
+                                       scrollingIn: "preferences.pagesAndLinks.list")
+      // Scroll the rest of the Pages card into view too so captures frame the whole card cleanly.
+      _ = try? await ctx.visibleControl("preferences.toggle.Automatic Picture in Picture", in: w,
+                                        "Automatic Picture in Picture toggle",
+                                        scrollingIn: "preferences.pagesAndLinks.list")
+      try await ctx.waitUntil("settings.new-page-position anchor visible", timeout: 2) {
+        UIAnchors.visibleFrame("settings.new-page-position", in: w) != nil
+      }
+      let popup = try ctx.unwrap(findPopUp(in: w.contentView), "Open new pages at LazyPopUp")
+      ctx.expectEqual(popup.titleOfSelectedItem, NewPagePosition.top.title, "starts on Top")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-new-page-position-top-light")
+
+      // Switch to Bottom through the picker menu, just as a user click does.
+      if let menu = popup.menu {
+        popup.menuNeedsUpdate(menu)
+        let idx = try ctx.unwrap(menu.items.firstIndex { $0.title == NewPagePosition.bottom.title }, "Bottom menu item")
+        popup.selectItem(at: idx)
+        popup.sendAction(popup.action, to: popup.target)
+      }
+      try await ctx.waitUntil("newPagePosition is bottom", timeout: 2) { app.preferences.newPagePosition == .bottom }
+      ctx.expectEqual(popup.titleOfSelectedItem, NewPagePosition.bottom.title, "picker shows Bottom")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-new-page-position-bottom-light")
+
+      app.colorScheme = .dark
+      await ctx.sleep(0.5)
+      ctx.capture(w, "settings-new-page-position-bottom-dark")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
+
+      // Bottom: new Main page lands after b; new Side page lands after s1.
+      app.actions.goToTab(a)
+      let mainBottom = try ctx.unwrap(app.actions.newPage(inSide: false, in: ws, openCommandBar: false), "bottom Main new page")
+      ctx.expectEqual(ws.primaryTabs.map(\.id), [p.id, a.id, b.id, mainBottom.id], "Main New Page lands at bottom")
+      app.actions.discardNewPage(mainBottom)
+
+      let s1 = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), displayInSideView: true, title: "s1"), "s1")
+      let sideBottom = try ctx.unwrap(app.actions.newPage(inSide: true, in: ws, openCommandBar: false), "bottom Side new page")
+      ctx.expectEqual(ws.secondaryTabs.map(\.id), [s1.id, sideBottom.id], "Side New Page lands at bottom")
+      app.actions.discardNewPage(sideBottom)
+
+      // Switch back to Top via DewSettings: new Main page lands under pinned p, before a; Side lands before s1.
+      _ = try DewSettings.set("new-page-position", to: "top", env: env)
+      ctx.expectEqual(app.preferences.newPagePosition, .top, "DewSettings sets top")
+      let mainTop = try ctx.unwrap(app.actions.newPage(inSide: false, in: ws, openCommandBar: false), "top Main new page")
+      ctx.expectEqual(ws.primaryTabs.map(\.id), [p.id, mainTop.id, a.id, b.id], "Main New Page lands at top under hairline")
+      app.actions.discardNewPage(mainTop)
+
+      let sideTop = try ctx.unwrap(app.actions.newPage(inSide: true, in: ws, openCommandBar: false), "top Side new page")
+      ctx.expectEqual(ws.secondaryTabs.map(\.id), [sideTop.id, s1.id], "Side New Page lands at top")
+      app.actions.discardNewPage(sideTop)
+    }
   }
 }
 

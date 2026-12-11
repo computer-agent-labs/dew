@@ -446,6 +446,12 @@
       "place" : "Settings › Pages & Links › Hover and peek"
     },
     {
+      "description" : "Open new pages at, in Settings › Pages & Links.",
+      "id" : "settings.new-page-position",
+      "name" : "Open new pages at",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Fit pages that are slightly too wide, in Settings › Pages & Links.",
       "id" : "settings.fit-wide-pages",
       "name" : "Fit pages that are slightly too wide",

@@ -224,11 +224,14 @@ struct LazySearchOptionsBuilder {
     }
     let settings = model.settingRows
     if !settings.isEmpty {
-      let index = sections.firstIndex { $0.title == "Commands" } ?? sections.count
+      let commands = sections.firstIndex { $0.title == "Commands" }
+      // An exact command match (e.g. "new page" → "New page") stays ahead of a setting whose title contains it.
+      let exactCommand = commands.flatMap { sections[$0].options.first }.map { normalized($0.title) == normalized(text) } == true
+      let index = commands.map { exactCommand ? $0 + 1 : $0 } ?? sections.count
       sections.insert(section("Settings", settings.map(settingOption)), at: index)
       // Not for a web page, as Ask Dew isn't ("youtube" completing to youtube.com, though it names a setting).
       if model.canAskDew, goTo == nil {
-        let after = (sections.firstIndex { $0.title == "Commands" } ?? index) + 1
+        let after = max(index, sections.firstIndex { $0.title == "Commands" } ?? index) + 1
         sections.insert(section("Help", [LazySearchOption(
           id: "Help|ask", action: .askHelp, title: "Ask Dew's Help about “\(text.trimmingCharacters(in: .whitespaces))”",
           icon: .custom(DewMark.symbol), iconTint: .dewAgent)]), at: min(after, sections.count))

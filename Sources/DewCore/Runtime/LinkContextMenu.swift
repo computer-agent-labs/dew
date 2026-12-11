@@ -56,6 +56,7 @@ extension TabRuntime {
     // `source` as the new page's parent or neighbour: only a page of that workspace.
     let page = source.workspace === workspace && !source.isFavorite ? source : nil
     let fromSide = page?.displayInSideView ?? false
+    let placement = linkEdgePlacement(from: source, into: workspace)
     let tab: BrowserTab?
     switch place {
     case .subpage:
@@ -72,13 +73,13 @@ extension TabRuntime {
       }
       // A child of the page, in its pane, in the background (as a ⌘-click), or switched to.
       tab = actions.createTab(in: workspace, url: url, switchToTab: switchesToSubpage && workspace === library.currentWorkspace,
-                              displayInSideView: fromSide, parent: page)
+                              displayInSideView: fromSide, parent: page, placement: placement)
     case .splitScreen:
       // A side page; from a side page it stays in the background.
-      tab = actions.createTab(in: workspace, url: url, switchToTab: !fromSide, displayInSideView: true)
+      tab = actions.createTab(in: workspace, url: url, switchToTab: !fromSide, displayInSideView: true, placement: placement)
     case .separatePage:
       // A main page, below this one when it's a main page too, in the background.
-      tab = actions.createTab(in: workspace, url: url, belowTab: fromSide ? nil : page)
+      tab = actions.createTab(in: workspace, url: url, belowTab: fromSide ? nil : page, placement: placement)
     }
     guard let tab else { return }
     let foreground = place == .splitScreen && !fromSide || place == .subpage && switchesToSubpage

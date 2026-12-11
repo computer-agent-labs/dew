@@ -171,7 +171,7 @@ extension AppDelegate {
       guard let app else { return }
       // Junk drawer, where links from elsewhere land, External links included.
       let inbox = app.actions.ensureQuick()
-      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionTop) {
+      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionEdge) {
         app.actions.hints.signal(.linkArrivedInJunkDrawer)
         app.actions.goToTab(tab)
       }

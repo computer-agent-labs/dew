@@ -211,7 +211,7 @@ extension AppState: CommandContext {
     let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
-                                      parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
+                                      parent: parent, placement: options.createLast ? .sectionEdge : .nextToOpener) else { return nil }
     if let allowHTTPSUpgrade = options.commandBarPreloadUpgrade {
       runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
     }
@@ -254,7 +254,7 @@ extension AppState: CommandContext {
       // A page of an archived workspace: open a copy here rather than jumping into the archive (not across the private
       // browsing boundary, `BrowserActions.canMove`).
       if let url = tab.url, let here = currentWorkspace, actions.canMove(tab, to: here) {
-        actions.createTab(in: here, url: url, switchToTab: true, placement: .sectionTop)
+        actions.createTab(in: here, url: url, switchToTab: true, placement: .sectionEdge)
       }
       return
     }
@@ -886,6 +886,11 @@ extension AppState: CommandContext {
   var pageUnloadDelay: PageUnloadDelay {
     get { preferences.pageUnloadDelay }
     set { preferences.pageUnloadDelay = newValue }
+  }
+
+  var newPagePosition: NewPagePosition {
+    get { preferences.newPagePosition }
+    set { preferences.newPagePosition = newValue }
   }
 
   @discardableResult

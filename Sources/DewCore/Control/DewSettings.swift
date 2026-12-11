@@ -177,6 +177,14 @@ public enum DewSettings {
     .bool("preview-links", section: "Pages & Links", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     // Here so Dew Agent's Help can find and change it.
+    DewSetting("new-page-position", section: "Pages & Links", title: "Open new pages at",
+               kind: .choice(NewPagePosition.allCases.map(\.rawValue)),
+               keywords: "new page tab open position top bottom start end order list sidebar",
+               get: { $0.context.newPagePosition.rawValue },
+               set: { env, value in
+                 try refuseInIncognito("new-page-position", env)
+                 env.context.newPagePosition = NewPagePosition(rawValue: value) ?? .top
+               }),
     .bool("fit-wide-pages", section: "Pages & Links", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
           keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("auto-picture-in-picture", section: "Pages & Links", title: "Automatic Picture in Picture", .automaticPictureInPicture,
@@ -549,7 +557,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = [
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "fit-wide-pages", "auto-picture-in-picture",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "fit-wide-pages", "auto-picture-in-picture",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
@@ -649,7 +657,7 @@ public enum DewSettings {
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
     // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
-    if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview"].contains(key) { return true }
+    if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }
@@ -665,6 +673,9 @@ public enum DewSettings {
     if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
     if key == "always-show-top-bar", env.context.sidebarPlacement.topBarHidesWithSidebar {
       return "with the sidebar at the top, the top bar shows and hides with the sidebar."
+    }
+    if key == "new-page-position", env.context.boolPreference(.classicSidebar) {
+      return "Classic sidebar always opens new pages at the bottom."
     }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil

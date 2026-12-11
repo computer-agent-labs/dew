@@ -675,9 +675,11 @@ public final class BrowserActions {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
     // Only a page of this workspace can be the parent (a favorite opening a page, a popup it opened popped out: none).
     let parent = parent?.workspace === workspace ? parent : nil
+    let newPagePosition = preferences.newPagePosition
     let newTab = CreateTabUseCase().execute(.init(
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
-      parent: parent, placement: placement, orderedPinnedTabList: preferences.orderedPinnedTabList,
+      parent: parent, placement: placement, newPagePosition: newPagePosition,
+      orderedPinnedTabList: preferences.orderedPinnedTabList,
       lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by))
     if !workspace.isPrivate {
       Analytics.capture(.pageCreated(kind: url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) ? "new_page" : parent != nil ? "subpage" : "page", inSide: displayInSideView))
@@ -687,16 +689,17 @@ public final class BrowserActions {
       // tab out of the list (it went in after the shown page, maybe above `belowTab`).
       workspace.removeFromTabs(newTab)
       let index = CreateTabUseCase.insertionIndex(for: newTab, in: workspace, belowTab: belowTab,
+                                                  placement: placement, newPagePosition: newPagePosition,
                                                   orderedPinnedTabList: preferences.orderedPinnedTabList)
       workspace.insertIntoTabs(newTab, at: index)
     }
     lastCreated = parent.map { (newTab, $0) }
     // Only a page opened from a page in a folder goes in it: a subpage takes its parent's section, a
     // page put under `belowTab` (a link's "Open as Page", Duplicate) that page's, unless that's a pinned folder (a new
-    // page isn't pinned: it goes under the New Page button, `CreateTabUseCase.Placement`). Every other Main page (Lazy
-    // Search, a shortcut, an extension's tab or popup window) is outside folders: one that went in after a shown page
-    // in a folder goes right below that folder (`normalize`); a New Page (⌘T) first under the hairline. One put last
-    // (for a folder, `newPage(in:)`) is placed by its caller.
+    // page isn't pinned: it goes at the configured edge of unpinned pages, `CreateTabUseCase.Placement`). Every other
+    // Main page (Lazy Search, a shortcut, an extension's tab or popup window) is outside folders: one that went in
+    // after a shown page in a folder goes right below that folder (`normalize`); a New Page (⌘T) goes to the top or
+    // bottom of Main. One put last (for a folder, `newPage(in:)`) is placed by its caller.
     if !PinnedSection.isEnabled {
       // Classic sidebar: as before the Pinned section (a New Page last, outside folders).
       if newTab.parent == nil, !displayInSideView, placement == .nextToOpener, !workspace.folders.isEmpty {
@@ -704,10 +707,15 @@ public final class BrowserActions {
         FolderLayout.normalize(workspace)
       }
     } else if newTab.parent == nil, !displayInSideView, placement != .end {
-      if placement == .nextToOpener, let under = belowTab, under.workspace === workspace, FolderLayout.folder(of: under)?.isPinned == false {
+      let effective = CreateTabUseCase.effectivePlacement(for: newTab, in: workspace, belowTab: belowTab, placement: placement)
+      if effective == .nextToOpener, let under = belowTab, under.workspace === workspace, FolderLayout.folder(of: under)?.isPinned == false {
         newTab.setMembership(FolderLayout.membership(of: under))
       }
-      if placement == .sectionTop { putFirstUnderHairline(newTab) }
+      if effective == .sectionTop {
+        putFirstUnderHairline(newTab)
+      } else if effective == .sectionEdge {
+        putAtMainEdge(newTab, position: newPagePosition)
+      }
       FolderLayout.normalize(workspace)
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
@@ -738,18 +746,18 @@ public final class BrowserActions {
   public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
     if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
-    // The fresh New Page already there, outside folders, is the one: it comes right under the button.
-    // (With Classic sidebar on, as before the Pinned section: any fresh New Page of the list, where it is.)
+    // The fresh New Page already there is reused: a loose one moves to the configured edge; one inside a folder stays
+    // where it was made (`newPage(in:)`). (With Classic sidebar on: any fresh New Page of the list, where it is.)
+    let sectionTabs = inSide ? workspace.secondaryTabs : workspace.primaryTabs
     let existing = PinnedSection.isEnabled
-      ? (inSide ? workspace.secondaryTabs : workspace.primaryTabs)
-        .first { $0.isFreshNewPage && $0.parent == nil && !$0.pinned && (inSide || FolderLayout.folder(of: $0) == nil) }
-      : (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
-    if let existing, PinnedSection.isEnabled {
-      // Right above the page at the section's top (left alone when it's there already).
-      let at = CreateTabUseCase.sectionTopIndex(inSide: inSide, in: workspace, excluding: { $0 === existing })
-      workspace.place(existing, after: workspace.tabs[min(at, workspace.tabs.count)...].first { $0 !== existing }, above: true)
+      ? sectionTabs.first { $0.isFreshNewPage && $0.parent == nil && !$0.pinned && (inSide || FolderLayout.folder(of: $0) == nil) }
+        ?? sectionTabs.first(where: \.isFreshNewPage)
+      : sectionTabs.first(where: \.isFreshNewPage)
+    if let existing, PinnedSection.isEnabled,
+       existing.parent == nil, !existing.pinned, inSide || FolderLayout.folder(of: existing) == nil {
+      placeAtNewPageEdge(existing)
     }
-    let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionTop)
+    let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionEdge)
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
     existing?.liveState.quickSource = nil
     if let tab {
@@ -764,6 +772,29 @@ public final class BrowserActions {
     }
     if openCommandBar { fx.openCommandBarForNewPage(inSide: inSide) }
     return tab
+  }
+
+  /// Moves an existing top-level unpinned page to its section's configured new-page edge (`preferences.newPagePosition`),
+  /// keeping empty unpinned folders' positions relative to the remaining pages and placing empty folders on the far side.
+  public func placeAtNewPageEdge(_ tab: BrowserTab) {
+    guard PinnedSection.isEnabled, let workspace = tab.workspace, tab.parent == nil, !tab.pinned else { return }
+    let inSide = tab.displayInSideView
+    let position = preferences.newPagePosition
+    if inSide {
+      let side = workspace.secondaryTabs.filter { $0.parent == nil }
+      if (position == .top ? side.first : side.last) === tab { return }
+    } else {
+      let unpinned = FolderLayout.entries(of: workspace).filter { !PinnedSection.holds($0) }
+      if case .page(let family) = (position == .top ? unpinned.first : unpinned.last), family.root === tab { return }
+      detachEmptyFolderAnchors(from: tab)
+    }
+    let block: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
+    let at = CreateTabUseCase.sectionEdgeIndex(inSide: inSide, position: position, in: workspace, excluding: block)
+    workspace.place(tab, after: workspace.tabs[min(at, workspace.tabs.count)...].first { !block($0) }, above: true)
+    if !inSide {
+      putAtMainEdge(tab, position: position)
+      FolderLayout.normalize(workspace)
+    }
   }
 
   /// A copy of `tab` in `workspace` (else the page's own), below `belowTab` (else after

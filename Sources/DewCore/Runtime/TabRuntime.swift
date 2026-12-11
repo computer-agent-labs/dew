@@ -1842,6 +1842,13 @@ public final class TabRuntime {
     host?.movePopup(handle, to: tab)
   }
 
+  /// Where a link or kept Peek from `source` lands when it has no unpinned opener in `workspace`: the configured
+  /// section edge with the Pinned section on, else `.nextToOpener` so Classic sidebar keeps its placement.
+  func linkEdgePlacement(from source: BrowserTab?, into workspace: Workspace) -> CreateTabUseCase.Placement {
+    guard PinnedSection.isEnabled, let source else { return .nextToOpener }
+    return source.isFavorite || source.workspace !== workspace || PinnedSection.contains(source) ? .sectionEdge : .nextToOpener
+  }
+
   private func adoptAsPage(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
@@ -1863,7 +1870,8 @@ public final class TabRuntime {
     let parent = inSide || parent?.workspace !== workspace ? nil : parent
     guard let tab = actions.createTab(in: workspace, url: url, switchToTab: inSide && workspace === library.currentWorkspace,
                                       displayInSideView: inSide || parent?.displayInSideView == true,
-                                      parent: parent, title: popup.state.title) else {
+                                      parent: parent, placement: linkEdgePlacement(from: source, into: workspace),
+                                      title: popup.state.title) else {
       popup.close(force: true)
       return nil
     }
@@ -4136,7 +4144,9 @@ public final class TabRuntime {
       let inSide = !(source?.displayInSideView ?? false)
       guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return }
       // Another workspace is switched to only once the page has Chrome's child (`openChildTab`).
-      if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide) {
+      if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
+                                     displayInSideView: inSide,
+                                     placement: linkEdgePlacement(from: source, into: workspace)) {
         actions.inheritAgentThread(tab, from: source)
         actions.inheritPageProfile(tab, from: source)
         adopt(child, for: tab)
@@ -4162,7 +4172,8 @@ public final class TabRuntime {
     // Another workspace is switched to only once the page has Chrome's child: a switch shows its page at once, which
     // would give it a browser of its own first.
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && workspace === library.currentWorkspace,
-                                   displayInSideView: parent?.displayInSideView ?? false, parent: parent) {
+                                   displayInSideView: parent?.displayInSideView ?? false, parent: parent,
+                                   placement: linkEdgePlacement(from: source, into: workspace)) {
       actions.inheritPageProfile(tab, from: source)
       // No child (a link the engine left to Dew, `openLinkInNewPage`): the page's own browser, made now, behind too, in
       // the engine routing picks for its address.
@@ -4221,7 +4232,8 @@ public final class TabRuntime {
     case .newWindow:
       guard let workspace = destination(forPagesOf: source) else { return }
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
-                                     displayInSideView: !source.displayInSideView) {
+                                     displayInSideView: !source.displayInSideView,
+                                     placement: linkEdgePlacement(from: source, into: workspace)) {
         actions.inheritAgentThread(tab, from: source)
         actions.inheritPageProfile(tab, from: source)
         ensureBrowser(for: tab)

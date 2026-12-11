@@ -928,6 +928,39 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  func testNewPagePositionSyncsAndSurvivesAnOlderBuildsUpdate() async throws {
+    try await a.start()
+    try await b.start()
+    // Sync once before either Mac sets the preference (so B's saved snapshot lacks `newPagePosition`, as on an older
+    // build that hasn't pulled A's change yet).
+    try await exchange()
+    b.sync.setAutoSync([], showNotification: false)
+    a.preferences.newPagePosition = .bottom
+    try await Task.sleep(for: .milliseconds(50))
+    try await a.round()
+    // B upgrades with a stale snapshot (no `newPagePosition` field in base, unset locally): it must not push its
+    // implicit `.top` over A's `.bottom` before pulling.
+    b.defaults.removeObject(forKey: Preferences.Keys.newPagePosition)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.newPagePosition, .bottom, "B pulls A's bottom without pushing implicit top")
+    XCTAssertEqual(a.preferences.newPagePosition, .bottom, "A's bottom preference isn't overwritten back to top")
+    XCTAssertFalse(b.live.state.hasPending)
+    // B was an older build that already pulled A's `newPagePosition: bottom` into its base without applying it: its
+    // first live sync in this build takes the account's choice and sends nothing back.
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.newPagePosition = .top
+    b.defaults.removeObject(forKey: Preferences.Keys.newPagePosition)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.newPagePosition, .bottom)
+    XCTAssertEqual(a.preferences.newPagePosition, .bottom, "A's bottom preference isn't overwritten back to top")
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
   /// "Let agents control Dew" is turned on on each Mac by the person: another Mac's on doesn't turn it on here (a record
   /// the sync ledger could replay forged), but its off still turns it off.
   func testLetAgentsControlDewTakesOnlyAnOffFromSync() async throws {

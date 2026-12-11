@@ -23,6 +23,7 @@ final class SettingsSearchTests: XCTestCase {
       // The site setting's name, and another name people search for it by.
       ("user agent", "Site settings"),
       ("load page as", "Site settings"),
+      ("open new pages", "Open new pages at"),
       ("xyz", nil),
       ("   ", nil),
     ]

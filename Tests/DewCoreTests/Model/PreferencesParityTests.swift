@@ -65,6 +65,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
     XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.automaticPictureInPicture, "Automatic Picture in Picture: on")
+    XCTAssertEqual(prefs.newPagePosition, .top, "Open new pages at: Top by default")
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
@@ -378,16 +379,19 @@ final class PreferencesParityTests: XCTestCase {
     prefs.sidebarPlacement = .right
     prefs.sidebarSpacing = .spacious
     prefs.textSize = .larger
+    prefs.newPagePosition = .bottom
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarSpacing), "spacious")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.newPagePosition), "bottom")
     let reloaded = Preferences(defaults: defaults)
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
     XCTAssertEqual(reloaded.sidebarPlacement, .right)
     XCTAssertEqual(reloaded.sidebarSpacing, .spacious)
     XCTAssertEqual(reloaded.textSize, .larger)
+    XCTAssertEqual(reloaded.newPagePosition, .bottom)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {

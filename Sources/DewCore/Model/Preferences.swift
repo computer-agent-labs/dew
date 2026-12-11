@@ -64,6 +64,14 @@ public final class Preferences {
   public var automaticPictureInPicture: Bool {
     didSet { defaults.set(automaticPictureInPicture, forKey: Keys.automaticPictureInPicture) }
   }
+  /// Settings › Pages & Links › "Open new pages at" (`NewPagePosition`; default `.top`): where newly opened pages
+  /// appear in their list (top under the hairline or bottom of the list). Synced across Macs.
+  public var newPagePosition: NewPagePosition {
+    didSet { defaults.set(newPagePosition.rawValue, forKey: Keys.newPagePosition) }
+  }
+  /// Whether "Open new pages at" was ever set in this data (by the person, or by sync); never set, it reads `.top`
+  /// (`LiveSyncRecords.takeNewPagePositionAnOlderBuildKept`).
+  public var newPagePositionIsSet: Bool { defaults.object(forKey: Keys.newPagePosition) != nil }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -400,6 +408,7 @@ public final class Preferences {
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     automaticPictureInPicture = defaults.object(forKey: Keys.automaticPictureInPicture) as? Bool ?? true
+    newPagePosition = defaults.string(forKey: Keys.newPagePosition).flatMap(NewPagePosition.init(rawValue:)) ?? .top
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
@@ -570,6 +579,7 @@ public final class Preferences {
     public static let showLinksOnHover = "showLinksOnHover"
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let automaticPictureInPicture = "automaticPictureInPicture"
+    public static let newPagePosition = "newPagePosition"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"

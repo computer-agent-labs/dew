@@ -157,7 +157,7 @@ public enum LiveSyncRecords {
   /// and switches, Dew Agent's model, its effort for each model (levels by model id) and switches. Its words and choices of
   /// content are in `sealedFields`.
   public static var readableSettingsFields: Set<String> {
-    Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "model", "efforts", AIControls.enabledKey])
+    Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "newPagePosition", "model", "efforts", AIControls.enabledKey])
       .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
       // The switches' names before format 1 (`LiveSyncNames.wire`).
       .union(EarlierNames.settingFields.keys)
@@ -598,6 +598,10 @@ public enum LiveSyncRecords {
       "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),
       "buttons": buttonsValue(p.buttonLayout),
     ]
+    // Read `p.newPagePosition` unconditionally so `observeSettings` tracks its first change, while omitting the field
+    // until set (or pulled from sync) so an upgrading Mac with a stale snapshot doesn't push its implicit Top.
+    let newPagePosition = p.newPagePosition
+    if p.newPagePositionIsSet { out["newPagePosition"] = .string(newPagePosition.rawValue) }
     for key in syncedSwitches { out[key.rawValue] = .bool(p.syncedBool(key)) }
     return out
   }
@@ -636,6 +640,16 @@ public enum LiveSyncRecords {
     guard !p.shareUsageStatsIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
           let base = state.base[k], !base.isDeleted, let on = base.fields[field]?.bool else { return }
     p.shareUsageStats = on
+  }
+
+  /// "Open new pages at" the same way: a build from before the choice kept another Mac's setting in its copy of the
+  /// `preferences` row without applying it. Take that choice first while this Mac never set it and has no pending edit.
+  static func takeNewPagePositionAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    let k = LiveRecordKey(settings, preferencesID).string, field = "newPagePosition"
+    guard !p.newPagePositionIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
+          let base = state.base[k], !base.isDeleted,
+          let position = base.fields[field]?.string.flatMap(NewPagePosition.init(rawValue:)) else { return }
+    p.newPagePosition = position
   }
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):

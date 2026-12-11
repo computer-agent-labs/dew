@@ -318,6 +318,8 @@ public protocol CommandContext: AnyObject {
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool
   /// Settings › Advanced "Unload after" (`PageUnloadDelay`): how long a page you left stays loaded (this Mac's own).
   var pageUnloadDelay: PageUnloadDelay { get set }
+  /// Settings › Pages & Links "Open new pages at" (`NewPagePosition`): top or bottom of the list.
+  var newPagePosition: NewPagePosition { get set }
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.

@@ -58,6 +58,8 @@ public enum SettingsSearch {
   public static let missionControlLine = "Shows Dew's icon and workspace on each one when windows aren't grouped by app."
   /// Settings › Pages & Links' apps a page's link may open without asking, and its card.
   public static let appsWithoutAskingTitle = "Apps a page can open without asking"
+  /// Pages & Links' Open new pages at row's line.
+  public static let newPagePositionLine = "Where new pages appear in the list."
   /// Pages & Links' Automatic Picture in Picture row's line.
   public static let autoPictureInPictureLine = "A video playing with sound floats in a small window when you leave its page."
   /// AI › Dew Agent's Auto-collapse Ask Dew row's line.
@@ -101,6 +103,8 @@ public enum SettingsSearch {
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Each website still asks first.",
                            keywords: "alerts"),
+    "new-page-position": Extra(group: "Pages", subtitle: newPagePositionLine,
+                               keywords: "new tab open top bottom start end order list sidebar"),
     "fit-wide-pages": Extra(group: "Pages", keywords: "zoom shrink narrow window"),
     "auto-picture-in-picture": Extra(group: "Pages", subtitle: autoPictureInPictureLine, keywords: "pip float video mini player"),
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",

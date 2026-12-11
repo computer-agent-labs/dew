@@ -247,6 +247,24 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(HelpSettingChange.word("30m", key: "unload-after"), "30 minutes", "a card says it as Settings does")
   }
 
+  /// "Open new pages at" takes top or bottom, defaults to top, syncs across Macs, and formats as Settings' labels.
+  func testNewPagePositionSettingChoicesAndSync() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(DewSettings.setting("new-page-position")?.kind, .choice(["top", "bottom"]))
+    XCTAssertEqual(DewSettings.setting("new-page-position")?.get(env), "top")
+    XCTAssertEqual(try DewSettings.set("new-page-position", to: "bottom", env: env), "bottom")
+    XCTAssertEqual(context.newPagePosition, .bottom)
+    XCTAssertEqual(try DewSettings.set("new-page-position", to: "TOP", env: env), "top")
+    XCTAssertEqual(context.newPagePosition, .top)
+    XCTAssertThrowsError(try DewSettings.set("new-page-position", to: "middle", env: env))
+    XCTAssertTrue(DewSettings.syncs("new-page-position"))
+    XCTAssertEqual(HelpSettingChange.word("bottom", key: "new-page-position"), "Bottom")
+    XCTAssertEqual(HelpSettingChange.word("top", key: "new-page-position"), "Top")
+    context.setBoolPreference(.classicSidebar, true)
+    XCTAssertNotNil(DewSettings.unavailableReason("new-page-position", env: env))
+    XCTAssertThrowsError(try DewSettings.set("new-page-position", to: "bottom", env: env))
+  }
+
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")

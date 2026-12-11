@@ -786,6 +786,10 @@ public struct LiveSyncApplier {
           p.notificationSetting = v
           summary.notificationSettingChanged = true
         }
+        if let v = f["newPagePosition"]?.string.flatMap(NewPagePosition.init(rawValue:)),
+           v != p.newPagePosition || !p.newPagePositionIsSet {
+          p.newPagePosition = v
+        }
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }

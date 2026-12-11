@@ -699,14 +699,7 @@ public extension CommandEnvironment {
       modals.dismiss()
       return
     }
-    let workspaceTabs = context.currentWorkspaceID.map { context.tabFlags(inWorkspace: $0) } ?? []
-    if let fresh = workspaceTabs.first(where: { $0.isFreshNewPage && $0.isInSideView == inSide }) {
-      let activeID = inSide ? context.secondaryTabID : context.primaryTabID
-      // The Side Page still set but the split closed: brought forward too, which opens the split on it.
-      if activeID != fresh.id || (inSide && !context.sidePageShown) { context.goToTab(fresh.id) }
-    } else {
-      context.newPage(inSide: inSide)
-    }
+    context.newPage(inSide: inSide)
     presentLazySearch(inSide: inSide, createLastTab: true)
   }
 

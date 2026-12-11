@@ -55,6 +55,7 @@ public final class PreviewCommandContext: CommandContext {
   public var appIcon: AppIconChoice = .dew
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   public var pageUnloadDelay: PageUnloadDelay = .standard
+  public var newPagePosition: NewPagePosition = .top
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
   /// Developer mode (tests turn it on).
@@ -179,6 +180,11 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   @discardableResult public func newPage(inSide: Bool) -> UUID? {
+    if let fresh = tabs.first(where: { $0.workspaceID == currentWorkspaceID && $0.isFreshNewPage && $0.isInSideView == inSide }) {
+      let activeID = inSide ? secondaryTabID : primaryTabID
+      if activeID != fresh.id || (inSide && !sidePageShown) { goToTab(fresh.id) }
+      return fresh.id
+    }
     record("newPage(side:\(inSide))")
     return createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(inSide: inSide, createLast: true))
   }

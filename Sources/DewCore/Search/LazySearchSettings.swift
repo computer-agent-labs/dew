@@ -50,6 +50,7 @@ public enum LazySearchSettings {
     "high-refresh-rate": "refresh rate 120hz promotion smooth plugged battery",
     "app-icon": "dock icon logo",
     "hardware-video-on-youtube": "hardware video youtube",
+    "new-page-position": "new page tab open position top bottom list sidebar",
     "auto-picture-in-picture": "automatic picture in picture pip float video",
     "auto-collapse-ask-dew": "auto collapse ask dew agent sidebar panel close hide switch page new page workspace",
   ]

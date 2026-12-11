@@ -325,6 +325,7 @@ public final class LiveSyncService: LiveSyncTap {
       if !loaded.fresh, let p = self.sources.preferences {
         LiveSyncRecords.takeButtonsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeUsageStatsAnOlderBuildKept(loaded.state, into: p)
+        LiveSyncRecords.takeNewPagePositionAnOlderBuildKept(loaded.state, into: p)
       }
       self.mirrorKeys()
       self.session?.liveTap = self

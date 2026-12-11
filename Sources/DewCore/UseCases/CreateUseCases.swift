@@ -7,11 +7,15 @@ public struct CreateTabUseCase {
 
   /// Where a new page that isn't a subpage goes in its list.
   public enum Placement: Sendable {
-    /// After the page it was opened from (`belowTab`, else the page shown) and that page's subpages. From a page above
-    /// the hairline (`PinnedSection`): `sectionTop`, since a new page isn't pinned.
+    /// After the page it was opened from (`belowTab`, else the page shown in its section) and that page's subpages.
+    /// From a page above the hairline (`PinnedSection`), or with no opener in its section: `sectionEdge`, since a new
+    /// page isn't pinned.
     case nextToOpener
-    /// The first place of its list, right under the New Page button: in Main the first under the hairline, in the
-    /// split screen the first side page.
+    /// The section's configured new-page edge (`newPagePosition`, Settings › Pages & Links › "Open new pages at"):
+    /// `.top` is first under the hairline in Main / first in Side; `.bottom` is last in Main / last in Side.
+    case sectionEdge
+    /// Always the first place of its list, right under the New Page button: in Main the first under the hairline, in
+    /// the split screen the first side page.
     case sectionTop
     /// After the workspace's last page (a New Page made for a folder, which then goes to that folder's end).
     case end
@@ -25,6 +29,8 @@ public struct CreateTabUseCase {
     public var displayInSideView: Bool
     public var parent: BrowserTab?
     public var placement: Placement
+    /// Settings › Pages & Links › "Open new pages at": where `.sectionEdge` (and `.nextToOpener` fallbacks) land.
+    public var newPagePosition: NewPagePosition
     /// "Keep pinned pages on top" (with Classic sidebar on, `PinnedSection.isEnabled` false).
     public var orderedPinnedTabList: Bool
     /// The previously created tab and the tab it was created under (chains sibling tabs under one parent).
@@ -33,11 +39,12 @@ public struct CreateTabUseCase {
 
     public init(workspace: Workspace, url: URL, title: String = "", overriddenTitle: String? = nil,
                 displayInSideView: Bool = false, parent: BrowserTab? = nil,
-                placement: Placement = .nextToOpener, orderedPinnedTabList: Bool = false,
+                placement: Placement = .nextToOpener, newPagePosition: NewPagePosition = .top,
+                orderedPinnedTabList: Bool = false,
                 lastCreated: BrowserTab? = nil, lastCreatedBy: BrowserTab? = nil) {
       self.workspace = workspace; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
       self.displayInSideView = displayInSideView; self.parent = parent
-      self.placement = placement; self.orderedPinnedTabList = orderedPinnedTabList
+      self.placement = placement; self.newPagePosition = newPagePosition; self.orderedPinnedTabList = orderedPinnedTabList
       self.lastCreated = lastCreated; self.lastCreatedBy = lastCreatedBy
     }
   }
@@ -69,14 +76,29 @@ public struct CreateTabUseCase {
     }
 
     let index = Self.insertionIndex(for: newTab, in: request.workspace, belowTab: belowTab, placement: request.placement,
+                                    newPagePosition: request.newPagePosition,
                                     orderedPinnedTabList: request.orderedPinnedTabList)
     request.workspace.insertIntoTabs(newTab, at: index)
     return newTab
   }
 
+  /// Resolves `.nextToOpener` when its opener can't hold the new page next to it (above the hairline, in another
+  /// section/workspace, or none): falls back to `.sectionEdge`, since a new page isn't pinned.
+  static func effectivePlacement(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?,
+                                 placement: Placement) -> Placement {
+    guard placement == .nextToOpener, newTab.parent == nil else { return placement }
+    let opener = belowTab ?? (newTab.displayInSideView ? workspace.secondaryTab : workspace.primaryTab)
+    guard let opener, opener.workspace === workspace, opener.displayInSideView == newTab.displayInSideView else {
+      return .sectionEdge
+    }
+    if !newTab.displayInSideView, PinnedSection.contains(opener) { return .sectionEdge }
+    return .nextToOpener
+  }
+
   /// Index at which a freshly created `newTab` (parent already set, not yet in the list) is inserted.
   public static func insertionIndex(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?,
-                                    placement: Placement = .nextToOpener, orderedPinnedTabList: Bool = false) -> Int {
+                                    placement: Placement = .nextToOpener, newPagePosition: NewPagePosition = .top,
+                                    orderedPinnedTabList: Bool = false) -> Int {
     guard PinnedSection.isEnabled else {
       return classicSidebarIndex(for: newTab, in: workspace, belowTab: belowTab, createLastTab: placement != .nextToOpener,
                             orderedPinnedTabList: orderedPinnedTabList)
@@ -93,15 +115,15 @@ public struct CreateTabUseCase {
         index = 0
       }
     } else {
-      let opener = belowTab ?? workspace.primaryTab
-      var placement = placement
-      // A page opened from one above the hairline (Open as Page, Duplicate, the page shown): under the button.
-      if placement == .nextToOpener, !newTab.displayInSideView, let opener, PinnedSection.contains(opener) { placement = .sectionTop }
-      switch placement {
+      let opener = belowTab ?? (newTab.displayInSideView ? workspace.secondaryTab : workspace.primaryTab)
+      let effective = effectivePlacement(for: newTab, in: workspace, belowTab: belowTab, placement: placement)
+      switch effective {
       case .sectionTop:
         index = sectionTopIndex(inSide: newTab.displayInSideView, in: workspace)
+      case .sectionEdge:
+        index = sectionEdgeIndex(inSide: newTab.displayInSideView, position: newPagePosition, in: workspace)
       case .nextToOpener, .end:
-        var rootTab: BrowserTab? = placement == .end ? tabsArray.last : opener
+        var rootTab: BrowserTab? = effective == .end ? tabsArray.last : opener
         while let parent = rootTab?.parent { rootTab = parent }
         if let rootTab, tabsArray.contains(rootTab), let end = tabsArray.firstIndex(of: workspace.runEnd(of: rootTab)) {
           index = end + 1
@@ -113,6 +135,19 @@ public struct CreateTabUseCase {
     return min(index, tabsArray.count)
   }
 
+  /// The configured edge of Main or Side (`newPagePosition`), where a new page goes with the Pinned section on:
+  /// `.top` is first under the hairline in Main / before the first side page in Side; `.bottom` is right after the
+  /// last page of that section (and its subpages). Leaving out `excluded` (a page being moved, `BrowserActions.newPage`).
+  static func sectionEdgeIndex(inSide: Bool, position: NewPagePosition, in workspace: Workspace,
+                               excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
+    switch position {
+    case .top:
+      return sectionTopIndex(inSide: inSide, in: workspace, excluding: excluded)
+    case .bottom:
+      return sectionBottomIndex(inSide: inSide, in: workspace, excluding: excluded)
+    }
+  }
+
   /// The top of Main or Side, where a new page goes with the Pinned section on: first under the hairline in Main;
   /// right under the New Side Page button in Side, before its first page (the split screen has no line), else at the
   /// list's end. Leaving out `excluded` (a page being put back, `Workspace.put`).
@@ -122,6 +157,23 @@ public struct CreateTabUseCase {
     guard inSide else { return PinnedSection.boundaryIndex(in: workspace, excluding: excluded) }
     let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView && !excluded(tabsArray[$0]) }
     return side.first ?? tabsArray.count
+  }
+
+  /// The bottom of Main or Side, where a new page goes when "Open new pages at" is Bottom: right after the last page
+  /// of that section (including its subpages), else at the list's end.
+  static func sectionBottomIndex(inSide: Bool, in workspace: Workspace,
+                                 excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
+    let tabsArray = workspace.tabsArray
+    if inSide {
+      let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView && !excluded(tabsArray[$0]) }
+      return side.last.map { $0 + 1 } ?? tabsArray.count
+    }
+    let entries = FolderLayout.entries(of: workspace, excluding: excluded)
+    if let last = entries.last(where: { !$0.families.isEmpty })?.families.last?.tabs.last,
+       let index = tabsArray.firstIndex(where: { $0 === last }) {
+      return index + 1
+    }
+    return tabsArray.count
   }
 
   /// Where a new page goes with Classic sidebar on, as before the Pinned section: a New Page (`createLastTab`) after the
@@ -144,22 +196,20 @@ public struct CreateTabUseCase {
       } else {
         index = 0
       }
-    } else {
-      if let topTab = belowTab ?? workspace.primaryTab {
-        var rootTab: BrowserTab? = createLastTab
-          ? tabsArray.last
-          : topTab.pinned && orderedPinnedTabList
-            ? tabsArray.last { $0.parent == nil && $0.pinned }
-            : topTab
-        while let parent = rootTab?.parent { rootTab = parent }
-        if let rootTab, tabsArray.contains(rootTab), let end = tabsArray.firstIndex(of: workspace.runEnd(of: rootTab)) {
-          index = end + 1
-        } else {
-          index = 0
-        }
+    } else if createLastTab {
+      index = tabsArray.count
+    } else if let topTab = belowTab ?? workspace.primaryTab {
+      var rootTab: BrowserTab? = topTab.pinned && orderedPinnedTabList
+        ? tabsArray.last { $0.parent == nil && $0.pinned }
+        : topTab
+      while let parent = rootTab?.parent { rootTab = parent }
+      if let rootTab, tabsArray.contains(rootTab), let end = tabsArray.firstIndex(of: workspace.runEnd(of: rootTab)) {
+        index = end + 1
       } else {
         index = 0
       }
+    } else {
+      index = 0
     }
     return min(index, tabsArray.count)
   }

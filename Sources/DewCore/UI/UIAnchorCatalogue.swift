@@ -133,6 +133,7 @@ extension UIAnchors {
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
+    "new-page-position": SettingPlace("Open new pages at", .pagesAndLinks),
     "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
     "auto-picture-in-picture": SettingPlace("Automatic Picture in Picture", .pagesAndLinks),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),

@@ -22,8 +22,10 @@ final class CreateTabUseCaseTests: XCTestCase {
     return t
   }
 
-  private func index(_ tab: BrowserTab, belowTab: BrowserTab? = nil, placement: CreateTabUseCase.Placement = .nextToOpener) -> Int {
-    CreateTabUseCase.insertionIndex(for: tab, in: workspace, belowTab: belowTab, placement: placement)
+  private func index(_ tab: BrowserTab, belowTab: BrowserTab? = nil, placement: CreateTabUseCase.Placement = .nextToOpener,
+                     newPagePosition: NewPagePosition = .top) -> Int {
+    CreateTabUseCase.insertionIndex(for: tab, in: workspace, belowTab: belowTab, placement: placement,
+                                    newPagePosition: newPagePosition)
   }
 
   func testEmptyWorkspace_noPrimaryTab_insertsAtZero() {
@@ -63,6 +65,42 @@ final class CreateTabUseCaseTests: XCTestCase {
     let side = newUnplacedTab(); side.displayInSideView = true
     XCTAssertEqual(index(side, placement: .sectionTop), 1)
     XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 0, "Main's is still the list's top")
+  }
+
+  /// `.sectionEdge` follows `newPagePosition`: `.top` is first under the hairline / first in Side, `.bottom` is after
+  /// the section's last page (including its subpages), even when Main and Side pages are interleaved.
+  func testTopLevel_sectionEdge_respectsTopAndBottomInMainAndSide() {
+    let p = make("p"); p.pinned = true
+    let a = make("a")
+    let s1 = make("s1"); s1.displayInSideView = true
+    let b = make("b")
+    let b1 = make("b1"); b1.parent = b
+    let s2 = make("s2"); s2.displayInSideView = true
+    let s2Sub = make("s2Sub"); s2Sub.displayInSideView = true; s2Sub.parent = s2
+    workspace.primaryTab = a
+
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionEdge, newPagePosition: .top), 1, "Main top: under pinned")
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionEdge, newPagePosition: .bottom), 5, "Main bottom: after b and its subpage")
+
+    let side = newUnplacedTab(); side.displayInSideView = true
+    XCTAssertEqual(index(side, placement: .sectionEdge, newPagePosition: .top), 2, "Side top: before s1")
+    XCTAssertEqual(index(side, placement: .sectionEdge, newPagePosition: .bottom), 7, "Side bottom: after s2 and its subpage")
+  }
+
+  /// When `.nextToOpener` can't place next to its opener (pinned opener or no opener in the section), it falls back to
+  /// `newPagePosition` (`.top` under hairline or `.bottom` at the section's end).
+  func testTopLevel_nextToOpenerFallback_respectsNewPagePosition() {
+    let a = make("a"); a.pinned = true
+    let b = make("b")
+    let c = make("c")
+    workspace.primaryTab = a
+    XCTAssertEqual(index(newUnplacedTab(), belowTab: a, newPagePosition: .bottom), 3, "pinned belowTab -> bottom")
+    XCTAssertEqual(index(newUnplacedTab(), newPagePosition: .bottom), 3, "pinned primaryTab -> bottom")
+    workspace.primaryTab = nil
+    XCTAssertEqual(index(newUnplacedTab(), newPagePosition: .bottom), 3, "no primaryTab -> bottom")
+    XCTAssertEqual(index(newUnplacedTab(), newPagePosition: .top), 1, "no primaryTab -> top under pinned")
+    XCTAssertEqual(index(newUnplacedTab(), belowTab: b, newPagePosition: .bottom), 2, "unpinned opener stays next to opener")
+    _ = c
   }
 
   func testSubtab_insertsRightAfterParent() {

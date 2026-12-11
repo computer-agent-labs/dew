@@ -88,6 +88,10 @@ final class ClassicSidebarTests: XCTestCase {
     actions.goToTab(b)
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
     XCTAssertTrue(ws.tabs.last === page, "after the workspace's last page")
+    actions.discardNewPage(page)
+    ws.primaryTab = nil
+    let noSelection = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertTrue(ws.tabs.last === noSelection, "still last when no Main page is selected")
   }
 
   func testADropDoesNotChangeAPin() {

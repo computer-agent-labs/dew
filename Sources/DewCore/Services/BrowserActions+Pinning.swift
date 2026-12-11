@@ -230,6 +230,43 @@ extension BrowserActions {
     }
   }
 
+  /// A page put last in Main (a New Page when "Open new pages at" is Bottom) shows at the very end: unpinned folders
+  /// without pages that showed after it (placed by their anchors, `FolderLayout.entries`) come before it.
+  func putLastInMain(_ root: BrowserTab) {
+    guard PinnedSection.isEnabled, let workspace = root.workspace, !workspace.folders.isEmpty else { return }
+    let entries = FolderLayout.entries(of: workspace)
+    guard let place = entries.firstIndex(where: { entry in entry.families.contains { $0.root === root } }) else { return }
+    for entry in entries[(place + 1)...] {
+      guard case .folder(let folder, _) = entry, !folder.isPinned, entry.families.isEmpty else { continue }
+      folder.setAnchor(FolderAnchor(before: root.id))
+    }
+  }
+
+  /// Keeps empty unpinned folders on the far side of `root` for its configured new-page edge.
+  func putAtMainEdge(_ root: BrowserTab, position: NewPagePosition) {
+    switch position {
+    case .top: putFirstUnderHairline(root)
+    case .bottom: putLastInMain(root)
+    }
+  }
+
+  /// Before relocating an existing Main page `root` (e.g. reusing a fresh New Page after changing "Open new pages at"),
+  /// re-anchors empty unpinned folders that pointed at `root` to their remaining neighbours so moving `root` never drags
+  /// an empty folder across other pages.
+  func detachEmptyFolderAnchors(from root: BrowserTab) {
+    guard PinnedSection.isEnabled, let workspace = root.workspace, !workspace.folders.isEmpty else { return }
+    let entries = FolderLayout.entries(of: workspace)
+    func neighbour(_ other: FolderLayout.Entry) -> Bool {
+      !other.families.isEmpty && !PinnedSection.holds(other) && !other.families.contains { $0.root === root }
+    }
+    for (i, entry) in entries.enumerated() {
+      guard case .folder(let folder, _) = entry, !folder.isPinned, entry.families.isEmpty else { continue }
+      guard folder.anchor.before == root.id || folder.anchor.after == root.id else { continue }
+      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbour)?.families.first?.root.id,
+                                    after: entries[..<i].last(where: neighbour)?.families.last?.root.id))
+    }
+  }
+
   /// Moves `block` (pages of `workspace`, in their order) so it starts at `index` of the list as it is now.
   private func moveBlock(_ block: [BrowserTab], to index: Int, in workspace: Workspace) {
     guard !block.isEmpty else { return }

@@ -1084,6 +1084,43 @@ final class FavoriteRuntimeTests: XCTestCase {
     XCTAssertNil(library.activeFavorite, "the kept page is shown")
   }
 
+  func testFavoriteKeptPeekAndPinnedSideLinkFollowNewPagePositionAndKeepClassicPlacement() async throws {
+    defer { PinnedSection.isEnabled = true }
+    let a = actions.createTab(in: ws, url: URL(string: "https://a.com")!, switchToTab: true)!
+    let aSub = actions.createTab(in: ws, url: URL(string: "https://a-sub.com")!, switchToTab: false, parent: a)!
+    let b = actions.createTab(in: ws, url: URL(string: "https://b.com")!, switchToTab: false, placement: .end)!
+    let p = actions.createTab(in: ws, url: URL(string: "https://p.com")!, switchToTab: false)!
+    actions.togglePin(p)
+    let s1 = actions.createTab(in: ws, url: URL(string: "https://s1.com")!, switchToTab: true, displayInSideView: true)!
+    let s2 = actions.createTab(in: ws, url: URL(string: "https://s2.com")!, switchToTab: false, displayInSideView: true, placement: .end)!
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    actions.preferences.newPagePosition = .bottom
+
+    // Pinned section on + Bottom: keeping a favorite's Peek lands at Main's bottom, and a pinned link into Side at Side's bottom.
+    actions.goToTab(a)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://kept-bottom.com")!, disposition: .newForegroundTab)
+    await settle()
+    let keptBottom = try XCTUnwrap(runtime.keepPeek(try XCTUnwrap(runtime.popupHandle(for: favorite))))
+    let mainHosts = ws.tabs.filter { !$0.displayInSideView }.compactMap { $0.url?.host() }
+    XCTAssertEqual(mainHosts, ["p.com", "a.com", "a-sub.com", "b.com", "kept-bottom.com"])
+
+    ws.secondaryTab = s1
+    runtime.openPage(URL(string: "https://pinned-side.com")!, from: p, as: .splitScreen)
+    let sideHosts = ws.tabs.filter(\.displayInSideView).compactMap { $0.url?.host() }
+    XCTAssertEqual(sideHosts, ["s1.com", "s2.com", "pinned-side.com"])
+    _ = (aSub, b, s2, keptBottom)
+
+    // Classic sidebar: keeping a favorite's Peek preserves its placement after the selected Main page and its subpages.
+    PinnedSection.isEnabled = false
+    actions.goToTab(a)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://kept-classic.com")!, disposition: .newForegroundTab)
+    await settle()
+    _ = try XCTUnwrap(runtime.keepPeek(try XCTUnwrap(runtime.popupHandle(for: favorite))))
+    let classicMain = ws.tabs.filter { !$0.displayInSideView }.compactMap { $0.url?.host() }
+    XCTAssertEqual(classicMain, ["p.com", "a.com", "a-sub.com", "kept-classic.com", "b.com", "kept-bottom.com"])
+  }
+
   /// A download from a Peek whose browser's id changed after it was registered (made after its card showed) still
   /// finds the page that opened it.
   func testADownloadFromAPeekWhoseBrowserIDChangedFindsItsSource() async throws {

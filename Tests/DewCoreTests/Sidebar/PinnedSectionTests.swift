@@ -690,6 +690,97 @@ final class PinnedSectionTests: XCTestCase {
     _ = sub
   }
 
+  /// With "Open new pages at" set to Bottom: new pages go at the bottom of Main (after unpinned pages, subpages,
+  /// folders and empty folders) and at the bottom of Side; reusing an existing fresh New Page moves it to the bottom;
+  /// duplicating a pinned page falls back to the bottom, while a subpage stays under its parent.
+  func testNewPagePositionBottomCoversMainSideFoldersReuseAndPinnedFallback() throws {
+    actions.preferences.newPagePosition = .bottom
+    let l = tab("l", pinned: true)
+    let a = tab("a")
+    let b = tab("b"); tab("b1", parent: b)
+    let f = folder("F"); let f1 = tab("f1"); put(f1, in: f)
+    let empty = try XCTUnwrap(actions.createFolder(in: ws, name: "Empty"))
+    FolderLayout.normalize(ws)
+    actions.goToTab(a)
+
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), ["🔒l", "──", "+", "a", "b", "b1", "[F]", "f1", "[Empty]", "drop[Empty]", ""],
+                   "Main New Page lands at the very bottom, after folders and empty folders")
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === page, "reuses the fresh New Page in place")
+
+    // Move the fresh New Page to the top, then ask for New Page again: it moves back to the bottom.
+    ws.insertIntoTabs(page, at: 1)
+    FolderLayout.normalize(ws)
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === page)
+    XCTAssertEqual(shown().last, "", "reused fresh New Page moves to the bottom")
+    actions.discardNewPage(page)
+
+    // Side section: new side page goes after existing side pages.
+    let s1 = tab("s1", side: true); let s2 = tab("s2", side: true)
+    let sideNew = try XCTUnwrap(actions.newPage(inSide: true, openCommandBar: false))
+    XCTAssertEqual(ws.secondaryTabs, [s1, s2, sideNew], "Side New Page lands last in Side")
+    actions.discardNewPage(sideNew)
+
+    // Duplicating a pinned page falls back to the bottom, while a subpage stays under its parent.
+    let copy = try XCTUnwrap(actions.duplicateTab(l, belowTab: l))
+    let sub = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://sub.com")!, parent: l, title: "sub"))
+    XCTAssertEqual(ws.primaryTabs.first, l)
+    XCTAssertEqual(ws.primaryTabs[1], sub, "subpage stays under pinned parent")
+    XCTAssertEqual(ws.primaryTabs.last, copy, "pinned duplicate falls back to bottom")
+    _ = empty
+  }
+
+  /// An empty unpinned folder with no anchor yet (only folder in the section) stays above a bottom-placed New Page.
+  func testNewPagePositionBottomGoesBelowAnEmptyUnanchoredFolder() throws {
+    actions.preferences.newPagePosition = .bottom
+    tab("l", pinned: true)
+    let empty = try XCTUnwrap(actions.createFolder(in: ws, name: "Empty"))
+    FolderLayout.normalize(ws)
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), ["🔒l", "──", "+", "[Empty]", "drop[Empty]", ""])
+    _ = (empty, page)
+  }
+
+  /// Switching Bottom -> Top -> Bottom while reusing a fresh New Page keeps empty folders in their original place
+  /// relative to other pages, and placing a page redirected into a workspace respects Top and Bottom.
+  func testNewPagePositionRoundTripPreservesEmptyFoldersAndPlaceAtEdge() throws {
+    actions.preferences.newPagePosition = .bottom
+    let a = tab("a")
+    let empty = try XCTUnwrap(actions.createFolder(in: ws, name: "Empty"))
+    FolderLayout.normalize(ws)
+    let blank = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), ["──", "+", "a", "[Empty]", "drop[Empty]", ""])
+
+    actions.preferences.newPagePosition = .top
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === blank)
+    XCTAssertEqual(shown(), ["──", "+", "", "a", "[Empty]", "drop[Empty]"], "Empty stays below a on move to Top")
+
+    actions.preferences.newPagePosition = .bottom
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === blank)
+    XCTAssertEqual(shown(), ["──", "+", "a", "[Empty]", "drop[Empty]", ""], "Empty stays below a on return to Bottom")
+    // Reusing a New Page that is already at its edge leaves empty folder anchors untouched (no sync churn).
+    empty.setAnchor(FolderAnchor(before: blank.id))
+    let anchorBefore = empty.anchor
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === blank)
+    XCTAssertEqual(empty.anchor, anchorBefore, "already at Bottom: anchor untouched")
+    actions.discardNewPage(blank)
+
+    // A fresh New Page inside a folder stays in its folder when ⌘T / newPage reuses it (no second blank outside).
+    let inFolder = try XCTUnwrap(actions.newPage(in: empty, openCommandBar: false))
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === inFolder, "reuses the folder's fresh New Page")
+    XCTAssertEqual(FolderLayout.folder(of: inFolder)?.id, empty.id, "stays inside its folder")
+    actions.discardNewPage(inFolder)
+
+    // A page moved in by a link rule respects Top and Bottom via `placeAtNewPageEdge`.
+    let other = Fixture.workspace("Other", in: library)
+    let incoming = Fixture.tab("https://in.com", title: "in", in: other)
+    actions.preferences.newPagePosition = .top
+    actions.moveTab(incoming, to: ws, canUndo: false)
+    actions.placeAtNewPageEdge(incoming)
+    XCTAssertEqual(ws.primaryTabs, [incoming, a], "redirected external link lands at Top when Top is selected")
+    _ = empty
+  }
+
   // MARK: Clear and Tidy
 
   func testClearClosesOnlyUnpinnedPagesUnderTheHairlineAndInTheSplitScreen() {

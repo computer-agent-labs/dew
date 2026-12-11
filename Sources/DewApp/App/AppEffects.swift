@@ -758,7 +758,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     guard target.openPage(at: url) == nil else { return }
     // Not the person's doing now: tips hear nothing of it (the tour after setup runs undisturbed).
     let tab = app.actions.hints.automated {
-      app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop)
+      app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionEdge)
     }
     tab?.liveState.cameFromOtherApp = true
   }
@@ -796,7 +796,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         // Another "#…" of the open page: it scrolls there.
         if url.fragment != nil, existing.url != url { app.runtime.navigate(existing, to: url) }
       } else {
-        guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
+        guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionEdge) else { return }
         tab = made
         // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
         tab.liveState.openingFromExternalLink = true
@@ -870,6 +870,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   private func move(_ tab: BrowserTab, toRuleWorkspace workspace: Workspace) -> (moved: Bool, reloaded: Bool) {
     guard workspace !== tab.workspace else { return (false, false) }
     app.actions.moveTab(tab, to: workspace, canUndo: false)
+    if tab.workspace === workspace { app.actions.placeAtNewPageEdge(tab) }
     return (true, reopenInWorkspaceProfile([tab]))
   }
 
@@ -930,7 +931,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
       guard let url = tab.url,
-            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionTop) else { return }
+            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionEdge) else { return }
       closeMiniWindow(tab)
       app.actions.goToTab(copy)
       app.services.windows?.showActiveWindow()

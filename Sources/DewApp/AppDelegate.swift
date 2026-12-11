@@ -351,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             existing.liveState.launchLinkOriginalURL = url
             existing.liveState.launchLinkAlreadyOpen = true
             externalTab = existing
-          } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) {
+          } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionEdge) {
             made.liveState.openingFromExternalLink = true
             made.liveState.cameFromOtherApp = true
             made.liveState.launchLinkOriginalURL = url
@@ -542,7 +542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           existing.liveState.launchLinkOriginalURL = url
           existing.liveState.launchLinkAlreadyOpen = true
           externalTab = existing
-        } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) {
+        } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionEdge) {
           made.liveState.openingFromExternalLink = true
           made.liveState.cameFromOtherApp = true
           made.liveState.launchLinkOriginalURL = url

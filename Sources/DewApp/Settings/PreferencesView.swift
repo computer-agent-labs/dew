@@ -1377,7 +1377,17 @@ enum GeneralPreferences {
       let appsRows = [Settings.Row(title: AppsOpenedWithoutAskingView.title, custom: { width in (apps, apps.height(width: width)) },
                                    customIsLive: true)]
       // Fitting a page to its pane (it was in Websites; Keep pinned pages on top sits under Classic sidebar in Advanced).
+      let positions = NewPagePosition.allCases
+      let classic = ctx.boolPreference(.classicSidebar)
+      // Read here so a change made elsewhere (`dew settings`, Dew Agent's card, sync) updates the row.
+      _ = ctx.newPagePosition
       let pages = [
+        Settings.Row(title: "Open new pages at",
+                     subtitle: classic ? "Classic sidebar always opens new pages at the bottom." : SettingsSearch.newPagePositionLine,
+                     control: .picker(id: "Open new pages at", titles: positions.map(\.title),
+                                      selected: { positions.firstIndex(of: ctx.newPagePosition) ?? 0 },
+                                      pick: { ctx.newPagePosition = positions[$0] }),
+                     unavailable: classic),
         Settings.Row(title: "Fit pages that are slightly too wide",
                          control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
                                           get: { ctx.boolPreference(.automaticPageWidthFit) },
