@@ -1263,6 +1263,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 @end
 
 static NSSize g_lastActiveHostSize = {0, 0};
+// The page last asked to be Chrome's last-active browser (`-activate`, `-activateForExtensions`): of several asked in one
+// turn, only it runs its scheduled activation, so the last ask wins.
+static __weak DewBrowser* g_lastActivationAsked = nil;
 static const char kHostWindowLastVisiblePageAt = 0;
 
 static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
@@ -1627,6 +1630,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSTimeInterval _dividerResizeNextAllowed;
   dispatch_source_t _dividerResizeTimer;
   void (^_dividerResizeReady)(void);
+  BOOL _extensionsActivateScheduled;  // `activateForExtensions` runs after this pass's commit
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
@@ -4322,11 +4326,40 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
   [_engine browserActivated:self];
   _current = YES;
+  g_lastActivationAsked = self;
   if (getenv("DEW_ENGINE_SYNC_ACTIVATE")) {
     [self makeChromeLastActive];
   } else {
     [self scheduleChromeLastActive];
   }
+}
+
+- (void)activateForExtensions {
+  if (_closed) {
+    return;
+  }
+  // After this pass's commit, as a page's own activation (`scheduleChromeLastActive`), so whichever was asked last in a
+  // turn wins; no focus or current-page change.
+  g_lastActivationAsked = self;
+  if (_extensionsActivateScheduled || getenv("DEW_ENGINE_NO_ACTIVATE")) {
+    return;
+  }
+  _extensionsActivateScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        DewBrowser* s = weakSelf;
+        if (!s) {
+          return;
+        }
+        s->_extensionsActivateScheduled = NO;
+        if (!s->_closed && g_lastActivationAsked == s) {
+          [s makeChromeLastActive];
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 - (void)resignCurrent {
@@ -4349,7 +4382,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
           return;
         }
         s->_chromeActivateScheduled = NO;
-        if (s->_current && !s->_closed) {
+        if (s->_current && !s->_closed && g_lastActivationAsked == s) {
           [s makeChromeLastActive];
         }
       });
@@ -6232,8 +6265,20 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   [self fetchFavicon:best];
 }
 
++ (nullable DewBrowser*)liveBrowserWithCEFIdentifier:(NSInteger)identifier {
+  if (identifier <= 0) {
+    return nil;
+  }
+  for (DewBrowser* browser in LiveBrowsers().allObjects) {
+    if (browser.cefIdentifier == identifier) {
+      return browser;
+    }
+  }
+  return nil;
+}
+
 - (void)fetchFavicon:(NSURL*)url {
-  if (!url || !_cefBrowser) {
+  if (!url || !_cefBrowser || _dewStandIn) {
     return;
   }
   if ([url isEqual:_faviconURLFetched]) {

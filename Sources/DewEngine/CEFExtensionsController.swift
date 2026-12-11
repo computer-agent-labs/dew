@@ -328,6 +328,16 @@ final class CEFExtensionsController: ExtensionsController {
     return path.map { URL(fileURLWithPath: $0, isDirectory: true) }
   }
 
+  func allowedInIncognito(_ id: String, profile: ProfileKind) -> Bool {
+    guard let core = engine?.core else { return false }
+    if case .isolated(let profileID) = profile { return core.extensionAllowed(inIncognito: id, isolatedProfile: profileID) }
+    return core.extensionAllowed(inIncognito: id, isolatedProfile: nil)
+  }
+
+  func installedFolder(of id: String) -> URL? {
+    engine?.core.installedDirectory(ofExtension: id).map { URL(fileURLWithPath: $0, isDirectory: true) }
+  }
+
   func loadUnpacked(at url: URL) async throws -> String {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
     let (id, error): (String?, String?) = await withCheckedContinuation { c in

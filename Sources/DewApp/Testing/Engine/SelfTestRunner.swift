@@ -210,6 +210,7 @@ final class SelfTestRunner {
     case "webstore": await suiteWebStore()
     case "importext": await suiteImportExtensions()
     case "extdata": await suiteExtensionData()
+    case "extbridge": await suiteExtensionBridge()
     case "drm": await suiteDRM()
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()

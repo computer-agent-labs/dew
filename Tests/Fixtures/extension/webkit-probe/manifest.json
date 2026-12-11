@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Dew WebKit Probe",
+  "version": "1.0",
+  "description": "Probe for Dew's WebKit pages running Chromium's extensions: a content script, a service worker that answers through chrome.storage, a blocking rule and a popup.",
+  "permissions": ["storage", "declarativeNetRequest"],
+  "optional_permissions": ["tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "sw.js"},
+  "action": {"default_popup": "popup.html", "default_title": "Dew WebKit Probe", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png"},
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start"}],
+  "declarative_net_request": {"rule_resources": [{"id": "block", "enabled": true, "path": "rules.json"}]}
+}

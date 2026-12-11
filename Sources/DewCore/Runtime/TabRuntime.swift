@@ -1719,6 +1719,7 @@ public final class TabRuntime {
     applyPendingSiteZoomIfNeeded(to: tab)
     shownAt[tab.id] = Date()
     if notesAccess { actions.noteAccessed(tab, settlesWalk: false) }
+    PageActivation.last = handle as AnyObject
     guard lastActivatedHandle !== (handle as AnyObject) else { return }
     handle.activate()
     lastActivatedHandle = handle as AnyObject
@@ -6351,4 +6352,10 @@ extension TabRuntime.DelegateProxy: PasskeyAutofillDelegate {
     guard let runtime, let tab = runtime.tab(for: browser) else { return }
     runtime.onPasskeyAutofill?(tab.id, nil, false)
   }
+}
+
+/// The page last made current in any window (`TabRuntime.activate`): what a hidden stand-in for another engine's page
+/// checks before it takes Chrome's last-active place for extensions.
+@MainActor public enum PageActivation {
+  public static weak var last: AnyObject?
 }

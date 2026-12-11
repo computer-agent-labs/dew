@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Second Probe",
+  "version": "1.0",
+  "description": "C2 E2E: a second extension with content scripts in every frame, beside the page probe.",
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["cs.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

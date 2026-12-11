@@ -386,6 +386,9 @@ final class AccountScopedExtensions: ExtensionsController {
     return await wrapped.profileFolder(for: profile)
   }
 
+  func installedFolder(of id: String) -> URL? { isOpen ? wrapped.installedFolder(of: id) : nil }
+  func allowedInIncognito(_ id: String, profile: ProfileKind) -> Bool { isOpen && wrapped.allowedInIncognito(id, profile: profile) }
+
   func loadUnpacked(at url: URL) async throws -> String {
     try open()
     return try await wrapped.loadUnpacked(at: url)
@@ -422,6 +425,8 @@ final class AccountScopedExtensions: ExtensionsController {
   func isolatedProfileExtensionsDidChange() {
     guard (try? open()) != nil else { return }
     wrapped.isolatedProfileExtensionsDidChange()
+    // WebKit pages run the same extensions (`WebKitExtensionHost`): they follow.
+    NotificationCenter.default.post(name: .chromiumExtensionsChanged, object: nil)
   }
 
   var supportsSidePanels: Bool { wrapped.supportsSidePanels }

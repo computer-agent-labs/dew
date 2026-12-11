@@ -360,6 +360,9 @@ NS_SWIFT_UI_ACTOR
 - (void)setVisible:(BOOL)visible;
 /// Makes this the profile's current browser (Chrome last-active browser; extension active tab).
 - (void)activate;
+/// Chrome's last-active browser only (extensions' current window and active tab), not the profile's current browser:
+/// a hidden stand-in for another engine's page in front.
+- (void)activateForExtensions;
 - (void)focusContent;
 - (void)setIgnoresMouseMoves:(BOOL)ignore;
 /// A press on `view` (one inside the host view) reaches Chromium: it's one of Chromium's input views (the page's, docked

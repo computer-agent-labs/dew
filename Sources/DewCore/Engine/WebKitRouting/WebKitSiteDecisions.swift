@@ -211,8 +211,8 @@ public extension ContentSettingKind {
 /// A link a WebKit page can't show (another app's: mailto:, zoommtg:, spotify:): what the page asks of the app instead
 /// (`BrowserHandleDelegate.requestsExternalProtocol`, as a Chromium page's).
 public enum WebKitLinkSchemes {
-  /// The schemes a WebKit page loads itself.
-  public static let pageSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "javascript"]
+  /// The schemes a WebKit page loads itself (`webkit-extension`: an extension's own page, `WebKitExtensionHost`).
+  public static let pageSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "javascript", "webkit-extension"]
 
   /// True when `url` is another app's link, to be asked about.
   public static func opensAnotherApp(_ url: URL) -> Bool {

@@ -89,6 +89,7 @@ final class FixtureServer: @unchecked Sendable {
     }
     let comps = URLComponents(string: "http://x" + target)
     let path = comps?.path ?? "/"
+    servedLock.withLock { seen.append("\(headers["host"] ?? "") \(path)") }
     let query = Dictionary((comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
 
     func send(_ status: Int, _ reason: String, _ body: Data, _ type: String, extra: [String: String] = [:]) {
@@ -284,6 +285,10 @@ final class FixtureServer: @unchecked Sendable {
   func serve(_ path: String, data: Data, type: String) {
     servedLock.withLock { servedFiles[path] = (data, type) }
   }
+
+  /// Every request so far, as "host path", oldest first (a check that something fetched nothing).
+  private var seen: [String] = []
+  func requestsSeen() -> [String] { servedLock.withLock { seen } }
 
   /// Times `path` (a `serve`d file) was requested.
   func requests(_ path: String) -> Int { servedLock.withLock { servedRequests[path] ?? 0 } }

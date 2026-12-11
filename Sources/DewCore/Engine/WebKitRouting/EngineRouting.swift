@@ -25,6 +25,9 @@ public enum EngineRouter {
     case popup
     /// A sign-in or payment is under way in the page (`EngineSwitchLock`).
     case locked
+    /// The Chrome Web Store: it installs extensions only in Chromium (in WebKit it says "Switch to Chrome"), and what it
+    /// installs runs on WebKit pages too when they run Chromium's extensions.
+    case extensionStore
     /// The person picked the engine for the site (page menu "Open in WebKit" / "Open in Chromium").
     case savedChoice
     /// WebKit couldn't play protected video on the site since this build (`WebKitPlaybackFailures`).
@@ -70,6 +73,13 @@ public enum EngineRouter {
     public func switches(from current: PageEngine) -> Bool { engine != current }
   }
 
+  /// The Chrome Web Store's pages (today's store, and the old one's under chrome.google.com/webstore): Chromium only.
+  public static func isExtensionStore(_ url: URL) -> Bool {
+    guard isWeb(url), let host = url.host()?.lowercased() else { return false }
+    if host == "chromewebstore.google.com" { return true }
+    return host == "chrome.google.com" && (url.path == "/webstore" || url.path.hasPrefix("/webstore/"))
+  }
+
   /// Only http(s) routes.
   public static func isWeb(_ url: URL) -> Bool {
     let scheme = url.scheme?.lowercased()
@@ -82,14 +92,15 @@ public enum EngineRouter {
   }
 
   /// The order is the decision: existing guards ran before (the caller's); then only http(s); only a main-frame GET
-  /// with no body; a popup keeps its opener's engine; the lock wins; then the person's saved engine; then the saved
-  /// WebKit failure; then the list; else the current engine.
+  /// with no body; a popup keeps its opener's engine; the lock wins; the Chrome Web Store is Chromium's; then the
+  /// person's saved engine; then the saved WebKit failure; then the list; else the current engine.
   public static func decide(_ input: Input) -> Decision {
     func keep(_ reason: Reason) -> Decision { Decision(engine: input.current, reason: reason) }
     guard isWeb(input.url) else { return keep(.notWeb) }
     guard isReplayable(isMainFrame: input.isMainFrame, method: input.method, hasBody: input.hasBody) else { return keep(.notReplayable) }
     if input.isPopup { return keep(.popup) }
     if input.lockHeld { return keep(.locked) }
+    if isExtensionStore(input.url) { return Decision(engine: .chromium, reason: .extensionStore) }
     if let saved = input.savedChoice { return Decision(engine: saved, reason: .savedChoice) }
     if input.listMatched {
       return input.savedWebKitFailure ? Decision(engine: .chromium, reason: .savedWebKitFailure) : Decision(engine: .webkit, reason: .list)

@@ -1085,6 +1085,7 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
     g_isolatedIncognito = [NSMutableDictionary dictionary];
   }
   NSString* key = [NSString stringWithFormat:@"%@/%@", profileID, identifier];
+  const BOOL wasActive = [g_isolatedIncognito[key] boolValue];
   g_isolatedIncognito[key] = @NO;  // until this allow says otherwise
   if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS")) {
     completion(NO);
@@ -1146,6 +1147,11 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                           BOOL changed = [result hasPrefix:@"reloaded"];
                           const BOOL active = [result isEqualToString:@"active"] || (changed && ![result containsString:@"not active"]);
                           g_isolatedIncognito[key] = @(active);
+                          // WebKit's copies of this profile's extensions follow it (`chromiumExtensionsChanged`): the
+                          // flag is known here only once an allow has run, after a launch too.
+                          if (active != wasActive) {
+                            [NSNotificationCenter.defaultCenter postNotificationName:@"DewChromiumExtensionsChanged" object:nil];
+                          }
                           if (changed || error) {
                             Log("extensions: %s allowed in incognito in isolated profile %s (opened on a private page): %s%s",
                                 identifier.UTF8String, profileID.UTF8String, result.UTF8String ?: "", error.UTF8String ?: "");

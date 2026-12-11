@@ -473,6 +473,13 @@ NS_SWIFT_UI_ACTOR
                                 version:(nullable NSString*)version
                              completion:(void (^)(NSString* _Nullable error))completion;
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
+/// The folder a shared-profile extension runs from, as the last listing found it (a Web Store install's under the
+/// profile's Extensions folder, an unpacked one's own); nil when no listing has it.
+- (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier NS_SWIFT_NAME(installedDirectory(ofExtension:));
+/// Whether an extension is allowed in incognito and on there: the shared profile's from its listing (`profileID` nil), a
+/// separate profile's as its last allow found it. WebKit's private pages run its copy only then.
+- (BOOL)extensionAllowedInIncognito:(NSString*)identifier isolatedProfile:(nullable NSString*)profileID
+    NS_SWIFT_NAME(extensionAllowed(inIncognito:isolatedProfile:));
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
 /// The key bindings of `tab`'s profile as Chrome has them now (its `extensions.commands` preference, which holds every
 /// extension command's key: the manifest's suggested key Chrome assigned at install, or the one set at
@@ -701,6 +708,57 @@ NS_SWIFT_UI_ACTOR
                            profile:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
     NS_SWIFT_NAME(revokeStorageAccess(forSite:onSite:profile:profileID:));
+@end
+
+/// One extension, Chromium's, for pages Dew shows in another engine (Chromium patch 0077). Each such page has a stand-in, a
+/// hidden Chromium page at the page's address, which the extension sees as the page's tab. Its frames run no extension
+/// content scripts; what the other engine's page side says to the extension goes in as from the stand-in (a port opened
+/// as the extension's content script or one of its frames), and what the extension sends the stand-in comes back here.
+/// Without the patch's exports `available` is NO and every call does nothing.
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionBridge : NSObject
+@property(class, nonatomic, readonly) BOOL available;
+/// Every event as the patch's JSON (`message`, `disconnect`, `connect`, `inject`, `capture`, `storageChanged`), on the
+/// main thread, on a later turn than the engine's own call (so it may answer or close at once). Nil: none.
++ (void)setEventHandler:(nullable void (^)(NSDictionary* event))handler;
+/// Marks the page (its CEF browser identifier) as a stand-in, before its first document.
++ (BOOL)setStandIn:(BOOL)standIn browser:(NSInteger)browserIdentifier;
+/// Loads the stand-in as the page at `url` (http/https) titled `title`: a placeholder document at that address, nothing
+/// fetched. Again on each new document of the page.
++ (BOOL)loadPlaceholderInBrowser:(NSInteger)browserIdentifier url:(NSURL*)url title:(NSString*)title;
+/// Opens a channel into `extensionID` from the stand-in: as its content script, or (`extensionFrame`) one of its own
+/// frames; `frame` names a frame the stand-in doesn't have (`frameId`, `parentFrameId`, `documentId`, `parentDocumentId`,
+/// `url`, `origin`), nil for the top frame. Returns the port, or nil.
++ (nullable NSString*)openPortInBrowser:(NSInteger)browserIdentifier
+                              extension:(NSString*)extensionID
+                                  frame:(nullable NSDictionary*)frame
+                         extensionFrame:(BOOL)extensionFrame
+                                connect:(BOOL)connect
+                                   name:(NSString*)name;
++ (BOOL)postOnPort:(NSString*)port json:(NSString*)json userGesture:(BOOL)userGesture;
++ (BOOL)closePort:(NSString*)port error:(nullable NSString*)error;
++ (BOOL)responsePendingOnPort:(NSString*)port;
+/// Whether the extension may access `url` in the stand-in's tab (host permissions, activeTab): each subframe an `inject`
+/// runs in is checked here first.
++ (BOOL)canAccessInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID url:(NSURL*)url;
+/// The answer to an `inject` event (scripting on a stand-in): each frame's `frameId`, `documentId`, `url`, `error`,
+/// `result`; or `error` alone for the whole call.
++ (BOOL)answerInjection:(NSInteger)request frames:(nullable NSArray<NSDictionary*>*)frames error:(nullable NSString*)error;
+/// The answer to a `capture` event (tabs.captureVisibleTab of a stand-in): a data: URL, or an error.
++ (BOOL)answerCapture:(NSInteger)request dataURL:(nullable NSString*)dataURL error:(nullable NSString*)error;
+/// The answer to a `tabCall` event (tabs.update's url, reload, goBack, goForward or duplicate of a stand-in, done to its
+/// page): `error` (nil: done), and for a duplicate the stand-in of the page made (`madeBrowser`, else 0).
++ (BOOL)answerTabCall:(NSInteger)request error:(nullable NSString*)error madeBrowser:(NSInteger)madeBrowser;
+/// chrome.storage for `extensionID` in the stand-in's profile: `area` local/sync/session/managed, `operation`
+/// get/getKeys/getBytesInUse/set/remove/clear, `argumentsJSON` as the API takes them. `completion` gets the result's JSON or
+/// the error, on the main thread.
++ (BOOL)storageInBrowser:(NSInteger)browserIdentifier
+               extension:(NSString*)extensionID
+                    area:(NSString*)area
+               operation:(NSString*)operation
+           argumentsJSON:(nullable NSString*)argumentsJSON
+       fromContentScript:(BOOL)fromContentScript
+              completion:(void (^)(BOOL ok, NSString* json))completion;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -425,11 +425,13 @@ final class ExtensionsSystem {
     guard controller.reportsActionChanges, let workspaceID,
           let browser = rowBrowser.map({ $0(workspaceID) }) ?? (workspaceID == currentWorkspaceID ? activeBrowser() : nil)
     else { return nil }
-    let key = ActionCacheKey(id: id, browser: browser.id,
-                             pageRevision: actionRevisions[ActionRevisionKey(id: id, browser: browser.id)] ?? 0,
+    // A WebKit page the bridge serves: its stand-in's state (Chromium reports its changes under the stand-in's id).
+    let source = chromiumTab(for: browser, id) ?? browser
+    let key = ActionCacheKey(id: id, browser: source.id,
+                             pageRevision: actionRevisions[ActionRevisionKey(id: id, browser: source.id)] ?? 0,
                              defaultRevision: actionRevisions[ActionRevisionKey(id: id, browser: nil)] ?? 0)
     if let cached = actionCache[key] { return cached }
-    let appearance = controller.actionState(id, for: browser).map { state in
+    let appearance = controller.actionState(id, for: source).map { state in
       ActionAppearance(title: state.title, icon: state.iconIsDynamic ? state.iconPNG.flatMap(NSImage.init(data:)) : nil,
                        badgeText: state.badgeText, badgeBackground: state.badgeBackground, badgeTextColor: state.badgeTextColor)
     }
@@ -534,6 +536,8 @@ final class ExtensionsSystem {
     if defaultInstallers[UBlockOriginLite.id] != nil, model.info(UBlockOriginLite.id) != nil { installDewAdBlocker(announce: false) }
     unpackedInstalledDidChange()
     controller.isolatedProfileExtensionsDidChange()
+    // WebKit pages run the same extensions (`WebKitExtensionHost`): they follow (also posted by an account's engine).
+    NotificationCenter.default.post(name: .chromiumExtensionsChanged, object: nil)
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
     announceNewPermissions()
@@ -606,16 +610,39 @@ final class ExtensionsSystem {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
-    // `openPanelOnActionClick`: the click toggles the extension's side panel (Chrome's toolbar does this first).
+    // `openPanelOnActionClick`: the click toggles the extension's side panel (Chrome's toolbar does this first, and the
+    // panel is Chromium's on every page).
     if sidePanels.toggleOnAction(id, tab: tab) { return }
+    // A WebKit page: the extension's Chromium copy acts on the page's stand-in (Chrome's click, its popup with the
+    // stand-in as its current tab), shown over the WebKit page; a page with none yet gets one for the click (a private
+    // page, which the click allows the extension on).
     present(id, tab: tab, placement: override) { [controller] in
-      (try? await controller.openAction(id, for: tab, presentation: .hosted)) ?? nil
+      var target: (any BrowserHandle)?
+      if #available(macOS 15.4, *), tab is WebKitBrowserHandle {
+        target = await WebKitExtensionBridge.shared.clickTarget(for: tab, extension: id)
+      }
+      return (try? await controller.openAction(id, for: target ?? tab, presentation: .hosted)) ?? nil
     }
+  }
+
+  /// The Chromium tab extension `id` acts on for `tab` when `tab` is a WebKit page the bridge serves (its stand-in), else
+  /// nil (`tab` itself).
+  private func chromiumTab(for tab: any BrowserHandle, _ id: String) -> (any BrowserHandle)? {
+    guard #available(macOS 15.4, *), tab is WebKitBrowserHandle else { return nil }
+    return WebKitExtensionBridge.shared.chromiumTab(for: tab, extension: id)
+  }
+
+  /// The page `tab` is shown as: a stand-in's WebKit page, else `tab`.
+  private func shownPage(for tab: any BrowserHandle) -> any BrowserHandle {
+    guard #available(macOS 15.4, *), let page = WebKitExtensionBridge.shared.page(standingIn: tab) else { return tab }
+    return page
   }
 
   /// `chrome.action.openPopup()`: shown as a click's popup is, but only where nothing of the person's is in the way
   /// (`ExtensionsModel.allowsRequestedPopup`): it never replaces a popup, one being opened, a modal or a page's question.
   private func popupRequested(_ id: String, tab: any BrowserHandle, open: @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool {
+    // A stand-in's popup shows over its WebKit page.
+    let tab = shownPage(for: tab)
     let allowed = model.allowsRequestedPopup(id, in: currentWorkspaceID, appActive: NSApp.isActive,
                                              pageInFront: activeBrowser() === tab, popupShowing: popup != nil,
                                              popupOpening: pendingOpen != nil, somethingAsked: env.modals.modal != nil || isQuestionShowing())

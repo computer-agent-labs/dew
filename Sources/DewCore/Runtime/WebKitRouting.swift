@@ -417,7 +417,8 @@ public final class WebKitRouting {
   /// "Open in WebKit" / "Open in Chromium" from the page menu: saved for the site (it wins over the list and a saved
   /// failure) and the page loads again there. A private page's choice stays with its own row (never saved).
   public func open(_ tab: BrowserTab, in engine: PageEngine) {
-    guard isOn, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
+    guard isOn, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser),
+          engine == .chromium || !EngineRouter.isExtensionStore(url) else { return }
     saveChoice(engine, for: url, tab: tab)
     if let site = site(of: url) { failures.forget(site: site, profile: browser.profile) }
     tryIn(tab, engine)
@@ -427,6 +428,8 @@ public final class WebKitRouting {
   /// (the bar `settingChanged` leaves).
   public func tryIn(_ tab: BrowserTab, _ engine: PageEngine) {
     guard isOn || engine == .chromium, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
+    // The Chrome Web Store stays in Chromium (`EngineRouter.isExtensionStore`).
+    if engine == .webkit, EngineRouter.isExtensionStore(url) { return }
     tab.liveState.protectedVideoBar = nil
     if isOn {
       var page = pages[tab.id] ?? Page()
@@ -601,6 +604,8 @@ extension TabRuntime {
     guard webKitRouting.isOn, context.linkURL == nil, context.imageURL == nil, !context.isEditable,
           context.selectionText?.isEmpty ?? true, let browser = browser(for: tab),
           let url = webKitRouting.pageAddress(tab, browser: browser) else { return [] }
+    // The Chrome Web Store has no Open in WebKit: it installs only in Chromium (`EngineRouter.isExtensionStore`).
+    if browser.pageEngine == .chromium, EngineRouter.isExtensionStore(url) { return [] }
     var items = [browser.pageEngine == .chromium ? ContextMenuAction(id: WebKitRoutingMenu.openWebKit.rawValue, title: "Open in WebKit")
                                                  : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium")]
     // Another browser only where protected video is the point: a page the DRM list matches.

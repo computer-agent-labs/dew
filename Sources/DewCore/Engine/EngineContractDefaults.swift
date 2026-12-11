@@ -46,6 +46,7 @@ public extension BrowserHandleDelegate {
 }
 
 public extension BrowserHandle {
+  func activateForExtensions() {}
   var extensionOpener: ExtensionOpener? { nil }
   func connection() -> PageConnection? { nil }
 }
@@ -147,6 +148,8 @@ public extension ExtensionsController {
     (false, "unsupported")
   }
   func profileFolder(for profile: ProfileKind) async -> URL? { nil }
+  func installedFolder(of id: String) -> URL? { nil }
+  func allowedInIncognito(_ id: String, profile: ProfileKind) -> Bool { false }
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
     get { nil }
     set {}

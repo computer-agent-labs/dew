@@ -1,0 +1,2 @@
+[{"id": 1, "priority": 1, "action": {"type": "block"},
+  "condition": {"urlFilter": "wkx-blocked-by-probe", "resourceTypes": ["xmlhttprequest", "script", "image", "other"]}}]

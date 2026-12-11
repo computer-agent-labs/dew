@@ -1,0 +1,13 @@
+<!doctype html>
+<html data-fixture="extension-matrix.framed">
+<head><meta charset="utf-8"><title>A page with another site's frame</title>
+<script src="/__config.js"></script><script src="/lib/fixture.js"></script></head>
+<body>
+<h1>A page with another site's frame</h1>
+<iframe id="other" style="width:400px;height:200px"></iframe>
+<script>
+document.getElementById('other').src = FIXTURE.altOrigin.replace('127.0.0.1', 'localhost') + '/extension-matrix/light.html?framed=1';
+window.__ready = true;
+</script>
+</body>
+</html>

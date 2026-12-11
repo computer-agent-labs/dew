@@ -909,6 +909,10 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
   return g_listValid;
 }
 
+- (BOOL)extensionAllowedInIncognito:(NSString*)identifier isolatedProfile:(NSString*)profileID {
+  return profileID.length ? dew::IsolatedExtensionAllowedInIncognito(profileID, identifier) : g_incognito[identifier].intValue == 1;
+}
+
 - (NSString*)installedDirectoryOfExtension:(NSString*)identifier {
   return g_paths[identifier];
 }
@@ -1403,7 +1407,8 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
       return;
     }
     void (^allowed)(BOOL) = ^(BOOL changed) {
-      if (changed && !tab.isClosed) {
+      // A stand-in's page is another engine's, which loads again itself once the extension may run there.
+      if (changed && !tab.isClosed && !tab.dewStandIn) {
         [tab reloadIgnoringCache:NO];
       }
       open();
@@ -1800,7 +1805,8 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
       return;
     }
     void (^allowed)(BOOL) = ^(BOOL changed) {
-      if (changed && !tab.isClosed) {
+      // A stand-in's page is another engine's, which loads again itself once the extension may run there.
+      if (changed && !tab.isClosed && !tab.dewStandIn) {
         [tab reloadIgnoringCache:NO];
       }
       open();

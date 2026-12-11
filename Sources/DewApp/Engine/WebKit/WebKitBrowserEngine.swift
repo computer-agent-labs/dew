@@ -11,6 +11,9 @@ import WebKit
 /// (location, camera, microphone, screen sharing) answer from Chromium's site settings and keep their answers there
 /// (`siteDecisions`), so both engines' pages share them; a private page's are kept here.
 /// A site's notifications (`WebKitNotifications`) answer from and keep to the same site settings (`siteDecisions`).
+/// On macOS 15.4+, with Chromium's extension bridge (patch 0077), every WebKit page runs the page side of the extensions
+/// its Chromium profile has on, in WebKit's own extension engine (`WebKitExtensionHost`, one per profile; a private page
+/// runs its parent profile's); the rest of each is its Chromium copy (`WebKitExtensionBridge`).
 @MainActor
 final class WebKitBrowserEngine: BrowserEngine {
   weak var delegate: (any BrowserEngineDelegate)?
@@ -38,6 +41,19 @@ final class WebKitBrowserEngine: BrowserEngine {
   private(set) lazy var applicationName: String? = SafariShapedUserAgent.applicationName(safariVersion: safariVersion)
   private lazy var safariVersion = SafariShapedUserAgent.installedSafariVersion()
   private var tokenObserved = false
+  /// `Notification.Name.chromiumExtensionsChanged`'s observer, once a host exists.
+  fileprivate var extensionsObserver: NSObjectProtocol?
+  /// Chromium's change notes don't sync the hosts while set: the E2E sets states of its own (`WebKitExtensionHost.sync`),
+  /// which a note (a private or separate profile's stand-in opening) would put back to Chromium's.
+  var holdsExtensionChanges = false
+
+  /// Chromium, whose extensions the pages run (`WebKitExtensionHost`).
+  private let chromium: (any BrowserEngine)?
+  /// The extensions' hosts (`WebKitExtensionHost`, macOS 15.4+) by Chromium profile (`extensionProfileKey`), each made by
+  /// that profile's first page.
+  fileprivate var extensionHostObjects: [String: AnyObject] = [:]
+  /// How long a page's first load waits for its profile's first extension sync (`WebKitExtensionHost.firstSync`).
+  static let firstSyncCap: Duration = .seconds(3)
 
   /// Reads the stock WebKit token from a page's own user agent, once per run.
   func observeWebKitToken(_ webView: WKWebView) {
@@ -64,7 +80,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   /// Frames' storage-access answers for the open account (`makeStorageAccess`).
   private(set) var storageAccess = WebKitStorageAccess()
 
-  /// `settings`: the engine whose site settings a WebKit page's prompts share (Chromium, `RoutingEngine.primary`).
+  /// `settings`: the engine whose site settings a WebKit page's prompts share, and whose extensions it can run
+  /// (Chromium, `RoutingEngine.primary`).
   /// `accountSettings`: an account's own settings, by its folder's name, where frames' storage-access answers are kept.
   init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil, accountSettings: @escaping (String?) -> UserDefaults? = { _ in nil },
        mayAskMacOSForNotifications: Bool = false) {
@@ -72,6 +89,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     self.dataRoot = dataRoot.standardizedFileURL.path
     self.settings = settings
     self.accountSettings = accountSettings
+    chromium = settings
     siteDecisions = WebKitSiteDecisions(shared: settings)
     storageAccess = makeStorageAccess()
     let notifications = WebKitNotifications.shared
@@ -163,6 +181,9 @@ final class WebKitBrowserEngine: BrowserEngine {
     let configuration = WKWebViewConfiguration()
     configuration.processPool = processPool(for: config.profile)
     configuration.websiteDataStore = store(for: config.profile)
+    if #available(macOS 15.4, *), let host = extensionHost(for: config.profile) {
+      configuration.webExtensionController = host.controller
+    }
     return makePage(configuration: configuration, config: config)
   }
 
@@ -194,8 +215,27 @@ final class WebKitBrowserEngine: BrowserEngine {
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    engine: self)
     page.hasOpener = opener != nil
+    // A page with an extensions' controller (a popup's configuration is its opener's copy, controller and all) is a tab
+    // to them. Its first load waits for the profile's first sync (capped), so its first document runs their scripts.
+    var waitsForExtensions: (@MainActor () async -> Void)?
+    if #available(macOS 15.4, *), let controller = configuration.webExtensionController,
+       let host = extensionHosts.first(where: { $0.controller === controller }) {
+      host.pageOpened(page)
+      if !host.hasSynced { waitsForExtensions = { await host.firstSync(cap: Self.firstSyncCap) } }
+    }
     page.applyColorScheme(colorScheme)
-    if let url = config.initialURL { page.load(url) }
+    if let url = config.initialURL {
+      if let waitsForExtensions {
+        Task { @MainActor [weak page] in
+          await waitsForExtensions()
+          // Only if nothing else was loaded meanwhile (Dew's own load of another address, a restore).
+          guard let page, page.webView.url == nil, !page.webView.isLoading else { return }
+          page.load(url)
+        }
+      } else {
+        page.load(url)
+      }
+    }
     pages.append(WeakPage(page: page))
     return page
   }
@@ -390,6 +430,12 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   /// A page closed: a private context with no page left is emptied and let go (nothing of it stays in memory).
   func pageClosed(_ page: WebKitBrowserHandle) {
+    if #available(macOS 15.4, *) {
+      // Its stand-in goes, whether or not a host still has it (an account's hosts go before its pages close).
+      WebKitExtensionBridge.shared.pageClosed(page)
+      for host in extensionHosts { host.pageClosed(page) }
+      releaseIdleExtensionHosts()
+    }
     pages.removeAll { $0.page == nil || $0.page === page }
     visitsChanged()
     guard case .incognito(let id, _) = page.profile,
@@ -542,6 +588,19 @@ final class WebKitBrowserEngine: BrowserEngine {
     forgetAutomaticDownloads(of: profile)
     storageAccess.forget(profile)
     for page in livePages where page.profile.isSameJar(as: profile) { page.close(force: true) }
+    // A separate profile's extensions go with it, their WebKit data too.
+    if #available(macOS 15.4, *), case .isolated = profile {
+      let key = Self.extensionProfileKey(profile)
+      // Its private pages run its extensions too: they close first, so nothing uses its host's storage after this.
+      for page in livePages where Self.extensionProfileKey(page.profile) == key { page.close(force: true) }
+      if let host = extensionHostObjects[key] as? WebKitExtensionHost {
+        host.unloadAll()
+        host.removeAllData()
+      } else {
+        WebKitExtensionHost.removeAllData(identifier: Self.extensionStorageIdentifier(dataRoot: dataRoot, account: account, profileKey: key))
+      }
+      extensionHostObjects[key] = nil
+    }
     if case .incognito(let id, _) = profile {
       privateStores[id]?.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
       privateStores[id] = nil
@@ -599,6 +658,9 @@ final class WebKitBrowserEngine: BrowserEngine {
     cancelDownloads()
     forgetAutomaticDownloads(of: nil)
     for page in livePages { page.close(force: true) }
+    // The account's extension storage is its own: the next account's first page makes its hosts.
+    if #available(macOS 15.4, *) { for host in extensionHosts { host.unloadAll() } }
+    extensionHostObjects = [:]
     WebKitNotifications.shared.accountClosed()
     privateStores.removeAll()
     stores.removeAll()
@@ -611,6 +673,154 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   func shutdown() async {
     for page in livePages { page.close(force: true) }
+  }
+}
+
+// MARK: Extensions (Chromium's, on WebKit pages)
+
+extension WebKitBrowserEngine {
+  /// Chromium's extensions, whose page side WebKit pages run (their grants are kept there).
+  var chromiumExtensions: (any ExtensionsController)? { chromium?.extensions }
+  /// This data folder's extension clones (`WebKitExtensionClone.root`).
+  var extensionCloneRoot: URL { WebKitExtensionClone.root(dataRoot: dataRoot) }
+
+  /// Chromium, where a WebKit page's stand-in is made (`WebKitExtensionBridge`).
+  var chromiumEngine: (any BrowserEngine)? { chromium }
+
+  /// The hosts made so far.
+  @available(macOS 15.4, *)
+  var extensionHosts: [WebKitExtensionHost] { extensionHostObjects.values.compactMap { $0 as? WebKitExtensionHost } }
+
+  /// The Chromium profile whose extensions a page of `profile` runs: its own, or a private page's parent's (Chromium's
+  /// incognito runs its parent's extensions, those allowed in incognito: `WebKitExtensionSource.incognito`).
+  static func extensionProfile(of profile: ProfileKind) -> ProfileKind {
+    guard case .incognito(_, let parent) = profile else { return profile }
+    return parent.map { .isolated(id: $0) } ?? .shared
+  }
+
+  static func extensionProfileKey(_ profile: ProfileKind) -> String {
+    switch extensionProfile(of: profile) {
+    case .isolated(let id): return "isolated:\(id)"
+    default: return "shared"
+    }
+  }
+
+  /// The host for `profile`'s pages, made (and its first sync started) the first time; nil without Chromium or its
+  /// extension bridge (patch 0077: one extension, Chromium's; without it WebKit pages run no extensions).
+  @available(macOS 15.4, *)
+  func extensionHost(for profile: ProfileKind) -> WebKitExtensionHost? {
+    guard chromium != nil, WebKitExtensionBridge.shared.isAvailable else { return nil }
+    let key = Self.extensionProfileKey(profile)
+    if let host = extensionHostObjects[key] as? WebKitExtensionHost { return host }
+    let owner = Self.extensionProfile(of: profile)
+    let host = WebKitExtensionHost(profile: owner,
+                                   identifier: Self.extensionStorageIdentifier(dataRoot: dataRoot, account: account, profileKey: key),
+                                   store: store(for: owner), cloneRoot: extensionCloneRoot)
+    extensionHostObjects[key] = host
+    observeExtensionChanges()
+    // Reading Chromium's list and the first sync: what the profile's first page waits for.
+    host.firstLoad = Task { @MainActor [weak self, weak host] in
+      guard let self, let host, let extensions = self.chromium?.extensions else { return }
+      await self.sync(host, using: extensions)
+    }
+    return host
+  }
+
+  /// `host` follows `extensions`' list: nothing at all while that list isn't current (a failed listing is empty, and
+  /// read as one it would unload every extension and take its data as uninstalled).
+  @available(macOS 15.4, *)
+  func sync(_ host: WebKitExtensionHost, using extensions: any ExtensionsController) async {
+    guard let sources = await Self.extensionSources(for: host.profile, using: extensions), extensions.isInstalledListCurrent else { return }
+    await host.sync(sources, installed: Set(extensions.installed.map(\.id)))
+    // Clones no host loads (an update's old version, an uninstalled or turned-off extension's) go: their hard links
+    // would keep files Chromium removed.
+    WebKitExtensionClone.prune(keeping: extensionHosts.reduce(into: Set<URL>()) { $0.formUnion($1.clonesInUse) }, root: extensionCloneRoot)
+  }
+
+  /// A separate profile's host with no page left goes (its extensions unloaded): the next page makes it again. The shared
+  /// profile's stays.
+  @available(macOS 15.4, *)
+  func releaseIdleExtensionHosts() {
+    for (key, object) in extensionHostObjects where key != "shared" {
+      guard let host = object as? WebKitExtensionHost, host.pages.isEmpty, host.hasSynced else { continue }
+      host.unloadAll()
+      extensionHostObjects[key] = nil
+    }
+  }
+
+  /// The extensions' storage: this data folder's, account's and profile's (a test run's or a dev copy's isn't the
+  /// person's). The shared profile's key is the proof's, so a copy that ran it keeps that storage.
+  static func extensionStorageIdentifier(dataRoot: String, account: String?, profileKey: String = "shared") -> UUID {
+    let profilePart = profileKey == "shared" ? "" : "|\(profileKey)"
+    var bytes = Array(SHA256.hash(data: Data("dew-webkit-extensions|\(dataRoot)|\(account ?? "")\(profilePart)".utf8)).prefix(16))
+    bytes[6] = (bytes[6] & 0x0F) | 0x50
+    bytes[8] = (bytes[8] & 0x3F) | 0x80
+    return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+                       bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+  }
+
+  /// Chromium's extensions changed (`Notification.Name.chromiumExtensionsChanged`): every host follows.
+  private func observeExtensionChanges() {
+    guard extensionsObserver == nil else { return }
+    extensionsObserver = NotificationCenter.default.addObserver(forName: .chromiumExtensionsChanged, object: nil,
+                                                                queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        Task { @MainActor [weak self] in
+          guard let self, !self.holdsExtensionChanges else { return }
+          await self.syncExtensions()
+        }
+      }
+    }
+  }
+
+  /// Loads into each host what its profile has on in Chromium, and unloads what it no longer has. `extensions`: Chromium's
+  /// (the E2E passes another).
+  func syncExtensions(using extensions: (any ExtensionsController)? = nil) async {
+    guard #available(macOS 15.4, *), let extensions = extensions ?? chromium?.extensions else { return }
+    for host in extensionHosts { await sync(host, using: extensions) }
+  }
+
+  /// `profile`'s extensions that are on in Chromium (the shared profile's list; a separate profile's set, as Chromium
+  /// has it: `ExtensionsController.isolatedProfileExtensions`), with the folders Chromium runs them from, what it
+  /// granted them and whether they may run in incognito there. A separate profile's grants aren't in Chromium's listing
+  /// (it's the shared profile's): there each gets what a new install has; its folder is the shared copy's, which
+  /// Chromium's separate profiles run too.
+  func chromiumExtensionSources(for profile: ProfileKind) async -> [WebKitExtensionSource] {
+    guard let extensions = chromium?.extensions else { return [] }
+    return await Self.extensionSources(for: profile, using: extensions) ?? []
+  }
+
+  /// `chromiumExtensionSources` from `extensions`; nil while its list isn't current (after a refresh).
+  static func extensionSources(for profile: ProfileKind, using extensions: any ExtensionsController) async -> [WebKitExtensionSource]? {
+    if !extensions.isInstalledListCurrent { await extensions.refresh() }
+    guard extensions.isInstalledListCurrent else { return nil }
+    return runnable(extensions.installed, in: profile, isolatedSet: { extensions.isolatedProfileExtensions?($0) }).compactMap { info in
+      extensions.installedFolder(of: info.id).map {
+        WebKitExtensionSource(id: info.id, version: info.version, folder: $0,
+                              grants: Self.extensionGrants(of: info, in: profile),
+                              incognito: extensions.allowedInIncognito(info.id, profile: profile))
+      }
+    }
+  }
+
+  /// Which of Chromium's `listed` extensions run on `profile`'s WebKit pages: the shared profile's that are on; a separate
+  /// profile's set (`isolatedSet`, Dew's scopes), without an update waiting for the person's OK (`needsPermissionApproval`:
+  /// the listing has its new version, which Chromium's separate copy doesn't run until it's accepted). One entry per id,
+  /// Chromium's first (as Dew's own list reads it).
+  static func runnable(_ listed: [ExtensionInfo], in profile: ProfileKind, isolatedSet: (String) -> Set<String>?) -> [ExtensionInfo] {
+    var seen = Set<String>()
+    let unique = listed.filter { seen.insert($0.id).inserted }
+    if case .isolated(let id) = profile, let set = isolatedSet(id) {
+      return unique.filter { set.contains($0.id) && !$0.needsPermissionApproval }
+    }
+    return unique.filter(\.isEnabled)
+  }
+
+  /// What `info`'s WebKit copy in `profile` is granted: Chromium's grants in the shared profile (none while Chromium can't
+  /// say), a new install's in a separate one.
+  static func extensionGrants(of info: ExtensionInfo, in profile: ProfileKind) -> WebKitExtensionSource.Grants {
+    if case .isolated = extensionProfile(of: profile) { return .atInstall }
+    return info.permissionsKnown ? .chromium(permissions: info.apiPermissions, hosts: info.hostPermissions) : .unknown
   }
 }
 

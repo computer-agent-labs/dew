@@ -464,6 +464,22 @@ final class AppState {
   /// Launches the initial view state (`refreshDisplayedTabs`).
   func start() {
     refreshDisplayedTabs(immediately: true)
+    // An extension's tab calls on a WebKit page's stand-in, done as Dew does them to the page: its address (and engine),
+    // history and reload through the runtime; a duplicate is Dew's Duplicate, next to it and in front, as Chrome's.
+    if #available(macOS 15.4, *) {
+      WebKitExtensionBridge.shared.pageCallHandlers.append { [weak self] page, call in
+        guard let self, !self.isClosed, let tab = self.runtime.tab(for: page) else { return false }
+        switch call {
+        case .navigate(let url): self.runtime.navigate(tab, to: url)
+        case .reload(let ignoringCache): self.runtime.reload(tab, ignoringCache: ignoringCache)
+        case .goBack: self.runtime.goBack(tab)
+        case .goForward: self.runtime.goForward(tab)
+        case .duplicate: self.duplicateTab(tab.id, inSide: tab.displayInSideView, switchToTab: true)
+        case .mute(let muted): self.setAudioMuted(tab.id, muted: muted)
+        }
+        return true
+      }
+    }
     AppExtras.appChat?.windowStarted(self)
   }
 

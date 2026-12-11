@@ -243,6 +243,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func setVisible(_ visible: Bool) { core.setVisible(visible) }
   func activate() { core.activate() }
+  func activateForExtensions() { core.activateForExtensions() }
   func focusContent() { core.focusContent() }
   func setIgnoresMouseMoves(_ ignore: Bool) { core.setIgnoresMouseMoves(ignore) }
   func exitFullscreen() { core.exitFullscreen() }

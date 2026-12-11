@@ -975,6 +975,9 @@ public struct PageSiteSettings: Equatable, Sendable {
   /// Makes this browser the "current" one (Chrome last-active browser → extension `tabs.query({active, lastFocusedWindow})`,
   /// focus eligibility). Exactly one browser per profile should be active; call on every tab switch.
   func activate()
+  /// Chrome's last-active browser only (what extensions take as the current window and its active tab), without becoming
+  /// the profile's current browser: a hidden stand-in for another engine's page in front (`WebKitExtensionBridge`).
+  func activateForExtensions()
   /// Give keyboard focus to the page: an explicit ask (the user's Focus Page and the like).
   func focusContent()
   /// The automatic ask (`responder`: the window's first responder at the ask, as the hand-over after an engine switch
@@ -1381,6 +1384,13 @@ public enum OpenDecision: Sendable { case allow, handled, block }
 
 // MARK: Extensions
 
+public extension Notification.Name {
+  /// Chromium's extensions changed (an install, an uninstall, on or off, grants, a separate profile's set): WebKit pages,
+  /// which run the same ones (`WebKitExtensionHost`), load them again. Posted after
+  /// `ExtensionsController.isolatedProfileExtensionsDidChange`, which every such change ends with.
+  static let chromiumExtensionsChanged = Notification.Name("DewChromiumExtensionsChanged")
+}
+
 public struct ExtensionInfo: Identifiable, Hashable, Sendable {
   public var id: String
   public var name: String
@@ -1663,6 +1673,13 @@ public struct ExtensionProcess: Sendable, Equatable {
   /// would); nil when it has none (no account's profiles open, quitting). An import puts an extension's own data there
   /// before installing it (`ImportExtensionDataSeeding`).
   func profileFolder(for profile: ProfileKind) async -> URL?
+  /// The folder an installed extension of the shared profile runs from (a Web Store install's, an unpacked one's own),
+  /// as the engine's last listing found it; nil when it has none. WebKit pages load the same copy
+  /// (`WebKitExtensionHost`).
+  func installedFolder(of id: String) -> URL?
+  /// Whether `id` is allowed in incognito, and on there, in `profile` (the shared one's from its listing, a separate
+  /// one's as its last allow found it): its copy on WebKit's private pages follows it (`WebKitExtensionHost`).
+  func allowedInIncognito(_ id: String, profile: ProfileKind) -> Bool
   /// Extensions a workspace with separate cookies should have active, by its isolated profile id
   /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
   /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the

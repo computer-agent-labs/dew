@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Probe",
+  "version": "1.0",
+  "description": "Engine self-test (extbridge, patch 0077): its worker answers with what it was told about the sender, sends the sender's tab a message, and keeps chrome.storage.",
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "cs.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

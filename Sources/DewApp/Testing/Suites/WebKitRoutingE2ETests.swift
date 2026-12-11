@@ -306,6 +306,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       // The site menu on a WebKit page: where extensions don't run on it, "Ad blocker on this site" says so instead of the
       // blocker's button, whose pop-up would act on nothing there. Captured (the before shot comes from the same steps).
       s.test("site settings: the site menu on a WebKit page says the ad blocker doesn't run there", timeout: 90, requires: web) { ctx in
+        if #available(macOS 15.4, *), WebKitExtensionBridge.shared.isAvailable {
+          try ctx.skip("this engine runs extensions on WebKit pages (patch 0077): the row is the blocker's own there")
+        }
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, b) = try await Self.open(ctx, app, d, w, "/nav/a.html")
         ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")

@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Page Probe",
+  "version": "1.0",
+  "description": "C2 E2E: a content script on a WebKit page talks to the extension's Chromium copy (messages, ports, storage, its worker's tabs.sendMessage, scripting and captures); its action's badge and popup over the page are the stand-in's.",
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "cs.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Bridge probe"
+  }
+}

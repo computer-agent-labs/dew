@@ -294,7 +294,7 @@ extension WebKitBrowserHandle {
     case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodDefault:
       guard let delegate, !closed else { return (.performDefaultHandling, nil) }
       var c = URLComponents()
-      c.scheme = space.protocol ?? (space.isProxy() ? "http" : "https")
+      c.scheme = space.protocol.flatMap { Self.isValidScheme($0) ? $0 : nil } ?? (space.isProxy() ? "http" : "https")
       c.host = space.host
       if space.port != 0, space.port != (c.scheme == "https" ? 443 : 80) { c.port = space.port }
       let origin = c.url, realm = space.realm ?? "", isProxy = space.isProxy()

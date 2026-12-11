@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Probe (local)",
+  "version": "1.0",
+  "description": "Engine self-test (extbridge): the bridge probe whose content scripts match 127.0.0.1 only (no host access there) and whose host access is localhost only: a content script's port from its matches alone, and the refusals.",
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "cs.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

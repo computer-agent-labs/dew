@@ -742,7 +742,6 @@ typedef NS_ENUM(int, DewProfileInstallStatus) {
 - (nullable NSString*)quietInstallOwningTabURL:(NSString*)url mayWait:(nullable BOOL*)mayWait;
 // Shared-profile extension data (DewExtensions.mm).
 @property(nonatomic, readonly) BOOL sharedExtensionListValid;
-- (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;
 - (nullable NSString*)installLocationOfExtension:(NSString*)identifier;
 - (nullable DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier;
 /// `openHostedExtensionPopup:forTab:completion:` (`runAction` YES: a click) or, NO, the popup alone, as
@@ -788,6 +787,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 // or a pop-up's close, quitting, an account switch, a job's page, an agent), so its dialog is answered "leave" at once
 // (`OnBeforeUnloadDialog`). Only a close the page starts itself (`window.close()`) can still ask.
 @property(nonatomic, readonly) BOOL closeRequestedByApp;
+/// A stand-in for a page in another engine (Chromium patch 0077, `DewExtensionBridge setStandIn:`): it fetches no icon of
+/// its site (its placeholder names none, so the site's `/favicon.ico` would be asked for).
+@property(nonatomic) BOOL dewStandIn;
+/// The live browser whose CEF identifier is `identifier`, if any.
++ (nullable DewBrowser*)liveBrowserWithCEFIdentifier:(NSInteger)identifier;
 // Set by DewEngineCore as it adopts the browser (`noteFedCmPopupURL:opener:`).
 @property(nonatomic, readwrite, weak, nullable) DewBrowser* unparentedOpener;
 // Set by DewEngineCore as it delivers a browser Chromium made during an import's install window: the

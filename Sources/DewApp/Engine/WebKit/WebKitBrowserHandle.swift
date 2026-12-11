@@ -28,9 +28,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   var pageEngine: PageEngine { .webkit }
   /// DevTools calls (`WebKitDevTools`) and other-site frames' content (`WebKitPageContent`).
   var capabilities: PageCapabilities {
-    // A page made for an opener is never freed in place (`hasOpener`): it says so.
-    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: true, hasDevTools: true,
-                     runsExtensions: false)
+    // A page made for an opener is never freed in place (`hasOpener`): it says so. Its extensions run where WebKit pages
+    // run Chromium's: macOS 15.4 and an engine with the extension bridge (`WebKitBrowserEngine.extensionHost`).
+    var runsExtensions = false
+    if #available(macOS 15.4, *) { runsExtensions = engine?.chromiumEngine != nil && WebKitExtensionBridge.shared.isAvailable }
+    return PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: true, hasDevTools: true,
+                            runsExtensions: runsExtensions)
   }
   /// The page's frames, for `dew snapshot`'s other-site frames (`annotatedPage`).
   private var pageContentReader: WebKitPageContent?
@@ -412,7 +415,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     delegate?.browserDidUpdateState(self, changed: .discard)
     webView.interactionState = interaction
   }
-  func activate() {}
+  /// Its stand-in becomes Chrome's last-active browser, so an extension asking for the current window's active tab gets
+  /// this page's (as with a Chromium page in front).
+  func activate() {
+    if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageActivated(self) }
+  }
   /// Before the page shows (`showWhenPainted`) it takes no keyboard: it gets it when it shows.
   func focusContent() {
     guard certificateWarningURL == nil else { return }  // the page under a warning takes no keys
@@ -473,6 +480,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     var s = state
     s.isMuted = muted
     set(s, .audio)
+    // Its stand-in follows, so an extension's `mutedInfo` agrees (one extension, Chromium's).
+    if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageMuted(self, muted) }
   }
   func mediaControl(_ action: MediaControlAction) {
     // The session's own element, in its own document (a frame's too).
@@ -766,14 +775,18 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// and on a negative port, so neither is handed to it.
   static func url(of origin: WKSecurityOrigin) -> URL? {
     let scheme = origin.protocol
-    guard let first = scheme.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first),
-          scheme.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "+-.".unicodeScalars.contains($0)) })
-    else { return nil }
+    guard isValidScheme(scheme) else { return nil }
     var c = URLComponents()
     c.scheme = scheme
     c.host = origin.host
     if origin.port > 0 { c.port = origin.port }
     return c.url
+  }
+
+  /// A scheme `URLComponents` takes (it traps on any other): a letter, then letters, digits, `+`, `-` or `.`.
+  static func isValidScheme(_ scheme: String) -> Bool {
+    guard let first = scheme.first, first.isASCII, first.isLetter else { return false }
+    return scheme.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) }
   }
 
   /// The view shows once its first document drew (two animation frames after the commit). When that can't be known
@@ -1272,6 +1285,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     provisional = false
+    // A new document: its stand-in loads the placeholder at its address (one extension, Chromium's).
+    if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageChanged(self, newDocument: true) }
     var s = state
     // The first document stays hidden (the page's color shows) until it drew; an engine switch keeps the old page
     // on screen until then.
