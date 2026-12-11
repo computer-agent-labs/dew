@@ -327,14 +327,14 @@ final class AgentThreadArchiveTests: XCTestCase {
   /// its panel pointer is forgotten (`BrowserLibrary.onWorkspaceLeft`).
   func testSourceWorkspaceArchivedOrDeletedClearsItsPointer() throws {
     let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: "agent-archive-memory-\(UUID())")!, accountID: { "a" })
-    library.onWorkspaceLeft = { memory.clear(workspace: $0) }
+    library.onWorkspaceLeft = { memory.clear(usedIn: $0) }
     let other = Fixture.workspace("Elsewhere", in: library)
     library.currentWorkspace = other
     let (thread, _) = try kept()
     memory.noteUse(of: thread.id, in: home.id, at: t0)
 
     actions.archiveWorkspace(home)
-    XCTAssertNil(memory.pointer(for: home.id), "its pointer cleared")
+    XCTAssertNil(memory.pointer, "its pointer cleared")
     let stays = try XCTUnwrap(library.agentThread(thread.id), "the thread stays")
     XCTAssertEqual(stays.sourceWorkspaceID, home.id, "with where it was started")
     XCTAssertEqual(stays.sourceProfileID, BrowserProfile.personalID, "and its sign-ins")
@@ -347,7 +347,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     XCTAssertNotNil(actions.openAgentThread(fromGone))
     memory.noteUse(of: fromGone.id, in: gone.id, at: t0)
     actions.deleteWorkspace(gone, undoable: false)
-    XCTAssertNil(memory.pointer(for: gone.id), "deleted: its pointer cleared too")
+    XCTAssertNil(memory.pointer, "deleted: its pointer cleared too")
     XCTAssertNotNil(library.agentThread(fromGone.id), "its thread stays")
   }
 
@@ -356,7 +356,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   /// list.
   func testSetUpOrSyncedArchiveClearsThePointerToo() throws {
     let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: "agent-archive-sync-\(UUID())")!, accountID: { "a" })
-    library.onWorkspaceLeft = { memory.clear(workspace: $0) }
+    library.onWorkspaceLeft = { memory.clear(usedIn: $0) }
     let other = Fixture.workspace("Elsewhere", in: library)
     library.currentWorkspace = other
     let (thread, _) = try kept()
@@ -364,7 +364,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     // Set Up's archive (`BrowserActions+Setup` calls the use case directly).
     memory.noteUse(of: thread.id, in: home.id, at: t0)
     WorkspaceArchivalUseCase.archive(home, in: library, timestamp: t0)
-    XCTAssertNil(memory.pointer(for: home.id), "Set Up's archive clears it")
+    XCTAssertNil(memory.pointer, "Set Up's archive clears it")
     WorkspaceArchivalUseCase.unarchive(home, in: library)
 
     // Another Mac archives it, then restores it.
@@ -375,12 +375,12 @@ final class AgentThreadArchiveTests: XCTestCase {
     fields["archived"] = .number(t0.timeIntervalSince1970)
     _ = applier.apply(LiveApplyPlan(upserts: [key: fields]))
     XCTAssertTrue(library.archivedWorkspaces.contains(home), "archived from the other Mac")
-    XCTAssertNil(memory.pointer(for: home.id), "a synced archive clears it")
+    XCTAssertNil(memory.pointer, "a synced archive clears it")
     fields["archived"] = LiveValue.null
     _ = applier.apply(LiveApplyPlan(upserts: [key: fields]))
     XCTAssertTrue(library.workspaces.contains(home), "restored from the other Mac")
-    XCTAssertNil(memory.pointer(for: home.id), "nothing resumes")
-    XCTAssertEqual(AgentPanelMemory.decide(workspace: home, pointer: memory.pointer(for: home.id), threads: library.agentThreads,
+    XCTAssertNil(memory.pointer, "nothing resumes")
+    XCTAssertEqual(AgentPanelMemory.decide(workspace: home, pointer: memory.pointer, threads: library.agentThreads,
                                            now: t0.addingTimeInterval(60)), .list, "the restored workspace opens on its list")
     let stays = try XCTUnwrap(library.agentThread(thread.id), "the hub thread stays")
     XCTAssertEqual(stays.sourceProfileID, BrowserProfile.personalID, "with its profile")
@@ -389,7 +389,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     memory.noteUse(of: thread.id, in: home.id, at: t0)
     _ = applier.apply(LiveApplyPlan(deletes: [key]))
     XCTAssertFalse(library.workspaces.contains(home), "deleted from the other Mac")
-    XCTAssertNil(memory.pointer(for: home.id), "a synced delete clears it")
+    XCTAssertNil(memory.pointer, "a synced delete clears it")
     XCTAssertNotNil(library.agentThread(thread.id))
   }
 
@@ -419,8 +419,8 @@ final class AgentThreadArchiveTests: XCTestCase {
     let memoryA = AgentPanelMemory(defaults: defaults, accountID: { "a" })
     let memoryB = AgentPanelMemory(defaults: defaults, accountID: { "b" })
     memoryA.noteUse(of: thread.id, in: home.id, at: t0)
-    XCTAssertNotNil(memoryA.pointer(for: home.id))
-    XCTAssertNil(memoryB.pointer(for: home.id), "nor its panel's last chat, even on shared defaults")
+    XCTAssertNotNil(memoryA.pointer)
+    XCTAssertNil(memoryB.pointer, "nor its panel's last chat, even on shared defaults")
   }
 
   /// A relaunch never resumes an interrupted run nor revives its card: a thread saved waiting on the

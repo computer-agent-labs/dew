@@ -23,7 +23,7 @@ public struct AgentPanelShown: Equatable, Sendable {
   }
 }
 
-/// A workspace's last panel thread and when the person last used it: what its panel resumes.
+/// The last chat the person used in any panel and when: what a panel resumes.
 public struct AgentPanelPointer: Equatable, Sendable {
   public var threadID: UUID
   public var lastHumanUseAt: Date
@@ -36,10 +36,12 @@ public struct AgentPanelPointer: Equatable, Sendable {
 
 /// The quick-access panel's memory and its rule (the right panel in every workspace but the Agents hub).
 ///
-/// Memory: per workspace, its last panel thread and the time the person last used it (`AgentPanelPointer`), in the open
-/// account's defaults under a key of the account's own (account-keyed; never synced), so every window of this Mac
-/// shares it. Only the person's acts write it (`noteUse`): never a run finishing, another agent's input, a chat merely
-/// shown, or the list opened.
+/// Chats aren't tied to a workspace: a new chat lists the person's chats that moved in the last 8 hours, from any
+/// workspace (`recent`), and the panel resumes the last chat they used in any panel, in whatever workspace they open it.
+///
+/// Memory: one pointer, the last chat used and the time, in the open account's defaults under a key of the account's
+/// own (never synced), so every window of this Mac shares it. Only the person's acts write it (`noteUse`): never a run
+/// finishing, another agent's input, a chat merely shown, or the list opened.
 ///
 /// Rule (`decide`): pure, the clock given, so a test can stand eight hours later. Checked on entry only: opening the
 /// panel, or switching workspace with it open.
@@ -72,33 +74,34 @@ public final class AgentPanelMemory {
 
   // MARK: The rule
 
-  /// What `workspace`'s panel opens on, at `now`, given its pointer and every thread:
+  /// What `workspace`'s panel opens on, at `now`, given the pointer and every thread:
   ///
   /// - The hub: nothing (`.off`). No workspace: the list.
   /// - `explicit`, a click on a thread, its flag, a page's notice or a notification: that thread whatever its age, while
   ///   it's here and not archived; else the list.
-  /// - Exactly one related thread (started from this workspace's panel, not archived) needs the person: its card,
-  ///   whatever the pointer says; two or more: the list, where they come first. Another workspace's never.
-  /// - The pointer's thread, when the person used it less than 8 hours ago: it. Absent, invalid or future times,
-  ///   and a thread that's gone, archived or not this workspace's: the list.
+  /// - Exactly one listed thread (`isListed`), from any workspace or the hub, needs the person: its card, whatever the
+  ///   pointer says; two or more: the list, where they come first.
+  /// - The pointer's thread, when the person used it less than 8 hours ago and it's still listed: it. Absent, invalid
+  ///   or future times, and a thread that's gone or archived: the list.
   public static func decide(workspace: Workspace?, pointer: AgentPanelPointer?, threads: [AgentThread], now: Date,
                             explicit: UUID? = nil) -> Decision {
     guard let workspace else { return .list }
     if workspace.isAgents { return .off }
     func live(_ id: UUID) -> AgentThread? { threads.first { $0.id == id && $0.archivedAt == nil } }
     if let explicit { return live(explicit).map { .thread($0.id) } ?? .list }
-    let waiting = threads.filter { isRelated($0, to: workspace.id) && $0.needsYou }
+    let waiting = threads.filter { isListed($0) && $0.needsYou }
     if waiting.count == 1 { return .thread(waiting[0].id) }
     if waiting.count > 1 { return .list }
-    guard let pointer, let thread = live(pointer.threadID), isRelated(thread, to: workspace.id),
+    guard let pointer, let thread = live(pointer.threadID), isListed(thread),
           isRecent(pointer.lastHumanUseAt, now: now) else { return .list }
     return .thread(thread.id)
   }
 
-  /// Started from `workspaceID`'s panel and not archived: what its panel lists, and the only threads that may open it on
-  /// their own.
-  public nonisolated static func isRelated(_ thread: AgentThread, to workspaceID: UUID) -> Bool {
-    thread.surface == .panel && thread.sourceWorkspaceID == workspaceID && thread.archivedAt == nil
+  /// A chat the panel lists and may open by itself: Dew Agent's, on this Mac, not archived, not a job's worker (its
+  /// lead's row stands for it, as in the hub), and not one with nothing in it. Chats aren't tied to a workspace: where it
+  /// started, the hub or a workspace private now, doesn't matter.
+  public nonisolated static func isListed(_ thread: AgentThread) -> Bool {
+    thread.archivedAt == nil && !thread.isRemote && thread.kind == .dewAgent && thread.leadID == nil && !thread.isEmpty
   }
 
   /// Used less than `resumeWindow` before `now`, and not after it (a clock set back, a time from another Mac): an
@@ -108,57 +111,96 @@ public final class AgentPanelMemory {
     return usedAt.timeIntervalSinceReferenceDate.isFinite && age.isFinite && age >= 0 && age < resumeWindow
   }
 
-  /// The list: this workspace's panel threads, not archived; Needs you first, then Working, then the
-  /// rest (Chats) by their latest message, newest first.
-  public nonisolated static func listed(_ threads: [AgentThread], in workspaceID: UUID) -> [AgentThread] {
-    func rank(_ thread: AgentThread) -> Int { thread.needsYou ? 0 : thread.isWorking ? 1 : 2 }
-    func latest(_ thread: AgentThread) -> Date { thread.lastMessageAt ?? thread.latestAt }
-    return threads.filter { isRelated($0, to: workspaceID) }.sorted { a, b in
-      if rank(a) != rank(b) { return rank(a) < rank(b) }
-      if latest(a) != latest(b) { return latest(a) > latest(b) }
+  /// How long an idle chat stays among a new chat's earlier chats after it last moved: at 8:00:00 it's gone from there
+  /// (still in the hub's Chats until it's archived).
+  public nonisolated static let recentWindow: TimeInterval = 8 * 60 * 60
+
+  /// How many earlier chats a new chat shows; the rest are counted in "N more".
+  public nonisolated static let recentLimit = 5
+
+  /// A new chat's earlier chats, under what runs now: every listed thread neither working nor needing the person that
+  /// moved less than `recentWindow` before `now` (`AgentThread.latestAt`; a time ahead of the clock counts as now), newest
+  /// first (the hub's Chats order). All of them: the list shows `recentLimit` and counts the rest.
+  public nonisolated static func recent(_ threads: [AgentThread], now: Date) -> [AgentThread] {
+    threads.filter { isListed($0) && !$0.needsYou && !$0.isWorking && now.timeIntervalSince($0.latestAt) < recentWindow }.sorted { a, b in
+      if a.latestAt != b.latestAt { return a.latestAt > b.latestAt }
       return a.id.uuidString < b.id.uuidString
     }
   }
 
-  /// `decide` with this workspace's pointer as saved.
+  /// When an earlier chat last moved, in a few letters for its row: "Now", "12m", "3h" (today, or under 6 hours),
+  /// "Yesterday", a weekday within the week ("Tue"), then the date ("Dec 2").
+  public nonisolated static func age(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    let seconds = max(0, now.timeIntervalSince(date))
+    if seconds < 60 { return "Now" }
+    if seconds < 3600 { return "\(Int(seconds / 60))m" }
+    if calendar.isDate(date, inSameDayAs: now) || seconds < 6 * 3600 { return "\(Int(seconds / 3600))h" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+      return "Yesterday"
+    }
+    let format = DateFormatter()
+    format.calendar = calendar
+    format.timeZone = calendar.timeZone
+    format.locale = locale
+    format.setLocalizedDateFormatFromTemplate(seconds < 6 * 86400 ? "EEE" : "MMMd")
+    return format.string(from: date)
+  }
+
+  /// `decide` with the pointer as saved.
   public func decide(workspace: Workspace?, threads: [AgentThread], now: Date, explicit: UUID? = nil) -> Decision {
-    Self.decide(workspace: workspace, pointer: workspace.flatMap { pointer(for: $0.id) }, threads: threads, now: now, explicit: explicit)
+    Self.decide(workspace: workspace, pointer: pointer, threads: threads, now: now, explicit: explicit)
   }
 
   // MARK: Memory
 
-  /// `workspaceID`'s pointer as saved; nil when there's none or it can't be read.
-  public func pointer(for workspaceID: UUID) -> AgentPanelPointer? {
-    guard let entry = all()[workspaceID.uuidString] as? [String: Any], let thread = (entry["thread"] as? String).flatMap(UUID.init(uuidString:)),
-          let at = (entry["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
-    return AgentPanelPointer(threadID: thread, lastHumanUseAt: Date(timeIntervalSinceReferenceDate: at))
+  /// The pointer as saved; nil when there's none or it can't be read. The newest entry: memory saved before chats
+  /// stopped being split by workspace kept one per workspace.
+  public var pointer: AgentPanelPointer? {
+    entries().max { $0.pointer.lastHumanUseAt < $1.pointer.lastHumanUseAt }?.pointer
   }
 
-  /// The person used `threadID` in `workspaceID`'s panel at `date`: it's that workspace's last panel thread now.
+  /// The person used `threadID` in `workspaceID`'s panel at `date`: it's the last chat now, whatever panel opens next.
   public func noteUse(of threadID: UUID, in workspaceID: UUID, at date: Date) {
-    var map = all()
-    map[workspaceID.uuidString] = ["thread": threadID.uuidString, "at": date.timeIntervalSinceReferenceDate] as [String: Any]
-    save(map)
+    save([workspaceID.uuidString: ["thread": threadID.uuidString, "at": date.timeIntervalSinceReferenceDate] as [String: Any]])
   }
 
-  /// ← to the list, the workspace turned private or went: its next entry shows the list.
-  public func clear(workspace workspaceID: UUID) {
-    var map = all()
-    guard map.removeValue(forKey: workspaceID.uuidString) != nil else { return }
-    save(map)
+  /// ← to the list or + : the next entry shows the list.
+  public func clear() { save([:]) }
+
+  /// A workspace turned private or went: a pointer last used there is dropped, so nothing resumes from it.
+  public func clear(usedIn workspaceID: UUID) {
+    drop { $0.workspace == workspaceID.uuidString }
   }
 
-  /// A thread archived or deleted: no workspace resumes it.
+  /// A thread archived or deleted: nothing resumes it.
   public func forget(thread threadID: UUID) {
-    let map = all()
-    let kept = map.filter { _, value in ((value as? [String: Any])?["thread"] as? String) != threadID.uuidString }
-    guard kept.count != map.count else { return }
-    save(kept)
+    drop { $0.pointer.threadID == threadID }
+  }
+
+  /// Drops the entries `matching` picks. Dropping the pointer (the newest) drops them all: an older entry kept per
+  /// workspace before never becomes the pointer in its place.
+  private func drop(_ matching: ((workspace: String, pointer: AgentPanelPointer)) -> Bool) {
+    let entries = entries()
+    let gone = entries.filter(matching)
+    guard !gone.isEmpty else { return }
+    let newest = entries.max { $0.pointer.lastHumanUseAt < $1.pointer.lastHumanUseAt }
+    if let newest, gone.contains(where: { $0.workspace == newest.workspace }) { return save([:]) }
+    let goneKeys = Set(gone.map(\.workspace))
+    save(all().filter { !goneKeys.contains($0.key) })
   }
 
   private var key: String { accountID().map { "\(Self.defaultsKey).\($0)" } ?? Self.defaultsKey }
 
   private func all() -> [String: Any] { defaults.dictionary(forKey: key) ?? [:] }
+
+  /// Every readable entry, by the workspace it was used in.
+  private func entries() -> [(workspace: String, pointer: AgentPanelPointer)] {
+    all().compactMap { workspace, value in
+      guard let entry = value as? [String: Any], let thread = (entry["thread"] as? String).flatMap(UUID.init(uuidString:)),
+            let at = (entry["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
+      return (workspace, AgentPanelPointer(threadID: thread, lastHumanUseAt: Date(timeIntervalSinceReferenceDate: at)))
+    }
+  }
 
   private func save(_ map: [String: Any]) {
     if map.isEmpty { defaults.removeObject(forKey: key) } else { defaults.set(map, forKey: key) }
