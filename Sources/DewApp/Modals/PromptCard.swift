@@ -395,6 +395,8 @@ final class PromptCard: NSView {
     guard window != nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window else { return event }
+      // A card out of sight (hidden, or in a hidden place: a page under the sign-in or setup card) never answers a key.
+      guard !self.isHiddenOrHasHiddenAncestor else { return event }
       // A page's card that isn't the focused page's, or has one of its place's own over it, leaves the keys alone.
       guard PageCardsLayerView.takesKeys(self) else { return event }
       // A key that ends an input method's composition (marked text in the field) is the field's (`ContentKeyMonitor`).

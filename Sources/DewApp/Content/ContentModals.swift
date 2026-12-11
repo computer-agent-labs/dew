@@ -298,7 +298,10 @@ final class DeviceChooserModal: SizedModal {
     guard window != nil else { return }
     request.onChange = { [weak self] in self?.refresh() }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self) else { return event }
+      // Not while out of sight: ↑ / ↓ belong to what shows.
+      guard let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor, PageCardsLayerView.takesKeys(self) else {
+        return event
+      }
       return self.moveSelection(event) ? nil : event
     }
   }

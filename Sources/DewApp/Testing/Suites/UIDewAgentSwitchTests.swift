@@ -123,6 +123,34 @@ extension UISuites {
       ctx.capture(w, "agent switch question")
       try await press("Not now")
       ctx.expectEqual(await shown.value, .denied, "Not now")
+
+      // 4. Where a window has no corner for it (`ModalPresenter.hasCorner`) the ask is a card over the window, and Esc is its
+      // Not now. Out of sight (the card hidden, or a place it's in: the shell while signed out) an Esc is for what shows,
+      // never the person's answer: the question stays open, and no quiet starts.
+      let hadCorner = ModalPresenter.hasCorner
+      ModalPresenter.hasCorner = false
+      ctx.onCleanup { ModalPresenter.hasCorner = hadCorner }
+      @MainActor func cardShown() -> AgentDialogCard? {
+        func find(_ view: NSView) -> AgentDialogCard? {
+          if let card = view as? AgentDialogCard, !card.isHiddenOrHasHiddenAncestor { return card }
+          return view.subviews.lazy.compactMap(find).first
+        }
+        return (w.contentView?.superview).flatMap(find)
+      }
+      let centred = Task { @MainActor in await permissions.askToTurnOn(for: claude, notice: { _ in }) }
+      try await ctx.waitUntil("the ask as a card over the window", timeout: 5) { cardShown() != nil }
+      let card = try ctx.unwrap(cardShown(), "the agent's card over the window")
+      await ctx.sleep(0.4)  // its fade in
+      let gate = permissions.gate
+      card.isHidden = true
+      ctx.onCleanup { card.isHidden = false }
+      await E2EInput.press(.escape, in: w)
+      await ctx.sleep(0.5)
+      card.isHidden = false
+      ctx.expect(permissions.switchQuestion != nil, "Esc doesn't answer the card while it's out of sight")
+      ctx.expectEqual(permissions.gate, gate, "and starts no quiet")
+      await E2EInput.press(.escape, in: w)
+      ctx.expectEqual(await centred.value, .denied, "shown again, Esc is Not now")
     }
   }
 }

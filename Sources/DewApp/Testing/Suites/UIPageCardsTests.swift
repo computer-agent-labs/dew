@@ -592,6 +592,27 @@ extension UISuites {
       try await ctx.step("a site's question stays with its page, unanswered, and is back with it") {
         _ = try await ctx.js(asker, "(document.getElementById('locate').click(), 1)", userGesture: true)
         try await ctx.waitUntil("the question shows", timeout: 6) { shown("perm.") }
+        // In its answer guard, a Return is dropped while the question shows; under the sign-in or setup card (its page's
+        // card hidden), it goes on to what shows.
+        let layer = try ctx.unwrap(PageCards.shownLayers(in: w).first { $0.tabID != nil && PageCards.hasCard($0.tabID) },
+                                   "the question's layer")
+        let question = try ctx.unwrap(layer.tabID.flatMap { PageCards.existingPresenter(for: $0)?.current }, "the question")
+        let pageCard = try ctx.unwrap(layer.superview, "its page's card")
+        let returnKey = try ctx.unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                        context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                                        isARepeat: false, keyCode: 36), "a Return")
+        @MainActor func dropped() -> Bool {
+          if case .drop = PageCardsLayerView.filter(returnKey, in: w) { return true }
+          return false
+        }
+        PageCards.notePlaced(question.id)
+        ctx.expect(dropped(), "in its answer guard, Return is dropped")
+        PageCards.notePlaced(question.id)
+        pageCard.isHidden = true
+        let droppedHidden = dropped()
+        pageCard.isHidden = false
+        ctx.expect(!droppedHidden, "out of sight, its answer guard leaves Return to what shows")
         try await ctx.clickRow(d, w, t["other"])
         try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
         await ctx.sleep(0.4)
@@ -616,6 +637,21 @@ extension UISuites {
         try await ctx.clickRow(d, w, t["asker"])
         try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
         try await ctx.waitUntil("its alert is back over it", timeout: 3) { shown("js.") }
+        // Out of sight (its card hidden, or its page: under the sign-in or setup card), a Return is for what shows, never
+        // the alert's answer. (An alert has no answer guard: `PageCards.answerWaits`.)
+        @MainActor func cardShown() -> PromptCard? {
+          func find(_ view: NSView) -> PromptCard? {
+            if let card = view as? PromptCard, !card.isHiddenOrHasHiddenAncestor, PageCardsLayerView.containing(card) != nil { return card }
+            return view.subviews.lazy.compactMap(find).first
+          }
+          return (w.contentView?.superview).flatMap(find)
+        }
+        let card = try ctx.unwrap(cardShown(), "the alert's card")
+        card.isHidden = true
+        await E2EInput.press(.returnKey, in: w)
+        await ctx.sleep(0.4)
+        card.isHidden = false
+        ctx.expect(shown("js."), "Return doesn't answer the alert while it's out of sight")
         await E2EInput.press(.returnKey, in: w)
         try await ctx.waitUntil("Return answers it", timeout: 3) { !shown("js.") }
       }

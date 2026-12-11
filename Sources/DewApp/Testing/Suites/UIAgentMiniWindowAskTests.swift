@@ -115,6 +115,26 @@ extension UISuites {
         ctx.expect(abs(frame.width - width) <= 1, "pane: \(width) wide at the top", "\(frame) page \(pageFrame())")
       }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "agent-pane-ask-top")
+      // Out of sight (the banner hidden, or its page: under the sign-in or setup card), ↩ and esc are for what shows,
+      // never Done or Skip; shown again, esc is Skip.
+      @MainActor func paneBanner() -> AgentQuestionBanner? {
+        func find(_ view: NSView) -> AgentQuestionBanner? {
+          if let banner = view as? AgentQuestionBanner, !banner.isHiddenOrHasHiddenAncestor { return banner }
+          return view.subviews.lazy.compactMap(find).first
+        }
+        return (w.contentView?.superview).flatMap(find)
+      }
+      w.makeFirstResponder(nil)
+      let shownBanner = try ctx.unwrap(paneBanner(), "pane: its banner")
+      shownBanner.isHidden = true
+      await E2EInput.press(.returnKey, in: w)
+      await E2EInput.press(.escape, in: w)
+      await ctx.sleep(0.4)
+      shownBanner.isHidden = false
+      ctx.expect(presence.question(on: tab.id) != nil, "pane: ↩ and esc don't answer the question while its banner is out of sight")
+      await E2EInput.press(.escape, in: w)
+      let skipped = await ctx.poll(timeout: 3) { presence.question(on: tab.id) == nil }
+      ctx.expect(skipped, "pane: shown again, esc answers it")
       if let question = presence.question(on: tab.id) { presence.resolve(question.id, .withdrawn) }
       _ = await pane.value
 
