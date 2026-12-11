@@ -340,6 +340,160 @@ extension UISuites {
       try ctx.require(FolderLayout.folder(of: after) === folder, "the page joined the folder")
       try await swipeCase("the page left the folder") { app.actions.takeOutOfFolder([after]) }
     }
+
+    // A swipe's preview lights Main and Side as the list will once the workspace lands: the Side page only while the split
+    // screen will show it, the pane with the keyboard as it will be (a Side page hands it to Main when the split won't
+    // show), a page in a folder's card as its own. What's lit (pills and section titles) is read mid-swipe and while the
+    // preview stands in, then from the list right after the hand-off, and must be the same.
+    s.test("sidebar: a swipe's preview lights Main and Side, and its pages in folders, as the list does once it lands",
+           timeout: 200, requires: [.shellDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row: WorkspaceRowController = app.workspaceRow
+      // Home, then Projects and Third after it, in that order.
+      let h = try await ctx.workspace(d, "Swipe Lights Home", tree: [("h0", [])])
+      let p = try await ctx.workspace(d, "Swipe Lights Projects", tree: [("p0", []), ("p1", []), ("p2", [])])
+      let t = try await ctx.workspace(d, "Swipe Lights Third", tree: [("t0", []), ("t1", [])])
+      @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
+      @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      let (home, projects, third) = (try ws(h), try ws(p), try ws(t))
+      var names: [UUID: String] = [:]
+      for (tree, prefix) in [(p, "p"), (t, "t")] {
+        for (i, id) in tree.order.enumerated() { if let id = UUID(uuidString: id) { names[id] = "\(prefix)\(i)" } }
+      }
+
+      /// What's lit in `space`'s rows: each page row's pill (`p0`…) and each section title's (`label:main`, `label:side`),
+      /// as its swipe preview draws them (every page row in it, one a folder's card holds too) or, with `preview` false,
+      /// the list.
+      @MainActor func lit(_ space: Workspace, preview: Bool) -> [String: String] {
+        var out: [String: String] = [:]
+        @MainActor func walk(_ v: NSView, inPreview: Bool) {
+          if let column = v as? WorkspaceColumnPreview, !inPreview {
+            if preview, column.workspace === space { for sub in column.subviews { walk(sub, inPreview: true) } }
+            return
+          }
+          if !preview, v.isHidden { return }
+          if inPreview == preview {
+            let pageRow = preview ? v.superview is WorkspaceColumnPreview || v.superview is CardedTabRow : true
+            if let r = v as? TabRow, r.tab.workspace === space, pageRow, preview || (!r.isPreview && !r.drawOnly) {
+              out[names[r.tab.id] ?? r.tab.id.uuidString] = r.drawnForTesting.pill
+            }
+            if let label = v as? SectionLabel { out["label:\(label.section)"] = label.focusedForTesting ? "lit" : "-" }
+          }
+          for sub in v.subviews { walk(sub, inPreview: inPreview) }
+        }
+        if let content = w.contentView { walk(content, inPreview: false) }
+        return out
+      }
+      @MainActor func readable(_ lit: [String: String]) -> String { lit.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") }
+      /// `preview` (read as `step`) lights what `list` does, for each of the list's rows it draws.
+      @MainActor func same(_ step: String, _ preview: [String: String], _ list: [String: String]) {
+        let compared = preview.filter { list[$0.key] != nil }
+        let differ = compared.filter { list[$0.key] != $0.value }
+        ctx.log("\(step): preview \(readable(preview)); list \(readable(list))")
+        ctx.expect(compared.count >= 3 && differ.isEmpty, "\(step): the preview lights what the list does",
+                   "preview: \(readable(preview)); list: \(readable(list))")
+      }
+      /// From the current workspace, the previews built with `next` waiting.
+      @MainActor func ready(_ name: String, next: Workspace) async throws {
+        let built = await ctx.poll(timeout: 5) {
+          guard let view = row.swipe.view else { return false }
+          return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == next.id
+        }
+        try ctx.require(built, "\(name): the previews built, \(next.title) next")
+        await ctx.sleep(0.4)
+      }
+      /// A swipe on to the next workspace: `mid` at two fifths of the way, then let go, to `release`.
+      @MainActor func drag(_ token: UUID, release: CGFloat = -1, mid: @MainActor () -> Void = {}) async {
+        for step in 1...12 {
+          row.debugSwipe(token, amount: -0.05 * CGFloat(step))
+          await ctx.sleep(0.016)
+          if step == 8 { mid() }
+        }
+        row.debugSwipe(token, amount: -0.6, ended: true)
+        await ctx.sleep(release == -1 ? 0.048 : 0.016)
+        row.debugSwipe(token, amount: release, complete: release == -1)
+      }
+      /// `space`'s preview as it stands in while `busy`, compared with the list once the list takes over; the list's.
+      @MainActor func handedOff(_ step: String, _ space: Workspace, busy: @MainActor () -> Bool) async -> [String: String] {
+        var standing: [String: String] = [:]
+        let started = ProcessInfo.processInfo.systemUptime
+        @MainActor func listed() -> Bool { app.dragController.tabList?.listedWorkspaceID == space.id }
+        repeat {
+          let now = lit(space, preview: true)
+          if !now.isEmpty { standing = now }
+          await ctx.sleep(0.004)
+        } while (busy() || !listed()) && ProcessInfo.processInfo.systemUptime - started < 5
+        // The layout AppKit does before it draws: a read mid-turn, after the list took the workspace and before its cells
+        // were placed, would see what never reaches the screen.
+        w.contentView?.layoutSubtreeIfNeeded()
+        let list = lit(space, preview: false)
+        same(step, standing, list)
+        return list
+      }
+      /// From Home, a swipe to Projects: its preview mid-swipe and as it stands in, against the list.
+      @MainActor func swipeCase(_ name: String) async throws {
+        app.actions.goToWorkspace(home)
+        try await ready(name, next: projects)
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
+        var mid: [String: String] = [:]
+        await drag(token) { mid = lit(projects, preview: true) }
+        let landed = await handedOff("\(name), as it lands", projects) { row.swipe.isActive || row.swipe.view?.isCovered == true }
+        try ctx.require(app.currentWorkspace === projects, "\(name): landed on Projects")
+        same("\(name), mid-swipe", mid, landed)
+      }
+      @MainActor func sideHasKeys(_ space: Workspace, _ side: BrowserTab, _ name: String) async throws {
+        await d.e2eSelectWorkspace(id: space.id.uuidString)
+        app.actions.goToTab(side)
+        await ctx.sleep(0.6)
+        try ctx.require(space.liveState.focusedOn == .secondary && space.secondaryTab === side,
+                        "\(name): \(space.title)'s Side page has the keyboard", "\(space.liveState.focusedOn)")
+      }
+
+      // Projects' Side page has the keyboard, and the split screen closes as it lands from Home (no Side page there):
+      // Main is lit, as the Side page hands Main the keyboard.
+      let (p0, p2) = (try page(p, 0), try page(p, 2))
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.toggleTabInSideView(p2)
+      try await sideHasKeys(projects, p2, "side-closed")
+      try await swipeCase("side-closed")
+
+      // Projects' page in front is in a folder (its rows on a card): lit as its own, not drawn as another workspace's.
+      let folder = try ctx.unwrap(app.actions.createFolder(in: projects, name: "Reading"), "folder")
+      app.actions.move([p0], into: folder)
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.goToTab(p0)
+      await ctx.sleep(0.6)
+      try ctx.require(FolderLayout.folder(of: p0) === folder && projects.primaryTab === p0, "folder: Projects' page in front is in the folder")
+      try await swipeCase("folder")
+
+      // A quick chain from Projects, its Side page shown, into Third with none: the switch closes the split screen,
+      // and Projects' column, sliding away, keeps its Side page lit as it showed it (`leftInSwipe`).
+      if let side = third.secondaryTab { app.actions.toggleTabInSideView(side) }
+      try ctx.require(third.secondaryTab == nil, "side-left: Third has no Side page")
+      // Projects' Side page shown beside Main, Main with the keyboard: its Side page out to Main and back opens the split.
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.toggleTabInSideView(p2)
+      app.actions.toggleTabInSideView(p2)
+      app.actions.goToTab(p0)
+      await ctx.sleep(0.6)
+      try ctx.require(app.currentWorkspace === projects && app.splitScreenShowsSideTab && projects.secondaryTab === p2,
+                      "side-left: on Projects, its Side page shown")
+      try await ready("side-left", next: third)
+      try await ctx.waitUntil("side-left: Projects' own preview built", timeout: 5) { lit(projects, preview: true).count >= 3 }
+      let shown = lit(projects, preview: true)
+      let chain = try ctx.unwrap(row.debugBeginSwipe(), "side-left: the first swipe began")
+      await drag(chain, release: -0.75)
+      let caught = try ctx.unwrap(row.debugBeginSwipe(), "side-left: the second swipe began")
+      try ctx.require(app.currentWorkspace === third && !app.splitScreenShowsSideTab, "side-left: Third landed mid-chain, the split screen closed")
+      await ctx.sleep(0.1)
+      let sliding = lit(projects, preview: true)
+      ctx.expect(sliding.count >= 3 && sliding == shown, "side-left: Projects' column sliding away keeps its Side page lit as it showed it",
+                 "before \(readable(shown)); sliding away \(readable(sliding))")
+      row.debugSwipe(caught, amount: 0, ended: true)
+      try await ctx.waitUntil("side-left: the chain settles", timeout: 5) { app.presentationHold == nil && !row.swipe.isActive }
+    }
   }
 }
 

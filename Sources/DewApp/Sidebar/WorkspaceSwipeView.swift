@@ -701,6 +701,8 @@ final class WorkspaceColumnPreview: NSView {
     var titleToList: CGFloat = 0
     /// Go to Junk drawer's keys, which its empty drop area's line names (and its height follows).
     var quickKeys: String?
+    /// Its split and pane with the keyboard as they will be once it's current, for its rows and section titles.
+    var look = PreviewLook()
 
     init() {}
 
@@ -718,6 +720,7 @@ final class WorkspaceColumnPreview: NSView {
       pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
       if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
       if ws.isQuick { quickKeys = app.glyphs(.goToQuick) }
+      look = PreviewLook(app, ws)
     }
   }
 
@@ -793,9 +796,14 @@ final class WorkspaceColumnPreview: NSView {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: previous) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
         (view as? CreatePageRow)?.workspace = workspace
-        // A page row draws as it will once its workspace is current (`\.sidebarPreview`): no favorite over it, its side
-        // page shown if it has one, nothing hovered.
-        (view as? TabRow)?.isPreview = true
+        // A section's title and a page row, one in a folder's card too, draw as they will once the workspace is current
+        // (`\.sidebarPreview`, `PreviewLook`): no favorite over a page, its side page shown while the split screen will
+        // show it, its pane with the keyboard, nothing hovered.
+        (view as? SectionLabel)?.showPreview(shown.look)
+        if let pageRow = Self.pageRow(view) {
+          pageRow.previewLook = shown.look
+          pageRow.isPreview = true
+        }
       }
       view.setAccessibilityElement(false)
       if view.superview !== self { addSubview(view) }

@@ -666,11 +666,12 @@ final class TabRow: NSView {
 
   /// Tests: what the row draws now. `motions`: the motions running on its layers (and their masks), by layer
   /// class and key; `fillCurrent`: the load fill at the width its page's loading gives now, in the pill it was laid out
-  /// in; `face`: the icon slot's face.
+  /// in; `face`: the icon slot's face; `pill`: its pill's fill, and whether it's embossed.
   struct DrawnForTesting {
     var motions: [String]
     var fillCurrent: Bool
     var face: String
+    var pill: String
   }
   var drawnForTesting: DrawnForTesting {
     var motions: [String] = []
@@ -686,7 +687,8 @@ final class TabRow: NSView {
       let want = Self.loadFillRect(reading.progress, in: pill), have = fill.frame
       fillCurrent = abs(want.minX - have.minX) < 0.01 && abs(want.width - have.width) < 0.01 && abs(want.height - have.height) < 0.01
     }
-    return DrawnForTesting(motions: motions, fillCurrent: fillCurrent, face: shownFace.map { "\($0)" } ?? "none")
+    return DrawnForTesting(motions: motions, fillCurrent: fillCurrent, face: shownFace.map { "\($0)" } ?? "none",
+                           pill: "\(shown.pill.fill)\(shown.pill.isEmbossed ? " embossed" : "")")
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
@@ -1546,7 +1548,7 @@ final class TabRow: NSView {
         let favoriteOpen = row.favoriteOpen
         pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
                           favoriteOpen: !preview && row.windowFavoriteOpen,
-                          sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
+                          sideShown: preview ? row.previewSplitShowsSide : row.windowSplitShowsSide, hovered: hovered,
                           isDragPlaceholder: dragged)
         activeInList = tab.isActiveInTabList(favoriteOpen: favoriteOpen)
       } else {
@@ -1555,13 +1557,14 @@ final class TabRow: NSView {
         let inCurrent = row.inCurrentWorkspace
         let favorite = inCurrent && !preview && row.windowFavoriteOpen
         let isPrimary = tab.isPrimary, isSecondary = tab.isSecondary
-        let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, favoriteOpen: favorite, space: space)
+        let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, favoriteOpen: favorite, space: space,
+                                         previewLook: preview ? row.previewLook : nil)
         // `TabRowPill(tab:…)`'s pair rule: a main page with a side page attached is one row for both, active while either
         // is, so the side page in front keeps the row's pill as it is (never the other pane's grey).
-        let pillActive = active || (isPrimary && TabRow.pairSideHasKeys(tab, space: space))
+        let pillActive = active || (isPrimary && TabRow.pairSideHasKeys(tab, space: space, previewLook: preview ? row.previewLook : nil))
         pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
                           favoriteOpen: favorite,
-                          sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
+                          sideShown: preview ? row.previewSplitShowsSide : row.windowSplitShowsSide, hovered: hovered,
                           isDragPlaceholder: dragged, agentsHub: workspace?.isAgents == true)
         activeInList = active
       }
@@ -1665,7 +1668,8 @@ final class TabRow: NSView {
       attachTarget = inputs.map { $0.isAttachTarget(tab.id) } ?? (app.sidebar.tabDrag?.attachTarget === tab)
       pair = PairShown(tab: tab, app: app, drawOnly: row.drawOnly, pill: pill, hovered: hovered, space: space,
                            renamingTabID: common.map(\.renamingTabID), pageRow: pageRow,
-                           splitShowsSide: { preview ? workspace?.secondaryTab != nil : row.windowSplitShowsSide })
+                           splitShowsSide: { preview ? row.previewSplitShowsSide : row.windowSplitShowsSide },
+                           previewLook: preview ? row.previewLook : nil)
       // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
       // rows with `.none` pill fill draw no palette colour, so Magic colour flips never wake them.
       let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
@@ -1700,19 +1704,26 @@ final class TabRow: NSView {
   /// pane pages only for the page in them (`primaryOf`). The focused pane from `space` (written only when it changes),
   /// else the workspace's.
   private static func activeInList(_ tab: BrowserTab, isPrimary: Bool, isSecondary: Bool, favoriteOpen: Bool,
-                                   space: RowSpace?) -> Bool {
+                                   space: RowSpace?, previewLook: PreviewLook? = nil) -> Bool {
     guard isPrimary || isSecondary else { return false }
-    let focusSecondary = space?.focusSecondary ?? (tab.workspace?.liveState.focusedOn == .secondary)
+    let focusSecondary = focusSecondary(tab.workspace, space: space, previewLook: previewLook)
     if focusSecondary { return isSecondary }
     return !favoriteOpen && isPrimary
   }
 
   /// The pane with the keyboard is the side one and its page is the one attached to `tab` (a main page in its pane):
   /// `TabRowPill(tab:…)`'s pair rule, reading the pane's page only for a main page in its pane.
-  private static func pairSideHasKeys(_ tab: BrowserTab, space: RowSpace?) -> Bool {
+  private static func pairSideHasKeys(_ tab: BrowserTab, space: RowSpace?, previewLook: PreviewLook? = nil) -> Bool {
     guard let workspace = tab.workspace, !tab.displayInSideView, !workspace.isAgents,
-          space?.focusSecondary ?? (workspace.liveState.focusedOn == .secondary) else { return false }
+          focusSecondary(workspace, space: space, previewLook: previewLook) else { return false }
     return workspace.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
+  }
+
+  /// The side pane has the keyboard: as a swipe's preview has it (`PreviewLook`), else as `space` has it, else the
+  /// workspace's.
+  static func focusSecondary(_ workspace: Workspace?, space: RowSpace?, previewLook: PreviewLook?) -> Bool {
+    if let focus = previewLook?.focus { return focus == .secondary }
+    return space?.focusSecondary ?? (workspace?.liveState.focusedOn == .secondary)
   }
 
   /// Readings of what a row shows made in an observation (a write woke it, or its observation started), by row view,
@@ -1791,8 +1802,19 @@ final class TabRow: NSView {
     return tab.workspace === app.currentWorkspace
   }
   private var isHighlighted: Bool {
-    (tab.isPrimary && !favoriteOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : windowSplitShowsSide))
+    (tab.isPrimary && !favoriteOpen) || (tab.isSecondary && (isPreview ? previewSplitShowsSide : windowSplitShowsSide))
   }
+
+  /// A swipe preview row's split and pane with the keyboard, as they will be once its workspace is current.
+  var previewLook: PreviewLook? {
+    didSet {
+      guard isPreview, previewLook != oldValue else { return }
+      shown = Shown(self)
+      observation?.resync()
+      needsLayout = true
+    }
+  }
+  private var previewSplitShowsSide: Bool { previewLook?.splitShowsSide == true }
 
   /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
   var isPreview = false {

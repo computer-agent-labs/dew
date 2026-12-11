@@ -83,7 +83,8 @@ struct PairShown: Equatable {
   /// dragged out of it. The pairs come from the workspace's facts (`RowSpace.side(of:)`), else the workspace itself.
   @MainActor
   init?(tab: BrowserTab, app: AppState, drawOnly: Bool, pill: TabRowPill, hovered: Bool, space: RowSpace?,
-        renamingTabID: UUID??, pageRow: PageRowLayout = PageRowLayout(), splitShowsSide: () -> Bool) {
+        renamingTabID: UUID??, pageRow: PageRowLayout = PageRowLayout(), splitShowsSide: () -> Bool,
+        previewLook: PreviewLook? = nil) {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
     let attached = space.map { $0.side(of: tab) } ?? workspace.attachedSide(of: tab)
     guard let side = attached, !side.liveState.isDraggedInSidebar else { return nil }
@@ -92,7 +93,7 @@ struct PairShown: Equatable {
     title = side.titleForTabRow
     let mainShown = workspace.primaryTab === tab
     let sideShown = workspace.secondaryTab === side
-    let focusSecondary = space?.focusSecondary ?? (workspace.liveState.focusedOn == .secondary)
+    let focusSecondary = TabRow.focusSecondary(workspace, space: space, previewLook: previewLook)
     shownInPanes = mainShown && sideShown && app.effects.isSplitScreenOpen
     inFront = shownInPanes && focusSecondary
     pinned = side.pinned

@@ -56,6 +56,17 @@ final class SectionLabel: NSView {
     })
   }
 
+  /// A swipe preview's title: its workspace's pane with the keyboard and split as they will be once it's current, not
+  /// the window's now.
+  private var previewLook: PreviewLook?
+
+  func showPreview(_ look: PreviewLook) {
+    guard look != previewLook else { return }
+    previewLook = look
+    shown = readShown()
+    needsLayout = true
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -98,6 +109,9 @@ final class SectionLabel: NSView {
     CATransaction.commit()
   }
 
+  /// E2E: the title is lit (its pane has the keyboard).
+  var focusedForTesting: Bool { isFocused }
+
   /// The title's E2E id (`TabListDividerView`'s).
   static func e2eID(_ section: TabListSection) -> String { section == .main ? "sidebar.section.main" : "sidebar.section.side" }
 
@@ -132,7 +146,17 @@ final class SectionLabel: NSView {
   private var shown = Shown()
 
   private func readShown() -> Shown {
-    Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenShowsSideTab, colors: PaletteColors(app.palette))
+    guard let look = previewLook else {
+      return Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenShowsSideTab, colors: PaletteColors(app.palette))
+    }
+    return Shown(focus: look.focus, splitSide: look.splitShowsSide, colors: PaletteColors(app.palette))
+  }
+
+  /// A swipe is under way: the list's title takes what changes then at once (the pane with the keyboard moves as a
+  /// workspace lands, while its preview stands in), so the swipe hands over to it as its preview drew it.
+  private var underSwipe: Bool {
+    let swipe = app.workspaceRow.swipe
+    return swipe.isActive || swipe.view?.isCovered == true
   }
 
   override func layout() {
@@ -148,8 +172,9 @@ final class SectionLabel: NSView {
     // The title tints on the interactive spring as its area takes or loses the focus: a copy of the title in its old
     // tint fades out over it as it fades in, a blend of the two colours. A live copy, not a still: the title draws with
     // the sidebar's vibrancy, which a still of it lost (60 % grey came out near black). Any other change of colour (the
-    // theme's) is at once.
-    let tint = window != nil && wasFocused != nil && wasFocused != focused ? AnimationPolicy.app(.interactiveSpring()) : nil
+    // theme's) is at once, and so is any change under a swipe (`underSwipe`).
+    let springs = window != nil && wasFocused != nil && wasFocused != focused && !underSwipe
+    let tint = springs ? AnimationPolicy.app(.interactiveSpring()) : nil
     if label.textColor != color {
       if let tint, let old = label.textColor { fadeTint(from: old, motion: tint) }
       label.textColor = color
@@ -199,7 +224,7 @@ final class SectionLabel: NSView {
     icon.bounds = CGRect(x: 0, y: 0, width: iconSide, height: iconSide)
     icon.position = CGPoint(x: label.frame.maxX - 2 + 6 + iconSide / 2, y: label.frame.midY)
     for l in [fading, glyph] { l.frame = icon.bounds }
-    let animation = wasFocused == nil || wasFocused == focused ? nil : AnimationPolicy.app(.interactiveSpring())
+    let animation = springs ? AnimationPolicy.app(.interactiveSpring()) : nil
     wasFocused = focused
     LayerMotion.set(icon, "opacity", to: focused ? 1 : 0, animation: animation)
     LayerMotion.replace(icon, "transform.scale", to: focused ? 1 : 0.8, animation: animation)

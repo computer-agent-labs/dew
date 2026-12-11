@@ -69,6 +69,10 @@ final class RowInputs {
   private(set) var isDragging = false
   private(set) var drag: Drag?
   private(set) var hoveringCleanUp = false
+  /// The right panel shows Side pages (`sidePagesShow(_:)`), whichever workspace is current: a swipe's preview reads it
+  /// (`PreviewLook`). Written only when it changes, so the panel's width, written on each step of a divider drag, doesn't
+  /// wake it.
+  private(set) var sidePagesShow = false
   /// The main page whose row a dragged page held over its middle would pair with (`TabDragSession.attachTarget`): that
   /// row draws the lit dashed outline (`AttachDropOutline`). Rows don't read it: each reads its own flag
   /// (`isAttachTarget`), so a held page crossing a row's middle wakes the two rows involved, not every row in view.
@@ -178,6 +182,7 @@ final class RowInputs {
     if isDragging != now.isDragging { isDragging = now.isDragging }
     if drag != now.drag { drag = now.drag }
     if hoveringCleanUp != now.hoveringCleanUp { hoveringCleanUp = now.hoveringCleanUp }
+    if sidePagesShow != now.sidePagesShow { sidePagesShow = now.sidePagesShow }
     if attachTargetID != now.attachTargetID {
       if let old = attachTargetID { attachFlags[old]?.on = false }
       attachTargetID = now.attachTargetID
@@ -190,7 +195,7 @@ final class RowInputs {
   /// The sources, read as `TabRow.Shown` reads them.
   private static func sources(_ app: AppState) -> (common: Common, palette: PaletteColors, frameHighlight: NSColor,
                                                    pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool,
-                                                   attachTargetID: UUID?) {
+                                                   attachTargetID: UUID?, sidePagesShow: Bool) {
     let appPalette = app.palette
     var common = Common()
     common.magicScheme = app.preferences.colorScheme == .magic
@@ -207,7 +212,15 @@ final class RowInputs {
       Drag(lit: $0.showsSlot, held: ($0.draggedPosition != nil && $0.holdsRow) || $0.hoveredTarget == .pinnedSection,
            subTab: $0.draggedIsSubTab)
     }
-    return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
+    return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id,
+            sidePagesShow(app))
+  }
+
+  /// The right panel is open on Side pages, not a hover peek (`AppState.splitScreenShowsSideTab` without the current
+  /// workspace's Side page).
+  static func sidePagesShow(_ app: AppState) -> Bool {
+    let panel = app.rightPanel
+    return panel.showing && !panel.showHover && panel.sideViewType == .sideWebView
   }
 }
 
