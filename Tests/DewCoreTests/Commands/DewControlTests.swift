@@ -264,6 +264,13 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(HelpSettingChange.word("3", key: "favorite-rows"), "3 rows (9 favorites)")
     XCTAssertFalse(UIAnchors.isInSettings("favorite-rows"), "no Show me where")
     XCTAssertTrue(LazySearchSettings.rows(for: "favorite rows", env: env, limit: 5).isEmpty, "no Lazy Search row")
+    // Settings › Shortcuts lists Go to favorite up to the rows (the context's: here 2, then 3).
+    func listed() -> [Int] { env.shortcutSettingsCommands().compactMap { Commands.favoritePlace(of: $0.id) } }
+    _ = try DewSettings.set("favorite-rows", to: "2", env: env)
+    XCTAssertEqual(listed(), Array(0..<6))
+    XCTAssertFalse(env.showsCommand(.goToFavorite(6)))
+    _ = try DewSettings.set("favorite-rows", to: "3", env: env)
+    XCTAssertEqual(listed(), Array(0..<9))
   }
 
   /// "Open new pages at" takes top or bottom, defaults to top, syncs across Macs, and formats as Settings' labels.

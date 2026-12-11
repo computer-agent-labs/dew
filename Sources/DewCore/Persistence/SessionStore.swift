@@ -1237,7 +1237,7 @@ public final class SessionStore {
   }
 
   /// After loading (`loadLibrary` only reads): the rule, favorite and profile rows it left out (a repeated or empty rule,
-  /// a favorite past six, of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
+  /// a favorite past twelve (`BrowserLibrary.favoriteCeiling`), of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
   /// deleted, since rows are written item by item and nothing else would ever delete them. A kept row whose id isn't
   /// written the way saving writes it (lowercase) gets that id, so saving it updates that row rather than adding one.
   /// When `rows` came from `readLibraryRows` right before `loadLibrary` and already prove every row in all four tables

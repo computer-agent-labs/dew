@@ -162,7 +162,7 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertEqual(after.remappedCommands, before.remappedCommands)
     XCTAssertEqual(after.keysSavedSinceAnywhere, before.keysSavedSinceAnywhere)
     XCTAssertEqual(ShortcutPresetPlan.Style(after), ShortcutPresetPlan.Style(before), "style, single keys, when shortcuts clash")
-    XCTAssertEqual(env.shortcuts.standardMapping, DefaultShortcuts.defaults(for: .modern))
+    XCTAssertEqual(env.shortcuts.standardMapping, env.shortcuts.defaultStandardMapping, "Modern's defaults (Go to favorite for two rows)")
   }
 
   /// The person's own shortcuts stay, except a key the browser needs: theirs on another command moves; theirs on the

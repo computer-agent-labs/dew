@@ -1529,9 +1529,10 @@ extension DewCommands {
   /// A command by id, else by title (exactly, then the only one containing it).
   func command(_ text: String) throws -> CommandID {
     let env = try env
-    if env.registry[CommandID(text)] != nil { return CommandID(text) }
+    // Not Go to favorite past "Favorite rows" (`showsCommand`): it's not one of Dew's until the rows come back.
+    if env.registry[CommandID(text)] != nil, env.showsCommand(CommandID(text)) { return CommandID(text) }
     let lower = text.lowercased()
-    if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower }) { return id }
+    if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower && env.showsCommand($0) }) { return id }
     let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
     let rowIDs = Set(env.registry.rowOrder)
@@ -1814,7 +1815,8 @@ extension DewCommands {
       let parsed = query.flatMap(DewKeys.parse)
       var rows: [[String]] = []
       var data: [[String: Any]] = []
-      for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) {
+      for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) })
+        where env.showsCommand(id) {
         let shortcuts = env.shortcuts.shortcuts(for: id)
         let title = env.commandTitle(for: id) ?? ""
         if let query {

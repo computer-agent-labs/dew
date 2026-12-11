@@ -281,6 +281,17 @@ final class SetupTests: XCTestCase {
     let nine = scope()
     XCTAssertEqual(change(plan(nine), nine)?.favorites.first?.items.count, 9)
     XCTAssertTrue(SetupDigest.extras(nine).contains("Favorites (applets, 9 places a set):"))
+    // A set kept past its rows (eight, back to two rows) keeps what the plan keeps, with no new one: the plan that adds a
+    // ninth is refused, not applied without it.
+    let eight = nine.pages.prefix(8).map(\.page)
+    for page in eight { XCTAssertTrue(actions.makeFavorite(page)) }
+    actions.preferences.favoriteRows = 2
+    let past = scope()
+    let keeps = past.favorites.prefix(7).map { "\"\($0.id)\"" }.joined(separator: ",")
+    let adding = #"{"workspaces": [], "applets": [{"set": "s1", "items": [\#(keeps), "\#(past.pages[0].id)"], "why": "Tidier"}]}"#
+    XCTAssertTrue(problems(adding, past).contains("s1 can hold 7 favorites; the plan gives it 8."), problems(adding, past))
+    let keeping = #"{"workspaces": [], "applets": [{"set": "s1", "items": [\#(keeps)], "why": "Tidier"}]}"#
+    XCTAssertEqual(change(keeping, past)?.favorites.first?.items.count, 7)
   }
 
   func testOnlyAWorkspaceLeftEmptyIsArchived() {

@@ -30,8 +30,14 @@ final class ShortcutStoreTests: XCTestCase {
   /// mode's own, and switching the mode gives the other mode's, as `isDefault` and `isDefaultMapping` see them.
   func testDefaultMappingFollowsTheModeAndIsDefaultUsesIt() {
     let (store, _) = makeStore()
-    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern))
-    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern), "asked again: the same mapping")
+    // The mode's table, Go to favorite only for the places two Favorite rows hold.
+    func defaults(_ mode: ShortcutMappingMode) -> ShortcutMapping {
+      var mapping = DefaultShortcuts.defaults(for: mode)
+      ShortcutStore.dropFavoritePlaces(from: store.favoritePlaces, in: &mapping)
+      return mapping
+    }
+    XCTAssertEqual(store.defaultStandardMapping, defaults(.modern))
+    XCTAssertEqual(store.defaultStandardMapping, defaults(.modern), "asked again: the same mapping")
     XCTAssertTrue(store.isDefault(.reloadPage))
     XCTAssertTrue(store.isDefaultMapping)
 
@@ -44,14 +50,14 @@ final class ShortcutStoreTests: XCTestCase {
 
     store.settings.settings.shortcutMappingMode = .classic
     store.rebuild()
-    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .classic), "Classic's defaults once switched")
+    XCTAssertEqual(store.defaultStandardMapping, defaults(.classic), "Classic's defaults once switched")
     XCTAssertNotEqual(DefaultShortcuts.defaults(for: .classic), DefaultShortcuts.defaults(for: .modern))
     XCTAssertTrue(store.isDefaultMapping, "Classic's mapping is its defaults")
     for entry in store.standardMapping.entries { XCTAssertTrue(store.isDefault(entry.id), "\(entry.id.rawValue) in Classic") }
 
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
-    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern), "and Modern's back")
+    XCTAssertEqual(store.defaultStandardMapping, defaults(.modern), "and Modern's back")
     XCTAssertTrue(store.isDefaultMapping)
   }
 
@@ -123,13 +129,32 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .goToWorkspace(8)), [Shortcut("9", .command)])
     XCTAssertEqual(store.shortcuts(for: .goToFavorite(0)), [Shortcut("1", .option)])
     XCTAssertEqual(store.shortcuts(for: .goToFavorite(5)), [Shortcut("6", .option)])
-    XCTAssertEqual(store.shortcuts(for: .goToFavorite(8)), [Shortcut("9", .option)], "⌥7–⌥9 for more Favorite rows")
-    XCTAssertEqual(store.shortcuts(for: .goToFavorite(9)), [], "one digit a place: none past the ninth")
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(6)), [], "two Favorite rows: ⌥7 is free, as before")
     XCTAssertEqual(store.shortcuts(for: .reloadPage), [Shortcut("r", .command)])
     XCTAssertEqual(store.shortcuts(for: .toggleLeftPanel), [Shortcut(.leftArrow, .command)])
     XCTAssertEqual(store.shortcuts(for: .windowFullscreen), [Shortcut("f", [.command, .control])])
     // Priority order: first entry is the inspector.
     XCTAssertEqual(store.standardMapping.entries.first?.id, .showInspectorMain)
+  }
+
+  /// Go to favorite follows "Favorite rows" (`favoritePlaces`): ⌥7–⌥9 bind with the rows that hold them, never a tenth;
+  /// a key the person gave a place past the rows binds nothing there and stays saved, binding again when they come back.
+  func testGoToFavoriteFollowsTheFavoriteRows() {
+    var settings = CommandSettings()
+    settings.remappedCommands[CommandID.goToFavorite(10).rawValue] = [Shortcut("b", [.command, .option])]
+    let (store, persistence) = makeStore(settings)
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(5)), [Shortcut("6", .option)])
+    XCTAssertEqual((6..<BrowserLibrary.favoriteCeiling).flatMap { store.shortcuts(for: .goToFavorite($0)) }, [], "six places")
+    store.favoritePlaces = 9
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(8)), [Shortcut("9", .option)])
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(10)), [])
+    store.favoritePlaces = 12
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(9)), [], "one digit a place: none past the ninth")
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(10)), [Shortcut("b", [.command, .option])], "the person's key, back with the rows")
+    store.favoritePlaces = 6
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(10)), [])
+    XCTAssertEqual(persistence.load()?.remappedCommands[CommandID.goToFavorite(10).rawValue], [Shortcut("b", [.command, .option])],
+                   "still saved")
   }
 
   /// A saved remap naming a command that's gone (`CommandRegistryTests.droppedCommands`) is ignored, not an error: it
@@ -463,9 +488,11 @@ final class ShortcutStoreTests: XCTestCase {
     store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
     let ids = store.standardMapping.ids
-    XCTAssertEqual(ids.dropLast(DefaultShortcuts.yielding.count).last, .undoLastAction,
-                   "remapped commands move to the end of the priority order (before ⌥1–⌥9, which give way to everything)")
-    XCTAssertEqual(ids.suffix(DefaultShortcuts.yielding.count), DefaultShortcuts.yielding[...])
+    // Two Favorite rows: ⌥1–⌥6 bound (`favoritePlaces`).
+    let yielding = DefaultShortcuts.yielding.prefix(store.favoritePlaces)
+    XCTAssertEqual(ids.dropLast(yielding.count).last, .undoLastAction,
+                   "remapped commands move to the end of the priority order (before ⌥1–⌥6, which give way to everything)")
+    XCTAssertEqual(ids.suffix(yielding.count), yielding)
     XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"], [Shortcut("u"), Shortcut("z", .command)])
     XCTAssertFalse(store.isDefault(.undoLastAction))
     XCTAssertFalse(store.isDefaultMapping)

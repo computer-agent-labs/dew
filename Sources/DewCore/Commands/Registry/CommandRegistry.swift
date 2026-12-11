@@ -89,7 +89,7 @@ public extension CommandEnvironment {
 
   /// Every command row for Settings › Shortcuts: all palette rows plus the shortcut-only commands unlocked for editing.
   func shortcutSettingsCommands() -> [PaletteCommand] {
-    let extra = Commands.shortcutSettingsOnly.map { entry in
+    let extra = Commands.shortcutSettingsOnly.filter { showsCommand($0.id) }.map { entry in
       let row = CommandRow(title: entry.title, subtitle: entry.subtitle, icon: .symbol(entry.icon),
                            category: entry.category, keywords: entry.keywords, priority: .low)
       return PaletteCommand(id: entry.id, row: row, shortcutStrings: rowShortcutStrings(entry.id, row: row))

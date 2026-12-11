@@ -356,7 +356,8 @@ public enum DewSettings {
   /// favorite away (`BrowserLibrary.favoriteLimit`). Synced (`syncs`): the favorites themselves are. A count of favorites
   /// ("9") or the number in words sets the rows that hold it.
   static var favoriteRows: DewSetting {
-    var setting = DewSetting("favorite-rows", section: "Appearance", title: "Favorite rows",
+    // Its own section: the card reads "Favorites › Favorite rows", not a Settings page it isn't on.
+    var setting = DewSetting("favorite-rows", section: "Favorites", title: "Favorite rows",
                              kind: .choice(BrowserLibrary.favoriteRowChoices.map(String.init)),
                              keywords: "favorites favourites more rows applets tiles grid limit how many add six nine twelve",
                              get: { String($0.context.favoriteRows) },

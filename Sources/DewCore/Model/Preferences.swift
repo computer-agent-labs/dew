@@ -77,8 +77,14 @@ public final class Preferences {
   /// `BrowserLibrary.favoritesPerRow`. Fewer rows never take a favorite away (`BrowserLibrary.favoriteLimit`). Changed only
   /// by asking Dew Agent; synced across Macs.
   public var favoriteRows: Int {
-    didSet { defaults.set(favoriteRows, forKey: Keys.favoriteRows) }
+    didSet {
+      defaults.set(favoriteRows, forKey: Keys.favoriteRows)
+      if oldValue != favoriteRows { onFavoriteRowsChange?() }
+    }
   }
+  /// Called after "Favorite rows" changes (here, by Dew Agent or `dew`, or by sync): Go to favorite's keys follow it
+  /// (`BrowserActions`, `ShortcutStore.favoritePlaces`).
+  @ObservationIgnored public var onFavoriteRowsChange: (() -> Void)?
   /// Whether "Favorite rows" was ever set in this data (by Dew Agent, or by sync); never set, it reads the default
   /// (`LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept`).
   public var favoriteRowsIsSet: Bool { defaults.object(forKey: Keys.favoriteRows) != nil }

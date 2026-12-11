@@ -34,7 +34,9 @@ public final class BrowserActions {
   /// Now, for the window keyboard moves join in (`moveMergeWindow`); tests set their own.
   @ObservationIgnored public var clock: () -> Date = Date.init
   /// Where hints get a command's keys (`ShortcutStore.keycaps(for:)`); set by the app's command system.
-  @ObservationIgnored public weak var shortcuts: ShortcutStore?
+  @ObservationIgnored public weak var shortcuts: ShortcutStore? {
+    didSet { shortcuts?.favoritePlaces = library.favoriteLimit }
+  }
   /// Tips: what the person did, said where it succeeded (`HintReporter`; the app's `HintSystem` listens). Shared with the
   /// command environment.
   @ObservationIgnored public var hints = HintReporter()
@@ -136,6 +138,11 @@ public final class BrowserActions {
     library.onAgentPagesRefiled = { [weak self] pages in _ = self?.fx.reopenInWorkspaceProfile(pages) }
     // "Favorite rows" is a preference; how many favorites a set takes is the library's (`favoriteLimit`).
     library.favoriteRowsSetting = { [weak preferences] in preferences?.favoriteRows ?? BrowserLibrary.defaultFavoriteRows }
+    // Go to favorite past the rows binds no key (`ShortcutStore.favoritePlaces`).
+    preferences.onFavoriteRowsChange = { [weak self] in
+      guard let self else { return }
+      self.shortcuts?.favoritePlaces = self.library.favoriteLimit
+    }
   }
 
   /// Whether `workspace`'s current main page is showing its attached side page (`attachedSide(of:)`).

@@ -1087,7 +1087,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   /// ⌥ + a digit key, with the character it types on a US layout (⌥1 is "¡"): the physical key is what matches.
   private func optionDigit(_ digit: Character) -> KeyEvent {
-    let typed: [Character: String] = ["1": "¡", "2": "™", "3": "£", "4": "¢", "5": "∞", "6": "§"]
+    let typed: [Character: String] = ["1": "¡", "2": "™", "3": "£", "4": "¢", "5": "∞", "6": "§", "7": "¶", "8": "•", "9": "ª"]
     return event(.keyDown, keyCode: USKeyLayout.keyCode(for: digit)!, characters: typed[digit]!, flags: .option)
   }
 
@@ -1204,7 +1204,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeFavoriteID, favorites[1])
   }
 
-  /// ⌥1–⌥9 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
+  /// ⌥1–⌥6 (two Favorite rows) give way to a command the user put on those keys (remapped commands move to the end of the mapping).
   func testARemappedCommandOnOptionTwoKeepsItAndItsPlaceGetsNoBadge() {
     context.favoriteIDs = (0..<3).map { _ in UUID() }
     XCTAssertTrue(env.shortcuts.isDefaultMapping, "no remaps: the defaults")
@@ -1213,7 +1213,17 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
     XCTAssertNil(context.activeFavoriteID)
     XCTAssertEqual(env.favoriteShortcutPlaces(), [0, 2])
-    XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(DefaultShortcuts.favoriteDigitKeys), DefaultShortcuts.yielding[...], "after the remapped command")
+    XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(6), DefaultShortcuts.yielding.prefix(6), "after the remapped command")
+  }
+
+  /// ⌥7 is the page's while two Favorite rows hold six, as it always was; with three rows it opens the seventh.
+  func testOptionSevenIsThePagesUntilTheRowsHoldASeventh() {
+    context.favoriteIDs = (0..<7).map { _ in UUID() }
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("7"), snapshot: page), .passThrough)
+    XCTAssertNil(context.activeFavoriteID)
+    env.shortcuts.favoritePlaces = 9
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("7"), snapshot: page), .consume)
+    XCTAssertEqual(context.activeFavoriteID, context.favoriteIDs[6])
   }
 
   func testGermanBadgesLeaveOptionFiveToTheLastAccessedPages() {

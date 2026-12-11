@@ -181,7 +181,9 @@ public final class BrowserLibrary {
   @ObservationIgnored public var favoriteRowsSetting: @MainActor () -> Int = { BrowserLibrary.defaultFavoriteRows }
   /// How many favorites the person can have in a set: adding one (a drop, Add to favorites, the picker, setup, an import)
   /// stops here. A set can hold more (up to `favoriteCeiling`) after the rows went down, or from another Mac: those stay.
-  public var favoriteLimit: Int { min(Self.favoriteCeiling, max(1, favoriteRowsSetting()) * Self.favoritesPerRow) }
+  public var favoriteLimit: Int { Self.favoriteLimit(rows: favoriteRowsSetting()) }
+  /// The favorites `rows` rows hold, never past `favoriteCeiling`.
+  public nonisolated static func favoriteLimit(rows: Int) -> Int { min(favoriteCeiling, max(1, rows) * favoritesPerRow) }
   /// The places left to add to `scope`'s set (none when it's at or past `favoriteLimit`).
   public func favoritePlacesLeft(in scope: FavoriteScope) -> Int { max(0, favoriteLimit - favorites(in: scope).count) }
   /// The favorite shown in the main pane instead of the current workspace's main page (not persisted; a workspace

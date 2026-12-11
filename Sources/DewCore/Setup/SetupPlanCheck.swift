@@ -411,8 +411,10 @@ public enum SetupPlanCheck {
           problems.append("\(id) in \(set.id) isn't a favorite, a page, a bookmark or host:<site>.")
         }
       }
-      // "Favorite rows" here; a set that already has more (its rows went down, or another Mac's) keeps them.
-      let holds = min(BrowserLibrary.favoriteCeiling, max(library.favoriteLimit, set.favorites.count))
+      // "Favorite rows" here, as applying adds only while the set is under them (after the ones leaving have gone); a set
+      // that already has more (its rows went down, or another Mac's) keeps the ones the plan keeps, with nothing new.
+      let keeps = items.filter { if case .keep = $0 { return true } else { return false } }.count
+      let holds = min(BrowserLibrary.favoriteCeiling, max(library.favoriteLimit, keeps))
       if items.count > holds {
         problems.append("\(set.id) can hold \(holds) favorites; the plan gives it \(items.count).")
       }

@@ -43,6 +43,13 @@ public final class ShortcutStore {
     didSet { prepareCommandKeys() }
   }
 
+  /// How many favorite places Go to favorite binds keys for (`BrowserLibrary.favoriteLimit`, set by `BrowserActions`):
+  /// one past them binds nothing, its default ⌥ digit and any key the person gave it, which stays saved and binds again
+  /// once the rows come back. Six until told: today's ⌥1–⌥6.
+  public var favoritePlaces = BrowserLibrary.defaultFavoriteLimit {
+    didSet { if favoritePlaces != oldValue { rebuild() } }
+  }
+
   /// Bumped on every mapping change (menus rebuild their key equivalents).
   public private(set) var revision = 0
 
@@ -60,15 +67,23 @@ public final class ShortcutStore {
   /// The mapping mode's defaults (`DefaultShortcuts.defaults(for:websiteFirst:)`), with Command line on ⇧⌘K under
   /// "Always the website". Kept per mode and that choice: every row of Preferences › Shortcuts asks for them (`isDefault`)
   /// each time it's drawn, and building them (`yieldingLast`) on each ask held the main thread while a recording redrew
-  /// the rows.
+  /// the rows. Go to favorite only for the places "Favorite rows" holds (`favoritePlaces`).
   public var defaultStandardMapping: ShortcutMapping {
-    let mode = mappingMode, websiteFirst = settings.settings.websiteFirst
-    if let cached = cachedDefaults, cached.mode == mode, cached.websiteFirst == websiteFirst { return cached.mapping }
-    let mapping = DefaultShortcuts.defaults(for: mode, websiteFirst: websiteFirst)
-    cachedDefaults = (mode, websiteFirst, mapping)
+    let mode = mappingMode, websiteFirst = settings.settings.websiteFirst, places = favoritePlaces
+    if let cached = cachedDefaults, cached.mode == mode, cached.websiteFirst == websiteFirst, cached.places == places {
+      return cached.mapping
+    }
+    var mapping = DefaultShortcuts.defaults(for: mode, websiteFirst: websiteFirst)
+    Self.dropFavoritePlaces(from: places, in: &mapping)
+    cachedDefaults = (mode, websiteFirst, places, mapping)
     return mapping
   }
-  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, websiteFirst: Bool, mapping: ShortcutMapping)?
+  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, websiteFirst: Bool, places: Int, mapping: ShortcutMapping)?
+
+  /// Go to favorite from place `first` on binds nothing (`favoritePlaces`).
+  static func dropFavoritePlaces(from first: Int, in mapping: inout ShortcutMapping) {
+    for place in first..<max(first, BrowserLibrary.favoriteCeiling) { mapping.remove(.goToFavorite(place)) }
+  }
 
   // MARK: Queries
 
@@ -612,6 +627,8 @@ public final class ShortcutStore {
        }) {
       mapping.set(shortcuts.filter { Shortcut($0.key, $0.modifiers) != commandLineKey }, for: .lazySearchCommands)
     }
+    // A key the person gave a place past the rows binds nothing either (it stays saved).
+    Self.dropFavoritePlaces(from: favoritePlaces, in: &mapping)
     let remappedIDs = Set(remaps.keys.map { CommandID($0) })
     standardMapping = DefaultShortcuts.yieldingLast(mapping, except: remappedIDs)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)

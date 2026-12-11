@@ -80,9 +80,14 @@ final class FavoriteActionsTests: XCTestCase {
     separate.profileID = separate.id
     XCTAssertTrue(actions.canMakeFavorite(tab("s", in: separate)), "a workspace with its own profile has its own six places")
     XCTAssertEqual(actions.favoritePlacesLeft(in: separate), 6)
-    // More "Favorite rows": room for three more in every set.
+    // More "Favorite rows": room for three more in every set, and Go to favorite's keys follow (⌥7–⌥9).
+    let shortcuts = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                                  remappableOrder: CommandRegistry.standard.remappableOrder)
+    actions.shortcuts = shortcuts
+    XCTAssertEqual(shortcuts.favoritePlaces, 6)
     actions.preferences.favoriteRows = 3
     XCTAssertEqual(actions.favoritePlacesLeft, 3)
+    XCTAssertEqual(shortcuts.shortcuts(for: .goToFavorite(8)), [Shortcut("9", .option)])
     XCTAssertTrue(actions.makeFavorite(seventh))
     XCTAssertNotNil(actions.addFavorite(url: URL(string: "https://x.com")!, open: false))
     XCTAssertEqual(actions.favoritePlacesLeft(in: separate), 9)

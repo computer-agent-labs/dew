@@ -47,7 +47,22 @@ extension Commands {
   }
 }
 
+extension Commands {
+  /// The place (0-based) Go to favorite `id` opens; nil for any other command.
+  static func favoritePlace(of id: CommandID) -> Int? {
+    guard id.rawValue.hasPrefix("goToFavorite") else { return nil }
+    return Int(id.rawValue.dropFirst("goToFavorite".count))
+  }
+}
+
 public extension CommandEnvironment {
+  /// Whether `id` is one this Dew offers now: Go to favorite past "Favorite rows" isn't (not listed in Settings ›
+  /// Shortcuts, `dew` or Dew Agent's Help, bound to no key); it comes back with the rows.
+  func showsCommand(_ id: CommandID) -> Bool {
+    guard let place = Commands.favoritePlace(of: id) else { return true }
+    return place < BrowserLibrary.favoriteLimit(rows: context.favoriteRows)
+  }
+
   /// The favorite places (0-based) to badge while ⌥ is held: those ⌥ + their number opens once the
   /// badges show (`KeyboardModeState.favoriteBadgePlaces`). The hold is deliberate, so a page's text field doesn't stop
   /// them (chat favorites keep theirs focused; a quick ⌥ + number there still types its character). Only places that
